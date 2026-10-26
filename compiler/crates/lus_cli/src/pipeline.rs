@@ -13,9 +13,14 @@
 //! module, and inside one once the store has grown enough to be worth a
 //! copy of the signature.
 //!
-//! The copy holds no origins: the kernel reads a place only to report a
-//! refusal. A refusal is a fault of the compiler, so it is rare, and the
-//! kernel then runs again here on the whole run, which knows every place.
+//! The copy holds only what the kernel reads: the nodes, term lists and
+//! telescopes that the signature reaches for the piece (`roots_of`), and no
+//! origins, since the kernel reads a place only to report a refusal. Most
+//! of the store is what elaboration tried and dropped, which no definition
+//! reaches. A copy asked for what it does not hold says so, and its answer
+//! does not count. A refusal is a fault of the compiler, so it is rare, and
+//! the kernel then runs again here on the whole run, which knows every
+//! place.
 //!
 //! The thread is a guess, and its answer counts only when it is the answer
 //! the kernel gives at the end on the whole run (`lang.md` section 8):
@@ -28,7 +33,8 @@
 //!   ones sent;
 //! - the run was not made again from the start, and the globals and the
 //!   `main`s the thread checked are those of the run;
-//! - the kernel refused nothing there.
+//! - the kernel refused nothing there, and asked the copy for nothing it
+//!   does not hold.
 //!
 //! Then each global was checked against what the kernel would read of it at
 //! the end. Otherwise the thread's answer is dropped and the kernel runs at
@@ -39,9 +45,9 @@ use std::sync::{Once, mpsc};
 use std::thread;
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{GlobalId, Name};
+use lus_core::ids::{GlobalId, Name, TypeConId};
 use lus_core::signature::Signature;
-use lus_core::store::{StoreDelta, StoreMark, TermStore};
+use lus_core::store::{Reached, Roots, StoreDelta, StoreMark, TermStore};
 use lus_elab::Session;
 use lus_elab::top::{Declared, Elaboration};
 use lus_kernel::{Checking, Refusal};
@@ -75,6 +81,8 @@ pub(crate) struct Pipeline {
     /// How many nodes the store grows by, at least, between two pieces
     /// inside a module.
     piece: usize,
+    /// What was copied to the thread so far.
+    reached: Reached,
 }
 
 /// What the elaborator sends.
@@ -135,6 +143,7 @@ impl Pipeline {
                 mark: StoreMark::default(),
                 at: (0, 0),
                 piece,
+                reached: Reached::default(),
             },
             Err(_) => Pipeline::stopped(),
         }
@@ -148,6 +157,7 @@ impl Pipeline {
             mark: StoreMark::default(),
             at: (0, 0),
             piece: PIECE,
+            reached: Reached::default(),
         }
     }
 
@@ -172,7 +182,12 @@ impl Pipeline {
         let made_again = at < self.at;
         self.at = at;
         let failed = !session.diagnostics().is_empty() || !run.diagnostics().is_empty();
-        let delta = run.ctx_mut().cx_mut().store_mut().delta_since(self.mark);
+        let roots = roots_of(run.ctx().cx().signature(), piece);
+        let delta =
+            run.ctx_mut()
+                .cx_mut()
+                .store_mut()
+                .delta_since(self.mark, &roots, &mut self.reached);
         let (Some(delta), false, false) = (delta, made_again, failed) else {
             self.stop();
             return;
@@ -211,7 +226,7 @@ impl Pipeline {
             .ctx_mut()
             .cx_mut()
             .store_mut()
-            .delta_since(self.mark)
+            .delta_since(self.mark, &Roots::default(), &mut self.reached)
             .is_none()
         {
             self.stop();
@@ -247,6 +262,45 @@ impl Pipeline {
         self.to_thread = None;
         self.answer = None;
     }
+}
+
+/// Where the copy of a piece starts reading: what the signature names for
+/// its globals and its type formers, and the proofs the library's names give
+/// on literals. The kernel reads what these reach and nothing else of the
+/// store; a copy that is asked for more says so, and its answer does not
+/// count.
+fn roots_of(signature: &Signature, piece: &Declared) -> Roots {
+    let mut roots = Roots::default();
+    for at in piece.globals.0..piece.globals.1 {
+        let id = GlobalId::new(at);
+        if let Some(decl) = signature.global(id) {
+            roots.terms.push(decl.ty);
+            roots.terms.extend(decl.body);
+        }
+        if let Some(cell) = signature.static_cell(id) {
+            roots.terms.extend([cell.ty, cell.value]);
+        }
+    }
+    for at in piece.type_cons.0..piece.type_cons.1 {
+        let Some(decl) = signature.type_con(TypeConId::new(at)) else {
+            continue;
+        };
+        roots.telescopes.extend([decl.params, decl.indices]);
+        for ctor in &decl.ctors {
+            if let Some(ctor) = signature.ctor(*ctor) {
+                roots.telescopes.push(ctor.fields);
+                roots.lists.push(ctor.result_indices);
+            }
+        }
+    }
+    let equations = signature.builtins().equations;
+    roots.decided.extend(
+        [equations.lt_yes, equations.lt_no, equations.eq_no]
+            .into_iter()
+            .chain(equations.misses)
+            .flatten(),
+    );
+    roots
 }
 
 /// Keeps the hook of a panic quiet on the kernel's thread. Its answer is a
@@ -327,13 +381,14 @@ impl Copy {
             &self.mains,
         );
         self.globals.extend(globals);
-        (!self.checking.refused()).then_some(())
+        (!self.checking.refused() && !self.store.missed()).then_some(())
     }
 
     /// The answer, when the run ended as the copy says and the kernel
     /// refused nothing.
     fn end(self, end: End) -> Option<Answer> {
-        let agrees = end.signature.extends(&self.signature)
+        let agrees = !self.store.missed()
+            && end.signature.extends(&self.signature)
             && self.signature.global_count() == end.signature.global_count()
             && end.info == self.info
             && end.globals == self.globals
