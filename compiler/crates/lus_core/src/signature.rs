@@ -394,7 +394,9 @@ pub struct Signature {
     /// asks, and emptied with the class formulas, which it reads.
     erased_binders: Vec<OnceLock<Vec<bool>>>,
     /// The definitional height of each global, computed the first time a
-    /// conversion asks for it, and forgotten with the class formulas.
+    /// conversion asks for it. A height reads the bodies and nothing else
+    /// of the signature, so it is kept until a body is replaced or put
+    /// back.
     heights: Vec<OnceLock<u32>>,
 }
 
@@ -424,30 +426,39 @@ impl Signature {
     /// past it.
     pub fn height(&self, store: &TermStore, id: GlobalId) -> u32 {
         let mut asking = Vec::new();
-        self.height_asking(store, id, &mut asking)
+        self.height_asking(store, id, &mut asking).0
     }
 
-    /// The same, with the globals whose height is being asked.
-    fn height_asking(&self, store: &TermStore, id: GlobalId, asking: &mut Vec<GlobalId>) -> u32 {
+    /// The same, with the globals whose height is being asked, and whether
+    /// the height holds for good: it reads no definition whose body has not
+    /// come yet. Only such a height is kept, so giving a body forgets none.
+    fn height_asking(
+        &self,
+        store: &TermStore,
+        id: GlobalId,
+        asking: &mut Vec<GlobalId>,
+    ) -> (u32, bool) {
         if let Some(known) = self
             .heights
             .get(id.index() as usize)
             .and_then(OnceLock::get)
         {
-            return *known;
+            return (*known, true);
         }
         let Some(decl) = self.global(id) else {
-            return 0;
+            return (0, true);
         };
-        let body = match (decl.body, decl.unfold) {
-            (Some(body), Unfold::Transparent) => body,
-            _ => return 0,
+        let body = match (decl.body, decl.unfold, decl.kind) {
+            (Some(body), Unfold::Transparent, _) => body,
+            (None, _, GlobalKind::Def) => return (0, false),
+            _ => return (0, true),
         };
         if asking.contains(&id) || asking.len() >= HEIGHT_DEPTH {
-            return 0;
+            return (0, true);
         }
         asking.push(id);
         let mut highest = 0;
+        let mut holds = true;
         let mut seen = BTreeSet::new();
         let mut stack = vec![body];
         while let Some(term) = stack.pop() {
@@ -460,7 +471,9 @@ impl Signature {
             if let Term::Global(named) = node
                 && named != id
             {
-                highest = highest.max(self.height_asking(store, named, asking));
+                let (height, held) = self.height_asking(store, named, asking);
+                highest = highest.max(height);
+                holds &= held;
             }
             if let Ok(parts) = crate::children::children(store, self, node) {
                 stack.extend(parts.into_iter().map(|part| part.term));
@@ -468,10 +481,10 @@ impl Signature {
         }
         asking.pop();
         let height = highest.saturating_add(1);
-        if let Some(cell) = self.heights.get(id.index() as usize) {
+        if holds && let Some(cell) = self.heights.get(id.index() as usize) {
             let _ = cell.set(height);
         }
-        height
+        (height, holds)
     }
 
     /// What is known about a global, or `None` when there is no such global.
@@ -513,6 +526,7 @@ impl Signature {
             .ok_or(CoreError::BadId)?;
         decl.body = Some(body);
         self.forget_class_formulas();
+        self.forget_heights();
         Ok(())
     }
 
@@ -918,7 +932,10 @@ impl Signature {
         self.erased_binders.clear();
         self.erased_binders
             .resize_with(self.globals.len(), OnceLock::new);
-        // A height reads the bodies of the globals.
+    }
+
+    /// Empties every cached height, one cell for each global.
+    fn forget_heights(&mut self) {
         self.heights.clear();
         self.heights.resize_with(self.globals.len(), OnceLock::new);
     }
@@ -963,6 +980,7 @@ impl Signature {
     /// one, the newest first, and the builtins as they were. Every class
     /// formula is computed again, as after any change.
     pub fn rewind(&mut self, mark: SignatureMark) {
+        let mut bodies_changed = false;
         while self.undo.len() > mark.undo {
             let Some(undo) = self.undo.pop() else {
                 break;
@@ -970,6 +988,7 @@ impl Signature {
             match undo {
                 Undo::Global(id, decl) => {
                     if let Some(slot) = self.globals.get_mut(id.index() as usize) {
+                        bodies_changed |= (slot.body, slot.unfold) != (decl.body, decl.unfold);
                         *slot = decl;
                     }
                 }
@@ -1007,6 +1026,12 @@ impl Signature {
         self.ctors.truncate(mark.ctors);
         self.builtins = mark.builtins;
         self.forget_class_formulas();
+        // A global that stays has a body that names only globals that stay,
+        // so its height holds unless a body was put back.
+        match bodies_changed {
+            true => self.forget_heights(),
+            false => self.heights.truncate(mark.globals),
+        }
     }
 
     // ---- prefixes ----------------------------------------------------------
