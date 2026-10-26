@@ -312,8 +312,10 @@ fn only_bound(
         Some(Term::Global(id)) if held.holds(signature, id) => Some(id),
         _ => None,
     };
-    let mention = |holder: Term, part: TermId| match (holder, store.term(part)) {
-        (Term::App(head, _), Some(Term::Global(id))) if head == part && Some(id) == maker => {
+    // The head of a call is its first part. It is told by its place, since
+    // an argument may be the same node as the head.
+    let mention = |holder: Term, place: usize, part: TermId| match (holder, store.term(part)) {
+        (Term::App(..), Some(Term::Global(id))) if place == 0 && Some(id) == maker => {
             Some(Mention::Maker)
         }
         _ => token_at(part).map(Mention::Token),
@@ -336,8 +338,8 @@ fn only_bound(
             continue;
         }
         let mut value_taken = false;
-        for part in &parts {
-            let Some(found) = mention(term, part.term) else {
+        for (place, part) in parts.iter().enumerate() {
+            let Some(found) = mention(term, place, part.term) else {
                 todo.push(part.term);
                 continue;
             };
