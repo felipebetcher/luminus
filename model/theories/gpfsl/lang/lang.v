@@ -153,7 +153,8 @@ Inductive bin_op :=
   | PlusOp | MinusOp | MultOp | ModOp | LeOp | LtOp | EqOp | OffsetOp
   | WithAddrOp | EqAddrOp
   | ByteOp | JoinIntOp | JoinRefOp
-  | AndOp | OrOp | XorOp | ShlOp | ShrOp.
+  | AndOp | OrOp | XorOp | ShlOp | ShrOp
+  | CtpopOp | CtlzOp | CttzOp | BswapOp | BitrevOp.
 
 (* The two forms of an update in place: on a word, and on a byte. *)
 Inductive rmw_form := RmwWord | RmwByte.
@@ -384,6 +385,36 @@ Module base.
   Definition lit_of_bool (b : bool) : lit :=
     LitInt $ Z_of_bool b.
 
+  (* What the operations on the low [n] bits of a word give: how many are
+     ones; how many zeros stand above the highest one, and below the lowest
+     one, [n] where there is no one; and the digits of [d] bits in the other
+     order, of [k] digits. *)
+  Fixpoint ctpop_z (n : nat) (z : Z) : Z :=
+    match n with
+    | O => 0
+    | S m => Z.b2z (Z.testbit z 0) + ctpop_z m (Z.shiftr z 1)
+    end.
+
+  Fixpoint ctlz_z (n : nat) (z : Z) : Z :=
+    match n with
+    | O => 0
+    | S m => if Z.testbit z (Z.of_nat m) then 0 else 1 + ctlz_z m z
+    end.
+
+  Fixpoint cttz_z (n : nat) (z : Z) : Z :=
+    match n with
+    | O => 0
+    | S m => if Z.testbit z 0 then 0 else 1 + cttz_z m (Z.shiftr z 1)
+    end.
+
+  Fixpoint reverse_z (d : Z) (k : nat) (z : Z) : Z :=
+    match k with
+    | O => 0
+    | S m =>
+        Z.shiftl (Z.land z (Z.ones d)) (d * Z.of_nat m) +
+        reverse_z d m (Z.shiftr z d)
+    end.
+
   Inductive un_op_eval : un_op → lit → lit → Prop :=
   | UnOpNeg z :
       un_op_eval NegOp (LitInt z) (lit_of_bool $ bool_decide (z = 0))
@@ -530,7 +561,27 @@ Module base.
       bin_op_eval M ShlOp (LitInt z) (LitInt k) (LitInt (Z.shiftl z k))
   | BinOpShr z k :
       0 ≤ k →
-      bin_op_eval M ShrOp (LitInt z) (LitInt k) (LitInt (Z.shiftr z k)).
+      bin_op_eval M ShrOp (LitInt z) (LitInt k) (LitInt (Z.shiftr z k))
+  (* The counts of the bits of a word and the orders of its bytes and of its
+     bits read its low [n] bits, [n] the second operand: LLVM's [ctpop],
+     [ctlz] and [cttz] told that zero is no poison, [bswap] and
+     [bitreverse], at a width of [n] bits. *)
+  | BinOpCtpop z n :
+      0 ≤ n →
+      bin_op_eval M CtpopOp (LitInt z) (LitInt n) (LitInt (ctpop_z (Z.to_nat n) z))
+  | BinOpCtlz z n :
+      0 ≤ n →
+      bin_op_eval M CtlzOp (LitInt z) (LitInt n) (LitInt (ctlz_z (Z.to_nat n) z))
+  | BinOpCttz z n :
+      0 ≤ n →
+      bin_op_eval M CttzOp (LitInt z) (LitInt n) (LitInt (cttz_z (Z.to_nat n) z))
+  | BinOpBswap z n :
+      0 ≤ n →
+      bin_op_eval M BswapOp (LitInt z) (LitInt n)
+                  (LitInt (reverse_z 8 (Z.to_nat (n `div` 8)) z))
+  | BinOpBitrev z n :
+      0 ≤ n →
+      bin_op_eval M BitrevOp (LitInt z) (LitInt n) (LitInt (reverse_z 1 (Z.to_nat n) z)).
 
   (* What an allocation asks of the address it gives: it is the first cell of
      its block, the alignment [a] divides its number, the block ends below
@@ -841,13 +892,17 @@ Module base.
                     ModOp => 7 | WithAddrOp => 8 |
                     EqAddrOp => 9 | ByteOp => 10 | JoinIntOp => 11 |
                     JoinRefOp => 12 | AndOp => 13 | OrOp => 14 |
-                    XorOp => 15 | ShlOp => 16 | ShrOp => 17 end)
+                    XorOp => 15 | ShlOp => 16 | ShrOp => 17 |
+                    CtpopOp => 18 | CtlzOp => 19 | CttzOp => 20 |
+                    BswapOp => 21 | BitrevOp => 22 end)
       (λ x, match x with 0 => PlusOp | 1 => MinusOp | 2 => MultOp |
                     3 => LeOp | 4 => LtOp | 5 => EqOp | 6 => OffsetOp |
                     7 => ModOp | 8 => WithAddrOp |
                     9 => EqAddrOp | 10 => ByteOp | 11 => JoinIntOp |
                     12 => JoinRefOp | 13 => AndOp | 14 => OrOp |
-                    15 => XorOp | 16 => ShlOp | _ => ShrOp end) _);
+                    15 => XorOp | 16 => ShlOp | 17 => ShrOp |
+                    18 => CtpopOp | 19 => CtlzOp | 20 => CttzOp |
+                    21 => BswapOp | _ => BitrevOp end) _);
     by intros [].
   Qed.
   Global Instance wide_op_dec_eq : EqDecision wide_op.

@@ -239,6 +239,65 @@ Fixpoint bitwise (op : bitwise_op) (n a b : nat) : nat :=
       (bit op (a `mod` 2) (b `mod` 2) + (rest + rest))%nat
   end.
 
+(** The lesser and the greater of two numbers, and the functions of the
+    prelude on the bits of a number: how many are ones, how many zeros stand
+    above the highest one and below the lowest one, the digits in the other
+    order, and a rotation. Each but the first two and [rotation] takes the
+    number apart first. *)
+Definition lesser (a b : nat) : nat := (a - (a - b))%nat.
+Definition greater (a b : nat) : nat := (b + (a - b))%nat.
+
+Fixpoint ones (w n : nat) : nat :=
+  match n with
+  | O => O
+  | S _ =>
+      match w with
+      | O => O
+      | S w1 => (n `mod` 2 + ones w1 (Nat.div2 n))%nat
+      end
+  end.
+
+Fixpoint leading_zeros (w n : nat) : nat :=
+  match n with
+  | O => w
+  | S _ =>
+      match w with
+      | O => O
+      | S w1 =>
+          match (n / 2 ^ w1)%nat with
+          | O => S (leading_zeros w1 n)
+          | S _ => O
+          end
+      end
+  end.
+
+Fixpoint trailing_zeros (w n : nat) : nat :=
+  match n with
+  | O => w
+  | S _ =>
+      match w with
+      | O => O
+      | S w1 =>
+          match (n `mod` 2)%nat with
+          | O => S (trailing_zeros w1 (Nat.div2 n))
+          | S _ => O
+          end
+      end
+  end.
+
+Fixpoint reverse_digits (d k n : nat) : nat :=
+  match n with
+  | O => O
+  | S _ =>
+      match k with
+      | O => O
+      | S k1 => (n `mod` 2 ^ d * 2 ^ (d * k1) + reverse_digits d k1 (n / 2 ^ d))%nat
+      end
+  end.
+
+Definition rotation (w s n : nat) : nat :=
+  (n `mod` 2 ^ (w - s) * 2 ^ s + n / 2 ^ (w - s))%nat.
+
 (** What a shift owes: its count is not below zero, and is below the
     width. [shift] is that count. *)
 Definition Counts {s w} : integer s w → Prop :=
@@ -271,6 +330,27 @@ Definition ShiftedRight {s w} : integer s w → integer s w → integer s w → 
   match s with
   | Unsigned => λ r a b, nat_of r = (nat_of a / 2 ^ shift b)%nat
   | Signed => λ r a b, int_of r = int_of a `div` 2 ^ Z.of_nat (shift b)
+  end.
+
+(** What [not] gives: every bit flipped. *)
+Definition Complement {s w} : integer s w → integer s w → Prop :=
+  match s with
+  | Unsigned => λ r a, nat_of r = (Z.to_nat (pow2_bits w) - 1 - nat_of a)%nat
+  | Signed => λ r a, int_of r = -1 - int_of a
+  end.
+
+(** What [min] and [max] give. [int_lesser] and [int_greater] of the
+    prelude are [Z.min] and [Z.max]. *)
+Definition Min {s w} : integer s w → integer s w → integer s w → Prop :=
+  match s with
+  | Unsigned => λ r a b, nat_of r = lesser (nat_of a) (nat_of b)
+  | Signed => λ r a b, int_of r = Z.min (int_of a) (int_of b)
+  end.
+
+Definition Max {s w} : integer s w → integer s w → integer s w → Prop :=
+  match s with
+  | Unsigned => λ r a b, nat_of r = greater (nat_of a) (nat_of b)
+  | Signed => λ r a b, int_of r = Z.max (int_of a) (int_of b)
   end.
 
 (** ** The arithmetic *)
@@ -778,6 +858,216 @@ Section bits.
   Qed.
 End bits.
 
+(** ** The counts of bits *)
+
+(** Each operation of the machine on the low [n] bits of a word reads those
+    bits alone, and each is the function of the prelude on them. *)
+Lemma testbit_shiftr_one z i : 0 ≤ i → Z.testbit (z ≫ 1) i = Z.testbit z (i + 1).
+Proof. intros. by rewrite Z.shiftr_spec. Qed.
+
+Lemma ctpop_low n z z' :
+  (∀ i, 0 ≤ i < Z.of_nat n → Z.testbit z i = Z.testbit z' i) →
+  ctpop_z n z = ctpop_z n z'.
+Proof.
+  revert z z'. induction n as [|n IH]; intros z z' Hb; [done|]. cbn [ctpop_z].
+  rewrite (Hb 0); [|lia]. f_equal. apply IH. intros i Hi.
+  rewrite !testbit_shiftr_one; [|lia..]. apply Hb. lia.
+Qed.
+
+Lemma ctlz_low n z z' :
+  (∀ i, 0 ≤ i < Z.of_nat n → Z.testbit z i = Z.testbit z' i) →
+  ctlz_z n z = ctlz_z n z'.
+Proof.
+  revert z z'. induction n as [|n IH]; intros z z' Hb; [done|]. cbn [ctlz_z].
+  rewrite (Hb (Z.of_nat n)); [|lia]. rewrite (IH z z'); [done|].
+  intros i Hi. apply Hb. lia.
+Qed.
+
+Lemma cttz_low n z z' :
+  (∀ i, 0 ≤ i < Z.of_nat n → Z.testbit z i = Z.testbit z' i) →
+  cttz_z n z = cttz_z n z'.
+Proof.
+  revert z z'. induction n as [|n IH]; intros z z' Hb; [done|]. cbn [cttz_z].
+  rewrite (Hb 0); [|lia]. rewrite (IH (z ≫ 1) (z' ≫ 1)); [done|].
+  intros i Hi. rewrite !testbit_shiftr_one; [|lia..]. apply Hb. lia.
+Qed.
+
+Lemma reverse_low d k z z' :
+  0 ≤ d →
+  (∀ i, 0 ≤ i < d * Z.of_nat k → Z.testbit z i = Z.testbit z' i) →
+  reverse_z d k z = reverse_z d k z'.
+Proof.
+  intros Hd. revert z z'. induction k as [|k IH]; intros z z' Hb; [done|].
+  simpl. f_equal.
+  - f_equal. apply Z.bits_inj'. intros i Hi.
+    rewrite !Z.land_spec. destruct (decide (i < d)).
+    + rewrite Hb; [done|lia].
+    + by rewrite Z.ones_spec_high; [rewrite !andb_false_r|lia].
+  - apply IH. intros i Hi. rewrite !Z.shiftr_spec; [|lia..]. apply Hb. lia.
+Qed.
+
+Lemma pattern_low {s w} (a : integer s w) i :
+  0 ≤ i < bits w → Z.testbit (pattern a) i = Z.testbit (int_of a) i.
+Proof.
+  intros Hi. rewrite /pattern pow2_bits_unfold. apply Z.mod_pow2_bits_low. lia.
+Qed.
+
+(** Of zero each count is the width, or nothing. *)
+Lemma ctpop_zero n : ctpop_z n 0 = 0.
+Proof. induction n as [|n IH]; [done|]. simpl. by rewrite IH. Qed.
+
+Lemma ctlz_zero n : ctlz_z n 0 = Z.of_nat n.
+Proof.
+  induction n as [|n IH]; [done|]. simpl. rewrite Z.testbit_0_l IH. lia.
+Qed.
+
+Lemma cttz_zero n : cttz_z n 0 = Z.of_nat n.
+Proof.
+  induction n as [|n IH]; [done|]. simpl. rewrite IH. lia.
+Qed.
+
+Lemma reverse_zero d k : reverse_z d k 0 = 0.
+Proof.
+  induction k as [|k IH]; [done|]. simpl. rewrite Z.shiftr_0_l IH Z.land_0_l.
+  by rewrite Z.shiftl_0_l.
+Qed.
+
+Lemma nat_div2_shiftr (a : nat) : Z.of_nat (Nat.div2 a) = Z.of_nat a ≫ 1.
+Proof.
+  rewrite Nat.div2_div Nat2Z.inj_div Z.shiftr_div_pow2; [|lia]. done.
+Qed.
+
+Lemma ones_ctpop n a : Z.of_nat (ones n a) = ctpop_z n (Z.of_nat a).
+Proof.
+  revert a. induction n as [|n IH]; intros a.
+  - destruct a; [done|]. simpl. done.
+  - destruct a as [|a']; [cbn [Z.of_nat]; by rewrite ctpop_zero|].
+    cbn [ones ctpop_z]. rewrite Nat2Z.inj_add IH nat_div2_shiftr. f_equal.
+    rewrite nat_low_bit. by destruct (Z.testbit _ 0).
+Qed.
+
+Lemma leading_zeros_ctlz n a :
+  Z.of_nat a < 2 ^ Z.of_nat n →
+  Z.of_nat (leading_zeros n a) = ctlz_z n (Z.of_nat a).
+Proof.
+  revert a. induction n as [|n IH]; intros a Ha.
+  - destruct a; [done|]. simpl in Ha. lia.
+  - destruct a as [|a']; [cbn [Z.of_nat]; by rewrite ctlz_zero|].
+    remember (S a') as a eqn:Ea.
+    assert (Z.of_nat (a / 2 ^ n) = Z.of_nat a `div` 2 ^ Z.of_nat n) as Hq.
+    { by rewrite Nat2Z.inj_div Nat2Z.inj_pow. }
+    pose proof (Z.pow_pos_nonneg 2 (Z.of_nat n)) as Hp.
+    rewrite Nat2Z.inj_succ Z.pow_succ_r in Ha; [|lia].
+    assert (Z.b2z (Z.testbit (Z.of_nat a) (Z.of_nat n)) =
+            (Z.of_nat a `div` 2 ^ Z.of_nat n) `mod` 2) as Hbit.
+    { apply Z.testbit_spec'. lia. }
+    assert (0 ≤ Z.of_nat a `div` 2 ^ Z.of_nat n < 2) as Hlt.
+    { split; [apply Z.div_pos; lia|]. apply Z.div_lt_upper_bound; lia. }
+    cbn [ctlz_z]. rewrite {1}Ea. cbn [leading_zeros]. rewrite -Ea.
+    destruct (a / 2 ^ n)%nat as [|q] eqn:Eq.
+    + assert (Z.testbit (Z.of_nat a) (Z.of_nat n) = false) as ->.
+      { rewrite Z.mod_small in Hbit; [|lia]. rewrite -Hq in Hbit.
+        by destruct (Z.testbit _ _). }
+      rewrite Nat2Z.inj_succ IH; [lia|].
+      pose proof (Z.div_mod (Z.of_nat a) (2 ^ Z.of_nat n)).
+      pose proof (Z.mod_pos_bound (Z.of_nat a) (2 ^ Z.of_nat n)). lia.
+    + assert (Z.testbit (Z.of_nat a) (Z.of_nat n) = true) as ->.
+      { rewrite Z.mod_small in Hbit; [|lia]. rewrite -Hq in Hbit.
+        destruct (Z.testbit _ _); [done|]. simpl in Hbit. lia. }
+      done.
+Qed.
+
+Lemma trailing_zeros_cttz n a :
+  Z.of_nat (trailing_zeros n a) = cttz_z n (Z.of_nat a).
+Proof.
+  revert a. induction n as [|n IH]; intros a.
+  - destruct a; [done|]. simpl. done.
+  - destruct a as [|a']; [cbn [Z.of_nat]; by rewrite cttz_zero|].
+    remember (S a') as a eqn:Ea.
+    cbn [cttz_z]. rewrite {1}Ea. cbn [trailing_zeros]. rewrite -Ea.
+    pose proof (nat_low_bit a) as Hlow.
+    destruct (a `mod` 2)%nat as [|m] eqn:Em.
+    + destruct (Z.testbit (Z.of_nat a) 0); [done|].
+      rewrite Nat2Z.inj_succ IH nat_div2_shiftr. lia.
+    + destruct (Z.testbit (Z.of_nat a) 0); [done|]. done.
+Qed.
+
+Lemma reverse_digits_reverse d k a :
+  Z.of_nat (reverse_digits d k a) = reverse_z (Z.of_nat d) k (Z.of_nat a).
+Proof.
+  revert a. induction k as [|k IH]; intros a.
+  - destruct a; [done|]. simpl. done.
+  - destruct a as [|a']; [cbn [Z.of_nat]; by rewrite reverse_zero|].
+    remember (S a') as a eqn:Ea.
+    cbn [reverse_z]. rewrite {1}Ea. cbn [reverse_digits]. rewrite -Ea.
+    rewrite Nat2Z.inj_add IH Nat2Z.inj_mul Nat2Z.inj_mod !Nat2Z.inj_pow
+      Nat2Z.inj_div Nat2Z.inj_pow Nat2Z.inj_mul.
+    rewrite Z.land_ones; [|lia]. rewrite Z.shiftl_mul_pow2; [|lia].
+    rewrite Z.shiftr_div_pow2; [|lia]. done.
+Qed.
+
+(** The counts are at most the width. *)
+Lemma ctpop_bound n z : 0 ≤ ctpop_z n z ≤ Z.of_nat n.
+Proof.
+  revert z. induction n as [|n IH]; intros z; [simpl; lia|]. cbn [ctpop_z].
+  specialize (IH (z ≫ 1)). destruct (Z.testbit z 0); simpl; lia.
+Qed.
+
+Lemma ctlz_bound n z : 0 ≤ ctlz_z n z ≤ Z.of_nat n.
+Proof.
+  induction n as [|n IH]; [simpl; lia|]. cbn [ctlz_z].
+  destruct (Z.testbit z _); lia.
+Qed.
+
+Lemma cttz_bound n z : 0 ≤ cttz_z n z ≤ Z.of_nat n.
+Proof.
+  revert z. induction n as [|n IH]; intros z; [simpl; lia|]. cbn [cttz_z].
+  specialize (IH (z ≫ 1)). destruct (Z.testbit z 0); lia.
+Qed.
+
+Lemma reverse_bound d k z : 0 ≤ d → 0 ≤ reverse_z d k z < 2 ^ (d * Z.of_nat k).
+Proof.
+  intros Hd. revert z. induction k as [|k IH]; intros z.
+  { rewrite Z.mul_0_r. simpl. lia. }
+  simpl. specialize (IH (z ≫ d)).
+  rewrite Z.land_ones; [|lia]. rewrite Z.shiftl_mul_pow2; [|lia].
+  pose proof (Z.mod_pos_bound z (2 ^ d)) as Hm.
+  pose proof (Z.pow_pos_nonneg 2 d). pose proof (Z.pow_pos_nonneg 2 (d * Z.of_nat k)).
+  replace (d * Z.of_nat (S k)) with (d + d * Z.of_nat k) by lia.
+  rewrite Z.pow_add_r; [|lia..]. nia.
+Qed.
+
+(** A count of a width is a value of every type of that width. *)
+Lemma count_range s w c : 0 ≤ c ≤ bits w → in_range s w c.
+Proof.
+  intros Hc. rewrite /in_range. destruct s; simpl.
+  - rewrite pow2_bits_unfold. destruct w; simpl in *; lia.
+  - rewrite /int_low int_high_unfold. destruct w; simpl in *; lia.
+Qed.
+
+Lemma bits_of_width w : Z.of_nat (Z.to_nat (bits w)) = bits w.
+Proof. by destruct w. Qed.
+
+(** A rotation of [p] below [2 ^ w] by [k] at most [w]: the bits that a
+    shift left pushes past the width come back at the bottom. *)
+Lemma rotation_mod (w k p : Z) :
+  0 ≤ k ≤ w → 0 ≤ p < 2 ^ w →
+  (p * 2 ^ k + p `div` 2 ^ (w - k)) `mod` 2 ^ w =
+  p `mod` 2 ^ (w - k) * 2 ^ k + p `div` 2 ^ (w - k).
+Proof.
+  intros Hk Hp.
+  assert (0 < 2 ^ k) by (apply Z.pow_pos_nonneg; lia).
+  assert (0 < 2 ^ (w - k)) by (apply Z.pow_pos_nonneg; lia).
+  assert (2 ^ w = 2 ^ (w - k) * 2 ^ k) as Hw.
+  { rewrite -Z.pow_add_r; [|lia..]. f_equal. lia. }
+  pose proof (Z.div_mod p (2 ^ (w - k)) ltac:(lia)).
+  pose proof (Z.mod_pos_bound p (2 ^ (w - k)) ltac:(lia)).
+  assert (p `div` 2 ^ (w - k) < 2 ^ k).
+  { apply Z.div_lt_upper_bound; lia. }
+  assert (0 ≤ p `div` 2 ^ (w - k)) by (apply Z.div_pos; lia).
+  symmetry. apply (Z.mod_unique _ _ (p `div` 2 ^ (w - k))); [left; nia|nia].
+Qed.
+
 (** ** The programs *)
 
 (** The exact forms of a sum, a difference and a product, and the two
@@ -891,6 +1181,39 @@ Definition shr_checked w (a b : expr) ok err : expr :=
 Definition convert (x : expr) : expr := x.
 Definition convert_checked s w (x : expr) ok err : expr := checked s w x ok err.
 Definition convert_wrap s w (x : expr) : expr := wrap s w x.
+
+(** The operations called by name. [not] is an [xor] with all ones. The
+    counts are one operator each at the width, and the orders of bytes and
+    of bits too, brought into the range. A rotation is the pattern shifted
+    both ways, the bits pushed past the width brought back by the range.
+    [min] and [max] are a comparison. *)
+Definition not s w (a : expr) : expr := wrap s w (BinOp XorOp a #(-1)).
+Definition popcount w (a : expr) : expr := BinOp CtpopOp a #(bits w).
+Definition clz w (a : expr) : expr := BinOp CtlzOp a #(bits w).
+Definition ctz w (a : expr) : expr := BinOp CttzOp a #(bits w).
+Definition bswap s w (a : expr) : expr := wrap s w (BinOp BswapOp a #(bits w)).
+Definition bitreverse s w (a : expr) : expr := wrap s w (BinOp BitrevOp a #(bits w)).
+Definition min (a b : expr) : expr := if: a ≤ b then a else b.
+Definition max (a b : expr) : expr := if: a ≤ b then b else a.
+
+(** [k] is the count, at most the width. *)
+Definition rotate s w (a k : expr) : expr :=
+  wrap s w (BinOp ShlOp (a `mod` #(pow2_bits w)) k +
+            BinOp ShrOp (a `mod` #(pow2_bits w)) (#(bits w) - k)).
+Definition rotate_left s w (a b : expr) : expr :=
+  let: "k" := (b `mod` #(pow2_bits w)) `mod` #(bits w) in rotate s w a "k".
+Definition rotate_right s w (a b : expr) : expr :=
+  let: "k" := #(bits w) - (b `mod` #(pow2_bits w)) `mod` #(bits w) in
+  rotate s w a "k".
+
+(** The three in two words end in a call of [ok] with the low word and the
+    high word, as a checked form ends in a call. *)
+Definition mul_wide w (a b : expr) (ok : val) : expr :=
+  App (of_val ok) [(a * b) `mod` #(pow2_bits w); BinOp ShrOp (a * b) #(bits w)].
+Definition add_carry w (a b c : expr) (ok : val) : expr :=
+  App (of_val ok) [(a + b + c) `mod` #(pow2_bits w); BinOp ShrOp (a + b + c) #(bits w)].
+Definition sub_borrow w (a b c : expr) (ok : val) : expr :=
+  App (of_val ok) [(a - b - c) `mod` #(pow2_bits w); if: a - b - c < #0 then #1 else #0].
 
 (** ** What each program gives *)
 
@@ -1424,5 +1747,328 @@ Section widths.
     vlwp tid E (convert_wrap s w #(int_of x)) Φ.
   Proof.
     iIntros "H". iApply wrap_spec. iNext. iIntros (t [Ht _]). by iApply "H".
+  Qed.
+
+  (** *** The operations called by name *)
+
+  Lemma not_spec {s w} (a : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w, ⌜Complement r a⌝ -∗ Φ #(int_of r)) ⊢
+    vlwp tid E (not s w #(int_of a)) Φ.
+  Proof.
+    iIntros "H". rewrite /not.
+    iApply wrap_bind. vlwp_op. iApply (vlwp_value _ _ _ (LitV _)).
+    iApply wrap_spec. iNext. iIntros (r [Hr Hin]). iApply "H". iPureIntro.
+    rewrite Z.lxor_m1_r Z.lnot_eq_pred_opp in Hr Hin.
+    pose proof (int_range a) as Ha. pose proof (range_bounds s w) as Hb.
+    destruct s; simpl in *.
+    - rewrite pattern_unsigned in Hr.
+      assert ((- int_of a - 1) `mod` pow2_bits w = pow2_bits w - 1 - int_of a)
+        as Hm.
+      { symmetry. apply (Z.mod_unique _ _ (-1)); [left|];
+          rewrite /in_range /= in Ha; lia. }
+      rewrite Hm in Hr. pose proof (int_nat _ a). lia.
+    - rewrite /in_range /= /int_low in Ha Hin. rewrite Hin; lia.
+  Qed.
+
+  Lemma popcount_spec {s w} (a : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w,
+        ⌜int_of r = Z.of_nat (ones (Z.to_nat (bits w)) (Z.to_nat (pattern a)))⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (popcount w #(int_of a)) Φ.
+  Proof.
+    iIntros "H". rewrite /popcount. pose proof (bits_pos w). assert (0 ≤ bits w) by lia.
+    pose proof (pattern_bound a) as [? _].
+    assert (ctpop_z (Z.to_nat (bits w)) (int_of a) =
+            Z.of_nat (ones (Z.to_nat (bits w)) (Z.to_nat (pattern a)))) as Hc.
+    { rewrite ones_ctpop Z2Nat.id; [|lia]. apply ctpop_low. intros i Hi.
+      rewrite bits_of_width in Hi. rewrite pattern_low; [done|lia]. }
+    assert (0 ≤ ctpop_z (Z.to_nat (bits w)) (int_of a) ≤ bits w) as Hr.
+    { pose proof (ctpop_bound (Z.to_nat (bits w)) (int_of a)) as Hb.
+      rewrite bits_of_width in Hb. lia. }
+    vlwp_op. iApply (vlwp_value _ _ _ (LitV _)).
+    iApply ("H" $! (integer_of _ (count_range s w _ Hr))). iPureIntro. exact Hc.
+  Qed.
+
+  Lemma clz_spec {s w} (a : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w,
+        ⌜int_of r =
+          Z.of_nat (leading_zeros (Z.to_nat (bits w)) (Z.to_nat (pattern a)))⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (clz w #(int_of a)) Φ.
+  Proof.
+    iIntros "H". rewrite /clz. pose proof (bits_pos w). assert (0 ≤ bits w) by lia.
+    pose proof (pattern_bound a) as [? Hp].
+    assert (ctlz_z (Z.to_nat (bits w)) (int_of a) =
+            Z.of_nat (leading_zeros (Z.to_nat (bits w)) (Z.to_nat (pattern a))))
+      as Hc.
+    { rewrite leading_zeros_ctlz.
+      - rewrite Z2Nat.id; [|lia]. apply ctlz_low. intros i Hi.
+        rewrite bits_of_width in Hi. rewrite pattern_low; [done|lia].
+      - rewrite Z2Nat.id; [|lia]. by rewrite bits_of_width -pow2_bits_unfold. }
+    assert (0 ≤ ctlz_z (Z.to_nat (bits w)) (int_of a) ≤ bits w) as Hr.
+    { pose proof (ctlz_bound (Z.to_nat (bits w)) (int_of a)) as Hb.
+      rewrite bits_of_width in Hb. lia. }
+    vlwp_op. iApply (vlwp_value _ _ _ (LitV _)).
+    iApply ("H" $! (integer_of _ (count_range s w _ Hr))). iPureIntro. exact Hc.
+  Qed.
+
+  Lemma ctz_spec {s w} (a : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w,
+        ⌜int_of r =
+          Z.of_nat (trailing_zeros (Z.to_nat (bits w)) (Z.to_nat (pattern a)))⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (ctz w #(int_of a)) Φ.
+  Proof.
+    iIntros "H". rewrite /ctz. pose proof (bits_pos w). assert (0 ≤ bits w) by lia.
+    pose proof (pattern_bound a) as [? _].
+    assert (cttz_z (Z.to_nat (bits w)) (int_of a) =
+            Z.of_nat (trailing_zeros (Z.to_nat (bits w)) (Z.to_nat (pattern a))))
+      as Hc.
+    { rewrite trailing_zeros_cttz Z2Nat.id; [|lia]. apply cttz_low. intros i Hi.
+      rewrite bits_of_width in Hi. rewrite pattern_low; [done|lia]. }
+    assert (0 ≤ cttz_z (Z.to_nat (bits w)) (int_of a) ≤ bits w) as Hr.
+    { pose proof (cttz_bound (Z.to_nat (bits w)) (int_of a)) as Hb.
+      rewrite bits_of_width in Hb. lia. }
+    vlwp_op. iApply (vlwp_value _ _ _ (LitV _)).
+    iApply ("H" $! (integer_of _ (count_range s w _ Hr))). iPureIntro. exact Hc.
+  Qed.
+
+  (** The digits of [d] bits of a word, [k] of them, in the other order:
+      a number below [2 ^ (d * k)], read off the low bits of the word. *)
+  Local Lemma reverse_pattern {s w} (a : integer s w) (d k : nat) :
+    (0 < d)%nat → Z.of_nat d * Z.of_nat k = bits w →
+    reverse_z (Z.of_nat d) k (int_of a) `mod` pow2_bits w =
+    Z.of_nat (reverse_digits d k (Z.to_nat (pattern a))).
+  Proof.
+    intros Hd Hk. pose proof (pattern_bound a) as [? _].
+    rewrite reverse_digits_reverse Z2Nat.id; [|lia].
+    rewrite (reverse_low _ _ (pattern a) (int_of a)); [|lia|].
+    - rewrite Z.mod_small; [done|]. rewrite pow2_bits_unfold -Hk.
+      apply reverse_bound. lia.
+    - intros i Hi. rewrite pattern_low; [done|lia].
+  Qed.
+
+  Lemma bswap_spec {s w} (a : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w,
+        ⌜pattern r =
+          Z.of_nat (reverse_digits 8 (Z.to_nat (bits w) / 8) (Z.to_nat (pattern a)))⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (bswap s w #(int_of a)) Φ.
+  Proof.
+    iIntros "H". rewrite /bswap. pose proof (bits_pos w). assert (0 ≤ bits w) by lia.
+    iApply wrap_bind. vlwp_op. iApply (vlwp_value _ _ _ (LitV _)).
+    iApply wrap_spec. iNext. iIntros (r [Hr _]). iApply "H". iPureIntro.
+    rewrite Hr -(reverse_pattern a 8); [|lia|by destruct w].
+    by destruct w.
+  Qed.
+
+  Lemma bitreverse_spec {s w} (a : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w,
+        ⌜pattern r =
+          Z.of_nat (reverse_digits 1 (Z.to_nat (bits w)) (Z.to_nat (pattern a)))⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (bitreverse s w #(int_of a)) Φ.
+  Proof.
+    iIntros "H". rewrite /bitreverse. pose proof (bits_pos w). assert (0 ≤ bits w) by lia.
+    iApply wrap_bind. vlwp_op. iApply (vlwp_value _ _ _ (LitV _)).
+    iApply wrap_spec. iNext. iIntros (r [Hr _]). iApply "H". iPureIntro.
+    rewrite Hr -(reverse_pattern a 1); [|lia|by destruct w]. done.
+  Qed.
+
+  Lemma min_spec {s w} (a b : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w, ⌜Min r a b⌝ -∗ Φ #(int_of r)) ⊢
+    vlwp tid E (min #(int_of a) #(int_of b)) Φ.
+  Proof.
+    iIntros "H". rewrite /min. vlwp_op. vlwp_if.
+    case_bool_decide as Hab; iApply (vlwp_value _ _ _ (LitV _)).
+    - iApply ("H" $! a). iPureIntro. destruct s; rewrite /Min /lesser; simpl.
+      + pose proof (int_nat _ a). pose proof (int_nat _ b). lia.
+      + lia.
+    - iApply ("H" $! b). iPureIntro. destruct s; rewrite /Min /lesser; simpl.
+      + pose proof (int_nat _ a). pose proof (int_nat _ b). lia.
+      + lia.
+  Qed.
+
+  Lemma max_spec {s w} (a b : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w, ⌜Max r a b⌝ -∗ Φ #(int_of r)) ⊢
+    vlwp tid E (max #(int_of a) #(int_of b)) Φ.
+  Proof.
+    iIntros "H". rewrite /max. vlwp_op. vlwp_if.
+    case_bool_decide as Hab; iApply (vlwp_value _ _ _ (LitV _)).
+    - iApply ("H" $! b). iPureIntro. destruct s; rewrite /Max /greater; simpl.
+      + pose proof (int_nat _ a). pose proof (int_nat _ b). lia.
+      + lia.
+    - iApply ("H" $! a). iPureIntro. destruct s; rewrite /Max /greater; simpl.
+      + pose proof (int_nat _ a). pose proof (int_nat _ b). lia.
+      + lia.
+  Qed.
+
+  (** A rotation by a count [k] at most the width. *)
+  Local Lemma rotate_steps {s w} (a : integer s w) (k : Z) tid E Φ :
+    0 ≤ k ≤ bits w →
+    ▷ (∀ r : integer s w,
+        ⌜pattern r = Z.of_nat (rotation (Z.to_nat (bits w)) (Z.to_nat k)
+            (Z.to_nat (pattern a)))⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (rotate s w #(int_of a) #k) Φ.
+  Proof.
+    iIntros (Hk) "H". rewrite /rotate. pose proof (bits_pos w).
+    assert (0 ≤ k) by lia. assert (0 ≤ bits w - k) by lia.
+    pose proof (pattern_bound a) as [? Hp]. rewrite pow2_bits_unfold in Hp.
+    iApply wrap_bind. vlwp_op. vlwp_op. vlwp_op. vlwp_op. vlwp_op. vlwp_op.
+    iApply (vlwp_value _ _ _ (LitV _)).
+    iApply wrap_spec. iNext. iIntros (r [Hr _]). iApply "H". iPureIntro.
+    rewrite Hr. fold (pattern a).
+    rewrite Z.shiftl_mul_pow2; [|lia]. rewrite Z.shiftr_div_pow2; [|lia].
+    rewrite pow2_bits_unfold rotation_mod; [|lia|lia].
+    rewrite /rotation Nat2Z.inj_add Nat2Z.inj_mul Nat2Z.inj_mod Nat2Z.inj_div
+      !Nat2Z.inj_pow Nat2Z.inj_sub; [|lia].
+    rewrite !Z2Nat.id; [|lia..]. done.
+  Qed.
+
+  Lemma rotate_left_spec {s w} (a b : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w,
+        ⌜pattern r = Z.of_nat (rotation (Z.to_nat (bits w))
+            (Z.to_nat (pattern b) `mod` Z.to_nat (bits w)) (Z.to_nat (pattern a)))⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (rotate_left s w #(int_of a) #(int_of b)) Φ.
+  Proof.
+    iIntros "H". rewrite /rotate_left /rotate. pose proof (bits_pos w). assert (0 ≤ bits w) by lia.
+    pose proof (pattern_bound b) as [? _].
+    (* The body is closed once the sign is known. *)
+    destruct s; rewrite /wrap;
+      vlwp_bind ((#_ `mod` #_) `mod` #_)%E; vlwp_op; vlwp_op;
+      iApply (vlwp_value _ _ _ (LitV _)); vlwp_let; fold (pattern b);
+      (iApply (rotate_steps a); [pose proof (Z.mod_pos_bound (pattern b) (bits w)); lia|]);
+      iNext; iIntros (r Hr); iApply "H"; iPureIntro;
+      rewrite Hr Z2Nat.inj_mod; [done|lia..].
+  Qed.
+
+  Lemma rotate_right_spec {s w} (a b : integer s w) tid E Φ :
+    ▷ (∀ r : integer s w,
+        ⌜pattern r = Z.of_nat (rotation (Z.to_nat (bits w))
+            (Z.to_nat (bits w) - Z.to_nat (pattern b) `mod` Z.to_nat (bits w))
+            (Z.to_nat (pattern a)))⌝ -∗
+        Φ #(int_of r)) ⊢
+    vlwp tid E (rotate_right s w #(int_of a) #(int_of b)) Φ.
+  Proof.
+    iIntros "H". rewrite /rotate_right /rotate. pose proof (bits_pos w). assert (0 ≤ bits w) by lia.
+    pose proof (pattern_bound b) as [? _].
+    pose proof (Z.mod_pos_bound (pattern b) (bits w)).
+    destruct s; rewrite /wrap;
+      vlwp_bind (#_ - (#_ `mod` #_) `mod` #_)%E; vlwp_op; vlwp_op; vlwp_op;
+      iApply (vlwp_value _ _ _ (LitV _)); vlwp_let; fold (pattern b);
+      (iApply (rotate_steps a); [lia|]);
+      iNext; iIntros (r Hr); iApply "H"; iPureIntro;
+      rewrite Hr Z2Nat.inj_sub; try lia; rewrite Z2Nat.inj_mod; try lia; done.
+  Qed.
+
+  (** The three in two words: a number not below zero is its remainder and
+      its quotient by [2 ^ bits], two words of an unsigned type. *)
+  Local Lemma two_words w (low high : Z) Hl Hh (x : Z) :
+    0 ≤ x → low = x `mod` pow2_bits w → high = x `div` pow2_bits w →
+    Z.of_nat (nat_of (integer_of (s := Unsigned) (w := w) low Hl) +
+      nat_of (integer_of (s := Unsigned) (w := w) high Hh) * Z.to_nat (pow2_bits w)) = x.
+  Proof.
+    intros Hx -> ->. rewrite /nat_of /=.
+    pose proof (Z.mod_pos_bound x (pow2_bits w)).
+    assert (0 < pow2_bits w) by (rewrite pow2_bits_unfold; pose proof (bits_pos w); lia).
+    assert (0 ≤ x `div` pow2_bits w) by (apply Z.div_pos; lia).
+    pose proof (Z.div_mod x (pow2_bits w)). nia.
+  Qed.
+
+  Lemma mul_wide_spec {w} (a b : integer Unsigned w) ok tid E Φ :
+    (∀ low high : integer Unsigned w,
+        ⌜(nat_of low + nat_of high * Z.to_nat (pow2_bits w) = nat_of a * nat_of b)%nat⌝ -∗
+        vlwp tid E (App (of_val ok) [ #(int_of low); #(int_of high)]) Φ) ⊢
+    vlwp tid E (mul_wide w #(int_of a) #(int_of b) ok) Φ.
+  Proof.
+    iIntros "H". rewrite /mul_wide. pose proof (bits_pos w). assert (0 ≤ bits w) by lia.
+    pose proof (int_range a) as Ha. pose proof (int_range b) as Hb.
+    rewrite /in_range /= in Ha Hb.
+    assert (0 < pow2_bits w) as HP by lia.
+    set (x := int_of a * int_of b).
+    assert (0 ≤ x < pow2_bits w * pow2_bits w) as Hx by (subst x; nia).
+    assert (in_range Unsigned w (x `mod` pow2_bits w)) as Hl
+      by (rewrite /in_range /=; apply Z.mod_pos_bound; lia).
+    assert (in_range Unsigned w (x `div` pow2_bits w)) as Hh.
+    { rewrite /in_range /=. split; [apply Z.div_pos; lia|]. apply Z.div_lt_upper_bound; lia. }
+    vlwp_bind ((#_ * #_) `mod` #_)%E. vlwp_op. vlwp_op.
+    iApply (vlwp_value _ _ _ (LitV _)).
+    vlwp_bind (BinOp ShrOp (#_ * #_) #_)%E. vlwp_op. vlwp_op.
+    iApply (vlwp_value _ _ _ (LitV _)).
+    rewrite Z.shiftr_div_pow2; [|lia]. rewrite -pow2_bits_unfold.
+    iApply ("H" $! (integer_of (x `mod` pow2_bits w) Hl)
+                   (integer_of (x `div` pow2_bits w) Hh)).
+    iPureIntro. apply Nat2Z.inj. rewrite (two_words _ _ _ _ _ x); [|lia|done|done].
+    rewrite Nat2Z.inj_mul -!int_nat. done.
+  Qed.
+
+  Lemma add_carry_spec {w} (a b c : integer Unsigned w) ok tid E Φ :
+    (nat_of c ≤ 1)%nat →
+    (∀ sum carry : integer Unsigned w,
+        ⌜(nat_of sum + nat_of carry * Z.to_nat (pow2_bits w) =
+          nat_of a + nat_of b + nat_of c)%nat⌝ -∗
+        vlwp tid E (App (of_val ok) [ #(int_of sum); #(int_of carry)]) Φ) ⊢
+    vlwp tid E (add_carry w #(int_of a) #(int_of b) #(int_of c) ok) Φ.
+  Proof.
+    iIntros (Hc) "H". rewrite /add_carry. pose proof (bits_pos w). assert (0 ≤ bits w) by lia.
+    pose proof (int_range a) as Ha. pose proof (int_range b) as Hb.
+    pose proof (int_nat _ c). rewrite /in_range /= in Ha Hb.
+    assert (0 < pow2_bits w) as HP by lia.
+    assert (2 ≤ pow2_bits w) by (rewrite pow2_bits_unfold; destruct w; simpl; lia).
+    set (x := int_of a + int_of b + int_of c).
+    assert (in_range Unsigned w (x `mod` pow2_bits w)) as Hl
+      by (rewrite /in_range /=; apply Z.mod_pos_bound; lia).
+    assert (in_range Unsigned w (x `div` pow2_bits w)) as Hh.
+    { rewrite /in_range /=. split; [apply Z.div_pos; subst x; lia|]. apply Z.div_lt_upper_bound; subst x; nia. }
+    vlwp_bind ((#_ + #_ + #_) `mod` #_)%E. vlwp_op. vlwp_op. vlwp_op.
+    iApply (vlwp_value _ _ _ (LitV _)).
+    vlwp_bind (BinOp ShrOp (#_ + #_ + #_) #_)%E. vlwp_op. vlwp_op. vlwp_op.
+    iApply (vlwp_value _ _ _ (LitV _)).
+    rewrite Z.shiftr_div_pow2; [|lia]. rewrite -pow2_bits_unfold.
+    iApply ("H" $! (integer_of (x `mod` pow2_bits w) Hl)
+                   (integer_of (x `div` pow2_bits w) Hh)).
+    iPureIntro. apply Nat2Z.inj. rewrite (two_words _ _ _ _ _ x); [|subst x; lia|done|done].
+    rewrite !Nat2Z.inj_add -!int_nat. done.
+  Qed.
+
+  Lemma sub_borrow_spec {w} (a b c : integer Unsigned w) ok tid E Φ :
+    (nat_of c ≤ 1)%nat →
+    (∀ diff borrow : integer Unsigned w,
+        ⌜(nat_of diff + (nat_of b + nat_of c) =
+          nat_of a + nat_of borrow * Z.to_nat (pow2_bits w))%nat⌝ -∗
+        vlwp tid E (App (of_val ok) [ #(int_of diff); #(int_of borrow)]) Φ) ⊢
+    vlwp tid E (sub_borrow w #(int_of a) #(int_of b) #(int_of c) ok) Φ.
+  Proof.
+    iIntros (Hc) "H". rewrite /sub_borrow. pose proof (bits_pos w). assert (0 ≤ bits w) by lia.
+    pose proof (int_range a) as Ha. pose proof (int_range b) as Hb.
+    pose proof (int_nat _ a). pose proof (int_nat _ b). pose proof (int_nat _ c).
+    rewrite /in_range /= in Ha Hb.
+    assert (2 ≤ pow2_bits w) by (rewrite pow2_bits_unfold; destruct w; simpl; lia).
+    set (x := int_of a - int_of b - int_of c).
+    set (o := if bool_decide (x < 0) then 1 else 0).
+    assert (in_range Unsigned w (x `mod` pow2_bits w)) as Hl
+      by (rewrite /in_range /=; apply Z.mod_pos_bound; lia).
+    assert (in_range Unsigned w o) as Ho
+      by (rewrite /in_range /=; subst o; case_bool_decide; lia).
+    assert (x `mod` pow2_bits w = x + o * pow2_bits w) as Hm.
+    { subst o. case_bool_decide.
+      - symmetry. apply (Z.mod_unique _ _ (-1)); [left|]; subst x; lia.
+      - rewrite Z.mod_small; subst x; lia. }
+    vlwp_bind ((#_ - #_ - #_) `mod` #_)%E. vlwp_op. vlwp_op. vlwp_op.
+    iApply (vlwp_value _ _ _ (LitV _)).
+    iAssert (vlwp tid E (App (of_val ok) [ #(x `mod` pow2_bits w); #o]) Φ)%I
+      with "[H]" as "H".
+    { iApply ("H" $! (integer_of (x `mod` pow2_bits w) Hl) (integer_of o Ho)).
+      iPureIntro. apply Nat2Z.inj. rewrite /nat_of /=.
+      assert (0 ≤ x `mod` pow2_bits w) by (apply Z.mod_pos_bound; lia).
+      assert (0 ≤ o) by (subst o; case_bool_decide; lia).
+      rewrite !Nat2Z.inj_add Nat2Z.inj_mul !Z2Nat.id; [|lia..].
+      rewrite Hm. subst x. lia. }
+    vlwp_bind (if: #_ - #_ - #_ < #0 then #1 else #0)%E.
+    vlwp_op. vlwp_op. vlwp_op. subst o x.
+    destruct (bool_decide (int_of a - int_of b - int_of c < 0)); vlwp_if;
+      by iApply (vlwp_value _ _ _ (LitV _)).
   Qed.
 End widths.

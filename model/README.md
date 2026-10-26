@@ -1809,6 +1809,12 @@ width. `Print Assumptions` says "Closed under the global context" of each.
 | `shr` | `shr_spec` | The operator. |
 | `shl_checked`, `shr_checked` | `shl_checked_spec`, `shr_checked_spec` | `shift_checked` around the exact form. |
 | `convert`, `convert_checked`, `convert_wrap` | `convert_spec`, `convert_checked_spec`, `convert_wrap_spec` | Nothing, `checked`, `wrap`. |
+| `not` | `not_spec` | `XorOp` with all ones, then `wrap`. |
+| `popcount`, `clz`, `ctz` | `popcount_spec`, `clz_spec`, `ctz_spec` | The operator at the width. |
+| `bswap`, `bitreverse` | `bswap_spec`, `bitreverse_spec` | The operator at the width, then `wrap`. |
+| `min`, `max` | `min_spec`, `max_spec` | A comparison. |
+| `rotate_left`, `rotate_right` | `rotate_left_spec`, `rotate_right_spec` | The count modulo the width, then `rotate`. |
+| `mul_wide`, `add_carry`, `sub_borrow` | `mul_wide_spec`, `add_carry_spec`, `sub_borrow_spec` | The operator, then a call of `ok` with the low word and the high word. |
 
 `nat_low_byte` and `bytes_from_numbers` of `bytes.lus` are proved in
 `widths.v` too, with `pattern_from_numbers`, `integer_bytes_num_bytes`
@@ -1846,6 +1852,26 @@ What each row says, where the name does not:
   low bits are `bitwise` of the prelude on the low bits of the operands
   (`bitwise_bits_op`, `bits_pattern`). `bitwise` is the function of the
   prelude, written again bit by bit.
+- **The counts of bits and the orders of bytes and of bits.** The machine
+  has five more operators, which read the low `n` bits of a word, `n` the
+  second operand: `CtpopOp`, `CtlzOp`, `CttzOp`, `BswapOp` and
+  `BitrevOp`, each a function of `Z` of its own in `lang.v` (`ctpop_z`,
+  `ctlz_z`, `cttz_z`, `reverse_z`), as LLVM states each intrinsic at a
+  width. Each reads the low bits alone (`ctpop_low` and the like), and on
+  them each is the function of the prelude written again over `nat`
+  (`ones_ctpop`, `leading_zeros_ctlz`, `trailing_zeros_cttz`,
+  `reverse_digits_reverse`). A count is a value of every type of the width
+  (`count_range`).
+- **A rotation** is the pattern shifted left by the count and right by the
+  width less it, added, and brought into the range: the bits a shift left
+  pushes past the width come back at the bottom (`rotation_mod`). The
+  count is the pattern of the second operand modulo the width, so every
+  count is valid. `int_lesser` and `int_greater` of the prelude are read as
+  `Z.min` and `Z.max`.
+- **The two words** of `mul_wide`, `add_carry` and `sub_borrow` are the
+  whole result modulo `2 ^ bits` and its quotient by it, or the borrow.
+  The model has no value of two words, so each ends in a call of `ok` with
+  the two, as a checked form ends in a call.
 - **The shifts.** A shift left is the operator and then `wrap`. A shift
   right is the operator alone: it rounds down, so it keeps the sign, and
   its word is in the range (`shr_range`). `shl_spec` and `shr_spec` do not

@@ -287,6 +287,28 @@ Global Instance pure_shr (z k : Z) 𝓥 :
   PureExec (0 ≤ k) 1 (BinOp ShrOp #z #k at 𝓥) (#(Z.shiftr z k) at 𝓥).
 Proof. solve_pure_exec. Qed.
 
+(* The counts of bits and the orders of bytes and of bits, at a width. *)
+Global Instance pure_ctpop (z n : Z) 𝓥 :
+  PureExec (0 ≤ n) 1 (BinOp CtpopOp #z #n at 𝓥) (#(ctpop_z (Z.to_nat n) z) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_ctlz (z n : Z) 𝓥 :
+  PureExec (0 ≤ n) 1 (BinOp CtlzOp #z #n at 𝓥) (#(ctlz_z (Z.to_nat n) z) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_cttz (z n : Z) 𝓥 :
+  PureExec (0 ≤ n) 1 (BinOp CttzOp #z #n at 𝓥) (#(cttz_z (Z.to_nat n) z) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_bswap (z n : Z) 𝓥 :
+  PureExec (0 ≤ n) 1 (BinOp BswapOp #z #n at 𝓥)
+    (#(reverse_z 8 (Z.to_nat (n `div` 8)) z) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
+Global Instance pure_bitrev (z n : Z) 𝓥 :
+  PureExec (0 ≤ n) 1 (BinOp BitrevOp #z #n at 𝓥) (#(reverse_z 1 (Z.to_nat n) z) at 𝓥).
+Proof. solve_pure_exec. Qed.
+
 Global Instance pure_offset (l : loc) (z : Z) 𝓥 :
   PureExec True 1 (#l +ₗ #z at 𝓥) (#(l >> Z.to_nat z) at 𝓥).
 Proof. solve_pure_exec. Qed.

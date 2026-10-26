@@ -292,6 +292,24 @@ Print Assumptions widths.shr_checked_spec.
 Print Assumptions widths.convert_spec.
 Print Assumptions widths.convert_checked_spec.
 Print Assumptions widths.convert_wrap_spec.
+Print Assumptions widths.ones_ctpop.
+Print Assumptions widths.leading_zeros_ctlz.
+Print Assumptions widths.trailing_zeros_cttz.
+Print Assumptions widths.reverse_digits_reverse.
+Print Assumptions widths.rotation_mod.
+Print Assumptions widths.not_spec.
+Print Assumptions widths.popcount_spec.
+Print Assumptions widths.clz_spec.
+Print Assumptions widths.ctz_spec.
+Print Assumptions widths.bswap_spec.
+Print Assumptions widths.bitreverse_spec.
+Print Assumptions widths.min_spec.
+Print Assumptions widths.max_spec.
+Print Assumptions widths.rotate_left_spec.
+Print Assumptions widths.rotate_right_spec.
+Print Assumptions widths.mul_wide_spec.
+Print Assumptions widths.add_carry_spec.
+Print Assumptions widths.sub_borrow_spec.
 
 (** The bytes of an integer, of [std/bytes.lus]. *)
 Print Assumptions widths.nat_low_byte.
