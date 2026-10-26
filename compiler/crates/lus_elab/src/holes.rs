@@ -2209,7 +2209,7 @@ impl Decide<'_> {
                 }
             },
         };
-        Ok(Ok(under_the_binders(cx, parts, term)?))
+        Ok(Ok(under_the_binders(cx, scope, parts, term)?))
     }
 
     /// The proof of an equality goal, as a term under the binders of the
@@ -6544,15 +6544,16 @@ pub fn binder_order(mentions: &BTreeMap<Lvl, Vec<Lvl>>) -> Option<Vec<Lvl>> {
 
 /// The environment that reads every local as what a branch defined it to be,
 /// with each definition itself read the same way. One round reads one more
-/// layer of definitions.
-fn unfolding_env(cx: &mut Cx, depth: Lvl) -> Result<Env, CoreError> {
+/// layer of definitions. With it, the locals below `depth` that a
+/// definition names, read off the terms of the first round.
+fn unfolding_env(cx: &mut Cx, depth: Lvl) -> Result<(Env, BTreeSet<Lvl>), CoreError> {
     let defined: Vec<Lvl> = (0..depth.0)
         .map(Lvl)
         .filter(|level| cx.def(*level).is_some())
         .collect();
     // With no definition every local reads as itself.
     if defined.is_empty() {
-        return Ok(fresh_env(depth));
+        return Ok((fresh_env(depth), BTreeSet::new()));
     }
     let mut current: Vec<Value> = (0..depth.0)
         .map(|at| {
@@ -6565,21 +6566,31 @@ fn unfolding_env(cx: &mut Cx, depth: Lvl) -> Result<Env, CoreError> {
     // chain of them is no longer than their number: that many rounds read
     // every layer. Once no definition names a defined local, a round reads
     // each one where every local it names is itself, and writes it back
-    // as it was, so the rounds stop there.
+    // as it was, so the rounds stop there. The first round writes each
+    // definition as it stands, so what it names is read there.
+    let mut named_by_defs: Option<BTreeSet<Lvl>> = None;
     for _ in 0..defined.len() {
         let mut written = Vec::with_capacity(defined.len());
         let mut deeper = false;
+        let mut named_here = named_by_defs.is_none().then(BTreeSet::new);
         for &level in &defined {
             let Some(value) = current.get(level.0 as usize) else {
                 continue;
             };
             let term = quote(cx, depth, value, QuoteMode::Folded)?;
-            if !deeper {
+            if let Some(named_here) = &mut named_here {
+                let named = levels_named(cx, depth, term)?;
+                deeper = deeper || named.iter().any(|named| defined.contains(named));
+                named_here.extend(named);
+            } else if !deeper {
                 deeper = levels_named(cx, depth, term)?
                     .iter()
                     .any(|named| defined.contains(named));
             }
             written.push((level, term));
+        }
+        if let Some(named_here) = named_here {
+            named_by_defs = Some(named_here);
         }
         if !deeper {
             break;
@@ -6596,7 +6607,7 @@ fn unfolding_env(cx: &mut Cx, depth: Lvl) -> Result<Env, CoreError> {
         read_as_written(cx, depth, &defined, &current),
         "a round past the last layer of definitions changed one"
     );
-    Ok(env_of(&current))
+    Ok((env_of(&current), named_by_defs.unwrap_or_default()))
 }
 
 /// Whether one more round of [`unfolding_env`] writes every definition as
@@ -6643,19 +6654,6 @@ fn levels_named(cx: &Cx, depth: Lvl, term: TermId) -> Result<BTreeSet<Lvl>, Core
         .into_iter()
         .filter_map(|ix| depth.0.checked_sub(ix.saturating_add(1)).map(Lvl))
         .collect())
-}
-
-/// The locals below `depth` that the definition of a branch names.
-fn named_by_defs(cx: &mut Cx, depth: Lvl) -> Result<BTreeSet<Lvl>, CoreError> {
-    let mut found = BTreeSet::new();
-    for at in 0..depth.0 {
-        let Some(value) = cx.def(Lvl(at)).cloned() else {
-            continue;
-        };
-        let term = quote(cx, depth, &value, QuoteMode::Folded)?;
-        found.extend(levels_named(cx, depth, term)?);
-    }
-    Ok(found)
 }
 
 /// The locals among the open ones of `read` that a term at `depth`, as
@@ -6897,12 +6895,11 @@ fn closing(
     let read = match kept {
         Some(read) => read,
         None => {
-            let unfold = unfolding_env(cx, depth)?;
+            let (unfold, named_by_defs) = unfolding_env(cx, depth)?;
             let open: Vec<Lvl> = (0..depth.0)
                 .map(Lvl)
                 .filter(|level| cx.def(*level).is_none())
                 .collect();
-            let named_by_defs = named_by_defs(cx, depth)?;
             let read = Rc::new(Unfolded {
                 unfold,
                 open,
@@ -7208,9 +7205,10 @@ fn decided_closed(
     if scope.arity.0 == 0 {
         return eval_at(cx, &Env::empty(), body, 0);
     }
+    // The body applies a decided hole to locals, and its proof was closed
+    // when the hole was written: there is no `cong` or `cast` left to close.
     let binders = scope_binders(cx, scope, scope.arity)?;
     let telescope = cx.store_mut().add_telescope(&binders);
-    let body = closed_under_scope(cx, scope, body);
     let function = cx
         .store_mut()
         .add(Term::Lam(telescope, body), Origin::CHECKER);
@@ -8000,7 +7998,7 @@ impl Decide<'_> {
             Err(why) => {
                 let goal = scope.goal.clone();
                 match self.by_a_contradiction(cx, scope, &goal, parts)? {
-                    Some(term) => Ok(under_the_binders(cx, parts, term)?),
+                    Some(term) => Ok(under_the_binders(cx, scope, parts, term)?),
                     None => {
                         // The goal `Empty` itself is read by 3.2 too: a
                         // hypothesis that two values differ, whose sides
@@ -8012,7 +8010,7 @@ impl Decide<'_> {
                             false => None,
                         };
                         match found {
-                            Some(term) => Ok(under_the_binders(cx, parts, term)?),
+                            Some(term) => Ok(under_the_binders(cx, scope, parts, term)?),
                             None => Err(why),
                         }
                     }
@@ -8643,11 +8641,16 @@ fn no_branch(
 
 /// The value a metavariable takes for a proof written under its binders:
 /// the metavariable stands for a function of them, so the term goes under a
-/// lambda over them.
-fn under_the_binders(cx: &mut Cx, parts: &Parts, term: TermId) -> Result<Value, CoreError> {
+/// lambda over them. The scope holds the types of those binders.
+fn under_the_binders(
+    cx: &mut Cx,
+    scope: &Scope,
+    parts: &Parts,
+    term: TermId,
+) -> Result<Value, CoreError> {
     let term = match parts.telescope {
         Some(telescope) if !parts.names.is_empty() => {
-            let term = closed_under(cx, telescope, term);
+            let term = closed_under_scope(cx, scope, term);
             cx.store_mut()
                 .add(Term::Lam(telescope, term), Origin::CHECKER)
         }
@@ -8750,7 +8753,7 @@ impl Decide<'_> {
                 .store_mut()
                 .add(Term::Lam(telescope, term), Origin::CHECKER);
         }
-        Ok(Some(under_the_binders(cx, parts, term)?))
+        Ok(Some(under_the_binders(cx, &scope, parts, term)?))
     }
 
     /// A proof of `Empty` under the binders of the scope, from a
