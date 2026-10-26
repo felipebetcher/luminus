@@ -1,5 +1,5 @@
 // scan.lus
-// A byte scan: 2,000 passes over a block of 1 MiB of random bytes, each of
+// A byte scan: 1,000 passes over a block of 1 MiB of random bytes, each of
 // which counts the bytes equal to one value, as a loop of memchr would.
 //
 // What the types say and C does not: each read is inside the block, and the
@@ -31,7 +31,7 @@ count_of = function (
 
 main = function (host: Host) -> (host) {
     open_heap();
-    inputs: Array(u64, 2) = [1048576, 2000];
+    inputs: Array(u64, 2) = [1048576, 1000];
     count = inputs[0];
     passes = inputs[1];
     .Some(value = (at = values)) = memory.alloc_array(count, T = u8).made else {

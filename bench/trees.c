@@ -1,6 +1,6 @@
 // trees.c
 // Binary trees: a perfect tree of depth 16 made node by node, counted and
-// freed, 160 times, as trees.lus.
+// freed, 80 times, as trees.lus.
 
 #include "bench.h"
 
@@ -44,7 +44,7 @@ static void release(struct node *node) {
 
 int main(void) {
     uint64_t depth = 16;
-    uint64_t passes = 160;
+    uint64_t passes = 80;
     uint64_t total = 0;
     for (uint64_t p = 0; p < passes; p++) {
         struct node *tree = make(depth);

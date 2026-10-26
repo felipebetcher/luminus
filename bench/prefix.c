@@ -1,5 +1,5 @@
 // prefix.c
-// Prefix sums: 25,000 passes over a block of 65,536 words of 32 bits, as
+// Prefix sums: 12,000 passes over a block of 65,536 words of 32 bits, as
 // prefix.lus.
 
 #include "bench.h"
@@ -14,7 +14,7 @@ static void prefix(uint64_t *sums, const uint32_t *values, uint64_t count) {
 
 int main(void) {
     uint64_t count = 65536;
-    uint64_t passes = 25000;
+    uint64_t passes = 12000;
     uint32_t *values = malloc(count * sizeof *values);
     uint64_t *sums = malloc(count * sizeof *sums);
     if (values == NULL || sums == NULL) {

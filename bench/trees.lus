@@ -1,6 +1,6 @@
 // trees.lus
 // Binary trees, as the Benchmarks Game has them: a perfect tree of depth 16
-// is made, node by node, walked to count its nodes, and freed, 160 times.
+// is made, node by node, walked to count its nodes, and freed, 80 times.
 // Each node is a malloc and a free, as in C.
 //
 // A node holds the addresses of its two children, and no right to them: the
@@ -88,7 +88,7 @@ release = function (state: Heap, tree: Option(Ref(Node)), holds: Holds(tree)) ->
 
 main = function (host: Host) -> (host) {
     open_heap();
-    inputs: Array(u64, 2) = [16, 160];
+    inputs: Array(u64, 2) = [16, 80];
     depth = inputs[0];
     passes = inputs[1];
     total: u64 = loop (p: u64 = 0, total: u64 = 0) {

@@ -1,5 +1,5 @@
 // crc.c
-// CRC-32 of 1 MiB of random bytes, 300 times, as crc.lus.
+// CRC-32 of 1 MiB of random bytes, 150 times, as crc.lus.
 
 #include "bench.h"
 
@@ -25,7 +25,7 @@ int main(void) {
     uint32_t table[256];
     fill_table(table);
     uint64_t count = 1048576;
-    uint64_t passes = 300;
+    uint64_t passes = 150;
     uint8_t *values = malloc(count);
     if (values == NULL) {
         return 1;

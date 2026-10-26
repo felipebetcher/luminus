@@ -77,19 +77,19 @@ for name in "$@"; do
             >> "$OUT/now"
     done
 done
-# One row for each program: millions of instructions of each build, how many
-# times C's the Luminus build retires, how many times the build with facts the
-# build without them retires, and the median user time in milliseconds.
+# One row for each program: millions of instructions (Mi) of each build, the
+# instructions of the Luminus build over those of C and over those of the
+# build without facts, and the median user time in milliseconds.
 table() {
     awk '
         { n[$1] = 1; ins[$1, $2] = $3; ms[$1, $2] = $4; ins["total", $2] += $3; ms["total", $2] += $4 }
         !seen[$1]++ { order[++count] = $1 }
         END {
             order[++count] = "total"
-            printf "%-14s %10s %10s %10s %7s %7s   %7s %7s %7s\n", "", "Mi lus", "Mi bare", "Mi C", "lus/C", "lus/bare", "ms lus", "ms bare", "ms C"
+            printf "%-10s %10s %10s %10s %8s %8s %8s %8s %8s\n", "", "Mi lus", "Mi bare", "Mi C", "lus/C", "lus/bare", "ms lus", "ms bare", "ms C"
             for (k = 1; k <= count; k++) {
                 p = order[k]
-                printf "%-14s %10.1f %10.1f %10.1f %7.3f %7.3f   %7d %7d %7d\n", p,
+                printf "%-10s %10.1f %10.1f %10.1f %8.3f %8.3f %8d %8d %8d\n", p,
                     ins[p, "lus"] / 1e6, ins[p, "bare"] / 1e6, ins[p, "c"] / 1e6,
                     ins[p, "lus"] / ins[p, "c"], ins[p, "lus"] / ins[p, "bare"],
                     ms[p, "lus"], ms[p, "bare"], ms[p, "c"]

@@ -1,5 +1,5 @@
 // crc.lus
-// CRC-32 of 1 MiB of random bytes, 300 times, a byte at a time through a
+// CRC-32 of 1 MiB of random bytes, 150 times, a byte at a time through a
 // table of 256 words.
 //
 // The table is built when the program starts, in the frame of main, as C
@@ -64,7 +64,7 @@ main = function (host: Host) -> (host) {
     open_heap();
     table: Array(u32, 256) = [0; 256];
     (cells = entries, filled = full) = fill_table(table = table.ref);
-    inputs: Array(u64, 2) = [1048576, 300];
+    inputs: Array(u64, 2) = [1048576, 150];
     count = inputs[0];
     passes = inputs[1];
     .Some(value = (at = values)) = memory.alloc_array(count, T = u8).made else {

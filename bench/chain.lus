@@ -1,5 +1,5 @@
 // chain.lus
-// A linked stack of std/chain.lus: a million numbers pushed and popped, 30
+// A linked stack of std/chain.lus: a million numbers pushed and popped, 15
 // times. Each push is a malloc and each pop a free, as in C.
 //
 // chain.lus gives no walk over a stack that keeps it: its chain of tokens is
@@ -58,7 +58,7 @@ shorter = function (items: List(u64), some: Lt(0, length(items)))
 
 main = function (host: Host) -> (host) {
     open_heap();
-    inputs: Array(u64, 2) = [1000000, 30];
+    inputs: Array(u64, 2) = [1000000, 15];
     count = inputs[0];
     passes = inputs[1];
     total: u64 = loop (p: u64 = 0, total: u64 = 0) {

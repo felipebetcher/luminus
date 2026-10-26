@@ -1,5 +1,5 @@
 // chain.c
-// A linked stack: a million numbers pushed and popped, 30 times, as
+// A linked stack: a million numbers pushed and popped, 15 times, as
 // chain.lus.
 
 #include "bench.h"
@@ -11,7 +11,7 @@ struct node {
 
 int main(void) {
     uint64_t count = 1000000;
-    uint64_t passes = 30;
+    uint64_t passes = 15;
     uint64_t total = 0;
     for (uint64_t p = 0; p < passes; p++) {
         struct node *head = NULL;

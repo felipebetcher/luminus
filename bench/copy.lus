@@ -1,5 +1,5 @@
 // copy.lus
-// Copy and set: 40,000 passes over two blocks of 65,536 words. Each pass sets
+// Copy and set: 20,000 passes over two blocks of 65,536 words. Each pass sets
 // every word of the target to the number of the pass, reads one, copies the source over
 // the target, and reads one: the loops of memset and memcpy.
 //
@@ -64,7 +64,7 @@ copy = function (
 
 main = function (host: Host) -> (host) {
     open_heap();
-    inputs: Array(u64, 2) = [65536, 40000];
+    inputs: Array(u64, 2) = [65536, 20000];
     count = inputs[0];
     passes = inputs[1];
     .Some(value = (at = source)) = memory.alloc_array(count, T = u64).made else {

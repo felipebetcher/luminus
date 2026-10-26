@@ -1,5 +1,5 @@
 // sieve.c
-// The sieve of Eratosthenes over the numbers below 2^21, 300 times, as
+// The sieve of Eratosthenes over the numbers below 2^21, 150 times, as
 // sieve.lus.
 
 #include "bench.h"
@@ -26,7 +26,7 @@ static uint64_t sieve(uint8_t *flags, uint64_t count) {
 
 int main(void) {
     uint64_t count = 2097152;
-    uint64_t passes = 300;
+    uint64_t passes = 150;
     uint8_t *flags = malloc(count);
     if (flags == NULL) {
         return 1;

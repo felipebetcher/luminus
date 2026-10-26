@@ -1,5 +1,5 @@
 // prefix.lus
-// Prefix sums: 25,000 passes over a block of 65,536 words of 32 bits, each
+// Prefix sums: 12,000 passes over a block of 65,536 words of 32 bits, each
 // of which writes the running sums into a block of 64-bit words, then reads
 // one and changes one input.
 //
@@ -46,7 +46,7 @@ prefix = function (
 
 main = function (host: Host) -> (host) {
     open_heap();
-    inputs: Array(u64, 2) = [65536, 25000];
+    inputs: Array(u64, 2) = [65536, 12000];
     count = inputs[0];
     passes = inputs[1];
     .Some(value = (at = values)) = memory.alloc_array(count, T = u32).made else {

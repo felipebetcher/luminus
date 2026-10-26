@@ -1,5 +1,5 @@
 // sieve.lus
-// The sieve of Eratosthenes over the numbers below 2^21, 300 times.
+// The sieve of Eratosthenes over the numbers below 2^21, 150 times.
 //
 // What the types say and C does not: each index is inside the block, and
 // `j + i` does not wrap. `i * i` is a product of two variables, which the
@@ -95,7 +95,7 @@ sieve = function (
 
 main = function (host: Host) -> (host) {
     open_heap();
-    inputs: Array(u64, 2) = [2097152, 300];
+    inputs: Array(u64, 2) = [2097152, 150];
     count = inputs[0];
     passes = inputs[1];
     .Some(value = (at = flags)) = memory.alloc_array(count, T = u8).made else {

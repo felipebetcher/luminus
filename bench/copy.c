@@ -1,5 +1,5 @@
 // copy.c
-// Copy and set: 40,000 passes over two blocks of 65,536 words, as copy.lus.
+// Copy and set: 20,000 passes over two blocks of 65,536 words, as copy.lus.
 
 #include "bench.h"
 
@@ -17,7 +17,7 @@ static void copy(uint64_t *target, const uint64_t *source, uint64_t count) {
 
 int main(void) {
     uint64_t count = 65536;
-    uint64_t passes = 40000;
+    uint64_t passes = 20000;
     uint64_t *source = malloc(count * sizeof *source);
     uint64_t *target = malloc(count * sizeof *target);
     if (source == NULL || target == NULL) {
