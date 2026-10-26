@@ -5,7 +5,7 @@
 //! reason. Only the elaboration knows the places and the names, so the text
 //! of each error is made here.
 
-use lus_backend::lower::{ErasedUse, LowerError, NoLayout};
+use lus_backend::lower::{ErasedUse, LowerError, NoLayout, VariadicWrong};
 use lus_backend::rir::{CType, Ty};
 use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_core::signature::GlobalKind;
@@ -260,11 +260,12 @@ pub(crate) fn diagnostic(
             symbol,
             first,
             second,
+            variadic: [was, now],
         } => Diagnostic::new(code, at(*origin), format!("`{symbol}`"))
             .with_data("symbol", Data::str(symbol.clone()))
             .with_data("declared", Data::str(global_name(*declared)))
-            .with_data("first", Data::str(c_signature(first)))
-            .with_data("second", Data::str(c_signature(second))),
+            .with_data("first", Data::str(c_signature(first, *was)))
+            .with_data("second", Data::str(c_signature(second, *now))),
         LowerError::ArrayToC { origin, declared } => Diagnostic::new(
             code,
             at(*origin),
@@ -281,6 +282,26 @@ pub(crate) fn diagnostic(
             format!(
                 "`{}` takes or gives a code address, and C calls with its own convention, \
                  which a function of the program does not have",
+                global_name(*declared)
+            ),
+        )
+        .with_data("declared", Data::str(global_name(*declared))),
+        LowerError::Variadic {
+            origin,
+            declared,
+            wrong,
+        } => Diagnostic::new(
+            code,
+            at(*origin),
+            variadic_message(run, &global_name(*declared), *declared, *wrong),
+        )
+        .with_data("declared", Data::str(global_name(*declared))),
+        LowerError::DeclaredAsValue { origin, declared } => Diagnostic::new(
+            code,
+            at(*origin),
+            format!(
+                "`{}` is a C function: call it, or wrap the call in a function of the \
+                 program, whose value has the program's convention",
                 global_name(*declared)
             ),
         )
@@ -336,6 +357,58 @@ fn erased_at_instance_message(
     }
 }
 
+/// What LUS6013 says: what the declared C function takes where C does not
+/// pass it, and what to write instead (`lang.md` 5).
+fn variadic_message(
+    run: &Elaboration,
+    declared: &str,
+    global: GlobalId,
+    wrong: VariadicWrong,
+) -> String {
+    let binder = |index: usize| binder_name(run, global, index);
+    match wrong {
+        VariadicWrong::NoFixed => format!(
+            "`{declared}` has no parameter with a size before `...`, and C reads the arguments \
+             of `...` from one that has: put one there"
+        ),
+        VariadicWrong::Nothing(index) => format!(
+            "`{}` after `...` of `{declared}` crosses to C as nothing: put a token or an \
+             erased binder before `...`",
+            binder(index)
+        ),
+        VariadicWrong::Promoted(index) => format!(
+            "`{}` after `...` of `{declared}` is narrower than 32 bits, and C promotes it to \
+             `int` before the call: write `u32` or `i32`, or a wider integer",
+            binder(index)
+        ),
+        VariadicWrong::Struct(index) => format!(
+            "`{}` after `...` of `{declared}` is a struct, which each target passes there in a \
+             way of its own: pass its address",
+            binder(index)
+        ),
+        VariadicWrong::FixedStruct => format!(
+            "`{declared}` has `...`, and takes or gives a struct by value before it: pass its \
+             address"
+        ),
+    }
+}
+
+/// The name of a binder of the type of a global, by its position.
+fn binder_name(run: &Elaboration, global: GlobalId, index: usize) -> String {
+    let cx = run.ctx().cx();
+    let name = cx
+        .signature()
+        .global(global)
+        .and_then(|decl| cx.store().term(decl.ty))
+        .and_then(|ty| match ty {
+            Term::Pi(binders, _, _) => cx.store().telescope(binders),
+            _ => None,
+        })
+        .and_then(|binders| binders.get(index))
+        .map(|binder| binder.name);
+    name.map_or_else(|| "_".to_string(), |name| run.ctx().text_of(name))
+}
+
 /// The code of `lang.md` section 8 that an error of the lowering is. The
 /// lowering answers with data and names no code, so each of its errors is
 /// given its code here and nowhere else.
@@ -350,6 +423,8 @@ pub(crate) fn code_of(error: &LowerError) -> Code {
         LowerError::ErasedAtInstance { .. } => codes::ERASED_AT_AN_INSTANCE,
         LowerError::ArrayToC { .. } => codes::ARRAY_TO_C_BY_VALUE,
         LowerError::CodeToC { .. } => codes::CODE_TO_C,
+        LowerError::Variadic { .. } => codes::VARIADIC_TAKES_WHAT_C_DOES_NOT_PASS,
+        LowerError::DeclaredAsValue { .. } => codes::C_FUNCTION_AS_A_VALUE,
         LowerError::TooDeep { .. } => codes::TERM_TOO_DEEP,
         // A generic body that reads a binder no argument of class `0` erases
         // is one the checker should have refused: a defect, not the
@@ -436,8 +511,11 @@ fn no_layout_message(
 
 /// The C type of a symbol as `(params) -> result`. A struct or a variant is
 /// written by its number: the program that would name it was not made.
-fn c_signature((params, result): &(Vec<CType>, Option<CType>)) -> String {
-    let params: Vec<String> = params.iter().map(|ctype| c_type(*ctype)).collect();
+fn c_signature((params, result): &(Vec<CType>, Option<CType>), variadic: bool) -> String {
+    let mut params: Vec<String> = params.iter().map(|ctype| c_type(*ctype)).collect();
+    if variadic {
+        params.push("...".to_string());
+    }
     match result {
         Some(result) => format!("({}) -> {}", params.join(", "), c_type(*result)),
         None => format!("({})", params.join(", ")),
@@ -801,6 +879,7 @@ pub flip = function (b: Bit) -> Bit {
                     symbol: "puts".to_string(),
                     first: (vec![CType::Leaf(Ty::Ptr)], Some(CType::Int)),
                     second: (vec![CType::Leaf(Ty::Ptr)], None),
+                    variadic: [false, false],
                 },
                 codes::EXTERN_SYMBOL_HAS_TWO_C_TYPES,
             ),
@@ -828,6 +907,21 @@ pub flip = function (b: Bit) -> Bit {
                 },
                 codes::CODE_TO_C,
             ),
+            (
+                LowerError::Variadic {
+                    origin: at,
+                    declared: GlobalId::new(0),
+                    wrong: VariadicWrong::NoFixed,
+                },
+                codes::VARIADIC_TAKES_WHAT_C_DOES_NOT_PASS,
+            ),
+            (
+                LowerError::DeclaredAsValue {
+                    origin: at,
+                    declared: GlobalId::new(0),
+                },
+                codes::C_FUNCTION_AS_A_VALUE,
+            ),
             (LowerError::TooDeep { origin: at }, codes::TERM_TOO_DEEP),
             (
                 LowerError::ErasedBinder {
@@ -852,10 +946,11 @@ pub flip = function (b: Bit) -> Bit {
     #[test]
     fn a_c_signature_is_written_as_the_text_form_writes_a_symbol() {
         let first = (vec![CType::Leaf(Ty::Ptr)], Some(CType::Int));
-        assert_eq!(c_signature(&first), "(ptr) -> int");
+        assert_eq!(c_signature(&first, false), "(ptr) -> int");
         let reader = (vec![CType::ConstPtr], Some(CType::Int));
-        assert_eq!(c_signature(&reader), "(const ptr) -> int");
-        assert_ne!(c_signature(&reader), c_signature(&first));
+        assert_eq!(c_signature(&reader, false), "(const ptr) -> int");
+        assert_ne!(c_signature(&reader, false), c_signature(&first, false));
+        assert_eq!(c_signature(&first, true), "(ptr, ...) -> int");
         let second = (
             vec![
                 CType::Leaf(Ty::I64),
@@ -865,7 +960,10 @@ pub flip = function (b: Bit) -> Bit {
             ],
             None,
         );
-        assert_eq!(c_signature(&second), "(i64, code, struct ?2, variant ?1)");
+        assert_eq!(
+            c_signature(&second, false),
+            "(i64, code, struct ?2, variant ?1)"
+        );
     }
 
     /// The kernel keeps its own list of the declared types of the backend's

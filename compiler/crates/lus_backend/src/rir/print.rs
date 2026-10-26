@@ -69,11 +69,14 @@ pub fn print_program(program: &Program) -> String {
     for symbol in &program.symbols {
         out.push_str("symbol ");
         out.push_str(&symbol.name);
-        let params: Vec<String> = symbol
+        let mut params: Vec<String> = symbol
             .params
             .iter()
             .map(|ctype| ctype_text(program, *ctype))
             .collect();
+        if symbol.variadic {
+            params.push("...".to_string());
+        }
         let _ = write!(out, "({})", params.join(", "));
         if let Some(result) = symbol.result {
             let _ = write!(out, " -> {}", ctype_text(program, result));
@@ -1014,6 +1017,7 @@ mod tests {
         program.symbols.push(crate::rir::Symbol {
             name: "exit".to_string(),
             params: vec![CType::Int],
+            variadic: false,
             result: None,
         });
         assert_eq!(print_program(&program), "symbol exit(int)\n");
@@ -1025,6 +1029,7 @@ mod tests {
         program.symbols.push(crate::rir::Symbol {
             name: "puts".to_string(),
             params: vec![CType::Leaf(Ty::Ptr)],
+            variadic: false,
             result: Some(CType::Int),
         });
         assert_eq!(print_program(&program), "symbol puts(ptr) -> int\n");

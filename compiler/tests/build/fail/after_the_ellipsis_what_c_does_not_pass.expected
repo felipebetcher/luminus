@@ -1,0 +1,49 @@
+error[LUS6013]: a C function with `...` takes what C does not pass there: `mode` after `...` of `main.narrow` is narrower than 32 bits, and C promotes it to `int` before the call: write `u32` or `i32`, or a wider integer
+  --> compiler/tests/build/fail/after_the_ellipsis_what_c_does_not_pass/main.lus:21:32
+   |
+21 | a = function (d: i32) -> i32 { narrow(descriptor = d, mode = 420).result };   //~ ERROR LUS6013
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = declared: main.narrow
+
+error[LUS6013]: a C function with `...` takes what C does not pass there: `small` after `...` of `main.byte` is narrower than 32 bits, and C promotes it to `int` before the call: write `u32` or `i32`, or a wider integer
+  --> compiler/tests/build/fail/after_the_ellipsis_what_c_does_not_pass/main.lus:22:32
+   |
+22 | b = function (d: i32) -> i32 { byte(descriptor = d, small = 1).result };   //~ ERROR LUS6013
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = declared: main.byte
+
+error[LUS6013]: a C function with `...` takes what C does not pass there: `flag` after `...` of `main.decision` is narrower than 32 bits, and C promotes it to `int` before the call: write `u32` or `i32`, or a wider integer
+  --> compiler/tests/build/fail/after_the_ellipsis_what_c_does_not_pass/main.lus:23:32
+   |
+23 | c = function (d: i32) -> i32 { decision(descriptor = d, flag = .On).result };   //~ ERROR LUS6013
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = declared: main.decision
+
+error[LUS6013]: a C function with `...` takes what C does not pass there: `flag` after `...` of `main.erased` crosses to C as nothing: put a token or an erased binder before `...`
+  --> compiler/tests/build/fail/after_the_ellipsis_what_c_does_not_pass/main.lus:24:32
+   |
+24 | h = function (d: i32) -> i32 { erased(descriptor = d, flag = .Yes).result };   //~ ERROR LUS6013
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = declared: main.erased
+
+error[LUS6013]: a C function with `...` takes what C does not pass there: `pair` after `...` of `main.paired` is a struct, which each target passes there in a way of its own: pass its address
+  --> compiler/tests/build/fail/after_the_ellipsis_what_c_does_not_pass/main.lus:25:32
+   |
+25 | e = function (d: i32) -> i32 { paired(descriptor = d, pair = (a = 1, b = 2)).result };   //~ ERROR LUS6013
+   |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = declared: main.paired
+
+error[LUS6013]: a C function with `...` takes what C does not pass there: `host` after `...` of `main.token` crosses to C as nothing: put a token or an erased binder before `...`
+  --> compiler/tests/build/fail/after_the_ellipsis_what_c_does_not_pass/main.lus:28:5
+   |
+28 |     token(descriptor = d)   //~ ERROR LUS6013
+   |     ^^^^^^^^^^^^^^^^^^^^^
+   = declared: main.token
+
+error[LUS6013]: a C function with `...` takes what C does not pass there: `main.nothing_before` has no parameter with a size before `...`, and C reads the arguments of `...` from one that has: put one there
+  --> compiler/tests/build/fail/after_the_ellipsis_what_c_does_not_pass/main.lus:32:5
+   |
+32 |     nothing_before(value = 1)   //~ ERROR LUS6013
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^
+   = declared: main.nothing_before
+7 errors

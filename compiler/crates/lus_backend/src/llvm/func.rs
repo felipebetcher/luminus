@@ -172,6 +172,12 @@ struct CallText {
     head: String,
     /// What it gives back: `void`, one type, or a literal struct.
     ret: String,
+    /// The parameters of a C function written with `...`, as the call names
+    /// them after `ret`: `(ptr, i32, ...)`. Empty for any other function,
+    /// whose type LLVM reads off its arguments. LLVM passes what comes after
+    /// the fixed ones as the target passes the arguments of `...` only when
+    /// the call says so (`lang.md` 5).
+    shape: String,
     /// How the C ABI extends what it gives back, `zeroext` or `signext`, or
     /// nothing.
     extension: &'static str,
@@ -197,8 +203,8 @@ impl CallText {
             extension => format!("{extension} "),
         };
         format!(
-            "{} {attribute}{extension}{} {}({})",
-            self.head, self.ret, self.target, self.args
+            "{} {attribute}{extension}{}{} {}({})",
+            self.head, self.ret, self.shape, self.target, self.args
         )
     }
 }
@@ -1538,6 +1544,7 @@ impl<'a> Func<'a> {
         let call = CallText {
             head,
             ret: results_text(self.program, &results)?,
+            shape: String::new(),
             extension: "",
             noundef: true,
             target,
@@ -1618,6 +1625,7 @@ impl<'a> Func<'a> {
         let call = CallText {
             head: "call fastcc".to_string(),
             ret: results_text(self.program, results)?,
+            shape: String::new(),
             extension: "",
             noundef: true,
             target: self.operand(code)?,
@@ -1663,7 +1671,11 @@ impl<'a> Func<'a> {
             return Err(self.broken("a C symbol has a name the text form cannot write"));
         }
         no_code_across_c(program, found)?;
-        if args.len() != found.params.len() {
+        let fits = match found.variadic {
+            true => args.len() >= found.params.len(),
+            false => args.len() == found.params.len(),
+        };
+        if !fits {
             return Err(self.broken(format!(
                 "the symbol `{}` takes {} arguments and this call has {}",
                 found.name,
@@ -1671,6 +1683,7 @@ impl<'a> Func<'a> {
                 args.len()
             )));
         }
+        let (args, tail) = args.split_at(found.params.len());
         let target = self.layouts.target();
         let crossings = symbol_crossings(program, self.layouts, found)?;
         let opens = symbol_splits(program, self.layouts, found);
@@ -1680,6 +1693,21 @@ impl<'a> Func<'a> {
         let path = format!("b{}.i{number}", self.at);
         let mut list =
             self.c_argument_list(out, &path, &found.params, &crossings, &places, args)?;
+        // What a call passes after `...` is a word or an integer of 32 bits
+        // or more, of the type of its operand: LLVM's backend puts it where
+        // the target passes the arguments of `...` (`lang.md` 5).
+        for arg in tail {
+            let CArg::Leaf(value) = arg else {
+                return Err(self.broken("an argument after `...` is a struct"));
+            };
+            let ty = self.ty_of(*value)?;
+            let more = self.direct_argument(out, CType::Leaf(ty), *value)?;
+            list = if list.is_empty() {
+                more
+            } else {
+                format!("{list}, {more}")
+            };
+        }
         self.collected.symbols.insert(symbol.index());
 
         // Where the result goes, and what the call therefore gives back.
@@ -1727,9 +1755,21 @@ impl<'a> Func<'a> {
             Back::Direct(ctype) => ctype_extension(ctype),
             _ => "",
         };
+        let shape = match found.variadic {
+            true => {
+                let mut types = Vec::new();
+                for ctype in &found.params {
+                    types.push(ctype_text(program, *ctype)?);
+                }
+                types.push("...");
+                format!(" ({})", types.join(", "))
+            }
+            false => String::new(),
+        };
         let call = CallText {
             head: "call".to_string(),
             ret,
+            shape,
             extension,
             noundef: false,
             target: format!("@{}", found.name),
@@ -2137,6 +2177,7 @@ impl<'a> Func<'a> {
         let call = CallText {
             head: "musttail call tailcc".to_string(),
             ret: results_text(self.program, &callee.results)?,
+            shape: String::new(),
             extension: "",
             noundef: true,
             target: format!("@f.{}", callee.name),

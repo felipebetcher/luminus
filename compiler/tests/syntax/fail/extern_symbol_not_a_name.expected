@@ -1,0 +1,29 @@
+error[LUS0001]: syntax error: a C symbol is a name of C: letters, digits and `_`, and not first a digit
+ --> compiler/tests/syntax/fail/extern_symbol_not_a_name.lus:5:48
+  |
+5 | extern spaced: function (a: u64) -> (n: u64) = "two words";   //~ ERROR LUS0001
+  |                                                ^^^^^^^^^^^
+  = found: "two words"
+
+error[LUS0001]: syntax error: a C symbol is a name of C: letters, digits and `_`, and not first a digit
+ --> compiler/tests/syntax/fail/extern_symbol_not_a_name.lus:6:50
+  |
+6 | extern numbered: function (a: u64) -> (n: u64) = "1st";   //~ ERROR LUS0001
+  |                                                  ^^^^^
+  = found: "1st"
+
+error[LUS0001]: syntax error: a C symbol is a name of C: letters, digits and `_`, and not first a digit
+ --> compiler/tests/syntax/fail/extern_symbol_not_a_name.lus:7:47
+  |
+7 | extern empty: function (a: u64) -> (n: u64) = "";   //~ ERROR LUS0001
+  |                                               ^^
+  = found: ""
+
+error[LUS0001]: syntax error: found `open`, expected a string that names a C symbol
+ --> compiler/tests/syntax/fail/extern_symbol_not_a_name.lus:8:46
+  |
+8 | extern bare: function (a: u64) -> (n: u64) = open;   //~ ERROR LUS0001
+  |                                              ^^^^
+  = found: `open`
+  = expected: a string that names a C symbol
+4 errors

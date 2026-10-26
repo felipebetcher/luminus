@@ -123,6 +123,10 @@ when it is done.
 never fails: every input gives a tree.
 
 `lus_syntax::lexer::lex` makes the tokens of the text, ending in one `Eof`.
+Three dots are one token, `...`; the parser takes it once in the binder
+list of the function type that is the whole type of an `extern`, and
+reads the string after `=` of an `extern` as its C symbol (`lang.md` 2.1,
+2.2).
 A character that starts no token (LUS0002) and a string not closed on its
 line (LUS0003) become an error token with a diagnostic beside it. When the
 lexer reports one of the two, the file keeps the lexer's errors only, since
@@ -654,6 +658,8 @@ What the lowering refuses is one code each:
 | LUS6008 | A generic body that reads or matches on a binder its instance erases, where an argument of the instance is of class `0`. Where none is, the checker should have refused it, and it is LUS9003 |
 | LUS6010 | An array passed to C by value |
 | LUS6011 | A code address passed to C, on its own or in a field: C would call it with its own convention |
+| LUS6013 | A C function written with `...` given, after it, an integer under 32 bits, a byte, a variant, a struct, a token or nothing to pass; or nothing that crosses before it; or a struct before it or as its result |
+| LUS6014 | A declared C function named as a function value |
 | LUS9002 | Types nested more than 256 deep by value, or a term deeper than 10,000 |
 | LUS9003 | The lowering found its own data wrong |
 
@@ -667,11 +673,11 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime, by its class and its size, and what a `match` is at runtime. A token is erased |
 | `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type of several constructors held whole in memory, one that holds such an array, whose constructors hold more than 4,096 scalars together, or that needs no tag, has a variant of every leaf in memory, for its layout alone, with no tag where the type needs none |
-| `lower/body` | The body of one instance: a `match` is a switch, a `loop` a header and the jumps to it, which meet in one block first when there are several, so the loop has one back edge, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields, and the tail calls of a function to itself meet in one block first, as the jumps of a loop do |
+| `lower/body` | The body of one instance: a `match` is a switch, or the one branch taken where its scrutinee is closed over keys or names a top-level definition whose value is a constructor, a C function named as a value is LUS6014, a `loop` a header and the jumps to it, which meet in one block first when there are several, so the loop has one back edge, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields, and the tail calls of a function to itself meet in one block first, as the jumps of a loop do |
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes. A constructor held in memory is a struct of its fields, so an array held in it is in one piece |
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
-| `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011); the entries of threads |
+| `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011), under the symbol its declaration names after `=`; one written with `...` as a symbol of the C types before it, the binders after it what each call passes there (LUS6013); the entries of threads |
 | `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Ref` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
 
@@ -682,7 +688,9 @@ Struct layouts are for memory and for a struct passed to C. A constructor of
 a variant lists its leaves, and also the struct or array each field is in
 memory where one is. A program holds variants, layouts, C symbols, strings,
 static data (constants, and the cells of static memory), declared values,
-functions, exports and `main`.
+functions, exports and `main`. A C symbol written with `...` holds the C
+types before it, `symbol open(ptr, i32, ...) -> i32`, and a `callsymbol` of
+it passes one or more `i32`, `i64` or `ptr` operands after those.
 
 - `rir/print` and `rir/parse` are a text form that reads back as itself, so
   a test writes a program with no checker. `lus dump rir` prints it.
@@ -813,6 +821,13 @@ in it.
 - **A function of a cycle with more than three result scalars** writes its
   results through an address it is given.
 - **What C hands over or gives back is frozen** and is never `noundef`.
+- **A C function written with `...`** is declared with the types before it
+  and `...`, and each call is written with that type, `call i32 (ptr, i32,
+  ...) @open(ptr %p, i32 %f, i32 %m)`: LLVM reads variadic-ness off the
+  type of the call, and its code generator puts what follows where the
+  target passes the arguments of `...`, the stack on Apple arm64 and the
+  next registers with `%al` set on x86-64. What follows is of the type of
+  its operand, never narrower than 32 bits (LUS6013).
 
 **Static data and declared values** (`llvm/data`). A constant is one
 read-only global, `@d.N`: a packed struct of its scalars at the offsets of

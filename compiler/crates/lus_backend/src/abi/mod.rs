@@ -1163,6 +1163,7 @@ mod tests {
         Symbol {
             name: "f".to_string(),
             params,
+            variadic: false,
             result,
         }
     }

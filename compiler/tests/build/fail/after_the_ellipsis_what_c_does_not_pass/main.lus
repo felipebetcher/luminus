@@ -1,0 +1,44 @@
+// After `...` C passes an integer of 32 bits or more or an address as it
+// is; it promotes a narrower integer to `int` first, and passes a struct in
+// a way of its own on each target. So what a declaration takes after `...`
+// is a word, a `u32`, an `i32` or wider, or a `Ref`, never a token, and
+// something with a size stands before it (lang.md 5).
+
+(Host, exit, Exited) = std.effects;
+
+Pair = (a: u32, b: u32);
+
+Flag = * type { On, Off };
+
+extern narrow: function (descriptor: i32, ..., mode: u16) -> (result: i32);
+extern byte: function (descriptor: i32, ..., small: u8) -> (result: i32);
+extern decision: function (descriptor: i32, ..., flag: Flag) -> (result: i32);
+extern erased: function (descriptor: i32, ..., flag: Bool) -> (result: i32);
+extern paired: function (descriptor: i32, ..., pair: Pair) -> (result: i32);
+extern token: function (descriptor: i32, ..., host: Host) -> (host, result: i32);
+extern nothing_before: function (host: Host, ..., value: i32) -> (host, result: i32);
+
+a = function (d: i32) -> i32 { narrow(descriptor = d, mode = 420).result };   //~ ERROR LUS6013
+b = function (d: i32) -> i32 { byte(descriptor = d, small = 1).result };   //~ ERROR LUS6013
+c = function (d: i32) -> i32 { decision(descriptor = d, flag = .On).result };   //~ ERROR LUS6013
+h = function (d: i32) -> i32 { erased(descriptor = d, flag = .Yes).result };   //~ ERROR LUS6013
+e = function (d: i32) -> i32 { paired(descriptor = d, pair = (a = 1, b = 2)).result };   //~ ERROR LUS6013
+
+f = function (host: Host, d: i32) -> (host, result: i32) {
+    token(descriptor = d)   //~ ERROR LUS6013
+};
+
+g = function (host: Host) -> (host, result: i32) {
+    nothing_before(value = 1)   //~ ERROR LUS6013
+};
+
+pub main = function (host: Host) -> Exited {
+    (result) = g();
+    first = a(d = result);
+    second = b(d = result);
+    third = c(d = result);
+    fourth = e(d = result);
+    fifth = h(d = result);
+    sixth = f(d = result).result;
+    exit(status = 0)
+};

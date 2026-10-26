@@ -1,0 +1,102 @@
+variant Dec { Yes; No; }
+symbol open(ptr, signed i32, ...) -> i32
+symbol puts(const ptr) -> int
+symbol fcntl(signed i32, signed i32, ...) -> i32
+symbol close(signed i32) -> i32
+string s0 = "/dev/null"
+string s1 = "open with a mode failed"
+string s2 = "open with a mode"
+string s3 = "fcntl with nothing after"
+string s4 = "fcntl with nothing after found a flag"
+string s5 = "fcntl with a number after"
+string s6 = "fcntl with a number after failed"
+string s7 = "unread"
+string s8 = "fcntl with an address after"
+string s9 = "fcntl with an address after found no flag"
+string s10 = "/dev/null"
+string s11 = "open without a mode failed"
+string s12 = "open without a mode"
+
+function main_dmain() -> () {
+b0():
+    v0 = string s0
+    v1 = const i32 513
+    v2 = const i32 420
+    v3 = callsymbol open(v0, v1, v2)
+    v4 = const i32 0
+    v5 = compare slt i32 v3, v4 : Dec
+    switch v5 { Yes => b1, No => b2 }
+b1():
+    v6 = string s1
+    v7 = callsymbol puts(v6)
+    jump b3()
+b2():
+    v8 = string s2
+    v9 = callsymbol puts(v8)
+    jump b3()
+b3():
+    v10 = const i32 1
+    v11 = callsymbol fcntl(v3, v10)
+    v12 = const i32 0
+    v13 = compare eq i32 v11, v12 : Dec
+    switch v13 { Yes => b4, No => b5 }
+b4():
+    v14 = string s3
+    v15 = callsymbol puts(v14)
+    jump b6()
+b5():
+    v16 = string s4
+    v17 = callsymbol puts(v16)
+    jump b6()
+b6():
+    v18 = const i32 2
+    v19 = const i32 1
+    v20 = callsymbol fcntl(v3, v18, v19)
+    v21 = const i32 0
+    v22 = compare eq i32 v20, v21 : Dec
+    switch v22 { Yes => b7, No => b8 }
+b7():
+    v23 = string s5
+    v24 = callsymbol puts(v23)
+    jump b9()
+b8():
+    v25 = string s6
+    v26 = callsymbol puts(v25)
+    jump b9()
+b9():
+    v27 = const i32 1
+    v28 = string s7
+    v29 = callsymbol fcntl(v3, v27, v28)
+    v30 = const i32 1
+    v31 = compare eq i32 v29, v30 : Dec
+    switch v31 { Yes => b10, No => b11 }
+b10():
+    v32 = string s8
+    v33 = callsymbol puts(v32)
+    jump b12()
+b11():
+    v34 = string s9
+    v35 = callsymbol puts(v34)
+    jump b12()
+b12():
+    v36 = string s10
+    v37 = const i32 0
+    v38 = callsymbol open(v36, v37)
+    v39 = const i32 0
+    v40 = compare slt i32 v38, v39 : Dec
+    switch v40 { Yes => b13, No => b14 }
+b13():
+    v41 = string s11
+    v42 = callsymbol puts(v41)
+    jump b15()
+b14():
+    v43 = string s12
+    v44 = callsymbol puts(v43)
+    jump b15()
+b15():
+    v45 = callsymbol close(v3)
+    v46 = callsymbol close(v38)
+    return
+}
+
+main = main_dmain

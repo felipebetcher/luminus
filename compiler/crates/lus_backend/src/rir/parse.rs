@@ -19,7 +19,11 @@
 //!                                                     in memory, and its
 //!                                                     leaves are fields
 //! layout   ::= "layout" NAME "=" "struct" "{" [ lay {"," lay} ] "}"
-//! symbol   ::= "symbol" NAME "(" [ cty {"," cty} ] ")" [ "->" cty ]
+//! symbol   ::= "symbol" NAME "(" [ cty {"," cty} ] [ "," "..." ] ")" [ "->" cty ]
+//!                                                     with `...`, a call
+//!                                                     passes more arguments,
+//!                                                     as C passes those of
+//!                                                     `...`
 //! declared ::= "declared" NAME ":" lay                a declared value: a data
 //!                                                     symbol the linker
 //!                                                     resolves, with what is
@@ -310,10 +314,10 @@ struct Token {
     column: u32,
 }
 
-/// The punctuation of the grammar. The two letter ones come first, so that
-/// `->` is not read as `-`.
-const PUNCTS: [&str; 13] = [
-    "->", "=>", "(", ")", "{", "}", "[", "]", ",", ":", ";", "=", ".",
+/// The punctuation of the grammar. The longer ones come first, so that
+/// `->` is not read as `-` and `...` not as `.`.
+const PUNCTS: [&str; 14] = [
+    "...", "->", "=>", "(", ")", "{", "}", "[", "]", ",", ":", ";", "=", ".",
 ];
 
 /// How deep one array may be written inside another: the one limit of
@@ -766,6 +770,7 @@ struct RawLayout {
 struct RawSymbol {
     name: Named,
     params: Vec<RawTyAt>,
+    variadic: bool,
     result: Option<RawTyAt>,
 }
 
@@ -1227,7 +1232,20 @@ fn read_layout(line: &mut Line) -> Result<RawLayout, TextError> {
 /// `symbol NAME(cty, cty) -> cty`
 fn read_symbol(line: &mut Line) -> Result<RawSymbol, TextError> {
     let name = line.named()?;
-    let params = line.list("(", ")", read_cty)?;
+    let entries = line.list("(", ")", |line| match line.eat_punct("...") {
+        true => Ok(None),
+        false => read_cty(line).map(Some),
+    })?;
+    let mut params = Vec::new();
+    let mut variadic = false;
+    for entry in entries {
+        match entry {
+            Some(_) if variadic => return Err(line.error("`...` is the last of a symbol")),
+            Some(param) => params.push(param),
+            None if !variadic => variadic = true,
+            None => return Err(line.error("a symbol has one `...`")),
+        }
+    }
     let result = match line.eat_punct("->") {
         true => Some(read_cty(line)?),
         false => None,
@@ -1236,6 +1254,7 @@ fn read_symbol(line: &mut Line) -> Result<RawSymbol, TextError> {
     Ok(RawSymbol {
         name,
         params,
+        variadic,
         result,
     })
 }
@@ -2592,6 +2611,7 @@ fn resolve_symbols(raw: &RawProgram, names: &Names, program: &mut Program, error
         program.symbols.push(Symbol {
             name: item.name.name.clone(),
             params,
+            variadic: item.variadic,
             result,
         });
     }

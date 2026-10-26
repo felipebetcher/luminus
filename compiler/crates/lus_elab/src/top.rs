@@ -386,6 +386,23 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
     } else if global.is_some() && matches!(attempt.made, Made::Defined(..)) {
         note_late_action(run, item);
     }
+    // The C symbol an `extern` names after `=` (`lang.md` 2.2).
+    if let Stmt::Extern {
+        symbol: Some(symbol),
+        ..
+    } = run.ctx.stmt(stmt)
+        && let Some(global) = run.ctx.global_of_item(item)
+    {
+        let symbol = run.ctx.name(symbol.sym);
+        if let Err(error) = run
+            .ctx
+            .cx_mut()
+            .signature_mut()
+            .set_c_symbol(global, symbol)
+        {
+            failed(run, item, &ElabError::Core(error), loc);
+        }
+    }
     // A definition that failed keeps its declared type, so it is in the dump
     // with no body. A forward declaration and its definition are one item and
     // one entry.
@@ -950,6 +967,7 @@ fn declare(ctx: &mut Ctx, item: ItemRef, name: Name, ty: ExprId, kind: GlobalKin
         None => ctx.declare_item(item, name, ty, kind),
     };
     mark_checker_function(ctx, global, ty_written)?;
+    mark_variadic(ctx, global, ty_written)?;
     note_builtin(ctx, Builtin::Global(global));
     // A declared value whose type is a `Ref(T)` has a `Device`
     // (`lang.md` 4.2). The ones declared before `Device` get theirs where
@@ -970,6 +988,49 @@ fn mark_checker_function(ctx: &mut Ctx, global: GlobalId, written: ExprId) -> El
     if runs {
         ctx.cx_mut().signature_mut().set_runs_in_checker(global)?;
     }
+    Ok(())
+}
+
+/// A declared C function written with `...` says after how many of its
+/// binders it stands (`lang.md` 5). The parser takes `...` in the type of an
+/// `extern` alone, so the type written is that function type. The checker
+/// may add an implicit binder for a `_` in the type of one, so `...` is
+/// placed before the first binder written after it, found by its name in the
+/// type the checker made, or after every binder when none is written after
+/// it; an implicit binder added for a binder after `...` stands before that
+/// one and is erased.
+fn mark_variadic(ctx: &mut Ctx, global: GlobalId, written: ExprId) -> Elab<()> {
+    let written = ctx.ast().and_then(|ast| {
+        let Expr::Function(id) = ast.expr(written) else {
+            return None;
+        };
+        let data = ast.function(*id)?;
+        let fixed = data.variadic?;
+        let first_tail = ast.binders(data.params).get(fixed as usize);
+        Some(first_tail.map(|binder| binder.name.sym))
+    });
+    let Some(first_tail) = written else {
+        return Ok(());
+    };
+    let name = first_tail.map(|sym| ctx.name(sym));
+    let cx = ctx.cx();
+    let at = cx
+        .signature()
+        .global(global)
+        .and_then(|decl| cx.store().term(decl.ty))
+        .and_then(|ty| match ty {
+            Term::Pi(binders, _, _) => cx.store().telescope(binders),
+            _ => None,
+        })
+        .and_then(|binders| match name {
+            Some(name) => binders.iter().position(|binder| binder.name == name),
+            None => Some(binders.len()),
+        });
+    let Some(at) = at else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let fixed = u32::try_from(at).unwrap_or(u32::MAX);
+    ctx.cx_mut().signature_mut().set_variadic(global, fixed)?;
     Ok(())
 }
 

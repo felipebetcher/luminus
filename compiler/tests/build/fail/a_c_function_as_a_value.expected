@@ -1,0 +1,7 @@
+error[LUS6014]: a declared C function is used as a function value: `main.getpid` is a C function: call it, or wrap the call in a function of the program, whose value has the program's convention
+  --> compiler/tests/build/fail/a_c_function_as_a_value/main.lus:16:22
+   |
+16 |     mine = apply(f = getpid).pid;   //~ ERROR LUS6014
+   |                      ^^^^^^
+   = declared: main.getpid
+1 error

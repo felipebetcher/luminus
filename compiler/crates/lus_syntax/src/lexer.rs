@@ -123,7 +123,10 @@ impl Lexer<'_> {
                 b',' => self.punctuation(TokenKind::Comma, 1),
                 b':' => self.punctuation(TokenKind::Colon, 1),
                 b';' => self.punctuation(TokenKind::Semi, 1),
-                b'.' => self.punctuation(TokenKind::Dot, 1),
+                b'.' => match (self.byte(self.at + 1), self.byte(self.at + 2)) {
+                    (Some(b'.'), Some(b'.')) => self.punctuation(TokenKind::Ellipsis, 3),
+                    _ => self.punctuation(TokenKind::Dot, 1),
+                },
                 b'*' => self.punctuation(TokenKind::Star, 1),
                 b'+' => self.punctuation(TokenKind::Plus, 1),
                 b'%' => self.punctuation(TokenKind::Percent, 1),
@@ -445,7 +448,7 @@ mod tests {
     #[test]
     fn every_punctuation_has_its_kind() {
         assert_eq!(
-            clean("( ) { } [ ] , : ; . = == -> => * < + - / % << >> & ^ |"),
+            clean("( ) { } [ ] , : ; . ... = == -> => * < + - / % << >> & ^ |"),
             vec![
                 TokenKind::LParen,
                 TokenKind::RParen,
@@ -457,6 +460,7 @@ mod tests {
                 TokenKind::Colon,
                 TokenKind::Semi,
                 TokenKind::Dot,
+                TokenKind::Ellipsis,
                 TokenKind::Eq,
                 TokenKind::EqEq,
                 TokenKind::Arrow,
@@ -493,6 +497,21 @@ mod tests {
         assert_eq!(
             clean("a=b"),
             vec![TokenKind::Name, TokenKind::Eq, TokenKind::Name]
+        );
+        // Three dots are one token, and two are two.
+        assert_eq!(
+            clean("a...b..c....d"),
+            vec![
+                TokenKind::Name,
+                TokenKind::Ellipsis,
+                TokenKind::Name,
+                TokenKind::Dot,
+                TokenKind::Dot,
+                TokenKind::Name,
+                TokenKind::Ellipsis,
+                TokenKind::Dot,
+                TokenKind::Name,
+            ]
         );
         assert_eq!(
             clean("a<<b"),

@@ -3,7 +3,7 @@
 
 use lus_diag::span::Span;
 
-use crate::ast::{Expr, ExprId, Pat, Range, Stmt, StmtId};
+use crate::ast::{Expr, ExprId, Ident, Pat, Range, Stmt, StmtId};
 use crate::parser::cursor::Shape;
 use crate::parser::pat::PatPlace;
 use crate::parser::{
@@ -54,9 +54,21 @@ impl Parser<'_> {
                 self.bump();
                 let name = self.name()?;
                 self.expect_only(TokenKind::Colon)?;
-                let ty = self.expression()?;
+                self.extern_type = Some(self.mark());
+                let ty = self.expression();
+                self.extern_type = None;
+                let ty = ty?;
+                let symbol = match self.eat(TokenKind::Eq) {
+                    Some(_) => Some(self.c_symbol()?),
+                    None => None,
+                };
                 let end = self.expect_only(TokenKind::Semi)?;
-                let stmt = Stmt::Extern { is_pub, name, ty };
+                let stmt = Stmt::Extern {
+                    is_pub,
+                    name,
+                    ty,
+                    symbol,
+                };
                 Ok(self.builder.add_stmt(stmt, start.join(end)))
             }
             TokenKind::LParen if is_pub => {
@@ -68,6 +80,35 @@ impl Parser<'_> {
             _ if is_pub => Err(self.syntax_error(&[TokenKind::KwExtern.describe(), "a name"])),
             _ => self.other_top_statement(start),
         }
+    }
+
+    /// The C symbol an `extern` names after `=`: a string that holds a name
+    /// of C, letters, digits and `_`, not first a digit (`lang.md` 2.2).
+    fn c_symbol(&mut self) -> Parsed<Ident> {
+        if !self.at_kind(TokenKind::Str) {
+            return Err(self.syntax_error(&["a string that names a C symbol"]));
+        }
+        let span = self.bump().span;
+        let text = self.text_of(span);
+        let inner = text
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .unwrap_or("");
+        let mut bytes = inner.bytes();
+        let named = bytes
+            .next()
+            .is_some_and(|first| first == b'_' || first.is_ascii_alphabetic())
+            && bytes.all(|byte| byte == b'_' || byte.is_ascii_alphanumeric());
+        if !named {
+            let found = text.to_string();
+            return Err(self.syntax_message(
+                span,
+                &found,
+                "a C symbol is a name of C: letters, digits and `_`, and not first a digit",
+            ));
+        }
+        let sym = self.interner.intern(inner);
+        Ok(Ident { sym, span })
     }
 
     /// `name = expr ;`, `name : expr = expr ;` or `name : expr ;`. A statement

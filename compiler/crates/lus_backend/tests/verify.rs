@@ -1307,6 +1307,7 @@ symbol fine(ptr, i64) -> int
     program.symbols.push(Symbol {
         name: "f".to_string(),
         params: vec![CType::Signed(Ty::Ptr)],
+        variadic: false,
         result: None,
     });
     let found = match verify(&program) {
@@ -1931,6 +1932,7 @@ fn a_struct_argument_of_a_layout_the_program_does_not_have_is_reported() {
     built.symbols.push(Symbol {
         name: "take".to_string(),
         params: vec![CType::Struct(LayoutId::new(0))],
+        variadic: false,
         result: None,
     });
     let found = match verify(&built) {

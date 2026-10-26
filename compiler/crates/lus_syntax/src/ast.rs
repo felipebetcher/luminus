@@ -383,6 +383,10 @@ pub struct FunctionData {
     pub label: Option<Ident>,
     /// The parameters, in order.
     pub params: Range<Binder>,
+    /// How many parameters stand before `...`, when it is written: those are
+    /// the fixed parameters of a declared C function, and the rest are
+    /// passed as C passes the arguments of `...` (`lang.md` 5).
+    pub variadic: Option<u32>,
     /// The result type. With none, the function has no value.
     pub result: Option<ExprId>,
     /// The body. With none, this is a function type.
@@ -461,7 +465,7 @@ pub enum Stmt {
         /// The value, when it was written.
         value: Option<ExprId>,
     },
-    /// `[pub] extern name : ty ;`.
+    /// `[pub] extern name : ty [= "symbol"] ;`.
     Extern {
         /// True when the name is exported.
         is_pub: bool,
@@ -469,6 +473,10 @@ pub enum Stmt {
         name: Ident,
         /// Its type.
         ty: ExprId,
+        /// The C symbol it names, when one is written after `=`: the text
+        /// between the quotes, and the span of the string. Without it the
+        /// symbol is the name (`lang.md` 2.2).
+        symbol: Option<Ident>,
     },
     /// `pat [: ty] = value [else { branches }] ;`: a binding in a block, which
     /// only creates (`lang.md` 2.7), or the names taken from a module
@@ -1114,6 +1122,7 @@ mod tests {
         let function = other.add_function(FunctionData {
             label: None,
             params: Range::EMPTY,
+            variadic: None,
             result: None,
             body: None,
         });
@@ -1556,6 +1565,7 @@ mod tests {
         let data = t.builder.add_function(FunctionData {
             label: Some(fn_label),
             params: fn_params,
+            variadic: None,
             result: Some(result),
             body: Some(body),
         });
@@ -1575,6 +1585,7 @@ mod tests {
             is_pub: false,
             name: io,
             ty: extern_ty,
+            symbol: None,
         });
         let module = t.name("m");
         let unused = t.stmt(Stmt::Expr(error));

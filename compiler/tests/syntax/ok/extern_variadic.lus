@@ -1,0 +1,11 @@
+// extern_variadic.lus
+// A declared C function that takes more arguments than it names: `...` ends
+// its fixed parameters, and the ones after it are what a call passes after
+// them, as C passes those of `...` (lang.md 5). A string after `=` names the
+// C symbol, so several shapes of one function have names of their own
+// (lang.md 2.2).
+
+extern open: function (path: u64, flags: i32, ..., mode: u32) -> (descriptor: i32);
+extern control: function (descriptor: i32, command: i32, ...) -> (result: i32) = "fcntl";
+extern control_with: function (descriptor: i32, command: i32, ..., argument: i64) -> (result: i32) = "fcntl";
+extern error_location: function () -> (at: u64) = "__errno_location";

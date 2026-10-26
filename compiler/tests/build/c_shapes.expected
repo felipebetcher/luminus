@@ -1,0 +1,6 @@
+open with a mode
+fcntl with nothing after
+fcntl with a number after
+fcntl with an address after
+open without a mode
+exit 0

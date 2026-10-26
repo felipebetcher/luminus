@@ -730,6 +730,10 @@ pub struct Symbol {
     pub name: String,
     /// What it takes.
     pub params: Vec<CType>,
+    /// True when it is written with `...` after `params`: a call passes
+    /// more arguments after those, as C passes the arguments of `...`, each
+    /// of the type of its operand (`lang.md` 5).
+    pub variadic: bool,
     /// What it gives back, if anything.
     pub result: Option<CType>,
 }
@@ -783,6 +787,32 @@ pub enum CType {
     /// C's `int`: an `i64` argument is truncated to it, and a result of it is
     /// sign extended to `i64`.
     Int,
+}
+
+/// True for a C type that is one scalar: an integer, a byte, an address, or
+/// a variant with no field. A struct and a variant with fields are not.
+pub fn is_c_scalar(program: &Program, ctype: CType) -> bool {
+    match ctype {
+        CType::Leaf(Ty::Variant(variant)) => program
+            .variant(variant)
+            .is_some_and(|def| def.ctors.iter().all(|ctor| ctor.fields.is_empty())),
+        CType::Leaf(Ty::Code) | CType::Struct(_) => false,
+        CType::Leaf(_) | CType::Signed(_) | CType::ConstPtr | CType::Int => true,
+    }
+}
+
+/// True for a C type C passes as it is among the arguments of `...`: an
+/// integer of 32 or 64 bits, or an address. C promotes a narrower integer
+/// to `int` first, and passes a struct in a way of its own on each target
+/// (`lang.md` 5).
+pub fn passes_unpromoted(ctype: CType) -> bool {
+    matches!(
+        ctype,
+        CType::Leaf(Ty::I32 | Ty::I64 | Ty::Ptr)
+            | CType::Signed(Ty::I32 | Ty::I64)
+            | CType::ConstPtr
+            | CType::Int
+    )
 }
 
 impl CType {
@@ -1987,6 +2017,7 @@ mod tests {
         program.symbols.push(Symbol {
             name: "make_node".to_string(),
             params: Vec::new(),
+            variadic: false,
             result: Some(CType::Struct(LayoutId::new(0))),
         });
         let call = Op::CallSymbol {
@@ -2002,6 +2033,7 @@ mod tests {
         program.symbols.push(Symbol {
             name: "puts".to_string(),
             params: vec![CType::Leaf(Ty::Ptr)],
+            variadic: false,
             result: Some(CType::Int),
         });
         let call = Op::CallSymbol {
@@ -2021,6 +2053,7 @@ mod tests {
         program.symbols.push(Symbol {
             name: "bad".to_string(),
             params: Vec::new(),
+            variadic: false,
             result: Some(CType::Struct(LayoutId::new(0))),
         });
         let call = Op::CallSymbol {

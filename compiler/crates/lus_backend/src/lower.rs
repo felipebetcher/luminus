@@ -180,6 +180,27 @@ fn settled(
     Ok(program)
 }
 
+/// What a declared C function written with `...` takes that C does not
+/// pass there (`lang.md` 5). A binder is named by its position among the
+/// binders of the extern.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum VariadicWrong {
+    /// No binder before `...` crosses to C, and C reads the arguments of
+    /// `...` from one that does.
+    NoFixed,
+    /// A binder after `...` crosses as nothing: a token, an erased binder,
+    /// or a value of no size.
+    Nothing(usize),
+    /// A binder after `...` is an integer narrower than 32 bits, a byte, or
+    /// a variant, which C promotes to `int` before such a call.
+    Promoted(usize),
+    /// A binder after `...` is a struct, which each target passes there in
+    /// a way of its own.
+    Struct(usize),
+    /// A binder before `...`, or the result, is a struct.
+    FixedStruct,
+}
+
 /// Why the lowering refused a program the checker accepted. Each variant is
 /// one code of `lang.md` section 8 and carries what that row says to show.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -240,6 +261,8 @@ pub enum LowerError {
         first: (Vec<CType>, Option<CType>),
         /// The C types the call gives it.
         second: (Vec<CType>, Option<CType>),
+        /// Whether `...` follows the parameters, first and second.
+        variadic: [bool; 2],
     },
     /// LUS6010: an argument or the result of an `extern` symbol is an array
     /// by value. C has no array by value: a parameter written `T a[n]` is a
@@ -255,6 +278,25 @@ pub enum LowerError {
     /// convention of the program, which C does not call (`lang.md` 5).
     CodeToC {
         /// The call.
+        origin: Origin,
+        /// The extern.
+        declared: GlobalId,
+    },
+    /// LUS6013: a declared C function written with `...` takes something C
+    /// does not pass where it stands (`lang.md` 5).
+    Variadic {
+        /// The call.
+        origin: Origin,
+        /// The extern.
+        declared: GlobalId,
+        /// What is wrong.
+        wrong: VariadicWrong,
+    },
+    /// LUS6014: a declared C function named where a function value is
+    /// asked: its address has C's convention, and a function value has the
+    /// program's (`lang.md` 5).
+    DeclaredAsValue {
+        /// The mention.
         origin: Origin,
         /// The extern.
         declared: GlobalId,

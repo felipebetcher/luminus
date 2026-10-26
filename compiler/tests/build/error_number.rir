@@ -1,0 +1,51 @@
+variant Dec { Yes; No; }
+symbol open(ptr, signed i32, ...) -> i32
+symbol puts(const ptr) -> int
+symbol __error() -> ptr
+string s0 = "/no/such/file"
+string s1 = "open failed"
+string s2 = "open found the file"
+string s3 = "errno says there is no such file"
+string s4 = "errno says something else"
+
+function main_dmain() -> () {
+b0():
+    v0 = string s0
+    v1 = const i32 0
+    v2 = callsymbol open(v0, v1)
+    v3 = call main_derror__number()
+    v4 = const i32 0
+    v5 = compare slt i32 v2, v4 : Dec
+    switch v5 { Yes => b1, No => b2 }
+b1():
+    v6 = string s1
+    v7 = callsymbol puts(v6)
+    jump b3()
+b2():
+    v8 = string s2
+    v9 = callsymbol puts(v8)
+    jump b3()
+b3():
+    v10 = const i32 2
+    v11 = compare eq i32 v3, v10 : Dec
+    switch v11 { Yes => b4, No => b5 }
+b4():
+    v12 = string s3
+    v13 = callsymbol puts(v12)
+    jump b6()
+b5():
+    v14 = string s4
+    v15 = callsymbol puts(v14)
+    jump b6()
+b6():
+    return
+}
+
+function main_derror__number() -> (i32) {
+b0():
+    v0 = callsymbol __error()
+    v1 = load v0 : i32
+    return v1
+}
+
+main = main_dmain

@@ -338,17 +338,20 @@ fn lower_walk(
     for found in &exported {
         let declared = lowering.externs.symbol(&found.export.name).and_then(|id| {
             let symbol = leaves.builder().program().symbol(id)?;
-            Some((symbol.params.clone(), symbol.result))
+            Some(((symbol.params.clone(), symbol.result), symbol.variadic))
         });
         let own = (found.export.params.clone(), found.export.result);
         match declared {
-            Some(first) if first != own => errors.push(LowerError::SymbolHasTwoTypes {
-                origin: lowering.origin_of_global(found.global),
-                declared: found.global,
-                symbol: found.export.name.clone(),
-                first,
-                second: own,
-            }),
+            Some((first, variadic)) if first != own || variadic => {
+                errors.push(LowerError::SymbolHasTwoTypes {
+                    origin: lowering.origin_of_global(found.global),
+                    declared: found.global,
+                    symbol: found.export.name.clone(),
+                    first,
+                    second: own,
+                    variadic: [variadic, false],
+                });
+            }
             _ => {}
         }
     }
@@ -2793,6 +2796,27 @@ impl<'a> Lowering<'a> {
     /// Whether a term is closed over the keys of the instance: it names a
     /// key, or a field of a `match` on one, and no variable that runs
     /// (`lang.md` 2.15). An erased variable is no runtime variable.
+    /// True when a term is the mention of a top-level definition whose value
+    /// is a constructor, as `target` of `std.target`: a `match` on it is the
+    /// branch of that constructor, and no other branch is code (`lang.md`
+    /// 5 and 6).
+    fn names_a_constructor(&mut self, term: TermId, origin: Origin) -> Result<bool, LowerError> {
+        let Some(Term::Global(global)) = self.cx.store().term(term) else {
+            return Ok(false);
+        };
+        let defined = self
+            .cx
+            .signature()
+            .global(global)
+            .is_some_and(|decl| decl.kind == GlobalKind::Def && decl.body.is_some());
+        if !defined {
+            return Ok(false);
+        }
+        let value = self.value_here(term, origin)?;
+        let value = force(self.cx, value).map_err(|error| core_error(origin, error))?;
+        Ok(matches!(value, Value::Ctor(..)))
+    }
+
     fn closed_over_keys(&self, term: TermId, origin: Origin) -> Result<bool, LowerError> {
         let free = free_levels(self.cx, term, self.scope.depth())
             .map_err(|error| core_error(origin, error))?;
@@ -2958,6 +2982,14 @@ impl<'a> Lowering<'a> {
             .body
             .and_then(|body| self.cx.store().term(body).map(|node| (body, node)));
         match (decl.kind, &ty, body) {
+            // The address of a C function has C's convention, and a function
+            // value the program's (`lang.md` 5).
+            (GlobalKind::Extern, Value::Pi(..), _) if self.externs.is_symbol(global) => {
+                Err(LowerError::DeclaredAsValue {
+                    origin,
+                    declared: global,
+                })
+            }
             (GlobalKind::Extern, Value::Pi(..), _) => {
                 Err(internal(origin, "an extern used as a function value"))
             }
@@ -2974,7 +3006,8 @@ impl<'a> Lowering<'a> {
                     return Err(internal(origin, "a `Ref` that is not applied to one type"));
                 };
                 let held = held.clone();
-                let name = (self.names)(decl.name);
+                let symbol = self.cx.signature().c_symbol(global);
+                let name = (self.names)(symbol.unwrap_or(decl.name));
                 if !crate::rir::build::is_name(&name) {
                     return Err(internal(
                         origin,
@@ -4523,6 +4556,9 @@ impl<'a> Lowering<'a> {
             .match_data(id)
             .ok_or_else(|| internal(origin, "a match the store does not hold"))?;
         if !self.consts.is_empty() && self.closed_over_keys(data.scrutinee, origin)? {
+            return self.decided_match(w, &data, origin, tail, rec);
+        }
+        if self.names_a_constructor(data.scrutinee, origin)? {
             return self.decided_match(w, &data, origin, tail, rec);
         }
         let erased = erased_scrutinee(self.cx, &self.scope, data.scrutinee);

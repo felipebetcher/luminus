@@ -43,6 +43,9 @@ pub enum TokenKind {
     Semi,
     /// `.`
     Dot,
+    /// `...`, which ends the fixed parameters of a declared C function that
+    /// takes more.
+    Ellipsis,
     /// `=`
     Eq,
     /// `==`
@@ -147,7 +150,7 @@ impl TokenKind {
     /// Every kind, in the order they are declared. The tests that must
     /// cover every token (the lexer's, the robustness test's texts) read
     /// this one table, so that a kind added here reaches all of them.
-    pub const ALL: [TokenKind; 48] = [
+    pub const ALL: [TokenKind; 49] = [
         TokenKind::LParen,
         TokenKind::RParen,
         TokenKind::LBrace,
@@ -158,6 +161,7 @@ impl TokenKind {
         TokenKind::Colon,
         TokenKind::Semi,
         TokenKind::Dot,
+        TokenKind::Ellipsis,
         TokenKind::Eq,
         TokenKind::EqEq,
         TokenKind::Arrow,
@@ -221,6 +225,7 @@ impl TokenKind {
             TokenKind::Colon => ":",
             TokenKind::Semi => ";",
             TokenKind::Dot => ".",
+            TokenKind::Ellipsis => "...",
             TokenKind::Eq => "=",
             TokenKind::EqEq => "==",
             TokenKind::Arrow => "->",
@@ -273,6 +278,7 @@ impl TokenKind {
             TokenKind::Colon => "`:`",
             TokenKind::Semi => "`;`",
             TokenKind::Dot => "`.`",
+            TokenKind::Ellipsis => "`...`",
             TokenKind::Eq => "`=`",
             TokenKind::EqEq => "`==`",
             TokenKind::Arrow => "`->`",

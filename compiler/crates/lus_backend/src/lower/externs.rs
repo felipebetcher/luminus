@@ -171,13 +171,14 @@ use super::body::memory::{
 use super::elide::Role;
 use super::erase::{Presence, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
-use super::{LowerError, NoLayout, no_layout};
+use super::{LowerError, NoLayout, VariadicWrong, no_layout};
 use crate::layout::Target;
 use crate::rir::build::{Body, BuildError, Builder, is_name};
 use crate::rir::verify::{crosses, holds_code};
 use crate::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FuncId, IntOp, Lay, LayoutId,
-    Op, Order, Program, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap,
+    Op, Order, Program, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap, is_c_scalar,
+    passes_unpromoted,
 };
 
 /// What an extern of the table lowers to: an instruction of `lang.md` 5, or
@@ -862,6 +863,12 @@ impl Externs {
         self.rows.get(&id).copied()
     }
 
+    /// True when a declared function is a C symbol, and no instruction of
+    /// the table.
+    pub fn is_symbol(&self, id: GlobalId) -> bool {
+        self.row(id).is_none()
+    }
+
     /// The symbol a C name was declared as, if the table declared it.
     pub fn symbol(&self, name: &str) -> Option<SymbolId> {
         self.symbols.get(name).copied()
@@ -1322,17 +1329,59 @@ impl Externs {
                 ask.internal("the table of externs was asked about a global that is no extern")
             );
         }
-        let name = (ask.names)(name);
+        // The symbol written after `=`, or the name (`lang.md` 2.2).
+        let symbol = ask.cx.signature().c_symbol(ask.call.extern_id);
+        let name = (ask.names)(symbol.unwrap_or(name));
+        let variadic = ask.cx.signature().variadic(ask.call.extern_id);
+        let wrong = |wrong| LowerError::Variadic {
+            origin: ask.call.origin,
+            declared: ask.call.extern_id,
+            wrong,
+        };
+        // What is written after `...` is passed to C, all of it. A binder
+        // the checker added for a `_` there is not written, and is erased.
+        if let Some(fixed) = variadic {
+            let implicit = added_binders(ask.cx, ask.names, ask.call.extern_id);
+            let nothing = ask
+                .call
+                .args
+                .iter()
+                .enumerate()
+                .skip(fixed as usize)
+                .filter(|(index, _)| !implicit.get(*index).copied().unwrap_or(false))
+                .find(|(_, arg)| !arg.presence.exists());
+            if let Some((index, _)) = nothing {
+                return Err(wrong(VariadicWrong::Nothing(index)));
+            }
+        }
         let mut params = Vec::new();
         let mut ctypes = Vec::new();
+        let mut fixed_count = None;
         let mut copy = Mover::None;
-        for (operand, (_, arg)) in in_program(ask.call.args).enumerate() {
+        for (operand, (index, arg)) in in_program(ask.call.args).enumerate() {
+            let tail = variadic.is_some_and(|fixed| index >= fixed as usize);
+            if tail && fixed_count.is_none() {
+                fixed_count = Some(u32::try_from(ctypes.len()).unwrap_or(u32::MAX));
+            }
             if !arg.presence.exists() {
                 continue;
             }
             let Some(ctype) = ask.ctype(&arg.ty)? else {
+                if tail {
+                    return Err(wrong(VariadicWrong::Nothing(index)));
+                }
                 continue;
             };
+            let program = ask.leaves.builder().program();
+            if tail && !passes_unpromoted(ctype) {
+                return Err(wrong(match ctype {
+                    CType::Struct(_) => VariadicWrong::Struct(index),
+                    _ => VariadicWrong::Promoted(index),
+                }));
+            }
+            if variadic.is_some() && !tail && !is_c_scalar(program, ctype) {
+                return Err(wrong(VariadicWrong::FixedStruct));
+            }
             let crosses = match ask.in_memory(&arg.ty)? {
                 Some(InMemory { lay, paths }) if !is_one_block(&paths) => {
                     copy = Mover::Memcpy(self.fixed(ask, Fixed::Memcpy)?);
@@ -1344,12 +1393,24 @@ impl Externs {
             ctypes.push(ctype);
             params.push((operand, crosses));
         }
+        // A call that passes nothing after `...` has every C type fixed.
+        if variadic.is_some() && fixed_count.is_none() {
+            fixed_count = Some(u32::try_from(ctypes.len()).unwrap_or(u32::MAX));
+        }
         let result = ask.ctype(ask.call.result)?;
         let into = match result {
             Some(_) => ask.in_memory(ask.call.result)?,
             None => None,
         };
         let program = ask.leaves.builder().program();
+        if variadic.is_some() {
+            if fixed_count.unwrap_or(0) == 0 {
+                return Err(wrong(VariadicWrong::NoFixed));
+            }
+            if result.is_some_and(|ctype| !is_c_scalar(program, ctype)) {
+                return Err(wrong(VariadicWrong::FixedStruct));
+            }
+        }
         if ctypes
             .iter()
             .chain(result.iter())
@@ -1360,7 +1421,12 @@ impl Externs {
                 declared: ask.call.extern_id,
             });
         }
-        let symbol = self.declare(ask, &name, ctypes, result)?;
+        // The symbol is declared with what stands before `...`; each call
+        // passes its own after it (`lang.md` 5).
+        if let Some(fixed) = fixed_count {
+            ctypes.truncate(fixed as usize);
+        }
+        let symbol = self.declare(ask, &name, ctypes, variadic.is_some(), result)?;
         Ok(Kind::Symbol {
             symbol,
             params,
@@ -1523,21 +1589,23 @@ impl Externs {
     /// The symbol of one of the fixed C functions, declared the first time.
     fn fixed(&mut self, ask: &mut Ask<'_, '_>, which: Fixed) -> Result<SymbolId, LowerError> {
         let (name, params, result) = which.signature();
-        self.declare(ask, name, params, result)
+        self.declare(ask, name, params, false, result)
     }
 
     /// Declares a C symbol once for the program. A second declaration with
-    /// other C types is refused, even when they differ by a `const` alone:
-    /// C has one prototype for a name.
+    /// other C types is refused, even when they differ by a `const` alone, or
+    /// by `...`: C has one prototype for a name. What a call passes after
+    /// `...` is no part of it.
     fn declare(
         &mut self,
         ask: &mut Ask<'_, '_>,
         name: &str,
         params: Vec<CType>,
+        variadic: bool,
         result: Option<CType>,
     ) -> Result<SymbolId, LowerError> {
         let at = (ask.call.origin, ask.call.extern_id);
-        self.declare_in(ask.leaves, at, name, params, result)
+        self.declare_with(ask.leaves, at, name, (params, variadic), result)
     }
 
     /// The same, for the extern `declared` called at `origin`, or the
@@ -1545,25 +1613,42 @@ impl Externs {
     fn declare_in(
         &mut self,
         leaves: &mut Leaves,
-        (origin, declared): (Origin, GlobalId),
+        at: (Origin, GlobalId),
         name: &str,
         params: Vec<CType>,
         result: Option<CType>,
     ) -> Result<SymbolId, LowerError> {
+        self.declare_with(leaves, at, name, (params, false), result)
+    }
+
+    /// The same, with where `...` stands among the parameters, if anywhere.
+    fn declare_with(
+        &mut self,
+        leaves: &mut Leaves,
+        (origin, declared): (Origin, GlobalId),
+        name: &str,
+        (params, variadic): (Vec<CType>, bool),
+        result: Option<CType>,
+    ) -> Result<SymbolId, LowerError> {
         if let Some(id) = self.symbols.get(name).copied() {
             let found = leaves.builder().program().symbol(id);
-            if found.is_some_and(|symbol| symbol.params == params && symbol.result == result) {
+            let same = |symbol: &crate::rir::Symbol| {
+                symbol.params == params && symbol.variadic == variadic && symbol.result == result
+            };
+            if found.is_some_and(same) {
                 return Ok(id);
             }
             let first = found
                 .map(|symbol| (symbol.params.clone(), symbol.result))
                 .unwrap_or_default();
+            let was = found.is_some_and(|symbol| symbol.variadic);
             return Err(LowerError::SymbolHasTwoTypes {
                 origin,
                 declared,
                 symbol: name.to_string(),
                 first,
                 second: (params, result),
+                variadic: [was, variadic],
             });
         }
         let internal = |what| LowerError::Internal { origin, what };
@@ -1572,7 +1657,7 @@ impl Externs {
         }
         let id = leaves
             .builder_mut()
-            .symbol(name, params, result)
+            .symbol_with(name, params, variadic, result)
             .map_err(|_| internal("the runtime IR refused what the table of externs declared"))?;
         self.symbols.insert(name.to_string(), id);
         Ok(id)
@@ -1848,6 +1933,26 @@ fn type_name_taken(builder: &Builder, name: &str) -> bool {
 
 /// The binders of a call that are in the program, with the number of each
 /// among all its binders: the operands of a row, in order.
+/// For each binder of the type of a global, whether the checker added it
+/// for a `_` and the program did not write it: such a binder is named `_`.
+fn added_binders(cx: &Cx, names: &dyn Fn(Name) -> String, global: GlobalId) -> Vec<bool> {
+    let store = cx.store();
+    cx.signature()
+        .global(global)
+        .and_then(|decl| store.term(decl.ty))
+        .and_then(|ty| match ty {
+            lus_core::term::Term::Pi(binders, _, _) => store.telescope(binders),
+            _ => None,
+        })
+        .map(|binders| {
+            binders
+                .iter()
+                .map(|binder| names(binder.name) == "_")
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn in_program(args: &[ExternArg]) -> impl Iterator<Item = (usize, &ExternArg)> {
     args.iter()
         .enumerate()

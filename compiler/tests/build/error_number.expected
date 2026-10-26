@@ -1,0 +1,3 @@
+open failed
+errno says there is no such file
+exit 0

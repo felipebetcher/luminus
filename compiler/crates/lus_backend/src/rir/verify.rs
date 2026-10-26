@@ -41,7 +41,7 @@
 //! | `alloca` | a layout the program has, an `i64` count |
 //! | `call` | one argument for each parameter of the callee, of its type |
 //! | `callcode` | a `code` callee, one argument for each of its `params`, of its type |
-//! | `callsymbol` | one argument for each parameter of the symbol, of the kind its `CType` says; a struct it gives back has no more leaves than a struct lists |
+//! | `callsymbol` | one argument for each parameter of the symbol, of the kind its `CType` says, and of a symbol with `...` any number after them, each an `i32`, an `i64` or a `ptr`; a struct it gives back has no more leaves than a struct lists |
 //! | `callsymbol` `into` | the same arguments; a symbol that gives back a struct or a variant with fields, and a `ptr` to write it at |
 //!
 //! Every `CArg` against every `CType`: a `Leaf` against a `Leaf` or a
@@ -77,7 +77,9 @@
 //! field of a constructor of a variant it holds, however deep. A variant
 //! crosses as its tag and the leaves of its largest constructor, so a `Code` in
 //! any constructor reaches C just as a field of a struct does. A signed
-//! integer of C is of an integer type.
+//! integer of C is of an integer type. A symbol written with `...` has at
+//! least one parameter before it, and its parameters and its result are
+//! scalars (`lang.md` 5).
 //! A function of the program is called with the plain convention
 //! of the emitter, C calls what it is given with its own, and LLVM makes a call
 //! under the wrong convention undefined, silently.
@@ -206,6 +208,15 @@ pub enum RirErrorKind {
         symbol: SymbolId,
         /// Which of its C types holds it.
         place: CPlace,
+    },
+    /// A symbol written with `...` with nothing before it, or a C type it
+    /// may not take.
+    VariadicShape {
+        /// The symbol.
+        symbol: SymbolId,
+        /// Its C type that is wrong, or `None` when nothing stands before
+        /// `...`.
+        place: Option<CPlace>,
     },
     /// A C type of an export holds a code address, straight or inside a
     /// struct.
@@ -696,6 +707,34 @@ fn check_symbols(program: &Program, errors: &mut Vec<RirError>) {
         if let Some(result) = symbol.result {
             check_ctype(program, id, result, CPlace::Result, errors);
         }
+        if symbol.variadic {
+            check_variadic(program, id, symbol, errors);
+        }
+    }
+}
+
+/// A symbol written with `...`: at least one parameter before it, and its
+/// parameters and its result scalars.
+fn check_variadic(
+    program: &Program,
+    id: SymbolId,
+    symbol: &crate::rir::Symbol,
+    errors: &mut Vec<RirError>,
+) {
+    let wrong = |place| RirErrorKind::VariadicShape { symbol: id, place };
+    if symbol.params.is_empty() {
+        report(errors, Place::program(), wrong(None));
+    }
+    for (number, ctype) in symbol.params.iter().enumerate() {
+        if !crate::rir::is_c_scalar(program, *ctype) {
+            let place = Some(CPlace::Param(as_index(number)));
+            report(errors, Place::program(), wrong(place));
+        }
+    }
+    if let Some(result) = symbol.result
+        && !crate::rir::is_c_scalar(program, result)
+    {
+        report(errors, Place::program(), wrong(Some(CPlace::Result)));
     }
 }
 
@@ -1965,7 +2004,11 @@ fn check_call_symbol(
         report(errors, at, RirErrorKind::UnknownSymbol(id));
         return;
     };
-    if args.len() != symbol.params.len() {
+    let fits = match symbol.variadic {
+        true => args.len() >= symbol.params.len(),
+        false => args.len() == symbol.params.len(),
+    };
+    if !fits {
         report(
             errors,
             at,
@@ -1975,6 +2018,18 @@ fn check_call_symbol(
                 got: args.len(),
             },
         );
+    }
+    // After `...` a call passes words and integers of 32 bits or more,
+    // which C passes there as they are (`lang.md` 5).
+    for (index, arg) in args.iter().enumerate().skip(symbol.params.len()) {
+        let passed = match arg {
+            CArg::Leaf(value) => body.read(*value, None, site, errors),
+            CArg::Struct(..) | CArg::Block(_) => None,
+        };
+        if symbol.variadic && !matches!(passed, Some(Ty::I32 | Ty::I64 | Ty::Ptr)) {
+            let param = as_index(index);
+            report(errors, at, RirErrorKind::WrongCArg { param });
+        }
     }
     for (index, (arg, param)) in args.iter().zip(&symbol.params).enumerate() {
         let number = as_index(index);
@@ -2484,6 +2539,22 @@ fn write_kind(
         RirErrorKind::CodeCrossesToC { symbol, place } => write!(
             out,
             "{place} of the symbol {} holds a code address, and a code address may not cross to C",
+            symbol_text(names, *symbol)
+        ),
+        RirErrorKind::VariadicShape {
+            symbol,
+            place: None,
+        } => write!(
+            out,
+            "the symbol {} has `...` and no parameter before it",
+            symbol_text(names, *symbol)
+        ),
+        RirErrorKind::VariadicShape {
+            symbol,
+            place: Some(place),
+        } => write!(
+            out,
+            "{place} of the symbol {} is no C type a function with `...` takes there",
             symbol_text(names, *symbol)
         ),
         RirErrorKind::CodeCrossesFromC { export, place } => write!(

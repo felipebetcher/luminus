@@ -373,6 +373,12 @@ pub struct Signature {
     /// The functions whose result is `const U`: they run in the checker at
     /// every call (`lang.md` 2.15).
     checker_runs: BTreeSet<GlobalId>,
+    /// The declared C functions written with `...`, each with how many of
+    /// its binders stand before it (`lang.md` 5). Typing reads none of it.
+    variadic: BTreeMap<GlobalId, u32>,
+    /// The declared C functions and values that name their C symbol after
+    /// `=`, each with it (`lang.md` 2.2). Typing reads none of it.
+    c_symbols: BTreeMap<GlobalId, Name>,
     /// The actions: a call of one is no term, so evaluation never unfolds
     /// it (rule 6 of `lang.md` 1.3).
     actions: Vec<bool>,
@@ -621,6 +627,40 @@ impl Signature {
     /// True when the global is a function whose result is `const U`.
     pub fn runs_in_checker(&self, id: GlobalId) -> bool {
         self.checker_runs.contains(&id)
+    }
+
+    /// Marks a declared C function as written with `...` after `fixed` of its
+    /// binders (`lang.md` 5). The elaborator says so as it declares the
+    /// global, so a rewind to before the declaration takes it back with it.
+    pub fn set_variadic(&mut self, id: GlobalId, fixed: u32) -> Result<(), CoreError> {
+        if self.globals.get(id.index() as usize).is_none() {
+            return Err(CoreError::BadId);
+        }
+        self.variadic.insert(id, fixed);
+        Ok(())
+    }
+
+    /// Names the C symbol of a declaration written `= "symbol"`
+    /// (`lang.md` 2.2). The elaborator says so once the global is declared,
+    /// so a rewind to before the declaration takes it back with it.
+    pub fn set_c_symbol(&mut self, id: GlobalId, symbol: Name) -> Result<(), CoreError> {
+        if self.globals.get(id.index() as usize).is_none() {
+            return Err(CoreError::BadId);
+        }
+        self.c_symbols.insert(id, symbol);
+        Ok(())
+    }
+
+    /// The C symbol a declaration names after `=`, or `None` when it names
+    /// none and its symbol is its name.
+    pub fn c_symbol(&self, id: GlobalId) -> Option<Name> {
+        self.c_symbols.get(&id).copied()
+    }
+
+    /// How many binders of a declared C function stand before its `...`, or
+    /// `None` when it was written with none.
+    pub fn variadic(&self, id: GlobalId) -> Option<u32> {
+        self.variadic.get(&id).copied()
     }
 
     /// Makes a declared value a cell of static memory (`lang.md` 2.2). The
@@ -1018,6 +1058,10 @@ impl Signature {
             .retain(|id, _| (id.index() as usize) < mark.globals);
         self.checker_runs
             .retain(|id| (id.index() as usize) < mark.globals);
+        self.variadic
+            .retain(|id, _| (id.index() as usize) < mark.globals);
+        self.c_symbols
+            .retain(|id, _| (id.index() as usize) < mark.globals);
         self.actions.truncate(mark.globals);
         self.objective
             .retain(|id, _| (id.index() as usize) < mark.globals);
@@ -1076,6 +1120,8 @@ impl Signature {
             })
             && same_below(&self.ghosts, &earlier.ghosts, old_global)
             && same_below(&self.checker_runs, &earlier.checker_runs, old_global)
+            && same_keys_below(&self.variadic, &earlier.variadic, old_global)
+            && same_keys_below(&self.c_symbols, &earlier.c_symbols, old_global)
             && same_keys_below(&self.modules, &earlier.modules, old_global)
             && same_keys_below(&self.statics, &earlier.statics, old_global)
             && same_keys_below(&self.static_accesses, &earlier.static_accesses, old_global)
@@ -1371,6 +1417,35 @@ mod tests {
             Err(CoreError::BodyAlreadySet)
         );
         assert_eq!(signature.class_formula(nat), Some(&kept));
+    }
+
+    #[test]
+    fn a_variadic_declaration_is_marked_and_a_rewind_takes_the_mark_back() {
+        let mut store = TermStore::new();
+        let mut signature = Signature::new();
+        let ty = a_term(&mut store);
+        let declare = |signature: &mut Signature| {
+            signature.add_global(GlobalDecl {
+                name: Name(1),
+                ty,
+                body: None,
+                unfold: Unfold::Transparent,
+                kind: GlobalKind::Extern,
+            })
+        };
+        let plain = declare(&mut signature);
+        let mark = signature.mark();
+        let open = declare(&mut signature);
+        assert_eq!(signature.set_variadic(open, 2), Ok(()));
+        assert_eq!(signature.variadic(open), Some(2));
+        assert_eq!(signature.variadic(plain), None);
+        signature.rewind(mark);
+        let again = declare(&mut signature);
+        assert_eq!(again, open);
+        assert_eq!(signature.variadic(again), None);
+        assert_eq!(signature.set_c_symbol(again, Name(7)), Ok(()));
+        assert_eq!(signature.c_symbol(again), Some(Name(7)));
+        assert_eq!(signature.c_symbol(plain), None);
     }
 
     #[test]

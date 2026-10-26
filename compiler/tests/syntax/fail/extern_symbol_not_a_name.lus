@@ -1,0 +1,8 @@
+// extern_symbol_not_a_name.lus
+// What follows `=` in an `extern` is a string that holds a name of C:
+// letters, digits and `_`, and not first a digit (lang.md 2.2).
+
+extern spaced: function (a: u64) -> (n: u64) = "two words";   //~ ERROR LUS0001
+extern numbered: function (a: u64) -> (n: u64) = "1st";   //~ ERROR LUS0001
+extern empty: function (a: u64) -> (n: u64) = "";   //~ ERROR LUS0001
+extern bare: function (a: u64) -> (n: u64) = open;   //~ ERROR LUS0001

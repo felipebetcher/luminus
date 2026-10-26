@@ -199,13 +199,24 @@ impl<'a> Printer<'a> {
                 }
                 self.close();
             }
-            Stmt::Extern { is_pub, name, ty } => {
+            Stmt::Extern {
+                is_pub,
+                name,
+                ty,
+                symbol,
+            } => {
                 self.open("extern");
                 if is_pub {
                     self.word("(pub)");
                 }
                 self.ident(name);
                 self.labelled(level + 1, "type", ty);
+                if let Some(symbol) = symbol {
+                    self.line(level + 1);
+                    self.out.push_str("(symbol");
+                    self.ident(symbol);
+                    self.out.push(')');
+                }
                 self.close();
             }
             Stmt::Let {
@@ -368,6 +379,10 @@ impl<'a> Printer<'a> {
                 self.open("function");
                 self.label(level + 1, data.label);
                 self.binders(level + 1, data.params);
+                if let Some(fixed) = data.variadic {
+                    self.line(level + 1);
+                    self.out.push_str(&format!("(variadic after {fixed})"));
+                }
                 self.labelled_opt(level + 1, "result", data.result);
                 self.labelled_opt(level + 1, "body", data.body);
                 self.close();
@@ -702,6 +717,7 @@ mod tests {
         let data = t.builder.add_function(FunctionData {
             label: None,
             params,
+            variadic: None,
             result: Some(result),
             body: Some(body),
         });
@@ -834,6 +850,7 @@ mod tests {
         let function = other.add_function(FunctionData {
             label: None,
             params,
+            variadic: None,
             result: None,
             body: None,
         });

@@ -1460,6 +1460,7 @@ fn a_code_address_that_crosses_into_c_is_broken() {
     program.symbols.push(Symbol {
         name: "take_code".to_string(),
         params: vec![CType::Leaf(Ty::Code)],
+        variadic: false,
         result: None,
     });
     let where_ = broken_place(&program);

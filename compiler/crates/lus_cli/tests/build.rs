@@ -774,6 +774,181 @@ fn a_c_file_an_object_and_a_library_are_linked_in_the_order_given() {
     assert_eq!(status, 2, "{err}");
 }
 
+/// The LLVM IR the command writes for one program for a target, which is an
+/// object file when the target is not this machine.
+fn ir_for(dir: &Path, name: &str, target: &str) -> String {
+    let out = dir.join(format!("{name}-{target}"));
+    let out_arg = out.to_string_lossy().into_owned();
+    let std = std_arg();
+    let file = main_of(name);
+    let args = [
+        "build",
+        "--root",
+        &std,
+        "--target",
+        target,
+        "--emit-ir",
+        "-o",
+        &out_arg,
+        &file,
+    ];
+    let (status, _, err) = call(&args);
+    let ir = ir_path(&out);
+    assert!(
+        status == 0 || ir.is_file(),
+        "{name} for {target} did not build:\n{err}"
+    );
+    fs::read_to_string(&ir).unwrap_or_else(|error| panic!("cannot read {}: {error}", ir.display()))
+}
+
+/// The assembly `clang` makes of the IR for a target triple.
+fn assembly_of(dir: &Path, ir: &str, triple: &str) -> String {
+    let clang = Clang::find().unwrap_or_else(|error| panic!("{error}"));
+    let input = dir.join(format!("{triple}.ll"));
+    fs::write(&input, ir).unwrap_or_else(|error| panic!("{}: {error}", input.display()));
+    let made = std::process::Command::new(clang.program())
+        .args([
+            "-O2",
+            "-S",
+            "-Wno-override-module",
+            "-target",
+            triple,
+            "-o",
+            "-",
+        ])
+        .arg(&input)
+        .output()
+        .unwrap_or_else(|error| panic!("cannot run clang: {error}"));
+    assert!(
+        made.status.success(),
+        "{}",
+        String::from_utf8_lossy(&made.stderr)
+    );
+    String::from_utf8_lossy(&made.stdout).into_owned()
+}
+
+/// The lines of the assembly before the first call of a function, back to
+/// the call before it.
+fn before_call<'a>(assembly: &'a str, call: &str) -> Vec<&'a str> {
+    let lines: Vec<&str> = assembly.lines().collect();
+    let Some(at) = lines.iter().position(|line| line.trim() == call) else {
+        panic!("no `{call}` in\n{assembly}");
+    };
+    let from = lines
+        .get(..at)
+        .and_then(|before| {
+            before
+                .iter()
+                .rposition(|line| line.contains("call") || line.contains("\tbl\t"))
+        })
+        .map_or(0, |found| found + 1);
+    lines
+        .get(from..at)
+        .map(<[&str]>::to_vec)
+        .unwrap_or_default()
+}
+
+fn a_call_after_the_ellipsis_is_written_with_its_shape_and_its_tail_goes_where_the_target_puts_it()
+{
+    require_clang();
+    let dir = scratch("variadic-ir");
+    // `open` with a mode and `fcntl` in three shapes, each with the fixed
+    // parameters in the type of the call and its own arguments after them
+    // (`lang.md` 5): LLVM puts what follows them where the target passes
+    // the arguments of `...`.
+    for (target, flags) in [("arm64-apple", 513), ("x86_64-linux", 65)] {
+        let ir = ir_for(&dir, "c_shapes", target);
+        let has = |text: &str| assert!(ir.contains(text), "{target}: no `{text}` in\n{ir}");
+        has("declare i32 @open(ptr noundef, i32 noundef, ...)");
+        has("declare i32 @fcntl(i32 noundef, i32 noundef, ...)");
+        has(&format!(
+            "call i32 (ptr, i32, ...) @open(ptr noundef @s.0, i32 noundef {flags}, i32 noundef 420)"
+        ));
+        has("call i32 (ptr, i32, ...) @open(ptr noundef @s.10, i32 noundef 0)");
+        has("call i32 (i32, i32, ...) @fcntl(i32 noundef %v3, i32 noundef 1)");
+        has("call i32 (i32, i32, ...) @fcntl(i32 noundef %v3, i32 noundef 2, i32 noundef 1)");
+        has("call i32 (i32, i32, ...) @fcntl(i32 noundef %v3, i32 noundef 1, ptr noundef @s.");
+    }
+    // Apple arm64 passes what follows `...` on the stack, though registers
+    // are left: the mode is stored at the stack pointer, and the flags are
+    // in `w1`.
+    let apple = assembly_of(
+        &dir,
+        &ir_for(&dir, "c_shapes", "arm64-apple"),
+        "arm64-apple-macos",
+    );
+    let before = before_call(&apple, "bl\t_open");
+    assert!(
+        before.iter().any(|line| line.contains("#420")),
+        "{before:#?}"
+    );
+    assert!(
+        before
+            .iter()
+            .any(|line| line.contains("str") && line.contains("[sp]")),
+        "{before:#?}"
+    );
+    assert!(
+        before.iter().any(|line| line.contains("w1, #513")),
+        "{before:#?}"
+    );
+    // x86-64 passes it in the next register, and `%al` says how many vector
+    // registers the call uses: none.
+    let linux = assembly_of(
+        &dir,
+        &ir_for(&dir, "c_shapes", "x86_64-linux"),
+        "x86_64-linux-gnu",
+    );
+    let before = before_call(&linux, "callq\topen@PLT");
+    assert!(
+        before.iter().any(|line| line.contains("$420, %edx")),
+        "{before:#?}"
+    );
+    assert!(
+        before
+            .iter()
+            .any(|line| line.contains("xorl\t%eax, %eax") || line.contains("%al")),
+        "{before:#?}"
+    );
+}
+
+fn errno_is_the_location_call_of_the_target_and_a_load_after_the_failing_call() {
+    require_clang();
+    let dir = scratch("errno-ir");
+    for (target, own, other) in [
+        ("arm64-apple", "__error", "__errno_location"),
+        ("x86_64-linux", "__errno_location", "__error"),
+    ] {
+        let ir = ir_for(&dir, "error_number", target);
+        // A `match` on `target` is the branch of the machine: the other
+        // machine's symbol is no part of the program (`lang.md` 6).
+        assert!(
+            ir.contains(&format!("declare ptr @{own}()")),
+            "{target}:\n{ir}"
+        );
+        assert!(!ir.contains(&format!("@{other}(")), "{target}:\n{ir}");
+        let lines: Vec<&str> = ir.lines().collect();
+        let Some(at) = lines
+            .iter()
+            .position(|line| line.contains(&format!("call ptr @{own}()")))
+        else {
+            panic!("{target}: no call of {own} in\n{ir}");
+        };
+        // What C gives back is frozen, then read: nothing is called in
+        // between.
+        let after: Vec<&str> = lines.iter().skip(at + 1).take(2).copied().collect();
+        let [frozen, read] = after.as_slice() else {
+            panic!("{target}: the IR ends after the call");
+        };
+        assert!(frozen.contains("= freeze ptr %t."), "{target}: {frozen}");
+        let value = frozen.split(" = ").next().unwrap_or("").trim();
+        assert!(
+            read.contains(&format!("load i32, ptr {value}")),
+            "{target}: {read}"
+        );
+    }
+}
+
 /// One test for each program of the folder and each of `fail/`, named
 /// `<check>::<program>`, beside the tests of their own.
 fn main() {
@@ -821,6 +996,14 @@ fn main() {
         support::plain(
             "a_c_file_an_object_and_a_library_are_linked_in_the_order_given",
             a_c_file_an_object_and_a_library_are_linked_in_the_order_given,
+        ),
+        support::plain(
+            "a_call_after_the_ellipsis_is_written_with_its_shape_and_its_tail_goes_where_the_target_puts_it",
+            a_call_after_the_ellipsis_is_written_with_its_shape_and_its_tail_goes_where_the_target_puts_it,
+        ),
+        support::plain(
+            "errno_is_the_location_call_of_the_target_and_a_load_after_the_failing_call",
+            errno_is_the_location_call_of_the_target_and_a_load_after_the_failing_call,
         ),
     ];
     let named = |names: Vec<String>| names.into_iter().map(|name| (name.clone(), name)).collect();

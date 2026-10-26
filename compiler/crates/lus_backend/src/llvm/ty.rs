@@ -298,6 +298,9 @@ pub fn symbol_declaration(
             list.extend(struct_parameters(target, *pass, crossing));
         }
     }
+    if symbol.variadic {
+        list.push("...".to_string());
+    }
     let mut out = String::from("declare ");
     let _ = write!(out, "{ret} @{}({})", symbol.name, list.join(", "));
     Ok(out)
@@ -526,16 +529,19 @@ mod tests {
         let takes = Symbol {
             name: "qsort".to_string(),
             params: vec![CType::Leaf(Ty::Ptr), CType::Leaf(Ty::Code)],
+            variadic: false,
             result: None,
         };
         let gives = Symbol {
             name: "lookup".to_string(),
             params: Vec::new(),
+            variadic: false,
             result: Some(CType::Leaf(Ty::Code)),
         };
         let hidden = Symbol {
             name: "pass".to_string(),
             params: vec![CType::Struct(crate::rir::LayoutId::new(0))],
+            variadic: false,
             result: None,
         };
         for symbol in [&takes, &gives, &hidden] {
@@ -551,6 +557,7 @@ mod tests {
         let plain = Symbol {
             name: "puts".to_string(),
             params: vec![CType::Leaf(Ty::Ptr)],
+            variadic: false,
             result: Some(CType::Int),
         };
         assert_eq!(no_code_across_c(&program, &plain), Ok(()));
@@ -562,6 +569,7 @@ mod tests {
         let putchar = Symbol {
             name: "putchar".to_string(),
             params: vec![CType::Int],
+            variadic: false,
             result: Some(CType::Int),
         };
         assert_eq!(
@@ -572,6 +580,7 @@ mod tests {
         let malloc = Symbol {
             name: "malloc".to_string(),
             params: vec![CType::Leaf(Ty::I64)],
+            variadic: false,
             result: Some(CType::Leaf(Ty::Ptr)),
         };
         assert_eq!(
@@ -581,6 +590,7 @@ mod tests {
         let exit = Symbol {
             name: "exit".to_string(),
             params: vec![CType::Int],
+            variadic: false,
             result: None,
         };
         assert_eq!(
@@ -595,6 +605,7 @@ mod tests {
         let ask = Symbol {
             name: "ask".to_string(),
             params: vec![CType::Leaf(Ty::Variant(VariantId::new(0)))],
+            variadic: false,
             result: Some(CType::Leaf(Ty::Variant(VariantId::new(1)))),
         };
         assert_eq!(
@@ -618,6 +629,7 @@ mod tests {
         let give = Symbol {
             name: "give".to_string(),
             params: vec![option],
+            variadic: false,
             result: Some(option),
         };
         // An Option of a word is two words, so it crosses in registers: one

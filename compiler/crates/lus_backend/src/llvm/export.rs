@@ -264,6 +264,7 @@ pub fn entry_text(
     let symbol = Symbol {
         name: export.name.clone(),
         params: export.params.clone(),
+        variadic: false,
         result: export.result,
     };
     no_code_across_c(program, &symbol)?;

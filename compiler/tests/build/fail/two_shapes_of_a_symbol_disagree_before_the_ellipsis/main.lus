@@ -1,0 +1,30 @@
+// Several declarations may name one C symbol written with `...`, one for
+// each shape of call, when they agree on what stands before `...` and on the
+// result: what a call passes after `...` is its own. C has one prototype for
+// the rest (lang.md 5).
+
+(Host, exit, Exited) = std.effects;
+
+extern control: function (descriptor: i32, command: i32, ...) -> (result: i32) = "fcntl";
+extern control_with: function (descriptor: i32, command: i32, ..., argument: i64) -> (result: i32) = "fcntl";
+extern control_wide: function (descriptor: i64, command: i32, ..., argument: i64) -> (result: i32) = "fcntl";
+extern control_fixed: function (descriptor: i32, command: i32) -> (result: i32) = "fcntl";
+
+agreed = function (descriptor: i32) -> i32 {
+    control(descriptor, command = 1).result ^ control_with(descriptor, command = 2, argument = 1).result
+};
+
+wider = function (descriptor: i64) -> i32 {
+    control_wide(descriptor, command = 1, argument = 0).result   //~ ERROR LUS6006
+};
+
+fixed = function (descriptor: i32) -> i32 {
+    control_fixed(descriptor, command = 1).result   //~ ERROR LUS6006
+};
+
+pub main = function (host: Host) -> Exited {
+    first = agreed(descriptor = 0);
+    second = wider(descriptor = 0);
+    third = fixed(descriptor = 0);
+    exit(status = 0)
+};

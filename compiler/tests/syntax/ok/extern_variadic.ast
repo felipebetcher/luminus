@@ -1,0 +1,62 @@
+(extern open
+  (type
+    (function
+      (binder path
+        (type
+          (name u64)))
+      (binder flags
+        (type
+          (name i32)))
+      (binder mode
+        (type
+          (name u32)))
+      (variadic after 2)
+      (result
+        (tuple_type
+          (binder descriptor
+            (type
+              (name i32))))))))
+(extern control
+  (type
+    (function
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder command
+        (type
+          (name i32)))
+      (variadic after 2)
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (name i32)))))))
+  (symbol fcntl))
+(extern control_with
+  (type
+    (function
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder command
+        (type
+          (name i32)))
+      (binder argument
+        (type
+          (name i64)))
+      (variadic after 2)
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (name i32)))))))
+  (symbol fcntl))
+(extern error_location
+  (type
+    (function
+      (result
+        (tuple_type
+          (binder at
+            (type
+              (name u64)))))))
+  (symbol __errno_location))

@@ -1664,6 +1664,7 @@ fn a_struct_with_no_field_cannot_cross() {
     let symbol = Symbol {
         name: "take".to_string(),
         params: vec![CType::Struct(LayoutId::new(0))],
+        variadic: false,
         result: None,
     };
     let program = calling(
@@ -1712,6 +1713,7 @@ fn an_argument_of_the_wrong_kind_is_broken() {
     let symbol = Symbol {
         name: "take".to_string(),
         params: vec![CType::Struct(LayoutId::new(0))],
+        variadic: false,
         result: None,
     };
     // A leaf where a struct of two leaves crosses.
@@ -1742,6 +1744,7 @@ fn a_struct_where_a_leaf_crosses_is_broken() {
     let symbol = Symbol {
         name: "take".to_string(),
         params: vec![CType::Leaf(Ty::I64)],
+        variadic: false,
         result: None,
     };
     let program = calling(
@@ -1767,6 +1770,7 @@ fn a_struct_result_whose_leaves_are_not_named_is_broken() {
     program.symbols.push(Symbol {
         name: "give".to_string(),
         params: Vec::new(),
+        variadic: false,
         result: Some(CType::Struct(LayoutId::new(0))),
     });
     program.functions.push(Function {
@@ -1802,6 +1806,7 @@ fn a_code_address_inside_a_struct_still_cannot_cross() {
     let symbol = Symbol {
         name: "take".to_string(),
         params: vec![CType::Struct(LayoutId::new(0))],
+        variadic: false,
         result: None,
     };
     let program = calling(
@@ -1941,6 +1946,7 @@ fn takes_a_struct(program: &mut Program, layout: LayoutId, leaves: Vec<ValueId>)
     program.symbols.push(Symbol {
         name: "lus_take".to_string(),
         params: vec![CType::Struct(layout)],
+        variadic: false,
         result: Some(CType::Leaf(Ty::I64)),
     });
     let mut insts = vec![Inst {

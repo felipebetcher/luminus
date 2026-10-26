@@ -81,6 +81,7 @@ pub fn parse(file: FileId, text: &str, interner: &mut Interner) -> (Ast, Vec<Dia
         depth: 0,
         depth_error: false,
         reported_at_end: false,
+        extern_type: None,
         builder: AstBuilder::new(file),
         interner,
         diags: Vec::new(),
@@ -173,6 +174,10 @@ struct Parser<'a> {
     /// enough there, and both a statement and the block it is in would
     /// otherwise report it.
     reported_at_end: bool,
+    /// The index of the first token of the type of the `extern` being read:
+    /// a `function` that starts there declares a C function, and only it
+    /// may take `...` (`lang.md` 5).
+    extern_type: Option<usize>,
     builder: AstBuilder,
     interner: &'a mut Interner,
     diags: Vec<Diagnostic>,

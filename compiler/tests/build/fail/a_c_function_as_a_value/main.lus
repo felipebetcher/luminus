@@ -1,0 +1,19 @@
+// The address of a declared C function has C's convention, and a function
+// value has the program's: a C function is called, and is never a function
+// value (lang.md 5). A function of the program that calls it is one.
+
+(Host, exit, Exited) = std.effects;
+
+extern getpid: function (host: Host) -> (host, pid: i32);
+
+apply = function (host: Host, f: function (host: Host) -> (host, pid: i32)) -> (host, pid: i32) {
+    f(host = host)
+};
+
+pid_of = function (host: Host) -> (host, pid: i32) { getpid() };
+
+pub main = function (host: Host) -> Exited {
+    mine = apply(f = getpid).pid;   //~ ERROR LUS6014
+    other = apply(f = pid_of).pid;
+    exit(status = 0)
+};

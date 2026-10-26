@@ -555,7 +555,7 @@ file    ::= stmt*
 stmt    ::= [pub] name = expr ;                       a definition (top level only)
           | [pub] name : expr = expr ;                a definition with a type (top level only)
           | [pub] name : expr ;                       a forward declaration (top level only)
-          | [pub] extern name : expr ;                a declaration (top level only)
+          | [pub] extern name : expr [= string] ;     a declaration (top level only), with its C symbol
           | ( field, ... ) = expr ;                   names from a module (top level with pub; a block without)
           | pattern = expr ;                          a binding (blocks only)
           | mut name step* = expr ;                   a write (blocks only)
@@ -654,6 +654,12 @@ The grammar leaves these to rules:
   Any other first entry starts a lambda, whose body follows. A lambda has no
   label, and a function type has none. `0` or `tracked` before `function`
   states its kind (section 1.2).
+- **`...`.** One entry of the binder list may be `...`, after at least one
+  binder, in the function type that is the whole type of an `extern`, and
+  nowhere else: not in a function with a body, a type that is no extern's,
+  a function type inside another, or one marked `0` or `tracked`. It
+  declares a C function that takes more arguments than it names (section
+  5). Anywhere else, twice, or first, it is a syntax error (LUS0001).
 - **A block** is read statement by statement until its `}`; what is left
   with no `;` is its last expression. `{ x = f(y) }` is an error: a binding
   ends with `;`.
@@ -759,7 +765,14 @@ blocks only, but for a pattern on a module (section 2.9).
 
 **Declarations.** `extern name: T;` declares a name with a type and no body.
 The type is what the checker assumes, so every `extern` is the trust
-boundary. The type also says what exists when the program runs:
+boundary. `extern name: T = "symbol";` names the C symbol of a declared
+function or value; without it the symbol is the name. The string holds a
+name of C, letters, digits and `_`, not first a digit (else LUS0001), and
+it is no expression: nothing in the program reads it. So two declarations
+may name one symbol under two names, as the shapes of a call of a C
+function that takes more arguments than it names (section 5), and a
+private name of the library may stand for a public symbol of C. The type
+also says what exists when the program runs:
 
 - a function that runs is a call or an instruction: `puts(text = "hello")`;
 - a tracked function produces no code: `memory.leak(at = table)`;
@@ -9738,6 +9751,9 @@ definition and every tracked function. After that:
   it, except through a key: a field of an instance given as a key, `ord.lt`
   with `ord: const Ord(T)`, is the function the instance names, and the call
   is a direct call of it (sections 2.15, 4.7);
+- a `match` on a top-level definition whose value is a constructor, as
+  `target` of `std.target` (section 6), is the branch of that constructor:
+  no other branch is code, and nothing is read at runtime;
 - a mention of a top-level definition that is not a function is its value
   form (section 2.15), as operands: an immediate, the address of a string, a
   record of constants, a code address, or the address of a data symbol. It
@@ -9891,14 +9907,40 @@ definition and every tracked function. After that:
     binders are absent. So `extern fill: function (n: u64, buffer:
     Ref(Array(u64, nat(n))), old: 0 Array(u64, nat(n)), access:
     Access(buffer, old), value: u64) -> (access: Access(buffer, [value;
-    nat(n)]));` is `void fill(size_t, uint64_t *, uint64_t)`. A symbol has
-    one C type: two `extern` declarations of one name with different
-    arguments in the program, or one generic `extern` called at two `T` with
-    different layouts, are an error (LUS6006). An erased function, a tracked
-    function and an instruction of the table are not symbols and are exempt.
+    nat(n)]));` is `void fill(size_t, uint64_t *, uint64_t)`. The symbol
+    is the name written after `=` in the declaration, or else the name of
+    the extern (section 2.2). A symbol has one C type: two `extern`
+    declarations of one symbol with different arguments in the program, or
+    one generic `extern` called at two `T` with different layouts, are an
+    error (LUS6006). An erased function, a tracked function and an
+    instruction of the table are not symbols and are exempt.
     What crosses is laid out as above: a tuple is a C struct of its fields
     in the program, a variant is a tag word followed by the largest
     constructor, and a variant of the one-word shape above is one word.
+
+    A declaration written with `...` is a C function that takes more
+    arguments than it names, as `int open(const char *, int, ...)`. Its C
+    type is what stands before `...`, followed by `...`, and the binders
+    after `...` are what each call passes after them: the call is written
+    with the type of the function, `call i32 (ptr, i32, ...) @open(...)`,
+    and the code generator of the target puts those arguments where it
+    passes the arguments of `...`, on the stack on Apple arm64 although
+    registers are left, in the next registers on x86-64, with `%al` the
+    count of vector registers used. One declaration names one shape of
+    call, and several declarations may name one symbol with `= "open"`:
+    they agree on what stands before `...` and on the result, and each
+    passes what it names after it, nothing included (LUS6006 otherwise).
+    Before `...` stands at least one binder that crosses to C, and what
+    stands there and the result are scalars. A binder written after `...`
+    crosses to C: a token, an erased binder or a value of no size there is
+    an error, and so is an integer narrower than 32 bits, a `Byte` or a
+    variant, which C promotes to `int` before such a call, and a struct,
+    which each target passes there in its own way: write a `u32`, an `i32`,
+    a wider integer or a `Ref` (LUS6013). A binder the checker adds for a
+    `_` there is erased, and is no error.
+    A declared C function is called and never a function value: its address
+    has C's convention, and a function value the program's (LUS6014). A
+    function of the program that calls it is one.
 
   The table is in the backend, and nothing else about a declaration is
   outside the source. Where a symbol is defined is not a part of it: the
@@ -10066,6 +10108,40 @@ access to it. `Open(file)` is the right to close the file, and `fclose`
 takes it, so a file is closed once and a file left open is the usage error
 of 1.1. In C the two are `FILE *fopen(const char *, const char *)` and `int
 fclose(FILE *)`: the tokens are absent, and `made` is one word (section 5).
+
+`errno` is a cell of the thread, whose address a function of the system
+gives, `__error` on macOS and `__errno_location` on Linux. Each is declared
+under its symbol, `target` picks the machine's, and the cell is read as any
+cell is. The read takes the `Host` the failing call gave back, so no effect
+comes between the two, and nothing else runs there: the language calls
+nothing it was not asked to. A declared tracked function ends the access:
+the cell stays the thread's.
+
+```lus
+(Host) = std.effects;
+(Ref, Access, read) = std.memory;
+(target) = std.target;
+
+extern error_cell_of_macos: function (host: Host)
+    -> (host, at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) = "__error";
+extern error_cell_of_linux: function (host: Host)
+    -> (host, at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) =
+    "__errno_location";
+extern error_cell_done: tracked function (at: Ref(i32), number: 0 i32, access: Access(at, .Init(number)));
+
+error_number = function (host: Host) -> (host, number: i32) {
+    (at) = match target {
+        .Arm64Apple { error_cell_of_macos() }
+        .X86_64Linux { error_cell_of_linux() }
+    };
+    (got) = read(at);
+    error_cell_done(at);
+    (number = got)
+};
+```
+
+A `match` on `target` is the branch of the machine (section 5), so a
+program calls one of the two, and the other is no symbol it links.
 
 ## 7. References
 
@@ -10271,6 +10347,8 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6009 | a declared type in the program that the backend does not know | The declaration: a declared `* Type` or `1 Type` has to be in the backend's table. A token is declared `tracked Type`, and an opaque C type `0 Type`, held behind a `Ref` (section 2.2). Every run reports it, whether or not the program holds a value of the type. |
 | LUS6010 | an array crosses to C by value | The call and the `extern`: "pass its address, a `Ref(Array(..))`, or put the array in a record". |
 | LUS6011 | a code address crosses to C | The call and the `extern`: "C calls with its own convention, and a function of the program has another". |
+| LUS6013 | a C function with `...` takes what C does not pass there | The call, the `extern` and the binder: one after `...` narrower than 32 bits, "C promotes it to `int` before the call: write `u32` or `i32`"; a struct, "pass its address"; a token or a value of no size, "put it before `...`"; nothing that crosses before `...`; a struct before it or as the result (section 5). |
+| LUS6014 | a declared C function is used as a function value | The mention and the `extern`: "call it, or wrap the call in a function of the program" (section 5). |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |

@@ -1,0 +1,28 @@
+error[LUS0001]: syntax error: `...` stands in the type of an `extern` alone: it declares a C function that takes more arguments, and the language defines none
+ --> compiler/tests/syntax/fail/ellipsis_outside_an_extern.lus:7:23
+  |
+7 | f = function (a: u64, ..., b: u64) -> u64 { a };   //~ ERROR LUS0001
+  |                       ^^^
+  = found: `...`
+
+error[LUS0001]: syntax error: `...` stands in the type of an `extern` alone: it declares a C function that takes more arguments, and the language defines none
+ --> compiler/tests/syntax/fail/ellipsis_outside_an_extern.lus:8:23
+  |
+8 | T = function (a: u64, ..., b: u64) -> u64;   //~ ERROR LUS0001
+  |                       ^^^
+  = found: `...`
+
+error[LUS0001]: syntax error: `...` stands in the type of an `extern` alone: it declares a C function that takes more arguments, and the language defines none
+ --> compiler/tests/syntax/fail/ellipsis_outside_an_extern.lus:9:42
+  |
+9 | extern g: function (f: function (a: u64, ..., b: u64) -> u64, x: u64) -> u64;   //~ ERROR LUS0001
+  |                                          ^^^
+  = found: `...`
+
+error[LUS0001]: syntax error: `...` stands in the type of an `extern` alone: it declares a C function that takes more arguments, and the language defines none
+  --> compiler/tests/syntax/fail/ellipsis_outside_an_extern.lus:10:31
+   |
+10 | extern h: 0 function (a: u64, ..., b: u64) -> u64;   //~ ERROR LUS0001
+   |                               ^^^
+   = found: `...`
+4 errors

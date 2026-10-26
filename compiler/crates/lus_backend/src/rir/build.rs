@@ -304,6 +304,19 @@ impl Builder {
         params: Vec<CType>,
         result: Option<CType>,
     ) -> Result<SymbolId, BuildError> {
+        self.symbol_with(name, params, false, result)
+    }
+
+    /// The same, for a C function written with `...` after its parameters
+    /// when `variadic` is true (`lang.md` 5). The verifier says which C types
+    /// such a function and a call of it may take.
+    pub fn symbol_with(
+        &mut self,
+        name: &str,
+        params: Vec<CType>,
+        variadic: bool,
+        result: Option<CType>,
+    ) -> Result<SymbolId, BuildError> {
         if !is_name(name) {
             return Err(BuildError::BadName {
                 what: "symbol",
@@ -324,6 +337,7 @@ impl Builder {
         self.program.symbols.push(Symbol {
             name: name.to_string(),
             params,
+            variadic,
             result,
         });
         Ok(id)

@@ -108,6 +108,10 @@ impl Prefix {
     }
 }
 
+/// Where `...` stands in a list of parameters: how many binders come
+/// before it, and its span.
+type Ellipsis = (u32, Span);
+
 impl Parser<'_> {
     /// One expression.
     pub(crate) fn expression(&mut self) -> Parsed<ExprId> {
@@ -405,6 +409,45 @@ impl Parser<'_> {
         Ok(self.builder.add_binders(&binders))
     }
 
+    /// The parameters of a function: binders, and at most one `...` after
+    /// one of them, which ends the fixed parameters of a declared C function
+    /// (`lang.md` 5). The binders after it, if any, are what a call passes
+    /// after the fixed ones. Gives the binders, and with a `...` how many come
+    /// before it and where it stands.
+    fn parameter_list(&mut self) -> Parsed<(Range<Binder>, Option<Ellipsis>)> {
+        let entries = self.nested(|parser| {
+            parser.bump();
+            parser.comma_list(TokenKind::RParen, |parser| {
+                match parser.eat(TokenKind::Ellipsis) {
+                    Some(span) => Ok(Err(span)),
+                    None => parser.binder().map(Ok),
+                }
+            })
+        })?;
+        let mut binders = Vec::new();
+        let mut variadic = None;
+        for entry in &entries {
+            match entry {
+                Ok(binder) => binders.push(*binder),
+                Err(at) => {
+                    let message = if variadic.is_some() {
+                        "`...` is written once: the parameters after the first are passed as C passes those of `...`"
+                    } else if binders.is_empty() {
+                        "`...` comes after a fixed parameter: C reads the arguments of `...` from one before them"
+                    } else {
+                        ""
+                    };
+                    if !message.is_empty() {
+                        return Err(self.syntax_message(*at, "`...`", message));
+                    }
+                    let fixed = u32::try_from(binders.len()).unwrap_or(u32::MAX);
+                    variadic = Some((fixed, *at));
+                }
+            }
+        }
+        Ok((self.builder.add_binders(&binders), variadic))
+    }
+
     /// `[` as a primary: `[]`, `[e, ...]` or `[e; n]`, one node each.
     fn list(&mut self) -> Parsed<ExprId> {
         self.nested(|parser| {
@@ -561,15 +604,17 @@ impl Parser<'_> {
     /// (`lang.md` 2.1): `name :` is a function or a function type, `)` is read
     /// from what follows it, and anything else is a lambda.
     fn function(&mut self) -> Parsed<ExprId> {
+        let declares_c = self.extern_type == Some(self.mark());
         let start = self.bump().span;
         let label = self.optional_name();
         if !self.at_kind(TokenKind::LParen) {
             return Err(self.syntax_error(&[TokenKind::LParen.describe()]));
         }
-        let binders =
-            self.peek_ahead(1) == TokenKind::Name && self.peek_ahead(2) == TokenKind::Colon;
+        let binders = (self.peek_ahead(1) == TokenKind::Name
+            && self.peek_ahead(2) == TokenKind::Colon)
+            || self.peek_ahead(1) == TokenKind::Ellipsis;
         if binders {
-            return self.function_with_params(start, label);
+            return self.function_with_params(start, label, declares_c);
         }
         if self.peek_ahead(1) != TokenKind::RParen {
             if let Some(label) = label {
@@ -580,14 +625,20 @@ impl Parser<'_> {
         }
         match self.peek_ahead(2) {
             TokenKind::LBrace if label.is_none() => self.lambda(start),
-            _ => self.function_with_params(start, label),
+            _ => self.function_with_params(start, label, declares_c),
         }
     }
 
     /// A function or a function type: `( binders ) [-> result] [block]`. With
-    /// no block it is a type, which has no label.
-    fn function_with_params(&mut self, start: Span, label: Option<Ident>) -> Parsed<ExprId> {
-        let params = self.binder_list()?;
+    /// no block it is a type, which has no label. `declares_c` is true for
+    /// the type of an `extern`, the one place `...` may stand.
+    fn function_with_params(
+        &mut self,
+        start: Span,
+        label: Option<Ident>,
+        declares_c: bool,
+    ) -> Parsed<ExprId> {
+        let (params, variadic) = self.parameter_list()?;
         let result = if self.eat(TokenKind::Arrow).is_some() {
             Some(self.result()?)
         } else {
@@ -604,9 +655,20 @@ impl Parser<'_> {
             let found = format!("`{}`", self.text_of(label.span));
             return Err(self.syntax_message(label.span, &found, "a type has no label"));
         }
+        let variadic = match variadic {
+            Some((_, at)) if !declares_c || body.is_some() => {
+                return Err(self.syntax_message(
+                    at,
+                    "`...`",
+                    "`...` stands in the type of an `extern` alone: it declares a C function that takes more arguments, and the language defines none",
+                ));
+            }
+            variadic => variadic.map(|(fixed, _)| fixed),
+        };
         let data = FunctionData {
             label,
             params,
+            variadic,
             result,
             body,
         };

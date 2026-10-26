@@ -1,0 +1,14 @@
+error[LUS0001]: syntax error: `...` comes after a fixed parameter: C reads the arguments of `...` from one before them
+ --> compiler/tests/syntax/fail/ellipsis_misplaced.lus:6:25
+  |
+6 | extern first: function (..., b: u64) -> (n: u64);   //~ ERROR LUS0001
+  |                         ^^^
+  = found: `...`
+
+error[LUS0001]: syntax error: `...` is written once: the parameters after the first are passed as C passes those of `...`
+ --> compiler/tests/syntax/fail/ellipsis_misplaced.lus:7:46
+  |
+7 | extern twice: function (a: u64, ..., b: u64, ..., c: u64) -> (n: u64);   //~ ERROR LUS0001
+  |                                              ^^^
+  = found: `...`
+2 errors
