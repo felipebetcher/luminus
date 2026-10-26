@@ -234,6 +234,27 @@ the suite against C in instructions: `scatter` 0.61, `jump` 0.71,
 `kinds` 0.75, `windows` 0.78, `trees` 0.99, the other twelve within
 0.5% of C.
 
+**C interop mechanics**, landed at e4f552d2. Verified on both targets:
+the Apple arm64 variadic trap is closed, `open(path, flags, mode)` emits
+`call i32 (ptr, i32, ...) @open(...)`, the `mode` goes to the stack on
+arm64 and `%al` is 0 on x86-64. Settled:
+- Linking: `-l`, `-L` and `.c`/`.o`/`.a` inputs on the command line.
+- `extern name: T = "symbol";` names the C symbol apart from the Luminus
+  name, for any extern.
+- Variadic: a pinned typed tail after `...`; LUS6006 relaxed so one
+  symbol takes many shapes that agree before `...`; LUS6013 refuses a
+  tail narrower than 32 bits or a token; LUS6014 refuses a C function as
+  a value. `...` may come last with an empty tail.
+- errno needs no compiler support: the library declares `__error` and
+  `__errno_location` by symbol, `match target` picks one, the cell is
+  read with the `Host` the failing call returned.
+- `std.target` written per build, `lus check` gains `--target`; a value
+  whose type differs by machine writes its type as a function of
+  `Target`. A `match` on a top-level constant lowers to the taken branch.
+`bench.sh` unchanged. Left for the library piece: the private system file
+with full-word names over the symbols, `last_os_error`, the per-target
+constants; `stat` and unions untested.
+
 ## Under discussion
 
 - A later round: sweep the names inherited from C, the terse
