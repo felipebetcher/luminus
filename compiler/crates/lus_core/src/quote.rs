@@ -43,7 +43,7 @@ pub enum QuoteMode {
 
 /// The term of a value, in a context of `depth` binders.
 pub fn quote(cx: &mut Cx, depth: Lvl, value: &Value, mode: QuoteMode) -> Result<TermId, CoreError> {
-    quote_kept(cx, depth, value, mode)
+    quote_kept(cx, depth, value, mode, 0)
 }
 
 /// The same, counting from a depth a caller already reached.
@@ -54,54 +54,66 @@ pub fn quote_at(
     mode: QuoteMode,
     rec: u32,
 ) -> Result<TermId, CoreError> {
-    if rec == 0 {
-        return quote_kept(cx, depth, value, mode);
-    }
-    quote_in(cx, Here, depth, value, mode, rec)
+    quote_kept(cx, depth, value, mode, rec)
 }
 
-/// The terms of the values quoted lately, so that a value quoted again
-/// gives back the term it gave, which no one changes once it is written.
-/// A value is quoted again where it is passed around: a hypothesis for each
-/// candidate of a search, a type each time a check asks whether it is known.
+/// The terms quoted lately, so that what is quoted again gives back the
+/// term it gave, which no one changes once it is written. A value is quoted
+/// again where it is passed around: a hypothesis for each candidate of a
+/// search, a type each time a check asks whether it is known.
 ///
-/// What a value quotes to rests on more than the value: the solutions of
-/// the metas, the local definitions in force, the module whose constructors
-/// are seen, and the store, which a rewind takes nodes from and an
-/// overwrite changes. All of it is `Under`, and a change to any of it
-/// forgets every term kept. A quote that read a local definition is not
-/// kept: what it rests on is in `Lazy::get`'s hands.
+/// What a term quotes to rests on more than what is quoted: the solutions
+/// of the metas, the local definitions in force, the module whose
+/// constructors are seen, and the store, which a rewind takes nodes from
+/// and an overwrite changes. All of it but the solutions given and the
+/// definitions is `Under`, and a change to any of it forgets every term
+/// kept. A solution given changes only a quote that found a meta unsolved,
+/// and the definitions only one that looked at them, so only such a term
+/// is kept with the solutions or the definitions it was quoted under. A
+/// quote that read a local definition is not kept: what it rests on is in
+/// `Lazy::get`'s hands.
 #[derive(Default)]
 pub(crate) struct Quoted {
     under: Option<Under>,
-    kept: HashMap<Key, Kept, IdHash>,
+    /// By value, with a copy of the value, which keeps the parts its
+    /// identity is the address of from being freed and their addresses
+    /// from being reused.
+    values: HashMap<ValueKey, (Kept, Value), IdHash>,
 }
 
 /// What every term kept was quoted under.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Under {
     pub(crate) rewrites: u64,
-    pub(crate) changes: u64,
-    pub(crate) def: Option<DefStamp>,
+    pub(crate) removals: u64,
     pub(crate) here: Option<u32>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct Key {
+struct ValueKey {
     value: Identity,
     depth: Lvl,
     mode: QuoteMode,
 }
 
+/// A term kept, and what giving it back needs.
+#[derive(Clone, Copy)]
 struct Kept {
     term: TermId,
+    /// The count of changes to the solutions the quote was made under, when
+    /// it found a meta with no solution: a solution given since may be
+    /// written where it found none.
+    changes: Option<u64>,
+    /// The local definitions the quote was made under, when it looked at
+    /// them.
+    defs: Option<Option<DefStamp>>,
     /// How many calls the quote applied under a limit on the work, which a
     /// quote given back from here takes from the limit as well. `None` when
     /// there was no limit and nothing counted them.
     spent: Option<u64>,
-    /// The value itself, which keeps the parts its identity is the address
-    /// of from being freed and their addresses from being reused.
-    _value: Value,
+    /// How deep the quote started. One that starts deeper may run out of
+    /// depth where this one did not.
+    rec: u32,
 }
 
 impl Quoted {
@@ -109,57 +121,116 @@ impl Quoted {
     fn now(&mut self, under: Under) {
         if self.under != Some(under) {
             self.under = Some(under);
-            if !self.kept.is_empty() {
-                self.kept.clear();
+            if !self.values.is_empty() {
+                self.values.clear();
             }
         }
     }
 }
 
+/// What a term kept is checked against when it is asked for again.
+#[derive(Clone, Copy)]
+struct Now {
+    changes: u64,
+    defs: Option<DefStamp>,
+}
+
+impl Now {
+    fn of(cx: &Cx) -> Now {
+        Now {
+            changes: cx.metas().changes(),
+            defs: cx.def_stamp(),
+        }
+    }
+}
+
+impl Kept {
+    /// The term, when it may stand for a quote started at depth `rec` now.
+    /// Under a limit on the work it spends what the quote spent.
+    fn give(self, cx: &Cx, now: Now, rec: u32) -> Option<TermId> {
+        if rec > self.rec
+            || self.changes.is_some_and(|kept| kept != now.changes)
+            || self.defs.is_some_and(|kept| kept != now.defs)
+        {
+            return None;
+        }
+        let left = cx.work_left();
+        if left != u64::MAX {
+            let spent = self.spent.filter(|spent| *spent <= left)?;
+            cx.set_work(left - spent);
+        }
+        Some(self.term)
+    }
+}
+
+/// The table of terms kept, brought up to what they rest on now. `None`
+/// while a reading of the metas is open: it wants to see each one a quote
+/// asks for.
+fn kept_now(cx: &mut Cx) -> Option<(&mut Quoted, Now)> {
+    if cx.metas().reading() {
+        return None;
+    }
+    let under = cx.quote_under();
+    let now = Now::of(cx);
+    let quoted = cx.quoted_mut();
+    quoted.now(under);
+    Some((quoted, now))
+}
+
+/// Runs a quote started at depth `rec`, and says how to keep its term:
+/// `None` when it read a local definition.
+fn watched(
+    cx: &mut Cx,
+    rec: u32,
+    quote: impl FnOnce(&mut Cx) -> Result<TermId, CoreError>,
+) -> Result<(TermId, Option<Kept>), CoreError> {
+    let reads = cx.def_reads();
+    let asks = cx.def_asks();
+    let misses = cx.metas().misses();
+    let now = Now::of(cx);
+    let left = cx.work_left();
+    let term = quote(cx)?;
+    if cx.def_reads() != reads {
+        return Ok((term, None));
+    }
+    let kept = Kept {
+        term,
+        changes: (cx.metas().misses() != misses).then_some(now.changes),
+        defs: (cx.def_asks() != asks).then_some(now.defs),
+        spent: (left != u64::MAX).then(|| left - cx.work_left()),
+        rec,
+    };
+    Ok((term, Some(kept)))
+}
+
 /// [`quote_in`] with no renaming, from the terms kept when the value was
-/// quoted already under the same `Under`.
+/// quoted already.
 fn quote_kept(
     cx: &mut Cx,
     depth: Lvl,
     value: &Value,
     mode: QuoteMode,
+    rec: u32,
 ) -> Result<TermId, CoreError> {
-    // A reading of the metas wants to see each one the quote asks for.
-    let Some(identity) = value.identity().filter(|_| !cx.metas().reading()) else {
-        return quote_in(cx, Here, depth, value, mode, 0);
+    let Some(identity) = value.identity() else {
+        return quote_in(cx, Here, depth, value, mode, rec);
     };
-    let key = Key {
+    let key = ValueKey {
         value: identity,
         depth,
         mode,
     };
-    let under = cx.quote_under();
-    let left = cx.work_left();
-    let quoted = cx.quoted_mut();
-    quoted.now(under);
-    if let Some(kept) = quoted.kept.get(&key) {
-        match (left, kept.spent) {
-            (u64::MAX, _) => return Ok(kept.term),
-            (left, Some(spent)) if spent <= left => {
-                let term = kept.term;
-                cx.set_work(left - spent);
-                return Ok(term);
-            }
-            _ => {}
-        }
+    let Some((quoted, now)) = kept_now(cx) else {
+        return quote_in(cx, Here, depth, value, mode, rec);
+    };
+    if let Some(kept) = quoted.values.get(&key).map(|(kept, _)| *kept)
+        && let Some(term) = kept.give(cx, now, rec)
+    {
+        return Ok(term);
     }
-    let reads = cx.def_reads();
-    let term = quote_in(cx, Here, depth, value, mode, 0)?;
-    if cx.def_reads() == reads {
-        let spent = (left != u64::MAX).then(|| left - cx.work_left());
-        cx.quoted_mut().kept.insert(
-            key,
-            Kept {
-                term,
-                spent,
-                _value: value.clone(),
-            },
-        );
+    let (term, kept) = watched(cx, rec, |cx| quote_in(cx, Here, depth, value, mode, rec))?;
+    if let Some(kept) = kept {
+        cx.quoted_mut().values.insert(key, (kept, value.clone()));
     }
     Ok(term)
 }
@@ -845,6 +916,30 @@ mod tests {
         let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         assert!(again.is_ok());
         assert_ne!(first, again);
+    }
+
+    #[test]
+    fn a_quote_that_found_every_meta_solved_outlives_a_solution_given_since() {
+        let (mut cx, _) = applied_unknown();
+        let ty = Value::Integer(IntegerType::U64, 0);
+        let solved = cx
+            .metas_mut()
+            .fresh(ty.clone(), MetaMode::Erased, Origin::CHECKER);
+        let given = cx
+            .metas_mut()
+            .solve(solved, Value::Integer(IntegerType::U64, 2));
+        assert!(given.is_ok());
+        let args: Rc<[Value]> = Rc::from([Value::Flex(solved, Spine::new())]);
+        let value = Value::Ctor(crate::ids::CtorId::new(0), args);
+        let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
+        let other = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
+        let given = cx
+            .metas_mut()
+            .solve(other, Value::Integer(IntegerType::U64, 3));
+        assert!(given.is_ok());
+        let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
+        assert!(first.is_ok());
+        assert_eq!(first, again);
     }
 
     #[test]

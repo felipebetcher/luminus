@@ -120,6 +120,10 @@ pub struct Cx {
     /// How many local definitions were read. A `Lazy` watches it to learn
     /// whether its value rests on one.
     def_reads: Cell<u64>,
+    /// How many times the stack of local definitions was looked at, found
+    /// or not. What was computed while it stayed the same holds under any
+    /// definitions.
+    def_asks: Cell<u64>,
     /// How many calls may still be applied before the evaluation is cut
     /// short. A function that calls itself twice at each step goes no
     /// deeper than its argument and still never ends, so the depth alone is
@@ -163,6 +167,7 @@ impl Cx {
             defs: Vec::new(),
             forces: Cell::new(0),
             def_reads: Cell::new(0),
+            def_asks: Cell::new(0),
             work: Cell::new(None),
             next_number: Cell::new(0),
             program: Vec::new(),
@@ -206,8 +211,7 @@ impl Cx {
     pub(crate) fn quote_under(&self) -> crate::quote::Under {
         crate::quote::Under {
             rewrites: self.store.rewrites(),
-            changes: self.metas.changes(),
-            def: self.innermost_def(),
+            removals: self.metas.removals(),
             here: self.here,
         }
     }
@@ -308,6 +312,7 @@ impl Cx {
 
     /// How many local definitions are in force.
     pub fn def_count(&self) -> u32 {
+        self.ask_defs();
         count(self.defs.len())
     }
 
@@ -319,6 +324,7 @@ impl Cx {
 
     /// A copy of the local definitions in force.
     pub fn save_defs(&self) -> SavedDefs {
+        self.ask_defs();
         SavedDefs {
             defs: self.defs.clone(),
         }
@@ -339,6 +345,7 @@ impl Cx {
     /// the one way to read a definition, so every read is counted here and a
     /// cache made over one knows it rests on it.
     pub fn def(&self, level: Lvl) -> Option<&Value> {
+        self.ask_defs();
         let found = self.defs.iter().rev().find(|def| def.level == level)?;
         self.count_def_read();
         Some(&found.value)
@@ -349,6 +356,7 @@ impl Cx {
     /// opened from there names no defined variable, so what a branch said of
     /// a local is never read as said of a binder (`lang.md` 2.6).
     pub fn past_defs(&self) -> Lvl {
+        self.ask_defs();
         let past = self
             .defs
             .iter()
@@ -397,17 +405,35 @@ impl Cx {
         self.def_reads.set(self.def_reads.get().saturating_add(1));
     }
 
+    /// How many times the stack of local definitions was looked at.
+    pub(crate) fn def_asks(&self) -> u64 {
+        self.def_asks.get()
+    }
+
+    /// Counts one look at the stack of local definitions.
+    fn ask_defs(&self) {
+        self.def_asks.set(self.def_asks.get().saturating_add(1));
+    }
+
     /// The level each local definition in force defines and the number it
     /// was pushed with, the outermost first. A value that mentions no
     /// variable past a level reads the same while the definitions at or
     /// below that level are the same ones.
     pub fn defs_in_force(&self) -> impl Iterator<Item = (Lvl, u64)> + '_ {
+        self.ask_defs();
         self.defs.iter().map(|def| (def.level, def.number))
     }
 
     /// The stamp of the innermost local definition in force, or `None` when
     /// there is none. A value computed under it is kept with this stamp.
     pub fn innermost_def(&self) -> Option<DefStamp> {
+        self.ask_defs();
+        self.def_stamp()
+    }
+
+    /// The same, as a look that is not counted: the stamp a quote is kept
+    /// with.
+    pub(crate) fn def_stamp(&self) -> Option<DefStamp> {
         let last = self.defs.last()?;
         Some(DefStamp {
             position: count(self.defs.len()).saturating_sub(1),
@@ -418,6 +444,7 @@ impl Cx {
     /// True while that very definition is still on the stack: the same number
     /// at the same place.
     pub fn def_is_live(&self, stamp: DefStamp) -> bool {
+        self.ask_defs();
         self.defs
             .get(stamp.position as usize)
             .is_some_and(|def| def.number == stamp.number)

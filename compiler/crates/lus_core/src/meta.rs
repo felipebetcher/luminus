@@ -3,7 +3,7 @@
 //! it to them. Unification is in `lus_elab`; the store is here because `force`
 //! needs to see through a solved meta.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use crate::count;
 use crate::error::CoreError;
@@ -51,6 +51,14 @@ pub struct MetaStore {
     /// goes up, so what was read of the solutions stays true while it stays
     /// the same.
     changes: u64,
+    /// How many times a solution was taken back or the store was taken back
+    /// to a mark. It only goes up. Giving a solution changes no value that
+    /// asked for none it found missing, so what was read with no meta found
+    /// unsolved stays true while this count stays the same.
+    removals: u64,
+    /// How many times a meta was asked for and found with no solution. It
+    /// only goes up, so a reading that left it the same found none.
+    misses: Cell<u64>,
     /// While a reading is open, each meta found with no solution. What was
     /// read stays true while none of them is solved and nothing is taken
     /// back.
@@ -117,6 +125,7 @@ impl MetaStore {
         if was.is_some() {
             self.taken_back = self.taken_back.saturating_add(1);
             self.changes = self.changes.saturating_add(1);
+            self.removals = self.removals.saturating_add(1);
         }
         if meta.index() < self.watch && was.is_some() {
             self.undo.push((meta, was));
@@ -137,6 +146,18 @@ impl MetaStore {
         self.changes
     }
 
+    /// How many times a solution was taken back, or put back to none or to
+    /// another by a rewind. It only goes up.
+    pub fn removals(&self) -> u64 {
+        self.removals
+    }
+
+    /// How many times a meta was asked for and found with no solution. It
+    /// only goes up.
+    pub fn misses(&self) -> u64 {
+        self.misses.get()
+    }
+
     /// The point the store stands at now, for [`MetaStore::rewind`]. From here
     /// on a solution given to or taken from an older meta is written down, so
     /// that the rewind can put back what it was.
@@ -155,6 +176,7 @@ impl MetaStore {
     /// store, which only a mark of another store can be, changes nothing.
     pub fn rewind(&mut self, mark: MetaMark) {
         self.changes = self.changes.saturating_add(1);
+        self.removals = self.removals.saturating_add(1);
         while self.undo.len() > mark.undo {
             let Some((meta, was)) = self.undo.pop() else {
                 break;
@@ -170,7 +192,14 @@ impl MetaStore {
     /// The solution of a meta, or `None` when it has none or there is no such
     /// meta.
     pub fn lookup(&self, meta: MetaId) -> Option<&Value> {
-        let solution = self.metas.get(meta.index() as usize)?.solution.as_ref();
+        let Some(entry) = self.metas.get(meta.index() as usize) else {
+            self.misses.set(self.misses.get().saturating_add(1));
+            return None;
+        };
+        let solution = entry.solution.as_ref();
+        if solution.is_none() {
+            self.misses.set(self.misses.get().saturating_add(1));
+        }
         if solution.is_none()
             && let Some(reads) = self.reads.borrow_mut().as_mut()
         {
