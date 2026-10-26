@@ -147,36 +147,38 @@ module std.prelude
   item pub set_nth_append def after 141
   item pub update_snoc def after 142
   item pub snoc_spare def after 143
-  item pub either def after 144
-  item pub neither def after 145
-  item pub has_array def after 146
-  item pub filled_rep_no_array def after 147
-  item pub filled_no_array def after 148
-  item pub solid_no_array def after 149
-  item held extern after 150
-  item pub FilledCells def after 151
-  item pub filled_cons def after 152
-  item pub filled_append def after 153
-  item pub filled_contents def after 154
-  item pub filled_replicate def after 155
-  item pub filled_take def after 156
-  item pub filled_drop def after 157
-  item pub filled_update def after 158
-  item pub filled_nth def after 159
-  item pub filled_at def after 160
-  item pub take_take def after 161
-  item pub drop_take def after 162
-  item pub drop_drop def after 163
-  item pub drop_one def after 164
-  item pub drop_at def after 165
-  item pub take_one def after 166
-  item pub mend_range def after 167
-  item pub mend_cell def after 168
-  item pub mend_update def after 169
-  item pub mend_update_after def after 170
-  item pub update_same def after 171
-  item pub update_update def after 172
-  item pub array_eq def after 173
+  item pub fill_step def after 144
+  item pub fill_done def after 145
+  item pub either def after 146
+  item pub neither def after 147
+  item pub has_array def after 148
+  item pub filled_rep_no_array def after 149
+  item pub filled_no_array def after 150
+  item pub solid_no_array def after 151
+  item held extern after 152
+  item pub FilledCells def after 153
+  item pub filled_cons def after 154
+  item pub filled_append def after 155
+  item pub filled_contents def after 156
+  item pub filled_replicate def after 157
+  item pub filled_take def after 158
+  item pub filled_drop def after 159
+  item pub filled_update def after 160
+  item pub filled_nth def after 161
+  item pub filled_at def after 162
+  item pub take_take def after 163
+  item pub drop_take def after 164
+  item pub drop_drop def after 165
+  item pub drop_one def after 166
+  item pub drop_at def after 167
+  item pub take_one def after 168
+  item pub mend_range def after 169
+  item pub mend_cell def after 170
+  item pub mend_update def after 171
+  item pub mend_update_after def after 172
+  item pub update_same def after 173
+  item pub update_update def after 174
+  item pub array_eq def after 175
 module std.machine
   path std/machine.lus
   state ok
