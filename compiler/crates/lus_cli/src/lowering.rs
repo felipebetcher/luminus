@@ -535,7 +535,8 @@ pub flip = function (b: Bit) -> Bit {
             .map(|diag| diag.code)
             .collect();
         assert_eq!(found, [codes::TYPE_MISMATCH, codes::USAGE_DOES_NOT_MATCH]);
-        assert!(crate::kernel(&session, &run, &passes).is_empty());
+        let pipeline = crate::pipeline::Pipeline::stopped();
+        assert!(crate::kernel(&session, &mut run, &passes, pipeline).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
 
         // With no error, every global of the run goes to the kernel, which
@@ -556,7 +557,8 @@ pub flip = function (b: Bit) -> Bit {
         for name in ["flip", "twice"] {
             assert!(globals.contains(&global_named(&run, name)), "{name}");
         }
-        assert!(crate::kernel(&session, &run, &passes).is_empty());
+        let pipeline = crate::pipeline::Pipeline::stopped();
+        assert!(crate::kernel(&session, &mut run, &passes, pipeline).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -23,12 +23,12 @@ use lus_backend::rir::print::print_program;
 use lus_core::ids::{GlobalId, Name};
 use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::span::Loc;
-use lus_elab::{Elaboration, Session, elaborate};
+use lus_elab::{Elaboration, Session};
 
 use crate::args::{Build, Entry, Format};
 use crate::{
-    Clock, Settings, all_diagnostics, declared_layouts, files, kernel, not_checked, output,
-    session_of, status,
+    Clock, Settings, all_diagnostics, declared_layouts, elaborate_beside_kernel, files, kernel,
+    not_checked, output, session_of, status,
 };
 
 /// How long `lus run` lets a program run. The driver needs a limit; this one
@@ -188,14 +188,14 @@ fn lowered(
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
-    let mut run = elaborate(&session);
+    let (mut run, passed, pipeline) = elaborate_beside_kernel(&session);
     clock.lap("types and holes");
-    let mut passes = lus_elab::passes::run(&mut run);
+    let mut passes = lus_elab::passes::finish(&mut run, passed);
     passes.extend(declared_layouts(&session, &run));
     clock.lap("passes over the core");
     // Only what the kernel accepted is compiled: a refusal is an error of the
     // run like any other, and stops the build below.
-    let refused = kernel(&session, &run, &passes);
+    let refused = kernel(&session, &mut run, &passes, pipeline);
     passes.extend(refused);
     clock.lap("kernel");
     let diags = all_diagnostics(&session, &run, passes);

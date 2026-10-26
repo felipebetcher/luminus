@@ -1,0 +1,509 @@
+//! The kernel on a thread of its own, one module behind the elaborator.
+//!
+//! The elaborator leaves a module with its terms and its part of the
+//! signature final: a statement rewinds and overwrites only what it made,
+//! and no module is elaborated before one it imports. The passes over the
+//! core run on the module there (`lus_elab::passes::module`). Then the terms
+//! added since the module before are copied to the thread, with the
+//! signature and the tables of the passes as they stand, and the kernel
+//! checks the module there.
+//!
+//! The copy holds no origins: the kernel reads a place only to report a
+//! refusal. A refusal is a fault of the compiler, so it is rare, and the
+//! kernel then runs again here on the whole run, which knows every place.
+//!
+//! The thread is a guess, and its answer counts only when it is the answer
+//! the kernel gives at the end on the whole run (`lang.md` section 8):
+//!
+//! - the run ends with no error, since the kernel runs on no other;
+//! - every copy was a prefix of the core at the end: no list of the store
+//!   was cut back and no node overwritten below a copy, and each signature
+//!   extends the one before (`Signature::extends`);
+//! - the signature and the tables of the passes at the end are the last
+//!   ones sent;
+//! - the run was not made again from the start, and the globals and the
+//!   `main`s the thread checked are those of the run;
+//! - the kernel refused nothing there.
+//!
+//! Then each global was checked against what the kernel would read of it at
+//! the end. Otherwise the thread's answer is dropped and the kernel runs at
+//! the end, as it would with no thread.
+
+use std::panic;
+use std::sync::{Once, mpsc};
+use std::thread;
+
+use lus_core::check::CheckInfo;
+use lus_core::ids::{GlobalId, Name};
+use lus_core::signature::Signature;
+use lus_core::store::{StoreDelta, StoreMark, TermStore};
+use lus_elab::Session;
+use lus_elab::top::{Declared, Elaboration};
+use lus_kernel::{Checking, Refusal};
+
+use crate::BIG_STACK;
+
+/// What the kernel answers on a whole run.
+pub(crate) type Answer = Result<(), Vec<Refusal>>;
+
+/// The name of the kernel's thread, by which its panics are known.
+const KERNEL_THREAD: &str = "lus kernel";
+
+/// The side of the run that elaborates: it hands each module to the thread
+/// as it is left, and asks for the answer at the end.
+pub(crate) struct Pipeline {
+    /// Where modules go. `None` once the thread's answer can no longer
+    /// count, and then nothing more is sent.
+    to_thread: Option<mpsc::Sender<Message>>,
+    /// Where the answer comes back.
+    answer: Option<thread::JoinHandle<Option<Answer>>>,
+    /// Where the store stood when the last module was copied.
+    mark: StoreMark,
+    /// How many modules were handed over.
+    modules: usize,
+}
+
+/// What the elaborator sends.
+enum Message {
+    /// One module, as the elaborator and the passes left it.
+    Module(Box<Module>),
+    /// The run ended with no error: what the thread's answer has to agree
+    /// with.
+    End(Box<End>),
+}
+
+/// One module and the core as it stood when the elaborator left it.
+struct Module {
+    /// The terms added since the module before, with no origins.
+    delta: StoreDelta,
+    /// The signature, whole, with the table of actions the passes filled.
+    signature: Signature,
+    /// The tables of the passes, whole.
+    info: CheckInfo,
+    /// The globals and the type formers of the module.
+    declared: Declared,
+    /// The globals of the module that are `main` (`lang.md` 4.2).
+    mains: Vec<GlobalId>,
+}
+
+/// The run as it ended.
+struct End {
+    /// The signature.
+    signature: Signature,
+    /// The tables of the passes.
+    info: CheckInfo,
+    /// Every global the kernel checks, in order.
+    globals: Vec<GlobalId>,
+    /// Every `main`.
+    mains: Vec<GlobalId>,
+}
+
+impl Pipeline {
+    /// Starts the thread. With no thread to be had, the kernel runs at the
+    /// end.
+    pub(crate) fn start() -> Pipeline {
+        quiet_kernel_panics();
+        let (to_thread, from_main) = mpsc::channel();
+        let started = thread::Builder::new()
+            .name(KERNEL_THREAD.to_string())
+            .stack_size(BIG_STACK)
+            .spawn(move || check_as_left(&from_main));
+        match started {
+            Ok(handle) => Pipeline {
+                to_thread: Some(to_thread),
+                answer: Some(handle),
+                mark: StoreMark::default(),
+                modules: 0,
+            },
+            Err(_) => Pipeline::stopped(),
+        }
+    }
+
+    /// A pipeline with no thread: the kernel runs at the end.
+    pub(crate) fn stopped() -> Pipeline {
+        Pipeline {
+            to_thread: None,
+            answer: None,
+            mark: StoreMark::default(),
+            modules: 0,
+        }
+    }
+
+    /// Hands the module the elaborator and the passes just left to the
+    /// thread. An error of the run, a run made again from the start, or a
+    /// copy that would not be a prefix stops the thread: its answer would
+    /// not count.
+    pub(crate) fn left(&mut self, session: &Session, run: &mut Elaboration) {
+        if self.to_thread.is_none() {
+            return;
+        }
+        let made_again = run.declared().len() != self.modules.saturating_add(1);
+        let failed = !session.diagnostics().is_empty() || !run.diagnostics().is_empty();
+        let delta = run.ctx_mut().cx_mut().store_mut().delta_since(self.mark);
+        let (Some(delta), Some(declared), false, false) =
+            (delta, run.declared().last().cloned(), made_again, failed)
+        else {
+            self.stop();
+            return;
+        };
+        self.mark = run.ctx().cx().store().mark();
+        self.modules = run.declared().len();
+        let ctx = run.ctx();
+        let module = Module {
+            delta,
+            signature: ctx.cx().signature().clone(),
+            info: run.check_info().clone(),
+            mains: run
+                .definitions()
+                .iter()
+                .filter(|defined| defined.module == declared.module)
+                .filter(|defined| ctx.text_of(defined.name) == "main")
+                .map(|defined| defined.global)
+                .collect(),
+            declared,
+        };
+        self.send(Message::Module(Box::new(module)));
+    }
+
+    /// The thread's answer on the run as it ended, or `None` where it does
+    /// not count and the kernel has to run on the whole run.
+    pub(crate) fn end(
+        mut self,
+        run: &mut Elaboration,
+        globals: &[GlobalId],
+        mains: &[GlobalId],
+    ) -> Option<Answer> {
+        self.to_thread.as_ref()?;
+        // What the passes added at the end is no part of what the kernel
+        // reads; what counts is that nothing copied changed.
+        if run
+            .ctx_mut()
+            .cx_mut()
+            .store_mut()
+            .delta_since(self.mark)
+            .is_none()
+        {
+            self.stop();
+            return None;
+        }
+        let end = End {
+            signature: run.ctx().cx().signature().clone(),
+            info: run.check_info().clone(),
+            globals: globals.to_vec(),
+            mains: mains.to_vec(),
+        };
+        self.send(Message::End(Box::new(end)));
+        self.to_thread = None;
+        // A panic of the thread says nothing the kernel run here would not
+        // say again, and the run reports that one.
+        self.answer.take()?.join().ok().flatten()
+    }
+
+    /// Sends to the thread, and stops it if it is gone.
+    fn send(&mut self, message: Message) {
+        let sent = self
+            .to_thread
+            .as_ref()
+            .is_some_and(|to_thread| to_thread.send(message).is_ok());
+        if !sent {
+            self.stop();
+        }
+    }
+
+    /// Tells the thread to stop after the module at hand, and forgets it:
+    /// nothing waits for it.
+    fn stop(&mut self) {
+        self.to_thread = None;
+        self.answer = None;
+    }
+}
+
+/// Keeps the hook of a panic quiet on the kernel's thread. Its answer is a
+/// guess: when it panics, the kernel runs again on the whole run, and a
+/// panic there is the one the run reports, once.
+fn quiet_kernel_panics() {
+    static QUIET: Once = Once::new();
+    QUIET.call_once(|| {
+        let before = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            if thread::current().name() != Some(KERNEL_THREAD) {
+                before(info);
+            }
+        }));
+    });
+}
+
+/// The thread: the copy of the core and the kernel, a module at a time.
+/// `None` when its answer would not be the kernel's on the whole run.
+fn check_as_left(from_main: &mpsc::Receiver<Message>) -> Option<Answer> {
+    let mut copy = Copy::default();
+    loop {
+        match from_main.recv().ok()? {
+            Message::Module(module) => copy.module(*module)?,
+            Message::End(end) => return copy.end(*end),
+        }
+    }
+}
+
+/// What the thread holds.
+#[derive(Default)]
+struct Copy {
+    /// The copy of the store.
+    store: TermStore,
+    /// The signature as last sent.
+    signature: Signature,
+    /// The tables of the passes as last sent.
+    info: CheckInfo,
+    /// What the kernel computed and refused so far.
+    checking: Checking,
+    /// The globals checked, in order.
+    globals: Vec<GlobalId>,
+    /// The `main`s met so far.
+    mains: Vec<GlobalId>,
+}
+
+impl Copy {
+    /// Copies one module and checks it. `None` when the copy is not a
+    /// prefix of the run, or the kernel refused a global: a refusal is
+    /// placed where the whole run is known.
+    fn module(&mut self, module: Module) -> Option<()> {
+        let Module {
+            delta,
+            signature,
+            info,
+            declared,
+            mains,
+        } = module;
+        // Before the first global is checked, nothing read can have changed.
+        let kept = self.globals.is_empty() || signature.extends(&self.signature);
+        if !kept || !self.store.apply(delta) {
+            return None;
+        }
+        self.signature = signature;
+        self.info = info;
+        self.mains.extend(mains);
+        let globals: Vec<GlobalId> = (declared.globals.0..declared.globals.1)
+            .map(GlobalId::new)
+            .collect();
+        let some_value = self.signature.builtins().some_value;
+        let some_value = |name: Name| Some(name) == some_value;
+        self.checking.module(
+            &self.store,
+            &self.signature,
+            &self.info,
+            &globals,
+            &some_value,
+            &self.mains,
+        );
+        self.globals.extend(globals);
+        (!self.checking.refused()).then_some(())
+    }
+
+    /// The answer, when the run ended as the copy says and the kernel
+    /// refused nothing.
+    fn end(self, end: End) -> Option<Answer> {
+        let agrees = end.signature.extends(&self.signature)
+            && self.signature.global_count() == end.signature.global_count()
+            && end.info == self.info
+            && end.globals == self.globals
+            && end.mains == self.mains;
+        if !agrees {
+            return None;
+        }
+        let some_value = self.signature.builtins().some_value;
+        let some_value = |name: Name| Some(name) == some_value;
+        let answer = self.checking.finish(
+            &self.store,
+            &self.signature,
+            &self.info,
+            &some_value,
+            &self.mains,
+        );
+        answer.is_ok().then_some(answer)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use lus_core::ids::GlobalId;
+    use lus_diag::diagnostic::Diagnostic;
+    use lus_elab::top::{Elaboration, elaborate_each};
+    use lus_elab::{Session, passes};
+    use lus_kernel::Why;
+
+    use super::{Answer, Pipeline};
+
+    const BIT: &str = "\
+pub Bit = * type { pub off, pub on };
+pub flip = function (b: Bit) -> Bit {
+    match b {
+        .off { .on }
+        .on { .off }
+    }
+};
+pub one = function (b: Bit) -> Bit { flip(b) };
+pub two = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
+";
+
+    const LATER: &str = "\
+(Bit, flip) = std.a;
+pub three = function (b: Bit) -> Bit { flip(b) };
+pub four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
+";
+
+    /// A root `std` of its own: `a.lus`, then `b.lus`, which imports it,
+    /// beside an empty `prelude` and `machine`.
+    fn session_of_two(name: &str) -> (std::path::PathBuf, Session) {
+        let dir = std::env::temp_dir().join(format!("lus-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let files = [
+            ("prelude.lus", ""),
+            ("machine.lus", ""),
+            ("a.lus", BIT),
+            ("b.lus", LATER),
+        ];
+        for (file, text) in files {
+            let path = dir.join(file);
+            if let Some(parent) = path.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            std::fs::write(&path, text)
+                .unwrap_or_else(|error| panic!("cannot write {}: {error}", path.display()));
+        }
+        let path = dir.to_string_lossy().into_owned();
+        let session = crate::session_of(&[("std".to_string(), path.clone())], &[path]);
+        (dir, session)
+    }
+
+    /// The global of the top-level definition `name`.
+    fn global_named(run: &Elaboration, name: &str) -> Option<GlobalId> {
+        run.definitions()
+            .iter()
+            .find(|defined| run.ctx().text_of(defined.name) == name)
+            .map(|defined| defined.global)
+    }
+
+    /// Gives `of` the declared type of `like` once the elaborator leaves
+    /// `std.b`, as a checker that was wrong would: the passes do not type a
+    /// body against its type, and the kernel does.
+    fn swap_type(session: &Session, run: &mut Elaboration, of: &str, like: &str) {
+        let left_b = run
+            .declared()
+            .last()
+            .is_some_and(|declared| session.name_of(declared.module) == "std.b");
+        let (Some(of), Some(like), true) = (global_named(run, of), global_named(run, like), left_b)
+        else {
+            return;
+        };
+        let signature = run.ctx_mut().cx_mut().signature_mut();
+        let ty = signature.global(like).map(|decl| decl.ty);
+        if let Some(ty) = ty {
+            assert_eq!(signature.set_global_ty(of, ty), Ok(()));
+        }
+    }
+
+    /// The run with `of` given the type of `like` as `std.b` is left, with
+    /// the passes over each module as the command runs them, and what the
+    /// passes found.
+    fn changed_run<'s>(
+        session: &'s Session,
+        pipeline: &mut Pipeline,
+        of: &str,
+        like: &str,
+    ) -> (Elaboration<'s>, Vec<Diagnostic>) {
+        let mut passed = passes::Passed::default();
+        let mut run = elaborate_each(session, &mut |run| {
+            swap_type(session, run, of, like);
+            passes::module(run, &mut passed);
+            pipeline.left(session, run);
+        });
+        let found = passes::finish(&mut run, passed);
+        (run, found)
+    }
+
+    /// The run with `of` given the type of `like` as `std.b` is left: what
+    /// the thread answered, what the kernel answers on the whole run, and
+    /// what the command reports with the thread and with none.
+    fn changed(
+        name: &str,
+        of: &str,
+        like: &str,
+    ) -> (Option<Answer>, Answer, Vec<Diagnostic>, Vec<Diagnostic>) {
+        let (dir, session) = session_of_two(name);
+        let mut pipeline = Pipeline::start();
+        let (mut run, passes) = changed_run(&session, &mut pipeline, of, like);
+        assert!(
+            session.diagnostics().is_empty(),
+            "{:?}",
+            session.diagnostics()
+        );
+        assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
+        assert!(passes.is_empty(), "{passes:?}");
+        let globals = crate::kernel_globals(&run);
+        let whole = {
+            let ctx = run.ctx();
+            let some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+            lus_kernel::check_program(
+                ctx.cx().store(),
+                ctx.cx().signature(),
+                run.check_info(),
+                &globals,
+                &some_value,
+                &[],
+            )
+        };
+        let piped = pipeline.end(&mut run, &globals, &[]);
+
+        let mut reported = Vec::new();
+        for threaded in [true, false] {
+            let mut pipeline = if threaded {
+                Pipeline::start()
+            } else {
+                Pipeline::stopped()
+            };
+            let (mut run, passes) = changed_run(&session, &mut pipeline, of, like);
+            reported.push(crate::kernel(&session, &mut run, &passes, pipeline));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let none = reported.pop().unwrap_or_default();
+        let threaded = reported.pop().unwrap_or_default();
+        (piped, whole, threaded, none)
+    }
+
+    #[test]
+    fn a_clean_run_takes_the_answer_of_the_thread() {
+        let (piped, whole, threaded, none) = changed("clean", "none", "none");
+        assert_eq!(whole, Ok(()));
+        assert_eq!(piped, Some(Ok(())));
+        assert!(threaded.is_empty() && none.is_empty());
+    }
+
+    #[test]
+    fn a_refusal_in_a_later_module_is_reported_as_on_the_whole_run() {
+        let (piped, whole, threaded, none) = changed("later-refusal", "three", "four");
+        let Err(refusals) = &whole else {
+            panic!("the kernel accepts `three` at the type of `four`");
+        };
+        assert_eq!(refusals.len(), 1, "{refusals:?}");
+        assert_ne!(refusals[0].why, Why::Limit);
+        // The copy knows no place, so the kernel runs again where every
+        // place is known, and the refusal reads the same.
+        assert_eq!(piped, None);
+        assert_eq!(threaded.len(), 1, "{threaded:?}");
+        assert_eq!(threaded, none);
+    }
+
+    #[test]
+    fn a_change_to_a_module_checked_already_leaves_the_kernel_to_the_end() {
+        // `one` of `std.a` is changed once `std.b` is left: the thread checked
+        // it as it was, so its answer would be wrong, and it does not count.
+        let (piped, whole, threaded, none) = changed("earlier-change", "one", "two");
+        assert!(
+            whole.is_err(),
+            "the kernel accepts `one` at the type of `two`"
+        );
+        assert_eq!(piped, None);
+        assert_eq!(threaded.len(), 1, "{threaded:?}");
+        assert_eq!(threaded, none);
+    }
+}

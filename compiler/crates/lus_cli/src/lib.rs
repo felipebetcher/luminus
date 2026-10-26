@@ -3,8 +3,9 @@
 //!
 //! Everything but the usage and `--version` runs on a thread of its own with a
 //! stack of 1 GiB, because evaluation and conversion go down to a depth of
-//! 10,000. What that thread writes comes back as bytes and is written out
-//! when it is done, so a run prints nothing until it has finished.
+//! 10,000; the kernel runs beside it on a second one (`pipeline`). What
+//! that thread writes comes back as bytes and is written out when it is
+//! done, so a run prints nothing until it has finished.
 
 mod args;
 mod build;
@@ -13,6 +14,7 @@ mod files;
 mod layouts;
 mod lowering;
 mod output;
+mod pipeline;
 
 use std::io::Write;
 
@@ -30,6 +32,7 @@ use lus_syntax::print::print_ast;
 
 use crate::args::{Check, Command, Dump, Format, Root};
 use crate::output::NotChecked;
+use crate::pipeline::Pipeline;
 
 /// The ten lines of the usage, printed on a wrong use.
 const USAGE: &str = "\
@@ -47,7 +50,7 @@ lus --version";
 /// The stack the work of a run gets: evaluation and conversion go down to a
 /// depth of 10,000, which no thread's own stack holds. The pages cost nothing
 /// until they are touched.
-const BIG_STACK: usize = 1 << 30;
+pub(crate) const BIG_STACK: usize = 1 << 30;
 
 /// Runs the command. It writes what the user asked for to `out`, the
 /// diagnostics of `dump` and the errors of the run to `err`, and returns the
@@ -296,15 +299,15 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
-    let mut run = elaborate(&session);
+    let (mut run, passed, pipeline) = elaborate_beside_kernel(&session);
     clock.lap("types and holes");
     // A hole the checker could not decide is the error of the definition it
     // stands in (`lang.md` section 3), so it is already among the errors of
     // the run.
-    let mut passes = lus_elab::passes::run(&mut run);
+    let mut passes = lus_elab::passes::finish(&mut run, passed);
     passes.extend(declared_layouts(&session, &run));
     clock.lap("passes over the core");
-    let refused = kernel(&session, &run, &passes);
+    let refused = kernel(&session, &mut run, &passes, pipeline);
     passes.extend(refused);
     clock.lap("kernel");
     let diags = all_diagnostics(&session, &run, passes);
@@ -386,9 +389,11 @@ impl Clock {
     }
 }
 
-/// Runs the kernel after the passes, on every global of the run, and gives one
-/// LUS7001 for each refusal, or LUS9002 for a limit it reached. `passes` are
-/// the errors of the passes.
+/// The kernel's answer on every global of the run, from the thread that
+/// checked each module as it was left, or from a run of the kernel here when
+/// the thread's answer does not count. It gives one LUS7001 for each
+/// refusal, or LUS9002 for a limit it reached. `passes` are the errors of
+/// the passes.
 ///
 /// The kernel runs only on a run with no other error (`lang.md` section 8):
 /// it checks the program that would be compiled, and a run with an error
@@ -397,32 +402,42 @@ impl Clock {
 /// reports more errors, and that reads a refused declaration as if it held.
 /// The kernel has no notion of a failed declaration, since reading it as
 /// declared is exactly what it would refuse.
-fn kernel(session: &Session, run: &Elaboration, passes: &[Diagnostic]) -> Vec<Diagnostic> {
+fn kernel(
+    session: &Session,
+    run: &mut Elaboration,
+    passes: &[Diagnostic],
+    pipeline: Pipeline,
+) -> Vec<Diagnostic> {
     let clean =
         session.diagnostics().is_empty() && run.diagnostics().is_empty() && passes.is_empty();
     if !clean {
         return Vec::new();
     }
     let globals = kernel_globals(run);
-    let cx = run.ctx().cx();
-    let ctx = run.ctx();
-    let some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
     // Each definition named `main` is the `main` of its program
     // (`lang.md` 4.2).
     let mains: Vec<GlobalId> = run
         .definitions()
         .iter()
-        .filter(|defined| ctx.text_of(defined.name) == "main")
+        .filter(|defined| run.ctx().text_of(defined.name) == "main")
         .map(|defined| defined.global)
         .collect();
-    let answer = lus_kernel::check_program(
-        cx.store(),
-        cx.signature(),
-        run.check_info(),
-        &globals,
-        &some_value,
-        &mains,
-    );
+    let answer = match pipeline.end(run, &globals, &mains) {
+        Some(answer) => answer,
+        None => {
+            let ctx = run.ctx();
+            let cx = ctx.cx();
+            let some_value = |name| ctx.text_of(name) == lus_core::term::SOME_VALUE;
+            lus_kernel::check_program(
+                cx.store(),
+                cx.signature(),
+                run.check_info(),
+                &globals,
+                &some_value,
+                &mains,
+            )
+        }
+    };
     match answer {
         Ok(()) => Vec::new(),
         Err(refusals) => {
@@ -433,6 +448,22 @@ fn kernel(session: &Session, run: &Elaboration, passes: &[Diagnostic]) -> Vec<Di
                 .collect()
         }
     }
+}
+
+/// Elaborates the session, runs the passes over each module as it is left,
+/// and keeps the kernel a module behind on a thread of its own, which
+/// [`kernel`] asks for its answer. What the passes found is reported by
+/// `lus_elab::passes::finish`.
+fn elaborate_beside_kernel(
+    session: &Session,
+) -> (Elaboration<'_>, lus_elab::passes::Passed, Pipeline) {
+    let mut pipeline = Pipeline::start();
+    let mut passed = lus_elab::passes::Passed::default();
+    let run = lus_elab::top::elaborate_each(session, &mut |run| {
+        lus_elab::passes::module(run, &mut passed);
+        pipeline.left(session, run);
+    });
+    (run, passed, pipeline)
 }
 
 /// The declared types of the run that the backend has no layout for
