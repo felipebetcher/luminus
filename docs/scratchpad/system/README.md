@@ -128,8 +128,9 @@ in the shared file `f_5h4pvhrjzv` for 1, 2 and 6:
 **Lowering**, landed at 64e4156f: a `loop` with several `self` calls
 lowers to one back edge, through a join block. `scan` 7.37 G to 2.22 G
 and `sieve` 3.52 G to 1.95 G, C's counts; the other nine within noise;
-all eleven between 0.992 and 1.004 of C. Open: a local recursive
-function with several tail calls, being measured.
+all eleven between 0.992 and 1.004 of C. The same join block for a
+function's tail calls to itself, 0bc64c29: a recursive count written as
+a function went from 7.37 G to 2.22 G.
 
 **Exited**, landed at b482936c. `pub Exited = tracked type { }` in
 `effects.lus`; `exit` gives one; a `match` on it is LUS2042, dropping it
@@ -179,7 +180,12 @@ What the checker refused while writing the suite:
    block of `2 * c`; an explicit `cut` with `offset_of_offset` works.
 10. LUS9002: cutting a block whose count is a closed constant computes
     the content cell by cell.
-11. LUS7001, found while adding the integer operations: a local binding
+11. LUS4001 with a clear reproduction: a recursive function that takes
+    an `Access` and lets the checker infer its fuel reads the token as
+    used twice, and the "first use" named is the definition itself; with
+    the fuel written it passes. The same as 2.
+12. The RIR snapshot test passes when the snapshot file is missing.
+13. LUS7001, found while adding the integer operations: a local binding
    `top = 0 function (d: Nat) -> Nat { match d { ... } }` passes the
    checker and the kernel refuses it, "a class written on a type does
    not fit the type"; the same lambda inline as an argument passes.
