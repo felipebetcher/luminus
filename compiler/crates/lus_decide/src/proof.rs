@@ -2095,16 +2095,26 @@ pub fn evaluate(
     }
 }
 
-/// Whether a value is a call of a function 3.1 reads by a literal: an atom
-/// of this form is a term once the closure proves an argument a literal.
-pub fn reads_by_a_literal(cx: &Cx, value: &Value) -> bool {
-    let interpreted = read_by_a_literal(cx);
-    match value {
-        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
-            !spine.is_empty() && interpreted.contains(id)
-        }
-        _ => false,
+/// The arguments of a call of a function 3.1 reads by a literal, when a
+/// value is one: an atom of this form is a term once the closure proves an
+/// argument a literal.
+pub fn read_by_a_literal_on(cx: &Cx, value: &Value) -> Option<Vec<Value>> {
+    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
+        value
+    else {
+        return None;
+    };
+    if !read_by_a_literal(cx).contains(id) {
+        return None;
     }
+    let mut args = Vec::new();
+    for elim in spine.iter() {
+        let Elim::App(given) = elim else {
+            return None;
+        };
+        args.extend(given.iter().cloned());
+    }
+    Some(args)
 }
 
 /// The functions 3.1 reads by a literal (`lang.md` 3.1, "Terms"): a call of

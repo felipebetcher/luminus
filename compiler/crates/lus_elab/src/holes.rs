@@ -86,7 +86,7 @@ use lus_decide::closure::{Closure, Node, Reason};
 use lus_decide::contents::{self, ContentNames};
 use lus_decide::omega::{Decision, decide_within};
 use lus_decide::proof::{
-    Reasons, Terms, closed_members, curry, evaluate, proof, reads_by_a_literal,
+    Reasons, Terms, closed_members, curry, evaluate, proof, read_by_a_literal_on,
 };
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -4228,10 +4228,15 @@ impl Decide<'_> {
     ) -> Result<(Vec<(TermId, Value)>, bool), CoreError> {
         let mut run = self.atoms_closure(cx, levels, scope, terms)?;
         // An atom that is a call 3.1 reads by a literal needs the closure to
-        // know which numbers are literals: the equations between a number
-        // and a closed one go in for it (`lang.md` 3.1).
-        if atoms.iter().any(|(atom, _)| reads_by_a_literal(cx, atom)) {
-            self.literal_equations(cx, levels, scope, &mut run)?;
+        // know which of its arguments are literals: the equations between
+        // such an argument and a closed number go in for it (`lang.md` 3.1).
+        let arguments: Vec<Value> = atoms
+            .iter()
+            .filter_map(|(atom, _)| read_by_a_literal_on(cx, atom))
+            .flatten()
+            .collect();
+        if !arguments.is_empty() {
+            self.literal_equations(cx, levels, scope, &mut run, &arguments)?;
         }
         if run.reasons.hypotheses.is_empty() {
             return Ok((Vec::new(), run.cut()));
@@ -4421,8 +4426,30 @@ impl Decide<'_> {
 
     // ---- congruence closure --------------------------------------------------
 
-    /// Merges into the closure each equation of the scope between a `Nat`
-    /// or an `Int` and a closed number, which the closure of the atoms
+    /// Whether a value converts to one of `values`.
+    fn is_one_of(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        depth: Lvl,
+        value: &Value,
+        values: &[Value],
+    ) -> Result<bool, CoreError> {
+        let at = ConvAt {
+            depth,
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        for one in values {
+            if convert(cx, levels, at, value, one, &mut NoSolving)?.is_equal() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// Merges into the closure each equation of the scope between one of
+    /// `arguments` and a closed number, which the closure of the atoms
     /// leaves to arithmetic otherwise.
     fn literal_equations(
         &self,
@@ -4430,6 +4457,7 @@ impl Decide<'_> {
         levels: &mut LevelGraph,
         scope: &Scope,
         run: &mut Run,
+        arguments: &[Value],
     ) -> Result<(), CoreError> {
         let builtins = *cx.signature().builtins();
         let int = builtins.type_con(Known::PreludeInt);
@@ -4440,7 +4468,12 @@ impl Decide<'_> {
             let number = is_nat(cx, &builtins, &ty)?
                 || matches!(force_at_with(cx, ty.clone(), 0, Unfolding::Yes)?,
                     Value::TypeCon(id, args) if Some(id) == int && args.is_empty());
-            if !number || is_closed_value(cx, &left)? == is_closed_value(cx, &right)? {
+            let open = match (is_closed_value(cx, &left)?, is_closed_value(cx, &right)?) {
+                (true, false) => &right,
+                (false, true) => &left,
+                _ => continue,
+            };
+            if !number || !self.is_one_of(cx, levels, run.depth, open, arguments)? {
                 continue;
             }
             let (Some(one), Some(two)) = (

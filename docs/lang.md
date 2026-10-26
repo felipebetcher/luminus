@@ -5053,10 +5053,9 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   on that number is a term of the problem, and `Eq(atom, call)` is a
   hypothesis, with the chain of the closure as its proof, in the order of
   the number of the atom: with `Eq(nat(dim), 128)` in scope,
-  `Eq(mul(nat(i), nat(dim)), mul(nat(i), 128))` is one. Where an atom of
-  the problem is such a call, the closure reads also each `Eq` in scope
-  between a `Nat` or an `Int` and a closed number, which it leaves to
-  arithmetic otherwise. Only this group reads the closure modulo
+  `Eq(mul(nat(i), nat(dim)), mul(nat(i), 128))` is one. For it the
+  closure reads also each `Eq` in scope between an argument of such a call
+  and a closed number, which it leaves to arithmetic otherwise. Only this group reads the closure modulo
   evaluation: a goal of 3.2 is brought to normal form before the closure
   reads it.
 
