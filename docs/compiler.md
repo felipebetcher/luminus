@@ -956,8 +956,12 @@ fact yet, `placed`, `bounded` or `below_frozen`, a call that takes the
 access and gives it back with the fact; and for two tokens, `apart`,
 `agree` or `apart_ranges`, where a request or a goal reads them, and only
 when the goal names every variable of the fact. No pair is stated for a
-goal that names no variable and that 3.1 decides with no hypothesis. A
-pair the checker cannot state in front of the statement is LUS9006.
+goal that names no variable and that 3.1 decides with no hypothesis. What
+the call of a pair asks of 3.1 is asked first where the request stands: a
+goal refuted there is refuted in front of the statement too, where fewer
+facts stand, so the pair is declined with no move and the statement is not
+elaborated again. A pair the checker cannot state in front of the
+statement is LUS9006.
 
 **Through a `match` and a loop** (`lus_elab::meets`). A `match`, and so an
 `else`, is walked once to find what its first branch that falls through
