@@ -1591,3 +1591,24 @@ run = function (host: Host) -> (host) {
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
 }
+
+// ---- a recursion whose fuel the checker makes -------------------------------
+
+/// A function whose measure the checker finds is the declared function around
+/// an inner one that takes the fuel (`lang.md` 2.14), and the body of the
+/// inner one reaches the token of a parameter through its own binder only.
+#[test]
+fn an_access_taken_by_a_recursion_whose_measure_is_found_is_used_once() {
+    let text = "\
+(Ref, Access) = std.memory;
+count = function (cell: Ref(u64), access: Access(cell, .Init(7)), depth: u64) -> (access) {
+    match depth == 0 {
+        .Yes { (access) }
+        .No { self(cell, depth = depth - 1) }
+    }
+};
+";
+    let (status, out, _) = check_on_the_library("access_under_a_found_measure", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}

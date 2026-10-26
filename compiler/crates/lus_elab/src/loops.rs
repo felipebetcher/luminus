@@ -1721,8 +1721,14 @@ fn fuelled_body(
             firsts.push(ctx.quote(value)?);
         }
         // The inner `Fix` stands under the binders of the declared function.
+        // They are handed to it, so its body is a function body of its own
+        // that captures none of them (`lang.md` 2.5 and 2.14): a token of
+        // the declared function is reached through the `Fix`'s binder only.
         let at_fix = ctx.env().clone();
-        let (made, _) = assemble(ctx, &plan, &base)?;
+        let around = ctx.enter_body(signature.tracked);
+        let made = assemble(ctx, &plan, &base);
+        ctx.leave_body(around);
+        let (made, _) = made?;
         let entered = Entry {
             firsts: &firsts,
             values: &values,
