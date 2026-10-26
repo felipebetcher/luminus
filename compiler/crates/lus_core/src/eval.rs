@@ -19,7 +19,7 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
 use crate::ids::{Ix, TelescopeId, TermId};
-use crate::integer::{IntegerType, Operation, Width, literal_of};
+use crate::integer::{IntegerType, Named, Operation, Width, literal_of};
 use crate::library::Known;
 use crate::meta::MetaStore;
 use crate::nat::{self, BigUint};
@@ -1734,6 +1734,7 @@ fn machine_call(
         Some(Computed::Wrapping(form)) => wrapping_call(cx, id, form, args, depth),
         Some(Computed::Checked(form)) => checked_call(cx, id, form, args, depth),
         Some(Computed::Conversion(form)) => conversion_call(cx, id, form, args, depth),
+        Some(Computed::Named(named)) => named_call(cx, id, named, args, depth),
         // `nat` and `int` are read above, with the functions of `Nat`.
         Some(Computed::Nat | Computed::Int) | None => Ok(None),
     }
@@ -1887,6 +1888,12 @@ pub fn owes_what_fails(
         // `convert`, the first conversion: the others give a value on any
         // literal.
         Some(Computed::Conversion(0)) => Ok(matches!(converted(cx, args, depth)?, Some((_, None)))),
+        Some(Computed::Named(named)) => {
+            let Some((ty, operands)) = named_literals(cx, named, args, depth)? else {
+                return Ok(false);
+            };
+            Ok(named_bits(ty, named, &operands).is_none())
+        }
         _ => Ok(false),
     }
 }
@@ -1970,6 +1977,118 @@ fn checked_call(
         ctor,
         Args::from([held.clone(), reason.clone(), field]),
     )))
+}
+
+/// The operands of a named operation (`lang.md` 2.11), after its keys, when
+/// all are literals of one integer type: the type and the bits of each.
+fn named_literals(
+    cx: &Cx,
+    named: Named,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<(IntegerType, Vec<u64>)>, CoreError> {
+    let Some(written) = args.get(named.keys()..named.keys() + named.operands()) else {
+        return Ok(None);
+    };
+    let mut found: Option<IntegerType> = None;
+    let mut operands = Vec::with_capacity(written.len());
+    for operand in written {
+        let operand = force_at(cx, operand.clone(), depth)?;
+        let Some((ty, bits)) = literal_of(&operand) else {
+            return Ok(None);
+        };
+        if found.is_some_and(|other| other != ty) {
+            return Ok(None);
+        }
+        found = Some(ty);
+        operands.push(bits);
+    }
+    Ok(found.map(|ty| (ty, operands)))
+}
+
+/// What a named operation gives on literals of the type, as the bits of
+/// each integer of its result in order (`lang.md` 2.11). `None` where a
+/// carry or a borrow is not 0 or 1, what `add_carry` and `sub_borrow` owe.
+fn named_bits(ty: IntegerType, named: Named, operands: &[u64]) -> Option<Vec<u64>> {
+    let mask = mask_of(ty);
+    let width = ty.width.bits();
+    // The bits of a literal stand at the bottom of the word, with zeros
+    // above the width.
+    let unused = u64::BITS - width;
+    let &a = operands.first()?;
+    let b = operands.get(1).copied();
+    let wide = |value: u64| u128::from(value);
+    Some(match named {
+        Named::Not => vec![!a & mask],
+        Named::Popcount => vec![u64::from(a.count_ones())],
+        Named::Clz => vec![u64::from(a.leading_zeros() - unused)],
+        Named::Ctz => vec![u64::from(a.trailing_zeros().min(width))],
+        Named::Bswap => vec![a.swap_bytes() >> unused],
+        Named::Bitreverse => vec![a.reverse_bits() >> unused],
+        Named::Min | Named::Max => {
+            let b = b?;
+            let lesser = number(ty, a) <= number(ty, b);
+            vec![match lesser == (named == Named::Min) {
+                true => a,
+                false => b,
+            }]
+        }
+        Named::RotateLeft | Named::RotateRight => {
+            // The count is the bits of `b`, modulo the width.
+            let count = u32::try_from(b? % u64::from(width)).ok()?;
+            let count = match named {
+                Named::RotateLeft => count,
+                _ => (width - count) % width,
+            };
+            let turned = (wide(a) << count) | (wide(a) >> (width - count));
+            vec![u64::try_from(turned & wide(mask)).ok()?]
+        }
+        Named::MulWide => {
+            let product = wide(a) * wide(b?);
+            let low = u64::try_from(product & wide(mask)).ok()?;
+            let high = u64::try_from(product >> width).ok()?;
+            vec![low, high]
+        }
+        Named::AddCarry | Named::SubBorrow => {
+            let (b, carry) = (b?, *operands.get(2)?);
+            if carry > 1 {
+                return None;
+            }
+            let modulus = 1i128 << width;
+            let whole = match named {
+                Named::AddCarry => i128::from(a) + i128::from(b) + i128::from(carry),
+                _ => i128::from(a) - i128::from(b) - i128::from(carry),
+            };
+            let low = u64::try_from(whole.rem_euclid(modulus)).ok()?;
+            let out = u64::try_from(whole.div_euclid(modulus).abs()).ok()?;
+            vec![low, out]
+        }
+    })
+}
+
+/// The equation of a named operation (`lang.md` 2.11): on literals of one
+/// integer type it is the integers it gives, with `.Refl` for its equation.
+/// Where a carry or a borrow is not 0 or 1 no rule fires and the call stays
+/// stuck.
+fn named_call(
+    cx: &Cx,
+    id: GlobalId,
+    named: Named,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let Some((ty, operands)) = named_literals(cx, named, args, depth)? else {
+        return Ok(None);
+    };
+    let Some(bits) = named_bits(ty, named, &operands) else {
+        return Ok(None);
+    };
+    let values = bits
+        .into_iter()
+        .map(|bits| literal_value(ty, bits))
+        .collect();
+    let result = result_type(cx, id, args, depth)?;
+    tuple_with_refl(cx, &result, values, depth)
 }
 
 /// The operand of a conversion that is a literal, read at the target the
@@ -2126,6 +2245,17 @@ fn pair_with_refl(
     value: Value,
     depth: u32,
 ) -> Result<Option<Value>, CoreError> {
+    tuple_with_refl(cx, ty, vec![value], depth)
+}
+
+/// The same of a tuple type of several values and the equation last:
+/// `(low, high, .Refl)` of `mul_wide`.
+fn tuple_with_refl(
+    cx: &Cx,
+    ty: &Value,
+    values: Vec<Value>,
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
     let Value::TupleTy(closure, _) = force_at(cx, ty.clone(), depth)? else {
         return Ok(None);
     };
@@ -2133,17 +2263,22 @@ fn pair_with_refl(
         .store
         .telescope(closure.telescope)
         .ok_or(CoreError::BadId)?;
-    let [_, second] = binders else {
+    let Some((last, firsts)) = binders.split_last() else {
         return Ok(None);
     };
+    if firsts.len() != values.len() {
+        return Ok(None);
+    }
     // `.Refl` holds the parameters of `Eq` and never its index, the other
     // side of the equation, so the index is not computed: a `const` pays it
     // at every turn of a loop that adds (`lang.md` 2.15). The head is read
     // as a value, since a module may name `Eq` through a path.
-    if let Some(Term::App(head, args)) = cx.store.term(second.ty)
-        && second.default.is_none()
+    if let Some(Term::App(head, args)) = cx.store.term(last.ty)
+        && last.default.is_none()
     {
-        let env = closure.env.push(value.clone());
+        let env = values
+            .iter()
+            .fold(closure.env.clone(), |env, value| env.push(value.clone()));
         if let Value::TypeCon(id, applied) = force_at(cx, eval_at(cx, &env, head, depth)?, depth)?
             && applied.is_empty()
             && cx.signature.builtins().type_con(Known::PreludeEq) == Some(id)
@@ -2157,29 +2292,30 @@ fn pair_with_refl(
                     .iter()
                     .map(|&param| eval_at(cx, &env, param, depth))
                     .collect::<Result<Vec<_>, _>>()?;
+                let mut fields = values;
+                fields.push(Value::Ctor(refl, Args::from(held)));
                 return Ok(Some(Value::Tuple(
                     Lazy::ready(ty.clone()),
-                    Args::from([value, Value::Ctor(refl, Args::from(held))]),
+                    Args::from(fields),
                 )));
             }
         }
     }
-    // The second value is never read: no binder stands under the last one.
-    let opened = open_telescope(
-        cx,
-        &closure,
-        &[value.clone(), Value::Integer(IntegerType::U64, 0)],
-        depth,
-    )?;
-    let Some(second) = opened.get(1) else {
+    // The last value is never read: no binder stands under it.
+    let mut given = values.clone();
+    given.push(Value::Integer(IntegerType::U64, 0));
+    let opened = open_telescope(cx, &closure, &given, depth)?;
+    let Some(last) = opened.last() else {
         return Ok(None);
     };
-    let Some(refl) = refl_of(cx, &second.ty, depth)? else {
+    let Some(refl) = refl_of(cx, &last.ty, depth)? else {
         return Ok(None);
     };
+    let mut fields = values;
+    fields.push(refl);
     Ok(Some(Value::Tuple(
         Lazy::ready(ty.clone()),
-        Args::from([value, refl]),
+        Args::from(fields),
     )))
 }
 

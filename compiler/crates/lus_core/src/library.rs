@@ -553,6 +553,19 @@ table! {
     MachineShr: "machine" "shr" Global;
     MachineLt: "machine" "lt" Global;
     MachineEq: "machine" "eq" Global;
+    MachineNot: "machine" "not" Global;
+    MachinePopcount: "machine" "popcount" Global;
+    MachineClz: "machine" "clz" Global;
+    MachineCtz: "machine" "ctz" Global;
+    MachineBswap: "machine" "bswap" Global;
+    MachineBitreverse: "machine" "bitreverse" Global;
+    MachineMin: "machine" "min" Global;
+    MachineMax: "machine" "max" Global;
+    MachineRotateLeft: "machine" "rotate_left" Global;
+    MachineRotateRight: "machine" "rotate_right" Global;
+    MachineMulWide: "machine" "mul_wide" Global;
+    MachineAddCarry: "machine" "add_carry" Global;
+    MachineSubBorrow: "machine" "sub_borrow" Global;
     ///
     /// Its `.Unsigned` constructor.
     MachineSignCtorUnsigned: "machine" "Unsigned" Ctor(MachineSign);
@@ -1110,6 +1123,25 @@ impl Known {
         Known::MachineMulWrap,
     ];
 
+    /// The operations of `lang.md` 2.11 that a program calls by name and
+    /// that are none of the forms above, in the order of
+    /// [`Named::ALL`](crate::integer::Named::ALL).
+    pub const NAMED: [Known; 13] = [
+        Known::MachineNot,
+        Known::MachinePopcount,
+        Known::MachineClz,
+        Known::MachineCtz,
+        Known::MachineBswap,
+        Known::MachineBitreverse,
+        Known::MachineMin,
+        Known::MachineMax,
+        Known::MachineRotateLeft,
+        Known::MachineRotateRight,
+        Known::MachineMulWide,
+        Known::MachineAddCarry,
+        Known::MachineSubBorrow,
+    ];
+
     /// The checked externs of `lang.md` 2.11, `add_checked` to
     /// `shr_checked`.
     pub const CHECKED: [Known; 7] = [
@@ -1311,10 +1343,11 @@ mod tests {
     /// that kind.
     #[test]
     fn a_group_holds_names_of_one_kind() {
-        let groups: [&[Known]; 13] = [
+        let groups: [&[Known]; 14] = [
             &Known::WIDTHS,
             &Known::OPERATIONS,
             &Known::WRAPPING,
+            &Known::NAMED,
             &Known::CHECKED,
             &Known::CONVERSIONS,
             &Known::INSTRUCTIONS,

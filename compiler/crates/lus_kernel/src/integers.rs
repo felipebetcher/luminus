@@ -20,7 +20,7 @@
 //! states each operation with.
 
 use lus_core::ids::{CtorId, GlobalId};
-use lus_core::integer::{IntegerType, Operation, Sign, Width};
+use lus_core::integer::{IntegerType, Named, Operation, Sign, Width};
 use lus_core::library::Known;
 use lus_core::store::Terms;
 use num_bigint::{BigInt, BigUint};
@@ -491,7 +491,147 @@ pub fn paired_literal<S: Terms>(
             .and_then(|(ty, a, b)| Some(literal_value(ty, wrapped(operation, ty, a, b)?))),
         eval::Machine::Conversion(conversion) => conversion_operands(kernel, args)?
             .and_then(|(value, to)| Some(literal_value(to, converted(conversion, to, value)?))),
+        // The two that give two integers are no pair.
+        eval::Machine::Named(named) => {
+            named_operands(kernel, named, args)?.and_then(|(ty, values)| {
+                match named_results(named, ty, &values)?.as_slice() {
+                    &[one] => Some(literal_value(ty, one)),
+                    _ => None,
+                }
+            })
+        }
     })
+}
+
+/// The named operation `named`, `id`, on `args`: the integers it gives,
+/// with `.Refl` (`lang.md` 2.11). Where a carry or a borrow is not 0 or 1
+/// the call has no equation.
+pub fn named<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    named: Named,
+    id: GlobalId,
+    args: &[Value],
+) -> Result<Option<Value>, Refusal> {
+    let Some((ty, values)) = named_operands(kernel, named, args)? else {
+        return Ok(None);
+    };
+    let Some(bits) = named_results(named, ty, &values) else {
+        return Ok(None);
+    };
+    let Some(result) = eval::result_type(kernel, id, args)? else {
+        return Ok(None);
+    };
+    let firsts = bits
+        .into_iter()
+        .map(|bits| literal_value(ty, bits))
+        .collect();
+    eval::refl_tuple(kernel, &result, firsts)
+}
+
+/// The operands of a named operation called with `args`: its keys, the sign
+/// and the width or the width alone of the three on unsigned values, then
+/// literals of the type of those keys. It gives the type and the values, or
+/// `None` when an operand is no literal or is of another type.
+fn named_operands<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    named: Named,
+    args: &[Value],
+) -> Result<Option<(IntegerType, Vec<i128>)>, Refusal> {
+    let (keys, count) = (named.keys(), named.operands());
+    let Some(written) = args.get(keys..keys + count) else {
+        return Ok(None);
+    };
+    let mut found: Option<IntegerType> = None;
+    let mut values = Vec::with_capacity(count);
+    for operand in written {
+        let Some((ty, bits)) = literal(kernel, operand)? else {
+            return Ok(None);
+        };
+        if found.is_some_and(|other| other != ty) {
+            return Ok(None);
+        }
+        found = Some(ty);
+        values.push(value_of(ty, bits));
+    }
+    let Some(ty) = found else {
+        return Ok(None);
+    };
+    let keyed = match (keys, args) {
+        (2, [sign, width, ..]) => keys_of(kernel, ty, sign, width)?,
+        (1, [width, ..]) => ty.sign == Sign::Unsigned && width_of(kernel, width)? == Some(ty.width),
+        _ => false,
+    };
+    Ok(keyed.then_some((ty, values)))
+}
+
+/// What a named operation gives of values of `ty`, as the bits of each
+/// integer of its result, read off its statement in `machine.lus` over the
+/// pattern of each value: the value modulo `pow2` of the width. `None`
+/// where a carry or a borrow is not 0 or 1.
+fn named_results(named: Named, ty: IntegerType, values: &[i128]) -> Option<Vec<u64>> {
+    let width = bits_of(ty.width);
+    let modulus = 1i128 << width;
+    let pattern = |value: i128| value.rem_euclid(modulus);
+    let bit = |value: i128, at: u32| (pattern(value) >> at) & 1;
+    let bits = |value: i128| u64::try_from(pattern(value)).ok();
+    let count = |zeros: usize| i128::try_from(zeros).ok();
+    let a = *values.first()?;
+    let b = values.get(1).copied();
+    let one = |value: i128| Some(vec![bits(value)?]);
+    match named {
+        // -1 less the value, which is the highest value less it on an
+        // unsigned type.
+        Named::Not => one(-1 - a),
+        Named::Popcount => one((0..width).map(|at| bit(a, at)).sum()),
+        Named::Clz => one(count(
+            (0..width).rev().take_while(|at| bit(a, *at) == 0).count(),
+        )?),
+        Named::Ctz => one(count((0..width).take_while(|at| bit(a, *at) == 0).count())?),
+        Named::Bswap => {
+            let bytes = width / 8;
+            let digit = |at: u32| (pattern(a) >> (8 * at)) & 0xff;
+            one((0..bytes)
+                .map(|at| digit(at) << (8 * (bytes - 1 - at)))
+                .sum())
+        }
+        Named::Bitreverse => one((0..width).map(|at| bit(a, at) << (width - 1 - at)).sum()),
+        Named::Min => one(a.min(b?)),
+        Named::Max => one(a.max(b?)),
+        Named::RotateLeft | Named::RotateRight => {
+            // `rotation(w, s, n)` of the prelude, with `s` the count modulo
+            // the width, or the width less it.
+            let turn = u32::try_from(pattern(b?) % i128::from(width)).ok()?;
+            let by = match named {
+                Named::RotateLeft => turn,
+                _ => width - turn,
+            };
+            let n = pattern(a);
+            let stays = 1i128 << (width - by);
+            one((n % stays) * (1i128 << by) + n / stays)
+        }
+        Named::MulWide => {
+            let product = u128::try_from(a).ok()? * u128::try_from(b?).ok()?;
+            let low = u64::try_from(product % (1u128 << width)).ok()?;
+            let high = u64::try_from(product >> width).ok()?;
+            Some(vec![low, high])
+        }
+        Named::AddCarry => {
+            let carry = *values.get(2)?;
+            if !(0..=1).contains(&carry) {
+                return None;
+            }
+            let sum = a + b? + carry;
+            Some(vec![bits(sum)?, u64::try_from(sum / modulus).ok()?])
+        }
+        Named::SubBorrow => {
+            let borrow = *values.get(2)?;
+            if !(0..=1).contains(&borrow) {
+                return None;
+            }
+            let diff = a - b? - borrow;
+            Some(vec![bits(diff)?, u64::from(diff < 0)])
+        }
+    }
 }
 
 /// The sign `value` computes to, when it is a constructor of `Sign`.

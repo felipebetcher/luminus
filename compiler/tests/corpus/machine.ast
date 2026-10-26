@@ -3217,6 +3217,1123 @@
               (name ShiftMisses)
               (arg
                 (name b)))))))))
+(def (pub) Complement
+  (function
+    (binder sign
+      (type
+        (name Sign)))
+    (binder width
+      (type
+        (name Width)))
+    (binder result
+      (type
+        (call
+          (name Integer)
+          (arg
+            (name sign))
+          (arg
+            (name width)))))
+    (binder a
+      (type
+        (call
+          (name Integer)
+          (arg
+            (name sign))
+          (arg
+            (name width)))))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (match
+            (name sign)
+            (branch
+              (ctor Unsigned)
+              (block
+                (tail
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name result))))
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (call
+                            (name sub)
+                            (arg
+                              (call
+                                (name pow2)
+                                (arg
+                                  (call
+                                    (name bits)
+                                    (arg
+                                      (name width))))))
+                            (arg
+                              (number 1))))
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name a))))))))))
+            (branch
+              (ctor Signed)
+              (block
+                (tail
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name int)
+                        (arg
+                          (name result))))
+                    (arg
+                      (call
+                        (name int_sub)
+                        (arg
+                          (number -1))
+                        (arg
+                          (call
+                            (name int)
+                            (arg
+                              (name a))))))))))))))))
+(def (pub) Min
+  (function
+    (binder sign
+      (type
+        (name Sign)))
+    (binder width
+      (type
+        (name Width)))
+    (binder result
+      (type
+        (call
+          (name Integer)
+          (arg
+            (name sign))
+          (arg
+            (name width)))))
+    (binder a
+      (type
+        (call
+          (name Integer)
+          (arg
+            (name sign))
+          (arg
+            (name width)))))
+    (binder b
+      (type
+        (call
+          (name Integer)
+          (arg
+            (name sign))
+          (arg
+            (name width)))))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (match
+            (name sign)
+            (branch
+              (ctor Unsigned)
+              (block
+                (tail
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name result))))
+                    (arg
+                      (call
+                        (name lesser)
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name a))))
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name b))))))))))
+            (branch
+              (ctor Signed)
+              (block
+                (tail
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name int)
+                        (arg
+                          (name result))))
+                    (arg
+                      (call
+                        (name int_lesser)
+                        (arg
+                          (call
+                            (name int)
+                            (arg
+                              (name a))))
+                        (arg
+                          (call
+                            (name int)
+                            (arg
+                              (name b))))))))))))))))
+(def (pub) Max
+  (function
+    (binder sign
+      (type
+        (name Sign)))
+    (binder width
+      (type
+        (name Width)))
+    (binder result
+      (type
+        (call
+          (name Integer)
+          (arg
+            (name sign))
+          (arg
+            (name width)))))
+    (binder a
+      (type
+        (call
+          (name Integer)
+          (arg
+            (name sign))
+          (arg
+            (name width)))))
+    (binder b
+      (type
+        (call
+          (name Integer)
+          (arg
+            (name sign))
+          (arg
+            (name width)))))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (match
+            (name sign)
+            (branch
+              (ctor Unsigned)
+              (block
+                (tail
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name result))))
+                    (arg
+                      (call
+                        (name greater)
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name a))))
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name b))))))))))
+            (branch
+              (ctor Signed)
+              (block
+                (tail
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name int)
+                        (arg
+                          (name result))))
+                    (arg
+                      (call
+                        (name int_greater)
+                        (arg
+                          (call
+                            (name int)
+                            (arg
+                              (name a))))
+                        (arg
+                          (call
+                            (name int)
+                            (arg
+                              (name b))))))))))))))))
+(extern (pub) not
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Complement)
+                (arg
+                  (name result))
+                (arg
+                  (name a))))))))))
+(extern (pub) popcount
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder count
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name int)
+                    (arg
+                      (name count))))
+                (arg
+                  (call
+                    (ctor NonNeg)
+                    (arg
+                      (call
+                        (name ones)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name pattern)
+                            (arg
+                              (name a))))))))))))))))
+(extern (pub) clz
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder count
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name int)
+                    (arg
+                      (name count))))
+                (arg
+                  (call
+                    (ctor NonNeg)
+                    (arg
+                      (call
+                        (name leading_zeros)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name pattern)
+                            (arg
+                              (name a))))))))))))))))
+(extern (pub) ctz
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder count
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name int)
+                    (arg
+                      (name count))))
+                (arg
+                  (call
+                    (ctor NonNeg)
+                    (arg
+                      (call
+                        (name trailing_zeros)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name pattern)
+                            (arg
+                              (name a))))))))))))))))
+(extern (pub) bswap
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name pattern)
+                    (arg
+                      (name result))))
+                (arg
+                  (call
+                    (name reverse_digits)
+                    (arg
+                      (number 8))
+                    (arg
+                      (call
+                        (name div)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (number 8))))
+                    (arg
+                      (call
+                        (name pattern)
+                        (arg
+                          (name a))))))))))))))
+(extern (pub) bitreverse
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name pattern)
+                    (arg
+                      (name result))))
+                (arg
+                  (call
+                    (name reverse_digits)
+                    (arg
+                      (number 1))
+                    (arg
+                      (call
+                        (name bits)
+                        (arg
+                          (name width))))
+                    (arg
+                      (call
+                        (name pattern)
+                        (arg
+                          (name a))))))))))))))
+(extern (pub) min
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (binder b
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Min)
+                (arg
+                  (name result))
+                (arg
+                  (name a))
+                (arg
+                  (name b))))))))))
+(extern (pub) max
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (binder b
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Max)
+                (arg
+                  (name result))
+                (arg
+                  (name a))
+                (arg
+                  (name b))))))))))
+(extern (pub) rotate_left
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (binder b
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name pattern)
+                    (arg
+                      (name result))))
+                (arg
+                  (call
+                    (name rotation)
+                    (arg
+                      (call
+                        (name bits)
+                        (arg
+                          (name width))))
+                    (arg
+                      (call
+                        (name rem)
+                        (arg
+                          (call
+                            (name pattern)
+                            (arg
+                              (name b))))
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))))
+                    (arg
+                      (call
+                        (name pattern)
+                        (arg
+                          (name a))))))))))))))
+(extern (pub) rotate_right
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (binder b
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name pattern)
+                    (arg
+                      (name result))))
+                (arg
+                  (call
+                    (name rotation)
+                    (arg
+                      (call
+                        (name bits)
+                        (arg
+                          (name width))))
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name rem)
+                            (arg
+                              (call
+                                (name pattern)
+                                (arg
+                                  (name b))))
+                            (arg
+                              (call
+                                (name bits)
+                                (arg
+                                  (name width))))))))
+                    (arg
+                      (call
+                        (name pattern)
+                        (arg
+                          (name a))))))))))))))
+(extern (pub) mul_wide
+  (type
+    (function
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (ctor Unsigned))
+            (arg
+              (name width)))))
+      (binder b
+        (type
+          (call
+            (name Integer)
+            (arg
+              (ctor Unsigned))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder low
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (ctor Unsigned))
+                (arg
+                  (name width)))))
+          (binder high
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (ctor Unsigned))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name low))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name high))))
+                        (arg
+                          (call
+                            (name pow2)
+                            (arg
+                              (call
+                                (name bits)
+                                (arg
+                                  (name width))))))))))
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name a))))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name b))))))))))))))
+(extern (pub) add_carry
+  (type
+    (function
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (ctor Unsigned))
+            (arg
+              (name width)))))
+      (binder b
+        (type
+          (call
+            (name Integer)
+            (arg
+              (ctor Unsigned))
+            (arg
+              (name width)))))
+      (binder carry
+        (type
+          (call
+            (name Integer)
+            (arg
+              (ctor Unsigned))
+            (arg
+              (name width)))))
+      (binder bit
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name carry))))
+            (arg
+              (number 1)))))
+      (result
+        (tuple_type
+          (binder sum
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (ctor Unsigned))
+                (arg
+                  (name width)))))
+          (binder carry_out
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (ctor Unsigned))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name sum))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name carry_out))))
+                        (arg
+                          (call
+                            (name pow2)
+                            (arg
+                              (call
+                                (name bits)
+                                (arg
+                                  (name width))))))))))
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name a))))
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name b))))))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name carry))))))))))))))
+(extern (pub) sub_borrow
+  (type
+    (function
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder a
+        (type
+          (call
+            (name Integer)
+            (arg
+              (ctor Unsigned))
+            (arg
+              (name width)))))
+      (binder b
+        (type
+          (call
+            (name Integer)
+            (arg
+              (ctor Unsigned))
+            (arg
+              (name width)))))
+      (binder borrow
+        (type
+          (call
+            (name Integer)
+            (arg
+              (ctor Unsigned))
+            (arg
+              (name width)))))
+      (binder bit
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name borrow))))
+            (arg
+              (number 1)))))
+      (result
+        (tuple_type
+          (binder diff
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (ctor Unsigned))
+                (arg
+                  (name width)))))
+          (binder borrow_out
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (ctor Unsigned))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name diff))))
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name b))))
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name borrow))))))))
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name a))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name borrow_out))))
+                        (arg
+                          (call
+                            (name pow2)
+                            (arg
+                              (call
+                                (name bits)
+                                (arg
+                                  (name width))))))))))))))))))
 (extern (pub) convert
   (type
     (function

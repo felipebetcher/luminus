@@ -248,7 +248,7 @@ b0(v0: ptr, v1: i64):
     return v5
 }
 
-function main_ddown_dlambda_d0(v0: ptr, v1: i64) -> (i64) total cycle 333 {
+function main_ddown_dlambda_d0(v0: ptr, v1: i64) -> (i64) total cycle 361 {
 b0(v0: ptr, v1: i64):
     v2 = slot [i64; 5000]
     v3 = sizeof [i64; 5000]

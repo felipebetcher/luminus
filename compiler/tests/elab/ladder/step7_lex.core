@@ -86,6 +86,27 @@ bit = function (op: Bitwise, a: Nat, b: Nat) { match op as _ return Nat { And wi
 bitwise erased : function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat
 roles bitwise(op positional, w positional, a positional, b positional)
 bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) { match w as _ return Nat { Zero with (_: 0 Eq(Nat, w, Zero)) => Zero, Succ(w1) with (_: 0 Eq(Nat, w, Succ(w1))) => { rest: Nat = bitwise(op, w1, half(a), half(b)); add(bit(op, rem(a, 2), rem(b, 2)), add(rest, rest)); }, }; }
+lesser erased : function (a: Nat, b: Nat) -> Nat
+roles lesser(a positional, b positional)
+lesser = function (a: Nat, b: Nat) { sub(a, sub(a, b)); }
+greater erased : function (a: Nat, b: Nat) -> Nat
+roles greater(a positional, b positional)
+greater = function (a: Nat, b: Nat) { add(b, sub(a, b)); }
+ones erased : function (w: Nat, n: Nat) -> Nat
+roles ones(w positional, n positional)
+ones = function (w: Nat, n: Nat) { match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => Zero, Succ(_) with (_'1: 0 Eq(Nat, n, Succ(_))) => match w as _'2 return Nat { Zero with (_'2: 0 Eq(Nat, w, Zero)) => Zero, Succ(w1) with (_'2: 0 Eq(Nat, w, Succ(w1))) => add(rem(n, 2), ones(w1, half(n))), }, }; }
+leading_zeros erased : function (w: Nat, n: Nat) -> Nat
+roles leading_zeros(w positional, n positional)
+leading_zeros = function (w: Nat, n: Nat) { match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => w, Succ(_) with (_'1: 0 Eq(Nat, n, Succ(_))) => match w as _'2 return Nat { Zero with (_'2: 0 Eq(Nat, w, Zero)) => Zero, Succ(w1) with (_'2: 0 Eq(Nat, w, Succ(w1))) => { div(n, pow2(w1)): Nat = div(n, pow2(w1)); match div(n, pow2(w1)) as _'3 return Nat { Zero with (_'3: 0 Eq(Nat, div(n, pow2(w1)), Zero)) => Succ(leading_zeros(w1, n)), Succ(_'3) with (_'4: 0 Eq(Nat, div(n, pow2(w1)), Succ(_'3))) => Zero, }; }, }, }; }
+trailing_zeros erased : function (w: Nat, n: Nat) -> Nat
+roles trailing_zeros(w positional, n positional)
+trailing_zeros = function (w: Nat, n: Nat) { match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => w, Succ(_) with (_'1: 0 Eq(Nat, n, Succ(_))) => match w as _'2 return Nat { Zero with (_'2: 0 Eq(Nat, w, Zero)) => Zero, Succ(w1) with (_'2: 0 Eq(Nat, w, Succ(w1))) => { rem(n, 2): Nat = rem(n, 2); match rem(n, 2) as _'3 return Nat { Zero with (_'3: 0 Eq(Nat, rem(n, 2), Zero)) => Succ(trailing_zeros(w1, half(n))), Succ(_'3) with (_'4: 0 Eq(Nat, rem(n, 2), Succ(_'3))) => Zero, }; }, }, }; }
+reverse_digits erased : function (d: Nat, k: Nat, n: Nat) -> Nat
+roles reverse_digits(d positional, k positional, n positional)
+reverse_digits = function (d: Nat, k: Nat, n: Nat) { match n as _ return Nat { Zero with (_: 0 Eq(Nat, n, Zero)) => Zero, Succ(_) with (_'1: 0 Eq(Nat, n, Succ(_))) => match k as _'2 return Nat { Zero with (_'2: 0 Eq(Nat, k, Zero)) => Zero, Succ(k1) with (_'2: 0 Eq(Nat, k, Succ(k1))) => add(mul(rem(n, pow2(d)), pow2(mul(d, k1))), reverse_digits(d, k1, div(n, pow2(d)))), }, }; }
+rotation erased : function (w: Nat, s: Nat, n: Nat) -> Nat
+roles rotation(w positional, s positional, n positional)
+rotation = function (w: Nat, s: Nat, n: Nat) { add(mul(rem(n, pow2(sub(w, s))), pow2(s)), div(n, pow2(sub(w, s)))); }
 Le erased : function (m: Nat, n: Nat) -> Type
 roles Le(m positional, n positional)
 Le = function (m: Nat, n: Nat) { Le(m, n); }
@@ -119,6 +140,15 @@ le_of_lt = function (a: Nat, b: Nat, s: Nat, lt: Lt(a, b), eq: Eq(Nat, s, Succ(a
 sub_succ erased : function (len: Nat, cap: Nat, has_room: Lt(len, cap)) -> Eq(Nat, sub(cap, len), Succ(sub(cap, Succ(len))))
 roles sub_succ(len positional, cap positional, has_room positional)
 sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap)) { match len as _ return Eq(Nat, sub(cap, len), Succ(sub(cap, Succ(len)))) { Zero with (_: 0 Eq(Nat, len, Zero)) => match cap as _'1 return Eq(Nat, sub(cap, len), Succ(sub(cap, 1))) { Zero with (_'1: 0 Eq(Nat, cap, Zero)) => match has_room as _'2 return Eq(Nat, 0, 1) { }, Succ(cap1) with (_'1: 0 Eq(Nat, cap, Succ(cap1))) => Refl(Nat, sub(cap, len)), }, Succ(len1) with (_: 0 Eq(Nat, len, Succ(len1))) => match cap as _'1 return Eq(Nat, sub(cap, len), Succ(sub(cap, Succ(len)))) { Zero with (_'1: 0 Eq(Nat, cap, Zero)) => match has_room as _'2 return Eq(Nat, sub(cap, len), Succ(sub(cap, Succ(len)))) { }, Succ(cap1) with (_'1: 0 Eq(Nat, cap, Succ(cap1))) => sub_succ(len1, cap1, le_pred_both(Succ(len1), cap1, has_room)), }, }; }
+ones_below erased : function (w: Nat, n: Nat) -> Le(ones(w, n), w)
+roles ones_below(w implicit, n positional)
+ones_below = function (w: Nat, n: Nat) { match n as _ return Le(ones(w, n), w) { Zero with (_: 0 Eq(Nat, n, Zero)) => le_zero(w), Succ(m) with (_: 0 Eq(Nat, n, Succ(m))) => match w as _'1 return Le(ones(w, n), w) { Zero with (_'1: 0 Eq(Nat, w, Zero)) => LeRefl(ones(w, n)), Succ(w1) with (_'1: 0 Eq(Nat, w, Succ(w1))) => { rest: Le(ones(w1, half(n)), w1) = ones_below(w1, half(n)); _; }, }, }; }
+leading_zeros_below erased : function (w: Nat, n: Nat, some: Not(Eq(Nat, n, 0))) -> Lt(leading_zeros(Succ(w), n), Succ(w))
+roles leading_zeros_below(w positional, n positional, some positional)
+leading_zeros_below = function (w: Nat, n: Nat, some: Not(Eq(Nat, n, 0))) { match n as _ return Lt(leading_zeros(Succ(w), n), Succ(w)) { Zero with (_: 0 Eq(Nat, n, Zero)) => absurd(Lt(leading_zeros(Succ(w), n), Succ(w)), some(Refl(Nat, n))), Succ(m) with (_: 0 Eq(Nat, n, Succ(m))) => { div(n, pow2(w)): Nat = div(n, pow2(w)); match div(n, pow2(w)) as _'1 return Lt(leading_zeros(Succ(w), n), Succ(w)) { Zero with (_'1: 0 Eq(Nat, div(n, pow2(w)), Zero)) => { quotient: Eq(Nat, div(n, pow2(w)), 0) = _; { step: Eq(Nat, leading_zeros(Succ(w), n), Succ(leading_zeros(w, n))) = cong(Nat, Nat, function (d: Nat) { match d as _'2 return Nat { Zero with (_'2: 0 Eq(Nat, d, Zero)) => Succ(leading_zeros(w, n)), Succ(_'2) with (_'3: 0 Eq(Nat, d, Succ(_'2))) => Zero, }; }, div(n, pow2(w)), 0, quotient); match w as _'2 return Lt(leading_zeros(Succ(w), n), Succ(w)) { Zero with (_'2: 0 Eq(Nat, w, Zero)) => absurd(Lt(leading_zeros(1, n), 1), _), Succ(v) with (_'2: 0 Eq(Nat, w, Succ(v))) => { below: Lt(leading_zeros(w, n), w) = leading_zeros_below(v, n, some); _; }, }; }; }, Succ(k) with (_'1: 0 Eq(Nat, div(n, pow2(w)), Succ(k))) => { quotient: Eq(Nat, div(n, pow2(w)), Succ(k)) = _; { step: Eq(Nat, leading_zeros(Succ(w), n), 0) = cong(Nat, Nat, function (d: Nat) { match d as _'2 return Nat { Zero with (_'2: 0 Eq(Nat, d, Zero)) => Succ(leading_zeros(w, n)), Succ(_'2) with (_'3: 0 Eq(Nat, d, Succ(_'2))) => Zero, }; }, div(n, pow2(w)), Succ(k), quotient); _; }; }, }; }, }; }
+trailing_zeros_below erased : function (w: Nat, n: Nat, some: Not(Eq(Nat, n, 0)), fits: Lt(n, pow2(Succ(w)))) -> Lt(trailing_zeros(Succ(w), n), Succ(w))
+roles trailing_zeros_below(w positional, n positional, some positional, fits positional)
+trailing_zeros_below = function (w: Nat, n: Nat, some: Not(Eq(Nat, n, 0)), fits: Lt(n, pow2(Succ(w)))) { match n as _ return Lt(trailing_zeros(Succ(w), n), Succ(w)) { Zero with (_: 0 Eq(Nat, n, Zero)) => absurd(Lt(trailing_zeros(Succ(w), n), Succ(w)), some(Refl(Nat, n))), Succ(m) with (_: 0 Eq(Nat, n, Succ(m))) => { rem(n, 2): Nat = rem(n, 2); match rem(n, 2) as _'1 return Lt(trailing_zeros(Succ(w), n), Succ(w)) { Zero with (_'1: 0 Eq(Nat, rem(n, 2), Zero)) => { low: Eq(Nat, rem(n, 2), 0) = _; { step: Eq(Nat, trailing_zeros(Succ(w), n), Succ(trailing_zeros(w, half(n)))) = cong(Nat, Nat, function (d: Nat) { match d as _'2 return Nat { Zero with (_'2: 0 Eq(Nat, d, Zero)) => Succ(trailing_zeros(w, half(n))), Succ(_'2) with (_'3: 0 Eq(Nat, d, Succ(_'2))) => Zero, }; }, rem(n, 2), 0, low); match w as _'2 return Lt(trailing_zeros(Succ(w), n), Succ(w)) { Zero with (_'2: 0 Eq(Nat, w, Zero)) => absurd(Lt(trailing_zeros(1, n), 1), _), Succ(v) with (_'2: 0 Eq(Nat, w, Succ(v))) => { below: Lt(trailing_zeros(w, half(n)), w) = trailing_zeros_below(v, half(n), _, _); _; }, }; }; }, Succ(k) with (_'1: 0 Eq(Nat, rem(n, 2), Succ(k))) => { low: Eq(Nat, rem(n, 2), Succ(k)) = _; { step: Eq(Nat, trailing_zeros(Succ(w), n), 0) = cong(Nat, Nat, function (d: Nat) { match d as _'2 return Nat { Zero with (_'2: 0 Eq(Nat, d, Zero)) => Succ(trailing_zeros(w, half(n))), Succ(_'2) with (_'3: 0 Eq(Nat, d, Succ(_'2))) => Zero, }; }, rem(n, 2), Succ(k), low); _; }; }, }; }, }; }
 eq_succ erased : 0 function (a: Nat, b: Nat, known: Dec(Eq(Nat, a, b))) -> Dec(Eq(Nat, Succ(a), Succ(b)))
 roles eq_succ(a implicit, b implicit, known positional)
 eq_succ = function (a: Nat, b: Nat, known: Dec(Eq(Nat, a, b))) { match known as _ return Dec(Eq(Nat, Succ(a), Succ(b))) { Yes(same: same) with (_: 0 Eq(Dec(Eq(Nat, a, b)), known, Yes(Eq(Nat, a, b), same))) => Yes(Eq(Nat, Succ(a), Succ(b)), _), No(differ: differ) with (_: 0 Eq(Dec(Eq(Nat, a, b)), known, No(Eq(Nat, a, b), differ))) => No(Eq(Nat, Succ(a), Succ(b)), function (proof: Eq(Nat, Succ(a), Succ(b))) { absurd(Empty, _); }), }; }
@@ -157,6 +187,12 @@ int_floor = function (x: Int, m: Nat) { match x as _ return Int { NonNeg(a) with
 int_mod erased : function (x: Int, m: Nat) -> Nat
 roles int_mod(x positional, m positional)
 int_mod = function (x: Int, m: Nat) { match x as _ return Nat { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => rem(a, m), Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => sub(sub(m, 1), rem(p, m)), }; }
+int_lesser erased : function (x: Int, y: Int) -> Int
+roles int_lesser(x positional, y positional)
+int_lesser = function (x: Int, y: Int) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => NonNeg(lesser(a, b)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => Neg(q), }, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => Neg(p), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => Neg(greater(p, q)), }, }; }
+int_greater erased : function (x: Int, y: Int) -> Int
+roles int_greater(x positional, y positional)
+int_greater = function (x: Int, y: Int) { match x as _ return Int { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => NonNeg(greater(a, b)), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => NonNeg(a), }, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => match y as _'1 return Int { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => NonNeg(b), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => Neg(lesser(p, q)), }, }; }
 IntLe erased : function (x: Int, y: Int) -> 0 Type
 roles IntLe(x positional, y positional)
 IntLe = function (x: Int, y: Int) { match x as _ return 0 Type { NonNeg(a) with (_: 0 Eq(Int, x, NonNeg(a))) => match y as _'1 return 0 Type { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => Le(a, b), Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => Empty, }, Neg(p) with (_: 0 Eq(Int, x, Neg(p))) => match y as _'1 return 0 Type { NonNeg(b) with (_'1: 0 Eq(Int, y, NonNeg(b))) => Unit, Neg(q) with (_'1: 0 Eq(Int, y, Neg(q))) => Le(q, p), }, }; }

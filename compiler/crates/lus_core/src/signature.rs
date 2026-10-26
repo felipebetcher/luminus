@@ -9,7 +9,7 @@ use crate::count;
 use crate::error::CoreError;
 use crate::ids::TypeConId;
 use crate::ids::{Class, CtorId, DecidedId, GlobalId, LevelId, Name, TelescopeId, TermId};
-use crate::integer::Operation;
+use crate::integer::{Named, Operation};
 use crate::library::{Found, Known};
 use crate::store::TermStore;
 use crate::term::{Range, Term, Unfold};
@@ -250,6 +250,9 @@ impl Builtins {
         if let Some(found) = at(&Known::OPERATIONS) {
             return Operation::ALL.get(found).copied().map(Computed::Operation);
         }
+        if let Some(found) = at(&Known::NAMED) {
+            return Named::ALL.get(found).copied().map(Computed::Named);
+        }
         at(&Known::WRAPPING)
             .map(Computed::Wrapping)
             .or_else(|| at(&Known::CHECKED).map(Computed::Checked))
@@ -273,18 +276,22 @@ pub enum Computed {
     Checked(usize),
     /// A conversion, by its place in `Builtins::conversions`.
     Conversion(usize),
+    /// An operation called by name that is no wrapping or checked form.
+    Named(Named),
 }
 
 impl Computed {
     /// How many keys it takes before its operands: the sign and the width
     /// of an operation, of a wrapping form and of a checked form, and those
-    /// of the source and of the target of a conversion. `nat` and `int`
-    /// read the keys off their literal, which comes last.
+    /// of the source and of the target of a conversion, and the width alone
+    /// of a named operation on unsigned values only. `nat` and `int` read
+    /// the keys off their literal, which comes last.
     pub fn keys(self) -> usize {
         match self {
             Computed::Nat | Computed::Int => 0,
             Computed::Operation(_) | Computed::Wrapping(_) | Computed::Checked(_) => 2,
             Computed::Conversion(_) => 4,
+            Computed::Named(named) => named.keys(),
         }
     }
 }

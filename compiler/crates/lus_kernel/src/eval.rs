@@ -16,7 +16,7 @@ use std::rc::Rc;
 
 use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, MatchId, Origin};
 use lus_core::ids::{TermId, TypeConId};
-use lus_core::integer::{Operation, Sign};
+use lus_core::integer::{Named, Operation, Sign};
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Binder, FixKind, Form, Term, Unfold, Written};
@@ -2331,6 +2331,9 @@ pub enum Machine {
     Checked(Operation),
     /// A conversion from one integer type to another.
     Conversion(Conversion),
+    /// An operation a program calls by name that is no wrapping or
+    /// checked form: on bits, an order, or arithmetic in two words.
+    Named(Named),
 }
 
 /// The three conversions of `machine.lus` (`lang.md` 2.11).
@@ -2383,10 +2386,15 @@ pub fn machine<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Machine
             .position(named)?;
         conversions.get(at).copied().map(Machine::Conversion)
     };
+    let named = || {
+        let at = builtins.globals(Known::NAMED).iter().position(named)?;
+        Named::ALL.get(at).copied().map(Machine::Named)
+    };
     operation
         .or_else(wrapping)
         .or_else(checked)
         .or_else(conversion)
+        .or_else(named)
 }
 
 /// A call of a machine extern whose integers read as literals, reduced to the
@@ -2427,6 +2435,7 @@ pub fn equation<S: Terms>(
         Machine::Wrapping(operation) => integers::wrapping(kernel, operation, id, args),
         Machine::Checked(operation) => integers::checked(kernel, operation, id, args),
         Machine::Conversion(conversion) => integers::conversion(kernel, conversion, id, args),
+        Machine::Named(named) => integers::named(kernel, named, id, args),
     }
 }
 
@@ -2582,6 +2591,34 @@ pub(crate) fn refl_pair<S: Terms>(
     let equality = binder_type(kernel, telescope, second, std::slice::from_ref(&first))?;
     let equality = whnf(kernel, &equality)?;
     Ok(refl_of(kernel, &equality)?.map(|refl| Value::new(ValueKind::Tuple(few![first, refl]))))
+}
+
+/// The tuple of `firsts` and `.Refl`, when `ty` is a tuple type of one more
+/// field than `firsts` whose last, at them, is an equality whose sides
+/// convert: `(low, high, .Refl)` of `mul_wide`.
+pub(crate) fn refl_tuple<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+    firsts: Vec<Value>,
+) -> Result<Option<Value>, Refusal> {
+    let ValueKind::TupleTy(telescope, _) = ty.kind() else {
+        return Ok(None);
+    };
+    let list = binders(kernel, telescope, Origin::CHECKER)?;
+    let Some((last, before)) = list.split_last() else {
+        return Ok(None);
+    };
+    if before.len() != firsts.len() {
+        return Ok(None);
+    }
+    let equality = binder_type(kernel, telescope, last, &firsts)?;
+    let equality = whnf(kernel, &equality)?;
+    let Some(refl) = refl_of(kernel, &equality)? else {
+        return Ok(None);
+    };
+    let mut fields: Few<Value> = firsts.into_iter().collect();
+    fields.push(refl);
+    Ok(Some(Value::new(ValueKind::Tuple(fields))))
 }
 
 /// `.Refl` of the equality `ty`, when `ty` is the prelude's `Eq` and its one

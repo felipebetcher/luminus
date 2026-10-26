@@ -591,6 +591,163 @@ pub extern shr_checked: function (
     ShiftMisses(b),
 );
 
+// ---- More operations -------------------------------------------------------
+// Each is one instruction, and no operator stands for one: a program calls
+// it by name. None owes anything, but the carry of `add_carry` and the borrow
+// of `sub_borrow`, which are 0 or 1.
+
+// What `not` gives: every bit of `a` flipped. On an unsigned type it is the
+// highest value less that of `a`, and on a signed one -1 less it.
+pub Complement = function (
+    sign: Sign,
+    width: Width,
+    result: Integer(sign, width),
+    a: Integer(sign, width),
+) -> 0 Type {
+    match sign {
+        .Unsigned { Eq(nat(result), sub(sub(pow2(bits(width)), 1), nat(a))) }
+        .Signed { Eq(int(result), int_sub(-1, int(a))) }
+    }
+};
+
+// What `min` and `max` give: the lesser and the greater of the two values.
+pub Min = function (
+    sign: Sign,
+    width: Width,
+    result: Integer(sign, width),
+    a: Integer(sign, width),
+    b: Integer(sign, width),
+) -> 0 Type {
+    match sign {
+        .Unsigned { Eq(nat(result), lesser(nat(a), nat(b))) }
+        .Signed { Eq(int(result), int_lesser(int(a), int(b))) }
+    }
+};
+
+pub Max = function (
+    sign: Sign,
+    width: Width,
+    result: Integer(sign, width),
+    a: Integer(sign, width),
+    b: Integer(sign, width),
+) -> 0 Type {
+    match sign {
+        .Unsigned { Eq(nat(result), greater(nat(a), nat(b))) }
+        .Signed { Eq(int(result), int_greater(int(a), int(b))) }
+    }
+};
+
+pub extern not: function (sign: const Sign, width: const Width, a: Integer(sign, width))
+    -> (result: Integer(sign, width), same: Complement(result, a));
+
+// The three counts of the bits of `a`. Each has the type of `a`, so it is a
+// count of a shift of `a` as it stands. `clz` and `ctz` of zero are the width.
+pub extern popcount: function (sign: const Sign, width: const Width, a: Integer(sign, width))
+    -> (count: Integer(sign, width), same: Eq(int(count), .NonNeg(ones(bits(width), pattern(a)))));
+
+pub extern clz: function (sign: const Sign, width: const Width, a: Integer(sign, width)) -> (
+    count: Integer(sign, width),
+    same: Eq(int(count), .NonNeg(leading_zeros(bits(width), pattern(a)))),
+);
+
+pub extern ctz: function (sign: const Sign, width: const Width, a: Integer(sign, width)) -> (
+    count: Integer(sign, width),
+    same: Eq(int(count), .NonNeg(trailing_zeros(bits(width), pattern(a)))),
+);
+
+// The bytes of `a` in the other order, and its bits in the other order.
+pub extern bswap: function (sign: const Sign, width: const Width, a: Integer(sign, width)) -> (
+    result: Integer(sign, width),
+    same: Eq(pattern(result), reverse_digits(8, div(bits(width), 8), pattern(a))),
+);
+
+pub extern bitreverse: function (sign: const Sign, width: const Width, a: Integer(sign, width))
+    -> (
+    result: Integer(sign, width),
+    same: Eq(pattern(result), reverse_digits(1, bits(width), pattern(a))),
+);
+
+pub extern min: function (
+    sign: const Sign,
+    width: const Width,
+    a: Integer(sign, width),
+    b: Integer(sign, width),
+) -> (result: Integer(sign, width), same: Min(result, a, b));
+
+pub extern max: function (
+    sign: const Sign,
+    width: const Width,
+    a: Integer(sign, width),
+    b: Integer(sign, width),
+) -> (result: Integer(sign, width), same: Max(result, a, b));
+
+// The bits of `a` turned by the count `b`, modulo the width: those pushed past
+// one end come back at the other. The bits of `b` are its count, so on a
+// signed type -1 turns by the width less one.
+pub extern rotate_left: function (
+    sign: const Sign,
+    width: const Width,
+    a: Integer(sign, width),
+    b: Integer(sign, width),
+) -> (
+    result: Integer(sign, width),
+    same: Eq(pattern(result), rotation(bits(width), rem(pattern(b), bits(width)), pattern(a))),
+);
+
+pub extern rotate_right: function (
+    sign: const Sign,
+    width: const Width,
+    a: Integer(sign, width),
+    b: Integer(sign, width),
+) -> (
+    result: Integer(sign, width),
+    same: Eq(
+        pattern(result),
+        rotation(bits(width), sub(bits(width), rem(pattern(b), bits(width))), pattern(a)),
+    ),
+);
+
+// The whole product of two unsigned values, in two words: `low` holds its low
+// bits and `high` the bits above them. Neither is ever lost.
+pub extern mul_wide: function (
+    width: const Width,
+    a: Integer(.Unsigned, width),
+    b: Integer(.Unsigned, width),
+) -> (
+    low: Integer(.Unsigned, width),
+    high: Integer(.Unsigned, width),
+    same: Eq(add(nat(low), mul(nat(high), pow2(bits(width)))), mul(nat(a), nat(b))),
+);
+
+// The sum of two unsigned values and a carry of 0 or 1, in two words: `sum`
+// and the carry out, 0 or 1. A sum of many words is a chain of them, the carry
+// out of one the carry of the next.
+pub extern add_carry: function (
+    width: const Width,
+    a: Integer(.Unsigned, width),
+    b: Integer(.Unsigned, width),
+    carry: Integer(.Unsigned, width),
+    bit: Le(nat(carry), 1),
+) -> (
+    sum: Integer(.Unsigned, width),
+    carry_out: Integer(.Unsigned, width),
+    same: Eq(add(nat(sum), mul(nat(carry_out), pow2(bits(width)))), add(add(nat(a), nat(b)), nat(carry))),
+);
+
+// The difference a - b - borrow, with a borrow of 0 or 1, modulo pow2 of the
+// width, and the borrow out: 1 where the difference is below zero.
+pub extern sub_borrow: function (
+    width: const Width,
+    a: Integer(.Unsigned, width),
+    b: Integer(.Unsigned, width),
+    borrow: Integer(.Unsigned, width),
+    bit: Le(nat(borrow), 1),
+) -> (
+    diff: Integer(.Unsigned, width),
+    borrow_out: Integer(.Unsigned, width),
+    same: Eq(add(nat(diff), add(nat(b), nat(borrow))), add(nat(a), mul(nat(borrow_out), pow2(bits(width))))),
+);
+
 // ---- Conversions -----------------------------------------------------------
 // From any integer type to any other, between two signs too. `from_sign` and
 // `from_width` are those of the source, found from the type of `x`. `sign` and

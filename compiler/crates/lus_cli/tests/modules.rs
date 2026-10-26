@@ -204,7 +204,7 @@ fn the_modules_of_the_library_are_the_corpus_snapshot() {
         .lines()
         .filter_map(|line| line.strip_prefix("module "))
         .collect();
-    assert_eq!(heads.len(), 37, "{heads:?}");
+    assert_eq!(heads.len(), 38, "{heads:?}");
     assert_eq!(heads.first().copied(), Some("std.prelude"), "{heads:?}");
     assert_eq!(heads.get(1).copied(), Some("std.machine"), "{heads:?}");
     // The roots come first, by name.

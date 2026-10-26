@@ -55,6 +55,7 @@ is reached by a path, `std.vec`.
 | `examples/counter.lus` | a counter in a cell of static memory |
 | `examples/table.lus` | a table the checker builds, read from two functions |
 | `examples/widths.lus` | one use of each integer type and of each operator |
+| `examples/bits.lus` | one use of each operation on integers called by name, with a proof that rests on what it gives |
 | `examples/words.lus` | a `u64` read as eight `u8`, and read as a `u64` again |
 | `examples/exposed.lus` | an address that goes through a number and comes back |
 | `examples/tagged.lus` | a tag in the low bit of an address |

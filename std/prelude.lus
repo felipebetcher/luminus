@@ -342,6 +342,96 @@ pub bitwise = function (op: Bitwise, w: Nat, a: Nat, b: Nat) -> Nat {
     }
 };
 
+// The lesser and the greater of two numbers, the spec of `min` and `max` on an
+// unsigned type. Each is a truncated difference, which a hole reads.
+pub lesser = function (a: Nat, b: Nat) -> Nat {
+    sub(a, sub(a, b))
+};
+
+pub greater = function (a: Nat, b: Nat) -> Nat {
+    add(b, sub(a, b))
+};
+
+// The functions on the bits of `n` below look at `n` before anything else.
+// Where `n` is not closed each is stuck, an atom to a hole: what a program
+// needs of it is a lemma. On closed numbers each computes.
+
+// How many of the low `w` bits of `n` are ones. It is the spec of `popcount`.
+pub ones = function (w: Nat, n: Nat) -> Nat {
+    match n {
+        .Zero { .Zero }
+        .Succ(_) {
+            match w {
+                .Zero { .Zero }
+                .Succ(w1) { add(rem(n, 2), self(w1, half(n))) }
+            }
+        }
+    }
+};
+
+// How many zeros stand above the highest one of `n`, below pow2(w): `w` when
+// `n` is zero. It is the spec of `clz`.
+pub leading_zeros = function (w: Nat, n: Nat) -> Nat {
+    match n {
+        .Zero { w }
+        .Succ(_) {
+            match w {
+                .Zero { .Zero }
+                .Succ(w1) {
+                    match div(n, pow2(w1)) {
+                        .Zero { .Succ(self(w1, n)) }
+                        .Succ(_) { .Zero }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// How many zeros stand below the lowest one of the low `w` bits of `n`: `w`
+// when they are all zeros. It is the spec of `ctz`.
+pub trailing_zeros = function (w: Nat, n: Nat) -> Nat {
+    match n {
+        .Zero { w }
+        .Succ(_) {
+            match w {
+                .Zero { .Zero }
+                .Succ(w1) {
+                    match rem(n, 2) {
+                        .Zero { .Succ(self(w1, half(n))) }
+                        .Succ(_) { .Zero }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The low `k` digits of `n` in base pow2(d), in the other order: the lowest
+// digit is the highest. It is the spec of `bswap`, by digits of 8 bits, and
+// of `bitreverse`, by digits of one.
+pub reverse_digits = function (d: Nat, k: Nat, n: Nat) -> Nat {
+    match n {
+        .Zero { .Zero }
+        .Succ(_) {
+            match k {
+                .Zero { .Zero }
+                .Succ(k1) {
+                    add(mul(rem(n, pow2(d)), pow2(mul(d, k1))), self(d, k1, div(n, pow2(d))))
+                }
+            }
+        }
+    }
+};
+
+// `n`, below pow2(w), turned left by `s`, at most `w`: its low w - s bits go
+// up by `s`, and its high `s` bits come down to the bottom. It is the spec of
+// `rotate_left` and `rotate_right`. It takes nothing apart, so a hole reads it
+// through its body: by a closed `s` it is sums of quotients by literals.
+pub rotation = function (w: Nat, s: Nat, n: Nat) -> Nat {
+    add(mul(rem(n, pow2(sub(w, s))), pow2(s)), div(n, pow2(sub(w, s))))
+};
+
 // Le(m, n): m <= n. `m` is a parameter (same in every constructor), `n` an index.
 pub Le = type (m: Nat, n: Nat) {
     pub LeRefl: Self(m, m),
@@ -421,6 +511,117 @@ pub sub_succ = function (len: Nat, cap: Nat, has_room: Lt(len, cap))
             match cap {
                 .Zero { match has_room { } }
                 .Succ(cap1) { self(len1, cap1, le_pred_both(has_room)) }
+            }
+        }
+    }
+};
+
+// The ones of `w` bits are at most `w`.
+pub ones_below = function (w: Nat, n: Nat) -> Le(ones(w, n), w) {
+    match n {
+        .Zero { le_zero() }
+        .Succ(m) {
+            match w {
+                .Zero { .LeRefl }
+                .Succ(w1) {
+                    rest: Le(ones(w1, half(n)), w1) = self(half(n), w = w1);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// A number that is not zero has fewer leading zeros than one more than `w`
+// bits: what makes `clz` of it a count of a shift. In each branch on the
+// quotient `leading_zeros` takes apart, `step` says what it gives there.
+pub leading_zeros_below = function (w: Nat, n: Nat, some: Not(Eq(n, 0)))
+    -> Lt(leading_zeros(.Succ(w), n), .Succ(w)) {
+    match n {
+        .Zero { absurd(e = some(.Refl)) }
+        .Succ(m) {
+            match div(n, pow2(w)) {
+                .Zero {
+                    quotient: Eq(div(n, pow2(w)), Nat.Zero) = _;
+                    step: Eq(leading_zeros(.Succ(w), n), .Succ(leading_zeros(w, n))) = cong(
+                        0 function (d: Nat) -> Nat {
+                            match d {
+                                .Zero { Nat.Succ(leading_zeros(w, n)) }
+                                .Succ(_) { Nat.Zero }
+                            }
+                        },
+                        quotient,
+                    );
+                    match w {
+                        .Zero { absurd() }
+                        .Succ(v) {
+                            below: Lt(leading_zeros(w, n), w) = self(v, n, some);
+                            _
+                        }
+                    }
+                }
+                .Succ(k) {
+                    quotient: Eq(div(n, pow2(w)), .Succ(k)) = _;
+                    step: Eq(leading_zeros(.Succ(w), n), Nat.Zero) = cong(
+                        0 function (d: Nat) -> Nat {
+                            match d {
+                                .Zero { Nat.Succ(leading_zeros(w, n)) }
+                                .Succ(_) { Nat.Zero }
+                            }
+                        },
+                        quotient,
+                    );
+                    _
+                }
+            }
+        }
+    }
+};
+
+// A number below pow2(.Succ(w)) that is not zero has fewer trailing zeros
+// than one more than `w` bits.
+pub trailing_zeros_below = function (
+    w: Nat,
+    n: Nat,
+    some: Not(Eq(n, 0)),
+    fits: Lt(n, pow2(.Succ(w))),
+) -> Lt(trailing_zeros(.Succ(w), n), .Succ(w)) {
+    match n {
+        .Zero { absurd(e = some(.Refl)) }
+        .Succ(m) {
+            match rem(n, 2) {
+                .Zero {
+                    low: Eq(rem(n, 2), Nat.Zero) = _;
+                    step: Eq(trailing_zeros(.Succ(w), n), .Succ(trailing_zeros(w, half(n)))) = cong(
+                        0 function (d: Nat) -> Nat {
+                            match d {
+                                .Zero { Nat.Succ(trailing_zeros(w, half(n))) }
+                                .Succ(_) { Nat.Zero }
+                            }
+                        },
+                        low,
+                    );
+                    match w {
+                        .Zero { absurd() }
+                        .Succ(v) {
+                            below: Lt(trailing_zeros(w, half(n)), w) = self(v, half(n), _, _);
+                            _
+                        }
+                    }
+                }
+                .Succ(k) {
+                    low: Eq(rem(n, 2), .Succ(k)) = _;
+                    step: Eq(trailing_zeros(.Succ(w), n), Nat.Zero) = cong(
+                        0 function (d: Nat) -> Nat {
+                            match d {
+                                .Zero { Nat.Succ(trailing_zeros(w, half(n))) }
+                                .Succ(_) { Nat.Zero }
+                            }
+                        },
+                        low,
+                    );
+                    _
+                }
             }
         }
     }
@@ -577,6 +778,42 @@ pub int_mod = function (x: Int, m: Nat) -> Nat {
     match x {
         .NonNeg(a) { rem(a, m) }
         .Neg(p) { sub(sub(m, 1), rem(p, m)) }
+    }
+};
+
+// The lesser and the greater of two integers, the spec of `min` and `max` on a
+// signed type. Of two numbers below zero the lesser has the greater `pred`.
+pub int_lesser = function (x: Int, y: Int) -> Int {
+    match x {
+        .NonNeg(a) {
+            match y {
+                .NonNeg(b) { .NonNeg(lesser(a, b)) }
+                .Neg(q) { .Neg(q) }
+            }
+        }
+        .Neg(p) {
+            match y {
+                .NonNeg(b) { .Neg(p) }
+                .Neg(q) { .Neg(greater(p, q)) }
+            }
+        }
+    }
+};
+
+pub int_greater = function (x: Int, y: Int) -> Int {
+    match x {
+        .NonNeg(a) {
+            match y {
+                .NonNeg(b) { .NonNeg(greater(a, b)) }
+                .Neg(q) { .NonNeg(a) }
+            }
+        }
+        .Neg(p) {
+            match y {
+                .NonNeg(b) { .NonNeg(b) }
+                .Neg(q) { .Neg(lesser(p, q)) }
+            }
+        }
     }
 };
 

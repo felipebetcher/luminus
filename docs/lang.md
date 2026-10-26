@@ -3581,6 +3581,10 @@ and each is one instruction (section 5):
 | `add_wrap`, `sub_wrap`, `mul_wrap` | the wrapping forms. They owe nothing, and give the value modulo `pow2` of the width. No operator stands for one |
 | `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked`, `shr_checked` | the checked forms. Each decides when the program runs what its operator owes, and gives a `Result` whose `.Error` carries the refutation |
 | `convert`, `convert_checked`, `convert_wrap` | the conversions (below) |
+| `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | on the bits of one integer: each bit flipped; how many are ones; how many zeros stand above the highest one, and below the lowest one, the width where there is no one; the bytes, and the bits, in the other order. A count has the type of the operand, so it is a count of a shift of it |
+| `min`, `max` | the lesser and the greater of two integers |
+| `rotate_left`, `rotate_right` | the bits turned by a count, modulo the width: the bits that leave at one end come back at the other |
+| `mul_wide`, `add_carry`, `sub_borrow` | on unsigned integers, a result in two words: the whole product, the sum with a carry and its carry out, the difference with a borrow and its borrow out |
 
 Each is declared once, for the eight types. Its sign and its width are keys
 (section 2.15), and `Integer(sign, width)` is the type of its operands:
@@ -3599,6 +3603,9 @@ pub extern add_exact: function (
 A call finds the two keys from the type of an operand, and writes neither:
 `add_checked(a = total, b = item)`. Where both operands are literals nothing
 gives the keys, and the call writes them, `sign = .Signed, width = .W32`.
+`mul_wide`, `add_carry` and `sub_borrow` are on unsigned integers alone, and
+their one key is the width: `Integer(.Unsigned, width)` is the type of their
+operands.
 
 What an operation owes and what it gives is a `match` on the sign, written once
 as a former of `machine.lus` that declares `-> 0 Type`. The sign is a key, so at
@@ -3621,6 +3628,9 @@ operands are of an unsigned type. A binder whose branch is `Unit` is left out
 | `Shifts(b)` | `Lt(nat(b), bits(width))` | `IntLt(int(b), .NonNeg(bits(width)))` |
 | `ShiftMisses(b)` | `Not(Shifts(b))` | a function from `Counts(b)` to `Not(Shifts(b))` |
 | `ShiftedRight(result, a, b)` | `Eq(nat(result), div(nat(a), pow2(shift(b))))` | `Eq(int(result), int_floor(int(a), pow2(shift(b))))` |
+| `Complement(result, a)` | `Eq(nat(result), sub(sub(pow2(bits(width)), 1), nat(a)))` | `Eq(int(result), int_sub(-1, int(a)))` |
+| `Min(result, a, b)` | `Eq(nat(result), lesser(nat(a), nat(b)))` | `Eq(int(result), int_lesser(int(a), int(b)))` |
+| `Max(result, a, b)` | `Eq(nat(result), greater(nat(a), nat(b)))` | `Eq(int(result), int_greater(int(a), int(b)))` |
 
 `Arith` is the five operations of arithmetic, `.Add`, `.Sub`, `.Mul`, `.Div` and
 `.Rem`. `nat_op(op, a, b)` is what one computes of two `Nat`, `add`, `sub`,
@@ -3631,6 +3641,30 @@ bits of an integer as a number below `pow2` of its width: `nat(x)`, and
 `int_mod(int(x), pow2(bits(width)))` on a signed type. The operations on bits,
 `shl` and the wrapping forms give an equation over it, on either sign: `and`
 gives `Eq(pattern(result), bitwise(.And, bits(width), pattern(a), pattern(b)))`.
+
+The operations called by name that are no form of an operator owe nothing,
+but the carry of `add_carry` and the borrow of `sub_borrow`, which owe
+`Le(nat(carry), 1)`. Below, `w` is `bits(width)`. Each gives its result with
+this equation:
+
+| Extern | Its equation |
+|---|---|
+| `not(a)` | `Complement(result, a)` |
+| `popcount(a)` | `Eq(int(count), .NonNeg(ones(w, pattern(a))))` |
+| `clz(a)` | `Eq(int(count), .NonNeg(leading_zeros(w, pattern(a))))` |
+| `ctz(a)` | `Eq(int(count), .NonNeg(trailing_zeros(w, pattern(a))))` |
+| `bswap(a)` | `Eq(pattern(result), reverse_digits(8, div(w, 8), pattern(a)))` |
+| `bitreverse(a)` | `Eq(pattern(result), reverse_digits(1, w, pattern(a)))` |
+| `min(a, b)`, `max(a, b)` | `Min(result, a, b)`, `Max(result, a, b)` |
+| `rotate_left(a, b)` | `Eq(pattern(result), rotation(w, rem(pattern(b), w), pattern(a)))` |
+| `rotate_right(a, b)` | `Eq(pattern(result), rotation(w, sub(w, rem(pattern(b), w)), pattern(a)))` |
+| `mul_wide(a, b)` | `(low, high)` and `Eq(add(nat(low), mul(nat(high), pow2(w))), mul(nat(a), nat(b)))` |
+| `add_carry(a, b, carry)` | `(sum, carry_out)` and `Eq(add(nat(sum), mul(nat(carry_out), pow2(w))), add(add(nat(a), nat(b)), nat(carry)))` |
+| `sub_borrow(a, b, borrow)` | `(diff, borrow_out)` and `Eq(add(nat(diff), add(nat(b), nat(borrow))), add(nat(a), mul(nat(borrow_out), pow2(w))))` |
+
+The count of a rotation is the bits of `b`, so on a signed type `-1` turns
+by `w - 1`. The equations of the two in two words are exact: nothing is lost,
+and 3.1 reads from them that a carry out and a borrow out are 0 or 1.
 
 **Conversions.** There is no implicit conversion: a value of one integer type
 never stands where another is expected. Three externs go from any integer type
@@ -3730,11 +3764,24 @@ checker keeps closed `Nat` values in binary. `3` and
 | `pow2(w)` | 2 to the power `w` |
 | `div(a, b)`, `rem(a, b)` | the quotient, rounded down, and the remainder. Both are total: `div(a, 0)` is `0` and `rem(a, 0)` is `a`. What divides on the machine owes that the divisor is not zero (section 2.12) |
 | `bitwise(op, w, a, b)` | the operation `op` on the low `w` bits of `a` and `b`, bit by bit. `op` is a `Bitwise`: `.And`, `.Or` or `.Xor` |
+| `lesser(a, b)`, `greater(a, b)` | the lesser and the greater: `sub(a, sub(a, b))` and `add(b, sub(a, b))` |
+| `ones(w, n)` | how many of the low `w` bits of `n` are ones |
+| `leading_zeros(w, n)`, `trailing_zeros(w, n)` | of `n` below `pow2(w)`, how many zeros stand above its highest one, and below its lowest one: `w` where `n` is zero |
+| `reverse_digits(d, k, n)` | the low `k` digits of `n` in base `pow2(d)`, in the other order |
+| `rotation(w, s, n)` | `n`, below `pow2(w)`, turned left by `s`, at most `w`: its low `w - s` bits go up by `s`, and its high `s` bits come down to the bottom |
 | `Le(m, n)`, `Lt(m, n)` | the orders |
 
 On closed values they compute in binary as well, so `pow2(64)` is the literal
 `18446744073709551616`, and `sub(pow2(64), 1)` is one step and not `2^64` of
-them.
+them. `ones`, `leading_zeros`, `trailing_zeros` and `reverse_digits` take `n`
+apart before anything else, so where `n` is not closed each is stuck, an
+atom of 3.1, and a program reasons about it by a lemma of the prelude:
+`ones_below` gives `Le(ones(w, n), w)`, `leading_zeros_below` that a number
+that is not zero has fewer than `w + 1` leading zeros in `w + 1` bits, and
+`trailing_zeros_below` the same of trailing zeros of a number below
+`pow2(w + 1)`. `lesser`, `greater` and `rotation` take nothing apart, so 3.1
+reads each through its body: a rotation by a closed count is sums of
+quotients by literals.
 
 **`Int`.** `Int` is the integers of specification, in the prelude beside `Nat`:
 the value of a machine integer is one (above). It has two constructors,
@@ -3750,6 +3797,7 @@ kept in binary too. Its functions are definitions of the prelude:
 | `int_add(x, y)`, `int_sub(x, y)`, `int_mul(x, y)` | the sum, the difference, which is not truncated, and the product |
 | `int_div(x, y)`, `int_rem(x, y)` | the quotient rounded towards zero, and the remainder that goes with it, which has the sign of `x`: what the division of the machine gives |
 | `int_floor(x, m)`, `int_mod(x, m)` | with `m: Nat`, the quotient rounded down, an `Int`, and the remainder that goes with it, a `Nat` that is never below zero: `-1` and `m` give `-1` and `m - 1`. They say what a shift right of a signed integer gives, and what its bits are |
+| `int_lesser(x, y)`, `int_greater(x, y)` | the lesser and the greater. Each takes its two arguments apart, so where one is not closed it is an atom of 3.1 |
 | `IntLe(x, y)`, `IntLt(x, y)` | the orders, of class `0` |
 
 The names the checker treats specially are the definitions of `prelude.lus`,
@@ -3769,8 +3817,8 @@ assumes the bound of its type for every `nat(x)` and `int(x)` it meets:
 `int(x)` of an unsigned `x` as `nat(x)`: `int_nat`.
 
 The externs of `machine.lus` that compute, the ones the operators stand for,
-their checked and wrapping forms and the conversions, reduce on literals to the
-value their equation names. Every other declared function has no equation and
+their checked and wrapping forms, the conversions and the operations called
+by name, reduce on literals to the value their equation names. Every other declared function has no equation and
 never reduces (section 2.15). A checked form decides when the program runs what
 its operator owes: it returns a `Result`, whose `.Error` carries the
 refutation.
@@ -9852,8 +9900,8 @@ a program named like one of them, `app.memory`, is not the library: its
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
-| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
+| `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `Exited`, `exit`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |

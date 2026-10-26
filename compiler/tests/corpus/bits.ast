@@ -1,0 +1,1307 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(def twice
+  (function
+    (binder x
+      (type
+        (name u32)))
+    (result
+      (tuple_type
+        (binder y
+          (type
+            (name u32)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name y))
+              (arg
+                (name x)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat result
+              (name flipped)))
+          (call
+            (name not)
+            (arg a
+              (name x))))
+        (let
+          (tuple
+            (field_pat result
+              (name back)))
+          (call
+            (name not)
+            (arg a
+              (name flipped))))
+        (tail
+          (tuple
+            (arg y
+              (name back))
+            (arg same
+              (call
+                (name nat_inj)
+                (arg
+                  (hole))))))))))
+(def clamp
+  (function
+    (binder x
+      (type
+        (name u8)))
+    (binder low
+      (type
+        (name u8)))
+    (binder high
+      (type
+        (name u8)))
+    (binder ordered
+      (type
+        (call
+          (name Le)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name low))))
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name high)))))))
+    (result
+      (tuple_type
+        (binder r
+          (type
+            (name u8)))
+        (binder above
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name low))))
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name r)))))))
+        (binder below
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name r))))
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name high)))))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat result
+              (name raised)))
+          (call
+            (name max)
+            (arg a
+              (name x))
+            (arg b
+              (name low))))
+        (let
+          (tuple
+            (field_pat result
+              (name r)))
+          (call
+            (name min)
+            (arg a
+              (name raised))
+            (arg b
+              (name high))))
+        (tail
+          (tuple
+            (arg
+              (name r))))))))
+(def tally
+  (function
+    (binder bytes
+      (type
+        (call
+          (name Array)
+          (arg
+            (name u8))
+          (arg
+            (number 4)))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name counts)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 9))))
+          (repeat
+            (number 0)
+            (number 9)))
+        (let
+          (name first)
+          (index
+            (name bytes)
+            (number 0)))
+        (let
+          (tuple
+            (field_pat
+              (name count)))
+          (call
+            (name popcount)
+            (arg a
+              (name first))))
+        (let
+          (name below)
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name ones)
+                  (arg
+                    (number 8))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name first))))))
+              (arg
+                (number 8))))
+          (call
+            (name ones_below)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name first))))))
+        (let
+          (tuple
+            (field_pat to
+              (name slot)))
+          (call
+            (name convert)
+            (arg x
+              (name count))
+            (arg sign
+              (ctor Unsigned))
+            (arg width
+              (ctor W64))))
+        (write
+          (index
+            (name counts)
+            (name slot))
+          (number 1))
+        (tail
+          (index
+            (name counts)
+            (name slot)))))))
+(def normal
+  (function
+    (binder x
+      (type
+        (name u64)))
+    (binder some
+      (type
+        (call
+          (name Not)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name x))))
+              (arg
+                (number 0)))))))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name count)))
+          (call
+            (name clz)
+            (arg a
+              (name x))))
+        (let
+          (name below)
+          (type
+            (call
+              (name Lt)
+              (arg
+                (call
+                  (name leading_zeros)
+                  (arg
+                    (number 64))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name x))))))
+              (arg
+                (number 64))))
+          (call
+            (name leading_zeros_below)
+            (arg
+              (number 63))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name x))))
+            (arg
+              (name some))))
+        (tail
+          (binary <<
+            (name x)
+            (name count)))))))
+(def lowest
+  (function
+    (binder x
+      (type
+        (name u32)))
+    (binder some
+      (type
+        (call
+          (name Not)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name x))))
+              (arg
+                (number 0)))))))
+    (result
+      (name u32))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name count)))
+          (call
+            (name ctz)
+            (arg a
+              (name x))))
+        (let
+          (name below)
+          (type
+            (call
+              (name Lt)
+              (arg
+                (call
+                  (name trailing_zeros)
+                  (arg
+                    (number 32))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name x))))))
+              (arg
+                (number 32))))
+          (call
+            (name trailing_zeros_below)
+            (arg
+              (number 31))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name x))))
+            (arg
+              (name some))
+            (arg
+              (hole))))
+        (tail
+          (binary >>
+            (name x)
+            (name count)))))))
+(def turn
+  (function
+    (binder x
+      (type
+        (name u32)))
+    (result
+      (tuple_type
+        (binder y
+          (type
+            (name u32)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name y))
+              (arg
+                (name x)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat result
+              (name left)))
+          (call
+            (name rotate_left)
+            (arg a
+              (name x))
+            (arg b
+              (number 13))))
+        (let
+          (tuple
+            (field_pat result
+              (name back)))
+          (call
+            (name rotate_right)
+            (arg a
+              (name left))
+            (arg b
+              (number 13))))
+        (tail
+          (tuple
+            (arg y
+              (name back))
+            (arg same
+              (call
+                (name nat_inj)
+                (arg
+                  (hole))))))))))
+(def tens
+  (function
+    (binder x
+      (type
+        (name u64)))
+    (result
+      (tuple_type
+        (binder low
+          (type
+            (name u64)))
+        (binder high
+          (type
+            (name u64)))
+        (binder small
+          (type
+            (call
+              (name Lt)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name high))))
+              (arg
+                (number 10)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name low))
+            (field_pat
+              (name high)))
+          (call
+            (name mul_wide)
+            (arg a
+              (name x))
+            (arg b
+              (number 10))))
+        (tail
+          (tuple
+            (arg
+              (name low))
+            (arg
+              (name high))))))))
+(def add128
+  (function
+    (binder a0
+      (type
+        (name u64)))
+    (binder a1
+      (type
+        (name u64)))
+    (binder b0
+      (type
+        (name u64)))
+    (binder b1
+      (type
+        (name u64)))
+    (result
+      (tuple_type
+        (binder low
+          (type
+            (name u64)))
+        (binder high
+          (type
+            (name u64)))
+        (binder carry
+          (type
+            (name u64)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name add)
+                  (arg
+                    (call
+                      (name add)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name low))))
+                      (arg
+                        (call
+                          (name mul)
+                          (arg
+                            (call
+                              (name nat)
+                              (arg
+                                (name high))))
+                          (arg
+                            (call
+                              (name pow2)
+                              (arg
+                                (number 64))))))))
+                  (arg
+                    (call
+                      (name mul)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name carry))))
+                      (arg
+                        (call
+                          (name pow2)
+                          (arg
+                            (number 128))))))))
+              (arg
+                (call
+                  (name add)
+                  (arg
+                    (call
+                      (name add)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name a0))))
+                      (arg
+                        (call
+                          (name mul)
+                          (arg
+                            (call
+                              (name nat)
+                              (arg
+                                (name a1))))
+                          (arg
+                            (call
+                              (name pow2)
+                              (arg
+                                (number 64))))))))
+                  (arg
+                    (call
+                      (name add)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name b0))))
+                      (arg
+                        (call
+                          (name mul)
+                          (arg
+                            (call
+                              (name nat)
+                              (arg
+                                (name b1))))
+                          (arg
+                            (call
+                              (name pow2)
+                              (arg
+                                (number 64)))))))))))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat sum
+              (name low))
+            (field_pat carry_out
+              (name c)))
+          (call
+            (name add_carry)
+            (arg a
+              (name a0))
+            (arg b
+              (name b0))
+            (arg carry
+              (number 0))))
+        (let
+          (tuple
+            (field_pat sum
+              (name high))
+            (field_pat carry_out
+              (name carry)))
+          (call
+            (name add_carry)
+            (arg a
+              (name a1))
+            (arg b
+              (name b1))
+            (arg carry
+              (name c))))
+        (tail
+          (tuple
+            (arg
+              (name low))
+            (arg
+              (name high))
+            (arg
+              (name carry))))))))
+(def sub128
+  (function
+    (binder a0
+      (type
+        (name u64)))
+    (binder a1
+      (type
+        (name u64)))
+    (binder b0
+      (type
+        (name u64)))
+    (binder b1
+      (type
+        (name u64)))
+    (result
+      (tuple_type
+        (binder low
+          (type
+            (name u64)))
+        (binder high
+          (type
+            (name u64)))
+        (binder borrow
+          (type
+            (name u64)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name add)
+                  (arg
+                    (call
+                      (name add)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name low))))
+                      (arg
+                        (call
+                          (name mul)
+                          (arg
+                            (call
+                              (name nat)
+                              (arg
+                                (name high))))
+                          (arg
+                            (call
+                              (name pow2)
+                              (arg
+                                (number 64))))))))
+                  (arg
+                    (call
+                      (name add)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name b0))))
+                      (arg
+                        (call
+                          (name mul)
+                          (arg
+                            (call
+                              (name nat)
+                              (arg
+                                (name b1))))
+                          (arg
+                            (call
+                              (name pow2)
+                              (arg
+                                (number 64))))))))))
+              (arg
+                (call
+                  (name add)
+                  (arg
+                    (call
+                      (name add)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name a0))))
+                      (arg
+                        (call
+                          (name mul)
+                          (arg
+                            (call
+                              (name nat)
+                              (arg
+                                (name a1))))
+                          (arg
+                            (call
+                              (name pow2)
+                              (arg
+                                (number 64))))))))
+                  (arg
+                    (call
+                      (name mul)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name borrow))))
+                      (arg
+                        (call
+                          (name pow2)
+                          (arg
+                            (number 128)))))))))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat diff
+              (name low))
+            (field_pat borrow_out
+              (name b)))
+          (call
+            (name sub_borrow)
+            (arg a
+              (name a0))
+            (arg b
+              (name b0))
+            (arg borrow
+              (number 0))))
+        (let
+          (tuple
+            (field_pat diff
+              (name high))
+            (field_pat borrow_out
+              (name borrow)))
+          (call
+            (name sub_borrow)
+            (arg a
+              (name a1))
+            (arg b
+              (name b1))
+            (arg borrow
+              (name b))))
+        (tail
+          (tuple
+            (arg
+              (name low))
+            (arg
+              (name high))
+            (arg
+              (name borrow))))))))
+(def wrong
+  (function
+    (binder b
+      (type
+        (name u8)))
+    (binder d
+      (type
+        (name u8)))
+    (binder e
+      (type
+        (name u8)))
+    (binder h
+      (type
+        (name u16)))
+    (binder w
+      (type
+        (name u32)))
+    (binder x
+      (type
+        (name u32)))
+    (binder l
+      (type
+        (name u64)))
+    (binder m
+      (type
+        (name u64)))
+    (binder n
+      (type
+        (name u64)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat y
+              (name back)))
+          (call
+            (name twice)
+            (arg x
+              (name w))))
+        (let
+          (name clamped)
+          (type
+            (name u8))
+          (match
+            (binary <
+              (name d)
+              (name b))
+            (branch
+              (ctor Yes)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name r)))
+                  (call
+                    (name clamp)
+                    (arg x
+                      (name e))
+                    (arg low
+                      (name d))
+                    (arg high
+                      (name b))))
+                (tail
+                  (name r))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (number 0))))))
+        (let
+          (name counted)
+          (call
+            (name tally)
+            (arg bytes
+              (list
+                (name b)
+                (name d)
+                (name e)
+                (name b)))))
+        (let
+          (name normalized)
+          (type
+            (name u64))
+          (match
+            (binary ==
+              (name l)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (call
+                    (name normal)
+                    (arg x
+                      (name l))))))))
+        (let
+          (name shifted)
+          (type
+            (name u32))
+          (match
+            (binary ==
+              (name w)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (call
+                    (name lowest)
+                    (arg x
+                      (name w))))))))
+        (let
+          (tuple
+            (field_pat y
+              (name turned)))
+          (call
+            (name turn)
+            (arg
+              (name x))))
+        (let
+          (tuple
+            (field_pat low
+              (name product_low))
+            (field_pat high
+              (name product_high)))
+          (call
+            (name tens)
+            (arg x
+              (name m))))
+        (let
+          (tuple
+            (field_pat low
+              (name sum_low))
+            (field_pat high
+              (name sum_high)))
+          (call
+            (name add128)
+            (arg a0
+              (name m))
+            (arg a1
+              (name n))
+            (arg b0
+              (name n))
+            (arg b1
+              (name l))))
+        (let
+          (tuple
+            (field_pat low
+              (name diff_low))
+            (field_pat high
+              (name diff_high)))
+          (call
+            (name sub128)
+            (arg a0
+              (name n))
+            (arg a1
+              (name l))
+            (arg b0
+              (name m))
+            (arg b1
+              (name n))))
+        (let
+          (tuple
+            (field_pat result
+              (name swapped)))
+          (call
+            (name bswap)
+            (arg a
+              (name h))))
+        (let
+          (tuple
+            (field_pat result
+              (name mirrored)))
+          (call
+            (name bitreverse)
+            (arg a
+              (name h))))
+        (tail
+          (binary |
+            (binary |
+              (binary |
+                (binary |
+                  (binary |
+                    (binary |
+                      (binary |
+                        (binary |
+                          (binary |
+                            (binary |
+                              (binary |
+                                (binary |
+                                  (binary |
+                                    (match
+                                      (binary ==
+                                        (name back)
+                                        (number 4660))
+                                      (branch
+                                        (ctor Yes)
+                                        (block
+                                          (tail
+                                            (number 0))))
+                                      (branch
+                                        (ctor No)
+                                        (block
+                                          (tail
+                                            (number 1)))))
+                                    (match
+                                      (binary ==
+                                        (name clamped)
+                                        (number 202))
+                                      (branch
+                                        (ctor Yes)
+                                        (block
+                                          (tail
+                                            (number 0))))
+                                      (branch
+                                        (ctor No)
+                                        (block
+                                          (tail
+                                            (number 2))))))
+                                  (match
+                                    (binary ==
+                                      (name counted)
+                                      (number 1))
+                                    (branch
+                                      (ctor Yes)
+                                      (block
+                                        (tail
+                                          (number 0))))
+                                    (branch
+                                      (ctor No)
+                                      (block
+                                        (tail
+                                          (number 4))))))
+                                (match
+                                  (binary ==
+                                    (name normalized)
+                                    (number 11529215046068469760))
+                                  (branch
+                                    (ctor Yes)
+                                    (block
+                                      (tail
+                                        (number 0))))
+                                  (branch
+                                    (ctor No)
+                                    (block
+                                      (tail
+                                        (number 8))))))
+                              (match
+                                (binary ==
+                                  (name shifted)
+                                  (number 1165))
+                                (branch
+                                  (ctor Yes)
+                                  (block
+                                    (tail
+                                      (number 0))))
+                                (branch
+                                  (ctor No)
+                                  (block
+                                    (tail
+                                      (number 16))))))
+                            (match
+                              (binary ==
+                                (name turned)
+                                (number 2147483649))
+                              (branch
+                                (ctor Yes)
+                                (block
+                                  (tail
+                                    (number 0))))
+                              (branch
+                                (ctor No)
+                                (block
+                                  (tail
+                                    (number 32))))))
+                          (match
+                            (binary ==
+                              (name product_high)
+                              (number 9))
+                            (branch
+                              (ctor Yes)
+                              (block
+                                (tail
+                                  (number 0))))
+                            (branch
+                              (ctor No)
+                              (block
+                                (tail
+                                  (number 64))))))
+                        (match
+                          (binary ==
+                            (name product_low)
+                            (number 18446744073709551606))
+                          (branch
+                            (ctor Yes)
+                            (block
+                              (tail
+                                (number 0))))
+                          (branch
+                            (ctor No)
+                            (block
+                              (tail
+                                (number 128))))))
+                      (match
+                        (binary ==
+                          (name sum_low)
+                          (number 0))
+                        (branch
+                          (ctor Yes)
+                          (block
+                            (tail
+                              (number 0))))
+                        (branch
+                          (ctor No)
+                          (block
+                            (tail
+                              (number 256))))))
+                    (match
+                      (binary ==
+                        (name sum_high)
+                        (number 12))
+                      (branch
+                        (ctor Yes)
+                        (block
+                          (tail
+                            (number 0))))
+                      (branch
+                        (ctor No)
+                        (block
+                          (tail
+                            (number 512))))))
+                  (match
+                    (binary ==
+                      (name diff_low)
+                      (number 2))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (number 0))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (number 1024))))))
+                (match
+                  (binary ==
+                    (name diff_high)
+                    (number 8))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 2048))))))
+              (match
+                (binary ==
+                  (name swapped)
+                  (number 13330))
+                (branch
+                  (ctor Yes)
+                  (block
+                    (tail
+                      (number 0))))
+                (branch
+                  (ctor No)
+                  (block
+                    (tail
+                      (number 4096))))))
+            (match
+              (binary ==
+                (name mirrored)
+                (number 11336))
+              (branch
+                (ctor Yes)
+                (block
+                  (tail
+                    (number 0))))
+              (branch
+                (ctor No)
+                (block
+                  (tail
+                    (number 8192)))))))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat result
+              (name swapped)))
+          (const
+            (call
+              (name bswap)
+              (arg a
+                (number 4660))
+              (arg sign
+                (ctor Unsigned))
+              (arg width
+                (ctor W16)))))
+        (let
+          (tuple
+            (field_pat result
+              (name mirrored)))
+          (const
+            (call
+              (name bitreverse)
+              (arg a
+                (number 4660))
+              (arg sign
+                (ctor Unsigned))
+              (arg width
+                (ctor W16)))))
+        (let
+          (name known)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name add)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name swapped))))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name mirrored))))))
+              (arg
+                (number 24666))))
+          (hole))
+        (let
+          (name bytes)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (number 3))))
+          (list
+            (number 202)
+            (number 7)
+            (number 250)))
+        (let
+          (name halves)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u16))
+              (arg
+                (number 1))))
+          (list
+            (number 4660)))
+        (let
+          (name words)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u32))
+              (arg
+                (number 2))))
+          (list
+            (number 4660)
+            (number 2147483649)))
+        (let
+          (name longs)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 3))))
+          (list
+            (number 10)
+            (number 18446744073709551615)
+            (number 1)))
+        (let
+          (name found)
+          (call
+            (name wrong)
+            (arg b
+              (index
+                (name bytes)
+                (number 0)))
+            (arg d
+              (index
+                (name bytes)
+                (number 1)))
+            (arg e
+              (index
+                (name bytes)
+                (number 2)))
+            (arg h
+              (index
+                (name halves)
+                (number 0)))
+            (arg w
+              (index
+                (name words)
+                (number 0)))
+            (arg x
+              (index
+                (name words)
+                (number 1)))
+            (arg l
+              (index
+                (name longs)
+                (number 0)))
+            (arg m
+              (index
+                (name longs)
+                (number 1)))
+            (arg n
+              (index
+                (name longs)
+                (number 2)))))
+        (expr
+          (match
+            (binary ==
+              (name found)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "every operation was used"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "an operation is wrong"))))))))))))

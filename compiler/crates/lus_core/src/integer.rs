@@ -260,6 +260,82 @@ impl Operation {
     }
 }
 
+/// An operation of `machine.lus` that a program calls by name and that is
+/// none of the wrapping and checked forms (`lang.md` 2.11). Each owes
+/// nothing but the carry of `add_carry` and the borrow of `sub_borrow`.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Named {
+    /// `not(a)`: every bit flipped.
+    Not,
+    /// `popcount(a)`: how many bits are ones.
+    Popcount,
+    /// `clz(a)`: the zeros above the highest one, the width at zero.
+    Clz,
+    /// `ctz(a)`: the zeros below the lowest one, the width at zero.
+    Ctz,
+    /// `bswap(a)`: the bytes in the other order.
+    Bswap,
+    /// `bitreverse(a)`: the bits in the other order.
+    Bitreverse,
+    /// `min(a, b)`.
+    Min,
+    /// `max(a, b)`.
+    Max,
+    /// `rotate_left(a, b)`: the bits turned left by `b` modulo the width.
+    RotateLeft,
+    /// `rotate_right(a, b)`.
+    RotateRight,
+    /// `mul_wide(a, b)`: the whole product of two unsigned values, in two
+    /// words.
+    MulWide,
+    /// `add_carry(a, b, carry)`: the sum and the carry out.
+    AddCarry,
+    /// `sub_borrow(a, b, borrow)`: the difference and the borrow out.
+    SubBorrow,
+}
+
+impl Named {
+    /// The thirteen, in the order `Builtins` holds their externs.
+    pub const ALL: [Named; 13] = [
+        Named::Not,
+        Named::Popcount,
+        Named::Clz,
+        Named::Ctz,
+        Named::Bswap,
+        Named::Bitreverse,
+        Named::Min,
+        Named::Max,
+        Named::RotateLeft,
+        Named::RotateRight,
+        Named::MulWide,
+        Named::AddCarry,
+        Named::SubBorrow,
+    ];
+
+    /// How many keys it takes before its operands: the sign and the width,
+    /// or the width alone of the three that are unsigned only.
+    pub fn keys(self) -> usize {
+        match self {
+            Named::MulWide | Named::AddCarry | Named::SubBorrow => 1,
+            _ => 2,
+        }
+    }
+
+    /// How many integers it takes after its keys.
+    pub fn operands(self) -> usize {
+        match self {
+            Named::Not
+            | Named::Popcount
+            | Named::Clz
+            | Named::Ctz
+            | Named::Bswap
+            | Named::Bitreverse => 1,
+            Named::AddCarry | Named::SubBorrow => 3,
+            _ => 2,
+        }
+    }
+}
+
 /// The type of a literal of an integer type, as a value: `Integer(sign,
 /// width)` at the constructors of its keys. A library that declares no
 /// `Integer` has no such type, which is `BadId`.

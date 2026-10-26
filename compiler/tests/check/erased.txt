@@ -31,6 +31,13 @@ std/prelude.lus
   Bitwise: erased
   bit: erased
   bitwise: erased
+  lesser: erased
+  greater: erased
+  ones: erased
+  leading_zeros: erased
+  trailing_zeros: erased
+  reverse_digits: erased
+  rotation: erased
   Le: erased
   Lt: erased
   le_zero: erased
@@ -42,6 +49,9 @@ std/prelude.lus
   succ_lt_of_lt_lt: erased
   le_of_lt: erased
   sub_succ: erased
+  ones_below: erased
+  leading_zeros_below: erased
+  trailing_zeros_below: erased
   eq_succ: erased
   eq_nat: erased
   Int: erased
@@ -55,6 +65,8 @@ std/prelude.lus
   int_rem: erased
   int_floor: erased
   int_mod: erased
+  int_lesser: erased
+  int_greater: erased
   IntLe: erased
   IntLt: erased
   magnitude_same: erased
@@ -227,6 +239,22 @@ std/machine.lus
   rem_checked: not erased
   shl_checked: not erased
   shr_checked: not erased
+  Complement: erased
+  Min: erased
+  Max: erased
+  not: not erased
+  popcount: not erased
+  clz: not erased
+  ctz: not erased
+  bswap: not erased
+  bitreverse: not erased
+  min: not erased
+  max: not erased
+  rotate_left: not erased
+  rotate_right: not erased
+  mul_wide: not erased
+  add_carry: not erased
+  sub_borrow: not erased
   convert: not erased
   convert_checked: not erased
   convert_wrap: not erased

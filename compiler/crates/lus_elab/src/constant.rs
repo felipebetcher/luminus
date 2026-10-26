@@ -540,6 +540,7 @@ fn owes(ctx: &Ctx, id: GlobalId) -> &'static str {
         Some(Computed::Operation(Operation::Shl | Operation::Shr)) => {
             "whose count is not below the width"
         }
+        Some(Computed::Named(_)) => "whose carry or borrow is not 0 or 1",
         Some(_) => "whose value does not fit the type it is converted to",
         None => "whose arguments do not meet what it owes",
     }

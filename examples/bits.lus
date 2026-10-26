@@ -1,0 +1,182 @@
+// bits.lus
+// One use of each operation on integers that no operator stands for, each
+// with a proof that rests on what it gives:
+//   twice     not          u32   two complements give the value back
+//   clamp     min max      u8    the result is between the two bounds
+//   tally     popcount     u8    the count is an index of an array of 9
+//   normal    clz          u64   the count of a value that is not zero is a
+//                                count of a shift
+//   lowest    ctz          u32   the same of the zeros below the lowest one
+//   turn      rotate_left  u32   turning right by the same count gives the
+//             rotate_right       value back
+//   tens      mul_wide     u64   the high word of a product by 10 is below 10
+//   add128    add_carry    u64   two words and a carry are the exact sum of
+//                                two numbers of 128 bits
+//   sub128    sub_borrow   u64   the same of a difference
+// `bswap` and `bitreverse` are used on literals in `main`: on literals every
+// one of them computes, and its equation with it.
+
+(Host, puts) = std.effects;
+
+twice = function (x: u32) -> (y: u32, same: Eq(y, x)) {
+    (result = flipped) = not(a = x);
+    (result = back) = not(a = flipped);
+    (y = back, same = nat_inj(_))
+};
+
+clamp = function (x: u8, low: u8, high: u8, ordered: Le(nat(low), nat(high)))
+    -> (r: u8, above: Le(nat(low), nat(r)), below: Le(nat(r), nat(high))) {
+    (result = raised) = max(a = x, b = low);
+    (result = r) = min(a = raised, b = high);
+    (r)
+};
+
+// How many values of each count of ones the bytes have.
+tally = function (bytes: Array(u8, 4)) -> u64 {
+    counts: Array(u64, 9) = [0; 9];
+    first = bytes[0];
+    (count) = popcount(a = first);
+    below: Le(ones(8, nat(first)), 8) = ones_below(nat(first));
+    (to = slot) = convert(x = count, sign = .Unsigned, width = .W64);
+    mut counts[slot] = 1;
+    counts[slot]
+};
+
+normal = function (x: u64, some: Not(Eq(nat(x), 0))) -> u64 {
+    (count) = clz(a = x);
+    below: Lt(leading_zeros(64, nat(x)), 64) = leading_zeros_below(63, nat(x), some);
+    x << count
+};
+
+lowest = function (x: u32, some: Not(Eq(nat(x), 0))) -> u32 {
+    (count) = ctz(a = x);
+    below: Lt(trailing_zeros(32, nat(x)), 32) = trailing_zeros_below(31, nat(x), some, _);
+    x >> count
+};
+
+turn = function (x: u32) -> (y: u32, same: Eq(y, x)) {
+    (result = left) = rotate_left(a = x, b = 13);
+    (result = back) = rotate_right(a = left, b = 13);
+    (y = back, same = nat_inj(_))
+};
+
+tens = function (x: u64) -> (low: u64, high: u64, small: Lt(nat(high), 10)) {
+    (low, high) = mul_wide(a = x, b = 10);
+    (low, high)
+};
+
+add128 = function (a0: u64, a1: u64, b0: u64, b1: u64) -> (
+    low: u64,
+    high: u64,
+    carry: u64,
+    same: Eq(
+        add(add(nat(low), mul(nat(high), pow2(64))), mul(nat(carry), pow2(128))),
+        add(add(nat(a0), mul(nat(a1), pow2(64))), add(nat(b0), mul(nat(b1), pow2(64)))),
+    ),
+) {
+    (sum = low, carry_out = c) = add_carry(a = a0, b = b0, carry = 0);
+    (sum = high, carry_out = carry) = add_carry(a = a1, b = b1, carry = c);
+    (low, high, carry)
+};
+
+sub128 = function (a0: u64, a1: u64, b0: u64, b1: u64) -> (
+    low: u64,
+    high: u64,
+    borrow: u64,
+    same: Eq(
+        add(add(nat(low), mul(nat(high), pow2(64))), add(nat(b0), mul(nat(b1), pow2(64)))),
+        add(add(nat(a0), mul(nat(a1), pow2(64))), mul(nat(borrow), pow2(128))),
+    ),
+) {
+    (diff = low, borrow_out = b) = sub_borrow(a = a0, b = b0, borrow = 0);
+    (diff = high, borrow_out = borrow) = sub_borrow(a = a1, b = b1, borrow = b);
+    (low, high, borrow)
+};
+
+// What the operations give when the program runs, on values read from
+// memory: one bit for each that is wrong. The values are parameters, so the
+// checker knows none of them, and what an operation owes is decided from the
+// branch it stands in.
+wrong = function (
+    b: u8,
+    d: u8,
+    e: u8,
+    h: u16,
+    w: u32,
+    x: u32,
+    l: u64,
+    m: u64,
+    n: u64,
+) -> u64 {
+    (y = back) = twice(x = w);
+    clamped: u8 = match d < b {
+        .Yes {
+            (r) = clamp(x = e, low = d, high = b);
+            r
+        }
+        .No { 0 }
+    };
+    // 202 has four ones.
+    counted = tally(bytes = [b, d, e, b]);
+    // 10 has 60 zeros above it in 64 bits, and 4660 two zeros below its
+    // lowest one.
+    normalized: u64 = match l == 0 {
+        .Yes { 0 }
+        .No { normal(x = l) }
+    };
+    shifted: u32 = match w == 0 {
+        .Yes { 0 }
+        .No { lowest(x = w) }
+    };
+    (y = turned) = turn(x);
+    // 10 times the highest u64 is 9 in the high word.
+    (low = product_low, high = product_high) = tens(x = m);
+    // pow2(64) - 1 + 1 carries into the high word: 1 + 10 + 1 is 12. And
+    // 1 - (pow2(64) - 1) borrows from it: 10 - 1 - 1 is 8.
+    (low = sum_low, high = sum_high) = add128(a0 = m, a1 = n, b0 = n, b1 = l);
+    (low = diff_low, high = diff_high) = sub128(a0 = n, a1 = l, b0 = m, b1 = n);
+    (result = swapped) = bswap(a = h);
+    (result = mirrored) = bitreverse(a = h);
+    match back == 4660 { .Yes { 0 } .No { 1 } }
+        | match clamped == 202 { .Yes { 0 } .No { 2 } }
+        | match counted == 1 { .Yes { 0 } .No { 4 } }
+        | match normalized == 11529215046068469760 { .Yes { 0 } .No { 8 } }
+        | match shifted == 1165 { .Yes { 0 } .No { 16 } }
+        | match turned == 2147483649 { .Yes { 0 } .No { 32 } }
+        | match product_high == 9 { .Yes { 0 } .No { 64 } }
+        | match product_low == 18446744073709551606 { .Yes { 0 } .No { 128 } }
+        | match sum_low == 0 { .Yes { 0 } .No { 256 } }
+        | match sum_high == 12 { .Yes { 0 } .No { 512 } }
+        | match diff_low == 2 { .Yes { 0 } .No { 1024 } }
+        | match diff_high == 8 { .Yes { 0 } .No { 2048 } }
+        | match swapped == 13330 { .Yes { 0 } .No { 4096 } }
+        | match mirrored == 11336 { .Yes { 0 } .No { 8192 } }
+};
+
+main = function (host: Host) -> (host) {
+    // On literals each operation computes, and the checker holds its value:
+    // 0x1234 is 0x3412 with its bytes the other way, and 0x2C48 with its bits.
+    (result = swapped) = const bswap(a = 4660, sign = .Unsigned, width = .W16);
+    (result = mirrored) = const bitreverse(a = 4660, sign = .Unsigned, width = .W16);
+    known: Eq(add(nat(swapped), nat(mirrored)), 24666) = _;
+
+    bytes: Array(u8, 3) = [202, 7, 250];
+    halves: Array(u16, 1) = [4660];
+    words: Array(u32, 2) = [4660, 2147483649];
+    longs: Array(u64, 3) = [10, 18446744073709551615, 1];
+    found = wrong(
+        b = bytes[0],
+        d = bytes[1],
+        e = bytes[2],
+        h = halves[0],
+        w = words[0],
+        x = words[1],
+        l = longs[0],
+        m = longs[1],
+        n = longs[2],
+    );
+    match found == 0 {
+        .Yes { puts(text = "every operation was used"); }
+        .No { puts(text = "an operation is wrong"); }
+    };
+};

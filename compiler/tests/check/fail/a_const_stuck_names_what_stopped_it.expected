@@ -37,6 +37,7 @@ error[LUS1004]: unknown name: `nope` is not a name in scope
    |                                                               ^^^^
    = name: nope
    = where: case.main
+   = closest: not
 
 error[LUS2029]: a `const` is stuck: this `const` is stuck at `failed`, a definition with no body to run: it failed, or it is defined later
   --> compiler/tests/check/fail/a_const_stuck_names_what_stopped_it/main.lus:33:36
