@@ -2600,8 +2600,8 @@ A field path on a module is section 2.9.
 **A local with an address.** A local is a variable of a body: a parameter, a
 name a binding or a pattern binds, a loop state. A local is a value, and the
 backend holds it where it wants. A local whose `.ref` is taken anywhere in its
-scope, or whose type holds an `Array` that is not behind a `Ref`, is a **local
-with an address**:
+scope, or whose type holds an `Array` that is not behind a `Ref` nor in a field
+written `0` or `tracked`, is a **local with an address**:
 
 - It is a cell, and it lives in the frame from its binding. Its whole access is
   in scope from there, with no name. So is its **frame mark**, a token of the

@@ -41,6 +41,8 @@ pub struct Field {
     pub name: Name,
     /// Its type, under the projections of the fields before it.
     pub ty: Value,
+    /// The mark written at the head of its type, when one was.
+    pub written: Written,
 }
 
 /// Whether a path is the value that is wanted, or only the base of a longer
@@ -191,6 +193,7 @@ fn through_some(
         number: inner.number,
         name: inner.name,
         ty: inner.ty.clone(),
+        written: Written::None,
     };
     let term = projection(ctx, origin, term, &ty, &step)?;
     Ok((term, inner.ty, stand_in))
@@ -219,6 +222,7 @@ pub(crate) fn value_of_some(
         number: inner.number,
         name: inner.name,
         ty: inner.ty.clone(),
+        written: Written::None,
     };
     let term = projection(ctx, subject.origin, subject.term, &subject.ty, &step)?;
     Ok(crate::matching::Subject {
@@ -383,6 +387,7 @@ fn fields_from(open: &[OpenBinder]) -> Vec<Field> {
             number: count(at),
             name: binder.name,
             ty: binder.ty.clone(),
+            written: binder.written,
         })
         .collect()
 }

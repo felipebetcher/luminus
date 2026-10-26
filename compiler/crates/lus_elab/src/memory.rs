@@ -804,6 +804,11 @@ fn holds_array(ctx: &mut Ctx, ty: &Value, rec: u32) -> Elab<bool> {
         return Ok(false);
     };
     for field in fields {
+        // A field written `0` or `tracked` is nothing at runtime (`lang.md`
+        // 1.2), and holds no array whatever its type.
+        if matches!(field.written, Written::Ghost | Written::Tracked) {
+            continue;
+        }
         if holds_array(ctx, &field.ty, rec.saturating_add(1))? {
             return Ok(true);
         }

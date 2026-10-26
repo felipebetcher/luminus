@@ -1688,3 +1688,46 @@ make = function (state: Heap, depth: u64) -> (state, tree: Option(Ref(Node)), ho
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
 }
+
+// ---- a token in a tuple that names its content ------------------------------
+
+/// An array in a field written `0` is nothing at runtime, so a tuple that
+/// holds one is no local with an address (`lang.md` 2.10): a pattern takes
+/// the tokens out of it once each. The loop swaps its two blocks at each
+/// turn, and its result names the content of each by an erased field.
+#[test]
+fn a_token_taken_out_of_a_tuple_with_an_erased_array_is_used_once() {
+    let text = "\
+(Ref, Access) = std.memory;
+swapped = function (a0: Ref(Array(u64, 4)), a0_access: Access(a0, [.Uninit; 4]),
+                    b0: Ref(Array(u64, 4)), b0_access: Access(b0, [.Uninit; 4]))
+    -> (a: Ref(Array(u64, 4)), b: Ref(Array(u64, 4)), ac: 0 Array(u64, 4), a_access: Access(a, ac),
+        bc: 0 Array(u64, 4), b_access: Access(b, bc)) {
+    done: (
+        a: Ref(Array(u64, 4)),
+        b: Ref(Array(u64, 4)),
+        ac: 0 Array(u64, 4),
+        a_access: Access(a, ac),
+        bc: 0 Array(u64, 4),
+        b_access: Access(b, bc),
+    ) = loop (
+        r: u64 = 0,
+        a = a0,
+        b = b0,
+        a_access: Access(a, [.Uninit; 4]) = a0_access,
+        b_access: Access(b, [.Uninit; 4]) = b0_access,
+    ) {
+        .Yes = r < 10 else {
+            .No { (a, b, ac = [.Uninit; 4], a_access = a_access, bc = [.Uninit; 4], b_access = b_access) }
+        };
+        self(r = r + 1, a = b, b = a, a_access = b_access, b_access = a_access)
+    };
+    (a, b, ac = ac, a_access = x, bc = bc, b_access = z) = done;
+    (a, b, ac = ac, a_access = x, bc = bc, b_access = z)
+};
+";
+    let (status, out, dump) = check_on_the_library("token_out_of_a_tuple_with_an_erased_array", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(!dump.contains("move_out("), "{dump}");
+}
