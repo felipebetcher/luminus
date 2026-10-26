@@ -39,7 +39,7 @@
 //! that may not end, a function that needs a cell.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 
 use crate::children::{Child, children, push_children};
@@ -47,7 +47,8 @@ use crate::class::{ClassFormula, Locals, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{self, Cx, force, open_telescope, reduce_builtin};
 use crate::ids::{
-    Class, CtorId, FixId, GlobalId, Lvl, MatchId, MetaId, Name, TelescopeId, TermId, TypeConId,
+    Class, CtorId, FixId, GlobalId, IdHash, Lvl, MatchId, MetaId, Name, TelescopeId, TermId,
+    TypeConId,
 };
 use crate::library::Known;
 use crate::nat;
@@ -2269,7 +2270,9 @@ fn free_variables(cx: &Cx, roots: Vec<(TermId, u32)>) -> Result<BTreeSet<u32>, S
         }
     };
     let mut todo = roots;
-    let mut seen = BTreeSet::new();
+    // Only asked whether a part was read, never walked in order, so a hash
+    // of the ids serves where an ordered set paid for a search per node.
+    let mut seen: HashSet<(TermId, u32), IdHash> = HashSet::default();
     let mut parts = Parts::default();
     while let Some((term, under)) = todo.pop() {
         if !seen.insert((term, under)) {
@@ -2281,7 +2284,25 @@ fn free_variables(cx: &Cx, roots: Vec<(TermId, u32)>) -> Result<BTreeSet<u32>, S
             note(ix, under.saturating_add(past), &mut found);
         }
         for child in &parts.terms {
-            todo.push((child.term, under.saturating_add(child.binders)));
+            let under = under.saturating_add(child.binders);
+            // A leaf, a node `each_child` gives no child, names at most
+            // itself, so it is read here and never enters the list or
+            // `seen`.
+            match cx.store().term(child.term) {
+                Some(Term::Var(ix)) => note(ix.0, under, &mut found),
+                Some(
+                    Term::Global(_)
+                    | Term::TypeCon(_)
+                    | Term::Ctor(_)
+                    | Term::Meta(_)
+                    | Term::Sort(..)
+                    | Term::Nat(_)
+                    | Term::Integer(..)
+                    | Term::Str(_)
+                    | Term::Decided(_),
+                ) => {}
+                _ => todo.push((child.term, under)),
+            }
         }
     }
     Ok(found)
