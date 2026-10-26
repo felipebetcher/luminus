@@ -18,13 +18,14 @@ mod pipeline;
 
 use std::io::Write;
 
+use lus_backend::layout::Target;
 use lus_core::ids::GlobalId;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::json::quoted;
 use lus_diag::source::SourceMap;
 use lus_elab::top::{Elaboration, elaborate};
-use lus_elab::{DiskFiles, ModuleState, Session, collect, load, root_clash};
+use lus_elab::{DiskFiles, ModuleState, Overlay, Session, collect, load, root_clash};
 use lus_syntax::intern::Interner;
 use lus_syntax::lexer::lex;
 use lus_syntax::parser::parse;
@@ -36,7 +37,7 @@ use crate::pipeline::Pipeline;
 
 /// The ten lines of the usage, printed on a wrong use.
 const USAGE: &str = "\
-lus check [--root NAME=DIR]... [--format text|json] [--timings] PATH...
+lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] PATH...
 lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
 lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 lus dump tokens FILE
@@ -295,7 +296,8 @@ enum OneFile {
 /// and prints the diagnostics to standard output in the order of the modules.
 fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
     let mut clock = Clock::new();
-    let session = session_of(&check.roots, &check.paths);
+    let target = check.target.unwrap_or_else(build::default_target);
+    let session = session_of(&check.roots, &check.paths, target);
     clock.lap("modules and names");
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
@@ -511,7 +513,7 @@ fn dump_modules(
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
-    let session = session_of(roots, paths);
+    let session = session_of(roots, paths, build::default_target());
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
@@ -524,9 +526,22 @@ fn dump_modules(
 }
 
 /// The whole of phase 1 on the files of this machine: the module graph, and
-/// then the top-level names of every module that is checked.
-fn session_of(roots: &[(String, String)], paths: &[String]) -> Session {
-    let mut session = load(&DiskFiles, roots, paths);
+/// then the top-level names of every module that is checked. Under the root
+/// `std` the module `std.target` is the one the compiler writes for `target`
+/// (`lang.md` 6).
+fn session_of(roots: &[(String, String)], paths: &[String], target: Target) -> Session {
+    let library = roots.iter().find(|(name, _)| name == "std");
+    let mut session = match library {
+        Some((_, dir)) => {
+            let overlay = Overlay {
+                below: &DiskFiles,
+                path: files::target_path(dir),
+                text: files::target_module(target),
+            };
+            load(&overlay, roots, paths)
+        }
+        None => load(&DiskFiles, roots, paths),
+    };
     collect(&mut session);
     session
 }
@@ -552,7 +567,7 @@ fn dump_one(
     err: &mut dyn Write,
 ) -> u8 {
     let asked = files::printed_path(file);
-    let session = session_of(roots, std::slice::from_ref(&asked));
+    let session = session_of(roots, std::slice::from_ref(&asked), build::default_target());
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }

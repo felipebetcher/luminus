@@ -463,6 +463,7 @@ mod tests {
                 ("examples".to_string(), examples.clone()),
             ],
             &[std, examples],
+            crate::build::default_target(),
         );
         let mut run = lus_elab::elaborate(&session);
         let info = run.check_info().clone();

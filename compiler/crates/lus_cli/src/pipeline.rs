@@ -467,7 +467,11 @@ later = function (b: Bit) -> Bit { b };
                 .unwrap_or_else(|error| panic!("cannot write {}: {error}", path.display()));
         }
         let path = dir.to_string_lossy().into_owned();
-        let session = crate::session_of(&[("std".to_string(), path.clone())], &[path]);
+        let session = crate::session_of(
+            &[("std".to_string(), path.clone())],
+            &[path],
+            crate::build::default_target(),
+        );
         (dir, session)
     }
 

@@ -174,7 +174,11 @@ name a top-level pattern on a module binds hides a root, and whether the
 pattern binds it is known only once that module is read: the graph is read
 again without each name the pattern turns out not to bind, and each turn
 adds a name, so it ends. Files come through the trait `Files` (`files`):
-`DiskFiles` for the command, a map in memory for the tests. A file larger
+`DiskFiles` for the command, a map in memory for the tests, and `Overlay`,
+one file in memory over another, which the command uses to put the module
+`std.target` it writes for the target of the run (`lang.md` 6) at
+`target.lus` under the root `std`. Its identity starts with a NUL, which
+no file of the disk has, and no directory lists it. A file larger
 than 2^32 - 1 bytes is not read, since a span is a `u32`.
 
 `lus_elab::items::collect` names the top level of each module, in the
@@ -840,7 +844,7 @@ own and only the result is copied.
 ### 3.9 The command
 
 ```
-lus check [--root NAME=DIR]... [--format text|json] [--timings] PATH...
+lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--format text|json] [--timings] PATH...
 lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
 lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 lus dump tokens FILE
@@ -863,7 +867,7 @@ these ten lines on standard error and ends with status 2; there is no
 | `--root NAME=DIR` | all but `dump tokens`, `dump ast` | A root: `NAME` is the head of every path into `DIR`. `NAME` is an identifier. A root that is no directory, or that has the name or the directory of an earlier one, is LUS1013 and status 2 |
 | `--format text\|json` | `check` | Text is the head line, the source line and the carets. JSON is one object on each line |
 | `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match`, token requests and the candidates compared, goals asked and the ones remembered, scopes read, unfoldings. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
-| `--target` | `build` | The machine to build for. The default is this one when it is one of the two, else `arm64-apple` |
+| `--target` | `check`, `build` | The machine to check and build for, which `std.target` names (`lang.md` 6). The default is this one when it is one of the two, else `arm64-apple`; the dumps take the default |
 | `--no-attributes` | `build` | No fact a proof gave reaches LLVM |
 | `--emit-ir` | `build` | Keeps the LLVM IR as `OUT.ll` |
 | `-o OUT` | `build` | The file to write. Required |

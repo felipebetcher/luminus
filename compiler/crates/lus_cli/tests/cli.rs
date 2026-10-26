@@ -1001,3 +1001,30 @@ fn build_of_a_type_of_2_to_the_64_bytes_or_more_is_lus6002() {
     assert!(err.ends_with("1 error\n"), "{err}");
     names_everything(&err);
 }
+
+#[test]
+fn a_program_is_checked_for_the_machine_its_target_names() {
+    // `std.target` is written by the compiler for the machine of the run, and
+    // no directory holds it: a size that differs between the machines is
+    // checked for the one named (`lang.md` 6).
+    let dir = scratch("per_target");
+    let file = dir.join("count.lus");
+    write(
+        &file,
+        b"(target) = std.target;\n\
+          Count = match target { .Arm64Apple { u32 } .X86_64Linux { u64 } };\n\
+          big: Count = 5000000000;\n",
+    );
+    let std = format!("std={}", lus_testkit::repo_root().join("std").display());
+    let file = file.to_string_lossy().into_owned();
+    let check = |target: &str| call(&["check", "--root", &std, "--target", target, &file]);
+    let (status, out, err) = check("x86_64-linux");
+    assert_eq!(status, 0, "{err}{out}");
+    let (status, out, _) = check("arm64-apple");
+    assert_eq!(status, 1, "{out}");
+    assert!(out.contains("LUS2015") && out.contains("`u32`"), "{out}");
+    // Without `--target` the machine is this one, or `arm64-apple`.
+    let (status, _, _) = call(&["check", "--root", &std, &file]);
+    let here_is_linux = cfg!(all(target_arch = "x86_64", target_os = "linux"));
+    assert_eq!(status, if here_is_linux { 0 } else { 1 });
+}

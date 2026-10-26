@@ -501,7 +501,11 @@ pub flip = function (b: Bit) -> Bit {
     /// `std` and the one input (`lang.md` 2.9).
     fn session_in(dir: &std::path::Path) -> Session {
         let path = dir.to_string_lossy().into_owned();
-        crate::session_of(&[("std".to_string(), path.clone())], &[path])
+        crate::session_of(
+            &[("std".to_string(), path.clone())],
+            &[path],
+            crate::build::default_target(),
+        )
     }
 
     /// The global of the top-level definition `name`.
@@ -875,7 +879,11 @@ pub flip = function (b: Bit) -> Bit {
     fn the_kernel_and_the_backend_hold_the_same_declared_types() {
         let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../std");
         let path = std.to_string_lossy().into_owned();
-        let session = crate::session_of(&[("std".to_string(), path.clone())], &[path]);
+        let session = crate::session_of(
+            &[("std".to_string(), path.clone())],
+            &[path],
+            crate::build::default_target(),
+        );
         let run = lus_elab::elaborate(&session);
         let cx = run.ctx().cx();
         let signature = cx.signature();
@@ -902,7 +910,11 @@ pub flip = function (b: Bit) -> Bit {
     fn with_the_library(check: impl FnOnce(&lus_core::signature::Signature)) {
         let std = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../std");
         let path = std.to_string_lossy().into_owned();
-        let session = crate::session_of(&[("std".to_string(), path.clone())], &[path]);
+        let session = crate::session_of(
+            &[("std".to_string(), path.clone())],
+            &[path],
+            crate::build::default_target(),
+        );
         let run = lus_elab::elaborate(&session);
         check(run.ctx().cx().signature());
     }

@@ -55,6 +55,40 @@ pub trait Files {
     fn list(&self, dir: &str) -> Option<Vec<String>>;
 }
 
+/// One file held in memory over another file system: the module a run
+/// writes for itself, as `std.target` (`lang.md` 6). Its path reads its
+/// text, has an identity of its own, and is listed in no directory; every
+/// other path goes to the files below.
+pub struct Overlay<'a> {
+    /// The file system below.
+    pub below: &'a dyn Files,
+    /// The path of the file, as the loader asks for it.
+    pub path: String,
+    /// Its text.
+    pub text: String,
+}
+
+impl Files for Overlay<'_> {
+    fn read(&self, path: &str) -> Result<String, ReadError> {
+        match path == self.path {
+            true => Ok(self.text.clone()),
+            false => self.below.read(path),
+        }
+    }
+
+    fn identity(&self, path: &str) -> Option<String> {
+        // No file of the disk has a name that starts with a NUL.
+        match path == self.path {
+            true => Some(format!("\0{path}")),
+            false => self.below.identity(path),
+        }
+    }
+
+    fn list(&self, dir: &str) -> Option<Vec<String>> {
+        self.below.list(dir)
+    }
+}
+
 /// The files of this machine, read with `std::fs`.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct DiskFiles;

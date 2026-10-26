@@ -1,7 +1,8 @@
 //! The arguments of the command, read by hand.
 //!
 //! ```text
-//! lus check [--root NAME=DIR]... [--format text|json] [--timings] PATH...
+//! lus check [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
+//!           [--format text|json] [--timings] PATH...
 //! lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
 //!           [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]...
 //!           -o OUT FILE [INPUT]...
@@ -81,6 +82,8 @@ pub(crate) struct Check {
     pub(crate) paths: Vec<String>,
     /// Whether the time each phase took is printed to standard error.
     pub(crate) timings: bool,
+    /// The machine `std.target` names, or `None` for this one.
+    pub(crate) target: Option<Target>,
 }
 
 /// The arguments of `build`.
@@ -194,12 +197,20 @@ fn check(args: &[String]) -> Option<Command> {
     let mut format = Format::Text;
     let mut paths = Vec::new();
     let mut timings = false;
+    let mut target = None;
     let mut at = 0;
     while let Some(arg) = args.get(at) {
         match arg.as_str() {
             "--timings" => {
                 timings = true;
                 at += 1;
+            }
+            "--target" => {
+                if target.is_some() {
+                    return None;
+                }
+                target = Some(target_named(args.get(at + 1)?)?);
+                at += 2;
             }
             "--root" => {
                 roots.push(root_named(args.get(at + 1)?)?);
@@ -224,6 +235,7 @@ fn check(args: &[String]) -> Option<Command> {
         format,
         paths,
         timings,
+        target,
     }))
 }
 
@@ -485,6 +497,27 @@ mod tests {
         assert_eq!(check.paths, vec!["std", "examples"]);
         assert_eq!(check.format, Format::Text);
         assert!(check.roots.is_empty());
+    }
+
+    #[test]
+    fn check_takes_a_target_once() {
+        assert_eq!(checked(&["check", "std"]).target, None);
+        assert_eq!(
+            checked(&["check", "--target", "x86_64-linux", "std"]).target,
+            Some(Target::X8664Linux)
+        );
+        assert_eq!(read(&["check", "--target", "riscv", "std"]), None);
+        assert_eq!(
+            read(&[
+                "check",
+                "--target",
+                "arm64-apple",
+                "--target",
+                "arm64-apple",
+                "std"
+            ]),
+            None
+        );
     }
 
     #[test]
