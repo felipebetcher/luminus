@@ -63,6 +63,15 @@ pub filled_of = function (
     cast(value = full, Family = function (x) { Filled(x) }, eq = sym(same))
 };
 
+// A remainder is below its divisor. The checker reads `rem` by a literal; by
+// a variable it is an unknown, and this gives its bound.
+pub rem_below = function (a: Nat, b: Nat, some: Lt(0, b)) -> Lt(rem(a, b), b) {
+    match b {
+        .Zero { match some { } }
+        .Succ(d) { _ }
+    }
+};
+
 // ---- Filling -----------------------------------------------------------------
 // The step of the content is written out at each `self`, `cells_ok = trans(..)`:
 // left to the checker, the same equation is decided, and the kernel refuses

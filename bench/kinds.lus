@@ -1,0 +1,118 @@
+// kinds.lus
+// Postage: 2,000 passes over 65,536 parcels, each of one of four classes,
+// adding up the price of each parcel by its class.
+//
+// What the types say and C does not: a class read from memory is one of the
+// four, so the `match` on it has no other branch (lang.md 2.6). C's `switch`
+// on an enum must let any other number fall through: an enum's object holds
+// any value of its underlying type. A default of `__builtin_unreachable()`
+// says what the type says here.
+
+memory = std.memory;
+(Ref, Access) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+data = bench.data;
+report = bench.report;
+
+// A class is a tag in the program, though no constructor has a field (lang.md
+// 2.4).
+Class = * type { Letter, Small, Large, Freight };
+
+// The class of a number of the generator: its top two bits.
+class_of = function (x: u64) -> Class {
+    top = x >> 62;
+    .No = top == 0 else { .Yes { .Letter } };
+    .No = top == 1 else { .Yes { .Small } };
+    .No = top == 2 else { .Yes { .Large } };
+    .Freight
+};
+
+// `count` classes from `seed`, whole. The loop is the one of data.lus.
+classes = function (
+    count: u64,
+    values: Ref(Array(Class, nat(count))),
+    access: Access(values, [.Uninit; nat(count)]),
+    seed: u64,
+) -> (cells: 0 Array(Class, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    loop (
+        i: u64 = 0,
+        x = seed,
+        xs: List(Class) = .Nil,
+        xs_ok: Eq(nat(i), length(xs)),
+        i_ok: Le(nat(i), nat(count)),
+        cells: 0 Array(Class, nat(count)),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Class))),
+        access: Access(values, cells),
+    ) {
+        .Yes = i < count else {
+            .No {
+                spare = data.no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
+                (cells)
+            }
+        };
+        y = data.next(x);
+        value = class_of(x = y);
+        mut values[i] = value;
+        after = i + 1;
+        grown = length_append(xs, .Cons(value, .Nil));
+        added = data.snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
+        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(Class)), B = List(Content(Class)));
+        self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
+    }
+};
+
+// The price of a parcel of a class, in cents.
+price_of = function (class: Class) -> (price: u64, price_ok: Le(nat(price), 11)) {
+    match class {
+        .Letter { (price = 3) }
+        .Small { (price = 5) }
+        .Large { (price = 7) }
+        .Freight { (price = 11) }
+    }
+};
+
+// The price of the parcels from `from` to the end. Each price is at most 11,
+// so the sum is at most 11 for each parcel read, and with `small` it does not
+// wrap.
+postage = function (
+    count: u64,
+    small: Lt(nat(count), pow2(32)),
+    values: Ref(Array(Class, nat(count))),
+    cells: 0 Array(Class, nat(count)),
+    filled: Filled(cells),
+    read: Access(values, cells),
+    from: u64,
+    from_ok: Le(nat(from), nat(count)),
+) -> (total: u64, read) {
+    loop (
+        i: u64 = from,
+        i_low: Le(nat(from), nat(i)),
+        i_ok: Le(nat(i), nat(count)),
+        total: u64 = 0,
+        total_ok: Le(nat(total), mul(sub(nat(i), nat(from)), 11)),
+    ) {
+        .Yes = i < count else { .No { (total) } };
+        (price) = price_of(class = values[i]);
+        self(i = i + 1, total = total + price)
+    }
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 2) = [65536, 2000];
+    count = inputs[0];
+    passes = inputs[1];
+    .Some(value = (at = values)) = memory.alloc_array(count, T = Class).made else {
+        .None { match abort(status = 1) { } }
+    };
+    (cells = cells, filled = filled) = classes(count, values, seed = 1);
+    total: u64 = loop (r: u64 = 0, total: u64 = 0) {
+        .Yes = r < passes else { .No { total } };
+        (total = price) = postage(count, values, from = r % 8, cells = cells, filled = filled);
+        self(r = r + 1, total = add_wrap(a = total, b = price).sum)
+    };
+    memory.free_array(at = values);
+    close_heap();
+    report.print_hex(value = total);
+};
