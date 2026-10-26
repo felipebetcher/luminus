@@ -19,6 +19,7 @@ fn scope_here(ctx: &mut Ctx) -> Scope {
         locals: ctx.scope_locals(),
         held: ctx.made_name("held"),
         blank: ctx.no_name(),
+        rule: closed::KeptRule::default(),
     }
 }
 

@@ -279,6 +279,9 @@ pub struct Scope<'a> {
     /// The splits above the side of a read that gave no constructor, when
     /// one did not: each the two indices and whether they are equal there.
     failed: Option<Vec<(Value, Value, bool)>>,
+    /// The binders the scope was made with, as a `cong` is closed over them
+    /// (`lang.md` 2.5): made once for every `cong` taken there.
+    closing: Option<Rc<crate::closed::Scope>>,
 }
 
 /// Writes the decided term of a goal in the scope of the caller: the goal,
@@ -334,7 +337,21 @@ impl<'a> Scope<'a> {
             made: None,
             limit: None,
             failed: None,
+            closing: None,
         })
+    }
+
+    /// The binders in scope, as a `cong` is closed over them. Those the
+    /// scope was made with are made once; a split adds one of its own.
+    fn closing(&mut self) -> Rc<crate::closed::Scope> {
+        if self.locals.depth() != self.outer {
+            return Rc::new(crate::closed::Scope::of_locals(self.locals, Name(0)));
+        }
+        let locals = &*self.locals;
+        Rc::clone(
+            self.closing
+                .get_or_insert_with(|| Rc::new(crate::closed::Scope::of_locals(locals, Name(0)))),
+        )
     }
 
     /// The pairs of indices whose equality was not decided, when a read
@@ -1714,7 +1731,7 @@ fn cong(
     ];
     // The function is closed over what it would capture of the binders the
     // content stands under (`lang.md` 2.5).
-    let closing = crate::closed::Scope::of_locals(scope.locals, Name(0));
+    let closing = scope.closing();
     crate::closed::cong(cx, scope.levels, &closing, cong, args, Origin::CHECKER)
 }
 

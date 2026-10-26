@@ -23,6 +23,7 @@
 //! of `cong` over the terms of the goal (`lang.md` 3.2), or the scope of a
 //! read of cells.
 
+use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -63,7 +64,17 @@ pub struct Scope {
     pub held: Name,
     /// The name of a field that stands for no variable.
     pub blank: Name,
+    /// What the rule of 2.5 said of the variables of the scope, for every
+    /// family closed in it.
+    pub rule: KeptRule,
 }
+
+/// What the rule of 2.5 said of the variables of a scope: the facts
+/// `Objective` among their types, and which of them no lambda names. Both
+/// read the types of the scope alone, which do not change, so one reading
+/// serves every family closed in the scope.
+#[derive(Default)]
+pub struct KeptRule(RefCell<Option<Rule>>);
 
 impl Scope {
     /// The scope of the binders of a telescope that stands closed, each
@@ -101,6 +112,7 @@ impl Scope {
             locals: locals.clone(),
             held: blank,
             blank,
+            rule: KeptRule::default(),
         }
     }
 
@@ -119,6 +131,7 @@ impl Scope {
             locals,
             held: blank,
             blank,
+            rule: KeptRule::default(),
         }
     }
 }
@@ -488,8 +501,14 @@ fn close(
     for ty in types {
         named.merge(names(run.cx, *ty, 0, depth));
     }
-    let mut rule = Rule::new(run)?;
-    let Some(taken) = atoms(run, &mut rule, named)? else {
+    let kept = run.scope.rule.0.take();
+    let mut rule = match kept {
+        Some(rule) => rule,
+        None => Rule::new(run)?,
+    };
+    let taken = atoms(run, &mut rule, named);
+    run.scope.rule.0.replace(Some(rule));
+    let Some(taken) = taken? else {
         return Ok(None);
     };
     if taken.atoms.is_empty() {
