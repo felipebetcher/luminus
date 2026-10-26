@@ -3262,6 +3262,7 @@ impl<'s> Ctx<'s> {
             }
             let base = self.meta_base;
             let found = self.found_holes.len();
+            let measures = self.searched_measures();
             // The hole is read under the binders of its own site, as it is
             // at the end of the definition: what this scope defines is put
             // away meanwhile.
@@ -3297,7 +3298,8 @@ impl<'s> Ctx<'s> {
                 ))
                 .within(*hole_budget)
                 .reporting(*reports_holes)
-                .keeping(hole_reads);
+                .keeping(hole_reads)
+                .searching(measures);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
             self.enter_scope(here);
             if solved? {
@@ -3407,6 +3409,7 @@ impl<'s> Ctx<'s> {
             uses: Vec::new(),
         });
         let base = self.meta_base;
+        let measures = self.searched_measures();
         let Ctx {
             cx,
             levels,
@@ -3432,7 +3435,8 @@ impl<'s> Ctx<'s> {
             .quiet(quiet)
             .keeping(hole_reads)
             .staged(stages)
-            .reading_on(binders);
+            .reading_on(binders)
+            .searching(measures);
         let answered = holes.ask(cx, levels, closed, site);
         let binders = holes.take_binders();
         self.enter_scope(here);
@@ -3976,6 +3980,11 @@ impl<'s> Ctx<'s> {
             module: self.module.index(),
             expr: index_of(expr.index()),
         }
+    }
+
+    /// The unknowns of the measures the checker is still searching.
+    fn searched_measures(&self) -> Vec<MetaId> {
+        self.searches.iter().map(|search| search.meta).collect()
     }
 
     /// Registers the search for the measure of a recursion and gives its

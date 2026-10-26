@@ -1726,8 +1726,52 @@ swapped = function (a0: Ref(Array(u64, 4)), a0_access: Access(a0, [.Uninit; 4]),
     (a, b, ac = ac, a_access = x, bc = bc, b_access = z)
 };
 ";
-    let (status, out, dump) = check_on_the_library("token_out_of_a_tuple_with_an_erased_array", text);
+    let (status, out, dump) =
+        check_on_the_library("token_out_of_a_tuple_with_an_erased_array", text);
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
     assert!(!dump.contains("move_out("), "{dump}");
+}
+
+/// A loop whose measure the checker finds has a fuel whose type holds that
+/// measure until the end of the definition. The `_` of a lemma bound in the
+/// body is decided where the request for the state needs it, as it is under
+/// a written fuel: the measure holds nothing back (`lang.md` 3.1, "When").
+#[test]
+fn a_hole_of_a_lemma_is_decided_where_a_loop_with_a_found_measure_needs_it() {
+    let text = "\
+(Ref, Access) = std.memory;
+step_of = function (T: Type, item: T, k: Nat, next: Nat, grown: Eq(next, .Succ(k)),
+                    spare: Nat, rest: Nat, room: Eq(spare, .Succ(rest))) -> Eq(
+    update(append(replicate(k, .Init(item)), replicate(spare, .Uninit)), k, .Init(item)),
+    append(replicate(next, .Init(item)), replicate(rest, .Uninit)),
+) {
+    .Refl = grown;
+    .Refl = room;
+    match k {
+        .Zero { .Refl }
+        .Succ(k1) {
+            cons_same(self(item, .Refl, .Refl, k = k1, next = .Succ(k1), spare = .Succ(rest), rest = rest), head = .Init(item))
+        }
+    }
+};
+fill = function (n: Nat, buffer: Ref(Array(u64, n)), access: Access(buffer, [.Uninit; n]),
+                 count: u64, same: Eq(nat(count), n), value: u64)
+    -> (i: u64, i_ok: Le(nat(i), n), access: Access(buffer, append([Content.Init(value); nat(i)], [.Uninit; sub(n, nat(i))]))) {
+    loop (
+        i: u64 = 0,
+        i_ok: Le(nat(i), n),
+        access: Access(buffer, append([Content.Init(value); nat(i)], [.Uninit; sub(n, nat(i))])),
+    ) {
+        .Yes = i < count else { .No { (i) } };
+        mut buffer[i] = value;
+        next = i + 1;
+        step = step_of(value, _, _, k = nat(i), next = nat(next), spare = sub(n, nat(i)), rest = sub(n, nat(next)));
+        self(i = next)
+    }
+};
+";
+    let (status, out, _) = check_on_the_library("hole_under_a_found_measure", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
 }

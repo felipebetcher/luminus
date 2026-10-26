@@ -5073,7 +5073,10 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   the hypotheses in scope where it stands, so the answer is the one it has
   last. So is a hole of the program in an address the search compares, such
   as the proof given to a call that a `match` in the address is on (section
-  4.6). When it fails, the error is its own, at the `_`. A hole in a `type`
+  4.6). When it fails, the error is its own, at the `_`. The measure of a
+  recursion the checker is still searching (section 2.14) is no unknown that
+  holds either back: only the fuel, its `below` and the equation of the fuel
+  name it, and they state nothing a goal reads. A hole in a `type`
   written in a block is decided at the end of that `type`: what it reads is
   a parameter of the former, which is closed (section 2.4).
 

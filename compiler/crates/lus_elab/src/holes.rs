@@ -316,6 +316,8 @@ pub struct Decide<'a> {
     stages: Stages,
     /// The binders the first stage read, which the second reads on from.
     binders: RefCell<Option<Binders>>,
+    /// The unknowns of the measures the checker is still searching.
+    measures: Vec<MetaId>,
 }
 
 /// The binders of a goal with their types, as the first stage of its
@@ -488,6 +490,7 @@ impl<'a> Decide<'a> {
             tries,
             stages: Stages::Both,
             binders: RefCell::new(None),
+            measures: Vec::new(),
         }
     }
 
@@ -553,6 +556,47 @@ impl<'a> Decide<'a> {
         self.reads.filter(|reads| reads.stands(cx))
     }
 
+    /// The same solver, while the checker still searches these measures.
+    pub fn searching(mut self, measures: Vec<MetaId>) -> Decide<'a> {
+        self.measures = measures;
+        self
+    }
+
+    /// Whether a binder or a hypothesis whose type or proof holds this
+    /// unknown is set aside, and a goal not proved without it waits. The
+    /// measure of a recursion the checker is still searching is no such
+    /// unknown: only the fuel, its `below` and the equation of the fuel
+    /// speak of it, the measure is erased, and which one is found changes
+    /// nothing that is decided (`lang.md` 2.14). They are left out, as
+    /// facts that say nothing.
+    fn waits_for(&self, unknown: MetaId) -> bool {
+        !self.measures.contains(&unknown)
+    }
+
+    /// Whether a goal closed over `arity` binders still holds an unknown it
+    /// waits for, in itself or in the type of a binder: the fuel of a
+    /// measure still searched holds that measure in its type, and the goal
+    /// is fixed all the same (`lang.md` 2.14).
+    fn not_fixed(&self, cx: &Cx, closed: TermId, arity: u32) -> Result<bool, CoreError> {
+        let Some(unknown) = has_unsolved_meta(cx, closed) else {
+            return Ok(false);
+        };
+        if self.waits_for(unknown) {
+            return Ok(true);
+        }
+        let (Some(Term::Pi(telescope, body, _)), true) = (cx.store().term(closed), arity > 0)
+        else {
+            return Ok(true);
+        };
+        if has_unsolved_meta(cx, body).is_some() {
+            return Ok(true);
+        }
+        let binders = cx.store().telescope(telescope).ok_or(CoreError::BadId)?;
+        Ok(binders.iter().any(|binder| {
+            has_unsolved_meta(cx, binder.ty).is_some_and(|unknown| self.waits_for(unknown))
+        }))
+    }
+
     /// The same solver with a budget of work of the caller's own, where it
     /// is less than the one the search allows itself.
     pub fn within(mut self, budget: Option<u64>) -> Decide<'a> {
@@ -589,7 +633,7 @@ impl HoleSolver for Decide<'_> {
         // (`lang.md` 3.1, "When"). One that still holds an unknown is not
         // fixed: the definition reports that unknown, and a counterexample
         // over it would send a reader after the wrong thing.
-        if has_unsolved_meta(cx, closed).is_some() {
+        if self.not_fixed(cx, closed, arity)? {
             return Ok(false);
         }
         // The site of the `_` says what was in scope and what a `match` branch
@@ -688,7 +732,7 @@ impl Decide<'_> {
         closed: TermId,
         site: &HoleSite,
     ) -> Result<Answer, CoreError> {
-        if let Some(unknown) = unknown_read(cx, closed, site.arity.0)? {
+        if let Some(unknown) = unknown_read(cx, closed, site.arity.0, &self.measures)? {
             return Ok(Answer::Waits(Waits {
                 unknown,
                 shown: self.unknown(unknown),
@@ -1661,7 +1705,7 @@ impl Decide<'_> {
             // A binder whose type is not known yet may state a fact once it
             // is: a goal not proved without it waits for it.
             scope.terms.push(unknown.is_none().then_some(*ty));
-            if let Some(unknown) = unknown {
+            if let Some(unknown) = unknown.filter(|unknown| self.waits_for(*unknown)) {
                 let name = parts.names.get(at).copied().unwrap_or(NO_NAME);
                 scope.set_aside.push(SetAside {
                     hypothesis: self.text_of(name),
@@ -1726,6 +1770,9 @@ impl Decide<'_> {
                     let unknown = has_unsolved_meta(cx, term)
                         .or_else(|| has_unsolved_meta(cx, hypothesis.ty));
                     if let Some(unknown) = unknown {
+                        if !self.waits_for(unknown) {
+                            continue;
+                        }
                         let said = scope.set_aside.iter().any(|aside| {
                             aside.hypothesis == hypothesis.text && aside.unknown == unknown
                         });
@@ -6826,8 +6873,15 @@ fn unfolded(cx: &mut Cx, depth: Lvl, unfold: &Env, value: &Value) -> Result<Term
 /// goal itself, or in the type of a binder the goal mentions, or of one
 /// that such a type mentions in turn. The type of a binder nothing reads
 /// does not hold the goal back, and a hypothesis that mentions an unknown
-/// is set aside where it is read.
-fn unknown_read(cx: &Cx, closed: TermId, arity: u32) -> Result<Option<MetaId>, CoreError> {
+/// is set aside where it is read. The measures still searched are no such
+/// unknown: the fuel holds one in its type, and says nothing a goal reads
+/// (`lang.md` 2.14).
+fn unknown_read(
+    cx: &Cx,
+    closed: TermId,
+    arity: u32,
+    measures: &[MetaId],
+) -> Result<Option<MetaId>, CoreError> {
     let (types, goal) = match (arity, cx.store().term(closed)) {
         (0, _) => (Vec::new(), closed),
         (_, Some(Term::Pi(telescope, body, _))) => {
@@ -6855,6 +6909,9 @@ fn unknown_read(cx: &Cx, closed: TermId, arity: u32) -> Result<Option<MetaId>, C
             continue;
         };
         if let Some(unknown) = has_unsolved_meta(cx, ty) {
+            if measures.contains(&unknown) {
+                continue;
+            }
             return Ok(Some(unknown));
         }
         todo.extend(
