@@ -1,0 +1,42 @@
+// A loop that goes round from three places.
+//
+// Each `self` of a loop goes to the top with the next state (lang.md 2.14),
+// and so does a call of an outer loop's name from an inner one. Here one turn
+// of three goes round from an inner loop, and one makes an array on the
+// stack first, which ends with the turn (lang.md 4.2): 90,000 turns of 80,000
+// bytes would not fit a stack that grew.
+//
+// Two turns of three count, so the loop gives 60,000, which is 96 as an exit
+// status.
+
+(Host, exit) = std.effects;
+(alloca) = std.memory;
+
+turns = function (n: u64, some: Lt(0, nat(n))) -> u64 {
+    loop outer (i: u64 = 0, found: u64 = 0, found_ok: Le(nat(found), nat(i))) {
+        .Yes = i < 90000 else { .No { found } };
+        match i % 3 == 0 {
+            .Yes { self(i = i + 1, found = found + 1) }
+            .No {
+                match i % 3 == 1 {
+                    .Yes {
+                        (at, access) = alloca(count = n, T = u64);
+                        mut at[n - 1] = i;
+                        got = at[n - 1];
+                        self(i = got + 1, found)
+                    }
+                    .No {
+                        loop (j: u64 = 0) {
+                            .Yes = j < 3 else { .No { outer(i = i + 1, found = found + 1) } };
+                            self(j = j + 1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    exit(status = turns(n = 10000));
+};

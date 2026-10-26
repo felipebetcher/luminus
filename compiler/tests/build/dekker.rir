@@ -188,12 +188,14 @@ b3():
     v8 = compare eq i64 v6, v7 : Dec
     switch v8 { Yes => b4, No => b5 }
 b4():
-    jump b1()
+    jump b6()
 b5():
     call main_dlower__first(v0)
     v9 = const 0
     call main_dwait__turn(v2, v9)
     call main_draise__first(v0)
+    jump b6()
+b6():
     jump b1()
 }
 
@@ -250,12 +252,14 @@ b3():
     v8 = compare eq i64 v6, v7 : Dec
     switch v8 { Yes => b4, No => b5 }
 b4():
-    jump b1()
+    jump b6()
 b5():
     call main_dlower__second(v1)
     v9 = const 1
     call main_dwait__turn(v2, v9)
     call main_draise__second(v1)
+    jump b6()
+b6():
     jump b1()
 }
 

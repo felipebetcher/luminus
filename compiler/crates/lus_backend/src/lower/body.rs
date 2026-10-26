@@ -20,6 +20,12 @@
 //! it is walked: the runtime IR has no block that the entry does not
 //! reach.
 //!
+//! **One back edge.** The first call of a loop's name jumps to its header.
+//! A second one makes a block that takes the header's parameters and jumps
+//! to it, and sends the first jump there too, as every later one goes. A
+//! loop then has one back edge, as a `for` of C has: the turns that differ
+//! meet before the next, and LLVM finds a step it can count and vectorize.
+//!
 //! **Erasure.** An argument whose binder is erased is not lowered. One whose
 //! binder is named at runtime but has no size is lowered for what it does
 //! and gives no leaf, and so is a binding of no size. A binder, a binding and
@@ -599,6 +605,8 @@ enum SelfCall {
     /// The name of a `loop`: a jump to its header.
     Loop {
         header: BlockId,
+        /// The types of the header's parameters.
+        params: Vec<Ty>,
         presences: Vec<Presence>,
         /// How many leaves each state has by its type.
         sizes: Vec<usize>,
@@ -684,6 +692,17 @@ struct Walk<'b> {
     func: Option<FuncId>,
     /// `memmove`, once a value is written into a slot it may come from.
     moves: Option<SymbolId>,
+    /// The back edge of each loop that has one so far, by its header.
+    latches: BTreeMap<BlockId, Latch>,
+}
+
+/// Where a loop goes round from.
+#[derive(Clone, Copy, Debug)]
+enum Latch {
+    /// One block jumps to the header.
+    One(BlockId),
+    /// Several do, through this block.
+    Made(BlockId),
 }
 
 impl<'b> Walk<'b> {
@@ -725,6 +744,7 @@ impl<'b> Walk<'b> {
             hidden: BTreeMap::new(),
             func: None,
             moves: None,
+            latches: BTreeMap::new(),
         };
         let (entry, values) = walk.new_block(params, origin)?;
         walk.resume(entry, origin)?;
@@ -999,6 +1019,43 @@ impl<'b> Walk<'b> {
     /// runtime capture, which the checker refuses (LUS4004).
     fn captures(&self, level: Lvl) -> bool {
         level < self.base
+    }
+
+    /// Where the open block goes round to the header of a loop: the header
+    /// for the first jump, a block before it once there are two.
+    fn back_edge(
+        &mut self,
+        header: BlockId,
+        params: &[Ty],
+        origin: Origin,
+    ) -> Result<BlockId, LowerError> {
+        let from = self
+            .block
+            .ok_or_else(|| internal(origin, "a jump to a loop with no block open"))?;
+        let first = match self.latches.get(&header) {
+            None => {
+                self.latches.insert(header, Latch::One(from));
+                return Ok(header);
+            }
+            Some(Latch::Made(latch)) => return Ok(*latch),
+            Some(Latch::One(first)) => *first,
+        };
+        let lost = |_| internal(origin, "the runtime IR lost a block");
+        let (latch, values) = self.new_block(params, origin)?;
+        self.body.at(latch).map_err(lost)?;
+        self.body
+            .end(
+                self.leaves.builder().program(),
+                End::Jump {
+                    to: header,
+                    args: values,
+                },
+            )
+            .map_err(|_| internal(origin, "the runtime IR refused the end of a block"))?;
+        self.body.redirect(first, latch).map_err(lost)?;
+        self.body.at(from).map_err(lost)?;
+        self.latches.insert(header, Latch::Made(latch));
+        Ok(latch)
     }
 
     fn self_call(&self, level: Lvl) -> Option<SelfCall> {
@@ -3766,6 +3823,7 @@ impl<'a> Lowering<'a> {
         match call {
             SelfCall::Loop {
                 header,
+                params,
                 presences,
                 sizes,
                 slots,
@@ -3783,7 +3841,8 @@ impl<'a> Lowering<'a> {
                 check_sizes(lowered.iter().map(Vec::len), &sizes, origin)?;
                 let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
                 let args = self.write_states(w, &flat, &slots, origin)?;
-                w.end(End::Jump { to: header, args }, origin)?;
+                let to = w.back_edge(header, &params, origin)?;
+                w.end(End::Jump { to, args }, origin)?;
                 Ok(Vec::new())
             }
             SelfCall::Function {
@@ -5245,6 +5304,7 @@ impl<'a> Lowering<'a> {
             level,
             SelfCall::Loop {
                 header,
+                params: flat,
                 presences,
                 sizes,
                 slots,

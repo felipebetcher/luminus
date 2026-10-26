@@ -95,8 +95,8 @@ b2():
     v14 = callcode v13(v12, v2) : (i64, i64) -> (Dec)
     switch v14 { Yes => b4, No => b5 }
 b3():
-    v21 = make Option_i64.None()
-    jump b6(v21)
+    v23 = make Option_i64.None()
+    jump b6(v23)
 b4():
     v15 = make Option_i64.Some(v10)
     jump b6(v15)
@@ -107,11 +107,13 @@ b5():
 b6(v16: Option_i64):
     return v16
 b7():
-    jump b1(v4, v10)
+    jump b9(v4, v10)
 b8():
     v19 = const 1
     v20 = int addnuw i64 v10, v19
-    jump b1(v20, v5)
+    jump b9(v20, v5)
+b9(v21: i64, v22: i64):
+    jump b1(v21, v22)
 }
 
 function examples_dbinary__search_dbinary__search_dlambda_d0(v0: i64, v1: i64) -> (Dec) total {

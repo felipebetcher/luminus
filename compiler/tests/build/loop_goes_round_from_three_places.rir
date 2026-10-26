@@ -1,0 +1,75 @@
+variant Dec { Yes; No; }
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 10000
+    v1 = call main_dturns(v0)
+    callsymbol exit(v1)
+    unreachable
+}
+
+function main_dturns(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 0
+    v2 = const 0
+    jump b1(v1, v2)
+b1(v3: i64, v4: i64):
+    v5 = const 90000
+    v6 = compare ult i64 v3, v5 : Dec
+    switch v6 { Yes => b2, No => b3 }
+b2():
+    v7 = const 3
+    v8 = int urem i64 v3, v7
+    v9 = const 0
+    v10 = compare eq i64 v8, v9 : Dec
+    switch v10 { Yes => b4, No => b5 }
+b3():
+    return v4
+b4():
+    v11 = const 1
+    v12 = int addnuw i64 v3, v11
+    v13 = const 1
+    v14 = int addnuw i64 v4, v13
+    jump b8(v12, v14)
+b5():
+    v15 = const 3
+    v16 = int urem i64 v3, v15
+    v17 = const 1
+    v18 = compare eq i64 v16, v17 : Dec
+    switch v18 { Yes => b6, No => b7 }
+b6():
+    v19 = alloca i64, v0
+    v20 = const 1
+    v21 = int subnuw i64 v0, v20
+    v22 = elemaddr inbounds v19, i64, v21
+    store v22, v3
+    v23 = const 1
+    v24 = int subnuw i64 v0, v23
+    v25 = elemaddr inbounds v19, i64, v24
+    v26 = load v25 : i64
+    v27 = const 1
+    v28 = int addnuw i64 v26, v27
+    jump b8(v28, v4)
+b7():
+    v31 = const 0
+    jump b9(v31)
+b8(v29: i64, v30: i64):
+    jump b1(v29, v30)
+b9(v32: i64):
+    v33 = const 3
+    v34 = compare ult i64 v32, v33 : Dec
+    switch v34 { Yes => b10, No => b11 }
+b10():
+    v35 = const 1
+    v36 = int addnuw i64 v32, v35
+    jump b9(v36)
+b11():
+    v37 = const 1
+    v38 = int addnuw i64 v3, v37
+    v39 = const 1
+    v40 = int addnuw i64 v4, v39
+    jump b8(v38, v40)
+}
+
+main = main_dmain

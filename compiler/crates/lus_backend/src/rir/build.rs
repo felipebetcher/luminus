@@ -853,6 +853,19 @@ impl Body {
         Ok(())
     }
 
+    /// Sends the jump that ends a block to another block, with the same
+    /// arguments. A block that does not end in a jump is refused.
+    pub fn redirect(&mut self, block: BlockId, to: BlockId) -> Result<(), BuildError> {
+        self.check_block(to)?;
+        match self.ends.get_mut(block.index() as usize) {
+            Some(Some(End::Jump { to: target, .. })) => {
+                *target = to;
+                Ok(())
+            }
+            _ => Err(unknown("jump", block.index())),
+        }
+    }
+
     /// Gives the function its facts. They are one entry for each parameter, or
     /// none at all when no parameter has one.
     pub fn set_facts(&mut self, facts: FunctionFacts) -> Result<(), BuildError> {
