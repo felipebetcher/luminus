@@ -217,6 +217,11 @@ impl Cx {
     }
 
     /// The terms of the values quoted lately.
+    pub(crate) fn quoted(&self) -> &crate::quote::Quoted {
+        &self.quoted
+    }
+
+    /// The same, to keep more.
     pub(crate) fn quoted_mut(&mut self) -> &mut crate::quote::Quoted {
         &mut self.quoted
     }

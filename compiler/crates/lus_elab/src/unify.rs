@@ -23,13 +23,13 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use lus_core::conv::{Conv, ConvAt, ConvMode, FlexHandler, Step, convert};
-use lus_core::error::{CoreError, MAX_DEPTH};
+use lus_core::error::CoreError;
 use lus_core::eval::{Cx, SavedDefs, Unfolding, close_body, force, force_at_with};
 use lus_core::ids::{GlobalId, Lvl, MetaId, Name, Origin, TelescopeId, TermId};
 use lus_core::level::LevelGraph;
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::{Form, Term};
+use lus_core::term::Term;
 use lus_core::value::{Elim, Head, Spine, UnfoldHead, Value};
 
 use rename::{RenameError, rename};
@@ -918,60 +918,13 @@ fn waits_on_its_arguments(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<bool
 /// each one once. It is what says whether a type is fully known, which is what
 /// the casts of `lang.md` 3.4 wait for.
 ///
-/// The value is written out with no glued call unfolded and every solved meta
-/// replaced by its solution, which is what `quote` in `Folded` mode does, and
-/// the term is then read for `Meta` nodes. So the answer is about the equation
-/// as a reader of it would see it: a meta reached only through the solution of
-/// another one counts, and a solved meta does not.
+/// The answer is about the term `quote` in `Folded` mode writes, with no glued
+/// call unfolded and every solved meta replaced by its solution: the equation
+/// as a reader of it would see it. A meta reached only through the solution
+/// of another one counts, and a solved meta does not. The term is read
+/// without being written.
 pub fn mentioned_metas(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<Vec<MetaId>, CoreError> {
-    let term = quote(cx, depth, value, QuoteMode::Folded)?;
-    let mut found = Vec::new();
-    collect_metas(cx, term, 0, &mut found);
-    found.sort();
-    found.dedup();
-    Ok(found)
-}
-
-/// Every unsolved meta of a term. A term nested past `MAX_DEPTH` never got
-/// here: quoting reported `TooDeep` on it first.
-fn collect_metas(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
-    if rec >= MAX_DEPTH {
-        return;
-    }
-    let next = rec.saturating_add(1);
-    let Some(node) = cx.store().term(term) else {
-        return;
-    };
-    match node {
-        Term::Meta(meta) => {
-            if !cx.metas().is_solved(meta) {
-                found.push(meta);
-            }
-        }
-        // The goal of a decided hole is part of the term it stands for, so an
-        // unknown left in the goal is one the equation still waits on.
-        Term::Decided(id) => {
-            if let Some(data) = cx.store().decided(id) {
-                collect_metas(cx, data.goal, next, found);
-            }
-        }
-        // The proof a list carries of its length is erased, and conversion
-        // does not read it (`lang.md` 2.10).
-        Term::Form(id) if let Some(Form::Sized(list, _)) = cx.store().form(id) => {
-            collect_metas(cx, list, next, found);
-        }
-        // An unknown in the type of a hypothesis is one the equation waits
-        // on too (`lang.md` 2.6). A default is not: conversion does not read
-        // it.
-        _ => {
-            let _ =
-                lus_core::children::each_child(cx.store(), cx.signature(), node, &mut |child| {
-                    if !child.default {
-                        collect_metas(cx, child.term, next, found);
-                    }
-                });
-        }
-    }
+    lus_core::quote::unsolved_metas(cx, depth, value)
 }
 
 // ---- the handler -------------------------------------------------------------

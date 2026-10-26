@@ -6761,8 +6761,8 @@ fn mentions_one(cx: &mut Cx, depth: Lvl, term: TermId, level: Lvl) -> Result<boo
         *slot = away;
     }
     let moved = eval_at(cx, &env_of(&values), term, 0)?;
-    match quote(cx, depth, &moved, QuoteMode::Folded) {
-        Ok(_) => Ok(false),
+    match lus_core::quote::quotable(cx, depth, &moved) {
+        Ok(()) => Ok(false),
         Err(CoreError::BadId) => Ok(true),
         Err(error) => Err(error),
     }

@@ -26,8 +26,10 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::force_at_with;
 use crate::eval::open_telescope;
 use crate::eval::{Cx, DefStamp, Unfolding, apply_spine, close_body, eval_at, force_at};
-use crate::ids::{FixId, IdHash, Ix, LetId, Lvl, MatchId, Origin, TelescopeId, TermId};
+use crate::ids::{DecidedId, FixId, FormId, IdHash, Ix, LetId, Lvl, MatchId, MetaId, NatId};
+use crate::ids::{Origin, TelescopeId, TermId};
 use crate::library::Known;
+use crate::nat::BigUint;
 use crate::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Range, Term};
 use crate::value::{Closure, Elim, Env, FormValue, Head, Identity, Spine};
 use crate::value::{UnfoldHead, Value};
@@ -85,6 +87,10 @@ pub(crate) struct Quoted {
     values: HashMap<ValueKey, (Kept, Value), IdHash>,
     /// By term, for the parts of a closure with an empty environment.
     closed: HashMap<ClosedKey, Kept, IdHash>,
+    /// The unsolved metas a value holds, by value as `values`.
+    unsolved: HashMap<ValueKey, (Kept<Vec<MetaId>>, Value), IdHash>,
+    /// The reading by [`Scan`] that runs.
+    scan: Scanned,
 }
 
 /// What every term kept was quoted under.
@@ -112,10 +118,11 @@ struct ClosedKey {
     mode: QuoteMode,
 }
 
-/// A term kept, and what giving it back needs.
-#[derive(Clone, Copy)]
-struct Kept {
-    term: TermId,
+/// What was found of a value or a term, a term written or the metas a
+/// reading found, and what giving it back needs.
+#[derive(Clone)]
+struct Kept<T = TermId> {
+    found: T,
     /// The count of changes to the solutions the quote was made under, when
     /// it found a meta with no solution: a solution given since may be
     /// written where it found none.
@@ -143,6 +150,9 @@ impl Quoted {
             if !self.closed.is_empty() {
                 self.closed.clear();
             }
+            if !self.unsolved.is_empty() {
+                self.unsolved.clear();
+            }
         }
     }
 }
@@ -163,10 +173,10 @@ impl Now {
     }
 }
 
-impl Kept {
-    /// The term, when it may stand for a quote started at depth `rec` now.
-    /// Under a limit on the work it spends what the quote spent.
-    fn give(self, cx: &Cx, now: Now, rec: u32) -> Option<TermId> {
+impl<T: Clone> Kept<T> {
+    /// What was found, when it may stand for a quote started at depth `rec`
+    /// now. Under a limit on the work it spends what the quote spent.
+    fn give(&self, cx: &Cx, now: Now, rec: u32) -> Option<T> {
         if rec > self.rec
             || self.changes.is_some_and(|kept| kept != now.changes)
             || self.defs.is_some_and(|kept| kept != now.defs)
@@ -178,48 +188,46 @@ impl Kept {
             let spent = self.spent.filter(|spent| *spent <= left)?;
             cx.set_work(left - spent);
         }
-        Some(self.term)
+        Some(self.found.clone())
     }
 }
 
-/// The table of terms kept, brought up to what they rest on now. `None`
-/// while a reading of the metas is open: it wants to see each one a quote
-/// asks for.
-fn kept_now(cx: &mut Cx) -> Option<(&mut Quoted, Now)> {
+/// Brings the table of terms kept up to what they rest on now, and says
+/// what a term kept is checked against. `None` while a reading of the
+/// metas is open: it wants to see each one a quote asks for.
+fn kept_now(cx: &mut Cx) -> Option<Now> {
     if cx.metas().reading() {
         return None;
     }
     let under = cx.quote_under();
-    let now = Now::of(cx);
-    let quoted = cx.quoted_mut();
-    quoted.now(under);
-    Some((quoted, now))
+    cx.quoted_mut().now(under);
+    Some(Now::of(cx))
 }
 
-/// Runs a quote started at depth `rec`, and says how to keep its term:
-/// `None` when it read a local definition.
-fn watched(
+/// Runs a quote started at depth `rec`, and says how to keep what it
+/// found: `None` when it read a local definition.
+fn watched<T: Clone>(
     cx: &mut Cx,
     rec: u32,
-    quote: impl FnOnce(&mut Cx) -> Result<TermId, CoreError>,
-) -> Result<(TermId, Option<Kept>), CoreError> {
+    quote: impl FnOnce(&mut Cx) -> Result<T, CoreError>,
+) -> Result<(T, Option<Kept<T>>), CoreError> {
     let reads = cx.def_reads();
     let asks = cx.def_asks();
     let misses = cx.metas().misses();
     let now = Now::of(cx);
     let left = cx.work_left();
-    let term = quote(cx)?;
+    let found = quote(cx)?;
     if cx.def_reads() != reads {
-        return Ok((term, None));
+        return Ok((found, None));
     }
     let kept = Kept {
-        term,
+        found: found.clone(),
         changes: (cx.metas().misses() != misses).then_some(now.changes),
         defs: (cx.def_asks() != asks).then_some(now.defs),
         spent: (left != u64::MAX).then(|| left - cx.work_left()),
         rec,
     };
-    Ok((term, Some(kept)))
+    Ok((found, Some(kept)))
 }
 
 /// [`quote_in`] with no renaming, from the terms kept when the value was
@@ -232,26 +240,124 @@ fn quote_kept(
     rec: u32,
 ) -> Result<TermId, CoreError> {
     let Some(identity) = value.identity() else {
-        return quote_in(cx, Here, depth, value, mode, rec);
+        return quote_in(cx, Write, Here, depth, value, mode, rec);
     };
     let key = ValueKey {
         value: identity,
         depth,
         mode,
     };
-    let Some((quoted, now)) = kept_now(cx) else {
-        return quote_in(cx, Here, depth, value, mode, rec);
+    let Some(now) = kept_now(cx) else {
+        return quote_in(cx, Write, Here, depth, value, mode, rec);
     };
-    if let Some(kept) = quoted.values.get(&key).map(|(kept, _)| *kept)
+    if let Some((kept, _)) = cx.quoted().values.get(&key)
         && let Some(term) = kept.give(cx, now, rec)
     {
         return Ok(term);
     }
-    let (term, kept) = watched(cx, rec, |cx| quote_in(cx, Here, depth, value, mode, rec))?;
+    let (term, kept) = watched(cx, rec, |cx| {
+        quote_in(cx, Write, Here, depth, value, mode, rec)
+    })?;
     if let Some(kept) = kept {
         cx.quoted_mut().values.insert(key, (kept, value.clone()));
     }
     Ok(term)
+}
+
+/// The unsolved metas a value holds where an equation reads it, each once,
+/// oldest first: those of the term [`quote`] writes in `Folded` mode, but
+/// for what no comparison reads (the default of a binder, the proof that a
+/// list has its length, `lang.md` 2.10), and those of the goal of each
+/// decided hole it names. A meta reached only through the solution of
+/// another counts, and a solved one does not. Nothing is written: the
+/// term is read off the value, or off the term a quote kept for it.
+pub fn unsolved_metas(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<Vec<MetaId>, CoreError> {
+    let mode = QuoteMode::Folded;
+    let key = value
+        .identity()
+        .map(|value| ValueKey { value, depth, mode });
+    let Some((key, now)) = key.zip(kept_now(cx)) else {
+        return scanned(cx, depth, value);
+    };
+    if let Some((kept, _)) = cx.quoted().values.get(&key)
+        && let Some(term) = kept.give(cx, now, 0)
+    {
+        let mut found = Vec::new();
+        metas_of_term(cx, term, 0, &mut found);
+        found.sort();
+        found.dedup();
+        return Ok(found);
+    }
+    if let Some((kept, _)) = cx.quoted().unsolved.get(&key)
+        && let Some(found) = kept.give(cx, now, 0)
+    {
+        return Ok(found);
+    }
+    let (found, kept) = watched(cx, 0, |cx| scanned(cx, depth, value))?;
+    if let Some(kept) = kept {
+        cx.quoted_mut().unsolved.insert(key, (kept, value.clone()));
+    }
+    Ok(found)
+}
+
+/// [`unsolved_metas`] read off the value itself.
+fn scanned(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<Vec<MetaId>, CoreError> {
+    cx.quoted_mut().scan = Scanned::default();
+    let read = quote_in(cx, Scan, Here, depth, value, QuoteMode::Folded, 0);
+    let Scanned {
+        mut metas, decided, ..
+    } = std::mem::take(&mut cx.quoted_mut().scan);
+    read?;
+    for id in decided {
+        if let Some(data) = cx.store().decided(id) {
+            metas_of_term(cx, data.goal, 1, &mut metas);
+        }
+    }
+    metas.sort();
+    metas.dedup();
+    Ok(metas)
+}
+
+/// Every unsolved meta of a term as [`unsolved_metas`] reads it. A term
+/// nested past `MAX_DEPTH` is not reached: quoting it was `TooDeep` first.
+fn metas_of_term(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
+    if rec >= MAX_DEPTH {
+        return;
+    }
+    let next = rec.saturating_add(1);
+    let Some(node) = cx.store().term(term) else {
+        return;
+    };
+    match node {
+        Term::Meta(meta) => {
+            if !cx.metas().is_solved(meta) {
+                found.push(meta);
+            }
+        }
+        Term::Decided(id) => {
+            if let Some(data) = cx.store().decided(id) {
+                metas_of_term(cx, data.goal, next, found);
+            }
+        }
+        Term::Form(id) if let Some(Form::Sized(list, _)) = cx.store().form(id) => {
+            metas_of_term(cx, list, next, found);
+        }
+        _ => {
+            let _ = crate::children::each_child(cx.store(), cx.signature(), node, &mut |child| {
+                if !child.default {
+                    metas_of_term(cx, child.term, next, found);
+                }
+            });
+        }
+    }
+}
+
+/// What quoting a value at `depth` would fail with, if anything, found with
+/// nothing written.
+pub fn quotable(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<(), CoreError> {
+    let read = quote_in(cx, Scan, Here, depth, value, QuoteMode::Folded, 0);
+    cx.quoted_mut().scan = Scanned::default();
+    read.map(|_| ())
 }
 
 /// A part of a closure with an empty environment, `term` under `count`
@@ -259,8 +365,9 @@ fn quote_kept(
 /// It names only variables its own binders open, which every `Vars`
 /// writes as one of the context, so it is the same term for any of them.
 #[allow(clippy::too_many_arguments)]
-fn quote_closed(
+fn quote_closed<S: Sink>(
     cx: &mut Cx,
+    sink: S,
     env: &Env,
     depth: Lvl,
     count: u32,
@@ -269,9 +376,14 @@ fn quote_closed(
     (eval_rec, rec): (u32, u32),
 ) -> Result<TermId, CoreError> {
     let level = Lvl(depth.0.saturating_add(count));
+    // A reading writes no term, so it neither keeps one nor reads one kept.
+    if !S::WRITES {
+        let value = eval_at(cx, env, term, eval_rec)?;
+        return quote_in(cx, sink, Here, level, &value, mode, rec);
+    }
     let written = |cx: &mut Cx| {
         let value = eval_at(cx, env, term, eval_rec)?;
-        quote_in(cx, Here, level, &value, mode, rec)
+        quote_in(cx, Write, Here, level, &value, mode, rec)
     };
     let key = ClosedKey {
         term,
@@ -279,10 +391,10 @@ fn quote_closed(
         count,
         mode,
     };
-    let Some((quoted, now)) = kept_now(cx) else {
+    let Some(now) = kept_now(cx) else {
         return written(cx);
     };
-    if let Some(kept) = quoted.closed.get(&key).copied()
+    if let Some(kept) = cx.quoted().closed.get(&key)
         && let Some(term) = kept.give(cx, now, rec)
     {
         return Ok(term);
@@ -312,7 +424,7 @@ pub fn quote_onto(
         to,
         onto,
     };
-    quote_in(cx, vars, depth, value, mode, 0)
+    quote_in(cx, Write, vars, depth, value, mode, 0)
 }
 
 /// How a variable of the value is written.
@@ -354,8 +466,9 @@ impl Vars for Onto<'_> {
 
 /// The term of a value under `depth` binders, its variables written as
 /// `vars` says.
-fn quote_in<V: Vars>(
+fn quote_in<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     value: &Value,
@@ -378,19 +491,21 @@ fn quote_in<V: Vars>(
             let base = match head {
                 Head::Var(level) => {
                     let ix = vars.index(*level, depth).ok_or(CoreError::BadId)?;
-                    add(cx, Term::Var(ix))
+                    sink.term(cx, Term::Var(ix))
                 }
-                Head::Global(id) => add(cx, Term::Global(*id)),
-                Head::Fix(id, env) => quote_fix(cx, vars, depth, *id, &env.clone(), mode, next)?,
+                Head::Global(id) => sink.term(cx, Term::Global(*id)),
+                Head::Fix(id, env) => {
+                    quote_fix(cx, sink, vars, depth, *id, &env.clone(), mode, next)?
+                }
                 // Its goal is closed, so the term it came from stands here as
                 // it stood there and nothing is built again.
-                Head::Decided(id) => add(cx, Term::Decided(*id)),
+                Head::Decided(id) => sink.term(cx, Term::Decided(*id)),
                 Head::Bound(id, env) => {
-                    quote_bound(cx, vars, depth, *id, &env.clone(), mode, next)?
+                    quote_bound(cx, sink, vars, depth, *id, &env.clone(), mode, next)?
                 }
-                Head::Form(form) => quote_form(cx, vars, depth, form, mode, next)?,
+                Head::Form(form) => quote_form(cx, sink, vars, depth, form, mode, next)?,
             };
-            quote_spine(cx, vars, depth, base, spine, mode, next)
+            quote_spine(cx, sink, vars, depth, base, spine, mode, next)
         }
         // A solved meta is written as its solution in either mode: `?n` is not
         // a term anything downstream can read, and the elaborator replaces
@@ -398,77 +513,78 @@ fn quote_in<V: Vars>(
         Value::Flex(meta, spine) => match cx.metas().lookup(*meta).cloned() {
             Some(solution) => {
                 let value = apply_spine(cx, solution, spine.clone(), rec)?;
-                quote_in(cx, vars, depth, &value, mode, next)
+                quote_in(cx, sink, vars, depth, &value, mode, next)
             }
             None => {
-                let base = add(cx, Term::Meta(*meta));
-                quote_spine(cx, vars, depth, base, spine, mode, next)
+                let base = sink.term(cx, Term::Meta(*meta));
+                quote_spine(cx, sink, vars, depth, base, spine, mode, next)
             }
         },
         // A binding is quoted as what it stands for: no term names it.
         Value::Unfold(UnfoldHead::Local(_), _, _) => {
             let value = crate::eval::see_through_local(cx, value.clone(), rec)?;
-            quote_in(cx, vars, depth, &value, mode, next)
+            quote_in(cx, sink, vars, depth, &value, mode, next)
         }
         // `Unfolded` reaches this only for a local function that is waiting
         // for its arguments, which `force` leaves as it is.
         Value::Unfold(head, spine, _) => {
             let base = match head {
-                UnfoldHead::Global(id) => add(cx, Term::Global(*id)),
+                UnfoldHead::Global(id) => sink.term(cx, Term::Global(*id)),
                 UnfoldHead::Fix(id, env) => {
-                    quote_fix(cx, vars, depth, *id, &env.clone(), mode, next)?
+                    quote_fix(cx, sink, vars, depth, *id, &env.clone(), mode, next)?
                 }
                 UnfoldHead::Local(_) => return Err(CoreError::Malformed),
             };
-            quote_spine(cx, vars, depth, base, spine, mode, next)
+            quote_spine(cx, sink, vars, depth, base, spine, mode, next)
         }
-        Value::Sort(level, class) => Ok(add(cx, Term::Sort(*level, *class))),
+        Value::Sort(level, class) => Ok(sink.term(cx, Term::Sort(*level, *class))),
         Value::Pi(closure, class) => {
-            let (telescope, body) = quote_closure(cx, vars, depth, closure, mode, rec)?;
-            Ok(add(cx, Term::Pi(telescope, body, *class)))
+            let (telescope, body) = quote_closure(cx, sink, vars, depth, closure, mode, rec)?;
+            Ok(sink.term(cx, Term::Pi(telescope, body, *class)))
         }
         Value::Lam(closure) => {
-            let (telescope, body) = quote_closure(cx, vars, depth, closure, mode, rec)?;
-            Ok(add(cx, Term::Lam(telescope, body)))
+            let (telescope, body) = quote_closure(cx, sink, vars, depth, closure, mode, rec)?;
+            Ok(sink.term(cx, Term::Lam(telescope, body)))
         }
         // A tuple type is its telescope: its closure has no body of its own.
         Value::TupleTy(closure, class) => {
-            let (telescope, _, _) = quote_telescope(cx, vars, depth, closure, mode, next)?;
-            Ok(add(cx, Term::TupleTy(telescope, *class)))
+            let (telescope, _, _) = quote_telescope(cx, sink, vars, depth, closure, mode, next)?;
+            Ok(sink.term(cx, Term::TupleTy(telescope, *class)))
         }
         Value::Tuple(ty, fields) => {
             // Every core term has a type that can be read off it,
             // so a tuple keeps the type it was written with.
             let ty = ty.get(cx, rec)?;
-            let ty = quote_in(cx, vars, depth, &ty, mode, next)?;
-            let range = quote_terms(cx, vars, depth, fields, mode, next)?;
-            Ok(add(cx, Term::Tuple(ty, range)))
+            let ty = quote_in(cx, sink, vars, depth, &ty, mode, next)?;
+            let range = quote_terms(cx, sink, vars, depth, fields, mode, next)?;
+            Ok(sink.term(cx, Term::Tuple(ty, range)))
         }
         Value::TypeCon(id, args) => {
-            let base = add(cx, Term::TypeCon(*id));
-            quote_call(cx, vars, depth, base, args, mode, next)
+            let base = sink.term(cx, Term::TypeCon(*id));
+            quote_call(cx, sink, vars, depth, base, args, mode, next)
         }
         Value::Ctor(id, args) => {
-            let base = add(cx, Term::Ctor(*id));
-            quote_call(cx, vars, depth, base, args, mode, next)
+            let base = sink.term(cx, Term::Ctor(*id));
+            quote_call(cx, sink, vars, depth, base, args, mode, next)
         }
         Value::Nat(number) => {
-            let id = cx.store_mut().add_nat(number.clone());
-            Ok(add(cx, Term::Nat(id)))
+            let id = sink.nat(cx, number);
+            Ok(sink.term(cx, Term::Nat(id)))
         }
-        Value::Integer(ty, bits) => Ok(add(cx, Term::Integer(*ty, *bits))),
-        Value::Str(id) => Ok(add(cx, Term::Str(*id))),
+        Value::Integer(ty, bits) => Ok(sink.term(cx, Term::Integer(*ty, *bits))),
+        Value::Str(id) => Ok(sink.term(cx, Term::Str(*id))),
         Value::Array(parts) => {
-            let elem = quote_in(cx, vars, depth, &parts.0, mode, next)?;
-            let len = quote_in(cx, vars, depth, &parts.1, mode, next)?;
-            Ok(add(cx, Term::Array(elem, len)))
+            let elem = quote_in(cx, sink, vars, depth, &parts.0, mode, next)?;
+            let len = quote_in(cx, sink, vars, depth, &parts.1, mode, next)?;
+            Ok(sink.term(cx, Term::Array(elem, len)))
         }
     }
 }
 
 /// A built-in form of memory written back, part by part.
-fn quote_form<V: Vars>(
+fn quote_form<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     form: &FormValue,
@@ -476,39 +592,47 @@ fn quote_form<V: Vars>(
     rec: u32,
 ) -> Result<TermId, CoreError> {
     let form = match form {
-        FormValue::Cell(ty) => Form::Cell(quote_in(cx, vars, depth, ty, mode, rec)?),
-        FormValue::Frame(at) => Form::Frame(quote_in(cx, vars, depth, at, mode, rec)?),
+        FormValue::Cell(ty) => Form::Cell(quote_in(cx, sink, vars, depth, ty, mode, rec)?),
+        FormValue::Frame(at) => Form::Frame(quote_in(cx, sink, vars, depth, at, mode, rec)?),
         FormValue::End(frame, access) => Form::End(
-            quote_in(cx, vars, depth, frame, mode, rec)?,
-            quote_in(cx, vars, depth, access, mode, rec)?,
+            quote_in(cx, sink, vars, depth, frame, mode, rec)?,
+            quote_in(cx, sink, vars, depth, access, mode, rec)?,
         ),
-        FormValue::Field(at, field, name) => {
-            Form::Field(quote_in(cx, vars, depth, at, mode, rec)?, *field, *name)
-        }
-        FormValue::Cut(access) => Form::Cut(quote_in(cx, vars, depth, access, mode, rec)?),
+        FormValue::Field(at, field, name) => Form::Field(
+            quote_in(cx, sink, vars, depth, at, mode, rec)?,
+            *field,
+            *name,
+        ),
+        FormValue::Cut(access) => Form::Cut(quote_in(cx, sink, vars, depth, access, mode, rec)?),
         FormValue::Mend(content, parts) => {
-            let content = quote_in(cx, vars, depth, content, mode, rec)?;
-            Form::Mend(content, quote_terms(cx, vars, depth, parts, mode, rec)?)
+            let content = quote_in(cx, sink, vars, depth, content, mode, rec)?;
+            Form::Mend(
+                content,
+                quote_terms(cx, sink, vars, depth, parts, mode, rec)?,
+            )
         }
         FormValue::Bytes(id) => Form::Bytes(*id),
         FormValue::Frozen(id) => Form::Frozen(*id),
         FormValue::ConstantRef(id) => Form::ConstantRef(*id),
         FormValue::ConstantFrozen(id) => Form::ConstantFrozen(*id),
         FormValue::ValueRef(ty, value) => Form::ValueRef(
-            quote_in(cx, vars, depth, ty, mode, rec)?,
-            constant_in(cx, vars, depth, ty, value, mode, rec)?,
+            quote_in(cx, sink, vars, depth, ty, mode, rec)?,
+            constant_in(cx, sink, vars, depth, ty, value, mode, rec)?,
         ),
         FormValue::ValueFrozen(ty, value) => Form::ValueFrozen(
-            quote_in(cx, vars, depth, ty, mode, rec)?,
-            constant_in(cx, vars, depth, ty, value, mode, rec)?,
+            quote_in(cx, sink, vars, depth, ty, mode, rec)?,
+            constant_in(cx, sink, vars, depth, ty, value, mode, rec)?,
         ),
-        FormValue::Sized(list, proof) => Form::Sized(
-            quote_in(cx, vars, depth, list, mode, rec)?,
-            quote_in(cx, vars, depth, proof, mode, rec)?,
-        ),
+        FormValue::Sized(list, proof) => {
+            let list = quote_in(cx, sink, vars, depth, list, mode, rec)?;
+            sink.aside(cx, true);
+            let proof = quote_in(cx, sink, vars, depth, proof, mode, rec);
+            sink.aside(cx, false);
+            Form::Sized(list, proof?)
+        }
     };
-    let id = cx.store_mut().add_form(form);
-    Ok(add(cx, Term::Form(id)))
+    let id = sink.form(cx, form);
+    Ok(sink.term(cx, Term::Form(id)))
 }
 
 /// The value of a constant whose address is taken, written back as the
@@ -525,12 +649,14 @@ pub fn quote_constant(
     mode: QuoteMode,
     rec: u32,
 ) -> Result<TermId, CoreError> {
-    constant_in(cx, Here, depth, ty, value, mode, rec)
+    constant_in(cx, Write, Here, depth, ty, value, mode, rec)
 }
 
 /// The same, its variables written as `vars` says.
-fn constant_in<V: Vars>(
+#[allow(clippy::too_many_arguments)]
+fn constant_in<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     ty: &Value,
@@ -544,7 +670,7 @@ fn constant_in<V: Vars>(
     let next = rec.saturating_add(1);
     let parts = match force_at(cx, ty.clone(), next)? {
         Value::Array(parts) => parts,
-        other => return quote_fields(cx, vars, depth, &other, value, mode, next),
+        other => return quote_fields(cx, sink, vars, depth, &other, value, mode, next),
     };
     let elem = parts.0.clone();
     let builtins = *cx.signature().builtins();
@@ -553,10 +679,10 @@ fn constant_in<V: Vars>(
     if let Some((id, [_, count, item])) = seen.call()
         && builtins.global(Known::PreludeReplicate) == Some(id)
     {
-        let elem_term = quote_in(cx, vars, depth, &elem, mode, next)?;
-        let item = constant_in(cx, vars, depth, &elem, item, mode, next)?;
-        let count = quote_in(cx, vars, depth, count, mode, next)?;
-        return Ok(add(cx, Term::Repeat(elem_term, item, count)));
+        let elem_term = quote_in(cx, sink, vars, depth, &elem, mode, next)?;
+        let item = constant_in(cx, sink, vars, depth, &elem, item, mode, next)?;
+        let count = quote_in(cx, sink, vars, depth, count, mode, next)?;
+        return Ok(sink.term(cx, Term::Repeat(elem_term, item, count)));
     }
     let mut items = Vec::new();
     let mut rest = force_at(cx, value.clone(), next)?;
@@ -569,28 +695,30 @@ fn constant_in<V: Vars>(
             }
             Value::Ctor(id, args) if builtins.ctor(Known::PreludeListCtorCons) == Some(*id) => {
                 let [_, head, tail] = args.as_ref() else {
-                    return quote_in(cx, vars, depth, value, mode, rec);
+                    return quote_in(cx, sink, vars, depth, value, mode, rec);
                 };
                 items.push(head.clone());
                 rest = force_at(cx, tail.clone(), next)?;
             }
-            _ => return quote_in(cx, vars, depth, value, mode, rec),
+            _ => return quote_in(cx, sink, vars, depth, value, mode, rec),
         }
     }
     let mut terms = Vec::with_capacity(items.len());
     for item in &items {
-        terms.push(constant_in(cx, vars, depth, &elem, item, mode, next)?);
+        terms.push(constant_in(cx, sink, vars, depth, &elem, item, mode, next)?);
     }
-    let elem_term = quote_in(cx, vars, depth, &elem, mode, next)?;
-    let range = cx.store_mut().add_terms(&terms);
-    Ok(add(cx, Term::List(elem_term, range)))
+    let elem_term = quote_in(cx, sink, vars, depth, &elem, mode, next)?;
+    let range = sink.terms(cx, &terms);
+    Ok(sink.term(cx, Term::List(elem_term, range)))
 }
 
 /// [`quote_constant`] of a constructor or a tuple written out, each field at
 /// its type. Any other value is quoted as it is: the name of a constant
 /// stays its name, which is no value written out.
-fn quote_fields<V: Vars>(
+#[allow(clippy::too_many_arguments)]
+fn quote_fields<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     ty: &Value,
@@ -610,13 +738,14 @@ fn quote_fields<V: Vars>(
                 .ok_or(CoreError::BadId)?
                 .to_vec();
             let (Some(at_params), Some(written)) = (given.get(..params), args.get(params..)) else {
-                return quote_in(cx, vars, depth, value, mode, rec);
+                return quote_in(cx, sink, vars, depth, value, mode, rec);
             };
             if written.len() != fields.len() || args.len() < params {
-                return quote_in(cx, vars, depth, value, mode, rec);
+                return quote_in(cx, sink, vars, depth, value, mode, rec);
             }
             let mut terms = quote_list(
                 cx,
+                sink,
                 vars,
                 depth,
                 args.get(..params).unwrap_or_default(),
@@ -626,38 +755,178 @@ fn quote_fields<V: Vars>(
             let mut env = Env::empty().extend(at_params.iter().cloned());
             for (binder, field) in fields.iter().zip(written) {
                 let field_ty = eval_at(cx, &env, binder.ty, next)?;
-                terms.push(constant_in(cx, vars, depth, &field_ty, field, mode, next)?);
+                terms.push(constant_in(
+                    cx, sink, vars, depth, &field_ty, field, mode, next,
+                )?);
                 env = env.push(field.clone());
             }
-            let base = add(cx, Term::Ctor(ctor));
+            let base = sink.term(cx, Term::Ctor(ctor));
             if terms.is_empty() {
                 return Ok(base);
             }
-            let range = cx.store_mut().add_terms(&terms);
-            Ok(add(cx, Term::App(base, range)))
+            let range = sink.terms(cx, &terms);
+            Ok(sink.term(cx, Term::App(base, range)))
         }
         (Value::TupleTy(closure, _), Value::Tuple(written_ty, fields)) => {
             let opened = open_telescope(cx, closure, &fields, next)?;
             let tuple_ty = written_ty.get(cx, next)?;
-            let tuple_ty = quote_in(cx, vars, depth, &tuple_ty, mode, next)?;
+            let tuple_ty = quote_in(cx, sink, vars, depth, &tuple_ty, mode, next)?;
             let mut terms = Vec::with_capacity(fields.len());
             for (binder, field) in opened.iter().zip(fields.iter()) {
-                terms.push(constant_in(cx, vars, depth, &binder.ty, field, mode, next)?);
+                terms.push(constant_in(
+                    cx, sink, vars, depth, &binder.ty, field, mode, next,
+                )?);
             }
-            let range = cx.store_mut().add_terms(&terms);
-            Ok(add(cx, Term::Tuple(tuple_ty, range)))
+            let range = sink.terms(cx, &terms);
+            Ok(sink.term(cx, Term::Tuple(tuple_ty, range)))
         }
-        _ => quote_in(cx, vars, depth, value, mode, rec),
+        _ => quote_in(cx, sink, vars, depth, value, mode, rec),
     }
 }
 
-fn add(cx: &mut Cx, term: Term) -> TermId {
-    cx.store_mut().add(term, Origin::CHECKER)
+/// Where a quote puts the nodes it builds: in the store, or nowhere by a
+/// reading that only wants to know what the term would hold. A reader
+/// gets back ids that point at nothing, and a quote never reads back what
+/// it built, so both run the same work and fail at the same place.
+trait Sink: Copy {
+    /// True when the nodes go to the store, so that a term kept may stand
+    /// for them.
+    const WRITES: bool;
+    fn term(self, cx: &mut Cx, term: Term) -> TermId;
+    fn terms(self, cx: &mut Cx, terms: &[TermId]) -> Range<TermId>;
+    fn telescope(self, cx: &mut Cx, binders: &[Binder]) -> TelescopeId;
+    fn form(self, cx: &mut Cx, form: Form) -> FormId;
+    fn nat(self, cx: &mut Cx, number: &BigUint) -> NatId;
+    fn binding(self, cx: &mut Cx, data: LetData) -> LetId;
+    fn fix(self, cx: &mut Cx, data: FixData) -> FixId;
+    fn branches(self, cx: &mut Cx, branches: &[BranchData]) -> Range<BranchData>;
+    fn matching(self, cx: &mut Cx, data: MatchData) -> MatchId;
+    /// From `aside(true)` to `aside(false)` the quote writes a part that no
+    /// comparison reads: the default of a binder, the proof that a list has
+    /// its length (`lang.md` 2.10).
+    fn aside(self, _cx: &mut Cx, _on: bool) {}
+}
+
+/// Every node goes to the store.
+#[derive(Clone, Copy)]
+struct Write;
+
+impl Sink for Write {
+    const WRITES: bool = true;
+
+    fn term(self, cx: &mut Cx, term: Term) -> TermId {
+        cx.store_mut().add(term, Origin::CHECKER)
+    }
+
+    fn terms(self, cx: &mut Cx, terms: &[TermId]) -> Range<TermId> {
+        cx.store_mut().add_terms(terms)
+    }
+
+    fn telescope(self, cx: &mut Cx, binders: &[Binder]) -> TelescopeId {
+        cx.store_mut().add_telescope(binders)
+    }
+
+    fn form(self, cx: &mut Cx, form: Form) -> FormId {
+        cx.store_mut().add_form(form)
+    }
+
+    fn nat(self, cx: &mut Cx, number: &BigUint) -> NatId {
+        cx.store_mut().add_nat(number.clone())
+    }
+
+    fn binding(self, cx: &mut Cx, data: LetData) -> LetId {
+        cx.store_mut().add_let(data)
+    }
+
+    fn fix(self, cx: &mut Cx, data: FixData) -> FixId {
+        cx.store_mut().add_fix(data)
+    }
+
+    fn branches(self, cx: &mut Cx, branches: &[BranchData]) -> Range<BranchData> {
+        cx.store_mut().add_branches(branches)
+    }
+
+    fn matching(self, cx: &mut Cx, data: MatchData) -> MatchId {
+        cx.store_mut().add_match(data)
+    }
+}
+
+/// No node is written. What is read is what an equation waits on: each
+/// unsolved meta the term would hold, and each decided hole, whose goal
+/// may hold more, outside the parts a comparison does not read. It is
+/// kept in `Quoted::scan` while the reading runs.
+#[derive(Clone, Copy)]
+struct Scan;
+
+/// What a reading by [`Scan`] found so far.
+#[derive(Default)]
+pub(crate) struct Scanned {
+    metas: Vec<MetaId>,
+    decided: Vec<DecidedId>,
+    /// How many parts no comparison reads the reading is inside.
+    aside: u32,
+}
+
+impl Sink for Scan {
+    const WRITES: bool = false;
+
+    fn term(self, cx: &mut Cx, term: Term) -> TermId {
+        let scan = &mut cx.quoted_mut().scan;
+        if scan.aside == 0 {
+            match term {
+                Term::Meta(meta) => scan.metas.push(meta),
+                Term::Decided(id) => scan.decided.push(id),
+                _ => {}
+            }
+        }
+        TermId::new(0)
+    }
+
+    fn terms(self, _: &mut Cx, _: &[TermId]) -> Range<TermId> {
+        Range::new(0, 0)
+    }
+
+    fn telescope(self, _: &mut Cx, _: &[Binder]) -> TelescopeId {
+        TelescopeId::new(0)
+    }
+
+    fn form(self, _: &mut Cx, _: Form) -> FormId {
+        FormId::new(0)
+    }
+
+    fn nat(self, _: &mut Cx, _: &BigUint) -> NatId {
+        NatId::new(0)
+    }
+
+    fn binding(self, _: &mut Cx, _: LetData) -> LetId {
+        LetId::new(0)
+    }
+
+    fn fix(self, _: &mut Cx, _: FixData) -> FixId {
+        FixId::new(0)
+    }
+
+    fn branches(self, _: &mut Cx, _: &[BranchData]) -> Range<BranchData> {
+        Range::new(0, 0)
+    }
+
+    fn matching(self, _: &mut Cx, _: MatchData) -> MatchId {
+        MatchId::new(0)
+    }
+
+    fn aside(self, cx: &mut Cx, on: bool) {
+        let scan = &mut cx.quoted_mut().scan;
+        scan.aside = match on {
+            true => scan.aside.saturating_add(1),
+            false => scan.aside.saturating_sub(1),
+        };
+    }
 }
 
 /// Every value of a list, in order.
-fn quote_list<V: Vars>(
+fn quote_list<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     values: &[Value],
@@ -666,15 +935,16 @@ fn quote_list<V: Vars>(
 ) -> Result<Vec<TermId>, CoreError> {
     let mut terms = Vec::with_capacity(values.len());
     for value in values {
-        terms.push(quote_in(cx, vars, depth, value, mode, rec)?);
+        terms.push(quote_in(cx, sink, vars, depth, value, mode, rec)?);
     }
     Ok(terms)
 }
 
 /// Every value of a list, in order, added to the store as one list. A short
 /// list is quoted on the stack, with no vector of its own.
-fn quote_terms<V: Vars>(
+fn quote_terms<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     values: &[Value],
@@ -683,18 +953,20 @@ fn quote_terms<V: Vars>(
 ) -> Result<Range<TermId>, CoreError> {
     let mut few = [TermId::new(0); 8];
     let Some(terms) = few.get_mut(..values.len()) else {
-        let terms = quote_list(cx, vars, depth, values, mode, rec)?;
-        return Ok(cx.store_mut().add_terms(&terms));
+        let terms = quote_list(cx, sink, vars, depth, values, mode, rec)?;
+        return Ok(sink.terms(cx, &terms));
     };
     for (term, value) in terms.iter_mut().zip(values) {
-        *term = quote_in(cx, vars, depth, value, mode, rec)?;
+        *term = quote_in(cx, sink, vars, depth, value, mode, rec)?;
     }
-    Ok(cx.store_mut().add_terms(terms))
+    Ok(sink.terms(cx, terms))
 }
 
 /// A head applied to what it holds, or the head alone when it holds nothing.
-fn quote_call<V: Vars>(
+#[allow(clippy::too_many_arguments)]
+fn quote_call<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     base: TermId,
@@ -705,13 +977,15 @@ fn quote_call<V: Vars>(
     if args.is_empty() {
         return Ok(base);
     }
-    let range = quote_terms(cx, vars, depth, args, mode, rec)?;
-    Ok(add(cx, Term::App(base, range)))
+    let range = quote_terms(cx, sink, vars, depth, args, mode, rec)?;
+    Ok(sink.term(cx, Term::App(base, range)))
 }
 
 /// Every elimination that waits on a stuck value, the first one first.
-fn quote_spine<V: Vars>(
+#[allow(clippy::too_many_arguments)]
+fn quote_spine<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     base: TermId,
@@ -723,19 +997,22 @@ fn quote_spine<V: Vars>(
     for elim in spine {
         current = match elim {
             Elim::App(args) => {
-                let range = quote_terms(cx, vars, depth, args, mode, rec)?;
-                add(cx, Term::App(current, range))
+                let range = quote_terms(cx, sink, vars, depth, args, mode, rec)?;
+                sink.term(cx, Term::App(current, range))
             }
-            Elim::Proj(field, name) => add(cx, Term::Proj(current, *field, *name)),
-            Elim::Match(id, env) => quote_match(cx, vars, depth, current, *id, env, mode, rec)?,
+            Elim::Proj(field, name) => sink.term(cx, Term::Proj(current, *field, *name)),
+            Elim::Match(id, env) => {
+                quote_match(cx, sink, vars, depth, current, *id, env, mode, rec)?
+            }
         };
     }
     Ok(current)
 }
 
 /// The telescope and the body of a `Pi` or a `Lam` met at depth `rec`.
-fn quote_closure<V: Vars>(
+fn quote_closure<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     closure: &Closure,
@@ -743,23 +1020,33 @@ fn quote_closure<V: Vars>(
     rec: u32,
 ) -> Result<(TelescopeId, TermId), CoreError> {
     let next = rec.saturating_add(1);
-    let (telescope, fresh, level) = quote_telescope(cx, vars, depth, closure, mode, next)?;
+    let (telescope, fresh, level) = quote_telescope(cx, sink, vars, depth, closure, mode, next)?;
     if closure.env.is_empty() {
         let env = Env::empty().extend(fresh);
         let count = level.0.saturating_sub(depth.0);
-        let body = quote_closed(cx, &env, depth, count, closure.body, mode, (rec, next))?;
+        let body = quote_closed(
+            cx,
+            sink,
+            &env,
+            depth,
+            count,
+            closure.body,
+            mode,
+            (rec, next),
+        )?;
         return Ok((telescope, body));
     }
     let body = close_body(cx, closure, &fresh, rec)?;
-    let body = quote_in(cx, vars, level, &body, mode, next)?;
+    let body = quote_in(cx, sink, vars, level, &body, mode, next)?;
     Ok((telescope, body))
 }
 
 /// The binders of a closure's telescope over fresh variables, each type under
 /// the ones before it. It gives the new telescope, the fresh variable of each
 /// binder, and the depth under all of them.
-fn quote_telescope<V: Vars>(
+fn quote_telescope<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     closure: &Closure,
@@ -771,16 +1058,21 @@ fn quote_telescope<V: Vars>(
         .map(|step| Value::var(Lvl(depth.0.saturating_add(step))))
         .collect();
     if closure.env.is_empty() {
-        let id = closed_telescope(cx, depth, closure.telescope, &fresh, mode, rec)?;
+        let id = closed_telescope(cx, sink, depth, closure.telescope, &fresh, mode, rec)?;
         return Ok((id, fresh, Lvl(depth.0.saturating_add(count))));
     }
     let open = open_telescope(cx, closure, &fresh, rec)?;
     let mut out = Vec::with_capacity(open.len());
     let mut level = depth;
     for binder in open {
-        let ty = quote_in(cx, vars, level, &binder.ty, mode, rec)?;
+        let ty = quote_in(cx, sink, vars, level, &binder.ty, mode, rec)?;
         let default = match &binder.default {
-            Some(default) => Some(quote_in(cx, vars, level, default, mode, rec)?),
+            Some(default) => {
+                sink.aside(cx, true);
+                let default = quote_in(cx, sink, vars, level, default, mode, rec);
+                sink.aside(cx, false);
+                Some(default?)
+            }
             None => None,
         };
         out.push(Binder {
@@ -794,14 +1086,15 @@ fn quote_telescope<V: Vars>(
         });
         level = Lvl(level.0.saturating_add(1));
     }
-    let id = cx.store_mut().add_telescope(&out);
+    let id = sink.telescope(cx, &out);
     Ok((id, fresh, level))
 }
 
 /// [`quote_telescope`] of a closure with an empty environment, binder by
 /// binder, each from the terms kept.
-fn closed_telescope(
+fn closed_telescope<S: Sink>(
     cx: &mut Cx,
+    sink: S,
     depth: Lvl,
     telescope: TelescopeId,
     fresh: &[Value],
@@ -816,17 +1109,14 @@ fn closed_telescope(
     let mut out = Vec::with_capacity(binders.len());
     let mut env = Env::empty();
     for (count, (binder, value)) in (0u32..).zip(binders.iter().zip(fresh)) {
-        let ty = quote_closed(cx, &env, depth, count, binder.ty, mode, (rec, rec))?;
+        let ty = quote_closed(cx, sink, &env, depth, count, binder.ty, mode, (rec, rec))?;
         let default = match binder.default {
-            Some(default) => Some(quote_closed(
-                cx,
-                &env,
-                depth,
-                count,
-                default,
-                mode,
-                (rec, rec),
-            )?),
+            Some(default) => {
+                sink.aside(cx, true);
+                let default = quote_closed(cx, sink, &env, depth, count, default, mode, (rec, rec));
+                sink.aside(cx, false);
+                Some(default?)
+            }
             None => None,
         };
         out.push(Binder {
@@ -836,7 +1126,7 @@ fn closed_telescope(
         });
         env = env.push(value.clone());
     }
-    Ok(cx.store_mut().add_telescope(&out))
+    Ok(sink.telescope(cx, &out))
 }
 
 /// A local function, built again over a fresh variable for each of its binders
@@ -847,8 +1137,10 @@ fn closed_telescope(
 /// with its name as its body, `{ name = call; name }`. It is a binding of
 /// its own, so a term read back names a value of its own too, and never the
 /// one it was written from.
-fn quote_bound<V: Vars>(
+#[allow(clippy::too_many_arguments)]
+fn quote_bound<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     id: LetId,
@@ -862,21 +1154,26 @@ fn quote_bound<V: Vars>(
     let next = rec.saturating_add(1);
     let data = cx.store().let_data(id).ok_or(CoreError::BadId)?;
     let ty = eval_at(cx, made_in, data.ty, next)?;
-    let ty = quote_in(cx, vars, depth, &ty, mode, next)?;
+    let ty = quote_in(cx, sink, vars, depth, &ty, mode, next)?;
     let value = eval_at(cx, made_in, data.value, next)?;
-    let value = quote_in(cx, vars, depth, &value, mode, next)?;
-    let body = add(cx, Term::Var(Ix(0)));
-    let made = cx.store_mut().add_let(LetData {
-        ty,
-        value,
-        body,
-        ..data
-    });
-    Ok(add(cx, Term::Let(made)))
+    let value = quote_in(cx, sink, vars, depth, &value, mode, next)?;
+    let body = sink.term(cx, Term::Var(Ix(0)));
+    let made = sink.binding(
+        cx,
+        LetData {
+            ty,
+            value,
+            body,
+            ..data
+        },
+    );
+    Ok(sink.term(cx, Term::Let(made)))
 }
 
-fn quote_fix<V: Vars>(
+#[allow(clippy::too_many_arguments)]
+fn quote_fix<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     id: FixId,
@@ -894,7 +1191,7 @@ fn quote_fix<V: Vars>(
         telescope: data.telescope,
         body: data.body,
     };
-    let (telescope, fresh, level) = quote_telescope(cx, vars, depth, &closure, mode, next)?;
+    let (telescope, fresh, level) = quote_telescope(cx, sink, vars, depth, &closure, mode, next)?;
     let result = close_body(
         cx,
         &Closure {
@@ -904,28 +1201,40 @@ fn quote_fix<V: Vars>(
         &fresh,
         rec,
     )?;
-    let result = quote_in(cx, vars, level, &result, mode, next)?;
+    let result = quote_in(cx, sink, vars, level, &result, mode, next)?;
     // The body sees the function itself, innermost.
     let mut under = fresh;
     under.push(Value::var(level));
     let body = close_body(cx, &closure, &under, rec)?;
-    let body = quote_in(cx, vars, Lvl(level.0.saturating_add(1)), &body, mode, next)?;
-    let made = cx.store_mut().add_fix(FixData {
-        name: data.name,
-        kind: data.kind,
-        telescope,
-        result,
-        body,
-        unfold: data.unfold,
-    });
-    Ok(add(cx, Term::Fix(made)))
+    let body = quote_in(
+        cx,
+        sink,
+        vars,
+        Lvl(level.0.saturating_add(1)),
+        &body,
+        mode,
+        next,
+    )?;
+    let made = sink.fix(
+        cx,
+        FixData {
+            name: data.name,
+            kind: data.kind,
+            telescope,
+            result,
+            body,
+            unfold: data.unfold,
+        },
+    );
+    Ok(sink.term(cx, Term::Fix(made)))
 }
 
 /// A `match` that is stuck on `scrutinee`, built again: the motive under one
 /// binder, each branch under the fields it binds, the catch-all under none.
 #[allow(clippy::too_many_arguments)]
-fn quote_match<V: Vars>(
+fn quote_match<V: Vars, S: Sink>(
     cx: &mut Cx,
+    sink: S,
     vars: V,
     depth: Lvl,
     scrutinee: TermId,
@@ -943,6 +1252,7 @@ fn quote_match<V: Vars>(
     let motive = eval_at(cx, &under_one, data.motive, rec)?;
     let motive = quote_in(
         cx,
+        sink,
         vars,
         Lvl(depth.0.saturating_add(1)),
         &motive,
@@ -966,10 +1276,11 @@ fn quote_match<V: Vars>(
             telescope: branch.hypotheses,
             body: branch.body,
         };
-        let (hypotheses, fresh, level) = quote_telescope(cx, vars, level, &hypotheses, mode, next)?;
+        let (hypotheses, fresh, level) =
+            quote_telescope(cx, sink, vars, level, &hypotheses, mode, next)?;
         let env = env.extend(fresh);
         let body = eval_at(cx, &env, branch.body, rec)?;
-        let body = quote_in(cx, vars, level, &body, mode, next)?;
+        let body = quote_in(cx, sink, vars, level, &body, mode, next)?;
         out.push(BranchData {
             ctor: branch.ctor,
             // The names point into this same store, so they are kept as they
@@ -979,23 +1290,26 @@ fn quote_match<V: Vars>(
             body,
         });
     }
-    let range = cx.store_mut().add_branches(&out);
+    let range = sink.branches(cx, &out);
     let default = match data.default {
         Some(body) => {
             let value = eval_at(cx, made_in, body, rec)?;
-            Some(quote_in(cx, vars, depth, &value, mode, next)?)
+            Some(quote_in(cx, sink, vars, depth, &value, mode, next)?)
         }
         None => None,
     };
-    let made = cx.store_mut().add_match(MatchData {
-        scrutinee,
-        type_con: data.type_con,
-        motive_name: data.motive_name,
-        motive,
-        branches: range,
-        default,
-    });
-    Ok(add(cx, Term::Match(made)))
+    let made = sink.matching(
+        cx,
+        MatchData {
+            scrutinee,
+            type_con: data.type_con,
+            motive_name: data.motive_name,
+            motive,
+            branches: range,
+            default,
+        },
+    );
+    Ok(sink.term(cx, Term::Match(made)))
 }
 
 #[cfg(test)]
@@ -1064,6 +1378,11 @@ mod tests {
         assert_eq!(first, again);
     }
 
+    /// A node written to the store.
+    fn add(cx: &mut Cx, term: Term) -> TermId {
+        cx.store_mut().add(term, Origin::CHECKER)
+    }
+
     #[test]
     fn a_type_shared_by_two_closed_closures_is_written_once() {
         let mut cx = Cx::default();
@@ -1090,6 +1409,40 @@ mod tests {
         }
         assert!(binder_types[0].is_some());
         assert_eq!(binder_types[0], binder_types[1]);
+    }
+
+    #[test]
+    fn the_unsolved_metas_of_a_value_are_read_with_nothing_written() {
+        let (mut cx, value) = applied_unknown();
+        let Value::Flex(meta, _) = value else {
+            return;
+        };
+        let args: Rc<[Value]> = Rc::from([value]);
+        let value = Value::Ctor(crate::ids::CtorId::new(0), args);
+        let before = cx.store().mark();
+        let found = unsolved_metas(&mut cx, Lvl(0), &value);
+        assert_eq!(found, Ok(vec![meta]));
+        assert_eq!(cx.store().mark(), before);
+        // The meta takes one argument, so its solution is a function of one.
+        let two = add(&mut cx, Term::Integer(IntegerType::U64, 2));
+        let binder = Binder::new(crate::ids::Name(0), two, crate::term::Written::None, false);
+        let solution = Value::Lam(Closure {
+            env: Env::empty(),
+            telescope: cx.store_mut().add_telescope(&[binder]),
+            body: two,
+        });
+        assert!(cx.metas_mut().solve(meta, solution).is_ok());
+        assert_eq!(unsolved_metas(&mut cx, Lvl(0), &value), Ok(Vec::new()));
+    }
+
+    #[test]
+    fn what_a_quote_would_fail_with_is_found_with_nothing_written() {
+        let mut cx = Cx::default();
+        let before = cx.store().mark();
+        let value = Value::var(Lvl(3));
+        assert_eq!(quotable(&mut cx, Lvl(0), &value), Err(CoreError::BadId));
+        assert_eq!(quotable(&mut cx, Lvl(4), &value), Ok(()));
+        assert_eq!(cx.store().mark(), before);
     }
 
     #[test]
