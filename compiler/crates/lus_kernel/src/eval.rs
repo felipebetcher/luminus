@@ -69,7 +69,7 @@ pub struct Cache {
     /// The weak head normal form of a term under an environment, keyed by
     /// the term and the address of the environment. The environment is kept
     /// with the value, so the address cannot be reused while the entry lives.
-    whnf: BTreeMap<(u32, usize), (Env, Value)>,
+    whnf: FxMap<(u32, usize), (Env, Value)>,
     /// The value of a call typing checked, under the environment it was
     /// checked in, keyed and kept as `whnf` is.
     evals: FxMap<(u32, usize), (Env, Value)>,
@@ -204,6 +204,17 @@ pub(crate) fn enter<S: Terms>(kernel: &mut Kernel<'_, S>, at: Origin) -> Result<
     Ok(())
 }
 
+/// One step deeper and back up at once, for a term read off its context
+/// with nothing below it: false where `enter` would refuse, which the full
+/// walk then does.
+pub(crate) fn leaf<S: Terms>(kernel: &mut Kernel<'_, S>) -> bool {
+    if kernel.cache.depth >= MAX_DEPTH || kernel.cache.exhausted {
+        return false;
+    }
+    kernel.cache.work = kernel.cache.work.saturating_add(1);
+    true
+}
+
 /// One step back up.
 pub(crate) fn leave<S: Terms>(kernel: &mut Kernel<'_, S>) {
     kernel.cache.depth = kernel.cache.depth.saturating_sub(1);
@@ -255,6 +266,15 @@ pub fn eval<S: Terms>(
     env: &Env,
     term: TermId,
 ) -> Result<Value, Refusal> {
+    let node = kernel.store.term(term);
+    // A variable is the value its environment holds: one step deeper, as
+    // any term is, and nothing else to keep.
+    if let Some(Term::Var(ix)) = node
+        && let Some(value) = env.get(ix)
+        && leaf(kernel)
+    {
+        return Ok(value.clone());
+    }
     let shared = match kernel.terms.get(&term) {
         Some(TermFacts {
             value: Some(value), ..
@@ -266,7 +286,7 @@ pub fn eval<S: Terms>(
     let at = place(kernel, term);
     enter(kernel, at)?;
     begin(kernel);
-    let value = eval_term(kernel, env, term, at);
+    let value = eval_term(kernel, env, term, node, at);
     end(kernel);
     leave(kernel);
     if shared
@@ -336,10 +356,11 @@ fn eval_term<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     env: &Env,
     term: TermId,
+    node: Option<Term>,
     at: Origin,
 ) -> Result<Value, Refusal> {
     let store = kernel.store;
-    let Some(node) = store.term(term) else {
+    let Some(node) = node else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
     let value = match node {
