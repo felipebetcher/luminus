@@ -249,9 +249,10 @@ impl Clang {
         }
     }
 
-    /// Writes the IR next to the output and builds it. The extra C files go on
-    /// the same command line. `clang` refuses `-o` with several inputs when it
-    /// makes an object, so an object-only job takes the IR alone.
+    /// Writes the IR next to the output and builds it. What the job links
+    /// goes on the same command line after the IR, in its order. `clang`
+    /// refuses `-o` with several inputs when it makes an object, so an
+    /// object-only job takes the IR alone and links nothing.
     pub fn build(&self, job: &BuildJob<'_>) -> Result<(), DriverError> {
         let ir = ir_path(&job.out);
         if let Some(parent) = ir.parent() {
@@ -286,8 +287,10 @@ impl Clang {
         args.push(OsString::from("-o"));
         args.push(job.out.clone().into_os_string());
         args.push(ir.clone().into_os_string());
-        for file in job.extra_c {
-            args.push(file.clone().into_os_string());
+        if !job.object_only {
+            for link in job.link {
+                link.push_to(&mut args);
+            }
         }
 
         let ran = Command::new(&self.program).args(&args).output();
@@ -326,13 +329,45 @@ pub fn ir_path(out: &Path) -> PathBuf {
     out.with_file_name(name)
 }
 
-/// One build: the IR, the C files to link with it, and where the result goes.
+/// One thing a build links with the program, as the command line gave it.
+/// A static library is searched for the symbols the files before it left
+/// unresolved, so the order is kept.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub enum Link {
+    /// `-l NAME`: the library `libNAME` in the directories of the linker.
+    Library(String),
+    /// `-L DIR`: one more directory a library is looked for in.
+    Directory(PathBuf),
+    /// A C file, an object or a static library, compiled where it is C and
+    /// linked.
+    Input(PathBuf),
+}
+
+impl Link {
+    /// Puts the arguments of `clang` this stands for at the end of `args`.
+    fn push_to(&self, args: &mut Vec<OsString>) {
+        match self {
+            Link::Library(name) => {
+                args.push(OsString::from("-l"));
+                args.push(OsString::from(name));
+            }
+            Link::Directory(dir) => {
+                args.push(OsString::from("-L"));
+                args.push(dir.clone().into_os_string());
+            }
+            Link::Input(file) => args.push(file.clone().into_os_string()),
+        }
+    }
+}
+
+/// One build: the IR, what to link with it, and where the result goes.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct BuildJob<'a> {
     /// The LLVM IR as text.
     pub ir: &'a str,
-    /// C files compiled and linked on the same command line.
-    pub extra_c: &'a [PathBuf],
+    /// Libraries, directories and files linked on the same command line, in
+    /// order.
+    pub link: &'a [Link],
     /// The program or object to write. The IR goes to this path with `.ll`
     /// after it.
     pub out: PathBuf,

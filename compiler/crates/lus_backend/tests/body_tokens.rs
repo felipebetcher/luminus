@@ -23,7 +23,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use lus_backend::driver::{BuildJob, Clang, OptLevel, run as run_built};
+use lus_backend::driver::{BuildJob, Clang, Link, OptLevel, run as run_built};
 use lus_backend::layout::{Layouts, Target};
 use lus_backend::llvm::{EmitOptions, emit};
 use lus_backend::lower::{Entries, Exported, LowerError, lower_entries};
@@ -2682,7 +2682,7 @@ fn built(program: &Program, name: &str) -> String {
             let out = dir.join(name);
             let job = BuildJob {
                 ir: &ir,
-                extra_c: &[],
+                link: &[],
                 out: out.clone(),
                 target: target(),
                 opt,
@@ -3940,7 +3940,7 @@ fn built_with_c(program: &Program, name: &str, c_source: &str) -> String {
         let out = dir.join(name);
         let job = BuildJob {
             ir: &ir,
-            extra_c: &[caller],
+            link: &[Link::Input(caller)],
             out: out.clone(),
             target: target(),
             opt,

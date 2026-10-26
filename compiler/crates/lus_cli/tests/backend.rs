@@ -10,7 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use lus_backend::driver::{BuildJob, Clang, OptLevel, run};
+use lus_backend::driver::{BuildJob, Clang, Link, OptLevel, run};
 use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitOptions, emit_for};
 use lus_backend::lower::{Entries, Exported, lower_entries};
@@ -165,7 +165,7 @@ fn binary_search_finds_two_and_not_five_and_exits_with_the_index() {
         let out = dir.join(if facts { "facts" } else { "no-facts" });
         let job = BuildJob {
             ir: &ir,
-            extra_c: &[],
+            link: &[],
             out: out.clone(),
             target,
             opt: OptLevel::O2,
@@ -329,7 +329,7 @@ fn a_register_is_read_and_written_as_written_and_the_linker_gives_its_address() 
             let out = dir.join(format!("{name}-{}", opt.name()));
             let job = BuildJob {
                 ir: &ir,
-                extra_c: std::slice::from_ref(&c_file),
+                link: &[Link::Input(c_file.clone())],
                 out: out.clone(),
                 target,
                 opt,
@@ -503,7 +503,7 @@ fn each_register_of_a_block_is_read_and_written_at_its_own_width_and_offset() {
             let out = dir.join(format!("{name}-{}", opt.name()));
             let job = BuildJob {
                 ir: &ir,
-                extra_c: std::slice::from_ref(&c_file),
+                link: &[Link::Input(c_file.clone())],
                 out: out.clone(),
                 target,
                 opt,
@@ -612,7 +612,7 @@ fn each_register_of_an_array_is_read_and_written_at_its_index() {
             let out = dir.join(format!("{name}-{}", opt.name()));
             let job = BuildJob {
                 ir: &ir,
-                extra_c: std::slice::from_ref(&c_file),
+                link: &[Link::Input(c_file.clone())],
                 out: out.clone(),
                 target,
                 opt,

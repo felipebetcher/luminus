@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use lus_backend::driver::{self, BuildJob, Clang, OptLevel};
+use lus_backend::driver::{self, BuildJob, Clang, Link, OptLevel};
 use lus_backend::layout::{Layouts, Target};
 use lus_backend::llvm::{EmitOptions, emit_for};
 use lus_backend::lower::{Entries, Exported, lower_entries_laid};
@@ -25,7 +25,7 @@ use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::span::Loc;
 use lus_elab::{Elaboration, Session};
 
-use crate::args::{Build, Entry, Format};
+use crate::args::{Build, Entry, Format, Running};
 use crate::{
     Clock, Settings, all_diagnostics, declared_layouts, elaborate_beside_kernel, files, kernel,
     not_checked, output, session_of, status,
@@ -79,10 +79,10 @@ fn build_with(build: &Build, settings: &Settings, clock: &mut Clock, err: &mut d
         // The driver writes the IR beside what it builds, which is where
         // `--emit-ir` asks for it.
         clang
-            .build(&job(&ir, out, target, object_only))
+            .build(&job(&ir, &build.link, out, target, object_only))
             .map_err(|error| error.to_string())
     } else {
-        build_elsewhere(&clang, &ir, &out, target, object_only)
+        build_elsewhere(&clang, &ir, &build.link, &out, target, object_only)
     };
     clock.lap("clang");
     match built {
@@ -97,7 +97,7 @@ fn build_with(build: &Build, settings: &Settings, clock: &mut Clock, err: &mut d
 /// `lus run`: builds the program for this machine into a directory of its
 /// own, runs it and passes on what it wrote. The status is the program's.
 pub(crate) fn run(
-    entry: &Entry,
+    running: &Running,
     settings: &Settings,
     out: &mut dyn Write,
     err: &mut dyn Write,
@@ -109,6 +109,7 @@ pub(crate) fn run(
         );
         return 2;
     };
+    let entry = &running.program;
     let mut clock = Clock::new();
     let (clang, ir) = match compiled(entry, target, true, settings, &mut clock, err) {
         Ok(compiled) => compiled,
@@ -117,7 +118,8 @@ pub(crate) fn run(
     let name = program_name(&entry.file);
     // The directory is taken away once the program has run.
     let ran = Scratch::new().and_then(|dir| {
-        let path = build_in(&dir, &clang, &ir, OsStr::new(&name), target, false)?;
+        let built = (&clang, ir.as_str(), running.link.as_slice());
+        let path = build_in(&dir, built, OsStr::new(&name), target, false)?;
         driver::run(&path, RUN_LIMIT).map_err(|error| error.to_string())
     });
     let ran = match ran {
@@ -388,10 +390,16 @@ fn found_clang(settings: &Settings, err: &mut dyn Write) -> Option<Clang> {
 }
 
 /// One build at `-O2`, the level a program is built at.
-fn job(ir: &str, out: PathBuf, target: Target, object_only: bool) -> BuildJob<'_> {
+fn job<'a>(
+    ir: &'a str,
+    link: &'a [Link],
+    out: PathBuf,
+    target: Target,
+    object_only: bool,
+) -> BuildJob<'a> {
     BuildJob {
         ir,
-        extra_c: &[],
+        link,
         out,
         target,
         opt: OptLevel::O2,
@@ -404,13 +412,14 @@ fn job(ir: &str, out: PathBuf, target: Target, object_only: bool) -> BuildJob<'_
 fn build_elsewhere(
     clang: &Clang,
     ir: &str,
+    link: &[Link],
     out: &Path,
     target: Target,
     object_only: bool,
 ) -> Result<(), String> {
     let dir = Scratch::new()?;
     let name = out.file_name().unwrap_or(OsStr::new("program"));
-    let made = build_in(&dir, clang, ir, name, target, object_only)?;
+    let made = build_in(&dir, (clang, ir, link), name, target, object_only)?;
     if let Some(parent) = out.parent().filter(|parent| !parent.as_os_str().is_empty()) {
         fs::create_dir_all(parent)
             .map_err(|error| format!("{}: cannot make the directory: {error}", parent.display()))?;
@@ -421,18 +430,18 @@ fn build_elsewhere(
     Ok(())
 }
 
-/// Builds into `dir` under `name`, and gives the path of what was built.
+/// Builds into `dir` under `name`, and gives the path of what was built:
+/// the IR, with what `clang` links with it.
 fn build_in(
     dir: &Scratch,
-    clang: &Clang,
-    ir: &str,
+    (clang, ir, link): (&Clang, &str, &[Link]),
     name: &OsStr,
     target: Target,
     object_only: bool,
 ) -> Result<PathBuf, String> {
     let made = dir.path().join(name);
     clang
-        .build(&job(ir, made.clone(), target, object_only))
+        .build(&job(ir, link, made.clone(), target, object_only))
         .map_err(|error| error.to_string())?;
     Ok(made)
 }

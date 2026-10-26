@@ -37,8 +37,8 @@ use crate::pipeline::Pipeline;
 /// The ten lines of the usage, printed on a wrong use.
 const USAGE: &str = "\
 lus check [--root NAME=DIR]... [--format text|json] [--timings] PATH...
-lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] -o OUT FILE
-lus run [--root NAME=DIR]... FILE
+lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
+lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 lus dump tokens FILE
 lus dump ast FILE
 lus dump modules [--root NAME=DIR]... PATH...
@@ -168,7 +168,7 @@ fn work(command: Command, settings: Settings, out: &mut dyn Write, err: &mut dyn
     match command {
         Command::Check(check) => check_files(&check, settings, out, err),
         Command::Build(what) => build::build(&what, &settings, err),
-        Command::Run(entry) => build::run(&entry, &settings, out, err),
+        Command::Run(running) => build::run(&running, &settings, out, err),
         Command::Dump(Dump::Rir(entry)) => build::dump_rir(&entry, out, err),
         Command::Dump(Dump::Tokens(file)) => dump_file(OneFile::Tokens, &file, out, err),
         Command::Dump(Dump::Ast(file)) => dump_file(OneFile::Tree, &file, out, err),
@@ -189,7 +189,8 @@ fn roots_of(command: &Command) -> &[Root] {
     match command {
         Command::Check(check) => &check.roots,
         Command::Build(what) => &what.program.roots,
-        Command::Run(entry) | Command::Dump(Dump::Rir(entry)) => &entry.roots,
+        Command::Run(running) => &running.program.roots,
+        Command::Dump(Dump::Rir(entry)) => &entry.roots,
         Command::Dump(
             Dump::Modules { roots, .. } | Dump::Core { roots, .. } | Dump::Holes { roots, .. },
         ) => roots,
@@ -688,9 +689,12 @@ mod tests {
         assert_eq!(
             lines[1],
             "lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] \
-             [--no-attributes] [--emit-ir] [--timings] -o OUT FILE"
+             [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]..."
         );
-        assert_eq!(lines[2], "lus run [--root NAME=DIR]... FILE");
+        assert_eq!(
+            lines[2],
+            "lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]..."
+        );
         assert_eq!(lines[3], "lus dump tokens FILE");
         assert_eq!(lines[4], "lus dump ast FILE");
         assert_eq!(lines[5], "lus dump modules [--root NAME=DIR]... PATH...");

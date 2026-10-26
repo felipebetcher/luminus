@@ -3,8 +3,9 @@
 //! ```text
 //! lus check [--root NAME=DIR]... [--format text|json] [--timings] PATH...
 //! lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux]
-//!           [--no-attributes] [--emit-ir] [--timings] -o OUT FILE
-//! lus run [--root NAME=DIR]... FILE
+//!           [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]...
+//!           -o OUT FILE [INPUT]...
+//! lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 //! lus dump tokens FILE
 //! lus dump ast FILE
 //! lus dump modules [--root NAME=DIR]... PATH...
@@ -15,12 +16,14 @@
 //! ```
 //!
 //! An option may come before or after the paths. `--root`, `--format`,
-//! `--target` and `-o` take the next argument as their value; the flags take
-//! none. A root is a name and a directory, `std=std`: the name is the head of
+//! `--target`, `-o`, `-l` and `-L` take the next argument as their value; the
+//! flags take none. An `INPUT` is a path that ends in `.c`, `.o` or `.a`, which
+//! `clang` links with the program; `-l`, `-L` and the inputs keep their order. A root is a name and a directory, `std=std`: the name is the head of
 //! every path into it (`lang.md` 2.2), so a root without a name is a wrong
 //! use. Anything else that starts with `-` is an unknown option, and every
 //! wrong use gives `None`.
 
+use lus_backend::driver::Link;
 use lus_backend::layout::Target;
 use lus_syntax::token::TokenKind;
 
@@ -60,7 +63,7 @@ pub(crate) enum Command {
     /// `lus build`: check one program and make an executable of it.
     Build(Build),
     /// `lus run`: build one program into a temporary file and run it.
-    Run(Entry),
+    Run(Running),
     /// `lus dump ...`: print what one phase made.
     Dump(Dump),
     /// `lus --version`.
@@ -95,6 +98,17 @@ pub(crate) struct Build {
     pub(crate) timings: bool,
     /// The file to write.
     pub(crate) out: String,
+    /// What `clang` links with the program, in order.
+    pub(crate) link: Vec<Link>,
+}
+
+/// The arguments of `run`.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub(crate) struct Running {
+    /// The program and the directories its modules are looked for in.
+    pub(crate) program: Entry,
+    /// What `clang` links with the program, in order.
+    pub(crate) link: Vec<Link>,
 }
 
 /// The one file of a program and the roots its imports are found in.
@@ -168,10 +182,7 @@ pub(crate) fn parse(args: &[String]) -> Option<Command> {
         "--version" if rest.is_empty() => Some(Command::Version),
         "check" => check(rest),
         "build" => build(rest),
-        "run" => {
-            let (roots, file) = with_roots_and_one_file(rest)?;
-            Some(Command::Run(Entry { roots, file }))
-        }
+        "run" => run(rest),
         "dump" => dump(rest),
         _ => None,
     }
@@ -226,8 +237,13 @@ fn build(args: &[String]) -> Option<Command> {
     let mut timings = false;
     let mut out = None;
     let mut files = Vec::new();
+    let mut link = Vec::new();
     let mut at = 0;
     while let Some(arg) = args.get(at) {
+        if let Some(taken) = linked(args, at, &mut link)? {
+            at += taken;
+            continue;
+        }
         match arg.as_str() {
             "--no-attributes" => attributes = false,
             "--emit-ir" => emit_ir = true,
@@ -268,7 +284,81 @@ fn build(args: &[String]) -> Option<Command> {
         emit_ir,
         timings,
         out: out?,
+        link,
     }))
+}
+
+/// The arguments after `run`: the roots, one file, and what to link.
+fn run(args: &[String]) -> Option<Command> {
+    let mut roots = Vec::new();
+    let mut files = Vec::new();
+    let mut link = Vec::new();
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        if let Some(taken) = linked(args, at, &mut link)? {
+            at += taken;
+            continue;
+        }
+        match arg.as_str() {
+            "--root" => {
+                roots.push(root_named(args.get(at + 1)?)?);
+                at += 2;
+            }
+            option if option.starts_with('-') => return None,
+            file => {
+                files.push(file.to_string());
+                at += 1;
+            }
+        }
+    }
+    let [file] = files.as_slice() else {
+        return None;
+    };
+    Some(Command::Run(Running {
+        program: Entry {
+            roots,
+            file: file.clone(),
+        },
+        link,
+    }))
+}
+
+/// Reads one thing to link at `args[at]` into `link`: `-l NAME` or `-lNAME`,
+/// `-L DIR` or `-LDIR`, or a path that ends in `.c`, `.o` or `.a`. Gives how
+/// many arguments it took, `Some(None)` when the argument is none of these,
+/// and `None` when `-l` or `-L` has no value.
+fn linked(args: &[String], at: usize, link: &mut Vec<Link>) -> Option<Option<usize>> {
+    let Some(arg) = args.get(at) else {
+        return Some(None);
+    };
+    for (flag, make) in [
+        ("-l", Link::Library as fn(String) -> Link),
+        ("-L", |dir: String| Link::Directory(dir.into())),
+    ] {
+        if arg == flag {
+            let value = args.get(at + 1)?;
+            if value.is_empty() || value.starts_with('-') {
+                return None;
+            }
+            link.push(make(value.clone()));
+            return Some(Some(2));
+        }
+        if let Some(value) = arg.strip_prefix(flag)
+            && !value.is_empty()
+        {
+            link.push(make(value.to_string()));
+            return Some(Some(1));
+        }
+    }
+    let input = !arg.starts_with('-')
+        && [".c", ".o", ".a"]
+            .iter()
+            .any(|end| arg.len() > end.len() && arg.ends_with(end));
+    if input {
+        link.push(Link::Input(arg.into()));
+        return Some(Some(1));
+    }
+    Some(None)
 }
 
 /// The machine a name of `--target` stands for.
@@ -320,7 +410,7 @@ fn modules(args: &[String]) -> Option<Dump> {
 }
 
 /// The roots and the one file of a command that reads a whole run for one
-/// module: `dump core`, `dump holes`, `dump rir` and `run`.
+/// module: `dump core`, `dump holes` and `dump rir`.
 fn with_roots_and_one_file(args: &[String]) -> Option<(Vec<Root>, String)> {
     let (roots, paths) = with_roots(args)?;
     let [file] = paths.as_slice() else {
@@ -684,12 +774,54 @@ mod tests {
     fn run_takes_the_roots_and_one_file() {
         assert_eq!(
             read(&["run", "--root", "std=std", "examples/hello.lus"]),
-            Some(Command::Run(program(&["std"], "examples/hello.lus")))
+            Some(Command::Run(Running {
+                program: program(&["std"], "examples/hello.lus"),
+                link: Vec::new(),
+            }))
         );
         assert_eq!(read(&["run"]), None);
         assert_eq!(read(&["run", "a.lus", "b.lus"]), None);
         assert_eq!(read(&["run", "--timings", "a.lus"]), None);
         assert_eq!(read(&["run", "-o", "out", "a.lus"]), None);
+    }
+
+    #[test]
+    fn build_and_run_take_what_to_link_in_order() {
+        let build = built(&[
+            "build", "-L", "lib", "-o", "out", "a.lus", "b.c", "-lm", "c.o", "-l", "z", "-Lmore",
+            "d.a",
+        ]);
+        assert_eq!(build.program, program(&[], "a.lus"));
+        assert_eq!(
+            build.link,
+            vec![
+                Link::Directory("lib".into()),
+                Link::Input("b.c".into()),
+                Link::Library("m".to_string()),
+                Link::Input("c.o".into()),
+                Link::Library("z".to_string()),
+                Link::Directory("more".into()),
+                Link::Input("d.a".into()),
+            ]
+        );
+        assert_eq!(
+            read(&["run", "a.lus", "-l", "m", "b.o"]),
+            Some(Command::Run(Running {
+                program: program(&[], "a.lus"),
+                link: vec![Link::Library("m".to_string()), Link::Input("b.o".into())],
+            }))
+        );
+    }
+
+    #[test]
+    fn a_flag_to_link_needs_its_value() {
+        assert_eq!(read(&["build", "-o", "out", "a.lus", "-l"]), None);
+        assert_eq!(read(&["build", "-o", "out", "a.lus", "-L"]), None);
+        assert_eq!(read(&["build", "-l", "-o", "out", "a.lus"]), None);
+        assert_eq!(read(&["run", "a.lus", "-L", ""]), None);
+        // A file that is no input to link is a second program.
+        assert_eq!(read(&["run", "a.lus", "b.h"]), None);
+        assert_eq!(read(&["check", "-l", "m", "a.lus"]), None);
     }
 
     #[test]

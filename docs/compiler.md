@@ -827,7 +827,10 @@ version is an error. Apple's `clang` numbers itself, so its LLVM is not
 known: the build goes on with a warning.
 
 The command line has no shell:
-`clang -O2 -Wno-override-module [-target TRIPLE] [-c | -pthread] -o OUT OUT.ll`.
+`clang -O2 -Wno-override-module [-target TRIPLE] [-c | -pthread] -o OUT OUT.ll [LINK]...`.
+`LINK` is what the command was given to link, `-l NAME`, `-L DIR` and the
+paths of C files, objects and static libraries, in the order given; an
+object file links nothing, so a build for another machine leaves them out.
 `-target` is given when the target is not this machine, and the build then
 stops at the object file (`-c`), with a note on standard error. `-pthread`
 is given when the program makes threads. The IR is written beside the
@@ -838,8 +841,8 @@ own and only the result is copied.
 
 ```
 lus check [--root NAME=DIR]... [--format text|json] [--timings] PATH...
-lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] -o OUT FILE
-lus run [--root NAME=DIR]... FILE
+lus build [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] [--no-attributes] [--emit-ir] [--timings] [-l NAME] [-L DIR]... -o OUT FILE [INPUT]...
+lus run [--root NAME=DIR]... [-l NAME] [-L DIR]... FILE [INPUT]...
 lus dump tokens FILE
 lus dump ast FILE
 lus dump modules [--root NAME=DIR]... PATH...
@@ -850,7 +853,8 @@ lus --version
 ```
 
 The arguments are read by hand in `lus_cli::args`. An option may come before
-or after the paths; `--target` and `-o` are given once. Any wrong use prints
+or after the paths; `--target` and `-o` are given once, `-l`, `-L` and the
+inputs as often as needed. Any wrong use prints
 these ten lines on standard error and ends with status 2; there is no
 `--help`. `lus --version` stands alone and prints `lus VERSION`.
 
@@ -863,6 +867,9 @@ these ten lines on standard error and ends with status 2; there is no
 | `--no-attributes` | `build` | No fact a proof gave reaches LLVM |
 | `--emit-ir` | `build` | Keeps the LLVM IR as `OUT.ll` |
 | `-o OUT` | `build` | The file to write. Required |
+| `-l NAME`, `-lNAME` | `build`, `run` | Links the library `libNAME`, found in the directories of the linker and those of `-L` |
+| `-L DIR`, `-LDIR` | `build`, `run` | One more directory a library of `-l` is looked for in |
+| `INPUT` | `build`, `run` | A path that ends in `.c`, `.o` or `.a`: a C file `clang` compiles, an object, a static library. `-l`, `-L` and the inputs reach `clang` in the order given |
 
 `lus check` takes files and directories. It prints the diagnostics and what
 was not checked on standard output; in text the count of errors follows on

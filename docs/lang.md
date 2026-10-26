@@ -9901,7 +9901,11 @@ definition and every tracked function. After that:
     constructor, and a variant of the one-word shape above is one word.
 
   The table is in the backend, and nothing else about a declaration is
-  outside the source.
+  outside the source. Where a symbol is defined is not a part of it: the
+  linker finds it in the C library of the target, or in what `lus build`
+  and `lus run` are given to link with the program, a library by `-l NAME`
+  in the directories `-L DIR` adds, and C files, objects and static
+  libraries by their paths, in the order they are given.
 
 **What the optimizer is told.** Nothing of aliasing is read off a signature.
 A right follows the token, and `noalias` of LLVM follows where a pointer

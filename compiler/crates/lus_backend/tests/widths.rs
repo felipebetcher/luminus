@@ -551,7 +551,7 @@ fn ran_both_ways(program: &Program, name: &str) -> String {
             let out = dir.join(name);
             let job = BuildJob {
                 ir: &ir,
-                extra_c: &[],
+                link: &[],
                 out: out.clone(),
                 target: target(),
                 opt,

@@ -526,7 +526,7 @@ fn built(program: &Program, name: &str) -> String {
             let out = build_dir(name, &[marks, opt.name()]).join(name);
             let job = BuildJob {
                 ir: &ir,
-                extra_c: &[],
+                link: &[],
                 out: out.clone(),
                 target: target(),
                 opt,

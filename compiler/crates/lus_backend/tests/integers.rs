@@ -27,7 +27,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use lus_backend::driver::{BuildJob, Clang, OptLevel, run as run_built};
+use lus_backend::driver::{BuildJob, Clang, Link, OptLevel, run as run_built};
 use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitOptions, emit};
 use lus_backend::lower::LowerError;
@@ -105,7 +105,7 @@ fn built(program: &Program, name: &str) -> String {
 }
 
 /// The same, with C files compiled and linked on the same command line.
-fn built_with(program: &Program, name: &str, extra_c: &[PathBuf]) -> String {
+fn built_with(program: &Program, name: &str, link: &[Link]) -> String {
     let clang = match Clang::find() {
         Ok(found) => found,
         Err(error) => panic!("{error}"),
@@ -121,7 +121,7 @@ fn built_with(program: &Program, name: &str, extra_c: &[PathBuf]) -> String {
             let out = build_dir(name, &[marks, opt.name()]).join(name);
             let job = BuildJob {
                 ir: &ir,
-                extra_c,
+                link,
                 out: out.clone(),
                 target: target(),
                 opt,
@@ -3102,7 +3102,10 @@ fn every_width_crosses_to_c_alone_and_in_a_struct_as_the_c_compiler_takes_it() {
         panic!("cannot write {}: {error}", file.display());
     }
     // A check that fails ends the program with its number.
-    assert_eq!(built_with(&program, "c_abi", &[file]), "exit 0\n");
+    assert_eq!(
+        built_with(&program, "c_abi", &[Link::Input(file)]),
+        "exit 0\n"
+    );
 }
 
 #[test]
@@ -3122,7 +3125,7 @@ fn the_ir_of_every_width_across_c_is_read_for_both_targets() {
         let dir = build_dir("c_abi", &["object", found.triple()]);
         let job = BuildJob {
             ir: &ir,
-            extra_c: &[],
+            link: &[],
             out: dir.join("c_abi.o"),
             target: found,
             opt: OptLevel::O2,

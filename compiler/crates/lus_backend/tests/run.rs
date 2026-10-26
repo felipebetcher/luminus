@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use libtest_mimic::{Arguments, Trial};
-use lus_backend::driver::{BuildJob, Clang, DriverError, OptLevel, RunResult, Supported, run};
+use lus_backend::driver::{
+    BuildJob, Clang, DriverError, Link, OptLevel, RunResult, Supported, run,
+};
 use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitOptions, emit};
 use lus_testkit::rir;
@@ -125,14 +127,14 @@ fn build_and_run(
     dir: &Path,
     name: &str,
     ir: &str,
-    extra_c: &[PathBuf],
+    link: &[Link],
     opt: OptLevel,
     limit: Duration,
 ) -> Result<RunResult, DriverError> {
     let out = dir.join(name);
     clang.build(&BuildJob {
         ir,
-        extra_c,
+        link,
         out: out.clone(),
         target: host(),
         opt,
@@ -148,11 +150,11 @@ fn must_run(
     dir: &Path,
     name: &str,
     ir: &str,
-    extra_c: &[PathBuf],
+    link: &[Link],
     opt: OptLevel,
     limit: Duration,
 ) -> RunResult {
-    match build_and_run(clang, dir, name, ir, extra_c, opt, limit) {
+    match build_and_run(clang, dir, name, ir, link, opt, limit) {
         Ok(result) => result,
         Err(error) => panic!("{name} at {}: {error}", opt.name()),
     }
@@ -253,8 +255,8 @@ fn is_on_the_list_that_fits_it(path: &Path) {
     let program = rir_lib::checked(&name, &read_text(path));
     let expected = read_bytes(&path.with_extension("expected"));
     let c_file = path.with_extension("c");
-    let extra_c: Vec<PathBuf> = if c_file.is_file() {
-        vec![c_file]
+    let link: Vec<Link> = if c_file.is_file() {
+        vec![Link::Input(c_file)]
     } else {
         Vec::new()
     };
@@ -270,7 +272,7 @@ fn is_on_the_list_that_fits_it(path: &Path) {
         let marks = if facts { "facts" } else { "no_facts" };
         for opt in [OptLevel::O0, OptLevel::O2] {
             let dir = work(&[&name, marks, opt.name()]);
-            let result = must_run(&clang, &dir, &name, &ir, &extra_c, opt, LIMIT);
+            let result = must_run(&clang, &dir, &name, &ir, &link, opt, LIMIT);
             let found = transcript(&result);
             assert_eq!(
                 found,
@@ -305,7 +307,7 @@ fn build_object(clang: &Clang, name: &str, ir: &str, target: Target) {
     let out = dir.join(format!("{name}.o"));
     let job = BuildJob {
         ir,
-        extra_c: &[],
+        link: &[],
         out: out.clone(),
         target,
         opt: OptLevel::O2,
@@ -392,10 +394,10 @@ fn ir_that_does_not_compile_carries_what_clang_said() {
 fn a_c_file_on_the_command_line_is_compiled_and_linked() {
     let clang = clang();
     let ir = hand_written("with_c");
-    let extra_c = vec![by_hand().join("with_c.c")];
+    let link = vec![Link::Input(by_hand().join("with_c.c"))];
     for opt in [OptLevel::O0, OptLevel::O2] {
         let dir = work(&["by_hand", "with_c", opt.name()]);
-        let result = must_run(&clang, &dir, "with_c", &ir, &extra_c, opt, LIMIT);
+        let result = must_run(&clang, &dir, "with_c", &ir, &link, opt, LIMIT);
         assert_eq!(shown(&transcript(&result)), "sum 42\nexit 42\n");
     }
 }

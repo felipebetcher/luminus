@@ -7,8 +7,8 @@
 //! from the repository root, and the program is built from where it is.
 //! What it prints and the status it ends with are its `NAME.expected`. What
 //! `lus dump rir` prints of it is its `NAME.rir`. A case with a `NAME.c`
-//! beside it declares symbols that file defines: the command writes the IR,
-//! and the IR is built with the C file at the level the command builds.
+//! beside it declares symbols that file defines, and the command links the
+//! file with the program.
 //!
 //! `clang` is never skipped. A machine with no `clang` fails these tests with
 //! the driver's message, which says where to put one.
@@ -179,38 +179,17 @@ fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, Str
     if !attributes {
         args.push("--no-attributes");
     }
-    let c_file = cases_dir().join(format!("{name}.c"));
-    let with_c = c_file.is_file();
-    // The command links what it builds, and the symbols of the C file are
-    // not there yet: the IR it writes is built again with the file.
-    if with_c {
-        args.push("--emit-ir");
-        let _ = fs::remove_file(ir_path(&out));
-    }
     args.push(file.as_str());
+    let c_file = cases_dir().join(format!("{name}.c"));
+    let c_arg = c_file.to_string_lossy().into_owned();
+    if c_file.is_file() {
+        args.push(c_arg.as_str());
+    }
     let (status, _, err) = call(&args);
-    let linked = status == 0 || (with_c && status == 2 && ir_path(&out).is_file());
-    if !linked {
+    if status != 0 {
         return Err(format!(
             "{name} ({variant}) did not build, status {status}:\n{err}"
         ));
-    }
-    if with_c {
-        let ir = fs::read_to_string(ir_path(&out))
-            .map_err(|error| format!("{name} ({variant}) wrote no IR: {error}"))?;
-        let clang = Clang::find().unwrap_or_else(|error| panic!("{error}"));
-        let target = Target::host().unwrap_or_else(|| panic!("this machine is no target"));
-        let job = BuildJob {
-            ir: &ir,
-            extra_c: std::slice::from_ref(&c_file),
-            out: out.clone(),
-            target,
-            opt: OptLevel::O2,
-            object_only: false,
-        };
-        clang
-            .build(&job)
-            .map_err(|error| format!("{name} ({variant}) did not link with {name}.c: {error}"))?;
     }
     let ran =
         run(&out, LIMIT).map_err(|error| format!("{name} ({variant}) did not run: {error}"))?;
@@ -392,7 +371,7 @@ fn a_cell_written_through_a_copy_of_its_address_is_read_again_at_every_level() {
             let out = dir.join(format!("alias-{attributes}-{}", opt.name()));
             let job = BuildJob {
                 ir: &ir,
-                extra_c: &[],
+                link: &[],
                 out: out.clone(),
                 target,
                 opt,
@@ -696,6 +675,105 @@ fn a_call_in_tail_position_after_the_cells_of_its_frame_is_a_jump() {
     }
 }
 
+/// Runs a tool of the system on these arguments, and fails the test with
+/// what it wrote when it does not end with status 0.
+fn tool(program: &str, args: &[&str]) {
+    let ran = std::process::Command::new(program)
+        .args(args)
+        .output()
+        .unwrap_or_else(|error| panic!("cannot run {program}: {error}"));
+    assert!(
+        ran.status.success(),
+        "{program} {args:?}: {}",
+        String::from_utf8_lossy(&ran.stderr)
+    );
+}
+
+fn a_c_file_an_object_and_a_library_are_linked_in_the_order_given() {
+    require_clang();
+    let dir = scratch("linked");
+    let clang = Clang::find().unwrap_or_else(|error| panic!("{error}"));
+    let clang = clang.program().to_string_lossy().into_owned();
+    let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    let sources = [
+        ("source.c", "from_source", "source"),
+        ("object.c", "from_object", "object"),
+        ("archived.c", "from_library", "library"),
+    ];
+    for (file, symbol, says) in sources {
+        let text =
+            format!("int puts(const char *);\nvoid {symbol}(void) {{ puts(\"{says}\"); }}\n");
+        fs::write(dir.join(file), text).unwrap_or_else(|error| panic!("{file}: {error}"));
+    }
+    tool(&clang, &["-c", "-o", &path("object.o"), &path("object.c")]);
+    tool(
+        &clang,
+        &["-c", "-o", &path("archived.o"), &path("archived.c")],
+    );
+    let lib = dir.join("lib");
+    fs::create_dir_all(&lib).unwrap_or_else(|error| panic!("lib: {error}"));
+    let archive = lib.join("archived.a").to_string_lossy().into_owned();
+    let library = lib.join("libarchived.a").to_string_lossy().into_owned();
+    tool("ar", &["rcs", &library, &path("archived.o")]);
+    tool("ar", &["rcs", &archive, &path("archived.o")]);
+    fs::write(
+        dir.join("main.lus"),
+        "(Host) = std.effects;\n\n\
+         extern from_source: function (host: Host) -> (host);\n\
+         extern from_object: function (host: Host) -> (host);\n\
+         extern from_library: function (host: Host) -> (host);\n\n\
+         main = function (host: Host) -> (host) {\n    \
+             from_source();\n    \
+             from_object();\n    \
+             from_library();\n\
+         };\n",
+    )
+    .unwrap_or_else(|error| panic!("main.lus: {error}"));
+    let std = std_arg();
+    let main = path("main.lus");
+    let (source, object) = (path("source.c"), path("object.o"));
+    let lib_dir = lib.to_string_lossy().into_owned();
+    // A static library is searched for what the files before it left
+    // unresolved, so it comes after them, by `-L` and `-l` or by its path.
+    for (name, last) in [
+        ("flags", vec!["-L", lib_dir.as_str(), "-l", "archived"]),
+        ("path", vec![archive.as_str()]),
+    ] {
+        let out = path(name);
+        let mut args = vec!["build", "--root", &std, "-o", &out, &main];
+        args.extend([source.as_str(), object.as_str()]);
+        args.extend(last);
+        let (status, _, err) = call(&args);
+        assert_eq!(status, 0, "{name}: {err}");
+        let ran = run(Path::new(&out), LIMIT).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(
+            transcript(&ran),
+            "source\nobject\nlibrary\nexit 0\n",
+            "{name}"
+        );
+    }
+    let (status, out, err) = call(&[
+        "run",
+        "--root",
+        &std,
+        &main,
+        &source,
+        &object,
+        "-L",
+        &lib_dir,
+        "-larchived",
+    ]);
+    assert_eq!(
+        (status, out.as_str()),
+        (0, "source\nobject\nlibrary\n"),
+        "{err}"
+    );
+    // Without the library the symbol is not there, and `clang` says so.
+    let out = path("missing");
+    let (status, _, err) = call(&["build", "--root", &std, "-o", &out, &main, &source]);
+    assert_eq!(status, 2, "{err}");
+}
+
 /// One test for each program of the folder and each of `fail/`, named
 /// `<check>::<program>`, beside the tests of their own.
 fn main() {
@@ -739,6 +817,10 @@ fn main() {
         support::plain(
             "a_call_in_tail_position_after_the_cells_of_its_frame_is_a_jump",
             a_call_in_tail_position_after_the_cells_of_its_frame_is_a_jump,
+        ),
+        support::plain(
+            "a_c_file_an_object_and_a_library_are_linked_in_the_order_given",
+            a_c_file_an_object_and_a_library_are_linked_in_the_order_given,
         ),
     ];
     let named = |names: Vec<String>| names.into_iter().map(|name| (name.clone(), name)).collect();

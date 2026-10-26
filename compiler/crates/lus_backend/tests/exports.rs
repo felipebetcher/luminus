@@ -12,7 +12,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use lus_backend::driver::{BuildJob, Clang, OptLevel, run};
+use lus_backend::driver::{BuildJob, Clang, Link, OptLevel, run};
 use lus_backend::layout::Target;
 use lus_backend::llvm::{EmitError, EmitOptions, emit};
 use lus_backend::rir::parse::parse_program;
@@ -110,7 +110,7 @@ fn a_c_caller_compiled_by_clang_calls_every_export() {
     let clang = clang();
     let program = library();
     let expected = read_text(&folder().join("caller.expected"));
-    let extra_c = vec![folder().join("caller.c")];
+    let link = vec![Link::Input(folder().join("caller.c"))];
     for facts in [true, false] {
         let ir = ir(&program, host(), facts);
         let marks = if facts { "facts" } else { "no_facts" };
@@ -119,7 +119,7 @@ fn a_c_caller_compiled_by_clang_calls_every_export() {
             let out = dir.join("caller");
             let job = BuildJob {
                 ir: &ir,
-                extra_c: &extra_c,
+                link: &link,
                 out: out.clone(),
                 target: host(),
                 opt,
@@ -154,7 +154,7 @@ fn the_other_first_target_takes_the_exports_as_an_object() {
     let out = dir.join("library.o");
     let job = BuildJob {
         ir: &ir,
-        extra_c: &[],
+        link: &[],
         out: out.clone(),
         target: other,
         opt: OptLevel::O2,
