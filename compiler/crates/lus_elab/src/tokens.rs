@@ -2826,7 +2826,12 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
             .collect(),
         false => went.into_iter().map(|(_, text)| text).collect(),
     };
-    let ty = asked_text(ctx, asked);
+    // A statement that fails with an error built short is elaborated again
+    // in full, so the type of a short one is never read.
+    let ty = match full {
+        true => asked_text(ctx, asked),
+        false => String::new(),
+    };
     let loc = ctx.loc(request.origin);
     let name = &request.name;
     // A field of a value the checker builds is named with that value.

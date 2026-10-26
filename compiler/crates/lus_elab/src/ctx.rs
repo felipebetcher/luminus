@@ -19,6 +19,7 @@ use lus_core::ids::{LevelId, MetaId, Name, TelescopeId, TermId};
 use lus_core::level::{LevelGraph, LevelMark};
 use lus_core::library::Known;
 use lus_core::meta::{MetaMark, MetaMode};
+use lus_core::print::PrintScope;
 use lus_core::quote::{QuoteMode, quote, quote_onto};
 use lus_core::signature::{GlobalDecl, GlobalKind, SignatureMark};
 use lus_core::store::StoreMark;
@@ -69,6 +70,11 @@ const WORK_OF_A_DEFINITION: u64 = 10_000_000;
 /// How many holes deep a hole is decided for the hole that needs its fact,
 /// before the rest is left for the end of the definition.
 const HOLES_IN_A_ROW: u32 = 64;
+
+/// How many contexts the printer of errors keeps written: the one a
+/// statement stands in, and the few that a name hidden or a binder more
+/// makes of it.
+const PRINT_SCOPES: usize = 8;
 
 /// Where a term stands: inside a type, or where the program runs.
 /// The mode is recorded for metavariables and later resource checking.
@@ -841,6 +847,10 @@ pub struct Ctx<'s> {
     /// The type of every binder in scope, the outermost first, read once
     /// for the scope as it stands.
     scope_types: RefCell<Option<Rc<[Value]>>>,
+    /// The contexts printed last, with the texts of their names, the one
+    /// printed most recently first. A text is read off the names alone, and
+    /// a name keeps its text, so an entry never goes stale.
+    print_scopes: RefCell<Vec<(Vec<Name>, Rc<PrintScope>)>>,
     position: Position,
     origins: Vec<OriginSite>,
     origin_of: BTreeMap<(u32, u8, u32), Origin>,
@@ -1112,6 +1122,7 @@ impl<'s> Ctx<'s> {
             depth: Lvl(0),
             names: None,
             scope_types: RefCell::new(None),
+            print_scopes: RefCell::new(Vec::new()),
             position: Position::Runtime,
             origins: Vec::new(),
             origin_of: BTreeMap::new(),
@@ -1434,6 +1445,27 @@ impl<'s> Ctx<'s> {
     /// Every name the run has made, by number. It is what the printer reads.
     pub fn name_texts(&self) -> &[String] {
         &self.texts
+    }
+
+    /// The context `names` as a printer writes it, with each name written
+    /// by `text`, which reads [`Ctx::name_texts`]. Errors and names made of
+    /// terms print many terms in one context, and some contexts in turn,
+    /// so the last few are kept.
+    pub(crate) fn print_scope(
+        &self,
+        names: &[Name],
+        text: &dyn Fn(Name) -> String,
+    ) -> Rc<PrintScope> {
+        let mut kept = self.print_scopes.borrow_mut();
+        let found = kept.iter().position(|(held, _)| held.as_slice() == names);
+        let entry = match found {
+            Some(at) => kept.remove(at),
+            None => (names.to_vec(), Rc::new(PrintScope::new(text, names))),
+        };
+        let scope = Rc::clone(&entry.1);
+        kept.insert(0, entry);
+        kept.truncate(PRINT_SCOPES);
+        scope
     }
 
     // ---- origins -----------------------------------------------------------

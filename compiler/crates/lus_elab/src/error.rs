@@ -8,8 +8,8 @@ use lus_core::conv::Step;
 use lus_core::error::CoreError;
 use lus_core::eval::{Unfolding, close_body, force_at_with};
 use lus_core::ids::{Lvl, MetaId, Name, Origin, TermId};
-use lus_core::print::print_open_term_hooked;
 use lus_core::print::{Hooks, InferredMarks, PrintOptions, print_open_pair};
+use lus_core::print::{print_open_term_hooked, print_open_term_in};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::value::Value;
 use lus_diag::codes::{self, Code};
@@ -526,11 +526,25 @@ impl Ctx<'_> {
                 .cloned()
                 .unwrap_or_else(|| "_".to_string())
         };
-        print_open_term_hooked(
+        // A variable alone writes only the entries inside it, which is
+        // cheaper than finding a context that is kept.
+        if let Some(lus_core::term::Term::Var(_)) = self.cx().store().term(term) {
+            return print_open_term_hooked(
+                self.cx().store(),
+                self.cx().signature(),
+                &text,
+                names,
+                term,
+                options,
+                hooks,
+            );
+        }
+        let scope = self.print_scope(names, &text);
+        print_open_term_in(
             self.cx().store(),
             self.cx().signature(),
             &text,
-            names,
+            &scope,
             term,
             options,
             hooks,

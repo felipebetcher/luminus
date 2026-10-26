@@ -23,12 +23,12 @@
 //! the erased one is written `0`, which the source never writes: a reader of
 //! a dump wants to tell "inferred erased" from "nothing was inferred".
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::rc::Rc;
 
 use crate::error::MAX_DEPTH;
-use crate::ids::{Class, CtorId, FixId, GlobalId, Ix, LetId, Mark, MatchId, MetaId, Name};
+use crate::ids::{Class, CtorId, FixId, GlobalId, IdHash, Ix, LetId, Mark, MatchId, MetaId, Name};
 use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::library::Known;
 use crate::signature::Signature;
@@ -249,6 +249,17 @@ pub fn print_open_term_hooked(
     options: PrintOptions,
     hooks: Hooks<'_>,
 ) -> String {
+    // A variable alone reads one entry of the context, and the text of an
+    // entry is read off the entries inside it alone, so the ones outside
+    // it are not written.
+    let scope = match store.term(term) {
+        Some(Term::Var(ix)) => (ix.0 as usize)
+            .checked_add(1)
+            .and_then(|reach| scope.len().checked_sub(reach))
+            .and_then(|outside| scope.get(outside..))
+            .unwrap_or(scope),
+        _ => scope,
+    };
     let mut printer = Printer::new(store, signature, names, options, hooks, scope);
     printer.term(term, Place::Top, 0);
     printer.out
@@ -271,24 +282,29 @@ impl PrintScope {
         // reach. Inside the term the printer cannot do this: it writes a
         // binder before it meets what hides it, so there the inner one takes
         // the mark.
-        let mut texts: Vec<String> = Vec::with_capacity(scope.len());
+        let mut entries: Vec<Entry> = Vec::with_capacity(scope.len());
         // The texts given so far, and for each name the first mark that may
         // still be free: the texts only grow, so a mark that was taken stays
         // taken, and a long scope of entries with one name is read once.
-        let mut taken: BTreeSet<String> = BTreeSet::new();
-        let mut marks: BTreeMap<String, u32> = BTreeMap::new();
+        // The set is only asked whether it holds a text, so a hash serves,
+        // and it shares each text with its entry.
+        let mut taken: HashSet<Rc<str>, IdHash> = HashSet::default();
+        let mut marks: HashMap<String, u32, IdHash> = HashMap::default();
         for name in scope.iter().rev() {
-            let text = free_text(&names(*name), &taken, &mut marks);
-            taken.insert(text.clone());
-            texts.push(text);
+            let base = names(*name);
+            let text: Rc<str> = match taken.contains(base.as_str()) {
+                false => Rc::from(base),
+                true => Rc::from(marked(&base, &taken, &mut marks)),
+            };
+            taken.insert(Rc::clone(&text));
+            // A context variable is not a binder of the term, so nothing is
+            // known about its parameters: a call of it shows every argument.
+            entries.push(Entry {
+                text,
+                telescope: None,
+            });
         }
-        texts.reverse();
-        // A context variable is not a binder of the term, so nothing is
-        // known about its parameters: a call of it shows every argument.
-        let entries = texts
-            .into_iter()
-            .map(|text| Entry::plain(text, None))
-            .collect();
+        entries.reverse();
         PrintScope { entries }
     }
 }
@@ -1687,21 +1703,22 @@ impl<'a> Printer<'a> {
     }
 }
 
-/// `base`, or `base` with the first mark that `taken` does not already hold.
+/// `base`, which `taken` holds, with the first mark that it does not hold.
 /// It is what `fresh_text` does, against a list instead of the scope, for the
 /// entries of a context that are named before the walk begins.
 ///
 /// A mark can never be a name of the source: an identifier is `_`, a letter or
 /// a digit (`lus_syntax::lexer`), so no name holds a `'`.
-fn free_text(base: &str, taken: &BTreeSet<String>, marks: &mut BTreeMap<String, u32>) -> String {
-    if !taken.contains(base) {
-        return base.to_string();
-    }
+fn marked(
+    base: &str,
+    taken: &HashSet<Rc<str>, IdHash>,
+    marks: &mut HashMap<String, u32, IdHash>,
+) -> String {
     // Every mark below this one is taken already.
     let mut tick: u32 = marks.get(base).copied().unwrap_or(1);
     loop {
         let candidate = format!("{base}'{tick}");
-        if !taken.contains(&candidate) {
+        if !taken.contains(candidate.as_str()) {
             marks.insert(base.to_string(), tick);
             return candidate;
         }
