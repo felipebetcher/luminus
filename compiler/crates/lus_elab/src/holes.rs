@@ -3776,9 +3776,13 @@ impl Decide<'_> {
         };
         // `lang.md` 3.1: an `Eq` between terms that are not `Nat` identifies
         // atoms, so the closure is asked which of them are one before the
-        // problem is built again.
+        // problem is built again. A goal the problem proves as it was read
+        // needs none of them, since a proof from fewer facts is a proof.
         let read_once = facts.len();
-        let added = self.identified_atoms(cx, levels, scope, &first)?;
+        let added = match self.proves(cx, goal, &first)? {
+            true => Vec::new(),
+            false => self.identified_atoms(cx, levels, scope, &first)?,
+        };
         let translated = match added.is_empty() {
             true => first,
             false => {
@@ -3906,6 +3910,17 @@ impl Decide<'_> {
         }
     }
 
+    /// Whether the search proves a goal from a translated problem, searched
+    /// as [`Decide::settle`] searches it. Where the decisions are kept,
+    /// `settle` takes this one and does not search the problem again.
+    fn proves(&self, cx: &Cx, goal: &Value, translated: &Translated) -> Result<bool, CoreError> {
+        let hint = search_hint(cx, goal, translated)?;
+        Ok(matches!(
+            self.search(&translated.problem, &hint, self.budget),
+            Decision::Proved(_)
+        ))
+    }
+
     /// Decides a translated problem, and gives its certificate with the facts
     /// the hole holds, or the counterexample. The problem was read from those
     /// facts and then from the parameters of the goal.
@@ -3917,14 +3932,7 @@ impl Decide<'_> {
         translated: &Translated,
         facts: Facts,
     ) -> Result<Refuted, CoreError> {
-        // `Empty` has no goal of its own: every group of hypotheses is read
-        // for a contradiction alike (`lang.md` 3.1).
-        let refuting = is_empty_type(cx, &force(cx, goal.clone())?);
-        let hint = if refuting {
-            Vec::new()
-        } else {
-            translated.goal.clone()
-        };
+        let hint = search_hint(cx, goal, translated)?;
         let decision = self.search(&translated.problem, &hint, self.budget);
         match decision {
             Decision::Proved(certificate) => {
@@ -7596,6 +7604,16 @@ pub(crate) fn is_empty_type(cx: &Cx, forced: &Value) -> bool {
         }
         _ => false,
     }
+}
+
+/// The facts of a translated problem the search tries first: those of the
+/// negated goal. `Empty` has no goal of its own: every group of hypotheses
+/// is read for a contradiction alike (`lang.md` 3.1).
+fn search_hint(cx: &Cx, goal: &Value, translated: &Translated) -> Result<Vec<u32>, CoreError> {
+    Ok(match is_empty_type(cx, &force(cx, goal.clone())?) {
+        true => Vec::new(),
+        false => translated.goal.clone(),
+    })
 }
 
 /// The problem of a goal of 3.1 under `facts`, as `translate` reads it. The
