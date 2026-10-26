@@ -12,7 +12,7 @@
 
 memory = std.memory;
 (Ref, Access, Heap) = std.memory;
-(Host, abort, open_heap, close_heap) = std.effects;
+(Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
 
@@ -123,20 +123,20 @@ count_by = function (
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Result((host: Host), Exited) {
     open_heap();
     inputs: Array(u64, 3) = [65536, 64, 2000];
     count = inputs[0];
     tables = inputs[1];
     passes = inputs[2];
     .Some(value = (at = keys)) = memory.alloc_array(count, T = u64).made else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
     .Some(value = (at = table)) = memory.alloc_array(count = tables, T = Width).made else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
     .Some(value = (at = counters)) = memory.alloc_array(count = 2048, T = u64).made else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
     (cells = k, filled = k_filled) = data.random_u64(count, values = keys, seed = 1);
     (cells = t, filled = t_filled) = widths(count = tables, values = table, seed = 2);
@@ -160,4 +160,5 @@ main = function (host: Host) -> (host) {
     memory.free_array(at = counters);
     close_heap();
     report.print_hex(value = total);
+    .Ok(value = { })
 };

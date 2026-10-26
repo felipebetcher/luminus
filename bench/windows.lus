@@ -12,7 +12,7 @@
 
 memory = std.memory;
 (Ref, Access) = std.memory;
-(Host, abort, open_heap, close_heap) = std.effects;
+(Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
 
@@ -101,7 +101,7 @@ sums = function (
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Result((host: Host), Exited) {
     open_heap();
     inputs: Array(u64, 3) = [65536, 4096, 2000];
     size = inputs[0];
@@ -109,10 +109,10 @@ main = function (host: Host) -> (host) {
     passes = inputs[2];
     width: u32 = 64;
     .Some(value = (at = values)) = memory.alloc_array(count = size, T = u64).made else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
     .Some(value = (at = table)) = memory.alloc_array(count, T = Start(nat(size), nat(width))).made else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
     (cells = v, filled = v_filled) = data.random_u64(count = size, values, seed = 1);
     (cells = t, filled = t_filled) = starts(size, width, count, values = table, seed = 2);
@@ -135,4 +135,5 @@ main = function (host: Host) -> (host) {
     memory.free_array(at = table);
     close_heap();
     report.print_hex(value = total);
+    .Ok(value = { })
 };

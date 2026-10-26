@@ -12,7 +12,7 @@
 
 memory = std.memory;
 (Ref, Access) = std.memory;
-(Host, abort, open_heap, close_heap) = std.effects;
+(Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
 
@@ -86,19 +86,19 @@ product = function (
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Result((host: Host), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [16384, 600];
     count = inputs[0];
     passes = inputs[1];
     .Some(value = (at = left)) = memory.alloc_array(count, T = u64).made else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
     .Some(value = (at = right)) = memory.alloc_array(count, T = u64).made else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
     .Some(value = (at = out)) = memory.alloc_array(count, T = u64).made else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
     (cells = first, filled = first_filled) = data.random_u64(count, values = left, seed = 1);
     (cells = second, filled = second_filled) = data.random_u64(count, values = right, seed = 2);
@@ -133,4 +133,5 @@ main = function (host: Host) -> (host) {
     memory.free_array(at = out);
     close_heap();
     report.print_hex(value = total);
+    .Ok(value = { })
 };

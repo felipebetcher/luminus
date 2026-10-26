@@ -14,7 +14,7 @@
 
 memory = std.memory;
 (Ref, Access, Alloc, Heap) = std.memory;
-(Host, abort, open_heap, close_heap) = std.effects;
+(Host, Exited, exit, open_heap, close_heap) = std.effects;
 report = bench.report;
 
 Node = type {
@@ -40,20 +40,20 @@ Holds = tracked type (root: Option(Ref(Node))) {
 // children at depth 0. With no memory the program stops. The fuel is
 // written: the measure the checker would find is the same, `nat(depth)`.
 make = function (host: Host, state: Heap, depth: u64, fuel: Acc(Lt, nat(depth)) = wf_nat())
-    -> (host, state, tree: Option(Ref(Node)), holds: Holds(tree)) {
+    -> Result((host: Host, state: Heap, tree: Option(Ref(Node)), holds: Holds(tree)), Exited) {
     .Some(value = (at = p)) = memory.alloc(T = Node).made else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
     match depth == 0 {
         .Yes {
             mut p.deref = .Node(left = .None, right = .None);
-            (tree = .Some(value = p), holds = .Branch(lower = .Leaf, upper = .Leaf))
+            .Ok(value = (tree = .Some(value = p), holds = .Branch(lower = .Leaf, upper = .Leaf)))
         }
         .No {
-            (tree = l, holds = below_left) = self(depth = depth - 1, fuel = fuel.below(_));
-            (tree = r, holds = below_right) = self(depth = depth - 1, fuel = fuel.below(_));
+            .Ok(value = (tree = l, holds = below_left)) = self(depth = depth - 1, fuel = fuel.below(_)) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = (tree = r, holds = below_right)) = self(depth = depth - 1, fuel = fuel.below(_)) else { .Error(reason) { .Error(reason) } };
             mut p.deref = .Node(left = l, right = r);
-            (tree = .Some(value = p), holds = .Branch(lower = below_left, upper = below_right))
+            .Ok(value = (tree = .Some(value = p), holds = .Branch(lower = below_left, upper = below_right)))
         }
     }
 };
@@ -86,18 +86,20 @@ release = function (state: Heap, tree: Option(Ref(Node)), holds: Holds(tree)) ->
     self(tree = r, holds = upper);
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Result((host: Host), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [16, 80];
     depth = inputs[0];
     passes = inputs[1];
-    total: u64 = loop (p: u64 = 0, total: u64 = 0) {
-        .Yes = p < passes else { .No { total } };
-        (tree, holds = holds) = make(depth);
+    done: Result(u64, Exited) = loop (p: u64 = 0, total: u64 = 0) {
+        .Yes = p < passes else { .No { .Ok(value = total) } };
+        .Ok(value = (tree, holds = holds)) = make(depth) else { .Error(reason) { .Error(reason) } };
         (count, holds = back) = check(tree, holds = holds);
         release(tree, holds = back);
         self(p = p + 1, total = add_wrap(a = total, b = count).sum)
     };
+    .Ok(value = total) = done else { .Error(reason) { .Error(reason) } };
     close_heap();
     report.print_hex(value = total);
+    .Ok(value = { })
 };

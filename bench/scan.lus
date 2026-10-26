@@ -8,7 +8,7 @@
 
 memory = std.memory;
 (Ref, Access) = std.memory;
-(Host, abort, open_heap, close_heap) = std.effects;
+(Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
 
@@ -29,13 +29,13 @@ count_of = function (
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Result((host: Host), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [1048576, 1000];
     count = inputs[0];
     passes = inputs[1];
     .Some(value = (at = values)) = memory.alloc_array(count, T = u8).made else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
     (cells = cells, filled = filled) = data.random_u8(count, values, seed = 1);
     total: u64 = loop (
@@ -51,4 +51,5 @@ main = function (host: Host) -> (host) {
     memory.free_array(at = values);
     close_heap();
     report.print_hex(value = total);
+    .Ok(value = { })
 };

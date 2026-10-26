@@ -11,7 +11,7 @@
 // that still holds one cannot be dropped; and the sum of the items does not
 // wrap.
 
-(Host, abort, open_heap, close_heap) = std.effects;
+(Host, Exited, exit, open_heap, close_heap) = std.effects;
 chain = std.chain;
 (Stack) = std.chain;
 report = bench.report;
@@ -56,33 +56,34 @@ shorter = function (items: List(u64), some: Lt(0, length(items)))
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Result((host: Host), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [1000000, 15];
     count = inputs[0];
     passes = inputs[1];
-    total: u64 = loop (p: u64 = 0, total: u64 = 0) {
-        .Yes = p < passes else { .No { total } };
+    done: Result(u64, Exited) = loop (p: u64 = 0, total: u64 = 0) {
+        .Yes = p < passes else { .No { .Ok(value = total) } };
         // The numbers below `count`, the last on top. `items` is found from
         // the type of the stack at each turn.
-        full: (items: List(u64), long: Eq(length(items), nat(count)), stack: Stack(items)) = loop (
+        full: Result((items: List(u64), long: Eq(length(items), nat(count)), stack: Stack(items)), Exited) = loop (
             k: u64 = 0,
             items: List(u64),
             long: Eq(length(items), nat(k)),
             k_ok: Le(nat(k), nat(count)),
             stack: Stack(items) = chain.empty(),
         ) {
-            .Yes = k < count else { .No { (stack, items = items) } };
+            .Yes = k < count else { .No { .Ok(value = (stack, items = items)) } };
             match chain.push(stack, item = k).pushed {
                 .Ok(value = longer) { self(k = k + 1, stack = longer) }
-                .Error { match abort(status = 1) { } }
+                .Error { .Error(reason = exit(status = 1)) }
             }
         };
-        (stack = pushed) = full;
+        .Ok(value = made) = full else { .Error(reason) { .Error(reason) } };
+        (stack = pushed) = made;
         // Each pop is of a stack that holds `n` items, more than none.
         summed: u64 = loop (
             n: u64 = count,
-            items: List(u64) = full.items,
+            items: List(u64) = made.items,
             long: Eq(length(items), nat(n)),
             stack: Stack(items) = pushed,
             sum: u64 = 0,
@@ -101,6 +102,8 @@ main = function (host: Host) -> (host) {
         };
         self(p = p + 1, total = add_wrap(a = total, b = summed).sum)
     };
+    .Ok(value = total) = done else { .Error(reason) { .Error(reason) } };
     close_heap();
     report.print_hex(value = total);
+    .Ok(value = { })
 };

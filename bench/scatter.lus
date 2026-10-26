@@ -13,7 +13,7 @@
 
 memory = std.memory;
 (Ref, Access, Heap) = std.memory;
-(Host, abort, open_heap, close_heap) = std.effects;
+(Host, Exited, exit, open_heap, close_heap) = std.effects;
 data = bench.data;
 report = bench.report;
 
@@ -98,14 +98,14 @@ shuffles = function (
     some: Lt(0, nat(count)),
     small: Lt(nat(count), pow2(32)),
     turns: u64,
-) -> (host, state, total: u64) {
+) -> Result((host: Host, state: Heap, total: u64), Exited) {
     // The block holds the words in two halves.
     size = 2 * count;
     .Some(value = (at = words)) = memory.alloc_array(count = size, T = u64).made else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
     .Some(value = (at = table)) = memory.alloc_array(count, T = Place(nat(count))).made else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
     (piece = low) = memory.slice(at = words, from = 0, count);
     (piece = high) = memory.slice(at = words, from = count, count);
@@ -156,13 +156,14 @@ shuffles = function (
     (total) = done;
     memory.free_array(at = words);
     memory.free_array(at = table);
-    (total)
+    .Ok(value = (total))
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Result((host: Host), Exited) {
     open_heap();
     inputs: Array(u64, 2) = [65536, 500];
-    (total) = shuffles(count = inputs[0], turns = inputs[1]);
+    .Ok(value = (total)) = shuffles(count = inputs[0], turns = inputs[1]) else { .Error(reason) { .Error(reason) } };
     close_heap();
     report.print_hex(value = total);
+    .Ok(value = { })
 };
