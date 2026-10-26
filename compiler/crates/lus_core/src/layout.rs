@@ -195,10 +195,19 @@ pub fn declared(cx: &Cx, id: GlobalId) -> Option<Declared> {
 /// them may ask the layout of the type itself. Such a type holds itself and
 /// has no layout, so the call asked inside its own layout is stuck.
 pub fn value(cx: &Cx, of: &Value, depth: u32) -> Result<Option<Value>, CoreError> {
+    let forced = force_at(cx, of.clone(), depth)?;
+    // A local has no type in a closed layout, so its class is not known
+    // and the call is stuck. Evaluation asks this of a `layout(T)` of a
+    // type parameter each time it forces the call, so it is answered
+    // before anything is set up.
+    if let Value::Rigid(Head::Var(_), spine) = &forced
+        && spine.is_empty()
+    {
+        return Ok(None);
+    }
     let Some(writer) = Writer::new(cx) else {
         return Ok(None);
     };
-    let forced = force_at(cx, of.clone(), depth)?;
     // What an array and an `Unaligned` hold is laid out where it is asked.
     match &forced {
         Value::Array(parts) => {
