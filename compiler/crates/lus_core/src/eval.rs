@@ -155,6 +155,8 @@ pub struct Cx {
     here: Option<u32>,
     /// The terms of the values quoted lately.
     quoted: crate::quote::Quoted,
+    /// The nodes of environments that calls left behind, for later calls.
+    spares: crate::value::Spares,
 }
 
 impl Cx {
@@ -177,6 +179,7 @@ impl Cx {
             knowns: RefCell::new(Knowns::default()),
             here: None,
             quoted: crate::quote::Quoted::default(),
+            spares: crate::value::Spares::default(),
         }
     }
 
@@ -1028,8 +1031,10 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
             if binders != args.len() {
                 return Err(CoreError::Arity);
             }
-            let env = closure.env.extend_shared(&args);
-            eval_at(cx, &env, closure.body, next)
+            let env = cx.spares.extend_shared(&closure.env, &args);
+            let value = eval_at(cx, &env, closure.body, next);
+            cx.spares.keep(env);
+            value
         }
         Value::Rigid(head, mut spine) => {
             if args.is_empty() && is_call_already(cx, &head_fix(&head), &spine) {

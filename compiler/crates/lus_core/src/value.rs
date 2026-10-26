@@ -645,6 +645,11 @@ impl Env {
     /// joins them into a tree of twice that size and one more; otherwise it
     /// is a tree of one in front.
     fn cons(&self, held: Held) -> Env {
+        Env(Some(Rc::new(self.node(held))))
+    }
+
+    /// The node that heads this environment with `held` pushed onto it.
+    fn node(&self, held: Held) -> Node {
         let own = held.len();
         let joined = self.first().and_then(|first| {
             let second = first.next.first()?;
@@ -655,14 +660,14 @@ impl Env {
             })
         });
         let (size, below, next) = joined.unwrap_or_else(|| (1, 0, self.clone()));
-        Env(Some(Rc::new(Node {
+        Node {
             held,
             len: self.len().saturating_add(own),
             count: below.saturating_add(own),
             size,
             prev: self.clone(),
             next,
-        })))
+        }
     }
 
     /// The type of the variable bound at a level, when it was said.
@@ -776,6 +781,87 @@ impl fmt::Debug for Env {
             };
         }
         list.finish()
+    }
+}
+
+/// Nodes that headed the environment of a call and that nothing held once
+/// the call returned, emptied and kept for the next call. A call pushes its
+/// arguments as one node, and most calls leave no closure over it behind,
+/// so the allocation of one call serves the next.
+pub(crate) struct Spares {
+    nodes: [Cell<Option<Rc<Node>>>; Spares::MOST],
+    kept: Cell<usize>,
+}
+
+impl Default for Spares {
+    fn default() -> Spares {
+        Spares {
+            nodes: std::array::from_fn(|_| Cell::new(None)),
+            kept: Cell::new(0),
+        }
+    }
+}
+
+impl Spares {
+    /// How many nodes are kept. Calls return in the order opposite to the
+    /// one they were made in, so the node a call gives back is the one the
+    /// next call takes, and a few are enough at any depth.
+    const MOST: usize = 16;
+
+    /// [`Env::extend_shared`], in a node kept here when there is one.
+    pub(crate) fn extend_shared(&self, env: &Env, values: &Args) -> Env {
+        if values.is_empty() {
+            return env.clone();
+        }
+        let node = env.node(Held::Many(Rc::clone(values)));
+        let kept = self.kept.get();
+        let spare = kept
+            .checked_sub(1)
+            .and_then(|last| self.nodes.get(last))
+            .and_then(Cell::take);
+        match spare {
+            Some(mut spare) => {
+                self.kept.set(kept - 1);
+                match Rc::get_mut(&mut spare) {
+                    Some(slot) => {
+                        *slot = node;
+                        Env(Some(spare))
+                    }
+                    None => Env(Some(Rc::new(node))),
+                }
+            }
+            None => Env(Some(Rc::new(node))),
+        }
+    }
+
+    /// Keeps the node `env` starts with when no other copy of `env` is
+    /// alive, after dropping what it held. Nothing can read the node again
+    /// or know its address: a copy would have been one more count.
+    pub(crate) fn keep(&self, env: Env) {
+        let Env(Some(mut node)) = env else {
+            return;
+        };
+        let kept = self.kept.get();
+        let (Some(free), Some(slot)) = (self.nodes.get(kept), Rc::get_mut(&mut node)) else {
+            return;
+        };
+        drop(std::mem::replace(slot, Node::spare()));
+        free.set(Some(node));
+        self.kept.set(kept + 1);
+    }
+}
+
+impl Node {
+    /// A node that holds nothing that has to be dropped.
+    fn spare() -> Node {
+        Node {
+            held: Held::One(Value::Integer(IntegerType::U64, 0), None),
+            len: 0,
+            count: 0,
+            size: 0,
+            prev: Env::empty(),
+            next: Env::empty(),
+        }
     }
 }
 
