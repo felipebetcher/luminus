@@ -1,0 +1,168 @@
+// scatter.lus
+// A shuffle: 1,000 rounds over 65,536 words. A round moves each word to the
+// place a table says, and mixes its bits on the way. The table is a
+// permutation, and the words go back and forth between the two halves of
+// one block.
+//
+// What the types say and C does not: the halves are apart from each other
+// and from the table, and a place read from the table is inside the block.
+// The write at a place is a scatter, at an index that is no function of the
+// turn, so LLVM can bound neither it nor its distance from the reads, and
+// C's loop stays scalar. Here the arrays a round reads are `noalias` (lang.md
+// 4.6). `restrict` on them would say it in C.
+
+memory = std.memory;
+(Ref, Access, Heap) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+data = bench.data;
+report = bench.report;
+
+// A place: an index below `n`. The bound is erased, and a place is one word.
+Place = function (n: Nat) -> Type {
+    (to: u64, to_ok: Lt(nat(to), n))
+};
+
+// The places i * 40503 % count. 40503 is odd, so with a count that is a
+// power of two they are a permutation; nothing here depends on it.
+places = function (
+    count: u64,
+    some: Lt(0, nat(count)),
+    small: Lt(nat(count), pow2(32)),
+    values: Ref(Array(Place(nat(count)), nat(count))),
+    access: Access(values, [.Uninit; nat(count)]),
+) -> (cells: 0 Array(Place(nat(count)), nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    loop (
+        i: u64 = 0,
+        xs: List(Place(nat(count))) = .Nil,
+        xs_ok: Eq(nat(i), length(xs)),
+        i_ok: Le(nat(i), nat(count)),
+        cells: 0 Array(Place(nat(count)), nat(count)),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Place(nat(count))))),
+        access: Access(values, cells),
+    ) {
+        .Yes = i < count else {
+            .No {
+                spare = data.no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
+                (cells)
+            }
+        };
+        spread = i * 40503;
+        to = spread % count;
+        below = data.rem_below(nat(spread), nat(count), some);
+        value: Place(nat(count)) = (to);
+        mut values[i] = value;
+        after = i + 1;
+        grown = length_append(xs, .Cons(value, .Nil));
+        added = data.snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
+        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(Place(nat(count)))), B = List(Content(Place(nat(count)))));
+        self(i = after, xs = snoc(xs, value), cells_ok = trans(step, added))
+    }
+};
+
+// One round: each word of `from` goes to its place in `to`, as x ^ (x >> 7).
+round = function (
+    count: u64,
+    from: Ref(Array(u64, nat(count))),
+    w: 0 Array(u64, nat(count)),
+    w_filled: Filled(w),
+    w_read: Access(from, w),
+    table: Ref(Array(Place(nat(count)), nat(count))),
+    p: 0 Array(Place(nat(count)), nat(count)),
+    p_filled: Filled(p),
+    p_read: Access(table, p),
+    to: Ref(Array(u64, nat(count))),
+    w2: 0 Array(u64, nat(count)),
+    w2_filled: Filled(w2),
+    w2_access: Access(to, w2),
+) -> (w_read, p_read, w2: 0 Array(u64, nat(count)), w2_filled: Filled(w2), w2_access: Access(to, w2)) {
+    loop (
+        i: u64 = 0,
+        w2: 0 Array(u64, nat(count)),
+        w2_filled: Filled(w2),
+        w2_access: Access(to, w2),
+    ) {
+        .Yes = i < count else { .No { (w2) } };
+        (to = k) = table[i];
+        x = from[i];
+        mut to[k] = x ^ { x >> 7 };
+        self(i = i + 1)
+    }
+};
+
+// `turns` turns over `count` words, and one word after each, added up.
+shuffles = function (
+    host: Host,
+    state: Heap,
+    count: u64,
+    some: Lt(0, nat(count)),
+    small: Lt(nat(count), pow2(32)),
+    turns: u64,
+) -> (host, state, total: u64) {
+    // The block holds the words in two halves.
+    size = 2 * count;
+    .Some(value = (at = words)) = memory.alloc_array(count = size, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    .Some(value = (at = table)) = memory.alloc_array(count, T = Place(nat(count))).made else {
+        .None { match abort(status = 1) { } }
+    };
+    (piece = low) = memory.slice(at = words, from = 0, count);
+    (piece = high) = memory.slice(at = words, from = count, count);
+    // The search cuts the block at `count` and holds the rest with
+    // `size - count` cells, which it does not compare with `count`: the rest
+    // is cut again here, and the law of offsets says where its first range is.
+    (right = upper) = memory.cut(at = words, k = nat(count));
+    memory.cut(at = memory.at_offset(words, nat(count), count = sub(nat(size), nat(count))), k = nat(count), access = upper);
+    law = memory.offset_of_offset(words, nat(count), sub(nat(size), nat(count)), 0, nat(count));
+    (cells = w1, filled = w1_filled) = data.random_u64(count, values = high, seed = 2);
+    (cells = w0, filled = w0_filled) = data.random_u64(count, values = low, seed = 1);
+    (cells = p, filled = p_filled) = places(count, values = table);
+    // A turn is two rounds: from the low half to the high one, and back.
+    done: (
+        total: u64,
+        w: 0 Array(u64, nat(count)),
+        w_access: Access(low, w),
+        w2: 0 Array(u64, nat(count)),
+        w2_access: Access(high, w2),
+    ) = loop (
+        r: u64 = 0,
+        total: u64 = 0,
+        w: 0 Array(u64, nat(count)) = w0,
+        w_filled: Filled(w) = w0_filled,
+        w_access: Access(low, w),
+        w2: 0 Array(u64, nat(count)) = w1,
+        w2_filled: Filled(w2) = w1_filled,
+        w2_access: Access(high, w2),
+    ) {
+        .Yes = r < turns else { .No { (total, w = w, w2 = w2) } };
+        (w2 = high_w, w2_filled = high_filled) = round(
+            count, from = low, table, to = high,
+            w = w, w_filled = w_filled, p = p, p_filled = p_filled, w2 = w2, w2_filled = w2_filled,
+        );
+        (w2 = low_w, w2_filled = low_filled) = round(
+            count, from = high, table, to = low,
+            w = high_w, w_filled = high_filled, p = p, p_filled = p_filled, w2 = w, w2_filled = w_filled,
+        );
+        at = r % count;
+        inside = data.rem_below(nat(r), nat(count), some);
+        seen = low[at];
+        self(
+            r = r + 1,
+            total = add_wrap(a = total, b = seen).sum,
+            w = low_w, w_filled = low_filled, w2 = high_w, w2_filled = high_filled,
+        )
+    };
+    (total) = done;
+    memory.free_array(at = words);
+    memory.free_array(at = table);
+    (total)
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 2) = [65536, 500];
+    (total) = shuffles(count = inputs[0], turns = inputs[1]);
+    close_heap();
+    report.print_hex(value = total);
+};
