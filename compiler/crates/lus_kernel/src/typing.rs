@@ -111,28 +111,63 @@ struct Entry {
 /// How many entries a chunk of [`Entries`] holds.
 const CHUNK: usize = 8;
 
-/// The entries of a context, the first bound first, in chunks that the
-/// contexts made from one another share. A context is pushed once for each
-/// binder it goes under, and the walk changes its position at every erased
-/// argument, so a copy of the whole list there would make a body of `n`
-/// bindings cost `n` squared. A push copies the last chunk and the list of
-/// chunks; a change of one entry copies its chunk and the list. A context
-/// that only changes its position shares the list.
+/// The entries of a context, the first bound first, that the contexts made
+/// from one another share. A context is pushed once for each binder it goes
+/// under, and the walk changes its position at every erased argument, so a
+/// copy of the whole list there would make a body of `n` bindings cost `n`
+/// squared. The first entries are in full chunks, read by their place; the
+/// fewer than [`CHUNK`] after them are a list from the last one, so a push
+/// is one link and copies no entry until the list fills a chunk. A change
+/// of one entry copies its chunk and the list of chunks, or the links from
+/// the last one down to it. A context that only changes its position
+/// shares both.
 #[derive(Clone, Debug, Default)]
 struct Entries {
     chunks: Rc<Vec<Rc<Vec<Entry>>>>,
+    /// The entries after the chunks, the last first.
+    tail: Option<Rc<Link>>,
     len: usize,
 }
 
+/// One entry after the chunks, and the ones before it there.
+#[derive(Clone, Debug)]
+struct Link {
+    entry: Entry,
+    before: Option<Rc<Link>>,
+}
+
 impl Entries {
+    /// How many entries the chunks hold.
+    fn chunked(&self) -> usize {
+        self.chunks.len().saturating_mul(CHUNK)
+    }
+
     fn get(&self, at: usize) -> Option<&Entry> {
-        self.chunks.get(at / CHUNK)?.get(at % CHUNK)
+        if at < self.chunked() {
+            return self.chunks.get(at / CHUNK)?.get(at % CHUNK);
+        }
+        let mut steps = self.len.checked_sub(at.checked_add(1)?)?;
+        let mut link = self.tail.as_deref()?;
+        while steps > 0 {
+            link = link.before.as_deref()?;
+            steps -= 1;
+        }
+        Some(&link.entry)
     }
 
     /// The entry at `at`, to change in this list alone.
     fn get_mut(&mut self, at: usize) -> Option<&mut Entry> {
-        let chunks = Rc::make_mut(&mut self.chunks);
-        Rc::make_mut(chunks.get_mut(at / CHUNK)?).get_mut(at % CHUNK)
+        if at < self.chunked() {
+            let chunks = Rc::make_mut(&mut self.chunks);
+            return Rc::make_mut(chunks.get_mut(at / CHUNK)?).get_mut(at % CHUNK);
+        }
+        let mut steps = self.len.checked_sub(at.checked_add(1)?)?;
+        let mut link = Rc::make_mut(self.tail.as_mut()?);
+        while steps > 0 {
+            link = Rc::make_mut(link.before.as_mut()?);
+            steps -= 1;
+        }
+        Some(&mut link.entry)
     }
 
     fn last_mut(&mut self) -> Option<&mut Entry> {
@@ -140,29 +175,63 @@ impl Entries {
         self.get_mut(last)
     }
 
-    /// These entries and `entry` after them. The list of chunks and a
-    /// copied chunk are made at the size they end with, so a push grows
-    /// neither once it is made.
+    /// These entries and `entry` after them. The entry that fills a chunk
+    /// moves the list into one, made at its full size.
     fn pushed(&self, entry: Entry) -> Self {
-        let mut chunks = Vec::with_capacity(self.chunks.len().saturating_add(1));
-        let mut fresh = Vec::with_capacity(CHUNK);
-        match self.chunks.split_last() {
-            Some((last, before)) if last.len() < CHUNK => {
-                chunks.extend_from_slice(before);
-                fresh.extend_from_slice(last);
-            }
-            _ => chunks.extend_from_slice(&self.chunks),
+        let len = self.len.saturating_add(1);
+        if len - self.chunked() < CHUNK {
+            return Entries {
+                chunks: Rc::clone(&self.chunks),
+                tail: Some(Rc::new(Link {
+                    entry,
+                    before: self.tail.clone(),
+                })),
+                len,
+            };
         }
-        fresh.push(entry);
-        chunks.push(Rc::new(fresh));
+        let mut chunk = Vec::with_capacity(CHUNK);
+        chunk.extend(self.tail_entries().cloned());
+        chunk.push(entry);
+        let mut chunks = Vec::with_capacity(self.chunks.len().saturating_add(1));
+        chunks.extend_from_slice(&self.chunks);
+        chunks.push(Rc::new(chunk));
         Entries {
             chunks: Rc::new(chunks),
-            len: self.len.saturating_add(1),
+            tail: None,
+            len,
         }
     }
 
+    /// The entries after the chunks, the first first. There are fewer than
+    /// [`CHUNK`], so they are gathered in place.
+    fn tail_entries(&self) -> impl Iterator<Item = &Entry> {
+        let mut links: [Option<&Entry>; CHUNK] = [None; CHUNK];
+        let mut link = self.tail.as_deref();
+        for slot in &mut links {
+            let Some(at) = link else {
+                break;
+            };
+            *slot = Some(&at.entry);
+            link = at.before.as_deref();
+        }
+        links.into_iter().rev().flatten()
+    }
+
     fn iter(&self) -> impl Iterator<Item = &Entry> {
-        self.chunks.iter().flat_map(|chunk| chunk.iter())
+        self.chunks
+            .iter()
+            .flat_map(|chunk| chunk.iter())
+            .chain(self.tail_entries())
+    }
+
+    /// True when the two are one list, not two equal ones.
+    fn same(&self, other: &Entries) -> bool {
+        let tails = match (&self.tail, &other.tail) {
+            (None, None) => true,
+            (Some(one), Some(two)) => Rc::ptr_eq(one, two),
+            _ => false,
+        };
+        self.len == other.len && tails && Rc::ptr_eq(&self.chunks, &other.chunks)
     }
 }
 
@@ -221,8 +290,7 @@ impl Context {
     /// True when the two contexts hold one list of locals: the same entries,
     /// not equal ones. One made from the other by a change of position does.
     pub(crate) fn same_locals(&self, other: &Context) -> bool {
-        self.entries.len == other.entries.len
-            && Rc::ptr_eq(&self.entries.chunks, &other.entries.chunks)
+        self.entries.same(&other.entries)
     }
 
     /// The locals in scope, the first bound first.
