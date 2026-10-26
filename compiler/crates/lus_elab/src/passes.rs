@@ -48,14 +48,56 @@ use crate::top::{Declared, Elaboration};
 /// errors in the order a run reports them. What the passes inferred stays in
 /// the run, where the dump reads it.
 pub fn run(run: &mut Elaboration) -> Vec<Diagnostic> {
-    let declared: Vec<Declared> = run.declared().to_vec();
-    let mut found: Vec<Found> = Vec::new();
-    for module in &declared {
-        types_of(run, module, &mut found);
-        globals_of(run, module, &mut found);
+    finish(run, Passed::default())
+}
+
+/// What the passes found in the modules they ran over so far.
+#[derive(Default)]
+pub struct Passed {
+    /// How many modules of the run the passes ran over, in the order the
+    /// modules resolved in.
+    modules: usize,
+    /// What they refused there. It is reported when the run ends, since
+    /// only then is it known which definitions failed.
+    found: Vec<Found>,
+}
+
+/// Runs the passes over each module the run declared since the last call,
+/// as soon as the elaborator leaves it. A module mentions only itself and
+/// the modules before it, so its passes read what they would read at the
+/// end of the run; the one thing that moves is the count of unfoldings,
+/// since elaboration in between empties the shared values of the globals
+/// the passes would reuse. A run made again from the start is passed again
+/// from its first module.
+///
+/// What the passes constrain between universe levels is taken back: the
+/// elaborator judges its levels before the passes, and only the kernel
+/// judges them after, on a graph of its own (`lang.md` 1.4).
+pub fn module(run: &mut Elaboration, passed: &mut Passed) {
+    if run.declared().len() < passed.modules {
+        *passed = Passed::default();
     }
+    let declared: Vec<Declared> = run
+        .declared()
+        .get(passed.modules..)
+        .unwrap_or_default()
+        .to_vec();
+    let levels = run.ctx().levels().mark();
+    for module in &declared {
+        types_of(run, module, &mut passed.found);
+        globals_of(run, module, &mut passed.found);
+    }
+    run.ctx_mut().levels_mut().rewind(levels);
+    passed.modules = run.declared().len();
     run.ctx().free_work();
-    reported(run, found)
+}
+
+/// Runs the passes over the modules left, and gives every error they found
+/// in the order a run reports them.
+pub fn finish(run: &mut Elaboration, passed: Passed) -> Vec<Diagnostic> {
+    let mut passed = passed;
+    module(run, &mut passed);
+    reported(run, passed.found)
 }
 
 /// One thing a pass refused, with the definition it belongs to and the place

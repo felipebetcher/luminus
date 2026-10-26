@@ -196,7 +196,19 @@ pub fn elaborate(session: &Session) -> Elaboration<'_> {
 /// still checks what the source says about the item and keeps the global that
 /// is there.
 pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaboration<'_> {
-    elaborate_all(session, Fuels::default(), prepare)
+    elaborate_all(session, Fuels::default(), prepare, &mut |_| {})
+}
+
+/// [`elaborate`], handing the run to `left` each time a module is left. A
+/// module's terms and its part of the signature are final there: a statement
+/// rewinds and overwrites only what it made itself, and an import is never
+/// elaborated after its importer. A run made again from the start (see
+/// [`elaborate_all`]) hands its first module again.
+pub fn elaborate_each<'s>(
+    session: &'s Session,
+    left: &mut dyn FnMut(&mut Elaboration<'s>),
+) -> Elaboration<'s> {
+    elaborate_all(session, Fuels::default(), |_| {}, left)
 }
 
 /// Elaborates every module of a session, each statement starting from the
@@ -204,7 +216,7 @@ pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaborat
 /// more has nothing to take back, and makes what a run that took its
 /// attempts back made.
 pub fn elaborate_from<'s>(session: &'s Session, fuels: &Fuels) -> Elaboration<'s> {
-    elaborate_all(session, fuels.clone(), |_| {})
+    elaborate_all(session, fuels.clone(), |_| {}, &mut |_| {})
 }
 
 /// [`elaborate_from`], with the context set up by `prepare` first, as
@@ -214,7 +226,7 @@ pub fn elaborate_from_with<'s>(
     fuels: &Fuels,
     prepare: impl Fn(&mut Ctx),
 ) -> Elaboration<'s> {
-    elaborate_all(session, fuels.clone(), prepare)
+    elaborate_all(session, fuels.clone(), prepare, &mut |_| {})
 }
 
 /// The run itself. In a cycle of forward declarations a definition may call
@@ -222,11 +234,16 @@ pub fn elaborate_from_with<'s>(
 /// `lang.md` 1.3). The run is then made again with that member an action
 /// from its declaration on, so that the call is bound in front of its
 /// statement as any call of an action is. Actions only grow, so this ends.
-fn elaborate_all(session: &Session, given: Fuels, prepare: impl Fn(&mut Ctx)) -> Elaboration<'_> {
+fn elaborate_all<'s>(
+    session: &'s Session,
+    given: Fuels,
+    prepare: impl Fn(&mut Ctx),
+    left: &mut dyn FnMut(&mut Elaboration<'s>),
+) -> Elaboration<'s> {
     let mut given = given;
     let mut actions = BTreeSet::new();
     loop {
-        let run = elaborate_once(session, given, actions.clone(), &prepare);
+        let run = elaborate_once(session, given, actions.clone(), &prepare, left);
         if run.late_actions.is_subset(&actions) {
             return run;
         }
@@ -241,6 +258,7 @@ fn elaborate_once<'s>(
     given: Fuels,
     given_actions: BTreeSet<ItemRef>,
     prepare: &impl Fn(&mut Ctx),
+    left: &mut dyn FnMut(&mut Elaboration<'s>),
 ) -> Elaboration<'s> {
     let mut run = Elaboration {
         ctx: Ctx::new(session),
@@ -272,6 +290,7 @@ fn elaborate_once<'s>(
             globals: (first_global, last_global),
             type_cons: (first_type_con, last_type_con),
         });
+        left(&mut run);
     }
     universe_cycle(&mut run);
     // A `pub` signature names `pub` things, which only the whole run can say
