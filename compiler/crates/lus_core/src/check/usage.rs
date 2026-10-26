@@ -62,7 +62,7 @@
 use std::rc::Rc;
 
 use super::action::{binds_a_new_value, call_in_erased};
-use super::atomic::{self, Binder, Call, Function, Runs, Seen, Taken, is_opened};
+use super::atomic::{self, Binder, Call, Function, FunctionAt, Runs, Seen, Taken, is_opened};
 use super::chosen::{chosen, holds_chosen, in_the_program, on_no_definition};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
 use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
@@ -731,7 +731,7 @@ impl<'a> Walk<'a> {
             Term::Let(id) => self.binding(id, origin, scale, next),
             Term::Match(id) => self.match_on(id, origin, scale, next),
             Term::Lam(telescope, body) => {
-                self.lam((telescope, body), origin, scale, expected, next)?;
+                self.lam(term, (telescope, body), origin, scale, expected, next)?;
                 Ok(Flow::Normal)
             }
             Term::Fix(id) => {
@@ -1492,7 +1492,7 @@ impl<'a> Walk<'a> {
     /// it, gives one (`lang.md` 4.8). `origin` is where the function stands.
     fn see_function(
         &mut self,
-        body: TermId,
+        at: FunctionAt,
         here: usize,
         (result, origin): (Option<&Value>, Origin),
         rec: u32,
@@ -1523,9 +1523,7 @@ impl<'a> Walk<'a> {
             _ => None,
         };
         self.seen.any = self.seen.any || !binders.is_empty() || gives.is_some();
-        self.seen
-            .functions
-            .insert(body, Function { binders, gives });
+        self.seen.functions.insert(at, Function { binders, gives });
         Ok(())
     }
 
@@ -2168,6 +2166,7 @@ impl<'a> Walk<'a> {
     /// a token gives it in a tracked position (`lang.md` 1.2).
     fn lam(
         &mut self,
+        node: TermId,
         (telescope, body): (TelescopeId, TermId),
         origin: Origin,
         scale: Class,
@@ -2218,7 +2217,8 @@ impl<'a> Walk<'a> {
         };
         // An erased function runs nothing.
         if !matches!(expected, Some((_, PiClass::Zero))) {
-            self.see_function(body, here, (result.as_ref(), origin), rec)?;
+            let at = FunctionAt::Lam(node);
+            self.see_function(at, here, (result.as_ref(), origin), rec)?;
         }
         // The result a global declares stands under the binders of the
         // function its body is. They are held as the body holds them, so a
@@ -3100,7 +3100,7 @@ impl<'a> Walk<'a> {
             self.result_in_program(&result, data.result, origin, rec)?;
         }
         if data.kind == FixKind::Function {
-            self.see_function(data.body, here, (Some(&result), origin), rec)?;
+            self.see_function(FunctionAt::Fix(id), here, (Some(&result), origin), rec)?;
         }
         let position = self.result_position(Some(&result))?;
         let self_level = self.push_binder(self_ty, (Class::Many, data.name, origin));
@@ -3193,13 +3193,13 @@ impl<'a> Walk<'a> {
             };
             self.seen.matches.insert(id, taken);
         }
-        self.branches(&data, (&path, class, tail), origin, scale, rec)
+        self.branches((id, &data), (&path, class, tail), origin, scale, rec)
     }
 
     /// The branches of a `match`, once its scrutinee is read.
     fn branches(
         &mut self,
-        data: &MatchData,
+        (id, data): (MatchId, &MatchData),
         (path, class, tail): (&Path, Class, Tail),
         origin: Origin,
         scale: Class,
@@ -3285,7 +3285,7 @@ impl<'a> Walk<'a> {
         let mut joined: Option<(Vec<Tree>, Origin)> = None;
         // Control gets past the `match` when it gets past one branch of it.
         let mut flows = Flow::Neutral;
-        for branch in &written {
+        for (place, branch) in written.iter().enumerate() {
             let stands = self.origin_of(branch.body);
             let taking = Taking {
                 path,
@@ -3296,7 +3296,7 @@ impl<'a> Walk<'a> {
             };
             let (delta, flow) = self.branch(data, branch, &taking, scale, rec)?;
             if flow == Flow::Neutral {
-                self.seen.stops.insert(branch.body);
+                self.seen.stops.insert((id, count(place)));
             }
             let delta = excuse(delta, flow, rec)?;
             joined = Some(fold(joined, delta, stands, rec)?);
@@ -3311,7 +3311,7 @@ impl<'a> Walk<'a> {
             self.tail = tail;
             let flow = self.count(default, scale, rec)?;
             if flow == Flow::Neutral {
-                self.seen.stops.insert(default);
+                self.seen.stops.insert((id, count(written.len())));
             }
             let delta = self.take_trees(width);
             self.put_trees(saved);

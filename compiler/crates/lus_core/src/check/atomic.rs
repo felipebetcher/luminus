@@ -36,6 +36,7 @@
 
 use super::{CheckCode, CheckError, Datum};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
+use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, force_at};
 use crate::ids::{FixId, Lvl, MatchId, Origin, TermId};
@@ -154,6 +155,17 @@ pub struct Function {
     pub gives: Option<Origin>,
 }
 
+/// A function that runs: a lambda, by its node, or a local function. Its
+/// body alone does not name it, since two functions may hold one body
+/// under other binders.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum FunctionAt {
+    /// A lambda.
+    Lam(TermId),
+    /// A local function.
+    Fix(FixId),
+}
+
 /// What the walk of usage saw of one definition. A node it did not write
 /// down is erased or in a tracked function, and nothing in it runs.
 #[derive(Clone, Debug, Default)]
@@ -168,10 +180,12 @@ pub struct Seen {
     /// end of the frame of each local cell, by its node: where it stands,
     /// and what LUS4024 says of it.
     pub cells: BTreeMap<TermId, (Origin, &'static str)>,
-    /// Each function that runs, by its body.
-    pub functions: BTreeMap<TermId, Function>,
-    /// The bodies of the branches that control never gets past.
-    pub stops: BTreeSet<TermId>,
+    /// Each function that runs.
+    pub functions: BTreeMap<FunctionAt, Function>,
+    /// The branches that control never gets past, by their `match` and
+    /// their place in it, the catch-all after every written branch. A body
+    /// alone does not name a branch, since two branches may hold one body.
+    pub stops: BTreeSet<(MatchId, u32)>,
     /// Whether an `Opened` of an `.Atomic` or a `.Sequential` invariant was
     /// met at all. Without one there is nothing to follow.
     pub any: bool,
@@ -305,7 +319,7 @@ impl Follow<'_> {
             Term::Fix(id) => self.fix(id, open, next),
             // A function value runs where it is called. It captures no
             // `Opened`, so its body starts with those its binders bring.
-            Term::Lam(_, body) => self.function(body, next),
+            Term::Lam(_, body) => self.function(FunctionAt::Lam(term), body, next),
             Term::Tuple(_, fields) => self.each(fields, open, next),
             Term::List(_, items) => self.each(items, open, next),
             Term::Repeat(_, item, _) => self.term(item, open, next),
@@ -561,10 +575,10 @@ impl Follow<'_> {
             .chain(data.default)
             .collect();
         let mut after: Option<Held> = None;
-        for body in bodies {
+        for (place, body) in bodies.into_iter().enumerate() {
             let mut inside = open.clone();
             self.term(body, &mut inside, rec)?;
-            if seen.stops.contains(&body) {
+            if seen.stops.contains(&(id, count(place))) {
                 continue;
             }
             match &mut after {
@@ -596,7 +610,7 @@ impl Follow<'_> {
                 self.refuse(open, origin, LOOP);
                 self.term(data.body, open, rec)
             }
-            FixKind::Function => self.function(data.body, rec),
+            FixKind::Function => self.function(FunctionAt::Fix(id), data.body, rec),
         }
     }
 
@@ -604,9 +618,9 @@ impl Follow<'_> {
     /// a tracked function takes or gives one (`lang.md` 4.8): one that runs
     /// with an `Opened` among its binders or in its result is refused where
     /// it is declared, and its body is not followed.
-    fn function(&mut self, body: TermId, rec: u32) -> Result<(), CoreError> {
+    fn function(&mut self, at: FunctionAt, body: TermId, rec: u32) -> Result<(), CoreError> {
         let seen = self.seen;
-        let Some(function) = seen.functions.get(&body) else {
+        let Some(function) = seen.functions.get(&at) else {
             return Ok(());
         };
         if let Some(binder) = function.binders.first() {
