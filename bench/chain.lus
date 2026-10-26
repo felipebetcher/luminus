@@ -1,0 +1,106 @@
+// chain.lus
+// A linked stack of std/chain.lus: a million numbers pushed and popped, 30
+// times. Each push is a malloc and each pop a free, as in C.
+//
+// chain.lus gives no walk over a stack that keeps it: its chain of tokens is
+// private, so what reads a node is `pop`. So the program measures what a
+// stack does, the allocator with it.
+//
+// What the types say and C does not: a pop is only of a stack that holds an
+// item, so no pop reads a null head; every node is freed, since a stack
+// that still holds one cannot be dropped; and the sum of the items does not
+// wrap.
+
+(Host, abort, open_heap, close_heap) = std.effects;
+chain = std.chain;
+(Stack) = std.chain;
+report = bench.report;
+
+// A list of length zero is empty.
+nil_of = function (items: List(u64), none: Eq(length(items), 0)) -> Eq(items, .Nil) {
+    match items {
+        .Nil { .Refl }
+        .Cons(head, tail) { absurd() }
+    }
+};
+
+// The first item of a list and the rest. They are read only where the list
+// is not empty, and `unfold` says that it is the two.
+first_of = 0 function (items: List(u64)) -> u64 {
+    match items {
+        .Nil { 0 }
+        .Cons(head, tail) { head }
+    }
+};
+
+rest_of = function (items: List(u64)) -> List(u64) {
+    match items {
+        .Nil { .Nil }
+        .Cons(head, tail) { tail }
+    }
+};
+
+unfold = function (items: List(u64), some: Lt(0, length(items)))
+    -> Eq(items, .Cons(first_of(items), rest_of(items))) {
+    match items {
+        .Nil { absurd() }
+        .Cons(head, tail) { .Refl }
+    }
+};
+
+shorter = function (items: List(u64), some: Lt(0, length(items)))
+    -> Eq(length(items), .Succ(length(rest_of(items)))) {
+    match items {
+        .Nil { absurd() }
+        .Cons(head, tail) { .Refl }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 2) = [1000000, 30];
+    count = inputs[0];
+    passes = inputs[1];
+    total: u64 = loop (p: u64 = 0, total: u64 = 0) {
+        .Yes = p < passes else { .No { total } };
+        // The numbers below `count`, the last on top. `items` is found from
+        // the type of the stack at each turn.
+        full: (items: List(u64), long: Eq(length(items), nat(count)), stack: Stack(items)) = loop (
+            k: u64 = 0,
+            items: List(u64),
+            long: Eq(length(items), nat(k)),
+            k_ok: Le(nat(k), nat(count)),
+            stack: Stack(items) = chain.empty(),
+        ) {
+            .Yes = k < count else { .No { (stack, items = items) } };
+            match chain.push(stack, item = k).pushed {
+                .Ok(value = longer) { self(k = k + 1, stack = longer) }
+                .Error { match abort(status = 1) { } }
+            }
+        };
+        (stack = pushed) = full;
+        // Each pop is of a stack that holds `n` items, more than none.
+        summed: u64 = loop (
+            n: u64 = count,
+            items: List(u64) = full.items,
+            long: Eq(length(items), nat(n)),
+            stack: Stack(items) = pushed,
+            sum: u64 = 0,
+        ) {
+            .Yes = 0 < n else {
+                .No {
+                    empty = cast(value = stack, Family = function (l) { Stack(l) }, eq = nil_of(_, items = items));
+                    chain.free(stack = empty);
+                    sum
+                }
+            };
+            whole = cast(value = stack, Family = function (l) { Stack(l) }, eq = unfold(_, items = items));
+            less = shorter(items, _);
+            (got, stack = rest) = chain.pop(stack = whole);
+            self(n = n - 1, stack = rest, sum = add_wrap(a = sum, b = got).sum, items = rest_of(items))
+        };
+        self(p = p + 1, total = add_wrap(a = total, b = summed).sum)
+    };
+    close_heap();
+    report.print_hex(value = total);
+};

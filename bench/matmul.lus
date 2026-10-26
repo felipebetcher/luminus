@@ -1,0 +1,136 @@
+// matmul.lus
+// Dense matrix product: 128 by 128 words, 600 times, each time with one
+// number of the left matrix changed. The arithmetic wraps, as C's unsigned
+// arithmetic does, and is written so: `mul_wrap` and `add_wrap`.
+//
+// What the types say and C does not: each index is inside its block. A
+// matrix is a block of 128 * 128 words, row after row, so the index of row
+// `i` and column `k` is `i * 128 + k`. The width is a literal, in C too, so
+// the product is by a literal and 3.1 bounds the index (lang.md 3.1): a
+// width that is a variable would make it a product of two variables, which
+// takes a lemma.
+
+memory = std.memory;
+(Ref, Access) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+data = bench.data;
+report = bench.report;
+
+// Every word of the block is 0.
+zero = function (
+    count: u64,
+    values: Ref(Array(u64, nat(count))),
+    given: 0 Array(u64, nat(count)),
+    given_filled: Filled(given),
+    whole: Access(values, given),
+) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    loop (
+        i: u64 = 0,
+        cells: 0 Array(u64, nat(count)),
+        filled: Filled(cells),
+        access: Access(values, cells),
+    ) {
+        .Yes = i < count else { .No { (cells) } };
+        mut values[i] = 0;
+        self(i = i + 1)
+    }
+};
+
+// out = left * right, by rows of `out`: for each i and k, row k of `right`
+// times left[i][k] is added to row i of `out`, which reads both in order.
+product = function (
+    count: u64,
+    count_ok: Eq(nat(count), 16384),
+    left: Ref(Array(u64, nat(count))),
+    first: 0 Array(u64, nat(count)),
+    first_filled: Filled(first),
+    read_a: Access(left, first),
+    right: Ref(Array(u64, nat(count))),
+    second: 0 Array(u64, nat(count)),
+    second_filled: Filled(second),
+    read_b: Access(right, second),
+    out: Ref(Array(u64, nat(count))),
+    given: 0 Array(u64, nat(count)),
+    given_filled: Filled(given),
+    whole: Access(out, given),
+) -> (read_a, read_b, cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(out, cells)) {
+    (cells = zeros, filled = zeros_filled) = zero(count, values = out, given = given, given_filled = given_filled);
+    loop rows (
+        i: u64 = 0,
+        cells: 0 Array(u64, nat(count)) = zeros,
+        filled: Filled(cells) = zeros_filled,
+        access: Access(out, cells),
+    ) {
+        .Yes = i < 128 else { .No { (cells) } };
+        // The access to `out` is a state of each loop that writes through it.
+        loop terms (
+            k: u64 = 0,
+            row: 0 Array(u64, nat(count)),
+            row_filled: Filled(row),
+            row_access: Access(out, row),
+        ) {
+            .Yes = k < 128 else { .No { rows(i = i + 1) } };
+            factor = left[i * 128 + k];
+            loop (
+                j: u64 = 0,
+                sums: 0 Array(u64, nat(count)),
+                sums_filled: Filled(sums),
+                sums_access: Access(out, sums),
+            ) {
+                .Yes = j < 128 else { .No { terms(k = k + 1) } };
+                at = i * 128 + j;
+                mut out[at] = add_wrap(a = out[at], b = mul_wrap(a = factor, b = right[k * 128 + j]).product).sum;
+                self(j = j + 1)
+            }
+        }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 2) = [16384, 600];
+    count = inputs[0];
+    passes = inputs[1];
+    .Some(value = (at = left)) = memory.alloc_array(count, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    .Some(value = (at = right)) = memory.alloc_array(count, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    .Some(value = (at = out)) = memory.alloc_array(count, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    (cells = first, filled = first_filled) = data.random_u64(count, values = left, seed = 1);
+    (cells = second, filled = second_filled) = data.random_u64(count, values = right, seed = 2);
+    (cells = c, filled = c_filled) = data.random_u64(count, values = out, seed = 3);
+    done: (
+        total: u64,
+        first: 0 Array(u64, nat(count)),
+        first_filled: Filled(first),
+        read_a: Access(left, first),
+        c: 0 Array(u64, nat(count)),
+        c_filled: Filled(c),
+        access: Access(out, c),
+    ) = loop (
+        p: u64 = 0,
+        total: u64 = 0,
+        first: 0 Array(u64, nat(count)),
+        first_filled: Filled(first),
+        read_a: Access(left, first),
+        c: 0 Array(u64, nat(count)),
+        c_filled: Filled(c),
+        access: Access(out, c),
+    ) {
+        .Yes = p < passes else { .No { (total, first = first, c = c) } };
+        (cells = made, filled = made_filled) = product(count, left, right, out, first = first, first_filled = first_filled, second = second, second_filled = second_filled, given = c, given_filled = c_filled);
+        next = total ^ out[p * 7919 % count];
+        mut left[p % count] = next;
+        self(p = p + 1, total = next, c = made, c_filled = made_filled)
+    };
+    (total) = done;
+    memory.free_array(at = left);
+    memory.free_array(at = right);
+    memory.free_array(at = out);
+    close_heap();
+    report.print_hex(value = total);
+};

@@ -1,0 +1,103 @@
+// trees.lus
+// Binary trees, as the Benchmarks Game has them: a perfect tree of depth 16
+// is made, node by node, walked to count its nodes, and freed, 160 times.
+// Each node is a malloc and a free, as in C.
+//
+// A node holds the addresses of its two children, and no right to them: the
+// rights are in Holds, a token beside the root that holds the access and the
+// Alloc of every node, as chain.lus of the library holds those of a stack.
+//
+// What the types say and C does not: a walk reads only nodes that are there,
+// and frees each one once; a tree that is still held cannot be dropped, so
+// every node is freed; the recursion ends, by the depth where it makes a tree
+// and by the tree itself where it walks one.
+
+memory = std.memory;
+(Ref, Access, Alloc, Heap) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+report = bench.report;
+
+Node = type {
+    Node(left: Option(Ref(Self)), right: Option(Ref(Self))),
+};
+
+// The tokens of the tree at `root`: none for no tree, and for a node its
+// access, its Alloc and the tokens of its two subtrees.
+Holds = tracked type (root: Option(Ref(Node))) {
+    Leaf: Self(.None),
+    Branch(
+        p: 0 Ref(Node),
+        left: 0 Option(Ref(Node)),
+        right: 0 Option(Ref(Node)),
+        access: Access(p, .Node(left, right)),
+        alloc: Alloc(p),
+        lower: Self(left),
+        upper: Self(right),
+    ): Self(.Some(value = p)),
+};
+
+// A node, and below it two trees of `depth - 1`, down to nodes with no
+// children at depth 0. With no memory the program stops. The fuel is
+// written: the measure the checker would find is the same, `nat(depth)`.
+make = function (host: Host, state: Heap, depth: u64, fuel: Acc(Lt, nat(depth)) = wf_nat())
+    -> (host, state, tree: Option(Ref(Node)), holds: Holds(tree)) {
+    .Some(value = (at = p)) = memory.alloc(T = Node).made else {
+        .None { match abort(status = 1) { } }
+    };
+    match depth == 0 {
+        .Yes {
+            mut p.deref = .Node(left = .None, right = .None);
+            (tree = .Some(value = p), holds = .Branch(lower = .Leaf, upper = .Leaf))
+        }
+        .No {
+            (tree = l, holds = below_left) = self(depth = depth - 1, fuel = fuel.below(_));
+            (tree = r, holds = below_right) = self(depth = depth - 1, fuel = fuel.below(_));
+            mut p.deref = .Node(left = l, right = r);
+            (tree = .Some(value = p), holds = .Branch(lower = below_left, upper = below_right))
+        }
+    }
+};
+
+// The nodes of the tree, which comes back as it was.
+check = function (tree: Option(Ref(Node)), holds: Holds(tree)) -> (count: u64, holds: Holds(tree)) {
+    .Some(value = p) = tree else {
+        .None {
+            .Leaf = holds;
+            (count = 0, holds = .Leaf)
+        }
+    };
+    .Branch(lower = lower, upper = upper) = holds;
+    (count = left_count, holds = back_left) = self(tree = p.left, holds = lower);
+    (count = right_count, holds = back_right) = self(tree = p.right, holds = upper);
+    (count = add_wrap(a = add_wrap(a = left_count, b = right_count).sum, b = 1).sum, holds = .Branch(lower = back_left, upper = back_right))
+};
+
+// Every node is freed: the children are read, the node freed, and then each
+// subtree.
+release = function (state: Heap, tree: Option(Ref(Node)), holds: Holds(tree)) -> (state) {
+    .Some(value = p) = tree else {
+        .None { .Leaf = holds; }
+    };
+    .Branch(lower = lower, upper = upper) = holds;
+    l = p.left;
+    r = p.right;
+    memory.free(at = p);
+    self(tree = l, holds = lower);
+    self(tree = r, holds = upper);
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 2) = [16, 160];
+    depth = inputs[0];
+    passes = inputs[1];
+    total: u64 = loop (p: u64 = 0, total: u64 = 0) {
+        .Yes = p < passes else { .No { total } };
+        (tree, holds = holds) = make(depth);
+        (count, holds = back) = check(tree, holds = holds);
+        release(tree, holds = back);
+        self(p = p + 1, total = add_wrap(a = total, b = count).sum)
+    };
+    close_heap();
+    report.print_hex(value = total);
+};

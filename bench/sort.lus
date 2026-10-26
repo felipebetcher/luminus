@@ -1,0 +1,154 @@
+// sort.lus
+// Heapsort of 65,536 random words, 150 times, each time over new words.
+//
+// What the types say and C does not: each index is inside the block, among
+// them the children 2 * root + 1 and 2 * root + 2, which the loop proves below
+// `end` before it reads them; the sums that make them do not wrap; and the
+// sift ends, since the root goes down the heap at each turn.
+
+memory = std.memory;
+(Ref, Access) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+data = bench.data;
+report = bench.report;
+
+// New numbers of the generator over the whole block.
+scramble = function (
+    count: u64,
+    values: Ref(Array(u64, nat(count))),
+    given: 0 Array(u64, nat(count)),
+    given_filled: Filled(given),
+    whole: Access(values, given),
+    seed: u64,
+) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    loop (
+        i: u64 = 0,
+        x = seed,
+        cells: 0 Array(u64, nat(count)),
+        filled: Filled(cells),
+        access: Access(values, cells),
+    ) {
+        .Yes = i < count else { .No { (cells) } };
+        y = data.next(x);
+        mut values[i] = y;
+        self(i = i + 1, x = y)
+    }
+};
+
+// The number at `start` goes down the heap of the cells below `end` until
+// neither child is above it. The measure is written: what goes down is
+// `end - root`, and the checker does not find it from the tests, which are on
+// the children (lang.md 2.14).
+sift = function (
+    count: u64,
+    small: Lt(nat(count), pow2(62)),
+    values: Ref(Array(u64, nat(count))),
+    given: 0 Array(u64, nat(count)),
+    given_filled: Filled(given),
+    whole: Access(values, given),
+    start: u64,
+    end: u64,
+    end_ok: Le(nat(end), nat(count)),
+    start_ok: Lt(nat(start), nat(end)),
+) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    loop (
+        root: u64 = start,
+        root_ok: Lt(nat(root), nat(end)),
+        fuel = wf_nat(n = sub(nat(end), nat(root))),
+        cells: 0 Array(u64, nat(count)),
+        filled: Filled(cells),
+        access: Access(values, cells),
+    ) {
+        child = 2 * root + 1;
+        .Yes = child < end else { .No { (cells) } };
+        larger: (index: u64, inside: Lt(nat(index), nat(end)), below: Lt(nat(root), nat(index))) =
+            match child + 1 < end {
+                .Yes {
+                    match values[child] < values[child + 1] {
+                        .Yes { (index = child + 1) }
+                        .No { (index = child) }
+                    }
+                }
+                .No { (index = child) }
+            };
+        top = values[root];
+        under = values[larger.index];
+        match top < under {
+            .Yes {
+                mut values[root] = under;
+                mut values[larger.index] = top;
+                self(root = larger.index, fuel = fuel.below(_))
+            }
+            .No { (cells) }
+        }
+    }
+};
+
+heap_sort = function (
+    count: u64,
+    small: Lt(nat(count), pow2(62)),
+    values: Ref(Array(u64, nat(count))),
+    given: 0 Array(u64, nat(count)),
+    given_filled: Filled(given),
+    whole: Access(values, given),
+) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    // The heap: each cell from the last parent to the first goes down.
+    heap: (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) = loop (
+        k: u64 = count / 2,
+        k_ok: Le(nat(k), div(nat(count), 2)),
+        cells: 0 Array(u64, nat(count)),
+        filled: Filled(cells),
+        access: Access(values, cells),
+    ) {
+        .Yes = 0 < k else { .No { (cells) } };
+        start = k - 1;
+        (cells = sifted, filled = sifted_filled) = sift(count, values, start, end = count);
+        self(k = start)
+    };
+    (cells = built, filled = built_filled) = heap;
+    // The top of the heap goes behind it, and what was last goes down.
+    loop (
+        end: u64 = count,
+        end_ok: Le(nat(end), nat(count)),
+        cells: 0 Array(u64, nat(count)) = built,
+        filled: Filled(cells) = built_filled,
+        access: Access(values, cells),
+    ) {
+        .Yes = 1 < end else { .No { (cells) } };
+        last = end - 1;
+        top = values[0];
+        mut values[0] = values[last];
+        mut values[last] = top;
+        (cells = sifted, filled = sifted_filled) = sift(count, values, start = 0, end = last);
+        self(end = last)
+    }
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 2) = [65536, 150];
+    count = inputs[0];
+    passes = inputs[1];
+    .Some(value = (at = values)) = memory.alloc_array(count, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    (cells = start, filled = start_filled) = data.random_u64(count, values, seed = 1);
+    done: (total: u64, cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) = loop (
+        p: u64 = 0,
+        total: u64 = 0,
+        cells: 0 Array(u64, nat(count)) = start,
+        filled: Filled(cells) = start_filled,
+        access: Access(values, cells),
+    ) {
+        .Yes = p < passes else { .No { (total, cells = cells) } };
+        (cells = mixed, filled = mixed_filled) = scramble(count, values, seed = p);
+        (cells = sorted, filled = sorted_filled) = heap_sort(count, values, given = mixed, given_filled = mixed_filled);
+        a = values[p * 7919 % count];
+        b = values[count / 2];
+        self(p = p + 1, total = total ^ a ^ b)
+    };
+    (total) = done;
+    memory.free_array(at = values);
+    close_heap();
+    report.print_hex(value = total);
+};
