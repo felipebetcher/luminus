@@ -60,7 +60,11 @@ pub fn quote_at(
 /// The terms quoted lately, so that what is quoted again gives back the
 /// term it gave, which no one changes once it is written. A value is quoted
 /// again where it is passed around: a hypothesis for each candidate of a
-/// search, a type each time a check asks whether it is known.
+/// search, a type each time a check asks whether it is known. A closure
+/// with an empty environment is quoted part by part, and its parts are
+/// terms shared by others: the type of a metavariable is a `Pi` over the
+/// types of the locals in scope, written once for every metavariable made
+/// there.
 ///
 /// What a term quotes to rests on more than what is quoted: the solutions
 /// of the metas, the local definitions in force, the module whose
@@ -79,6 +83,8 @@ pub(crate) struct Quoted {
     /// identity is the address of from being freed and their addresses
     /// from being reused.
     values: HashMap<ValueKey, (Kept, Value), IdHash>,
+    /// By term, for the parts of a closure with an empty environment.
+    closed: HashMap<ClosedKey, Kept, IdHash>,
 }
 
 /// What every term kept was quoted under.
@@ -93,6 +99,16 @@ pub(crate) struct Under {
 struct ValueKey {
     value: Identity,
     depth: Lvl,
+    mode: QuoteMode,
+}
+
+/// A term under `count` fresh variables, the first at level `depth`, that
+/// reads no other variable.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct ClosedKey {
+    term: TermId,
+    depth: Lvl,
+    count: u32,
     mode: QuoteMode,
 }
 
@@ -123,6 +139,9 @@ impl Quoted {
             self.under = Some(under);
             if !self.values.is_empty() {
                 self.values.clear();
+            }
+            if !self.closed.is_empty() {
+                self.closed.clear();
             }
         }
     }
@@ -233,6 +252,46 @@ fn quote_kept(
         cx.quoted_mut().values.insert(key, (kept, value.clone()));
     }
     Ok(term)
+}
+
+/// A part of a closure with an empty environment, `term` under `count`
+/// fresh variables from level `depth`, evaluated in `env` that holds them.
+/// It names only variables its own binders open, which every `Vars`
+/// writes as one of the context, so it is the same term for any of them.
+#[allow(clippy::too_many_arguments)]
+fn quote_closed(
+    cx: &mut Cx,
+    env: &Env,
+    depth: Lvl,
+    count: u32,
+    term: TermId,
+    mode: QuoteMode,
+    (eval_rec, rec): (u32, u32),
+) -> Result<TermId, CoreError> {
+    let level = Lvl(depth.0.saturating_add(count));
+    let written = |cx: &mut Cx| {
+        let value = eval_at(cx, env, term, eval_rec)?;
+        quote_in(cx, Here, level, &value, mode, rec)
+    };
+    let key = ClosedKey {
+        term,
+        depth,
+        count,
+        mode,
+    };
+    let Some((quoted, now)) = kept_now(cx) else {
+        return written(cx);
+    };
+    if let Some(kept) = quoted.closed.get(&key).copied()
+        && let Some(term) = kept.give(cx, now, rec)
+    {
+        return Ok(term);
+    }
+    let (written, kept) = watched(cx, rec, written)?;
+    if let Some(kept) = kept {
+        cx.quoted_mut().closed.insert(key, kept);
+    }
+    Ok(written)
 }
 
 /// The term of a value of a context of `depth` binders, written under `to`
@@ -365,15 +424,11 @@ fn quote_in<V: Vars>(
         }
         Value::Sort(level, class) => Ok(add(cx, Term::Sort(*level, *class))),
         Value::Pi(closure, class) => {
-            let (telescope, fresh, level) = quote_telescope(cx, vars, depth, closure, mode, next)?;
-            let body = close_body(cx, closure, &fresh, rec)?;
-            let body = quote_in(cx, vars, level, &body, mode, next)?;
+            let (telescope, body) = quote_closure(cx, vars, depth, closure, mode, rec)?;
             Ok(add(cx, Term::Pi(telescope, body, *class)))
         }
         Value::Lam(closure) => {
-            let (telescope, fresh, level) = quote_telescope(cx, vars, depth, closure, mode, next)?;
-            let body = close_body(cx, closure, &fresh, rec)?;
-            let body = quote_in(cx, vars, level, &body, mode, next)?;
+            let (telescope, body) = quote_closure(cx, vars, depth, closure, mode, rec)?;
             Ok(add(cx, Term::Lam(telescope, body)))
         }
         // A tuple type is its telescope: its closure has no body of its own.
@@ -678,6 +733,28 @@ fn quote_spine<V: Vars>(
     Ok(current)
 }
 
+/// The telescope and the body of a `Pi` or a `Lam` met at depth `rec`.
+fn quote_closure<V: Vars>(
+    cx: &mut Cx,
+    vars: V,
+    depth: Lvl,
+    closure: &Closure,
+    mode: QuoteMode,
+    rec: u32,
+) -> Result<(TelescopeId, TermId), CoreError> {
+    let next = rec.saturating_add(1);
+    let (telescope, fresh, level) = quote_telescope(cx, vars, depth, closure, mode, next)?;
+    if closure.env.is_empty() {
+        let env = Env::empty().extend(fresh);
+        let count = level.0.saturating_sub(depth.0);
+        let body = quote_closed(cx, &env, depth, count, closure.body, mode, (rec, next))?;
+        return Ok((telescope, body));
+    }
+    let body = close_body(cx, closure, &fresh, rec)?;
+    let body = quote_in(cx, vars, level, &body, mode, next)?;
+    Ok((telescope, body))
+}
+
 /// The binders of a closure's telescope over fresh variables, each type under
 /// the ones before it. It gives the new telescope, the fresh variable of each
 /// binder, and the depth under all of them.
@@ -693,6 +770,10 @@ fn quote_telescope<V: Vars>(
     let fresh: Vec<Value> = (0..count)
         .map(|step| Value::var(Lvl(depth.0.saturating_add(step))))
         .collect();
+    if closure.env.is_empty() {
+        let id = closed_telescope(cx, depth, closure.telescope, &fresh, mode, rec)?;
+        return Ok((id, fresh, Lvl(depth.0.saturating_add(count))));
+    }
     let open = open_telescope(cx, closure, &fresh, rec)?;
     let mut out = Vec::with_capacity(open.len());
     let mut level = depth;
@@ -715,6 +796,47 @@ fn quote_telescope<V: Vars>(
     }
     let id = cx.store_mut().add_telescope(&out);
     Ok((id, fresh, level))
+}
+
+/// [`quote_telescope`] of a closure with an empty environment, binder by
+/// binder, each from the terms kept.
+fn closed_telescope(
+    cx: &mut Cx,
+    depth: Lvl,
+    telescope: TelescopeId,
+    fresh: &[Value],
+    mode: QuoteMode,
+    rec: u32,
+) -> Result<TelescopeId, CoreError> {
+    let binders = cx
+        .store()
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut out = Vec::with_capacity(binders.len());
+    let mut env = Env::empty();
+    for (count, (binder, value)) in (0u32..).zip(binders.iter().zip(fresh)) {
+        let ty = quote_closed(cx, &env, depth, count, binder.ty, mode, (rec, rec))?;
+        let default = match binder.default {
+            Some(default) => Some(quote_closed(
+                cx,
+                &env,
+                depth,
+                count,
+                default,
+                mode,
+                (rec, rec),
+            )?),
+            None => None,
+        };
+        out.push(Binder {
+            ty,
+            default,
+            ..*binder
+        });
+        env = env.push(value.clone());
+    }
+    Ok(cx.store_mut().add_telescope(&out))
 }
 
 /// A local function, built again over a fresh variable for each of its binders
@@ -940,6 +1062,34 @@ mod tests {
         let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         assert!(first.is_ok());
         assert_eq!(first, again);
+    }
+
+    #[test]
+    fn a_type_shared_by_two_closed_closures_is_written_once() {
+        let mut cx = Cx::default();
+        let ty = add(&mut cx, Term::Integer(IntegerType::U64, 5));
+        let body = add(&mut cx, Term::Var(Ix(0)));
+        let binder = Binder::new(crate::ids::Name(0), ty, crate::term::Written::None, false);
+        let mut binder_types = Vec::new();
+        for _ in 0..2 {
+            let telescope = cx.store_mut().add_telescope(&[binder]);
+            let closure = Closure {
+                env: Env::empty(),
+                telescope,
+                body,
+            };
+            let value = Value::Pi(closure, crate::term::PiClass::Computed);
+            let term = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
+            let quoted = match term.ok().and_then(|term| cx.store().term(term)) {
+                Some(Term::Pi(quoted, _, _)) => {
+                    cx.store().telescope(quoted).map(<[Binder]>::to_vec)
+                }
+                _ => None,
+            };
+            binder_types.push(quoted.and_then(|binders| binders.first().map(|binder| binder.ty)));
+        }
+        assert!(binder_types[0].is_some());
+        assert_eq!(binder_types[0], binder_types[1]);
     }
 
     #[test]
