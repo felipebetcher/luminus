@@ -3455,6 +3455,13 @@ impl<'a> Walk<'a> {
             if matches!(class, crate::class::Class4::Zero) {
                 return Ok(false);
             }
+            // A type whose other constructors are never built is the one
+            // that is: there is nothing to tell apart (`lang.md` 5).
+            if let Value::TypeCon(id, args) = force_at(self.cx, ty.clone(), rec)?
+                && crate::layout::built_alone(self.cx, id, &args, depth.0)?.is_some()
+            {
+                return Ok(false);
+            }
             if crate::layout::no_byte(self.cx, seen, &ty)? {
                 return Ok(true);
             }

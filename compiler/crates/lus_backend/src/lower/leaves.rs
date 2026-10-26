@@ -911,6 +911,12 @@ impl Leaves {
         let given = args.get(..params).ok_or(CoreError::Malformed)?.to_vec();
         let type_args = self.type_args(ask, depth, params_id, &given)?;
         let under_params = Env::empty().extend(given);
+        // A type whose other constructors are never built is the one that
+        // is, alone (`lang.md` 5).
+        let ctors = match lus_core::layout::built_alone(ask.cx, id, args, depth.0)? {
+            Some(alone) => vec![alone],
+            None => ctors,
+        };
         let mut opened = Vec::with_capacity(ctors.len());
         for ctor in ctors {
             let fields = ask

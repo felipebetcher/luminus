@@ -3921,6 +3921,18 @@ impl<'a> Lowering<'a> {
                 type_decl.ctors.len() >= 2,
             )
         };
+        // A type whose other constructors are never built is laid out as the
+        // one that is, alone: that one is a record, and any other is code
+        // that never runs (`lang.md` 5).
+        let ty = self.type_here(term, origin)?;
+        let alone = match (several, force(self.cx, ty.clone())) {
+            (true, Ok(Value::TypeCon(id, type_args))) => {
+                lus_core::layout::built_alone(self.cx, id, &type_args, self.scope.depth().0)
+                    .map_err(|error| core_error(origin, error))?
+            }
+            _ => None,
+        };
+        let several = several && alone.is_none();
         let terms = self.cx.store().terms(args).to_vec();
         let fields = self.cx.store().telescope_len(decl.fields) as usize;
         if terms.len() != arity.saturating_add(fields) {
@@ -3938,7 +3950,15 @@ impl<'a> Lowering<'a> {
         )
         .map_err(|error| core_error(origin, error))?;
         let presences: Vec<Presence> = fields.iter().map(|field| field.presence).collect();
-        let ty = self.type_here(term, origin)?;
+        if alone.is_some_and(|alone| alone != ctor) {
+            let mut all = vec![Presence::Erased; arity];
+            all.extend(presences);
+            self.lower_parts(w, args, &all, false, origin, rec)?;
+            if w.live {
+                w.end(End::Unreachable, origin)?;
+            }
+            return Ok(Vec::new());
+        }
         let tys = self.leaves_of(w.leaves, depth, &ty, origin)?;
         // A variant is made from its fields; a record is its fields.
         let make = match tys.as_slice() {
@@ -4467,7 +4487,7 @@ impl<'a> Lowering<'a> {
                 }
                 Ok(Vec::new())
             }
-            MatchKind::OneBranch => {
+            MatchKind::OneBranch | MatchKind::Alone(_) => {
                 let leaves = self.scrutinee(w, data.scrutinee, rec)?;
                 if !w.live {
                     return Ok(Vec::new());
@@ -4479,7 +4499,13 @@ impl<'a> Lowering<'a> {
                     false => self.record_paths(w.leaves, &ty, origin)?,
                 };
                 let branches = self.cx.store().branches(data.branches).to_vec();
-                match (branches.first(), data.default) {
+                let chosen = match kind {
+                    MatchKind::Alone(ctor) => {
+                        branches.iter().find(|branch| branch.ctor == Some(ctor))
+                    }
+                    _ => branches.first(),
+                };
+                match (chosen, data.default) {
                     (Some(branch), _) => {
                         let fields = match &whole {
                             Some((id, paths)) => Fields::InBlock(

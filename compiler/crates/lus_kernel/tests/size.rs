@@ -888,7 +888,10 @@ fn two_constructors_one_empty_and_one_with_one_address_are_one_word() {
     let mut m = Machine::new();
     let word = m.unsigned(3);
     let at = m.reference(word);
-    let token = m.fx.b.global(m.fx.token);
+    // A token of a type with a constructor: one of no constructor would make
+    // the constructor that holds it one that is never built.
+    let tok = plain_type(&mut m.fx, "Tok", &[&[]]);
+    let token = m.fx.b.type_con(tok);
     // In either order, and with fields that have no representation beside
     // the address.
     let ty = plain_type(&mut m.fx, "Maybe", &[&[], &[(Mark::Many, at)]]);
@@ -1219,4 +1222,34 @@ fn a_size_is_a_literal_where_a_rule_asks_for_one() {
     let sixteen = m.fx.lit(16);
     let literal = m.fx.call(rem, &[x, sixteen]);
     assert_eq!(m.reads(&[nat], measured, 0), m.reads(&[nat], literal, 0));
+}
+
+/// A constructor with a field of a type of no constructor is never built.
+/// Where one other is left, the type is that one alone, a record with no tag:
+/// a `Result` of a word and of such a type is one word. Where two are left,
+/// the tag stays (`lang.md` section 5).
+#[test]
+fn a_constructor_that_holds_a_type_of_no_constructor_is_never_built() {
+    let mut m = Machine::new();
+    let word = m.unsigned(3);
+    let none = plain_type(&mut m.fx, "None", &[]);
+    let none = m.fx.b.type_con(none);
+    let ty = plain_type(
+        &mut m.fx,
+        "Stops",
+        &[&[(Mark::Many, word)], &[(Mark::Tracked, none)]],
+    );
+    let stops = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(stops), Some((8, 8)));
+    let ty = plain_type(
+        &mut m.fx,
+        "Either",
+        &[
+            &[(Mark::Many, word)],
+            &[(Mark::Tracked, none)],
+            &[(Mark::Many, word)],
+        ],
+    );
+    let either = m.fx.b.type_con(ty);
+    assert_eq!(m.laid(either), Some((16, 8)));
 }

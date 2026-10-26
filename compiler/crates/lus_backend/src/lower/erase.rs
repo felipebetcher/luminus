@@ -93,6 +93,10 @@ pub enum MatchKind {
     OneBranch,
     /// No constructor fits: the block ends in `Unreachable`.
     Refuted,
+    /// The type is laid out as this constructor alone, since no other is
+    /// ever built: its branch, or the catch-all, is lowered with the fields
+    /// that exist, as for a type of one constructor.
+    Alone(CtorId),
     /// A value with no tag to read, of no size, held `tracked` or of a type
     /// that needs no tag, whose type has several constructors, of which
     /// exactly this one unifies with the scrutinee's type at this instance.
@@ -977,6 +981,9 @@ pub fn match_kind(
         _ => {}
     }
     let depth = scope.depth();
+    if let Some(alone) = lus_core::layout::built_alone(cx, id, &args, depth.0).map_err(fail)? {
+        return Ok(MatchKind::Alone(alone));
+    }
     let sized = !no_size(cx, levels, depth, &forced, &[], &[])
         .map_err(fail)?
         .is_yes();

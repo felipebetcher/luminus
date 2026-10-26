@@ -1023,7 +1023,11 @@ layout holds itself, and the inner call is stuck. Anywhere else the call
 is stuck, and `size(T)` is an atom of 3.1. A type of class `0` or `tracked`
 has no byte, and is laid out with a field no byte holds, so that bytes give
 no value of it. A field takes the bytes and the alignment of its own
-layout, so `Array(u64, 0)` aligns the next field as a `u64` does.
+layout, so `Array(u64, 0)` aligns the next field as a `u64` does. A type
+of several constructors of which one only has no field of a type of no
+constructor is laid out as that one alone, a record
+(`lus_core::layout::built_alone`, which the backend calls too, and
+`size::holds_nothing` in the kernel), and `rep` is stuck there.
 
 The checker lays out a type under the locals in scope too, with their
 classes (`lus_core::layout::laid`): `Valid` and `Kept` read there the shape

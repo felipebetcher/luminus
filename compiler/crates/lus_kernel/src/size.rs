@@ -919,6 +919,50 @@ pub(crate) fn ctor_types<S: Terms>(
     Ok((list, types))
 }
 
+/// Whether `ty` is a type of several constructors of which every one but one
+/// has a field of a type of no constructor: that one is the only value there
+/// is, laid out alone (`lang.md` section 5), and nothing tells it apart.
+pub(crate) fn built_alone<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<bool, Refusal> {
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::TypeCon(id, args) = ty.kind() else {
+        return Ok(false);
+    };
+    let Some((params, ctors)) = constructors(kernel, *id, args)? else {
+        return Ok(false);
+    };
+    if ctors.len() < 2 {
+        return Ok(false);
+    }
+    let mut built = 0usize;
+    for ctor in ctors {
+        let (_, types) = ctor_types(kernel, cx, &params, ctor)?;
+        if !holds_nothing(kernel, &types)? {
+            built += 1;
+        }
+    }
+    Ok(built == 1)
+}
+
+/// Whether one of these types has no constructor, so that no value holds a
+/// field of it.
+fn holds_nothing<S: Terms>(kernel: &mut Kernel<'_, S>, types: &[Value]) -> Result<bool, Refusal> {
+    for ty in types {
+        if let ValueKind::TypeCon(id, _) = whnf(kernel, ty)?.kind()
+            && kernel
+                .signature
+                .type_con(*id)
+                .is_some_and(|decl| decl.ctors.is_empty())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// What a constructor holds in the program, as far as the one-word shape
 /// asks (`lang.md` section 5).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -968,12 +1012,23 @@ fn several<S: Terms>(
         }
     }
     let mut records = Vec::with_capacity(ctors.len());
+    let mut built = Vec::with_capacity(ctors.len());
     for &ctor in ctors {
         let (list, types) = ctor_types(kernel, cx, params, ctor)?;
         let Some(record) = record_layout(kernel, cx, &list, &types, depth, left)? else {
             return Ok(None);
         };
+        // A constructor with a field of a type of no constructor is never
+        // built (`lang.md` section 5).
+        if !holds_nothing(kernel, &types)? {
+            built.push(record.clone());
+        }
         records.push(record);
+    }
+    // Where one constructor only is left, the type is laid out as it
+    // alone, a record with no tag.
+    if let [only] = built.as_slice() {
+        return Ok(Some(only.clone()));
     }
     if needs_tag {
         let held: Vec<Held> = records.iter().map(Laid::held).collect();

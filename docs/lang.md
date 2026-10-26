@@ -434,8 +434,11 @@ position that runs or is tracked is reported at the mention (LUS4002).
    taken apart the same way, only where at most one constructor fits: a
    type of no size, and a type of several constructors whose indices leave
    one at each instance (section 3.3), whose bytes tell no constructor
-   (section 5). Any other `match` on a value in the program is a jump on its
-   tag and a use of it, whatever its constructors (section 2.6).
+   (section 5). A type of several constructors of which every one but one
+   is never built has nothing to tell apart: its value is that one, and the
+   `match` is its branch (section 5). Any other `match` on a value in the
+   program is a jump on its tag and a use of it, whatever its constructors
+   (section 2.6).
 6. **An action is not a term.** A function type **takes or gives a value
    used once** when the function runs or is tracked and a binder or the
    result is declared of a type known to be used once (rule 2). A binder
@@ -3137,7 +3140,7 @@ becomes data: no Luminus function reads the formers of a type (rule 3 of
 | a type of class `0` or `tracked`, `Type` | `.Record(.Erased(.End), 0, 1)`: no byte, and a field no byte holds |
 | a type of no constructor | `.Record(.End, 0, 1)`: no byte |
 | a tuple type, or a `type` of one constructor | `.Record` of its fields, each at its offset with its layout, with the size and the alignment of section 5 |
-| a `type` of several constructors whose parameters name no variable | `.Tagged`, `.OneWord` or `.Untagged` of the records of its constructors (section 5) |
+| a `type` of several constructors whose parameters name no variable | `.Tagged`, `.OneWord` or `.Untagged` of the records of its constructors, or the `.Record` of the one that is built (section 5) |
 
 Conversion knows no local, so a record is laid out where the layout of each
 of its fields is known whatever the variables it names: `Vec(T)` of
@@ -3181,8 +3184,8 @@ integer `x` as `bytes.integer_bytes(x)`, at a `Byte` `b` as `[b]`, at an
 address `at: Ref(U)` as `bytes.address_rep(at)`, whose word is
 `[bytes.piece(at, 0), .., bytes.piece(at, 7)]`, at a
 record whatever the value is, each field read by projection, and at a type
-of several constructors where the value is a constructor. It is stuck
-everywhere else: at a `Thread`, at a function, and where `bytes.lus` is not
+of several constructors where the value is a constructor and the type is not
+laid out as one constructor alone (section 5). It is stuck everywhere else: at a `Thread`, at a function, and where `bytes.lus` is not
 loaded, at an integer and an address.
 
 No function goes back from a view. A value is read from bytes by a proof
@@ -9377,6 +9380,12 @@ definition and every tracked function. After that:
   has the size 0 and the alignment 1.
   `size(T)` of `memory.lus` is the size in bytes that this layout gives `T`,
   padding included (section 2.10);
+- a type of several constructors of which every one but one has a field of
+  a type of no constructor is laid out as that one alone, a record with no
+  tag: no value holds a field of a type of no constructor, so the others are
+  never built. `Result(u64, Empty)` is one `u64`. A value of another
+  constructor is unreachable code, and so is the branch of a `match` that
+  takes it;
 - a type of two constructors that needs a tag, one with no leaf in the
   program and one whose one leaf in the program is an address, of a `Ref`
   or of a `Thread`, is one word: the address, and zero for the constructor

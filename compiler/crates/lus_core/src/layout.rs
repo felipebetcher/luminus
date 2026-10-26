@@ -851,6 +851,14 @@ impl Walk<'_> {
         if let [only] = records.as_slice() {
             return Ok(Some(only.clone()));
         }
+        if let Some(alone) = built_alone(cx, id, args, self.level().0)?
+            && let Some(record) = ctors
+                .iter()
+                .position(|ctor| *ctor == alone)
+                .and_then(|at| records.get(at))
+        {
+            return Ok(Some(record.clone()));
+        }
         let depth = self.outer.depth();
         let lookup = |level: Lvl| match level.0.checked_sub(depth) {
             None => self.outer.type_of(level),
@@ -913,6 +921,51 @@ impl Walk<'_> {
         let size = round_up(&end, &largest);
         Ok(Some(Laid::Record(fields, size, largest)))
     }
+}
+
+/// The one constructor a type of several is laid out as, where every other
+/// has a field of a type of no constructor: no value holds such a field, so
+/// such a constructor is never built, and the type is that one alone, a
+/// record with no tag (`lang.md` section 5). `None` where it has one
+/// constructor, or two or more that may be built. `args` are its
+/// parameters, then its indices, and `depth` the binders they stand under.
+pub fn built_alone(
+    cx: &Cx,
+    id: TypeConId,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<CtorId>, CoreError> {
+    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+    if decl.ctors.len() < 2 {
+        return Ok(None);
+    }
+    let params = cx.store().telescope_len(decl.params) as usize;
+    let given = args.get(..params).ok_or(CoreError::Malformed)?;
+    let mut alone = None;
+    for &ctor in &decl.ctors {
+        let mut env = Env::empty().extend(given.iter().cloned());
+        let mut built = true;
+        for (at, binder) in ctor_fields(cx, ctor)?.iter().enumerate() {
+            let ty = eval_at(cx, &env, binder.ty, depth)?;
+            if let Value::TypeCon(of, _) = force_at(cx, ty, depth)?
+                && cx
+                    .signature()
+                    .type_con(of)
+                    .is_some_and(|decl| decl.ctors.is_empty())
+            {
+                built = false;
+                break;
+            }
+            let at = u32::try_from(at).map_err(|_| CoreError::Malformed)?;
+            env = env.push(Value::var(Lvl(depth.saturating_add(at))));
+        }
+        match (built, alone) {
+            (false, _) => {}
+            (true, None) => alone = Some(ctor),
+            (true, Some(_)) => return Ok(None),
+        }
+    }
+    Ok(alone)
 }
 
 /// A type of several constructors whose fields are laid out as `records`

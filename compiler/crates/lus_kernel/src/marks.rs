@@ -1664,7 +1664,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         // Rule 5 of `lang.md` 1.3: a value that is not in the program is
         // looked at only when there is nothing to look at, and a value of a
         // type whose layout has no byte, or of several constructors that need
-        // no tag, has no tag to tell two constructors apart. A tracked function runs
+        // no tag, has no tag to tell two constructors apart, unless one
+        // constructor only is ever built. A tracked function runs
         // nothing, and admits any `match`. A key is a closed value in each copy
         // of the body, so a `match` on it, or on a path on it, is decided there
         // and compiles to the branch taken (`lang.md` 2.15).
@@ -1678,8 +1679,11 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                     || (fitting.len() <= 1 && size::no_byte(self.kernel, &scope.typing, &ty)?)
             }
             Class::Tracked => fitting.len() <= 1,
+            // A type whose other constructors are never built is the one
+            // that is, so there is nothing to tell apart.
             Class::One | Class::Many => {
                 fitting.len() <= 1
+                    || size::built_alone(self.kernel, &scope.typing, &ty)?
                     || !(size::no_byte(self.kernel, &scope.typing, &ty)?
                         || size::untagged(self.kernel, scope.depth(), &ty)?)
             }
