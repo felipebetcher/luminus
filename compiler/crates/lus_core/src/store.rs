@@ -81,7 +81,7 @@ pub struct Refutation {
 
 /// A point in the history of a [`TermStore`], which the store can be taken
 /// back to: how long each of its lists was.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct StoreMark {
     terms: usize,
     binders: usize,
@@ -167,6 +167,14 @@ pub struct TermStore {
     /// Each node as it was before it was overwritten, oldest first, so that
     /// going back puts the nodes made before the mark as they were there.
     overwritten: Vec<(TermId, Term, Origin)>,
+    /// How far back each list was cut, and the oldest node overwritten or
+    /// put back, since the last [`TermStore::delta_since`]; `None` when
+    /// nothing was. A copy that stopped at a mark is still a prefix of this
+    /// store while the mark lies within it.
+    kept: Option<StoreMark>,
+    /// True of a copy made of deltas, which carry no origins: it reads
+    /// every node it holds as one the checker made.
+    placeless: bool,
 }
 
 /// The table of what each `match` names. It is read through a shared
@@ -272,6 +280,7 @@ impl TermStore {
                 *from = origin;
                 self.named.clear();
                 self.rewrites = self.rewrites.saturating_add(1);
+                self.cut_to_node(at);
                 true
             }
             _ => false,
@@ -319,7 +328,11 @@ impl TermStore {
 
     /// Where the node under `id` came from.
     pub fn origin(&self, id: TermId) -> Option<Origin> {
-        self.origins.get(id.index() as usize).copied()
+        let at = id.index() as usize;
+        if self.placeless {
+            return self.terms.get(at).map(|_| Origin::CHECKER);
+        }
+        self.origins.get(at).copied()
     }
 
     /// How many times a node handed out changed: it was overwritten, or the
@@ -640,6 +653,7 @@ impl TermStore {
     /// again. A node from before the mark that was overwritten since is as it
     /// was there.
     pub fn rewind(&mut self, mark: StoreMark) {
+        self.cut_to(mark);
         self.rewind_overwrites(mark);
         for at in mark.terms..self.terms.len() {
             let id = TermId::new(count(at));
@@ -682,6 +696,7 @@ impl TermStore {
         self.named.clear();
         self.rewrites = self.rewrites.saturating_add(1);
         let before = count(mark.terms);
+        let mut oldest = None;
         while self.overwritten.len() > mark.overwritten {
             let Some((id, term, origin)) = self.overwritten.pop() else {
                 break;
@@ -692,9 +707,159 @@ impl TermStore {
             {
                 *node = term;
                 *from = origin;
+                oldest = Some(oldest.unwrap_or(at).min(at));
             }
         }
+        if let Some(at) = oldest {
+            self.cut_to_node(at);
+        }
     }
+
+    // ---- copies --------------------------------------------------------------
+
+    /// What the store added since `mark`, for a copy that stands at `mark`
+    /// to catch up with [`TermStore::apply`], but where each node came
+    /// from and the table that shares equal nodes: a copy that only reads
+    /// the terms, as the kernel does, needs a place only to report a refusal
+    /// and adds nothing. `None` when the copy could not
+    /// catch up by adding: since the last delta, a list was cut back below
+    /// `mark` or a node older than it was overwritten or put back. Either
+    /// way, from here a delta is taken from the store as it stands.
+    pub fn delta_since(&mut self, mark: StoreMark) -> Option<StoreDelta> {
+        let now = self.mark();
+        let kept = self.kept.take().unwrap_or(now);
+        if !mark.within(kept) || !mark.within(now) {
+            return None;
+        }
+        Some(StoreDelta {
+            from: mark,
+            terms: tail(&self.terms, mark.terms),
+            binders: tail(&self.binders, mark.binders),
+            telescopes: tail(&self.telescopes, mark.telescopes),
+            term_lists: tail(&self.term_lists, mark.term_lists),
+            branch_lists: tail(&self.branch_lists, mark.branch_lists),
+            name_lists: tail(&self.name_lists, mark.name_lists),
+            lets: tail(&self.lets, mark.lets),
+            matches: tail(&self.matches, mark.matches),
+            fixes: tail(&self.fixes, mark.fixes),
+            decided: tail(&self.decided, mark.decided),
+            evidence: tail(&self.evidence, mark.evidence),
+            forms: tail(&self.forms, mark.forms),
+            nats: tail(&self.nats, mark.nats),
+            strings: tail(&self.strings, mark.strings),
+        })
+    }
+
+    /// Notes that the lists were cut back to `mark`.
+    fn cut_to(&mut self, mark: StoreMark) {
+        let now = self.mark();
+        self.kept = Some(self.kept.unwrap_or(now).lowest(mark));
+    }
+
+    /// Notes that the node at `at` changed: a copy holds no node from it on
+    /// as it now stands.
+    fn cut_to_node(&mut self, at: usize) {
+        let mut mark = self.mark();
+        mark.terms = at;
+        self.cut_to(mark);
+    }
+
+    /// Adds what `delta` holds at the end of each list. False, with nothing
+    /// changed, when the store does not stand where the delta starts. A
+    /// delta carries no origins, so from here the store reads every node as
+    /// one the checker made. It carries no table of shared nodes either:
+    /// the store is a copy to read, and an add there would share nothing.
+    pub fn apply(&mut self, delta: StoreDelta) -> bool {
+        let here = self.mark();
+        let from = StoreMark {
+            overwritten: here.overwritten,
+            ..delta.from
+        };
+        if here != from {
+            return false;
+        }
+        for (at, bytes) in delta.strings.iter().enumerate() {
+            let id = StrId::new(count(self.strings.len().saturating_add(at)));
+            self.string_ids.insert(bytes.clone(), id);
+        }
+        self.placeless = true;
+        self.terms.extend(delta.terms);
+        self.binders.extend(delta.binders);
+        self.telescopes.extend(delta.telescopes);
+        self.term_lists.extend(delta.term_lists);
+        self.branch_lists.extend(delta.branch_lists);
+        self.name_lists.extend(delta.name_lists);
+        self.lets.extend(delta.lets);
+        self.matches.extend(delta.matches);
+        self.fixes.extend(delta.fixes);
+        self.decided.extend(delta.decided);
+        self.evidence.extend(delta.evidence);
+        self.forms.extend(delta.forms);
+        self.nats.extend(delta.nats);
+        self.strings.extend(delta.strings);
+        true
+    }
+}
+
+/// What one store added after a mark: the end of each of its lists but
+/// the origins.
+#[derive(Clone, Default)]
+pub struct StoreDelta {
+    /// The mark the delta starts at.
+    from: StoreMark,
+    terms: Vec<Term>,
+    binders: Vec<Binder>,
+    telescopes: Vec<Range<Binder>>,
+    term_lists: Vec<TermId>,
+    branch_lists: Vec<BranchData>,
+    name_lists: Vec<Name>,
+    lets: Vec<LetData>,
+    matches: Vec<MatchData>,
+    fixes: Vec<FixData>,
+    decided: Vec<DecidedData>,
+    evidence: Vec<Evidence>,
+    forms: Vec<Form>,
+    nats: Vec<BigUint>,
+    strings: Vec<Box<[u8]>>,
+}
+
+impl StoreMark {
+    /// The shorter of the two lengths of each list.
+    fn lowest(self, other: StoreMark) -> StoreMark {
+        StoreMark {
+            terms: self.terms.min(other.terms),
+            binders: self.binders.min(other.binders),
+            telescopes: self.telescopes.min(other.telescopes),
+            term_lists: self.term_lists.min(other.term_lists),
+            branch_lists: self.branch_lists.min(other.branch_lists),
+            name_lists: self.name_lists.min(other.name_lists),
+            lets: self.lets.min(other.lets),
+            matches: self.matches.min(other.matches),
+            fixes: self.fixes.min(other.fixes),
+            decided: self.decided.min(other.decided),
+            evidence: self.evidence.min(other.evidence),
+            forms: self.forms.min(other.forms),
+            nats: self.nats.min(other.nats),
+            strings: self.strings.min(other.strings),
+            overwritten: self.overwritten.min(other.overwritten),
+        }
+    }
+
+    /// True when no list is longer here than at `other`. The log of
+    /// overwritten nodes is not compared: a copy holds the nodes as they
+    /// stand, not their history.
+    fn within(self, other: StoreMark) -> bool {
+        self.lowest(other)
+            == StoreMark {
+                overwritten: self.overwritten.min(other.overwritten),
+                ..self
+            }
+    }
+}
+
+/// The items of `list` from `from` on, cloned.
+fn tail<T: Clone>(list: &[T], from: usize) -> Vec<T> {
+    list.get(from..).unwrap_or_default().to_vec()
 }
 
 /// Whether a node holds a side list or an entry of a vector of its own,
@@ -942,6 +1107,65 @@ mod tests {
         assert_ne!(made, reused);
         assert_eq!(store.term(made), Some(first));
         assert_eq!(store.term(reused), Some(second));
+    }
+
+    #[test]
+    fn a_copy_that_takes_each_delta_reads_as_the_store() {
+        let mut store = TermStore::new();
+        let mut copy = TermStore::new();
+        let one = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
+        let _ = store.add_terms(&[one]);
+        let named = store.add_str(b"one");
+        let Some(delta) = store.delta_since(StoreMark::default()) else {
+            panic!("an empty copy is a prefix of any store");
+        };
+        assert!(copy.apply(delta.clone()));
+        // A delta applies where it starts and nowhere else.
+        assert!(!copy.apply(delta));
+        let mark = store.mark();
+        // What a statement takes back of its own leaves the copy a prefix.
+        let inner = store.mark();
+        let _ = store.add(Term::Integer(IntegerType::U64, 9), Origin(9));
+        store.rewind(inner);
+        let two = store.add(Term::Integer(IntegerType::U64, 2), Origin(2));
+        let Some(delta) = store.delta_since(mark) else {
+            panic!("nothing before the mark changed");
+        };
+        assert!(copy.apply(delta));
+        assert_eq!(copy.term(one), store.term(one));
+        assert_eq!(copy.term(two), store.term(two));
+        // The copy knows no place: every node it holds is the checker's.
+        assert_eq!(copy.origin(two), Some(Origin::CHECKER));
+        assert_eq!(copy.origin(TermId::new(99)), None);
+        assert_eq!(copy.str_bytes(named), Some(&b"one"[..]));
+        assert_eq!(copy.add_str(b"one"), named);
+    }
+
+    #[test]
+    fn a_rewind_or_an_overwrite_below_the_mark_gives_no_delta() {
+        let mut store = TermStore::new();
+        let start = store.mark();
+        let one = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
+        let mark = store.mark();
+        assert!(store.delta_since(start).is_some());
+        // The store goes back past the mark and grows again to it.
+        store.rewind(start);
+        // Made apart, so that it may be written over below.
+        let again = store.add_apart(Term::Integer(IntegerType::U64, 3), Origin(3));
+        assert_eq!(again, one);
+        assert_eq!(store.mark(), mark);
+        assert!(store.delta_since(mark).is_none());
+        // From there a delta is taken from the store as it stands.
+        assert!(store.delta_since(mark).is_some());
+        assert!(store.overwrite(one, Term::Integer(IntegerType::U64, 4), Origin(4)));
+        assert!(store.delta_since(mark).is_none());
+        // A node put back as it was is a change too.
+        let mark = store.mark();
+        let before = store.mark();
+        assert!(store.overwrite(one, Term::Integer(IntegerType::U64, 5), Origin(5)));
+        assert!(store.delta_since(mark).is_none());
+        store.rewind_overwrites(before);
+        assert!(store.delta_since(mark).is_none());
     }
 
     #[test]
