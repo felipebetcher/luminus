@@ -551,12 +551,19 @@ piece there (`lus_kernel::Checking`). A piece is cut at the end of each
 module, and inside one once the store has grown by 32,768 nodes since the
 last: each costs a copy of the signature.
 What no global reaches and the levels are checked once, at the end. The
-copy holds no origins, since a place is read only to report a refusal.
+copy holds only what the kernel reads: the nodes, term lists and
+telescopes that the types, bodies, formers and constructors of the piece
+reach, under the ids of the store, and no origins, since a place is read
+only to report a refusal. Most of the store is what elaboration tried and
+dropped, and a seventh of its nodes is reached. A node's list is read
+where the copy holds it, marked by the high bit of its first place; a
+copy asked for what it does not hold notes it.
 The thread's answer counts only on a run with no error, when each copy was
 a prefix of the core at the end (no list cut back or node overwritten
 below it, each signature `extends` the one before), the signature and the
 tables at the end are the last ones sent, the run was not made again from
-the start, and the kernel refused nothing there. Otherwise the kernel runs
+the start, and the kernel refused nothing there and asked the copy for
+nothing it does not hold. Otherwise the kernel runs
 on the whole run at the end, so the answer and the places of a refusal are
 the same either way. Run between pieces, the passes find fewer shared
 values of the globals ready than at the end, so the count of unfoldings of
