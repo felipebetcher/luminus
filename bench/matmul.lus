@@ -4,11 +4,10 @@
 // arithmetic does, and is written so: `mul_wrap` and `add_wrap`.
 //
 // What the types say and C does not: each index is inside its block. A
-// matrix is a block of 128 * 128 words, row after row, so the index of row
-// `i` and column `k` is `i * 128 + k`. The width is a literal, in C too, so
-// the product is by a literal and 3.1 bounds the index (lang.md 3.1): a
-// width that is a variable would make it a product of two variables, which
-// takes a lemma.
+// matrix is a block of `dim * dim` words, row after row, so the index of row
+// `i` and column `k` is `i * dim + k`. The width is a parameter with the
+// equation that it is 128, so the product is by 128 and 3.1 bounds the index
+// (lang.md 3.1).
 
 memory = std.memory;
 (Ref, Access) = std.memory;
@@ -41,6 +40,8 @@ zero = function (
 product = function (
     count: u64,
     count_ok: Eq(nat(count), 16384),
+    dim: u64,
+    dim_ok: Eq(nat(dim), 128),
     left: Ref(Array(u64, nat(count))),
     first: 0 Array(u64, nat(count)),
     first_filled: Filled(first),
@@ -61,7 +62,7 @@ product = function (
         filled: Filled(cells) = zeros_filled,
         access: Access(out, cells),
     ) {
-        .Yes = i < 128 else { .No { (cells) } };
+        .Yes = i < dim else { .No { (cells) } };
         // The access to `out` is a state of each loop that writes through it.
         loop terms (
             k: u64 = 0,
@@ -69,17 +70,17 @@ product = function (
             row_filled: Filled(row),
             row_access: Access(out, row),
         ) {
-            .Yes = k < 128 else { .No { rows(i = i + 1) } };
-            factor = left[i * 128 + k];
+            .Yes = k < dim else { .No { rows(i = i + 1) } };
+            factor = left[i * dim + k];
             loop (
                 j: u64 = 0,
                 sums: 0 Array(u64, nat(count)),
                 sums_filled: Filled(sums),
                 sums_access: Access(out, sums),
             ) {
-                .Yes = j < 128 else { .No { terms(k = k + 1) } };
-                at = i * 128 + j;
-                mut out[at] = add_wrap(a = out[at], b = mul_wrap(a = factor, b = right[k * 128 + j]).product).sum;
+                .Yes = j < dim else { .No { terms(k = k + 1) } };
+                at = i * dim + j;
+                mut out[at] = add_wrap(a = out[at], b = mul_wrap(a = factor, b = right[k * dim + j]).product).sum;
                 self(j = j + 1)
             }
         }
@@ -122,7 +123,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         access: Access(out, c),
     ) {
         .Yes = p < passes else { .No { (total, first = first, c = c) } };
-        (cells = made, filled = made_filled) = product(count, left, right, out, first = first, first_filled = first_filled, second = second, second_filled = second_filled, given = c, given_filled = c_filled);
+        (cells = made, filled = made_filled) = product(count, dim = 128, left, right, out, first = first, first_filled = first_filled, second = second, second_filled = second_filled, given = c, given_filled = c_filled);
         next = total ^ out[p * 7919 % count];
         mut left[p % count] = next;
         self(p = p + 1, total = next, c = made, c_filled = made_filled)
