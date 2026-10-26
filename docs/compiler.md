@@ -385,9 +385,10 @@ memory of cells and the allocators of `memory.lus` (`lang.md` 2.15).
 and answer with data: what they infer goes into `CheckInfo`, and what they
 refuse is a `CheckError` with its code and what it shows (`lang.md` 8).
 `lus_elab::passes::run` drives them a module at a time, in the order the
-modules resolved in; `lus check` and `lus build` run each module's as the
-elaborator leaves it (`passes::module`), so that the kernel can check it. Types are grouped by the mentions in their fields,
-definitions by the mentions in their bodies. A group is a cycle of forward
+modules resolved in; `lus check` and `lus build` run them on each closed
+piece of a module as the elaborator leaves it (`passes::part`, section
+3.5), so that the kernel can check it. Types are grouped by the mentions in
+their fields, definitions by the mentions in their bodies. A group is a cycle of forward
 declarations, or one declaration, and groups run callees first: a mention
 outside the group is read from the tables as they stand.
 
@@ -538,13 +539,17 @@ definition. `lus build` and `lus run` compile only what it accepted. No
 flag skips it. A refusal is LUS7001 and names the reason; it is a fault of
 the compiler, never an error of the program.
 
-It runs beside the elaborator, a module behind (`lus_cli::pipeline`). A
-module's terms and its part of the signature are final when the elaborator
-leaves it, and a module mentions only itself and the modules before it.
-So then the passes run over the module (`lus_elab::passes::module`), and
-the terms added since the module before are copied to the kernel's thread
-with the signature and the tables of the passes (`TermStore::delta_since`,
-`apply`), and the kernel checks the module there (`lus_kernel::Checking`).
+It runs beside the elaborator, a few definitions behind
+(`lus_cli::pipeline`). What a top-level statement made is final when the
+elaborator leaves it, and only a forward declaration waits for its body. A
+module so far in which nothing waits is closed: nothing in it mentions what
+is not final, and no cycle reaches past it. On such a piece the passes run
+(`lus_elab::passes::part`), the terms added since the piece before are
+copied to the kernel's thread with the signature and the tables of the
+passes (`TermStore::delta_since`, `apply`), and the kernel checks the
+piece there (`lus_kernel::Checking`). A piece is cut at the end of each
+module, and inside one once the store has grown by 32,768 nodes since the
+last: each costs a copy of the signature.
 What no global reaches and the levels are checked once, at the end. The
 copy holds no origins, since a place is read only to report a refusal.
 The thread's answer counts only on a run with no error, when each copy was
@@ -553,7 +558,7 @@ below it, each signature `extends` the one before), the signature and the
 tables at the end are the last ones sent, the run was not made again from
 the start, and the kernel refused nothing there. Otherwise the kernel runs
 on the whole run at the end, so the answer and the places of a refusal are
-the same either way. Run between modules, the passes find fewer shared
+the same either way. Run between pieces, the passes find fewer shared
 values of the globals ready than at the end, so the count of unfoldings of
 `--timings` is higher by those they compute again.
 
