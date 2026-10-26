@@ -27,7 +27,7 @@
 
 use std::rc::Rc;
 
-use lus_core::arith::translate::{Kept, translate, translate_kept};
+use lus_core::arith::translate::{Kept, Translated, translate, translate_kept};
 use lus_core::check::typing::{Locals, type_of_at};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
@@ -298,7 +298,10 @@ struct Held {
     facts: usize,
     nesting: u32,
     stated: Vec<(TermId, Value)>,
-    lengths: Vec<(TermId, Value)>,
+    /// Every `length` the hypotheses of `stated` read.
+    reads: Vec<Value>,
+    /// The equations the steps prove of `reads`, once they were asked for.
+    lengths: Option<Vec<(TermId, Value)>>,
     kept: Kept,
 }
 
@@ -1299,22 +1302,13 @@ impl Run<'_, '_> {
         let mut hypotheses = held.stated.clone();
         let read = hypotheses.len();
         hypotheses.extend(of_goal);
-        hypotheses.extend(held.lengths.iter().cloned());
-        let first = translate_kept(
-            self.cx,
-            self.scope.levels,
-            depth,
-            goal,
-            &hypotheses,
-            (&mut held.kept, read),
-        );
+        let first = self.first_decision(goal, depth, &mut held, &mut hypotheses, read);
         if as_made {
             self.scope.held.push(held);
         }
-        let Ok(mut translated) = first? else {
+        let Some((mut translated, mut decision)) = first? else {
             return Ok(None);
         };
-        let mut decision = decide(&translated.problem, &translated.goal);
         // The hypotheses 3.1 makes of the others are read after them
         // (`lang.md` 3.1): `Eq(nat(k), nat(j))` of an `Eq(k, j)` at `u64` is
         // what a write at `j` and a read at `k` are decided the same cell by.
@@ -1393,6 +1387,52 @@ impl Run<'_, '_> {
         )?))
     }
 
+    /// The problem of a condition under `hypotheses` and its decision, or
+    /// `None` when the condition is not read as 3.1. The equations of the
+    /// lengths the hypotheses of `held` read are added to `hypotheses` only
+    /// where the condition does not hold without them: a proof from fewer
+    /// facts is a proof (`lang.md` 3.1), and each of those equations is a
+    /// walk of the steps, with conditions of its own. A condition that does
+    /// not hold is read with all of them, as before.
+    fn first_decision(
+        &mut self,
+        goal: &Value,
+        depth: Lvl,
+        held: &mut Held,
+        hypotheses: &mut Vec<(TermId, Value)>,
+        read: usize,
+    ) -> Result<Option<(Translated, Decision)>, CoreError> {
+        let Ok(translated) = translate_kept(
+            self.cx,
+            self.scope.levels,
+            depth,
+            goal,
+            hypotheses,
+            (&mut held.kept, read),
+        )?
+        else {
+            return Ok(None);
+        };
+        let decision = decide(&translated.problem, &translated.goal);
+        if held.reads.is_empty() || matches!(decision, Decision::Proved(_)) {
+            return Ok(Some((translated, decision)));
+        }
+        hypotheses.extend(self.held_lengths(held)?);
+        let Ok(translated) = translate_kept(
+            self.cx,
+            self.scope.levels,
+            depth,
+            goal,
+            hypotheses,
+            (&mut held.kept, read),
+        )?
+        else {
+            return Ok(None);
+        };
+        let decision = decide(&translated.problem, &translated.goal);
+        Ok(Some((translated, decision)))
+    }
+
     /// What a condition reads of the hypotheses under `depth` binders and
     /// the first `facts` of them: what was kept of them, where the scope
     /// stands as it was made, or a new reading.
@@ -1415,24 +1455,35 @@ impl Run<'_, '_> {
         }
         // A hypothesis reads a length too: `length(contents(items))` in a
         // fact is `length(items)` in the goal only once both are normalized.
-        let mut read = Vec::new();
+        let mut reads = Vec::new();
         for (_, ty) in &stated {
-            self.lengths_in(ty, &mut read, 0)?;
-        }
-        let mut lengths = Vec::new();
-        for length in read {
-            if let Some(equation) = self.length_equation(&length, depth)? {
-                lengths.push(equation);
-            }
+            self.lengths_in(ty, &mut reads, 0)?;
         }
         Ok(Held {
             depth,
             facts,
             nesting,
             stated,
-            lengths,
+            reads,
+            lengths: None,
             kept: Kept::default(),
         })
+    }
+
+    /// The equations the steps prove of the lengths the hypotheses of
+    /// `held` read, made the first time they are asked for.
+    fn held_lengths(&mut self, held: &mut Held) -> Result<Vec<(TermId, Value)>, CoreError> {
+        if let Some(lengths) = &held.lengths {
+            return Ok(lengths.clone());
+        }
+        let mut lengths = Vec::new();
+        for length in &held.reads {
+            if let Some(equation) = self.length_equation(length, held.depth)? {
+                lengths.push(equation);
+            }
+        }
+        held.lengths = Some(lengths.clone());
+        Ok(lengths)
     }
 
     /// The equation the steps prove of a `length`, as a hypothesis under
