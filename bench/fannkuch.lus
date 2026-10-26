@@ -1,0 +1,265 @@
+// fannkuch.lus
+// Fannkuch-redux of the Benchmarks Game at n = 10, one thread: every
+// permutation of 10 items is flipped by its first item until the first is 0,
+// and the program reports the checksum and the most flips.
+//
+// The two permutations are arrays of 256 bytes, of which the first n are
+// used. An item is a u8, so an index read from a permutation is below 256 by
+// its type, and the read at it needs no proof that the array holds a
+// permutation (lang.md 3.1). C uses arrays of 16.
+//
+// That the flips of one permutation end is a theorem about permutations, and
+// so is that the permutations run out; neither is proved here, so those two
+// loops are `unbounded` (lang.md 2.14). The rest ends by its tests. What the
+// types say and C does not: every index is inside its array.
+
+(Ref, Access) = std.memory;
+(Host) = std.effects;
+report = bench.report;
+
+// Each loop that writes an array is in a function that takes the content as
+// a parameter. A loop whose state starts as the closed content `[0; 256]` of
+// the arrays in `fannkuch` takes the checker minutes, and the time grows with
+// the length of the array.
+
+// The array starts as the identity.
+identity = function (
+    n: u64,
+    small: Le(nat(n), 15),
+    perm1: Ref(Array(u8, 256)),
+    given: 0 Array(u8, 256),
+    given_filled: Filled(given),
+    whole: Access(perm1, given),
+) -> (cells: 0 Array(u8, 256), filled: Filled(cells), access: Access(perm1, cells)) {
+    loop (
+        i: u64 = 0,
+        cells: 0 Array(u8, 256),
+        filled: Filled(cells),
+        access: Access(perm1, cells),
+    ) {
+        .Yes = i < n else { .No { (cells) } };
+        (to = item) = convert(x = i, sign = .Unsigned, width = .W8);
+        mut perm1[i] = item;
+        self(i = i + 1)
+    }
+};
+
+// count[j - 1] = j for j from r down to 2.
+recount = function (
+    n: u64,
+    small: Le(nat(n), 15),
+    r: u64,
+    r_ok: Le(nat(r), nat(n)),
+    count: Ref(Array(u64, 16)),
+    given: 0 Array(u64, 16),
+    given_filled: Filled(given),
+    whole: Access(count, given),
+) -> (cells: 0 Array(u64, 16), filled: Filled(cells), access: Access(count, cells)) {
+    loop (
+        j: u64 = r,
+        j_ok: Le(nat(j), nat(n)),
+        cells: 0 Array(u64, 16),
+        filled: Filled(cells),
+        access: Access(count, cells),
+    ) {
+        .Yes = 1 < j else { .No { (cells) } };
+        mut count[j - 1] = j;
+        self(j = j - 1)
+    }
+};
+
+// The flips of perm1: perm is a copy of it, whose first k + 1 items are
+// reversed while the first item k is not 0.
+flips_of = function (
+    n: u64,
+    small: Le(nat(n), 15),
+    perm1: Ref(Array(u8, 256)),
+    from: 0 Array(u8, 256),
+    from_filled: Filled(from),
+    read: Access(perm1, from),
+    perm: Ref(Array(u8, 256)),
+    given: 0 Array(u8, 256),
+    given_filled: Filled(given),
+    whole: Access(perm, given),
+) -> (flips: u64, read, cells: 0 Array(u8, 256), filled: Filled(cells), access: Access(perm, cells)) {
+    copied: (cells: 0 Array(u8, 256), filled: Filled(cells), access: Access(perm, cells)) = loop (
+        i: u64 = 0,
+        cells: 0 Array(u8, 256),
+        filled: Filled(cells),
+        access: Access(perm, cells),
+    ) {
+        .Yes = i < n else { .No { (cells) } };
+        mut perm[i] = perm1[i];
+        self(i = i + 1)
+    };
+    (cells = start, filled = start_filled) = copied;
+    loop flipping (
+        flips: u64 = 0,
+        cells: 0 Array(u8, 256) = start,
+        filled: Filled(cells) = start_filled,
+        access: Access(perm, cells),
+    ) unbounded {
+        (to = k) = convert(x = perm[0], sign = .Unsigned, width = .W64);
+        .No = k == 0 else { .Yes { (flips, cells = cells) } };
+        half = { k + 1 } >> 1;
+        loop (
+            i: u64 = 0,
+            i_ok: Le(nat(i), nat(half)),
+            turned: 0 Array(u8, 256),
+            turned_filled: Filled(turned),
+            turned_access: Access(perm, turned),
+        ) {
+            .Yes = i < half else { .No { flipping(flips = add_wrap(a = flips, b = 1).sum) } };
+            low = perm[i];
+            high = perm[k - i];
+            mut perm[i] = high;
+            mut perm[k - i] = low;
+            self(i = i + 1)
+        }
+    }
+};
+
+// The next permutation: the first s + 1 items of perm1 rotate while count[s]
+// runs out, s going up from r. It gives the r of the next one, or none when
+// s reaches n.
+advance = function (
+    n: u64,
+    small: Le(nat(n), 15),
+    r: u64,
+    r_low: Le(1, nat(r)),
+    r_high: Le(nat(r), nat(n)),
+    perm1: Ref(Array(u8, 256)),
+    given: 0 Array(u8, 256),
+    given_filled: Filled(given),
+    whole: Access(perm1, given),
+    count: Ref(Array(u64, 16)),
+    counts: 0 Array(u64, 16),
+    counts_filled: Filled(counts),
+    counts_access: Access(count, counts),
+) -> (
+    next: Option((r: u64, r_low: Le(1, nat(r)), r_high: Le(nat(r), nat(n)))),
+    cells: 0 Array(u8, 256),
+    filled: Filled(cells),
+    access: Access(perm1, cells),
+    left: 0 Array(u64, 16),
+    left_filled: Filled(left),
+    left_access: Access(count, left),
+) {
+    loop (
+        s: u64 = r,
+        s_low: Le(1, nat(s)),
+        s_high: Le(nat(s), nat(n)),
+        cells: 0 Array(u8, 256),
+        filled: Filled(cells),
+        access: Access(perm1, cells),
+        left: 0 Array(u64, 16),
+        left_filled: Filled(left),
+        left_access: Access(count, left),
+    ) {
+        .Yes = s < n else { .No { (next = .None) } };
+        first = perm1[0];
+        rotated: (cells: 0 Array(u8, 256), filled: Filled(cells), access: Access(perm1, cells)) = loop (
+            i: u64 = 0,
+            i_ok: Le(nat(i), nat(s)),
+            moved: 0 Array(u8, 256),
+            moved_filled: Filled(moved),
+            moved_access: Access(perm1, moved),
+        ) {
+            .Yes = i < s else { .No { (cells = moved) } };
+            mut perm1[i] = perm1[i + 1];
+            self(i = i + 1)
+        };
+        (cells = after, filled = after_filled) = rotated;
+        mut perm1[s] = first;
+        remaining = count[s];
+        match 1 < remaining {
+            .Yes {
+                mut count[s] = remaining - 1;
+                (next = .Some(value = (r = s)))
+            }
+            .No {
+                mut count[s] = 0;
+                self(s = s + 1)
+            }
+        }
+    }
+};
+
+// Every permutation from perm1, with perm and count as scratch.
+permute = function (
+    n: u64,
+    small: Le(nat(n), 15),
+    some: Le(1, nat(n)),
+    perm: Ref(Array(u8, 256)),
+    p_in: 0 Array(u8, 256),
+    p_in_filled: Filled(p_in),
+    p_in_access: Access(perm, p_in),
+    perm1: Ref(Array(u8, 256)),
+    p1_in: 0 Array(u8, 256),
+    p1_in_filled: Filled(p1_in),
+    p1_in_access: Access(perm1, p1_in),
+    count: Ref(Array(u64, 16)),
+    c_in: 0 Array(u64, 16),
+    c_in_filled: Filled(c_in),
+    c_in_access: Access(count, c_in),
+) -> (
+    checksum: u64,
+    most: u64,
+    p_end: 0 Array(u8, 256),
+    p_end_access: Access(perm, p_end),
+    p1_end: 0 Array(u8, 256),
+    p1_end_access: Access(perm1, p1_end),
+    c_end: 0 Array(u64, 16),
+    c_end_access: Access(count, c_end),
+) {
+    loop (
+        r: u64 = n,
+        r_low: Le(1, nat(r)),
+        r_high: Le(nat(r), nat(n)),
+        odd: u64 = 0,
+        checksum: u64 = 0,
+        most: u64 = 0,
+        p: 0 Array(u8, 256),
+        p_filled: Filled(p),
+        p_access: Access(perm, p),
+        p1: 0 Array(u8, 256),
+        p1_filled: Filled(p1),
+        p1_access: Access(perm1, p1),
+        c: 0 Array(u64, 16),
+        c_filled: Filled(c),
+        c_access: Access(count, c),
+    ) unbounded {
+        (cells = counted) = recount(n, r, count);
+        (flips, cells = flipped) = flips_of(n, perm1, perm);
+        largest: u64 = match most < flips {
+            .Yes { flips }
+            .No { most }
+        };
+        signed: u64 = match odd == 0 {
+            .Yes { add_wrap(a = checksum, b = flips).sum }
+            .No { sub_wrap(a = checksum, b = flips).diff }
+        };
+        // recount leaves r at 1, as C's loop does.
+        (next, cells = advanced) = advance(n, r = 1, perm1, count);
+        match next {
+            .Some(value = (r = later)) { self(r = later, odd = 1 - odd % 2, checksum = signed, most = largest) }
+            .None { (checksum = signed, most = largest) }
+        }
+    }
+};
+
+fannkuch = function (n: u64, small: Le(nat(n), 15), some: Le(1, nat(n))) -> (checksum: u64, most: u64) {
+    perm: Array(u8, 256) = [0; 256];
+    perm1: Array(u8, 256) = [0; 256];
+    count: Array(u64, 16) = [0; 16];
+    (cells = start) = identity(n, perm1 = perm1.ref);
+    (checksum, most) = permute(n, perm = perm.ref, perm1 = perm1.ref, count = count.ref);
+    (checksum, most)
+};
+
+main = function (host: Host) -> (host) {
+    inputs: Array(u64, 1) = [10];
+    (checksum, most) = fannkuch(n = inputs[0]);
+    report.print_hex(value = checksum);
+    report.print_hex(value = most);
+};
