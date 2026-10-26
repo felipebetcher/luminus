@@ -3108,6 +3108,11 @@ impl<'a> Walk<'a> {
         if let Some(slot) = self.slots.get_mut(self_level.0 as usize) {
             slot.code = true;
         }
+        // The name is no value and calls the function it names, whose code
+        // is known: a call of it is read by its type, as a call of a
+        // definition is, and not as one through a function value of the
+        // program (`lang.md` 2.8, rule 6 of 1.3).
+        self.cx.leave_program(self_level);
         let saved = self.take_trees(here);
         if data.kind == FixKind::Loop {
             self.loops.push((here, Vec::new()));

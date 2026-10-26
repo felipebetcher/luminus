@@ -1612,3 +1612,31 @@ count = function (cell: Ref(u64), access: Access(cell, .Init(7)), depth: u64) ->
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
 }
+
+/// The name a body calls itself by is no value and names a known function
+/// (`lang.md` 2.8): a call of it is a term where its type makes it one, and
+/// a pattern on its result reads the binding as that call (rule 6 of 1.3).
+#[test]
+fn a_pattern_on_a_call_of_the_function_itself_reads_the_call() {
+    let text = "\
+found = function (depth: u64) -> (n: u64) {
+    match depth == 0 {
+        .Yes { (n = 0) }
+        .No { (n = m) = self(depth = depth - 1); (n = m) }
+    }
+};
+outer = function (depth: u64) -> u64 {
+    written = function (d: u64, fuel: Acc(Lt, nat(d)) = wf_nat()) -> (n: u64) {
+        match d == 0 {
+            .Yes { (n = 0) }
+            .No { (n = m) = self(d = d - 1, fuel = fuel.below(_)); (n = m) }
+        }
+    };
+    (n = k) = written(d = depth);
+    k
+};
+";
+    let (status, out, _) = check_on_the_library("pattern_on_a_self_call", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
