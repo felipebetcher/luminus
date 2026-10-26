@@ -37,9 +37,9 @@ Holds = tracked type (root: Option(Ref(Node))) {
 };
 
 // A node, and below it two trees of `depth - 1`, down to nodes with no
-// children at depth 0. With no memory the program stops. The fuel is
-// written: the measure the checker would find is the same, `nat(depth)`.
-make = function (host: Host, state: Heap, depth: u64, fuel: Acc(Lt, nat(depth)) = wf_nat())
+// children at depth 0. With no memory the program stops. The recursion
+// ends by `nat(depth)`, the measure the checker finds.
+make = function (host: Host, state: Heap, depth: u64)
     -> Result((host: Host, state: Heap, tree: Option(Ref(Node)), holds: Holds(tree)), Exited) {
     .Some(value = (at = p)) = memory.alloc(T = Node).made else {
         .None { .Error(reason = exit(status = 1)) }
@@ -50,8 +50,8 @@ make = function (host: Host, state: Heap, depth: u64, fuel: Acc(Lt, nat(depth)) 
             .Ok(value = (tree = .Some(value = p), holds = .Branch(lower = .Leaf, upper = .Leaf)))
         }
         .No {
-            .Ok(value = (tree = l, holds = below_left)) = self(depth = depth - 1, fuel = fuel.below(_)) else { .Error(reason) { .Error(reason) } };
-            .Ok(value = (tree = r, holds = below_right)) = self(depth = depth - 1, fuel = fuel.below(_)) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = (tree = l, holds = below_left)) = self(depth = depth - 1) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = (tree = r, holds = below_right)) = self(depth = depth - 1) else { .Error(reason) { .Error(reason) } };
             mut p.deref = .Node(left = l, right = r);
             .Ok(value = (tree = .Some(value = p), holds = .Branch(lower = below_left, upper = below_right)))
         }
