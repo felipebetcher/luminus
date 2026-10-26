@@ -31,7 +31,8 @@
 //!
 //! Whether the type of a local is a goal form (`lang.md` 3.1) is kept the
 //! same way: each hole asks it of each local in scope. So is the hypothesis
-//! such a local is, under the binders of the hole. Its values may hold an
+//! such a local is, under the binders of the hole, and the hypotheses the
+//! fields of a record hold. Its values may hold an
 //! unknown: a value stands for whatever the unknown is solved to.
 //!
 //! A request then looks at the tokens that are not used and whose type
@@ -129,6 +130,8 @@ pub(crate) struct Kept {
     field: Option<GoalRead>,
     /// The hypothesis it is, under the binders of a hole.
     fact: Option<Rc<FactKept>>,
+    /// The hypotheses on the paths from it, under the binders of a hole.
+    fields: Option<Rc<FieldsKept>>,
 }
 
 /// A local that is a hypothesis (`lang.md` 3.1), as a hole reads it: its
@@ -147,6 +150,18 @@ pub(crate) struct FactKept {
     /// ways of closing a scope count them differently.
     places: usize,
     /// Under what it was read.
+    under: Under,
+}
+
+/// The hypotheses on the paths from a local that is no goal form, as a
+/// hole reads them (`lang.md` 2.10): the text of each, its proof and its
+/// type under the binders of the hole, and the limits the reading met. As
+/// for [`FactKept`], the binders before the local are the same for every
+/// hole it is in scope of.
+pub(crate) struct FieldsKept {
+    pub facts: Vec<(String, Value, Value)>,
+    pub notes: Vec<String>,
+    places: usize,
     under: Under,
 }
 
@@ -563,6 +578,50 @@ fn kept_answer(
         });
     }
     is
+}
+
+/// The hypotheses on the paths from a local of a copy of the scope that
+/// were kept, for a hole with `places` binders at or below the local.
+pub(crate) fn kept_fields(
+    ctx: &Ctx,
+    at: usize,
+    local: &Local,
+    defs: &Defs,
+    places: usize,
+) -> Option<Rc<FieldsKept>> {
+    let now = Under::at(ctx, defs, local.level);
+    let here = ctx.local(at)?;
+    let kept = ctx.kept(at)?.fields.as_ref()?;
+    (here.pushed() == local.pushed() && kept.places == places && kept.under == now)
+        .then(|| Rc::clone(kept))
+}
+
+/// Keeps the hypotheses on the paths from a local, with the local of the
+/// scope that stands at `at` when it is the same one. The caller read them
+/// through no local definition, from a type and a value that hold no
+/// unknown: a solution could give the type fields it does not have yet.
+pub(crate) fn keep_fields(
+    ctx: &mut Ctx,
+    at: usize,
+    local: &Local,
+    defs: &Defs,
+    places: usize,
+    (facts, notes): (Vec<(String, Value, Value)>, Vec<String>),
+) {
+    let under = Under::at(ctx, defs, local.level);
+    if ctx
+        .local(at)
+        .is_none_or(|here| here.pushed() != local.pushed())
+    {
+        return;
+    }
+    let kept = Rc::new(FieldsKept {
+        facts,
+        notes,
+        places,
+        under,
+    });
+    ctx.keep(at, local.pushed(), |slot| slot.fields = Some(kept));
 }
 
 impl std::fmt::Debug for FactKept {

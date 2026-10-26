@@ -344,12 +344,57 @@ impl ScopeRead {
                 found.hypotheses.push(hypothesis);
                 continue;
             }
+            // So are the facts on the paths from a record, but for one a
+            // rebind opened, whose fields are read through the locals they
+            // were rebound to (`lang.md` 2.10).
+            let places = site.binders.partition_point(|level| *level <= local.level);
+            let keeps = !is && ctx.opened_record(local.level).is_none();
+            if keeps && let Some(kept) = crate::tokens::kept_fields(ctx, at, &local, &defs, places)
+            {
+                debug_assert!(
+                    !ctx.tried() || fields_again_are(ctx, site, (at, &local, &defs), &kept),
+                    "what was kept of the fields of a local is not what the scope holds"
+                );
+                for (text, value, ty) in &kept.facts {
+                    if let (Some(term), Some(ty)) = (
+                        written_under(ctx, site, value),
+                        written_under(ctx, site, ty),
+                    ) {
+                        found.hypotheses.push(Hypothesis {
+                            text: text.clone(),
+                            term,
+                            ty,
+                            kept: None,
+                        });
+                    }
+                }
+                for said in &kept.notes {
+                    found.note(said.clone());
+                }
+                continue;
+            }
             let Some((term, value)) = root_of(ctx, site, &local) else {
                 continue;
             };
             let root = Root::of(is, at, &local, &defs);
-            let at = (term, &value, &local.ty);
-            gather(ctx, site, &mut found, at, text, root);
+            let at_value = (term, &value, &local.ty);
+            if !keeps {
+                gather(ctx, site, &mut found, at_value, text, root);
+                continue;
+            }
+            let reads = ctx.cx().def_reads();
+            let mut kept = Some((Vec::new(), Vec::new()));
+            gather_into(ctx, site, &mut found, at_value, text, root, &mut kept);
+            let through = ctx.cx().def_reads() != reads;
+            let own = match &local.kind {
+                LocalKind::Defined(value) => Some(value.clone()),
+                _ => None,
+            };
+            let known = crate::equal_types::is_known(ctx, &local.ty).unwrap_or(false)
+                && own.is_none_or(|own| crate::equal_types::is_known(ctx, &own).unwrap_or(false));
+            if let Some(kept) = kept.filter(|_| !through && known && ctx.cx().work_left() > 0) {
+                crate::tokens::keep_fields(ctx, at, &local, &defs, places, kept);
+            }
         }
         ScopeRead {
             first: found,
@@ -671,10 +716,49 @@ fn gather(
     text: String,
     root: Root<'_>,
 ) {
+    gather_into(ctx, site, out, at, text, root, &mut None);
+}
+
+/// The facts on the paths from a value as [`gather`] reads them, with, in
+/// `kept`, each one under the binders of the metavariable and each limit
+/// the reading met, for a reading that is kept with its local.
+type Collected = (Vec<(String, Value, Value)>, Vec<String>);
+
+/// [`gather`], which also collects what it reads into `kept` when there is
+/// one.
+fn gather_into(
+    ctx: &mut Ctx,
+    site: &HoleSite,
+    out: &mut InScope,
+    at: (TermId, &Value, &Value),
+    text: String,
+    root: Root<'_>,
+    kept: &mut Option<Collected>,
+) {
     let Root { depth, is, local } = root;
     let (term, value, ty) = at;
     if is.unwrap_or_else(|| decides_a_hole(ctx.cx(), ty, 0).is_some()) {
         // A proof holds no field a hole would read, so this is the leaf.
+        if let Some((facts, _)) = kept.as_mut().filter(|_| local.is_none()) {
+            let (Some(value), Some(ty)) =
+                (moved_under(ctx, site, value), moved_under(ctx, site, ty))
+            else {
+                return;
+            };
+            if let (Some(term), Some(ty_term)) = (
+                written_under(ctx, site, &value),
+                written_under(ctx, site, &ty),
+            ) {
+                out.hypotheses.push(Hypothesis {
+                    text: text.clone(),
+                    term,
+                    ty: ty_term,
+                    kept: None,
+                });
+            }
+            facts.push((text, value, ty));
+            return;
+        }
         if let Some(hypothesis) = moved(ctx, site, text, (value, ty), local) {
             out.hypotheses.push(hypothesis);
         }
@@ -693,10 +777,14 @@ fn gather(
             path.push(*id);
         }
         if could_hold_a_fact(ctx, site, (term, value), fields, &mut path, &mut left) {
-            out.note(format!(
+            let said = format!(
                 "the fields of `{text}` were not read: a path is read \
                  {MAX_FIELDS} fields deep"
-            ));
+            );
+            if let Some((_, notes)) = kept.as_mut() {
+                notes.push(said.clone());
+            }
+            out.note(said);
         }
         return;
     }
@@ -708,13 +796,14 @@ fn gather(
             continue;
         };
         let name = ctx.text_of(field.name);
-        gather(
+        gather_into(
             ctx,
             site,
             out,
             (term, &field_value, &field_ty),
             format!("{text}.{name}"),
             Root::field(depth.saturating_add(1)),
+            kept,
         );
     }
 }
@@ -887,6 +976,51 @@ fn kept_hypothesis(
         ty,
         kept: Some(kept),
     })
+}
+
+/// Whether reading the paths from a local again gives the facts and the
+/// limits that were kept of them, as printed. The read is not counted as
+/// work of the definition, and the terms it writes are taken back.
+fn fields_again_are(
+    ctx: &mut Ctx,
+    site: &HoleSite,
+    (at, local, defs): (usize, &Local, &crate::tokens::Defs),
+    kept: &crate::tokens::FieldsKept,
+) -> bool {
+    let left = ctx.cx().work_left();
+    let mark = ctx.cx().store().mark();
+    let mut now = InScope::default();
+    let mut read = Some((Vec::new(), Vec::new()));
+    if let Some((term, value)) = root_of(ctx, site, local) {
+        let text = ctx.text_of(local.name);
+        let root = Root::of(false, at, local, defs);
+        gather_into(
+            ctx,
+            site,
+            &mut now,
+            (term, &value, &local.ty),
+            text,
+            root,
+            &mut read,
+        );
+    }
+    let cut = ctx.cx().work_left() == 0;
+    let names = |name: Name| name.0.to_string();
+    let text = |ctx: &mut Ctx, value: &Value| {
+        written_under(ctx, site, value).map(|term| {
+            lus_core::print::print_term(ctx.cx().store(), ctx.cx().signature(), &names, term)
+        })
+    };
+    let (facts, notes) = read.unwrap_or_default();
+    let mut same = notes == kept.notes && facts.len() == kept.facts.len();
+    for ((one, value, ty), (other, was, was_ty)) in facts.iter().zip(&kept.facts) {
+        same &= one == other
+            && text(ctx, value) == text(ctx, was)
+            && text(ctx, ty) == text(ctx, was_ty);
+    }
+    ctx.cx().set_work(left);
+    ctx.cx_mut().store_mut().rewind(mark);
+    cut || same
 }
 
 /// Whether moving a proof and its type again gives the terms that the kept
