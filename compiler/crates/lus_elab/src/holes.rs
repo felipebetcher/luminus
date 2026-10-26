@@ -1627,16 +1627,39 @@ impl Decide<'_> {
             unfolded: RefCell::new(BTreeMap::new()),
             unexplained: Cell::new(false),
         };
-        // The type of binder `i` stands under the binders before it.
+        // The type of binder `i` stands under the binders before it. One
+        // with no unknown is the same value at every hole that stands under
+        // it, and is read once, unless its reading looked at what the
+        // branches define.
         let mut before = Env::empty();
         for (at, ty) in parts.types.iter().enumerate() {
             let here = u32::try_from(at).unwrap_or(u32::MAX);
-            let value = eval_at(cx, &before, *ty, 0)?;
+            let known = self
+                .reads
+                .and_then(|reads| reads.binder_type(cx, *ty, here));
+            let (value, unknown) = match known {
+                Some(value) => {
+                    debug_assert!(
+                        !self.tries.tried() || same_value(cx, Lvl(here), &value, *ty),
+                        "what was kept of the type of a binder is not its value"
+                    );
+                    (value, None)
+                }
+                None => {
+                    let asks = cx.def_asks();
+                    let value = eval_at(cx, &before, *ty, 0)?;
+                    let through = cx.def_asks() != asks;
+                    let unknown = has_unsolved_meta(cx, *ty);
+                    if let Some(kept) = self.reads.filter(|_| unknown.is_none() && !through) {
+                        kept.keep_binder_type(cx, *ty, here, value.clone());
+                    }
+                    (value, unknown)
+                }
+            };
             scope.types.push(value);
             before = before.push(Value::var(Lvl(here)));
             // A binder whose type is not known yet may state a fact once it
             // is: a goal not proved without it waits for it.
-            let unknown = has_unsolved_meta(cx, *ty);
             scope.terms.push(unknown.is_none().then_some(*ty));
             if let Some(unknown) = unknown {
                 let name = parts.names.get(at).copied().unwrap_or(NO_NAME);

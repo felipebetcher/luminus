@@ -410,8 +410,9 @@ impl Cx {
         self.def_reads.set(self.def_reads.get().saturating_add(1));
     }
 
-    /// How many times the stack of local definitions was looked at.
-    pub(crate) fn def_asks(&self) -> u64 {
+    /// How many times the stack of local definitions was looked at. A value
+    /// read while it did not move reads the same under any definitions.
+    pub fn def_asks(&self) -> u64 {
         self.def_asks.get()
     }
 

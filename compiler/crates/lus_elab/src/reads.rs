@@ -22,6 +22,13 @@
 //! under the binders of a hole is kept with its local
 //! ([`crate::tokens::FactKept`]).
 //!
+//! The value of the type of each binder a hole stands under is kept too,
+//! by the term the type is written as and the place of the binder: the
+//! holes of a body stand under the same binders, and a type with no unknown
+//! is the same value under each. One whose reading looked at the
+//! definitions of the branches is not kept. It is kept while no node of the
+//! store is written over or taken back.
+//!
 //! Last, the scope of the last goal as the decision prepared it: its facts,
 //! the steps taken on them, and what the decision read of them. It is known
 //! by the read of its site, which holds the definitions of the branches
@@ -36,6 +43,7 @@ use lus_core::arith::problem::Problem;
 use lus_core::arith::translate::Kept;
 use lus_core::eval::Cx;
 use lus_core::ids::{Lvl, TermId};
+use lus_core::value::Value;
 use lus_decide::omega::{Decided, Decision, Solved, decide_within};
 
 use crate::holes::{Prepared, ScopeKey};
@@ -59,6 +67,17 @@ pub struct Reads {
     /// What was prepared of the last scope a goal was decided in, for the
     /// next goal asked there.
     prepared: RefCell<Option<Rc<Prepared>>>,
+    /// The value of the type of a binder of a hole.
+    binder_types: RefCell<BinderTypes>,
+}
+
+/// The value of the type of each binder read, by the term of the type and
+/// the place of the binder, with the count of rewrites of the store they
+/// were read under.
+#[derive(Default)]
+struct BinderTypes {
+    rewrites: u64,
+    values: BTreeMap<(TermId, u32), Value>,
 }
 
 /// The reading of the first hypotheses of a hole as a problem of 3.1.
@@ -90,6 +109,7 @@ impl Reads {
         self.solved.borrow_mut().clear();
         self.decided.borrow_mut().clear();
         self.prepared.replace(None);
+        self.binder_types.borrow_mut().values.clear();
     }
 
     /// Decides a problem of 3.1 as [`decide_within`] does. A problem
@@ -135,6 +155,29 @@ impl Reads {
     /// Keeps what was prepared of a scope for the next goal.
     pub(crate) fn keep_prepared(&self, prepared: Rc<Prepared>) {
         self.prepared.replace(Some(prepared));
+    }
+
+    /// The value of the type of the binder at place `at` of a hole, which
+    /// the term `ty` writes under the binders before it, when it was kept.
+    pub(crate) fn binder_type(&self, cx: &Cx, ty: TermId, at: u32) -> Option<Value> {
+        self.forget_taken_back(cx);
+        let kept = self.binder_types.borrow();
+        if kept.rewrites != cx.store().rewrites() {
+            return None;
+        }
+        kept.values.get(&(ty, at)).cloned()
+    }
+
+    /// Keeps the value of the type of a binder, whose term holds no
+    /// unknown and whose reading looked at no definition of a branch.
+    pub(crate) fn keep_binder_type(&self, cx: &Cx, ty: TermId, at: u32, value: Value) {
+        let mut kept = self.binder_types.borrow_mut();
+        let now = cx.store().rewrites();
+        if kept.rewrites != now {
+            kept.values.clear();
+            kept.rewrites = now;
+        }
+        kept.values.insert((ty, at), value);
     }
 
     /// What was read of the hypothesis a local is.
