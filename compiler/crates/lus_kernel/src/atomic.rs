@@ -41,6 +41,7 @@
 use lus_core::check::Kind;
 use lus_core::ids::{Class, CtorId, FixId, GlobalId, MatchId, Origin, TelescopeId, TermId};
 use lus_core::library::Known;
+use lus_core::store::Terms;
 use lus_core::term::{FixKind, Form, MatchData, Range, Term};
 
 use crate::class::{self, open_binders};
@@ -54,7 +55,7 @@ use crate::{Kernel, Refusal, Why, action};
 
 /// Checks what stands in the global `id` while an `Opened` of an `.Atomic`
 /// or a `.Sequential` invariant is held (`Why::Atomic`).
-pub fn check_atomic(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+pub fn check_atomic<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
     let checked = Walk::new(kernel).global(id);
@@ -120,8 +121,8 @@ fn built_at(scale: Class) -> Class {
     }
 }
 
-struct Walk<'k, 'a> {
-    kernel: &'k mut Kernel<'a>,
+struct Walk<'k, 'a, S: Terms> {
+    kernel: &'k mut Kernel<'a, S>,
     /// The tracked functions typing met in the global being checked. Nothing
     /// in one runs, so the walk passes over each where it stands.
     tracked: Vec<TermId>,
@@ -129,8 +130,8 @@ struct Walk<'k, 'a> {
     lists: Vec<Vec<Value>>,
 }
 
-impl<'k, 'a> Walk<'k, 'a> {
-    fn new(kernel: &'k mut Kernel<'a>) -> Self {
+impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
+    fn new(kernel: &'k mut Kernel<'a, S>) -> Self {
         Walk {
             kernel,
             tracked: Vec::new(),
@@ -941,7 +942,8 @@ impl<'k, 'a> Walk<'k, 'a> {
         taking: Option<(CtorId, &[Value])>,
         at: Origin,
     ) -> Result<Context, Refusal> {
-        let mut each = |_: &mut Kernel, _: &Context, _: &BranchField| Ok((Closedness::ByType, ()));
+        let mut each =
+            |_: &mut Kernel<'_, S>, _: &Context, _: &BranchField| Ok((Closedness::ByType, ()));
         let (inner, _) = matching::open_branch(self.kernel, cx, data, ty, taking, at, &mut each)?;
         Ok(inner)
     }

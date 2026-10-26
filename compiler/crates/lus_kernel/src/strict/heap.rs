@@ -10,6 +10,7 @@
 
 use lus_core::ids::{GlobalId, Origin};
 use lus_core::library::Known;
+use lus_core::store::Terms;
 
 use super::{Control, Machine, Next, address, discard};
 use crate::eval::{self, apart};
@@ -33,7 +34,7 @@ enum Call {
     Resize,
 }
 
-impl Machine<'_, '_, '_> {
+impl<S: Terms> Machine<'_, '_, '_, S> {
     /// Which allocator `id` is, if one.
     fn allocator(&self, id: GlobalId) -> Option<Call> {
         let signature = self.kernel.signature;

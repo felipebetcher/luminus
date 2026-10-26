@@ -43,6 +43,7 @@ pub mod strict;
 pub mod typing;
 pub mod value;
 
+use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -306,10 +307,11 @@ impl fmt::Display for Why {
 
 /// What one run of the kernel reads and keeps: the core, the checker's
 /// answers, the level graph over the whole program, and the state of the one
-/// global being checked.
-pub struct Kernel<'a> {
+/// global being checked. `S` is the store it reads: the one a run built, or
+/// a copy that holds what the kernel reaches.
+pub struct Kernel<'a, S: Terms = TermStore> {
     /// Every term of the program.
-    pub store: &'a TermStore,
+    pub store: &'a S,
     /// The top level of the program.
     pub signature: &'a Signature,
     /// The answers of the checker that the kernel checks.
@@ -515,21 +517,16 @@ impl Kept {
     }
 }
 
-impl<'a> Kernel<'a> {
+impl<'a, S: Terms> Kernel<'a, S> {
     /// A kernel over this program, before any global is checked.
-    pub fn new(store: &'a TermStore, signature: &'a Signature, info: &'a CheckInfo) -> Self {
+    pub fn new(store: &'a S, signature: &'a Signature, info: &'a CheckInfo) -> Self {
         Kernel::resume(store, signature, info, Kept::new())
     }
 
     /// A kernel over this program that holds what an earlier one kept. The
     /// program may have grown since, but what the earlier one read stands
     /// as it was: every value it computed holds here too.
-    fn resume(
-        store: &'a TermStore,
-        signature: &'a Signature,
-        info: &'a CheckInfo,
-        kept: Kept,
-    ) -> Self {
+    fn resume(store: &'a S, signature: &'a Signature, info: &'a CheckInfo, kept: Kept) -> Self {
         Kernel {
             store,
             signature,
@@ -657,8 +654,8 @@ impl<'a> Kernel<'a> {
 /// memory are bound at the head of those globals and of no other, so a
 /// second function of the type of `main` that began with the same bindings
 /// is refused.
-pub fn check_program(
-    store: &TermStore,
+pub fn check_program<S: Terms>(
+    store: &S,
     signature: &Signature,
     info: &CheckInfo,
     globals: &[GlobalId],
@@ -707,9 +704,9 @@ impl Checking {
 
     /// Checks the globals of one module, typing first for each of them and
     /// then the rest, as [`check_program`] does for a whole program.
-    pub fn module(
+    pub fn module<S: Terms>(
         &mut self,
-        store: &TermStore,
+        store: &S,
         signature: &Signature,
         info: &CheckInfo,
         globals: &[GlobalId],
@@ -755,9 +752,9 @@ impl Checking {
     /// no global reaches, and the universe levels. It gives every refusal,
     /// at most one for each global and in the order the globals were given,
     /// or nothing when the kernel says yes.
-    pub fn finish(
+    pub fn finish<S: Terms>(
         self,
-        store: &TermStore,
+        store: &S,
         signature: &Signature,
         info: &CheckInfo,
         some_value: &dyn Fn(Name) -> bool,
@@ -800,8 +797,8 @@ impl Checking {
 /// (section 5). Each type is a term under one binder, which stands for a
 /// variable; `None` where `layout` is stuck at the type, or the kernel
 /// refused to read it.
-pub fn layouts(
-    store: &TermStore,
+pub fn layouts<S: Terms>(
+    store: &S,
     signature: &Signature,
     info: &CheckInfo,
     types: &[TermId],
@@ -822,7 +819,11 @@ pub fn layouts(
 /// The cycles of the globals, found once. A global whose body the store does
 /// not hold is refused here and left out, so that the others are still
 /// checked.
-fn cycles_of(kernel: &Kernel, globals: &[GlobalId], refusals: &mut Vec<Refusal>) -> ending::Cycles {
+fn cycles_of<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    globals: &[GlobalId],
+    refusals: &mut Vec<Refusal>,
+) -> ending::Cycles {
     let mut kept: Vec<GlobalId> = globals.to_vec();
     loop {
         match ending::Cycles::of(kernel, &kept) {
@@ -843,7 +844,7 @@ fn cycles_of(kernel: &Kernel, globals: &[GlobalId], refusals: &mut Vec<Refusal>)
 
 /// Typing of one global (its `match`es, holes and joins included), and of the type
 /// former it is bound to with its constructors.
-fn check_types(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+fn check_types<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     typing::check_global(kernel, id)?;
     let Some(type_con) = bound_type_con(kernel, id) else {
         return Ok(());
@@ -866,7 +867,11 @@ fn check_types(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
 /// what stands while an atomic invariant is open, then the orders of the
 /// atomic instructions its calls reach, of one global that typing
 /// accepted. It stops at the first refusal.
-fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Result<(), Refusal> {
+fn check_rest<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cycles: &ending::Cycles,
+    id: GlobalId,
+) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
     if let Some(type_con) = bound_type_con(kernel, id) {
@@ -904,7 +909,7 @@ fn check_rest(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Res
 /// mention. A definition with an error is not given to the kernel, and its
 /// types are part of it (`lang.md` section 8: one definition, one error).
 /// With no global there is nothing to name, and nothing is checked.
-fn check_unreached(kernel: &mut Kernel, globals: &[GlobalId]) -> Vec<Refusal> {
+fn check_unreached<S: Terms>(kernel: &mut Kernel<'_, S>, globals: &[GlobalId]) -> Vec<Refusal> {
     let Some(&first) = globals.first() else {
         return Vec::new();
     };
@@ -950,7 +955,11 @@ fn check_unreached(kernel: &mut Kernel, globals: &[GlobalId]) -> Vec<Refusal> {
 
 /// The telescopes, the constructors and the positivity of one type former,
 /// with `global` as the global its refusals name.
-fn check_former(kernel: &mut Kernel, global: GlobalId, type_con: TypeConId) -> Result<(), Refusal> {
+fn check_former<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    global: GlobalId,
+    type_con: TypeConId,
+) -> Result<(), Refusal> {
     kernel.global = global;
     typing::check_type_con(kernel, type_con)?;
     let ctors = kernel
@@ -983,7 +992,7 @@ pub struct Mentions {
 
 /// What the type and the body of the global `id` mention. A term the store
 /// does not hold mentions nothing.
-pub fn mentions(store: &TermStore, signature: &Signature, id: GlobalId) -> Mentions {
+pub fn mentions<S: Terms>(store: &S, signature: &Signature, id: GlobalId) -> Mentions {
     let Some(decl) = signature.global(id) else {
         return Mentions::default();
     };
@@ -994,7 +1003,7 @@ pub fn mentions(store: &TermStore, signature: &Signature, id: GlobalId) -> Menti
 /// What the type former `id` mentions: in the types of its parameters and
 /// indices, and in the types of the fields and the indices of each of its
 /// constructors. A telescope the store does not hold mentions nothing.
-pub fn former_mentions(store: &TermStore, signature: &Signature, id: TypeConId) -> Mentions {
+pub fn former_mentions<S: Terms>(store: &S, signature: &Signature, id: TypeConId) -> Mentions {
     let Some(found) = ending::former_terms(store, signature, id) else {
         return Mentions::default();
     };
@@ -1009,7 +1018,7 @@ pub fn former_mentions(store: &TermStore, signature: &Signature, id: TypeConId) 
 }
 
 /// What the terms `terms` mention, each part of each of them.
-fn mentions_of(store: &TermStore, signature: &Signature, terms: Vec<TermId>) -> Mentions {
+fn mentions_of<S: Terms>(store: &S, signature: &Signature, terms: Vec<TermId>) -> Mentions {
     use lus_core::term::Term;
     let mut found = Mentions::default();
     let mut seen: BTreeSet<TermId> = BTreeSet::new();
@@ -1046,7 +1055,7 @@ fn mentions_of(store: &TermStore, signature: &Signature, terms: Vec<TermId>) -> 
 /// The type former a global is bound to: its body is the former itself, or a
 /// function over the former's parameters that gives the former applied to
 /// them, as a `type` expression elaborates (`lang.md` 2.4).
-fn bound_type_con(kernel: &Kernel, id: GlobalId) -> Option<TypeConId> {
+fn bound_type_con<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<TypeConId> {
     use lus_core::term::Term;
     let store = kernel.store;
     let body = kernel.signature.global(id)?.body?;

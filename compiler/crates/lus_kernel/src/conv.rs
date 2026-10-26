@@ -19,6 +19,7 @@
 //! Every comparison is a step, counted with the reductions against the one
 //! limit of an outermost `conv` (`eval::MAX_STEPS`).
 
+use lus_core::store::Terms;
 use std::collections::BTreeSet;
 
 use lus_core::ids::{CtorId, DecidedId, FixId, Lvl, MatchId, Origin};
@@ -36,7 +37,12 @@ use crate::{Kernel, Refusal, Why};
 /// True when `left` and `right`, under `depth` variables, are convertible.
 /// It refuses only when a limit is reached (`Why::Limit`) or evaluation
 /// meets a term that cannot be (`Why::Malformed`, `Why::NoBranch`).
-pub fn conv(kernel: &mut Kernel, depth: Lvl, left: &Value, right: &Value) -> Result<bool, Refusal> {
+pub fn conv<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+) -> Result<bool, Refusal> {
     let outermost = kernel.cache.conv_nesting == 0;
     let mark = kernel.cache.levels.len();
     kernel.cache.conv_nesting += 1;
@@ -91,13 +97,18 @@ impl Answer {
 }
 
 /// The full comparison, inside one `conv`.
-fn same(kernel: &mut Kernel, depth: Lvl, left: &Value, right: &Value) -> Result<bool, Refusal> {
+fn same<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+) -> Result<bool, Refusal> {
     Ok(compare(kernel, depth, left, right, Mode::Unfold)? == Answer::Equal)
 }
 
 /// One comparison: one step and one level deeper.
-fn compare(
-    kernel: &mut Kernel,
+fn compare<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     left: &Value,
     right: &Value,
@@ -112,8 +123,8 @@ fn compare(
     answer
 }
 
-fn compare_values(
-    kernel: &mut Kernel,
+fn compare_values<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     left: &Value,
     right: &Value,
@@ -184,8 +195,8 @@ fn is_call(value: &Value) -> bool {
 /// equal or neither unfolds. A list kept as calls, a call of `replicate` or
 /// `update`, is read off them, and unfolded only when the other side is no
 /// such list.
-fn unfold_lazily(
-    kernel: &mut Kernel,
+fn unfold_lazily<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     mut left: Value,
     mut right: Value,
@@ -259,7 +270,11 @@ fn unfold_lazily(
 /// unfold it one step: it is reducible, was not found to stay as it is, and
 /// is no call of `replicate` or `update`, which is read as a list kept as
 /// calls first.
-fn unfold_height(kernel: &mut Kernel, value: &Value, rests: bool) -> Result<Option<u32>, Refusal> {
+fn unfold_height<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+    rests: bool,
+) -> Result<Option<u32>, Refusal> {
     if rests || kept_head(kernel, value) || !eval::reducible(kernel, value) {
         return Ok(None);
     }
@@ -267,7 +282,7 @@ fn unfold_height(kernel: &mut Kernel, value: &Value, rests: bool) -> Result<Opti
 }
 
 /// True when `value` is a call of `replicate` or `update`.
-fn kept_head(kernel: &Kernel, value: &Value) -> bool {
+fn kept_head<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     let builtins = kernel.signature.builtins();
     matches!(value.kind(), ValueKind::Global(id, _)
         if builtins.global(Known::PreludeReplicate) == Some(*id) || builtins.global(Known::PreludeUpdate) == Some(*id))
@@ -282,8 +297,8 @@ fn kept_head(kernel: &Kernel, value: &Value) -> bool {
 /// either side is no such list, or a write of a type that is not the
 /// repeat's own, where the cells are compared as they are. `read` says
 /// whether the lists under the writes are read by `whnf_to`.
-fn repeats(
-    kernel: &mut Kernel,
+fn repeats<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     left: &Value,
     right: &Value,
@@ -336,7 +351,11 @@ fn repeats(
 
 /// True when every write of `kept` is of `Content(T)` with that type the
 /// type of the repeat it is over.
-fn writes_fit(kernel: &mut Kernel, depth: Lvl, kept: &eval::Kept) -> Result<bool, Refusal> {
+fn writes_fit<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    kept: &eval::Kept,
+) -> Result<bool, Refusal> {
     if kept.writes.is_empty() {
         return Ok(true);
     }
@@ -355,7 +374,7 @@ fn writes_fit(kernel: &mut Kernel, depth: Lvl, kept: &eval::Kept) -> Result<bool
 /// `value` in weak head normal form, when the lazy walk left it at a call
 /// of `replicate` or `update`: any other value is as far unfolded as it
 /// goes already.
-fn unfold_repeat(kernel: &mut Kernel, value: Value) -> Result<Value, Refusal> {
+fn unfold_repeat<S: Terms>(kernel: &mut Kernel<'_, S>, value: Value) -> Result<Value, Refusal> {
     if kept_head(kernel, &value) {
         return whnf(kernel, &value);
     }
@@ -365,7 +384,7 @@ fn unfold_repeat(kernel: &mut Kernel, value: Value) -> Result<Value, Refusal> {
 /// True when both values are calls of one transparent global, or of `Fix`es
 /// that unfold, so their arguments are worth comparing before either is
 /// unfolded.
-fn same_call(kernel: &Kernel, left: &Value, right: &Value) -> bool {
+fn same_call<S: Terms>(kernel: &Kernel<'_, S>, left: &Value, right: &Value) -> bool {
     match (left.kind(), right.kind()) {
         (ValueKind::Global(one, _), ValueKind::Global(other, _)) => {
             one == other && eval::unfoldable(kernel, *one)
@@ -379,8 +398,8 @@ fn same_call(kernel: &Kernel, left: &Value, right: &Value) -> bool {
 
 /// The heads and arguments of two calls, compared as `mode` says and with
 /// neither call unfolded.
-fn call_args(
-    kernel: &mut Kernel,
+fn call_args<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     left: &Value,
     right: &Value,
@@ -400,7 +419,7 @@ fn call_args(
 }
 
 /// True when `whnf` would unfold a call of this `Fix`.
-fn fix_unfolds(kernel: &Kernel, id: FixId) -> bool {
+fn fix_unfolds<S: Terms>(kernel: &Kernel<'_, S>, id: FixId) -> bool {
     kernel
         .store
         .fix_data(id)
@@ -408,8 +427,8 @@ fn fix_unfolds(kernel: &Kernel, id: FixId) -> bool {
 }
 
 /// Two values whose heads are as far unfolded as `mode` goes.
-fn structural(
-    kernel: &mut Kernel,
+fn structural<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     left: &Value,
     right: &Value,
@@ -582,8 +601,8 @@ enum Roles {
 /// convertible types, each under fresh variables for the binders before it.
 /// The names do not count. The fresh variables are returned with the answer,
 /// for what stands under the binders.
-fn telescopes(
-    kernel: &mut Kernel,
+fn telescopes<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     one: &Telescope,
     other: &Telescope,
@@ -614,8 +633,8 @@ fn telescopes(
 
 /// Eta for functions: a function against a value that is not one compares
 /// the body with the value called on fresh variables.
-fn eta(
-    kernel: &mut Kernel,
+fn eta<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     telescope: &Telescope,
     closure: &Closure,
@@ -634,7 +653,7 @@ fn eta(
 
 /// True when a value in weak head normal form can be called: a stuck head,
 /// or a constructor or a type former that waits for arguments.
-fn callable(kernel: &Kernel, value: &Value) -> bool {
+fn callable<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     match value.kind() {
         ValueKind::Var(..) | ValueKind::Global(..) | ValueKind::Fix(..) => true,
         ValueKind::Decided(..) => true,
@@ -653,8 +672,8 @@ fn callable(kernel: &Kernel, value: &Value) -> bool {
 /// A literal against a constructor of `Nat`: `zero` is `0`, and `succ(x)` is
 /// `n` when `x` is `n - 1` (`lang.md` 2.11). The literal is peeled, never the
 /// other side counted.
-fn peel(
-    kernel: &mut Kernel,
+fn peel<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     number: &BigUint,
     id: CtorId,
@@ -697,8 +716,8 @@ fn peel(
 
 /// Two lists of values, pairwise. The first pair that is not equal gives the
 /// answer.
-fn values(
-    kernel: &mut Kernel,
+fn values<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     one: &[Value],
     other: &[Value],
@@ -717,8 +736,8 @@ fn values(
 }
 
 /// Two environments, variable by variable.
-fn envs(
-    kernel: &mut Kernel,
+fn envs<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     one: &Env,
     other: &Env,
@@ -734,8 +753,8 @@ fn envs(
 }
 
 /// Two spines, elimination by elimination.
-fn spines(
-    kernel: &mut Kernel,
+fn spines<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     one: &[Elim],
     other: &[Elim],
@@ -768,8 +787,8 @@ fn spines(
 /// variables for the binders and one fresh variable for the function itself
 /// on both sides, so a call of itself inside is compared by its arguments
 /// and never unfolded here.
-fn fixes(
-    kernel: &mut Kernel,
+fn fixes<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     (one, e): (FixId, &Env),
     (other, f): (FixId, &Env),
@@ -807,8 +826,8 @@ fn fixes(
 /// Two stuck `match`es of different ids on the same scrutinee: one term
 /// written twice, or a copy of it. They are equal when their motives and
 /// their branches are, each under fresh variables for what it binds.
-fn matches(
-    kernel: &mut Kernel,
+fn matches<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     (one, e): (MatchId, &Env),
     (other, f): (MatchId, &Env),
@@ -887,8 +906,8 @@ fn matches(
 ///
 /// What is left of each spine after the arguments is no part of the decided
 /// term: it is what the proof is given to, and is compared as any spine is.
-fn decided(
-    kernel: &mut Kernel,
+fn decided<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     (one, s): (DecidedId, &[Elim]),
     (other, t): (DecidedId, &[Elim]),
@@ -917,8 +936,8 @@ fn decided(
 /// proof of an equation of a machine extern has the type that equation gives
 /// at its literals (`lang.md` 2.15). `None` when the arguments do not fit
 /// the goal.
-fn decided_goal<'a>(
-    kernel: &mut Kernel,
+fn decided_goal<'a, S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: DecidedId,
     spine: &'a [Elim],
 ) -> Result<Option<(Value, &'a [Elim])>, Refusal> {

@@ -12,11 +12,12 @@
 //! of `a` mentions `b`". They are found once for the program, by `Cycles::of`,
 //! and each global is then checked against them.
 
+use lus_core::store::Terms;
 use std::collections::BTreeMap;
 
 use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::Signature;
-use lus_core::store::{Evidence, TermStore};
+use lus_core::store::Evidence;
 use lus_core::term::{FixKind, Term, Unfold};
 
 use crate::eval::Depth;
@@ -96,8 +97,8 @@ pub(crate) enum FormerTerm {
 /// constructor the types and defaults of its fields and the indices of its
 /// result. What the store or the signature does not hold stands where it
 /// would be. `None` when the signature has no such former.
-pub(crate) fn former_terms(
-    store: &TermStore,
+pub(crate) fn former_terms<S: Terms>(
+    store: &S,
     signature: &Signature,
     id: TypeConId,
 ) -> Option<Vec<FormerTerm>> {
@@ -153,7 +154,7 @@ pub(crate) fn former_terms(
 /// The parts of a term in the order they are written, each with the number of
 /// binders it stands under. `None` when an id of the term is not in the store
 /// or the signature, or the term is none of the language.
-pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Option<Vec<Part>> {
+pub(crate) fn parts<S: Terms>(store: &S, signature: &Signature, term: Term) -> Option<Vec<Part>> {
     let mut out = Vec::new();
     parts_into(store, signature, term, &mut out)?;
     Some(out)
@@ -161,8 +162,8 @@ pub(crate) fn parts(store: &TermStore, signature: &Signature, term: Term) -> Opt
 
 /// [`parts`], in `out` in place of what it held: a walk that reads one node
 /// at a time fills one list for all of them.
-pub(crate) fn parts_into(
-    store: &TermStore,
+pub(crate) fn parts_into<S: Terms>(
+    store: &S,
     signature: &Signature,
     term: Term,
     out: &mut Vec<Part>,
@@ -303,8 +304,8 @@ pub(crate) fn parts_into(
 /// of a telescope it holds, each under the binders before its own. A default
 /// is a term the call runs in place of an argument left out, so it stands
 /// where a term of the body does (`lang.md` 2.3).
-pub(crate) fn parts_and_defaults(
-    store: &TermStore,
+pub(crate) fn parts_and_defaults<S: Terms>(
+    store: &S,
     signature: &Signature,
     term: Term,
 ) -> Option<Vec<Part>> {
@@ -314,8 +315,8 @@ pub(crate) fn parts_and_defaults(
 }
 
 /// [`parts_and_defaults`], in `out` in place of what it held.
-pub(crate) fn parts_and_defaults_into(
-    store: &TermStore,
+pub(crate) fn parts_and_defaults_into<S: Terms>(
+    store: &S,
     signature: &Signature,
     term: Term,
     out: &mut Vec<Part>,
@@ -345,7 +346,7 @@ pub(crate) fn parts_and_defaults_into(
 /// them, applied to them). Such a variable is not an occurrence the program
 /// wrote: the hole is erased and runs nothing, so a self name there is no
 /// value that could be called back (2.8).
-pub(crate) fn in_scope_of_hole(store: &TermStore, head: TermId, arg: TermId) -> bool {
+pub(crate) fn in_scope_of_hole<S: Terms>(store: &S, head: TermId, arg: TermId) -> bool {
     matches!(store.term(head), Some(Term::Decided(_)))
         && matches!(store.term(arg), Some(Term::Var(_)))
 }
@@ -353,8 +354,8 @@ pub(crate) fn in_scope_of_hole(store: &TermStore, head: TermId, arg: TermId) -> 
 /// How many variables a branch binds: the fields of its constructor, or for
 /// the one branch of a tuple, one for each name it gives, since the core
 /// keeps the tuple's type only in the scrutinee's type.
-pub(crate) fn branch_fields(
-    store: &TermStore,
+pub(crate) fn branch_fields<S: Terms>(
+    store: &S,
     signature: &Signature,
     branch: &lus_core::term::BranchData,
 ) -> Option<u32> {
@@ -384,7 +385,7 @@ struct Facts {
 /// Walks a body in pre-order, parts in the order they are written. A term met
 /// twice (the store may share one) is read once, which changes nothing of
 /// what is found.
-fn facts_of(store: &TermStore, signature: &Signature, body: TermId) -> Option<Facts> {
+fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<Facts> {
     let mut facts = Facts {
         origin: store.origin(body)?,
         body: Some(body),
@@ -422,7 +423,7 @@ fn facts_of(store: &TermStore, signature: &Signature, body: TermId) -> Option<Fa
 
 /// The number of parameters of a global, for its recursive calls: the binders
 /// of the `Lam` or `Fix` its body is. A body of any other shape takes none.
-fn params_of(store: &TermStore, body: Option<TermId>) -> u32 {
+fn params_of<S: Terms>(store: &S, body: Option<TermId>) -> u32 {
     let Some(body) = body else { return 0 };
     match store.term(body) {
         Some(Term::Lam(binders, _)) => store.telescope_len(binders),
@@ -459,7 +460,7 @@ impl Cycles {
     /// The cycles of `globals`, the globals to check in the order the
     /// elaborator checked them. A global may be given twice; it counts once.
     /// A term the store does not hold refuses with `Why::Malformed`.
-    pub fn of(kernel: &Kernel, globals: &[GlobalId]) -> Result<Cycles, Refusal> {
+    pub fn of<S: Terms>(kernel: &Kernel<'_, S>, globals: &[GlobalId]) -> Result<Cycles, Refusal> {
         let (store, signature) = (kernel.store, kernel.signature);
         let mut cycles = Cycles::default();
         for id in globals {
@@ -548,7 +549,11 @@ impl Cycles {
 /// in the table of what may not end (`Why::Ending`), against the cycles of
 /// the program. A global that is not in `cycles` refuses with
 /// `Why::Malformed`.
-pub fn check_ending(kernel: &mut Kernel, cycles: &Cycles, id: GlobalId) -> Result<(), Refusal> {
+pub fn check_ending<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cycles: &Cycles,
+    id: GlobalId,
+) -> Result<(), Refusal> {
     let refuse = |origin: Origin, why: Why| Refusal {
         origin,
         global: id,
@@ -568,7 +573,7 @@ pub fn check_ending(kernel: &mut Kernel, cycles: &Cycles, id: GlobalId) -> Resul
 /// it or in a default of a binder of it (`lang.md` 2.8, 2.14). The type is
 /// checked as written, so a loop that never ends in it is refused where it
 /// stands. It names the global `kernel.global`.
-pub fn check_declared(kernel: &Kernel, id: GlobalId) -> Result<(), Refusal> {
+pub fn check_declared<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let decl = kernel
         .signature
         .global(id)
@@ -581,7 +586,10 @@ pub fn check_declared(kernel: &Kernel, id: GlobalId) -> Result<(), Refusal> {
 /// parameters and indices, the fields of each constructor under the
 /// parameters, and the indices of its result. It names the global
 /// `kernel.global`.
-pub fn check_former_ending(kernel: &Kernel, type_con: TypeConId) -> Result<(), Refusal> {
+pub fn check_former_ending<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    type_con: TypeConId,
+) -> Result<(), Refusal> {
     let malformed = || kernel.refuse(Origin::CHECKER, Why::Malformed);
     let terms = former_terms(kernel.store, kernel.signature, type_con).ok_or_else(malformed)?;
     let mut rules = declaration_rules(kernel, TermId::new(0));
@@ -597,7 +605,7 @@ pub fn check_former_ending(kernel: &Kernel, type_con: TypeConId) -> Result<(), R
 
 /// A walk for a declaration: no cycle, since a type is no call of the
 /// definitions around it, and no function whose binders are the global's.
-fn declaration_rules<'a>(kernel: &'a Kernel<'a>, top: TermId) -> Rules<'a> {
+fn declaration_rules<'a, S: Terms>(kernel: &'a Kernel<'a, S>, top: TermId) -> Rules<'a, S> {
     Rules {
         store: kernel.store,
         signature: kernel.signature,
@@ -617,7 +625,12 @@ fn declaration_rules<'a>(kernel: &'a Kernel<'a>, top: TermId) -> Rules<'a> {
 /// stand for a proof, and a tracked function ends. A
 /// binding of one is never `0` for the same reason, and its value is typed at
 /// the binding's mark, so it is caught here too.
-pub fn mention_in(kernel: &Kernel, cx: &Context, id: GlobalId, at: Origin) -> Result<(), Refusal> {
+pub fn mention_in<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    cx: &Context,
+    id: GlobalId,
+    at: Origin,
+) -> Result<(), Refusal> {
     if must_end(cx) && entry(&kernel.info.may_not_end, id) {
         return Err(kernel.refuse(at, Why::Ending(id)));
     }
@@ -628,7 +641,12 @@ pub fn mention_in(kernel: &Kernel, cx: &Context, id: GlobalId, at: Origin) -> Re
 /// loop, which is opaque, is an error in an erased position and in a tracked
 /// function (`lang.md` 2.8).
 /// It names the entry of the global being checked, which the loop makes true.
-pub fn loop_in(kernel: &Kernel, cx: &Context, unfold: Unfold, at: Origin) -> Result<(), Refusal> {
+pub fn loop_in<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    cx: &Context,
+    unfold: Unfold,
+    at: Origin,
+) -> Result<(), Refusal> {
     if must_end(cx) && unfold == Unfold::Opaque {
         return Err(kernel.refuse(at, Why::Ending(kernel.global)));
     }
@@ -651,8 +669,8 @@ fn entry(table: &[bool], id: GlobalId) -> bool {
 /// a call of a function value adds nothing. The entry is checked against the
 /// entries of the globals the cycle of `id` mentions outside itself; each of
 /// those is checked in its own turn, and the whole table is then the least.
-fn check_entry(
-    kernel: &Kernel,
+fn check_entry<S: Terms>(
+    kernel: &Kernel<'_, S>,
     cycles: &Cycles,
     id: GlobalId,
     facts: &Facts,
@@ -722,8 +740,8 @@ fn own_reason(
 /// name is a call with every argument, a loop's calls are in tail position,
 /// every local function or loop that is not opaque recurses on a piece of a
 /// parameter, and so does the cycle of `id` when `id` is recursive.
-fn check_recursion(
-    kernel: &Kernel,
+fn check_recursion<S: Terms>(
+    kernel: &Kernel<'_, S>,
     cycles: &Cycles,
     id: GlobalId,
     body: TermId,
@@ -796,8 +814,8 @@ struct FixFrame {
 /// The walk that checks every occurrence of a self name and the tail
 /// position of every loop call, and runs the structural check of each local
 /// function or loop that is not opaque.
-struct Rules<'w> {
-    store: &'w TermStore,
+struct Rules<'w, S: Terms> {
+    store: &'w S,
     signature: &'w Signature,
     /// What typing learned in each branch.
     refinements: &'w Refinements,
@@ -817,7 +835,7 @@ struct Rules<'w> {
     top: TermId,
 }
 
-impl Rules<'_> {
+impl<S: Terms> Rules<'_, S> {
     fn refuse(&self, term: TermId, why: Why) -> Refusal {
         Refusal {
             origin: self.store.origin(term).unwrap_or(Origin::CHECKER),
@@ -1232,8 +1250,8 @@ impl Site {
 /// arguments are pieces of the parameter the recursion is tried on (the
 /// table of `lang.md` 2.8: a binding, a pattern, a field, a call of a piece of
 /// function type).
-struct Pieces<'w> {
-    store: &'w TermStore,
+struct Pieces<'w, S: Terms> {
+    store: &'w S,
     signature: &'w Signature,
     /// What typing learned in each branch: a variable a branch makes equal to
     /// a piece is a piece.
@@ -1247,10 +1265,10 @@ struct Pieces<'w> {
     depth: Depth,
 }
 
-impl<'w> Pieces<'w> {
+impl<'w, S: Terms> Pieces<'w, S> {
     /// The recursive calls of `body`, with `kinds` the variables in scope.
     fn run(
-        store: &'w TermStore,
+        store: &'w S,
         signature: &'w Signature,
         refinements: &'w Refinements,
         global: GlobalId,
@@ -1528,8 +1546,8 @@ impl<'w> Pieces<'w> {
 /// for each global, such that every call inside the cycle passes, at the
 /// callee's parameter, a piece of the caller's. The choices are tried with
 /// the first global's parameter changing slowest.
-fn structural_cycle(
-    store: &TermStore,
+fn structural_cycle<S: Terms>(
+    store: &S,
     signature: &Signature,
     refinements: &Refinements,
     id: GlobalId,
@@ -1594,7 +1612,7 @@ fn first_site(sites: &[Vec<Vec<Site>>]) -> Option<TermId> {
 /// The kinds of the parameters of a global's body when the recursion is tried
 /// on `param`, and the term under them. The body is a `Lam` or a `Fix`; the
 /// self name of a `Fix` is nothing to this cycle.
-fn parameters(store: &TermStore, body: TermId, params: u32, param: u32) -> (Vec<Kind>, TermId) {
+fn parameters<S: Terms>(store: &S, body: TermId, params: u32, param: u32) -> (Vec<Kind>, TermId) {
     let mut kinds: Vec<Kind> = (0..params)
         .map(|at| if at == param { Kind::Same } else { Kind::Other })
         .collect();

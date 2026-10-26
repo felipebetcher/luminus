@@ -7,6 +7,7 @@
 //! of that very type. What a lambda captures is read held at `0` (2.5).
 
 use lus_core::library::Known;
+use lus_core::store::Terms;
 
 use crate::eval::whnf;
 use crate::formation::{Held, Judgment, Walk};
@@ -15,7 +16,10 @@ use crate::value::{Elim, Value, ValueKind};
 use crate::{Kernel, Refusal};
 
 /// `P` when `fact` is `Objective(P)`.
-pub(crate) fn objective_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Value>, Refusal> {
+pub(crate) fn objective_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    fact: &Value,
+) -> Result<Option<Value>, Refusal> {
     let Some(objective) = kernel.signature.builtins().global(Known::PreludeObjective) else {
         return Ok(None);
     };
@@ -68,8 +72,8 @@ pub(crate) fn by_name(known: Known) -> Option<bool> {
 /// True when the type `ty`, under the locals of `cx`, is objective by the
 /// judgment of `lang.md` 3.8. `known` are the facts the hole reads, each the
 /// type of one: an `Objective(X)` among them says it of `X`.
-pub fn objective(
-    kernel: &mut Kernel,
+pub fn objective<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
     known: &[Value],
@@ -82,8 +86,8 @@ pub fn objective(
 /// a part whose type is a declared type of class `tracked` counts as
 /// objective. A type of fields is still read through them, and a type
 /// variable still needs its fact in `known`.
-pub fn captured(
-    kernel: &mut Kernel,
+pub fn captured<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
     known: &[Value],

@@ -3,6 +3,7 @@
 //! one for each level it needs, and the constraints typing finds between
 //! them. The graph must have no cycle through a strict step.
 
+use lus_core::store::Terms;
 use std::collections::BTreeMap;
 
 use lus_core::ids::{GlobalId, LevelId, Origin};
@@ -318,7 +319,7 @@ fn set<T>(slots: &mut [T], at: usize, value: T) {
 /// with `Why::Universe` when a cycle goes through a strict step (`lang.md`
 /// 1.4). The refusal names the global and the term that asked for the
 /// constraint that closes the cycle; `Graph::cycle` gives its nodes.
-pub fn check_levels(kernel: &Kernel) -> Result<(), Refusal> {
+pub fn check_levels<S: Terms>(kernel: &Kernel<'_, S>) -> Result<(), Refusal> {
     match kernel.levels.cycle() {
         None => Ok(()),
         Some(cycle) => Err(Refusal {

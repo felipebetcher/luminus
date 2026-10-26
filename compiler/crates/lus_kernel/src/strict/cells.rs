@@ -10,6 +10,7 @@
 
 use lus_core::ids::{GlobalId, Lvl, Origin, TermId};
 use lus_core::library::Known;
+use lus_core::store::Terms;
 use lus_core::term::{Form, Range, Term};
 
 use super::{Control, Frame, Kind, Machine, Next, Stuck, address, discard};
@@ -25,7 +26,7 @@ type Held = (lus_core::ids::Class, Option<Value>);
 
 /// The fields of `value` when it is a record written out: a constructor
 /// given every field, or a tuple.
-fn record_fields(kernel: &Kernel, value: &Value) -> Option<(Head, Vec<Value>)> {
+fn record_fields<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<(Head, Vec<Value>)> {
     match value.kind() {
         ValueKind::Ctor(ctor, args) => {
             let (params, fields) = eval::ctor_shape(kernel, *ctor)?;
@@ -41,7 +42,7 @@ fn record_fields(kernel: &Kernel, value: &Value) -> Option<(Head, Vec<Value>)> {
 }
 
 /// The items of `value` when it is a list written out.
-fn list_items(kernel: &Kernel, value: &Value) -> Option<Vec<Value>> {
+fn list_items<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> Option<Vec<Value>> {
     let builtins = kernel.signature.builtins();
     let mut items = Vec::new();
     let mut rest = value.clone();
@@ -110,7 +111,7 @@ impl Shape {
     }
 }
 
-impl Machine<'_, '_, '_> {
+impl<S: Terms> Machine<'_, '_, '_, S> {
     /// True when `term` is a call that is no term, or a form of memory that
     /// makes or takes a token: it runs where it is written (rule 6 of
     /// `lang.md` 1.3, 2.15).
@@ -492,7 +493,7 @@ impl Machine<'_, '_, '_> {
             // An array no word counts is past the bound on the memory.
             return Ok(Some(u64::try_from(len).unwrap_or(u64::MAX)));
         }
-        let kernel: &Kernel = self.kernel;
+        let kernel: &Kernel<'_, S> = self.kernel;
         Ok(match self.get_place(cell, path) {
             Ok(Content::Array(cells)) => Some(cells.len() as u64),
             Ok(Content::Value(value)) => list_items(kernel, &value).map(|items| items.len() as u64),
@@ -502,7 +503,7 @@ impl Machine<'_, '_, '_> {
 
     /// What the place at `path` inside the cell at `cell` holds.
     fn get_place(&self, cell: Lvl, path: &[Step]) -> Result<Content, Fault> {
-        let kernel: &Kernel = self.kernel;
+        let kernel: &Kernel<'_, S> = self.kernel;
         let fields = |value: &Value| record_fields(kernel, value);
         let items = |value: &Value| list_items(kernel, value);
         let parts = Parts {
@@ -515,7 +516,7 @@ impl Machine<'_, '_, '_> {
     /// Puts `content` at the place at `path` inside the cell at `cell`, and
     /// gives what it held.
     fn put_place(&mut self, cell: Lvl, path: &[Step], content: Content) -> Result<Content, Fault> {
-        let kernel: &Kernel = self.kernel;
+        let kernel: &Kernel<'_, S> = self.kernel;
         let fields = |value: &Value| record_fields(kernel, value);
         let items = |value: &Value| list_items(kernel, value);
         let parts = Parts {
@@ -895,7 +896,7 @@ impl Machine<'_, '_, '_> {
             return Err(self.malformed(at));
         };
         let count = store.telescope_len(decl.params) as usize;
-        let kernel: &Kernel = self.kernel;
+        let kernel: &Kernel<'_, S> = self.kernel;
         let (ctor, params, held): (_, Vec<Value>, Vec<Option<Value>>) = match &content {
             Content::Value(value) => match record_fields(kernel, value) {
                 Some((Head::Ctor(ctor, params), fields)) => {

@@ -9,12 +9,12 @@
 //! `Not`. The types of the cycle of the former are checked together: each of
 //! them is a "self" in the fields of every other.
 
+use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::CheckInfo;
 use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
 use lus_core::signature::Signature;
-use lus_core::store::TermStore;
 use lus_core::term::{Binder, Term};
 
 use crate::ending::{Edge, FormerTerm, Place, branch_fields, former_terms, parts, parts_into};
@@ -29,7 +29,10 @@ use crate::{Kernel, Refusal, Why};
 /// parameters, refusing with `Why::Positivity` at the field that breaks the
 /// rule: a field in which a type of the cycle of `id` is not strictly
 /// positive, or in which a parameter the table marks positive is not.
-pub fn check_positivity(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusal> {
+pub fn check_positivity<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+) -> Result<(), Refusal> {
     let (store, signature) = (kernel.store, kernel.signature);
     let malformed = kernel.refuse(Origin::CHECKER, Why::Malformed);
     let decl = signature.type_con(id).ok_or(malformed)?;
@@ -88,8 +91,8 @@ enum Node {
 
 /// The type formers and globals a term mentions, each once, in the order they
 /// are met.
-fn mentions(
-    store: &TermStore,
+fn mentions<S: Terms>(
+    store: &S,
     signature: &Signature,
     term: TermId,
     out: &mut Vec<Node>,
@@ -115,7 +118,7 @@ fn mentions(
 
 /// What a node mentions: the fields of the constructors of a type former, the
 /// body of a global.
-fn successors(store: &TermStore, signature: &Signature, node: Node) -> Option<Vec<Node>> {
+fn successors<S: Terms>(store: &S, signature: &Signature, node: Node) -> Option<Vec<Node>> {
     let mut out = Vec::new();
     match node {
         Node::Type(id) => {
@@ -145,7 +148,7 @@ fn successors(store: &TermStore, signature: &Signature, node: Node) -> Option<Ve
 /// mention `id` and whose own are mentioned by the fields of `id`, directly
 /// or through the bodies of globals. `lang.md` 2.4: every type of a cycle of
 /// forward declarations is a self in the others.
-fn cycle_of(store: &TermStore, signature: &Signature, id: TypeConId) -> Option<Vec<TypeConId>> {
+fn cycle_of<S: Terms>(store: &S, signature: &Signature, id: TypeConId) -> Option<Vec<TypeConId>> {
     let mut number: BTreeMap<Node, u32> = BTreeMap::new();
     let mut nodes = vec![Node::Type(id)];
     let mut edges: Vec<Vec<u32>> = Vec::new();
@@ -203,8 +206,8 @@ enum Item {
 }
 
 /// The walk of the rules of strict positivity over one field's type.
-struct Walker<'k, 'a> {
-    kernel: &'k mut Kernel<'a>,
+struct Walker<'k, 'a, S: Terms> {
+    kernel: &'k mut Kernel<'a, S>,
     target: Target<'k>,
     /// Whether a global's body reaches a type of the cycle, by global.
     reach: BTreeMap<GlobalId, bool>,
@@ -213,8 +216,8 @@ struct Walker<'k, 'a> {
     depth: Depth,
 }
 
-impl Walker<'_, '_> {
-    fn store(&self) -> &TermStore {
+impl<S: Terms> Walker<'_, '_, S> {
+    fn store(&self) -> &S {
         self.kernel.store
     }
 

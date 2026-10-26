@@ -8,6 +8,7 @@
 //! `rep(T, value)` of the prelude compute to in conversion: the layout of a
 //! type as data, and a value seen through it (2.10, 3.5).
 
+use lus_core::store::Terms;
 use num_bigint::BigUint;
 
 use lus_core::ids::{Class, CtorId, GlobalId, Lvl, Origin, TypeConId};
@@ -26,15 +27,19 @@ use crate::{Kernel, Refusal, Why, class};
 /// True when the type `ty`, under the locals of `cx`, has no byte: its
 /// layout, read with the classes of those locals, is known and of size 0
 /// (`lang.md` 3.3). A value of it holds no tag.
-pub fn no_byte(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<bool, Refusal> {
+pub fn no_byte<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<bool, Refusal> {
     Ok(laid(kernel, cx, ty)?.is_some_and(|laid| laid.numbers().size == BigUint::ZERO))
 }
 
 /// True when a field or a binder of type `ty`, with `written` at the head of
 /// its type, is not in the program that runs: it is held at `0` or
 /// `tracked` (`lang.md` 1.1).
-pub fn is_erased(
-    kernel: &mut Kernel,
+pub fn is_erased<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     binder: &Binder,
     ty: &Value,
@@ -48,7 +53,11 @@ pub fn is_erased(
 /// True when `ty` is a `type` of several constructors that needs no tag
 /// (`lang.md` 3.3): no two of their result types unify, so its bytes tell
 /// no constructor (section 5).
-pub fn untagged(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Refusal> {
+pub fn untagged<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    ty: &Value,
+) -> Result<bool, Refusal> {
     let ty = whnf(kernel, ty)?;
     let ValueKind::TypeCon(id, args) = ty.kind() else {
         return Ok(false);
@@ -72,8 +81,8 @@ pub fn untagged(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Ref
 /// Whether the result types of two constructors unify, as `lang.md` 2.6 asks
 /// it, with the fields of both as the only variables. An equation left open
 /// counts as "may unify".
-pub(crate) fn may_unify(
-    kernel: &mut Kernel,
+pub(crate) fn may_unify<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     params: &[Value],
     first: CtorId,
@@ -100,7 +109,10 @@ pub(crate) fn may_unify(
 }
 
 /// The fields of a constructor.
-pub(crate) fn ctor_fields(kernel: &Kernel, ctor: CtorId) -> Result<Vec<Binder>, Refusal> {
+pub(crate) fn ctor_fields<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    ctor: CtorId,
+) -> Result<Vec<Binder>, Refusal> {
     let store = kernel.store;
     let found = kernel
         .signature
@@ -271,7 +283,7 @@ const DECLARED_DEPTH: usize = 256;
 /// `*` or `1` whose layout section 5 does not state (LUS6009, `lang.md` 2.2):
 /// a value of it would be in the program with bytes nobody knows. The class
 /// is the sort its type gives, under every binder of a former.
-pub fn check_table(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+pub fn check_table<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let Some(decl) = kernel.signature.global(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
@@ -314,7 +326,10 @@ pub fn check_table(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
 ///
 /// A declared type that is asked inside its own layout holds itself, and
 /// has none.
-pub(crate) fn layout_value(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
+pub(crate) fn layout_value<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<Value>, Refusal> {
     let Some(writer) = Writer::new(kernel) else {
         return Ok(None);
     };
@@ -349,8 +364,8 @@ pub(crate) fn layout_value(kernel: &mut Kernel, ty: &Value) -> Result<Option<Val
 /// of its fields in the program, read by projection, so it computes on a
 /// value that is not written. A type of several constructors computes on a
 /// constructor alone: which one it is, and its record.
-pub(crate) fn rep_value(
-    kernel: &mut Kernel,
+pub(crate) fn rep_value<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ty: &Value,
     value: &Value,
 ) -> Result<Option<Value>, Refusal> {
@@ -437,8 +452,8 @@ type Fields = (usize, Vec<Value>, Vec<Value>);
 /// the fields before it, and the place of its constructor. Of a type of
 /// `several` constructors, the value must be one; of a record, each field
 /// is its projection.
-fn fields_of(
-    kernel: &mut Kernel,
+fn fields_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ty: &Value,
     value: &Value,
     several: bool,
@@ -502,7 +517,7 @@ fn fields_of(
 /// `integer_bytes` of it, a `Byte` the list of that one byte, and an address
 /// `at: Ref(T)` is `address_rep(T, at)`, its number, the size of a cell of
 /// `T` and its pieces. No rule gives the view of another scalar.
-fn scalar_rep(kernel: &Kernel, ty: &Value, value: &Value) -> Option<Value> {
+fn scalar_rep<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, value: &Value) -> Option<Value> {
     let builtins = kernel.signature.builtins();
     let ValueKind::Global(id, spine) = ty.kind() else {
         return None;
@@ -551,7 +566,7 @@ struct Reps {
 }
 
 impl Reps {
-    fn new(kernel: &Kernel) -> Option<Reps> {
+    fn new<S: Terms>(kernel: &Kernel<'_, S>) -> Option<Reps> {
         let builtins = kernel.signature.builtins();
         let ([none, some], [ok, error]) = (
             builtins.ctors(Known::OPTIONS),
@@ -603,7 +618,10 @@ impl Reps {
 /// the call is stuck, or at a type that has no layout. Its fields are read
 /// under no local. What the backend compares its own layouts with
 /// (`lang.md` section 5).
-pub fn closed_laid(kernel: &mut Kernel, ty: &Value) -> Result<Option<Laid>, Refusal> {
+pub fn closed_laid<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<Laid>, Refusal> {
     let ty = whnf(kernel, ty)?;
     let former = match ty.kind() {
         ValueKind::TypeCon(id, _) => Some(*id),
@@ -635,8 +653,8 @@ const FIELDS: u32 = 1 << 30;
 /// type are read one by one, the fields before each standing as variables
 /// from `above` on, which are no local. A part that is read no further
 /// names a variable when it holds one.
-fn names_a_variable(
-    kernel: &mut Kernel,
+fn names_a_variable<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     above: Lvl,
     ty: &Value,
     depth: u32,
@@ -698,7 +716,11 @@ fn names_a_variable(
 /// The layout of the type `ty` under the locals of `cx`, by the rules of
 /// `lang.md` section 5, with every number of it known: `None` where it has
 /// none, or where a number of it is not known.
-pub fn laid(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Laid>, Refusal> {
+pub fn laid<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<Option<Laid>, Refusal> {
     let mut left = LAYOUT_TYPES;
     lay(kernel, cx, ty, LAYOUT_DEPTH, &mut left)
 }
@@ -706,8 +728,8 @@ pub fn laid(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<Laid
 /// The layout of the type `ty` under the locals of `cx`, by the rules of
 /// `lang.md` section 5. `None` where it has none, or where a number of it is
 /// not known.
-fn lay(
-    kernel: &mut Kernel,
+fn lay<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
     depth: u32,
@@ -842,7 +864,11 @@ fn lay(
 /// Whether a type is in the program: of class `*` or `1`, where it has
 /// bytes, or of class `0` or `tracked`, where it has none (`lang.md` 3.3,
 /// section 5). `None` where its class is not known.
-fn in_program(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Option<bool>, Refusal> {
+fn in_program<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<Option<bool>, Refusal> {
     Ok(match class::class_of(kernel, cx, ty)? {
         class::Class4::Many | class::Class4::One => Some(true),
         class::Class4::Zero | class::Class4::Tracked | class::Class4::Absent => Some(false),
@@ -856,8 +882,8 @@ pub(crate) type Constructors = (Vec<Value>, Vec<CtorId>);
 
 /// The parameters and the constructors of the type `id` applied to `args`.
 /// `None` when the former is short of arguments.
-pub(crate) fn constructors(
-    kernel: &Kernel,
+pub(crate) fn constructors<S: Terms>(
+    kernel: &Kernel<'_, S>,
     id: TypeConId,
     args: &[Value],
 ) -> Result<Option<Constructors>, Refusal> {
@@ -876,8 +902,8 @@ pub(crate) fn constructors(
 
 /// The fields of the constructor `ctor` of a type at the parameters
 /// `params`, and the type of each, read under the fields before it.
-pub(crate) fn ctor_types(
-    kernel: &mut Kernel,
+pub(crate) fn ctor_types<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     params: &[Value],
     ctor: CtorId,
@@ -914,8 +940,8 @@ enum Held {
 /// one has a tag: one word at offset 0, then the fields of each constructor
 /// as a record of its own, every one starting at the first offset after the
 /// tag that the largest alignment among them divides.
-fn several(
-    kernel: &mut Kernel,
+fn several<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     params: &[Value],
     ctors: &[CtorId],
@@ -1015,8 +1041,8 @@ impl Laid {
 }
 
 /// `n` times the layout of `T`, with the alignment of `T`.
-fn array_layout(
-    kernel: &mut Kernel,
+fn array_layout<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     elem: &Value,
     len: &Value,
@@ -1036,8 +1062,8 @@ fn array_layout(
 /// tracked has no bytes, and a record of none takes no byte, at alignment
 /// one. A field of no size (3.3) takes no byte at alignment one, so it moves
 /// no other field.
-fn record_layout(
-    kernel: &mut Kernel,
+fn record_layout<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     list: &[Binder],
     types: &[Value],
@@ -1100,7 +1126,7 @@ struct Writer {
 impl Writer {
     /// `None` when the prelude declares no `Layout`: then `layout` never
     /// computes.
-    fn new(kernel: &Kernel) -> Option<Writer> {
+    fn new<S: Terms>(kernel: &Kernel<'_, S>) -> Option<Writer> {
         let builtins = kernel.signature.builtins();
         let all = |list: &[Option<CtorId>]| list.iter().copied().collect::<Option<Vec<_>>>();
         Some(Writer {

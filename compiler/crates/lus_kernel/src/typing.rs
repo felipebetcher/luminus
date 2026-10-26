@@ -12,6 +12,7 @@
 //! tracked (`lang.md` 1.1, 1.3). It says which calls are terms, and refuses a
 //! call that is none where no code is (rule 6 of 1.3).
 
+use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -294,7 +295,11 @@ impl Context {
     /// `0`, no key's closed stand-in, no erased function's parameter, and a
     /// type that is in the program (`lang.md` 1.2, 2.10). Its value is then
     /// one the program has in hand.
-    pub(crate) fn held_in_program(&self, kernel: &mut Kernel, lvl: Lvl) -> Result<bool, Refusal> {
+    pub(crate) fn held_in_program<S: Terms>(
+        &self,
+        kernel: &mut Kernel<'_, S>,
+        lvl: Lvl,
+    ) -> Result<bool, Refusal> {
         let Some(local) = self.at_level(lvl) else {
             return Ok(false);
         };
@@ -491,14 +496,14 @@ impl Context {
 }
 
 /// The place of a term, for a refusal or a level constraint.
-fn place(kernel: &Kernel, term: TermId) -> Origin {
+fn place<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Origin {
     kernel.store.origin(term).unwrap_or(Origin::CHECKER)
 }
 
 /// The type of the name a `Fix` written in `cx` calls itself by: the
 /// function type of its binders to its result.
-pub(crate) fn self_type(
-    kernel: &Kernel,
+pub(crate) fn self_type<S: Terms>(
+    kernel: &Kernel<'_, S>,
     cx: &Context,
     id: FixId,
     at: Origin,
@@ -535,8 +540,8 @@ pub(crate) fn self_name_type(
 /// The type of a term in `cx` that typing checked already, for a walk over
 /// a checked body. The common heads are read directly, so that nothing is
 /// checked twice; the rest asks `type_of`.
-pub(crate) fn checked_type(
-    kernel: &mut Kernel,
+pub(crate) fn checked_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
 ) -> Result<Value, Refusal> {
@@ -609,7 +614,11 @@ pub(crate) fn checked_type(
 }
 
 /// The type of `term` in `cx`, after its subterms are checked.
-pub fn type_of(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<Value, Refusal> {
+pub fn type_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+) -> Result<Value, Refusal> {
     let at = place(kernel, term);
     enter(kernel, at)?;
     let found = type_of_term(kernel, cx, term, at);
@@ -617,8 +626,8 @@ pub fn type_of(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<Value,
     found
 }
 
-fn type_of_term(
-    kernel: &mut Kernel,
+fn type_of_term<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     at: Origin,
@@ -747,8 +756,8 @@ fn type_of_term(
 /// literal or a repeat checked against an `Array` is a value of it by its
 /// length, and in an erased position so is a list of contents of that length
 /// (`lang.md` 2.10).
-pub fn check(
-    kernel: &mut Kernel,
+pub fn check<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     expected: &Value,
@@ -758,8 +767,8 @@ pub fn check(
 
 /// [`check`], where `binding` says that `term` is the value of a binding:
 /// the one place the cell of a local stands (`lang.md` 2.10).
-fn check_in(
-    kernel: &mut Kernel,
+fn check_in<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     expected: &Value,
@@ -830,8 +839,8 @@ fn check_in(
 /// `match` is checked against the sort (`lang.md` 1.3, rule 2), where the
 /// `match` is typed. It gives the ones noted here, which stand until the
 /// check of `term` is over.
-fn ask_sorts(
-    kernel: &mut Kernel,
+fn ask_sorts<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     term: TermId,
     expected: &Value,
@@ -893,7 +902,7 @@ fn ask_sorts(
 
 /// The expression that gives the value of `term`, and how many bindings
 /// stand in front of it: `term` itself and none when it is no binding.
-fn under_bindings(kernel: &Kernel, term: TermId) -> (TermId, u32) {
+fn under_bindings<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> (TermId, u32) {
     let store = kernel.store;
     let mut last = term;
     let mut bound = 0u32;
@@ -909,8 +918,8 @@ fn under_bindings(kernel: &Kernel, term: TermId) -> (TermId, u32) {
 
 /// [`check_in`], once the sorts `expected` asks of a `match` are noted.
 /// `typed` is the type of `term` in `cx`, when it was found already.
-fn check_asked(
-    kernel: &mut Kernel,
+fn check_asked<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     expected: &Value,
@@ -948,8 +957,8 @@ fn check_asked(
 /// asks for: a lambda whose expected result is `0 Type` gives a type of class
 /// `0`. Conversion compares sorts by level alone, so this is the only place
 /// the class is read.
-fn class_fits(
-    kernel: &mut Kernel,
+fn class_fits<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     expected: &Value,
@@ -961,8 +970,8 @@ fn class_fits(
     fitted
 }
 
-fn class_fits_step(
-    kernel: &mut Kernel,
+fn class_fits_step<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     expected: &Value,
@@ -1020,7 +1029,7 @@ fn class_fits_step(
 
 /// True when `term` is a function written in place: a lambda or a local
 /// function, and no loop.
-fn written_function(kernel: &Kernel, term: TermId) -> bool {
+fn written_function<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     match kernel.store.term(term) {
         Some(Term::Lam(..)) => true,
         Some(Term::Fix(id)) => {
@@ -1036,8 +1045,8 @@ fn written_function(kernel: &Kernel, term: TermId) -> bool {
 /// function holds every binder at `0`, so a binder of a type known to be used
 /// once writes its `0`: with nothing written the function
 /// would seem to take what it only mentions.
-fn zero_function(
-    kernel: &mut Kernel,
+fn zero_function<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     inner: &Context,
     term: TermId,
@@ -1073,8 +1082,8 @@ fn zero_function(
 /// declared `*`. A binder held at `0` is closed, so a call through it is a
 /// term (rule 6 of 1.3). A type whose kind could not be read is `None`: it
 /// is refused where its result is typed, so here it holds as one that runs.
-fn held_by_kind(
-    kernel: &mut Kernel,
+fn held_by_kind<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     inner: &Context,
     kind: Option<Kind>,
@@ -1105,8 +1114,8 @@ fn held_by_kind(
 /// takes the class from its result, and `0 function` or a function type
 /// that runs is said where it is expected (`lang.md` 2.5). Any other type
 /// comes back as it is.
-fn function_class(
-    kernel: &mut Kernel,
+fn function_class<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     term: TermId,
     found: Value,
     expected: &Value,
@@ -1129,8 +1138,8 @@ fn function_class(
 }
 
 /// True when a value of type `found` may stand where `expected` is asked for.
-fn fits(
-    kernel: &mut Kernel,
+fn fits<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     found: &Value,
     expected: &Value,
@@ -1151,7 +1160,11 @@ fn fits(
 
 /// The level of `term` as a type: its type is a `Sort` (`Why::Mismatch`
 /// else).
-pub(crate) fn is_type(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<Level, Refusal> {
+pub(crate) fn is_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+) -> Result<Level, Refusal> {
     let ty = type_of(kernel, cx, term)?;
     match whnf(kernel, &ty)?.kind() {
         ValueKind::Sort(level, _) => Ok(*level),
@@ -1161,7 +1174,11 @@ pub(crate) fn is_type(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result
 
 /// `Type` at a level of its own, at least each of `levels`: the least upper
 /// bound, as the level graph states it (`lang.md` 1.4).
-fn sort_above(kernel: &mut Kernel, levels: &[(Level, Origin)], at: Origin) -> Value {
+fn sort_above<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    levels: &[(Level, Origin)],
+    at: Origin,
+) -> Value {
     let upper = kernel.levels.fresh();
     for &(level, from) in levels {
         let from = if from.is_checker() { at } else { from };
@@ -1178,8 +1195,8 @@ fn sort_above(kernel: &mut Kernel, levels: &[(Level, Origin)], at: Origin) -> Va
 /// binder at `0`, and a tracked one those declared `*`, and a binder held at
 /// `0` is no runtime variable. `of` says whether they are the binders of a
 /// function or the fields of a type.
-fn open_telescope(
-    kernel: &mut Kernel,
+fn open_telescope<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     telescope: TelescopeId,
     kind: Kind,
@@ -1202,8 +1219,8 @@ fn open_telescope(
 
 /// One binder of [`open_telescope`]: checks that its type is a type in `cx`,
 /// and gives its level and `cx` under it.
-fn open_binder(
-    kernel: &mut Kernel,
+fn open_binder<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     binder: &Binder,
     kind: Kind,
@@ -1272,8 +1289,8 @@ enum Binds {
 /// function `restated` names, whose choices are the definition's (see
 /// [`restates_definition`]). In a function the checker runs a binder
 /// written `const T` is no key.
-fn written_in_place(
-    kernel: &mut Kernel,
+fn written_in_place<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     telescope: TelescopeId,
     kind: Kind,
@@ -1308,7 +1325,7 @@ fn written_in_place(
 /// of the definition, as its body is (`lang.md` 2.15). The function that
 /// carries a fuel the checker infers is of this form: it takes the binders
 /// of the definition and the fuel after them (2.8, 2.14).
-fn restates_definition(kernel: &Kernel, id: FixId, chosen: &[usize]) -> bool {
+fn restates_definition<S: Terms>(kernel: &Kernel<'_, S>, id: FixId, chosen: &[usize]) -> bool {
     let store = kernel.store;
     let Some(Term::Lam(outer, body)) = kernel
         .signature
@@ -1344,8 +1361,8 @@ fn restates_definition(kernel: &Kernel, id: FixId, chosen: &[usize]) -> bool {
 /// True when each call, in `body`, of the name of the local function of
 /// the binders `telescope` gives each binder at a place of `chosen` the
 /// binder itself. The body stands under the binders and then the name.
-fn passed_on_unchanged(
-    kernel: &Kernel,
+fn passed_on_unchanged<S: Terms>(
+    kernel: &Kernel<'_, S>,
     body: TermId,
     telescope: TelescopeId,
     chosen: &[usize],
@@ -1385,8 +1402,8 @@ fn passed_on_unchanged(
 /// Refuses a result in the program, of a function of kind `kind`, whose type
 /// `result` holds a function type with a binder chosen at compile time
 /// (`lang.md` 2.15): no value of one is in the program.
-fn gives_no_choice(
-    kernel: &mut Kernel,
+fn gives_no_choice<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     result: &Value,
     kind: Kind,
@@ -1407,7 +1424,7 @@ fn gives_no_choice(
 
 /// True when `telescope` is the one the lambda that is the value of the
 /// global being checked opens: the binders of a definition at the top level.
-fn is_definition_value(kernel: &Kernel, telescope: TelescopeId) -> bool {
+fn is_definition_value<S: Terms>(kernel: &Kernel<'_, S>, telescope: TelescopeId) -> bool {
     let store = kernel.store;
     kernel
         .signature
@@ -1421,7 +1438,7 @@ fn is_definition_value(kernel: &Kernel, telescope: TelescopeId) -> bool {
 /// True when `telescope` is the one the declared type of the global being
 /// checked opens, and its result is written `const U`: a function the
 /// checker runs, whose result is no value of the program (`lang.md` 2.15).
-fn gives_const(kernel: &Kernel, telescope: TelescopeId) -> bool {
+fn gives_const<S: Terms>(kernel: &Kernel<'_, S>, telescope: TelescopeId) -> bool {
     let id = kernel.global;
     let store = kernel.store;
     kernel.signature.runs_in_checker(id)
@@ -1434,7 +1451,11 @@ fn gives_const(kernel: &Kernel, telescope: TelescopeId) -> bool {
 
 /// A global's declared type, evaluated closed. A definition with no body yet
 /// is `Why::NoBody`; an `extern` and an `axiom` have none by nature.
-pub(crate) fn global_type(kernel: &mut Kernel, id: GlobalId, at: Origin) -> Result<Value, Refusal> {
+pub(crate) fn global_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+    at: Origin,
+) -> Result<Value, Refusal> {
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -1446,7 +1467,11 @@ pub(crate) fn global_type(kernel: &mut Kernel, id: GlobalId, at: Origin) -> Resu
 
 /// The `Pi` of a type former's parameters and indices to `Type` at its level,
 /// or that `Type` itself when it takes nothing.
-fn type_con_type(kernel: &mut Kernel, id: TypeConId, at: Origin) -> Result<Value, Refusal> {
+fn type_con_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+    at: Origin,
+) -> Result<Value, Refusal> {
     let Some(decl) = kernel.signature.type_con(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -1487,8 +1512,8 @@ fn type_con_type(kernel: &mut Kernel, id: TypeConId, at: Origin) -> Result<Value
 /// of a function of the module of its type, and of nothing else (`lang.md`
 /// 4.1). The `Device` of a declared value is the one value the checker
 /// makes outside `device.lus` (4.2).
-fn made_where_seen(
-    kernel: &mut Kernel,
+fn made_where_seen<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ctor: CtorId,
     made: &Value,
@@ -1509,7 +1534,11 @@ fn made_where_seen(
     }
 }
 
-fn ctor_type(kernel: &mut Kernel, id: CtorId, at: Origin) -> Result<Value, Refusal> {
+fn ctor_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: CtorId,
+    at: Origin,
+) -> Result<Value, Refusal> {
     let store = kernel.store;
     let Some(decl) = kernel.signature.ctor(id).copied() else {
         return Err(kernel.refuse(at, Why::Malformed));
@@ -1560,8 +1589,8 @@ const FACT_DEPTH: u32 = 4;
 /// in it counts as objective. What `Objective` does not decide by looking
 /// is read from the facts in scope: the variables of type `Objective(X)`,
 /// and the fields of that type of the variables in scope.
-fn objective_captures(
-    kernel: &mut Kernel,
+fn objective_captures<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     node: Term,
     at: Origin,
@@ -1596,8 +1625,8 @@ fn objective_captures(
 /// binders of its own, mentions: each a de Bruijn index counted from the
 /// scope and the fields read off it. A lambda that mentions `v.len`
 /// captures that field and not `v` (`lang.md` 2.10).
-fn captured_paths(
-    kernel: &mut Kernel,
+fn captured_paths<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     node: Term,
     under: u32,
     out: &mut BTreeSet<(u32, Vec<u32>)>,
@@ -1672,7 +1701,10 @@ fn captured_paths(
 
 /// The variable the node `node` is, or reads fields of, by its de Bruijn
 /// index, with the fields read off it in order.
-fn path_of(kernel: &mut Kernel, node: Term) -> Result<Option<(u32, Vec<u32>)>, Refusal> {
+fn path_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    node: Term,
+) -> Result<Option<(u32, Vec<u32>)>, Refusal> {
     let store = kernel.store;
     let mut path = Vec::new();
     let mut at = node;
@@ -1699,7 +1731,11 @@ pub(crate) type Held = BTreeMap<usize, BTreeSet<Vec<u32>>>;
 /// its hypotheses name, the empty one for the whole local, and what the
 /// type of a local named names in turn. `None` where the goal is no `Pi`
 /// over `count` locals, and every argument is read whole.
-fn held_paths(kernel: &mut Kernel, id: DecidedId, count: usize) -> Result<Option<Held>, Refusal> {
+fn held_paths<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: DecidedId,
+    count: usize,
+) -> Result<Option<Held>, Refusal> {
     // A goal is closed, so what it names of its locals is read once: a hole
     // inside another hole's goal is met again at every lambda around both.
     if let Some(known) = kernel.cache.held.get(&(id, count)) {
@@ -1711,8 +1747,8 @@ fn held_paths(kernel: &mut Kernel, id: DecidedId, count: usize) -> Result<Option
 }
 
 /// [`held_paths`], read from the goal.
-fn read_held_paths(
-    kernel: &mut Kernel,
+fn read_held_paths<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: DecidedId,
     count: usize,
 ) -> Result<Option<Held>, Refusal> {
@@ -1731,7 +1767,7 @@ fn read_held_paths(
     }
     let types: Vec<TermId> = binders.iter().map(|binder| binder.ty).collect();
     // The paths `term`, under the first `under` locals, names of them.
-    let named = |kernel: &mut Kernel, term: TermId, under: usize| {
+    let named = |kernel: &mut Kernel<'_, S>, term: TermId, under: usize| {
         let Some(node) = store.term(term) else {
             return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
         };
@@ -1767,8 +1803,8 @@ fn read_held_paths(
 /// The type of the path `path` of the local at `lvl` in `cx`: the type of
 /// the local, then of each field read off it. `None` where a step reads a
 /// field of what is no record.
-fn path_type(
-    kernel: &mut Kernel,
+fn path_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     lvl: Lvl,
     path: &[u32],
@@ -1816,7 +1852,10 @@ fn path_type(
 
 /// The types of the locals of `cx`, and of their fields, as far as
 /// `FACT_DEPTH`: where `Objective` looks for the facts it does not decide.
-fn facts_in_scope(kernel: &mut Kernel, cx: &Context) -> Result<Vec<Value>, Refusal> {
+fn facts_in_scope<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+) -> Result<Vec<Value>, Refusal> {
     if kernel.local_facts.global != Some(kernel.global) {
         kernel.local_facts = LocalFacts {
             global: Some(kernel.global),
@@ -1856,8 +1895,8 @@ pub(crate) struct LocalFacts {
 
 /// `ty`, the type of `value`, and the types of the fields of `value` when
 /// `ty` is a tuple type or a `type` of one constructor.
-fn fields_of_local(
-    kernel: &mut Kernel,
+fn fields_of_local<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     value: &Value,
     ty: &Value,
     depth: u32,
@@ -1910,8 +1949,8 @@ fn fields_of_local(
 /// The type of the body is a value under the binders, and the kernel makes no
 /// term, so the `Pi` holds that value with each binder's variable renamed to
 /// one of the closure's own.
-fn lam_type(
-    kernel: &mut Kernel,
+fn lam_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     telescope: TelescopeId,
     body: TermId,
@@ -1964,8 +2003,8 @@ fn lam_type(
 /// is expected, so a list there is a value of it by its length (`lang.md`
 /// 2.10), which its own type never says. `None` for any other result: the
 /// type of the body is found and compared, as the type of any term is.
-fn array_asked(
-    kernel: &mut Kernel,
+fn array_asked<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     asked: Option<&Value>,
     count: u32,
@@ -2000,8 +2039,8 @@ fn array_asked(
 /// (2.4). A call that is no term is refused in an erased position, and a call
 /// of what runs in the body of a tracked function, which emits no code (rule
 /// 6 of 1.3, 2.5).
-fn app_type(
-    kernel: &mut Kernel,
+fn app_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     fun: TermId,
     args: Range<TermId>,
@@ -2227,8 +2266,8 @@ enum Callee {
 /// extern's own result type, never off the goal the hole carries. Literals
 /// that do not satisfy the equation, or an integer that is no literal, are
 /// `Why::Evidence`.
-fn equation_proof_type(
-    kernel: &mut Kernel,
+fn equation_proof_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     hole: eval::Hole,
     args: Range<TermId>,
@@ -2280,8 +2319,8 @@ fn equation_proof_type(
 /// types after it name it: a literal of an array there is the list of the
 /// contents of its cells, at any depth of a value written out (`lang.md`
 /// 2.10).
-fn value_at(
-    kernel: &mut Kernel,
+fn value_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     expected: &Value,
@@ -2290,15 +2329,20 @@ fn value_at(
     cells::named(kernel, cx, &value, expected)
 }
 
-fn let_type(kernel: &mut Kernel, cx: &Context, id: LetId, at: Origin) -> Result<Value, Refusal> {
+fn let_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    id: LetId,
+    at: Origin,
+) -> Result<Value, Refusal> {
     let (inner, body) = let_body(kernel, cx, id, at)?;
     type_of(kernel, &inner, body)
 }
 
 /// Checks the binding of a `Let`, and gives its body with the context the
 /// body stands in: the name is in scope there, with its value.
-fn let_body(
-    kernel: &mut Kernel,
+fn let_body<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     id: LetId,
     at: Origin,
@@ -2363,8 +2407,8 @@ fn let_body(
 /// the call stands in code whatever the class of what it gives, as `pinned
 /// = memory.freeze(at = table);` does (rule 6 of 1.3). Written `0`, the
 /// binding is erased, and the call is refused there.
-pub fn binding_scale(
-    kernel: &mut Kernel,
+pub fn binding_scale<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     written: lus_core::term::Written,
     ty: &Value,
@@ -2378,8 +2422,8 @@ pub fn binding_scale(
 /// position when `tracked` says so: nothing is in the program there, so a
 /// binder declared `*` is held at `0` (`lang.md` 2.4). `in_code` says whether
 /// the value is a call that is no term, when the caller knows it.
-pub fn binding_scale_in(
-    kernel: &mut Kernel,
+pub fn binding_scale_in<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     tracked: bool,
     in_code: Option<bool>,
@@ -2413,7 +2457,7 @@ pub fn binding_scale_in(
 
 /// True when the value of a binding flows into the binder as it is: a
 /// variable, a path of one, a lambda or a local function (`lang.md` 2.7).
-fn flows_in(kernel: &Kernel, value: TermId) -> bool {
+fn flows_in<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
     let store = kernel.store;
     let mut current = value;
     loop {
@@ -2433,7 +2477,7 @@ fn flows_in(kernel: &Kernel, value: TermId) -> bool {
 /// True when a term holds an `unbounded` loop or mentions a definition that
 /// may not end (`lang.md` 2.8: a mention is enough). A term the store does
 /// not hold counts as one that may not end.
-pub(crate) fn may_not_end(kernel: &Kernel, term: TermId) -> bool {
+pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     let store = kernel.store;
     let table = &kernel.info.may_not_end;
     let mut todo = vec![term];
@@ -2468,7 +2512,11 @@ pub(crate) fn may_not_end(kernel: &Kernel, term: TermId) -> bool {
 /// local function are none; a binding is closed when its value is, and a name
 /// a pattern binds when its scrutinee is. The parts of a decided hole are
 /// closed on their own. A term the store does not hold is not closed.
-pub fn is_closed(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool, Refusal> {
+pub fn is_closed<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+) -> Result<bool, Refusal> {
     let store = kernel.store;
     let signature = kernel.signature;
     // Each entry is a term, how many locals of `cx` it stands among, and how
@@ -2539,7 +2587,11 @@ pub fn is_closed(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool
 /// value in the code that names it, so each instance computes it, and one it
 /// cannot is refused there (`lang.md` 2.15). A closed term with no key in it
 /// is computed where it is written or it is refused.
-fn is_over_keys(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool, Refusal> {
+fn is_over_keys<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+) -> Result<bool, Refusal> {
     let store = kernel.store;
     let signature = kernel.signature;
     let mut todo: Vec<(TermId, Lvl, u32)> = vec![(term, cx.depth(), 0)];
@@ -2594,8 +2646,8 @@ fn is_over_keys(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool,
 /// only at the keys of the definition is computed in each copy. So a term
 /// that is a key carries that key: this is a key given on as the key of a
 /// call, and each copy has its value form there.
-fn const_type(
-    kernel: &mut Kernel,
+fn const_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     written: TermId,
     form: TermId,
@@ -2610,8 +2662,8 @@ fn const_type(
 /// The rest of [`const_type`], once the term has the type `ty`: the value
 /// form has it too, the term is closed, and the value form is what the term
 /// computes.
-fn const_at(
-    kernel: &mut Kernel,
+fn const_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     written: TermId,
     form: TermId,
@@ -2648,7 +2700,12 @@ fn const_at(
 /// of the value the term computes, and the term carries the proof that they
 /// fit where only 3.1 decides it (`lang.md` 2.15, 3.4). `strict::agrees`
 /// ties the form to that value.
-fn check_form(kernel: &mut Kernel, cx: &Context, form: TermId, ty: &Value) -> Result<(), Refusal> {
+fn check_form<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    form: TermId,
+    ty: &Value,
+) -> Result<(), Refusal> {
     let store = kernel.store;
     let mut todo = vec![(form, ty.clone())];
     while let Some((at, ty)) = todo.pop() {
@@ -2684,8 +2741,8 @@ pub enum Forms {
 /// function (a lambda, a local function), a global, or a type; and what
 /// `forms` adds. An erased part is not looked at: a value form drops it. A
 /// term the store does not hold is none.
-pub fn is_value_form(
-    kernel: &mut Kernel,
+pub fn is_value_form<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     forms: Forms,
@@ -2795,7 +2852,7 @@ pub fn is_value_form(
 
 /// The telescope of a constructor's type: the parameters of its former, read
 /// as erased, then its fields (`lang.md` 2.3).
-pub(crate) fn ctor_telescope(kernel: &Kernel, ctor: CtorId) -> Option<Telescope> {
+pub(crate) fn ctor_telescope<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> Option<Telescope> {
     let decl = kernel.signature.ctor(ctor)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
     Some(Telescope {
@@ -2826,8 +2883,8 @@ fn env_below(cx: &Context, depth: Lvl) -> Env {
 /// The arguments of `args`, given in `env` to the binders of `telescope`,
 /// whose binder runs: it is not written `0` and its type is not of class `0`
 /// (`lang.md` 1.1). A list of the wrong length is `Why::Arity`.
-fn runtime_parts(
-    kernel: &mut Kernel,
+fn runtime_parts<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     env: &Env,
     telescope: &Telescope,
@@ -2855,8 +2912,8 @@ fn runtime_parts(
 /// A tuple: its type term is a type whose normal form is a tuple type of as
 /// many binders as there are fields, and each field checks against its
 /// binder's type with the earlier fields in it.
-fn tuple_type(
-    kernel: &mut Kernel,
+fn tuple_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: TermId,
     fields: Range<TermId>,
@@ -2897,8 +2954,8 @@ fn tuple_type(
 /// A projection: the field of a tuple or of a record, at the projections of
 /// the earlier fields (`lang.md` 2.10). A field past the end, or a base that
 /// has no fields, is `Why::Malformed`.
-fn proj_type(
-    kernel: &mut Kernel,
+fn proj_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     base: TermId,
     field: u32,
@@ -2907,7 +2964,7 @@ fn proj_type(
     let base_ty = type_of(kernel, cx, base)?;
     let base_ty = whnf(kernel, &base_ty)?;
     let base_value = eval(kernel, cx.env(), base)?;
-    let earlier = |kernel: &mut Kernel| -> Result<Vec<Value>, Refusal> {
+    let earlier = |kernel: &mut Kernel<'_, S>| -> Result<Vec<Value>, Refusal> {
         (0..field)
             .map(|number| eval::project(kernel, &base_value, number, at))
             .collect()
@@ -2937,8 +2994,8 @@ fn proj_type(
 /// field types stand in (the parameters). A record is a type with exactly one
 /// constructor that refines no index (`lang.md` 2.10); anything else is
 /// `Why::Malformed`.
-fn record_fields(
-    kernel: &mut Kernel,
+fn record_fields<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: TypeConId,
     args: &[Value],
     at: Origin,
@@ -2964,8 +3021,8 @@ fn record_fields(
 /// A `match`: the scrutinee is typed, and the motive is a type under one
 /// binder of the scrutinee's type. The type is the motive at the scrutinee.
 /// Which branches there must be and the check of each are in `matching.rs`.
-fn match_type(
-    kernel: &mut Kernel,
+fn match_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     id: MatchId,
     at: Origin,
@@ -2991,7 +3048,12 @@ fn match_type(
 /// constructors of its sign and of its width (`lang.md` 2.11). Its bits are
 /// zero above the width, since a literal fits its type (`lang.md` 2.12): one
 /// with a bit above is no literal of that type.
-fn integer_type(kernel: &Kernel, ty: IntegerType, bits: u64, at: Origin) -> Result<Value, Refusal> {
+fn integer_type<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    ty: IntegerType,
+    bits: u64,
+    at: Origin,
+) -> Result<Value, Refusal> {
     let width = ty.width.bits();
     if width < u64::BITS && bits >> width != 0 {
         return Err(kernel.refuse(at, Why::Malformed));
@@ -3018,7 +3080,12 @@ fn integer_type(kernel: &Kernel, ty: IntegerType, bits: u64, at: Origin) -> Resu
     )))
 }
 
-fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<Value, Refusal> {
+fn fix_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    id: FixId,
+    at: Origin,
+) -> Result<Value, Refusal> {
     let Some(data) = kernel.store.fix_data(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -3090,7 +3157,11 @@ fn fix_type(kernel: &mut Kernel, cx: &Context, id: FixId, at: Origin) -> Result<
 /// evidence is checked by `arith.rs`. The proof of an equation of a machine
 /// extern stands only applied to the literals it is the proof at (`lang.md`
 /// 2.15), so it is refused bare.
-fn decided_type(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value, Refusal> {
+fn decided_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: DecidedId,
+    at: Origin,
+) -> Result<Value, Refusal> {
     if eval::equation_hole(kernel, id).is_some() {
         return Err(kernel.refuse(at, Why::Evidence));
     }
@@ -3102,7 +3173,11 @@ fn decided_type(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value,
 /// The goal of a decided hole that stands applied to nothing, once it is a
 /// closed type. The goal of a hole applied to the locals of its site is
 /// checked there, by `app_type`.
-fn decided_goal(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value, Refusal> {
+fn decided_goal<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: DecidedId,
+    at: Origin,
+) -> Result<Value, Refusal> {
     let Some(data) = kernel.store.decided(id) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
@@ -3112,7 +3187,7 @@ fn decided_goal(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<Value,
 
 /// Whether the goal of a hole is a type over its own binders, found once
 /// for each hole (`lang.md` 3, "Who checks it").
-fn goal_typed_once(kernel: &mut Kernel, id: DecidedId) -> bool {
+fn goal_typed_once<S: Terms>(kernel: &mut Kernel<'_, S>, id: DecidedId) -> bool {
     if kernel.goals.contains(&id) {
         return true;
     }
@@ -3132,7 +3207,7 @@ fn goal_typed_once(kernel: &mut Kernel, id: DecidedId) -> bool {
 /// a binder of an erased function is (`lang.md` 1.2, 3.1). A call through
 /// one, which was a term where the scope stands, is a term in the goal
 /// (rule 6 of 1.3).
-fn goal_is_type(kernel: &mut Kernel, goal: TermId) -> Result<(), Refusal> {
+fn goal_is_type<S: Terms>(kernel: &mut Kernel<'_, S>, goal: TermId) -> Result<(), Refusal> {
     let cx = Context::new().erased();
     let Some(Term::Pi(telescope, body, PiClass::Computed)) = kernel.store.term(goal) else {
         return is_type(kernel, &cx, goal).map(|_| ());
@@ -3163,7 +3238,7 @@ pub(crate) struct Scopes {
 
 impl Scopes {
     /// True when the tree holds what was found under the state of `kernel`.
-    fn holds(&self, kernel: &Kernel) -> bool {
+    fn holds<S: Terms>(&self, kernel: &Kernel<'_, S>) -> bool {
         matches!(&self.under, Some((global, in_evidence, reading, sorts))
             if *global == kernel.global
                 && *in_evidence == (kernel.in_evidence > 0)
@@ -3189,7 +3264,11 @@ impl Scopes {
 /// be a type over the ones before it, as the binders of an erased function
 /// are. Binders opened before under the same state are not typed again: the
 /// goal is closed and the store never changes, so they give what they gave.
-fn open_scope(kernel: &mut Kernel, telescope: TelescopeId, at: Origin) -> Result<Context, Refusal> {
+fn open_scope<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    telescope: TelescopeId,
+    at: Origin,
+) -> Result<Context, Refusal> {
     let store = kernel.store;
     let Some(list) = store.telescope(telescope) else {
         return Err(kernel.refuse(at, Why::Malformed));
@@ -3226,7 +3305,7 @@ fn open_scope(kernel: &mut Kernel, telescope: TelescopeId, at: Origin) -> Result
 
 /// How many binders of the goal `goal`, from the first, were found types
 /// over the ones before them in the check of this global.
-fn scope_opened(kernel: &Kernel, goal: TermId) -> usize {
+fn scope_opened<S: Terms>(kernel: &Kernel<'_, S>, goal: TermId) -> usize {
     let Some(Term::Pi(telescope, _, _)) = kernel.store.term(goal) else {
         return 0;
     };
@@ -3246,7 +3325,7 @@ fn scope_opened(kernel: &Kernel, goal: TermId) -> usize {
 /// `Why::NoBody`. The body stands in an erased position when the table of
 /// kinds says the global is erased, and as the body of a tracked function
 /// when it says the global is tracked.
-pub fn check_global(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
     kernel.given.clear();
@@ -3257,7 +3336,7 @@ pub fn check_global(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     checked
 }
 
-fn check_global_parts(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+fn check_global_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
@@ -3282,14 +3361,17 @@ fn check_global_parts(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> 
 /// types, its level is at least the level of every field of every
 /// constructor (`lang.md` 1.4), and the class written in front of it fits
 /// its fields (2.4). The parameters do not count toward the level.
-pub fn check_type_con(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusal> {
+pub fn check_type_con<S: Terms>(kernel: &mut Kernel<'_, S>, id: TypeConId) -> Result<(), Refusal> {
     kernel.cache.clear();
     let checked = check_type_con_parts(kernel, id);
     kernel.cache.clear();
     checked
 }
 
-fn check_type_con_parts(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusal> {
+fn check_type_con_parts<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+) -> Result<(), Refusal> {
     let Some(decl) = kernel.signature.type_con(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
@@ -3335,14 +3417,14 @@ fn check_type_con_parts(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusa
 /// Checks one constructor: its fields are a telescope under the parameters of
 /// its type, and its result indices check against the index telescope, each
 /// with the earlier ones in it.
-pub fn check_ctor(kernel: &mut Kernel, id: CtorId) -> Result<(), Refusal> {
+pub fn check_ctor<S: Terms>(kernel: &mut Kernel<'_, S>, id: CtorId) -> Result<(), Refusal> {
     kernel.cache.clear();
     let checked = check_ctor_parts(kernel, id);
     kernel.cache.clear();
     checked
 }
 
-fn check_ctor_parts(kernel: &mut Kernel, id: CtorId) -> Result<(), Refusal> {
+fn check_ctor_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: CtorId) -> Result<(), Refusal> {
     let store = kernel.store;
     let Some(decl) = kernel.signature.ctor(id).copied() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));

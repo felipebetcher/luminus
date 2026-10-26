@@ -11,6 +11,7 @@
 //! rationals it multiplies and adds exact fractions of its own, and never
 //! rounds.
 
+use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::arith::certificate::{Certificate, EndAt, FactRef};
@@ -39,7 +40,11 @@ use crate::{Kernel, Refusal, Why, depth, formation, forms, integers, objective, 
 ///
 /// The goal is closed, `function (locals) -> G` or `G`, and the hypotheses
 /// are terms under the locals; `G` is what the evidence proves.
-pub fn check_evidence(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<(), Refusal> {
+pub fn check_evidence<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: DecidedId,
+    at: Origin,
+) -> Result<(), Refusal> {
     check_evidence_at(kernel, &Context::new(), id, &[], at)
 }
 
@@ -48,7 +53,11 @@ pub fn check_evidence(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<
 /// it stands applied, to the locals of its site or to the arguments a
 /// substitution gave them, it proves its goal at those (`lang.md` 3, "Who
 /// checks it").
-pub fn check_once(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<(), Refusal> {
+pub fn check_once<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: DecidedId,
+    at: Origin,
+) -> Result<(), Refusal> {
     if kernel.decided.contains(&id) {
         return Ok(());
     }
@@ -61,7 +70,7 @@ pub fn check_once(kernel: &mut Kernel, id: DecidedId, at: Origin) -> Result<(), 
 /// which is checked once over the binders of its goal ([`check_once`]). A
 /// judgment read off the goal, of a type or of a value in hand, is decided
 /// again where the hole stands, at its arguments (`lang.md` 3).
-pub fn is_certificate(kernel: &Kernel, id: DecidedId) -> bool {
+pub fn is_certificate<S: Terms>(kernel: &Kernel<'_, S>, id: DecidedId) -> bool {
     let store = kernel.store;
     store
         .decided(id)
@@ -75,8 +84,8 @@ pub fn is_certificate(kernel: &Kernel, id: DecidedId) -> bool {
 /// goal and the hypotheses are read at the values of the site, and the
 /// locals the site defines (what a `match` refined) are seen by `whnf`.
 /// With no argument it is the check of the closed goal.
-pub fn check_evidence_at(
-    kernel: &mut Kernel,
+pub fn check_evidence_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     id: DecidedId,
     args: &[Value],
@@ -104,8 +113,8 @@ pub fn check_evidence_at(
 /// each certificate; a test that builds evidence by hand writes this one.
 /// A certificate that came with a problem keeps it, and so does one the
 /// walk does not reach, past a refusal.
-pub fn read(
-    kernel: &mut Kernel,
+pub fn read<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     goal: TermId,
     hypotheses: &[TermId],
     evidence: Evidence,
@@ -131,7 +140,10 @@ pub fn read(
 /// branch, with what the branch refined (`lang.md` 3.1). No certificate is
 /// run. A test that builds a hole by hand for such a place writes this
 /// problem beside its certificate.
-pub fn readings_of(kernel: &mut Kernel, global: GlobalId) -> Vec<Option<problem::Problem>> {
+pub fn readings_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    global: GlobalId,
+) -> Vec<Option<problem::Problem>> {
     let outer = kernel.readings.replace(Vec::new());
     let _ = crate::typing::check_global(kernel, global);
     std::mem::replace(&mut kernel.readings, outer).unwrap_or_default()
@@ -164,8 +176,8 @@ fn filled(
 
 /// The scope a decided hole is checked in, and what its evidence proves:
 /// the goal opened at `args` in `cx`, and the types of the hypotheses.
-fn opened_scope(
-    kernel: &mut Kernel,
+fn opened_scope<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     goal: TermId,
     hypothesis_terms: &[TermId],
@@ -209,8 +221,8 @@ fn opened_scope(
 /// found for (`lang.md` 3.1): the unknowns, the facts, the differences and
 /// the guarded facts, numbered as a certificate of a hole of that goal names
 /// them. `None` when the goal is not of the fragment.
-pub fn problem_of(
-    kernel: &mut Kernel,
+pub fn problem_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     goal: &Value,
     hypotheses: &[Value],
@@ -233,15 +245,19 @@ pub fn problem_of(
 /// the kernel's own checker runs it: a goal is decided only by a
 /// certificate that refutes its negation here. A goal that is not of the
 /// fragment, a counterexample and a search that fails all decide nothing.
-pub(crate) fn decides(kernel: &mut Kernel, cx: &Context, goal: &Value) -> Result<bool, Refusal> {
+pub(crate) fn decides<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    goal: &Value,
+) -> Result<bool, Refusal> {
     decides_under(kernel, cx, &[], goal)
 }
 
 /// As `decides`, with the types of `facts` read as hypotheses too: those a
 /// decided hole holds, for a goal its rule owes before anything else
 /// (`lang.md` 3.5, "The length").
-pub(crate) fn decides_under(
-    kernel: &mut Kernel,
+pub(crate) fn decides_under<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     facts: &[Value],
     goal: &Value,
@@ -290,8 +306,8 @@ const FIELD_FACTS: usize = 4096;
 /// constructor and no index, and its field is the projection of it
 /// (`lang.md` 2.10). A field whose type is no goal form states nothing, as a
 /// local of that type does.
-fn field_facts(
-    kernel: &mut Kernel,
+fn field_facts<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     value: &Value,
     ty: &Value,
     depth: u32,
@@ -372,8 +388,8 @@ struct Opened {
 /// which is a function type to a type with no constructor, stays whole. The
 /// first binders are defined to `args`, the values the site gives them; the
 /// others are variables.
-fn open_goal(
-    kernel: &mut Kernel,
+fn open_goal<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     site: &Context,
     goal: &Value,
     args: &[Value],
@@ -453,7 +469,7 @@ fn open_goal(
 
 /// The premise `P` when `ty` is a function type from `P` to a type with no
 /// constructor, which is what `Not(P)` computes to.
-fn negation(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
+fn negation<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<Option<Value>, Refusal> {
     let ValueKind::Pi(telescope, closure, _) = ty.kind() else {
         return Ok(None);
     };
@@ -471,7 +487,7 @@ fn negation(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
 /// True when `ty` is `Empty` of the prelude, the goal that says the
 /// hypotheses contradict each other (`lang.md` 3.1). Another type with no
 /// constructor is not that goal.
-fn is_empty(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+fn is_empty<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let normal = whnf(kernel, ty)?;
     let ValueKind::TypeCon(id, args) = normal.kind() else {
         return Ok(false);
@@ -487,7 +503,7 @@ fn is_empty(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
 /// what computes to a function type from `P` to a type with no constructor.
 /// An order of `Int` or of `Part` is a goal where its call stands and is not
 /// computed (`lang.md` 3.1).
-fn premise(kernel: &mut Kernel, goal: &Value) -> Result<Option<Value>, Refusal> {
+fn premise<S: Terms>(kernel: &mut Kernel<'_, S>, goal: &Value) -> Result<Option<Value>, Refusal> {
     if is_not(kernel, goal)
         && let ValueKind::Global(_, spine) = goal.kind()
         && let [Elim::App(args)] = spine.as_slice()
@@ -507,14 +523,14 @@ fn premise(kernel: &mut Kernel, goal: &Value) -> Result<Option<Value>, Refusal> 
 }
 
 /// True when `value` is a call of `Not` of the prelude.
-fn is_not(kernel: &Kernel, value: &Value) -> bool {
+fn is_not<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     let not = kernel.signature.builtins().global(Known::PreludeNot);
     matches!(value.kind(), ValueKind::Global(id, spine) if Some(*id) == not && spine.len() == 1)
 }
 
 /// Checks that `evidence` proves `goal`.
-fn prove(
-    kernel: &mut Kernel,
+fn prove<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     scope: &Scope,
     goal: &Value,
     evidence: &Evidence,
@@ -525,8 +541,8 @@ fn prove(
     proved
 }
 
-fn prove_goal(
-    kernel: &mut Kernel,
+fn prove_goal<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     scope: &Scope,
     goal: &Value,
     evidence: &Evidence,
@@ -600,8 +616,8 @@ fn prove_goal(
 /// bound of that number among those `P` reaches, and with no bound the one
 /// case owes `Lt(0, level)` (`lang.md` 3.6). A bound under binders of `P` is
 /// proved under them, and every case numbers the hypotheses of the hole.
-fn prove_depth(
-    kernel: &mut Kernel,
+fn prove_depth<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     scope: &Scope,
     goal: &Value,
     cases: &[Evidence],
@@ -1320,7 +1336,11 @@ struct Translation {
 /// hypotheses alone, and a certificate of it refutes them (`lang.md` 3.1).
 /// A goal `Not(P)` is a function type to `Empty`: its problem is the
 /// hypotheses and then `P`, read as one more of them, and nothing after it.
-fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<Problem>, Refusal> {
+fn translate<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    scope: &Scope,
+    goal: &Value,
+) -> Result<Option<Problem>, Refusal> {
     let mut work = Translation {
         problem: Problem::default(),
         kinds: Vec::new(),
@@ -1388,14 +1408,17 @@ fn translate(kernel: &mut Kernel, scope: &Scope, goal: &Value) -> Result<Option<
 /// numbers is stated by hypotheses the checker makes, each with its proof:
 /// they are among the hypotheses the hole holds, after those of the scope,
 /// and are read here as any other is (`lang.md` 3.1).
-fn proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Refusal> {
+fn proposition<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<Option<Prop>, Refusal> {
     enter(kernel, Origin::CHECKER)?;
     let found = read_proposition(kernel, ty);
     leave(kernel);
     found
 }
 
-fn read_proposition(kernel: &mut Kernel, ty: &Value) -> Result<Option<Prop>, Refusal> {
+fn read_proposition<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<Prop>, Refusal> {
     let builtins = *kernel.signature.builtins();
     if is_not(kernel, ty)
         && let ValueKind::Global(_, spine) = ty.kind()
@@ -1507,7 +1530,11 @@ impl Translation {
     /// first, then those of `R`, and the guarded fact is stated after what
     /// they stated on the way. A type of any other form states nothing and
     /// makes no unknown.
-    fn guarded_by(&mut self, kernel: &mut Kernel, ty: &Value) -> Result<(), Refusal> {
+    fn guarded_by<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        ty: &Value,
+    ) -> Result<(), Refusal> {
         let normal = whnf(kernel, ty)?;
         let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
             return Ok(());
@@ -1596,7 +1623,7 @@ impl Translation {
     /// Over `Int` the facts are those of `Nat`: `IntLe(x, y)` is
     /// `y - x >= 0`, `IntLt(x, y)` is `y - x - 1 >= 0`, and their negations
     /// are `x - y - 1 >= 0` and `x - y >= 0`.
-    fn state(&mut self, kernel: &mut Kernel, prop: &Prop) -> Result<(), Refusal> {
+    fn state<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, prop: &Prop) -> Result<(), Refusal> {
         match prop {
             Prop::PartLe(p, q) => {
                 let (p, q) = (self.part(kernel, p)?, self.part(kernel, q)?);
@@ -1685,14 +1712,22 @@ impl Translation {
     /// with a literal on one side the multiple of the other side. A
     /// `part_of` of two parts that are not literals is one unknown, and
     /// anything else is an atom (`lang.md` 3.1).
-    fn part(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Frac, Refusal> {
+    fn part<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+    ) -> Result<Frac, Refusal> {
         enter(kernel, Origin::CHECKER)?;
         let found = self.read_part(kernel, value);
         leave(kernel);
         found
     }
 
-    fn read_part(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Frac, Refusal> {
+    fn read_part<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+    ) -> Result<Frac, Refusal> {
         let builtins = *kernel.signature.builtins();
         // A part that computes to a spelling over closed numbers is that
         // fraction (`lang.md` 2.10).
@@ -1749,9 +1784,9 @@ impl Translation {
     /// does not depend on the order of its parts, or a new one. The
     /// arguments of a product that is an unknown are not read: the problem
     /// says nothing of what it is a product of (`lang.md` 3.1).
-    fn product(
+    fn product<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         outer: &Value,
         inner: &Value,
     ) -> Result<Frac, Refusal> {
@@ -1796,14 +1831,22 @@ impl Translation {
     /// number. Anything else is read through its definition where
     /// conversion reduces it, and is an atom where it is stuck
     /// (`lang.md` 3.1).
-    fn term(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Lin, Refusal> {
+    fn term<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+    ) -> Result<Lin, Refusal> {
         enter(kernel, Origin::CHECKER)?;
         let found = self.read_term(kernel, value);
         leave(kernel);
         found
     }
 
-    fn read_term(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Lin, Refusal> {
+    fn read_term<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+    ) -> Result<Lin, Refusal> {
         let builtins = *kernel.signature.builtins();
         // A number first: a call all of whose arguments compute to closed
         // numbers is the number it computes to, before any other rule.
@@ -1925,7 +1968,7 @@ impl Translation {
     /// definition where conversion reduces it: one step of computation,
     /// read again by its head. A `bitwise` takes no step: it is an atom
     /// wherever it is not closed (`lang.md` 3.1).
-    fn through_definition(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
+    fn through_definition<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, value: &Value) -> Read {
         let builtins = *kernel.signature.builtins();
         if is_call_of(value, &[builtins.global(Known::PreludeBitwise)]) {
             return self.atom(kernel, value);
@@ -1942,7 +1985,12 @@ impl Translation {
     /// `match` that waits on what is no constructor, or a variable or a
     /// declared function at the head. Then the call is stuck, and is the
     /// atom it was written as (`lang.md` 3.1).
-    fn computed(&mut self, kernel: &mut Kernel, value: &Value, normal: &Value) -> Read {
+    fn computed<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+        normal: &Value,
+    ) -> Read {
         let builtins = *kernel.signature.builtins();
         match normal.kind() {
             ValueKind::Nat(_) => self.term(kernel, normal),
@@ -1962,7 +2010,13 @@ impl Translation {
     /// term of the other side times it. With none it is read through its
     /// definition, and is an atom where `a` is no constructor
     /// (`lang.md` 3.1).
-    fn times(&mut self, kernel: &mut Kernel, value: &Value, a: &Value, b: &Value) -> Read {
+    fn times<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+        a: &Value,
+        b: &Value,
+    ) -> Read {
         if let Some(by) = number(kernel, &self.cx, a)? {
             return Ok(self.term(kernel, b)?.times(&BigInt::from(by)));
         }
@@ -1979,9 +2033,9 @@ impl Translation {
     /// remainder is the term of `a`. By what is no literal the call is read
     /// through its definition, and is an atom where that is stuck
     /// (`lang.md` 3.1).
-    fn divided(
+    fn divided<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         value: &Value,
         a: &Value,
         k: &Value,
@@ -2031,9 +2085,9 @@ impl Translation {
     /// before, so its unknowns have lower numbers. A quotient of a `Nat` is
     /// one unknown, and one of an `Int` is the difference of two, numbered
     /// together (`lang.md` 3.1).
-    fn quotient(
+    fn quotient<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         rounding: Rounding,
         of: &Value,
         by: &BigInt,
@@ -2075,9 +2129,9 @@ impl Translation {
     /// `Nat`, is `x - m*q`. By zero, and by what is no literal, no rule
     /// reads either: each is read through its definition, and is an atom of
     /// its type where `x` is no constructor (`lang.md` 3.1).
-    fn floored(
+    fn floored<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         value: &Value,
         x: &Value,
         m: &Value,
@@ -2121,9 +2175,9 @@ impl Translation {
     /// remainder is the term of `x`. By what is no literal the call is read
     /// through its definition, and is an atom where that is stuck
     /// (`lang.md` 3.1).
-    fn towards_zero(
+    fn towards_zero<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         value: &Value,
         x: &Value,
         k: &Value,
@@ -2173,7 +2227,13 @@ impl Translation {
     /// either sign, the term of the other side times it. With none it is
     /// read through its definition, and is an atom where that is stuck
     /// (`lang.md` 3.1).
-    fn int_times(&mut self, kernel: &mut Kernel, value: &Value, x: &Value, y: &Value) -> Read {
+    fn int_times<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+        x: &Value,
+        y: &Value,
+    ) -> Read {
         if let Some(by) = closed_int(kernel, &self.cx, x)? {
             return Ok(self.int(kernel, y)?.times(&by));
         }
@@ -2190,14 +2250,14 @@ impl Translation {
     /// are read. Anything else is read through its definition where
     /// conversion reduces it, and is an atom where it is stuck
     /// (`lang.md` 3.1).
-    fn int(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
+    fn int<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, value: &Value) -> Read {
         enter(kernel, Origin::CHECKER)?;
         let found = self.read_int(kernel, value);
         leave(kernel);
         found
     }
 
-    fn read_int(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
+    fn read_int<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, value: &Value) -> Read {
         let builtins = *kernel.signature.builtins();
         // A number first, as for a `Nat`: `int_floor(5, 0)` is the number
         // the function gives.
@@ -2267,7 +2327,11 @@ impl Translation {
     /// type `Int`, that no rule of the table read: read through its
     /// definition where conversion reduces it, as one of type `Nat` is
     /// (`lang.md` 3.1).
-    fn int_through_definition(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
+    fn int_through_definition<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+    ) -> Read {
         let builtins = *kernel.signature.builtins();
         match unfold_once_to(kernel, value, &int_rule_heads(&builtins))? {
             Some(normal) => self.int_computed(kernel, value, &normal),
@@ -2279,7 +2343,12 @@ impl Translation {
     /// of a function a rule reads, read by its head: a constructor of `Int`
     /// or such a call. Anything else is stuck, and the call is the atom it
     /// was written as (`lang.md` 3.1).
-    fn int_computed(&mut self, kernel: &mut Kernel, value: &Value, normal: &Value) -> Read {
+    fn int_computed<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+        normal: &Value,
+    ) -> Read {
         let builtins = *kernel.signature.builtins();
         if let Some(read) = self.int_ctor(kernel, normal)? {
             return Ok(read);
@@ -2294,7 +2363,11 @@ impl Translation {
     /// and `.Neg(p)` is `-(p + 1)` over the term of `p`, whether or not
     /// `n` and `p` are closed. Neither makes an unknown of its own
     /// (`lang.md` 3.1). `None` for anything else.
-    fn int_ctor(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Option<Lin>, Refusal> {
+    fn int_ctor<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+    ) -> Result<Option<Lin>, Refusal> {
         let builtins = *kernel.signature.builtins();
         let ValueKind::Ctor(id, args) = value.kind() else {
             return Ok(None);
@@ -2319,9 +2392,9 @@ impl Translation {
     /// same bound: at a width that is not closed it is that unknown still,
     /// with no bound. Where the sign is not closed, and of a signed type
     /// whose width is not closed, it is an atom (`lang.md` 3.1).
-    fn machine_int(
+    fn machine_int<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         value: &Value,
         sign: &Value,
         width: &Value,
@@ -2367,7 +2440,7 @@ impl Translation {
     /// earlier atom it converts with, or of two new ones, numbered together.
     /// The problem states no fact of the two, so the term is any integer
     /// (`lang.md` 3.1).
-    fn int_atom(&mut self, kernel: &mut Kernel, value: &Value) -> Read {
+    fn int_atom<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, value: &Value) -> Read {
         for (number, kind) in self.kinds.iter().enumerate() {
             if let Kind::Int(earlier) = kind
                 && crate::conv::conv(kernel, self.depth, earlier, value)?
@@ -2382,7 +2455,11 @@ impl Translation {
 
     /// `align(of)`, written as `value`: the number it computes to, where the
     /// layout of `of` computes, and an atom otherwise (`lang.md` 2.10, 3.1).
-    fn align(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Lin, Refusal> {
+    fn align<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+    ) -> Result<Lin, Refusal> {
         match crate::eval::closed_number(kernel, value)? {
             Some(number) => Ok(Lin::constant(BigInt::from(number))),
             None => self.atom(kernel, value),
@@ -2401,7 +2478,12 @@ impl Translation {
     ///
     /// `size(T)` is read first and `n` after it, so their unknowns are
     /// numbered before `s`, even when `s` is an earlier atom.
-    fn size(&mut self, kernel: &mut Kernel, value: &Value, of: &Value) -> Result<Lin, Refusal> {
+    fn size<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+        of: &Value,
+    ) -> Result<Lin, Refusal> {
         let builtins = *kernel.signature.builtins();
         let Some(size) = builtins.global(Known::MemorySize) else {
             return self.atom(kernel, value);
@@ -2454,7 +2536,11 @@ impl Translation {
     /// first: `len_nat(x)`, whose body is `nat(x)`, is bounded when it is
     /// created, and an atom met first under a spelling not seen to be
     /// `nat(..)` is bounded when a `nat(x)` merges into it.
-    fn atom(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Lin, Refusal> {
+    fn atom<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+    ) -> Result<Lin, Refusal> {
         let bound = self.machine_bound(kernel, value)?;
         let mut found = None;
         for (number, kind) in self.kinds.iter().enumerate() {
@@ -2482,7 +2568,11 @@ impl Translation {
     /// The atom is computed as a term of 3.1 is, as far as a function the
     /// table names and no further: an atom `mul(a, b)` or `bitwise(..)` is
     /// that call, and no `nat(x)` its body might reach (`lang.md` 3.1).
-    fn machine_bound(&self, kernel: &mut Kernel, value: &Value) -> Result<Option<BigInt>, Refusal> {
+    fn machine_bound<S: Terms>(
+        &self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+    ) -> Result<Option<BigInt>, Refusal> {
         let builtins = *kernel.signature.builtins();
         let Some(nat_of) = builtins.global(Known::MachineNat) else {
             return Ok(None);
@@ -2510,7 +2600,12 @@ impl Translation {
     ///
     /// The arguments are read first, so the unknowns they hold are numbered
     /// even when the `sub` is an earlier one.
-    fn sub(&mut self, kernel: &mut Kernel, a: &Value, b: &Value) -> Result<Lin, Refusal> {
+    fn sub<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        a: &Value,
+        b: &Value,
+    ) -> Result<Lin, Refusal> {
         let left = self.term(kernel, a)?;
         let right = self.term(kernel, b)?;
         for (number, kind) in self.kinds.iter().enumerate() {
@@ -2545,7 +2640,12 @@ impl Translation {
     /// bound that is a binder inside `P`, leave `depth(P)` an atom. A
     /// `depth` of a type convertible with an earlier one is that one's
     /// unknown, and its bounds are still read.
-    fn depth(&mut self, kernel: &mut Kernel, value: &Value, of: &Value) -> Result<Lin, Refusal> {
+    fn depth<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+        of: &Value,
+    ) -> Result<Lin, Refusal> {
         let Some(depth) = kernel.signature.builtins().global(Known::PreludeDepth) else {
             return self.atom(kernel, value);
         };
@@ -2604,7 +2704,7 @@ impl Translation {
     /// `half(t)`: an unknown `h` with `t - 2h >= 0` and `2h + 1 - t >= 0`. A
     /// `half` of an argument convertible with an earlier one is that one's
     /// unknown, and the argument is read first, as for `sub`.
-    fn half(&mut self, kernel: &mut Kernel, of: &Value) -> Result<Lin, Refusal> {
+    fn half<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, of: &Value) -> Result<Lin, Refusal> {
         let whole = self.term(kernel, of)?;
         for (number, kind) in self.kinds.iter().enumerate() {
             if let Kind::Half(earlier) = kind
@@ -2661,15 +2761,19 @@ fn is_call_of(value: &Value, heads: &[Option<GlobalId>]) -> bool {
 /// (`lang.md` 3.1). So `align(u64)` is the literal `8` wherever a rule asks
 /// for a literal, and so is a sum or a product of such numbers. `None` for
 /// any other term.
-fn number(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<Option<BigUint>, Refusal> {
+fn number<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    value: &Value,
+) -> Result<Option<BigUint>, Refusal> {
     enter(kernel, Origin::CHECKER)?;
     let found = read_number(kernel, cx, value);
     leave(kernel);
     found
 }
 
-fn read_number(
-    kernel: &mut Kernel,
+fn read_number<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     value: &Value,
 ) -> Result<Option<BigUint>, Refusal> {
@@ -2730,7 +2834,11 @@ fn read_number(
 /// True when `value` is a call all of whose arguments compute to closed
 /// numbers, of type `Nat` or of type `Int`: such a call is read as the
 /// number it computes to (`lang.md` 3.1).
-fn closed_call(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<bool, Refusal> {
+fn closed_call<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    value: &Value,
+) -> Result<bool, Refusal> {
     let ValueKind::Global(_, spine) = value.kind() else {
         return Ok(false);
     };
@@ -2748,7 +2856,11 @@ fn closed_call(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<bool,
 /// The number `value` stands for when it computes to a literal of `Int`:
 /// `.NonNeg` of a closed number, or `.Neg` of one, which is the number
 /// before how far below zero it is (`lang.md` 2.11).
-fn closed_int(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<Option<BigInt>, Refusal> {
+fn closed_int<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    value: &Value,
+) -> Result<Option<BigInt>, Refusal> {
     let builtins = *kernel.signature.builtins();
     let normal = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args) = normal.kind() else {

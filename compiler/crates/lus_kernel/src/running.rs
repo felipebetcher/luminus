@@ -16,6 +16,7 @@
 //! A binder whose class rests on a variable of the scope is read as one
 //! that runs, as a class not known counts in the program (rule 2 of 1.3).
 
+use lus_core::store::Terms;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
@@ -78,8 +79,8 @@ impl Scope {
 /// the scope around it, whose types are not in reach, and then `own`
 /// binders, the first bound first, each with its type as a term among the
 /// binders before it and how many those are.
-pub(crate) fn mentions(
-    kernel: &mut Kernel,
+pub(crate) fn mentions<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     body: TermId,
     outer: u32,
     own: &[Declared],
@@ -234,7 +235,7 @@ pub(crate) fn mentions(
 
 /// True when `term` is a projection, or a projection of one and so on, of
 /// a global: a closed value, which evaluates in no scope.
-fn closed_path(kernel: &Kernel, term: TermId) -> bool {
+fn closed_path<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     let mut at = term;
     loop {
         match kernel.store.term(at) {
@@ -247,8 +248,8 @@ fn closed_path(kernel: &Kernel, term: TermId) -> bool {
 
 /// The scope with the binders of `telescope` bound after it, each with its
 /// type.
-fn bind_telescope(
-    kernel: &Kernel,
+fn bind_telescope<S: Terms>(
+    kernel: &Kernel<'_, S>,
     scope: &Scope,
     telescope: lus_core::ids::TelescopeId,
 ) -> Result<Scope, Refusal> {
@@ -274,8 +275,8 @@ fn variables(depth: u32) -> Env {
 /// written `0`, or its type is of class `0`, and it is no call that stands
 /// in code whatever it gives (rule 6 of `lang.md` 1.3). A value that may not
 /// end runs where it is written whatever its class, written `0` too (2.8).
-fn erased_binding(
-    kernel: &mut Kernel,
+fn erased_binding<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     scope: &Scope,
     written: Written,
     ty: TermId,
@@ -298,7 +299,7 @@ fn erased_binding(
 /// what it gives: a call of an action or of what may not end, a call
 /// through a function value, or a form that makes or takes a token (rule 6
 /// of `lang.md` 1.3, 2.8, 2.10).
-fn in_code(kernel: &Kernel, value: TermId) -> bool {
+fn in_code<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
     let store = kernel.store;
     if forms::form_of(kernel, value).is_some_and(Form::acts) {
         return true;
@@ -320,8 +321,8 @@ fn in_code(kernel: &Kernel, value: TermId) -> bool {
 /// parameter of a constructor's type, of a type former, of a decided hole,
 /// and for a binder held at `0` of the callee's type. A callee whose type is
 /// not written in reach has none.
-fn erased_args(
-    kernel: &mut Kernel,
+fn erased_args<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     scope: &Scope,
     head: TermId,
     count: usize,
@@ -367,7 +368,10 @@ fn erased_args(
 
 /// Which binders of a closed telescope are held at `0`: written `0`, or of
 /// a type of class `0`, each read among the binders before it.
-fn closed_flags(kernel: &mut Kernel, telescope: &Telescope) -> Result<Vec<bool>, Refusal> {
+fn closed_flags<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    telescope: &Telescope,
+) -> Result<Vec<bool>, Refusal> {
     let list = binders(kernel, telescope, Origin::CHECKER)?;
     let mut inner = Context::new();
     let mut vars = Vec::with_capacity(list.len());
@@ -388,8 +392,8 @@ fn closed_flags(kernel: &mut Kernel, telescope: &Telescope) -> Result<Vec<bool>,
 /// Which binders of a telescope among `depth` variables of the scope are
 /// held at `0`. The variables of the scope have no type in reach, so a
 /// binder whose class rests on one is read as one that runs.
-fn open_flags(
-    kernel: &mut Kernel,
+fn open_flags<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     telescope: &Telescope,
     depth: u32,
 ) -> Result<Vec<bool>, Refusal> {

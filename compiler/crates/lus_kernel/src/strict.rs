@@ -50,6 +50,7 @@
 //! term: it is a value whose runtime part is a value form all the way down,
 //! and `agrees` compares it with the value form the elaborator wrote.
 
+use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::Kind;
@@ -111,8 +112,8 @@ pub enum Outcome {
 /// Evaluates `term`, of type `ty`, strictly in `cx`, within the limit of
 /// `lang.md` 2.15. The variables of `cx` that have a value are read at it;
 /// the others are stuck.
-pub fn normalize(
-    kernel: &mut Kernel,
+pub fn normalize<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     ty: &Value,
@@ -121,8 +122,8 @@ pub fn normalize(
 }
 
 /// The same, within `limit` steps.
-pub fn normalize_within(
-    kernel: &mut Kernel,
+pub fn normalize_within<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     ty: &Value,
@@ -168,8 +169,8 @@ pub fn normalize_within(
 /// the two is compared part by part, with a list of its own, so a deep value
 /// form costs no stack; a type, a function and an erased part are compared
 /// by conversion.
-pub fn agrees(
-    kernel: &mut Kernel,
+pub fn agrees<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     form: TermId,
@@ -285,8 +286,8 @@ fn env_values(env: &Env, envs: &mut BTreeSet<usize>, out: &mut Vec<Value>) {
 /// proof is erased, so the run takes it lazily as it takes any erased part,
 /// and its equation is read only where something forces it. `None` where
 /// the equation names no such pair, or its result type is no pair.
-fn paired(
-    kernel: &mut Kernel,
+fn paired<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     which: eval::Machine,
     id: GlobalId,
     args: &[Value],
@@ -335,8 +336,8 @@ fn waits(value: &Value) -> bool {
 /// The comparison of `agrees`: `computed`, a strict result, and `written`, a
 /// value form, of type `ty`. The parts that run are compared by shape, and a
 /// part the elaborator wrote that is not a value form is never equal to one.
-fn same_form(
-    kernel: &mut Kernel,
+fn same_form<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     computed: &Value,
     written: &Value,
@@ -416,8 +417,8 @@ fn same_form(
 /// The fields of two constructors or tuples of the telescope `telescope`:
 /// an erased one is compared by conversion now, and one that runs is added
 /// to `todo` with its type at the fields of `computed` before it.
-fn parts<'v>(
-    kernel: &mut Kernel,
+fn parts<'v, S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     telescope: &Telescope,
     computed: &[Value],
@@ -445,8 +446,8 @@ fn parts<'v>(
 }
 
 /// Conversion, with a count of steps of its own.
-fn converts(
-    kernel: &mut Kernel,
+fn converts<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     one: &Value,
     other: &Value,
@@ -458,7 +459,10 @@ fn converts(
 
 /// The telescope of a constructor's type: the parameters of its former, read
 /// as erased, then its fields (`lang.md` 2.3).
-fn ctor_telescope(kernel: &Kernel, ctor: lus_core::ids::CtorId) -> Result<Telescope, Refusal> {
+fn ctor_telescope<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    ctor: lus_core::ids::CtorId,
+) -> Result<Telescope, Refusal> {
     let decl = kernel.signature.ctor(ctor);
     let owner = decl.and_then(|decl| kernel.signature.type_con(decl.type_con));
     let (Some(decl), Some(owner)) = (decl, owner) else {
@@ -591,8 +595,8 @@ enum Next {
     Stuck(Stuck),
 }
 
-struct Machine<'k, 'a, 'c> {
-    kernel: &'k mut Kernel<'a>,
+struct Machine<'k, 'a, 'c, S: Terms> {
+    kernel: &'k mut Kernel<'a, S>,
     /// The context the term stands in: the classes of its variables.
     cx: &'c Context,
     frames: Vec<Frame>,
@@ -634,7 +638,7 @@ struct Machine<'k, 'a, 'c> {
 // The frames and the values kept may hold a long list the run built, which
 // the default recursive `Drop` would take apart with one frame of stack for
 // each node.
-impl Drop for Machine<'_, '_, '_> {
+impl<S: Terms> Drop for Machine<'_, '_, '_, S> {
     fn drop(&mut self) {
         let mut envs = BTreeSet::new();
         let mut values = Vec::new();
@@ -651,7 +655,7 @@ impl Drop for Machine<'_, '_, '_> {
     }
 }
 
-impl<'k, 'a, 'c> Machine<'k, 'a, 'c> {
+impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
     /// Counts one reduction against the limit.
     fn tick(&mut self) -> Result<(), Refusal> {
         self.spend(1)

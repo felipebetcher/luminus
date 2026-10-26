@@ -47,7 +47,7 @@ use std::thread;
 use lus_core::check::CheckInfo;
 use lus_core::ids::{GlobalId, Name, TypeConId};
 use lus_core::signature::Signature;
-use lus_core::store::{Reached, Roots, StoreDelta, StoreMark, TermStore};
+use lus_core::store::{Reached, Roots, StoreCopy, StoreDelta, StoreMark};
 use lus_elab::Session;
 use lus_elab::top::{Declared, Elaboration};
 use lus_kernel::{Checking, Refusal};
@@ -334,7 +334,7 @@ fn check_as_left(from_main: &mpsc::Receiver<Message>) -> Option<Answer> {
 #[derive(Default)]
 struct Copy {
     /// The copy of the store.
-    store: TermStore,
+    store: StoreCopy,
     /// The signature as last sent.
     signature: Signature,
     /// The tables of the passes as last sent.

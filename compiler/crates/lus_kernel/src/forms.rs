@@ -17,6 +17,7 @@
 //! states the type. The cell of a local is typed where it is bound and
 //! nowhere else: only there does its frame mark have an end.
 
+use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::ids::{Class, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
@@ -39,7 +40,7 @@ use crate::{Kernel, Refusal, Why, ending};
 
 /// The declarations of the library a form speaks of, each known by its name
 /// (`lang.md` 2.10, 2.11). A form in a program that lacks one cannot be.
-fn named<T>(kernel: &Kernel, id: Option<T>, at: Origin) -> Result<T, Refusal> {
+fn named<T, S: Terms>(kernel: &Kernel<'_, S>, id: Option<T>, at: Origin) -> Result<T, Refusal> {
     id.ok_or_else(|| kernel.refuse(at, Why::Malformed))
 }
 
@@ -70,8 +71,8 @@ impl From<TypeConId> for Former {
 /// 2.10). It stands in an erased position only. The list is a
 /// `List(Content(T))` and the proof proves `Eq(length(list), n)`, and the
 /// form is then an `Array(T, n)`.
-fn sized_type(
-    kernel: &mut Kernel,
+fn sized_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     list: TermId,
     proof: TermId,
@@ -141,8 +142,8 @@ fn applied_to(former: impl Into<Former>, args: Vec<Value>) -> Value {
 
 /// The arguments of `ty` when it computes to the former `id` applied to
 /// `count` of them.
-fn arguments(
-    kernel: &mut Kernel,
+fn arguments<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ty: &Value,
     id: Option<impl Into<Former>>,
     count: usize,
@@ -168,13 +169,17 @@ fn arguments(
 }
 
 /// True when `part` is the whole, by conversion.
-fn is_whole(kernel: &mut Kernel, depth: Lvl, part: &Value) -> Result<bool, Refusal> {
+fn is_whole<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    part: &Value,
+) -> Result<bool, Refusal> {
     let whole = whole(kernel, Origin::CHECKER)?;
     conv(kernel, depth, part, &whole)
 }
 
 /// `Ref(ty)`.
-fn ref_to(kernel: &Kernel, ty: Value, at: Origin) -> Result<Value, Refusal> {
+fn ref_to<S: Terms>(kernel: &Kernel<'_, S>, ty: Value, at: Origin) -> Result<Value, Refusal> {
     let id = named(
         kernel,
         kernel.signature.builtins().global(Known::MemoryRef),
@@ -184,7 +189,11 @@ fn ref_to(kernel: &Kernel, ty: Value, at: Origin) -> Result<Value, Refusal> {
 }
 
 /// `Access(ty, at, content, part)`.
-fn access_to(kernel: &Kernel, parts: [Value; 4], at: Origin) -> Result<Value, Refusal> {
+fn access_to<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    parts: [Value; 4],
+    at: Origin,
+) -> Result<Value, Refusal> {
     let id = named(
         kernel,
         kernel.signature.builtins().global(Known::MemoryAccess),
@@ -194,7 +203,7 @@ fn access_to(kernel: &Kernel, parts: [Value; 4], at: Origin) -> Result<Value, Re
 }
 
 /// `.Uninit`, the content of an empty cell of `ty`.
-fn uninit(kernel: &Kernel, ty: &Value, at: Origin) -> Result<Value, Refusal> {
+fn uninit<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, at: Origin) -> Result<Value, Refusal> {
     match kernel
         .signature
         .builtins()
@@ -206,7 +215,12 @@ fn uninit(kernel: &Kernel, ty: &Value, at: Origin) -> Result<Value, Refusal> {
 }
 
 /// `.Init(value)`, the content of a full cell of `ty`.
-fn init(kernel: &Kernel, ty: &Value, value: Value, at: Origin) -> Result<Value, Refusal> {
+fn init<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    ty: &Value,
+    value: Value,
+    at: Origin,
+) -> Result<Value, Refusal> {
     match kernel
         .signature
         .builtins()
@@ -227,7 +241,7 @@ enum Held {
 
 /// Reads a content: `.Uninit`, `.Init(v)`, or `None` when it is stuck on
 /// something else.
-fn held(kernel: &mut Kernel, content: &Value) -> Result<Option<Held>, Refusal> {
+fn held<S: Terms>(kernel: &mut Kernel<'_, S>, content: &Value) -> Result<Option<Held>, Refusal> {
     let builtins = *kernel.signature.builtins();
     let normal = whnf(kernel, content)?;
     Ok(match normal.kind() {
@@ -252,8 +266,8 @@ fn held(kernel: &mut Kernel, content: &Value) -> Result<Option<Held>, Refusal> {
 /// `n + 1` and `.Frac(w, rest)` is `w + 1/rest`, and a rest is above 1:
 /// `.Last(n)` is `n + 2` and `.More(n, rest)` is `n + 1 + 1/rest`. `None` for
 /// anything else.
-pub(crate) fn part_fraction(
-    kernel: &mut Kernel,
+pub(crate) fn part_fraction<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<(BigUint, BigUint)>, Refusal> {
     let builtins = *kernel.signature.builtins();
@@ -317,7 +331,7 @@ pub(crate) fn part_fraction(
 }
 
 /// The part 1, the whole: `.Whole(0)`.
-pub(crate) fn whole(kernel: &Kernel, at: Origin) -> Result<Value, Refusal> {
+pub(crate) fn whole<S: Terms>(kernel: &Kernel<'_, S>, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().ctor(Known::MemoryPartCtorWhole) {
         Some(whole) => Ok(Value::new(ValueKind::Ctor(
             whole,
@@ -340,7 +354,10 @@ enum Slot {
 }
 
 /// True when the binders of a tuple type are those of a some-type.
-pub(crate) fn is_some_type(kernel: &Kernel, telescope: &Telescope) -> Result<bool, Refusal> {
+pub(crate) fn is_some_type<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    telescope: &Telescope,
+) -> Result<bool, Refusal> {
     let list = binders(kernel, telescope, Origin::CHECKER)?;
     Ok(some_type(kernel, telescope, &list).is_some())
 }
@@ -395,7 +412,7 @@ fn level_of(var: &Value) -> Option<Lvl> {
 /// The fields of a type in weak head normal form that has fields: a tuple
 /// type, or a `type` with one constructor that refines no index (`lang.md`
 /// 2.10).
-fn telescope_of(kernel: &Kernel, ty: &Value) -> Option<Telescope> {
+fn telescope_of<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<Telescope> {
     match ty.kind() {
         ValueKind::TupleTy(telescope, _) => Some(telescope.clone()),
         ValueKind::TypeCon(id, args) => {
@@ -409,7 +426,7 @@ fn telescope_of(kernel: &Kernel, ty: &Value) -> Option<Telescope> {
 /// Refuses the record type `ty` where the global being checked does not see
 /// its constructor: its cell is not cut, mended or reached by a path there
 /// (`lang.md` 2.9, 2.10, 4.1). A tuple type is always opened.
-fn visible_here(kernel: &Kernel, ty: &Value, at: Origin) -> Result<(), Refusal> {
+fn visible_here<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, at: Origin) -> Result<(), Refusal> {
     let ValueKind::TypeCon(id, _) = ty.kind() else {
         return Ok(());
     };
@@ -431,8 +448,8 @@ fn visible_here(kernel: &Kernel, ty: &Value, at: Origin) -> Result<(), Refusal> 
 
 /// The fields of the one constructor of a `type` given `given` arguments,
 /// when it has exactly one and that one refines no index.
-fn one_constructor(
-    kernel: &Kernel,
+fn one_constructor<S: Terms>(
+    kernel: &Kernel<'_, S>,
     id: TypeConId,
     given: usize,
 ) -> Option<lus_core::ids::TelescopeId> {
@@ -452,8 +469,8 @@ fn one_constructor(
 ///
 /// A some-type that typing computed says that it is one: no name of its
 /// binders is one a source wrote.
-fn some_type<'b>(
-    kernel: &Kernel,
+fn some_type<'b, S: Terms>(
+    kernel: &Kernel<'_, S>,
     telescope: &Telescope,
     fields: &'b [Binder],
 ) -> Option<(&'b Binder, &'b [Binder])> {
@@ -469,8 +486,8 @@ fn some_type<'b>(
 }
 
 /// Reads the type of a cell as a record, or `None` when it has no fields.
-fn record_of(
-    kernel: &mut Kernel,
+fn record_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
     at: Origin,
@@ -546,7 +563,11 @@ fn record_of(
 /// What the type of each field mentions: a field or a parameter left out
 /// that occurs in it after evaluation with definitions kept folded, directly
 /// or through one it mentions (`lang.md` 2.10).
-fn mentions(kernel: &mut Kernel, cx: &Context, record: &Record) -> Result<Vec<Vec<Slot>>, Refusal> {
+fn mentions<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    record: &Record,
+) -> Result<Vec<Vec<Slot>>, Refusal> {
     let from = cx.depth();
     let upto = record.depth();
     let slot_at = |lvl: Lvl| {
@@ -557,7 +578,7 @@ fn mentions(kernel: &mut Kernel, cx: &Context, record: &Record) -> Result<Vec<Ve
             Slot::Field(number - record.outs.len())
         })
     };
-    let direct = |kernel: &mut Kernel, ty: &Value| -> Result<BTreeSet<Slot>, Refusal> {
+    let direct = |kernel: &mut Kernel<'_, S>, ty: &Value| -> Result<BTreeSet<Slot>, Refusal> {
         let mut found = BTreeSet::new();
         occurring(kernel, ty, (from, upto), upto, &mut found)?;
         Ok(found.into_iter().filter_map(slot_at).collect())
@@ -596,8 +617,8 @@ fn mentions(kernel: &mut Kernel, cx: &Context, record: &Record) -> Result<Vec<Ve
 /// opened under variables from `depth` on, so a variable their environment
 /// holds and their terms never read is not counted. What a stuck `match` or
 /// a local function holds is read by its environment.
-pub(crate) fn occurring(
-    kernel: &mut Kernel,
+pub(crate) fn occurring<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     value: &Value,
     range: (Lvl, Lvl),
     depth: Lvl,
@@ -609,8 +630,8 @@ pub(crate) fn occurring(
     done
 }
 
-fn occurring_in(
-    kernel: &mut Kernel,
+fn occurring_in<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     value: &Value,
     range: (Lvl, Lvl),
     depth: Lvl,
@@ -691,8 +712,8 @@ fn occurring_in(
 /// The de Bruijn indices that the node `term` names past its own binders,
 /// each counted from the scope the node stands in. `memo` holds what is
 /// known of the terms met.
-pub(crate) fn free_indices(
-    kernel: &mut Kernel,
+pub(crate) fn free_indices<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     term: Term,
     memo: &mut BTreeMap<TermId, BTreeSet<u32>>,
 ) -> Result<BTreeSet<u32>, Refusal> {
@@ -726,8 +747,8 @@ pub(crate) fn free_indices(
 
 /// The types of the binders of a telescope, each under variables for the
 /// ones before it, read by [`occurring`]. It gives the variables.
-fn occurring_telescope(
-    kernel: &mut Kernel,
+fn occurring_telescope<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     telescope: &Telescope,
     range: (Lvl, Lvl),
     depth: Lvl,
@@ -753,8 +774,8 @@ fn count(length: usize) -> u32 {
 /// record (`lang.md` 2.10): the type of the field when it mentions nothing,
 /// and otherwise a some-type, the tuple type of what it mentions, each
 /// erased, in order, and of the field as its value.
-fn is_cell_type(
-    kernel: &mut Kernel,
+fn is_cell_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     record: &Record,
     number: usize,
     candidate: &Value,
@@ -832,8 +853,8 @@ fn made_tuple(binders: Vec<Binder>, first: Lvl, types: Vec<Value>, some: bool) -
 /// the type of the field when it mentions nothing, and otherwise a
 /// some-type, the tuple type of what it mentions, each erased, in order,
 /// and of the field as its value. It is the type [`is_cell_type`] accepts.
-fn cell_type(
-    kernel: &mut Kernel,
+fn cell_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     record: &Record,
     number: usize,
     at: Origin,
@@ -877,7 +898,11 @@ struct Instance {
 
 impl Instance {
     /// Reads `value`, a value of the type the record was read from.
-    fn of(kernel: &mut Kernel, record: &Record, value: &Value) -> Result<Instance, Refusal> {
+    fn of<S: Terms>(
+        kernel: &mut Kernel<'_, S>,
+        record: &Record,
+        value: &Value,
+    ) -> Result<Instance, Refusal> {
         let at = Origin::CHECKER;
         let mut values = BTreeMap::new();
         let mut whole = value.clone();
@@ -952,8 +977,8 @@ struct Cutting {
 /// so nothing stands for a field that is a token; a record with no field in
 /// the program is not cut (`unreadable`): its mend would make a `Device`
 /// from nothing.
-fn cutting(
-    kernel: &mut Kernel,
+fn cutting<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     (ty, at, content, part): (&Value, &Value, Option<&Value>, &Value),
     unreadable: Why,
@@ -1025,7 +1050,10 @@ type TakenArgs = (Value, Value, Option<Value>, Value);
 /// The arguments of the type `ty` of a token a cut takes, with the content
 /// `None` for a `Device`; `None` when it is neither an `Access` nor a
 /// `Device`.
-fn taken_args(kernel: &mut Kernel, ty: &Value) -> Result<Option<TakenArgs>, Refusal> {
+fn taken_args<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<TakenArgs>, Refusal> {
     let builtins = *kernel.signature.builtins();
     if let Some(args) = arguments(kernel, ty, builtins.type_con(Known::DeviceDevice), 3)? {
         let [ty, at, part] = args.as_slice() else {
@@ -1050,8 +1078,8 @@ fn taken_args(kernel: &mut Kernel, ty: &Value) -> Result<Option<TakenArgs>, Refu
 /// The type of what the cut gives for `piece`: the token itself, or the
 /// token of the cut's former at the cell of the field, at its address and
 /// at the part of the record's.
-fn piece_type(
-    kernel: &mut Kernel,
+fn piece_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cut: &Cutting,
     piece: &Piece,
     at: Origin,
@@ -1079,8 +1107,8 @@ fn piece_type(
 /// part, an `Access`, an `Alloc`, a `Device`, a `Stake` or a `Seen`, at
 /// `part_of(outer, inner)`, and `None` for a token with no part (`lang.md`
 /// 2.10). Each takes its part last.
-fn scaled(
-    kernel: &mut Kernel,
+fn scaled<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     token: &Value,
     outer: &Value,
     at: Origin,
@@ -1112,8 +1140,8 @@ fn scaled(
 
 /// True when a token of type `given`, read under `depth` variables, is
 /// what the cut gives for `piece`.
-fn fits(
-    kernel: &mut Kernel,
+fn fits<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     cut: &Cutting,
     piece: &Piece,
@@ -1160,8 +1188,8 @@ fn fits(
 /// The content of the cell of field `number`, of type `cell_ty`: `.Uninit`
 /// in an empty record, and otherwise `.Init` of the field, with what its
 /// type mentions before it when the cell has the type of a some-type.
-fn cell_content(
-    kernel: &mut Kernel,
+fn cell_content<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cut: &Cutting,
     number: usize,
     cell_ty: &Value,
@@ -1195,7 +1223,7 @@ fn cell_content(
 
 /// A form that makes or takes a token stands in code only (rule 6 of
 /// `lang.md` 1.3): never in an erased position.
-fn in_code(kernel: &Kernel, cx: &Context, at: Origin) -> Result<(), Refusal> {
+fn in_code<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, at: Origin) -> Result<(), Refusal> {
     if cx.position() == Position::Erased {
         return Err(kernel.refuse(at, Why::Action));
     }
@@ -1205,7 +1233,7 @@ fn in_code(kernel: &Kernel, cx: &Context, at: Origin) -> Result<(), Refusal> {
 /// A cell of a local lives in the frame, so it is made and ended where code
 /// is: in a position that runs, outside a tracked function (`lang.md` 2.5,
 /// 2.10).
-fn in_frame(kernel: &Kernel, cx: &Context, at: Origin) -> Result<(), Refusal> {
+fn in_frame<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, at: Origin) -> Result<(), Refusal> {
     if cx.position() != Position::Runtime || cx.in_tracked_function() {
         return Err(kernel.refuse(at, Why::Action));
     }
@@ -1213,7 +1241,7 @@ fn in_frame(kernel: &Kernel, cx: &Context, at: Origin) -> Result<(), Refusal> {
 }
 
 /// The form a term is, when it is one.
-pub(crate) fn form_of(kernel: &Kernel, term: TermId) -> Option<Form> {
+pub(crate) fn form_of<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Option<Form> {
     match kernel.store.term(term)? {
         Term::Form(id) => kernel.store.form(id),
         _ => None,
@@ -1224,8 +1252,8 @@ pub(crate) fn form_of(kernel: &Kernel, term: TermId) -> Option<Form> {
 /// frame mark, the end of a cell, a cut, a mend, the address of a field, and
 /// the two erased readings of a string literal. The cell of a local stands
 /// as the value of a binding only (`Why::FrameMark` here).
-pub(crate) fn type_of_form(
-    kernel: &mut Kernel,
+pub(crate) fn type_of_form<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     at: Origin,
@@ -1324,8 +1352,8 @@ pub(crate) fn type_of_form(
 /// The name of a cell of static memory, and a declared value of type
 /// `Ref(T)`, is a constant whose value is the address it names: it is
 /// declared with no body, and its type is a `Ref`.
-fn constant_type(
-    kernel: &mut Kernel,
+fn constant_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     global: GlobalId,
     at: Origin,
@@ -1359,8 +1387,8 @@ fn constant_type(
 /// body, a key or a value form over keys, so each copy has the value to put
 /// in static data, and it is checked against `ty`: a list literal is a value
 /// of `Array(T, n)` when its length is `n` (2.10).
-fn closed_value_type(
-    kernel: &mut Kernel,
+fn closed_value_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: TermId,
     value: TermId,
@@ -1388,8 +1416,8 @@ fn closed_value_type(
 /// each field that is not erased, in order. A field that is a token writes
 /// no mark: an `Access` and a `Shell` are of class `tracked` by their type.
 /// The cut of a `Device` has no shell (4.6).
-fn cut_type(
-    kernel: &mut Kernel,
+fn cut_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     access: TermId,
     at: Origin,
@@ -1427,8 +1455,8 @@ fn cut_type(
 /// by piece, and says whether `term` was one: the cell of a local, which
 /// stands only as the value of a binding (`binding`), a cut, and the address
 /// of a field.
-pub(crate) fn checked(
-    kernel: &mut Kernel,
+pub(crate) fn checked<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     expected: &Value,
@@ -1453,8 +1481,8 @@ pub(crate) fn checked(
 
 /// The binders of the tuple type a form is checked against, with nothing
 /// written at the head of any, and their variables.
-fn given_tuple(
-    kernel: &mut Kernel,
+fn given_tuple<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     expected: &Value,
     at: Origin,
@@ -1474,8 +1502,8 @@ fn given_tuple(
 /// The cell of a local of type `ty` (`lang.md` 2.10): a type in the program.
 /// It gives an address, the whole access to the cell, empty, and the frame
 /// mark of the cell.
-fn check_cell(
-    kernel: &mut Kernel,
+fn check_cell<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: TermId,
     expected: &Value,
@@ -1528,8 +1556,8 @@ fn check_cell(
 /// The end of the cell of a local (`lang.md` 2.10): the frame mark of the
 /// cell, read off the binding of the cell itself, and the access to that
 /// cell at part 1, with a content that may die: `.Uninit`, or of class `*`.
-fn end_type(
-    kernel: &mut Kernel,
+fn end_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     frame: TermId,
     access: TermId,
@@ -1574,7 +1602,7 @@ fn end_type(
 /// Such a variable stands for a value the form made, and typing knows the
 /// binding by its value. A walk that reads the term again, in a context
 /// that keeps the value and not the binding, is answered by the value.
-fn is_frame_mark(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
+fn is_frame_mark<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, term: TermId) -> bool {
     let store = kernel.store;
     let Some(Term::Proj(base, CELL_FRAME, _)) = store.term(term) else {
         return false;
@@ -1601,7 +1629,10 @@ fn is_frame_mark(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
 /// (`Why::FrameMark`): the mark is the right to end the cell, used by the
 /// end of that cell and nowhere else (`lang.md` 2.10). That it is used once
 /// is the count of uses.
-pub(crate) fn frame_mark_ends(kernel: &Kernel, body: TermId) -> Result<(), Refusal> {
+pub(crate) fn frame_mark_ends<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    body: TermId,
+) -> Result<(), Refusal> {
     let store = kernel.store;
     // Each entry is a term and the index the binder has there.
     let mut todo: Vec<(TermId, u32)> = vec![(body, 0)];
@@ -1663,8 +1694,8 @@ pub(crate) fn frame_mark_ends(kernel: &Kernel, body: TermId) -> Result<(), Refus
 /// the `Ref` of the cell of one of its fields in the program (`Why::Cell`
 /// else). The type of the cell is checked against `expected` when the place
 /// states one, and read off the field otherwise ([`cell_type`]).
-fn field_type(
-    kernel: &mut Kernel,
+fn field_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     record: TermId,
     field: u32,
@@ -1711,8 +1742,8 @@ fn field_type(
 /// against the tuple type its place states: the shell of the record, then
 /// what [`cutting`] gives for each field that is not erased, in order. The
 /// cut of a `Device` has no shell (4.6).
-fn check_cut(
-    kernel: &mut Kernel,
+fn check_cut<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     access: TermId,
     expected: &Value,
@@ -1771,8 +1802,8 @@ fn check_cut(
 /// of `Content` of the type of the record, its erased fields included.
 /// Either it is the content of the shell, and the mend gives it back at the
 /// part of the shell, or the part is 1 (`Why::Whole` else).
-fn mend_type(
-    kernel: &mut Kernel,
+fn mend_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     content: TermId,
     parts: Range<TermId>,
@@ -1820,8 +1851,8 @@ fn mend_type(
 /// the record, and the `Device` of each field in the program, in order,
 /// all at one part (`Why::Mend` else). It gives the `Device` of the record
 /// at that part. `first` are the arguments of the type of the first part.
-fn mend_device_type(
-    kernel: &mut Kernel,
+fn mend_device_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     record: TermId,
     parts: &[TermId],
@@ -1850,8 +1881,8 @@ fn mend_device_type(
 
 /// Checks the parts given to a mend against what the cut gives, one for
 /// each, in order (`lang.md` 2.10, 4.6; `Why::Mend` else).
-fn mended(
-    kernel: &mut Kernel,
+fn mended<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     cut: &Cutting,
     parts: &[TermId],
@@ -1873,7 +1904,10 @@ fn mended(
 // ---- `Splits` ---------------------------------------------------------------------
 
 /// `T` when `fact` is `Splits(T)`.
-pub(crate) fn splits_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Value>, Refusal> {
+pub(crate) fn splits_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    fact: &Value,
+) -> Result<Option<Value>, Refusal> {
     let splits = kernel.signature.builtins().global(Known::PreludeSplits);
     Ok(arguments(kernel, fact, splits, 1)?.and_then(|args| args.into_iter().next()))
 }
@@ -1882,8 +1916,8 @@ pub(crate) fn splits_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Valu
 /// judgment of `lang.md` 3.7: every token a content of it holds, at any
 /// depth, has a part. `known` are the facts in scope, each the type of one:
 /// a `Splits(T)` among them says it of `T`.
-pub fn splits(
-    kernel: &mut Kernel,
+pub fn splits<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
     known: &[Value],

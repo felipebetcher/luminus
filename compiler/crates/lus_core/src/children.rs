@@ -8,7 +8,7 @@ use crate::error::CoreError;
 use crate::eval::Cx;
 use crate::ids::{TelescopeId, TermId};
 use crate::signature::Signature;
-use crate::store::TermStore;
+use crate::store::{TermStore, Terms};
 use crate::term::{Binder, BranchData, FixData, LetData, MatchData, Range, Term};
 
 /// One term a node holds.
@@ -50,8 +50,8 @@ impl Child {
 /// holds nothing either: its goal is closed, and the hypotheses it read
 /// stand under the binders of the goal, not under the node's scope, so a
 /// walk that looks inside one does it in its own arm.
-pub fn children(
-    store: &TermStore,
+pub fn children<S: Terms + ?Sized>(
+    store: &S,
     signature: &Signature,
     node: Term,
 ) -> Result<Children, CoreError> {
@@ -158,8 +158,8 @@ impl Iterator for ChildrenIter {
 }
 
 /// The same, added to the end of `out`, for a walk that keeps one list.
-pub fn push_children(
-    store: &TermStore,
+pub fn push_children<S: Terms + ?Sized>(
+    store: &S,
     signature: &Signature,
     node: Term,
     out: &mut Vec<Child>,
@@ -168,8 +168,8 @@ pub fn push_children(
 }
 
 /// The same, each given to `visit` in turn, for a walk that keeps no list.
-pub fn each_child(
-    store: &TermStore,
+pub fn each_child<S: Terms + ?Sized>(
+    store: &S,
     signature: &Signature,
     node: Term,
     out: &mut dyn FnMut(Child),
@@ -429,8 +429,8 @@ fn terms_with(
 /// on the term. A function value runs its body where it is called, and the
 /// value form of a `const` is what runs (`lang.md` 2.15). A form of memory
 /// gives its parts that stand in code.
-pub fn running_parts(
-    store: &TermStore,
+pub fn running_parts<S: Terms + ?Sized>(
+    store: &S,
     signature: &Signature,
     node: Term,
 ) -> Result<Vec<(TermId, bool)>, CoreError> {
@@ -500,8 +500,8 @@ pub fn running_parts(
 /// or, for the branch of a tuple, the names the pattern wrote. A constructor
 /// the signature does not hold is `BadId`: read under the wrong number of
 /// binders, the body would name the wrong variables.
-pub fn branch_fields(
-    store: &TermStore,
+pub fn branch_fields<S: Terms + ?Sized>(
+    store: &S,
     signature: &Signature,
     branch: &BranchData,
 ) -> Result<u32, CoreError> {
@@ -517,8 +517,8 @@ pub fn branch_fields(
 /// Adds the types and the defaults of a telescope that stands under `under`
 /// binders past a node: binder `i`'s under `under + i`. Gives how many
 /// binders it has.
-fn telescope_children(
-    store: &TermStore,
+fn telescope_children<S: Terms + ?Sized>(
+    store: &S,
     telescope: TelescopeId,
     under: u32,
     out: &mut dyn FnMut(Child),

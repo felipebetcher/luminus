@@ -20,6 +20,7 @@
 //! at `MAX_READS` where it grows wider at each step, a limit of the compiler
 //! (3.6), which is a refusal.
 
+use lus_core::store::Terms;
 use std::collections::BTreeMap;
 
 use lus_core::check::Kind;
@@ -119,9 +120,9 @@ impl<'f> Walk<'f> {
 
     /// True when the type `ty`, under the locals of `cx`, is clear, one
     /// step deeper: a type nested past the kernel's depth is `Why::Limit`.
-    pub(crate) fn read(
+    pub(crate) fn read<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         cx: &Context,
         ty: &Value,
     ) -> Result<bool, Refusal> {
@@ -136,9 +137,9 @@ impl<'f> Walk<'f> {
         found
     }
 
-    fn read_type(
+    fn read_type<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         cx: &Context,
         ty: &Value,
     ) -> Result<bool, Refusal> {
@@ -235,9 +236,9 @@ impl<'f> Walk<'f> {
     /// Reads the fields of a telescope that count, each under the fields
     /// before it. It gives the context under every field and the variables
     /// that stand for them, or `None` when a field is not clear.
-    fn fields(
+    fn fields<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         cx: &Context,
         telescope: &Telescope,
         whole: Option<Class>,
@@ -262,13 +263,13 @@ impl<'f> Walk<'f> {
     /// Reads what `key`, of head `head`, gives by `read`, unless `key` is
     /// being read already and converts with what it is now: then it is
     /// `Self`, and adds nothing.
-    fn again(
+    fn again<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         cx: &Context,
         head: Head,
         key: Value,
-        read: impl FnOnce(&mut Self, &mut Kernel) -> Result<bool, Refusal>,
+        read: impl FnOnce(&mut Self, &mut Kernel<'_, S>) -> Result<bool, Refusal>,
     ) -> Result<bool, Refusal> {
         let mut open = 0;
         for (held_head, held) in &self.reading {
@@ -314,9 +315,9 @@ impl<'f> Walk<'f> {
 
     /// An applied declared type or former, `id` with its arguments `spine`.
     /// `None` where the rules do not decide it.
-    fn declared(
+    fn declared<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         cx: &Context,
         normal: &Value,
         id: GlobalId,
@@ -410,9 +411,9 @@ impl<'f> Walk<'f> {
     /// `Trade` what `Give` and `Get` reach and then its bound, an
     /// `Invariant` nothing. Any other reaches what its parameters that are
     /// types reach, in order.
-    fn reached(
+    fn reached<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         cx: &Context,
         id: GlobalId,
         spine: &[Elim],
@@ -458,9 +459,9 @@ impl<'f> Walk<'f> {
 
     /// Reads the parameters of the declared former `id` that are types, in
     /// order, given `spine`: true when each is clear.
-    fn parameters(
+    fn parameters<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         cx: &Context,
         id: GlobalId,
         spine: &[Elim],
@@ -491,9 +492,9 @@ impl<'f> Walk<'f> {
     /// A parameter of a declared former, of type `param`, given `arg`. A
     /// type is read as it is, and a family of types under its binders. A
     /// parameter that is a value reaches nothing. True when it is clear.
-    fn parameter(
+    fn parameter<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         cx: &Context,
         param: &Value,
         arg: &Value,
@@ -515,9 +516,9 @@ impl<'f> Walk<'f> {
     }
 
     /// A function type, `normal`.
-    fn function(
+    fn function<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         cx: &Context,
         normal: &Value,
         telescope: &Telescope,
@@ -567,7 +568,7 @@ impl<'f> Walk<'f> {
     }
 
     /// Records that `ty` reaches `depth` of itself, an atom of 3.1.
-    fn atom(&mut self, kernel: &Kernel, cx: &Context, ty: &Value) {
+    fn atom<S: Terms>(&mut self, kernel: &Kernel<'_, S>, cx: &Context, ty: &Value) {
         if let Some(depth) = kernel.signature.builtins().global(Known::PreludeDepth) {
             let atom = Elim::App(few![ty.clone()]);
             let atom = Value::new(ValueKind::Global(depth, few![atom]));
@@ -578,14 +579,14 @@ impl<'f> Walk<'f> {
     /// What the rules do not decide: a variable, an application of one, a
     /// call that does not reduce. `ty` is the type as it stands and
     /// `normal` its weak head normal form.
-    fn open(
+    fn open<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         cx: &Context,
         ty: &Value,
         normal: &Value,
     ) -> Result<bool, Refusal> {
-        let (known, said): (&[Value], Said) = match self.judgment {
+        let (known, said): (&[Value], Said<S>) = match self.judgment {
             Judgment::Objective(known, _) => (known, objective::objective_of),
             Judgment::NoMask(known) => (known, no_mask_of),
             // What the walk does not read is not read for a field: a type
@@ -627,8 +628,8 @@ impl<'f> Walk<'f> {
 /// a function type whose result is a sort, at any number of binders.
 /// `keys` says whether a key counts: in a function the checker runs, a
 /// binder written `const T` is no key.
-pub(crate) fn chooses(
-    kernel: &mut Kernel,
+pub(crate) fn chooses<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     telescope: &Telescope,
     keys: bool,
@@ -638,8 +639,8 @@ pub(crate) fn chooses(
 
 /// The places of the binders of `telescope`, under `cx`, that are chosen at
 /// compile time, as [`chooses`] reads them.
-pub(crate) fn chosen(
-    kernel: &mut Kernel,
+pub(crate) fn chosen<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     telescope: &Telescope,
     keys: bool,
@@ -664,7 +665,11 @@ pub(crate) fn chosen(
 
 /// True when `ty` is a sort, or a function type whose result is one: a type
 /// of types, or of a family of types.
-fn is_family(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<bool, Refusal> {
+fn is_family<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<bool, Refusal> {
     let normal = whnf(kernel, ty)?;
     match normal.kind() {
         ValueKind::Sort(..) => Ok(true),
@@ -684,12 +689,16 @@ fn is_family(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<bool, Refu
 /// a binder chosen at compile time, itself or in a field in the program at
 /// any depth (`lang.md` 2.15). No value of such a function type is in the
 /// program: it is held at `0`, or is a key or a field of one.
-pub(crate) fn holds_choice(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<bool, Refusal> {
+pub(crate) fn holds_choice<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<bool, Refusal> {
     Ok(!Walk::new(Judgment::NoChoice).read(kernel, cx, ty)?)
 }
 
 /// What a judgment says of a fact: `X` when the fact is `J(X)`.
-type Said = fn(&mut Kernel, &Value) -> Result<Option<Value>, Refusal>;
+type Said<S> = fn(&mut Kernel<'_, S>, &Value) -> Result<Option<Value>, Refusal>;
 
 /// True when the fact of type `fact` says the judgment of `said` of the part
 /// of a type that `parts` are forms of, read under `cx` (`lang.md` 3, "The
@@ -697,11 +706,11 @@ type Said = fn(&mut Kernel, &Value) -> Result<Option<Value>, Refusal>;
 /// type ending in one says it at an instance: its result is matched against
 /// the part, with its parameters as the unknowns, and the instance found
 /// has to convert to the part.
-fn says(
-    kernel: &mut Kernel,
+fn says<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     fact: &Value,
-    said: Said,
+    said: Said<S>,
     parts: &[&Value],
 ) -> Result<bool, Refusal> {
     let base = cx.depth();
@@ -737,8 +746,8 @@ fn says(
 /// in `target`. Two applications of one head are matched argument by
 /// argument; where they do not fit, both are computed once (`unfold`) and
 /// matched again. Under `depth` variables.
-fn fit(
-    kernel: &mut Kernel,
+fn fit<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     base: Lvl,
     pattern: &Value,
@@ -784,8 +793,8 @@ fn fit(
 }
 
 /// [`fit`] of two values of one head, argument by argument.
-fn fit_heads(
-    kernel: &mut Kernel,
+fn fit_heads<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     base: Lvl,
     pattern: &Value,
@@ -855,7 +864,10 @@ fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
 }
 
 /// `S` when `fact` is `NoMask(S)`.
-pub fn no_mask_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Value>, Refusal> {
+pub fn no_mask_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    fact: &Value,
+) -> Result<Option<Value>, Refusal> {
     let Some(no_mask) = kernel.signature.builtins().global(Known::PreludeNoMask) else {
         return Ok(None);
     };
@@ -876,8 +888,8 @@ pub fn no_mask_of(kernel: &mut Kernel, fact: &Value) -> Result<Option<Value>, Re
 /// `Opened` by the judgment of `lang.md` 4.8.
 /// `known` are the facts the hole reads, each the type of one: a
 /// `NoMask(X)` among them says it of `X`.
-pub fn no_mask(
-    kernel: &mut Kernel,
+pub fn no_mask<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
     known: &[Value],
@@ -888,7 +900,10 @@ pub fn no_mask(
 /// Checks that no field of a constructor of the type former `id` stores a
 /// `Mask` or an `Opened` (`lang.md` 4.8, LUS4025):
 /// each field is read under the parameters and the fields before it.
-pub(crate) fn check_former_stored(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusal> {
+pub(crate) fn check_former_stored<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TypeConId,
+) -> Result<(), Refusal> {
     let Some(decl) = kernel.signature.type_con(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };

@@ -13,6 +13,7 @@
 //! every one after it, up to the first whose two sides have types that do
 //! not convert. The kernel checks that they are exactly those.
 
+use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::ids::{Class, CtorId, Lvl, MatchId, Origin, TelescopeId, TermId, TypeConId};
@@ -44,7 +45,12 @@ pub enum Fit {
 /// `ty` is in weak head normal form: the type former applied to its
 /// parameters and indices. The fields of the constructor are the variables
 /// at the levels right after the context, as a branch binds them.
-pub fn fits(kernel: &mut Kernel, cx: &Context, ty: &Value, ctor: CtorId) -> Result<Fit, Refusal> {
+pub fn fits<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+    ctor: CtorId,
+) -> Result<Fit, Refusal> {
     Ok(match unify_ctor(kernel, cx, ty, ctor)? {
         Some(solution) => Fit::Fits(solution.bindings),
         None => Fit::NoFit,
@@ -77,8 +83,8 @@ pub(crate) struct Equation {
 
 /// The unification of `ctor` against a scrutinee of type `ty`, as [`fits`]
 /// does it: `None` when the constructor does not fit.
-fn unify_ctor(
-    kernel: &mut Kernel,
+fn unify_ctor<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
     ctor: CtorId,
@@ -119,8 +125,8 @@ fn unify_ctor(
 
 /// The type of each index of `type_con` at these parameters and indices,
 /// each read at the indices before it.
-fn index_types(
-    kernel: &mut Kernel,
+fn index_types<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     type_con: TypeConId,
     params: &[Value],
     indices: &[Value],
@@ -145,8 +151,8 @@ fn index_types(
 /// The type of each field of a constructor applied to the parameters of its
 /// type and all its fields, each read at the fields before it; `None` when
 /// it is not applied to all of them.
-fn field_types(
-    kernel: &mut Kernel,
+fn field_types<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ctor: CtorId,
     args: &[Value],
 ) -> Result<Option<Vec<Value>>, Refusal> {
@@ -179,8 +185,8 @@ fn field_types(
 /// the constructors that fit, in constructor order and each once
 /// (`Why::Coverage` else), and each branch checks against the motive at its
 /// constructor. A refusal that belongs to the whole `match` stands at `at`.
-pub fn type_of_match(
-    kernel: &mut Kernel,
+pub fn type_of_match<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     id: MatchId,
     scrutinee_ty: &Value,
@@ -203,8 +209,8 @@ pub fn type_of_match(
 
 /// A `match` on a value of an inductive type: the branches against the
 /// constructors that fit, then each branch and the catch-all.
-fn ctor_match(
-    kernel: &mut Kernel,
+fn ctor_match<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     data: &MatchData,
     scrutinee: &Value,
@@ -312,8 +318,8 @@ fn ctor_match(
 /// class, `c Type`, and its motive is a sort, the branch is checked against
 /// that sort (`lang.md` 1.3, rule 2): the type it gives is of a class the
 /// sort holds, whatever the other branches give.
-fn asked_sort(
-    kernel: &mut Kernel,
+fn asked_sort<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     asked: Option<SortClass>,
     expected: Value,
 ) -> Result<Value, Refusal> {
@@ -345,8 +351,8 @@ struct Taking<'t> {
 /// fields. Where the unification stopped at an open equation, the scrutinee
 /// is not refined to the constructor, and the body has the motive at the
 /// scrutinee (`lang.md` 2.6).
-fn ctor_branch(
-    kernel: &mut Kernel,
+fn ctor_branch<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     data: &MatchData,
     branch: &BranchData,
@@ -448,8 +454,8 @@ struct Owed {
 /// `match`. An index equation states a type no part of the `match` gives,
 /// so it is typed whole. A hypothesis of another type is `Why::Mismatch` at
 /// its type; one too many or too few is `Why::Malformed` at `at`.
-fn hypotheses(
-    kernel: &mut Kernel,
+fn hypotheses<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     scope: &Context,
     cx: &Context,
     telescope: TelescopeId,
@@ -520,7 +526,11 @@ fn hypotheses(
 
 /// The term `e` of a hypothesis written `Eq(T, e, c)`, or `None` when the
 /// hypothesis is written as anything else.
-fn scrutinee_side(kernel: &Kernel, hypothesis: TermId, eq: TypeConId) -> Option<TermId> {
+fn scrutinee_side<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    hypothesis: TermId,
+    eq: TypeConId,
+) -> Option<TermId> {
     let store = kernel.store;
     let Some(Term::App(head, args)) = store.term(hypothesis) else {
         return None;
@@ -536,8 +546,8 @@ fn scrutinee_side(kernel: &Kernel, hypothesis: TermId, eq: TypeConId) -> Option<
 /// `refl`, since a value that reduced to the constructor is equal to it,
 /// and its type's indices are the constructor's. A hypothesis whose type is
 /// not an `Eq` is `Why::Malformed` at `at`.
-pub(crate) fn proofs(
-    kernel: &mut Kernel,
+pub(crate) fn proofs<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     env: &Env,
     telescope: TelescopeId,
     at: Origin,
@@ -584,7 +594,11 @@ pub(crate) fn proofs(
 /// the program. Nothing a pattern binds from it is in the program (rule 5 of
 /// `lang.md` 1.3), so each field it binds is held at `0` and is no value in
 /// hand either (2.10). Any other scrutinee is read by its fields alone.
-fn held_at_zero(kernel: &mut Kernel, cx: &Context, scrutinee: &Value) -> Result<bool, Refusal> {
+fn held_at_zero<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    scrutinee: &Value,
+) -> Result<bool, Refusal> {
     let normal = whnf(kernel, scrutinee)?;
     let ValueKind::Var(_, spine) = normal.kind() else {
         return Ok(false);
@@ -597,8 +611,8 @@ fn held_at_zero(kernel: &mut Kernel, cx: &Context, scrutinee: &Value) -> Result<
 
 /// A `match` on a tuple: one branch, which binds every field, checked against
 /// the motive at the tuple of its fields.
-fn tuple_match(
-    kernel: &mut Kernel,
+fn tuple_match<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     data: &MatchData,
     scrutinee: &Value,
@@ -696,8 +710,8 @@ struct TakenApart {
 /// What a branch that takes the scrutinee apart into `piece`, of `length`
 /// fields, binds and defines (`lang.md` 2.6, 2.7). Typing and every walk
 /// over a checked body read a branch by it, so they read it alike.
-fn take_apart(
-    kernel: &mut Kernel,
+fn take_apart<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     data: &MatchData,
     scrutinee: &Value,
@@ -796,8 +810,8 @@ fn take_apart(
 
 /// The piece a branch of the constructor `ctor` takes apart, of a type with
 /// the parameters `params`, and the binders of its fields.
-fn ctor_piece<'t>(
-    kernel: &Kernel,
+fn ctor_piece<'t, S: Terms>(
+    kernel: &Kernel<'_, S>,
     ctor: CtorId,
     params: &'t [Value],
     solution: Solution,
@@ -843,8 +857,8 @@ struct Parted {
 /// are bound by `list`, stands under (`lang.md` 2.6, 2.7): the context
 /// refined by what it defines, and the type and the value of each field
 /// there. Typing and every walk over a checked body read a branch by it.
-fn part(
-    kernel: &mut Kernel,
+fn part<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     data: &MatchData,
     scrutinee: &Value,
@@ -893,8 +907,8 @@ fn part(
 
 /// The context of a branch that typing checks: `outer`, then each field of
 /// `fields`, bound by `list`, refined where the branch knows its value.
-fn bind_fields(
-    kernel: &mut Kernel,
+fn bind_fields<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     data: &MatchData,
     scrutinee: &Value,
@@ -951,7 +965,11 @@ fn bind_fields(
 /// the table of `lang.md` 2.4 reads it: `0` in an erased position or where
 /// it names no value in hand, `tracked` in a tracked position or where it
 /// is read off a local held `tracked`, and in the program otherwise.
-fn holding(kernel: &mut Kernel, cx: &Context, scrutinee: &Value) -> Result<Class, Refusal> {
+fn holding<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    scrutinee: &Value,
+) -> Result<Class, Refusal> {
     match cx.position() {
         Position::Erased => return Ok(Class::Zero),
         Position::Tracked => return Ok(Class::Tracked),
@@ -974,7 +992,7 @@ fn holding(kernel: &mut Kernel, cx: &Context, scrutinee: &Value) -> Result<Class
 /// branch refined: the one `match` where the fields of a pattern are the
 /// parts of that value (`lang.md` 2.7). A name a branch refined has a value
 /// too, and there the fields stay free (`lang.md` 2.6).
-fn is_binding(kernel: &Kernel, cx: &Context, data: &MatchData) -> bool {
+fn is_binding<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, data: &MatchData) -> bool {
     let Some(Term::Var(ix)) = kernel.store.term(data.scrutinee) else {
         return false;
     };
@@ -990,7 +1008,12 @@ fn is_binding(kernel: &Kernel, cx: &Context, data: &MatchData) -> bool {
 /// Keeps what a branch defines, for the rules of recursion: a variable made
 /// equal to a piece of a parameter is a piece of it (`lang.md` 2.6, 2.8).
 /// A branch typed twice at one depth keeps what it learned first.
-fn learned(kernel: &mut Kernel, body: TermId, depth: Lvl, map: &BTreeMap<Lvl, Value>) {
+fn learned<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    body: TermId,
+    depth: Lvl,
+    map: &BTreeMap<Lvl, Value>,
+) {
     if map.is_empty() {
         return;
     }
@@ -1006,8 +1029,8 @@ fn learned(kernel: &mut Kernel, body: TermId, depth: Lvl, map: &BTreeMap<Lvl, Va
 /// variable, or a binding, such as the one with no name that a scrutinee
 /// which is not a name becomes (`lang.md` 2.6). Each branch refines it to the
 /// constructor it takes.
-fn define_scrutinee(
-    kernel: &mut Kernel,
+fn define_scrutinee<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     data: &MatchData,
     scrutinee: &Value,
@@ -1042,8 +1065,8 @@ fn define_scrutinee(
 
 /// The context `cx` with the locals of `map` defined to what it gives them,
 /// and every other type and definition read again under those definitions.
-fn refine(
-    kernel: &mut Kernel,
+fn refine<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     map: &BTreeMap<Lvl, Value>,
 ) -> Result<Context, Refusal> {
@@ -1104,8 +1127,8 @@ pub(crate) struct BranchField {
 /// is not defined again: the fields are the parts of that value (2.7).
 /// `ty` is the scrutinee's type in weak head normal form, and `taking` the
 /// constructor with the parameters of its type, or `None` for a tuple.
-pub(crate) fn branch_scope(
-    kernel: &mut Kernel,
+pub(crate) fn branch_scope<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     data: &MatchData,
     ty: &Value,
@@ -1131,22 +1154,22 @@ pub(crate) fn branch_scope(
 
 /// What a walk reads of one field a branch binds, in the context before it:
 /// how the field is closed there, and what the walk keeps of it.
-pub(crate) type FieldReader<'f, T> =
-    dyn FnMut(&mut Kernel, &Context, &BranchField) -> Result<(Closedness, T), Refusal> + 'f;
+pub(crate) type FieldReader<'f, T, S> =
+    dyn FnMut(&mut Kernel<'_, S>, &Context, &BranchField) -> Result<(Closedness, T), Refusal> + 'f;
 
 /// The context of a branch that takes the scrutinee apart, for a walk over
 /// a checked body: the one `branch_scope` gives, then each field, refined
 /// where the branch knows its value. `each` reads a field in the context
 /// before it, and says how the field is closed there and what the walk
 /// keeps of it.
-pub(crate) fn open_branch<T>(
-    kernel: &mut Kernel,
+pub(crate) fn open_branch<T, S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     data: &MatchData,
     ty: &Value,
     taking: Option<(CtorId, &[Value])>,
     at: Origin,
-    each: &mut FieldReader<'_, T>,
+    each: &mut FieldReader<'_, T, S>,
 ) -> Result<(Context, Vec<T>), Refusal> {
     let branch = branch_scope(kernel, cx, data, ty, taking, at)?;
     let mut inner = branch.outer;
@@ -1181,8 +1204,8 @@ pub(crate) struct Reached {
 /// does, and one the catch-all stands for that fits the type. With them,
 /// the parameters of the type. `ty` is in weak head normal form, a type
 /// former applied.
-pub(crate) fn reached(
-    kernel: &mut Kernel,
+pub(crate) fn reached<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     data: &MatchData,
     ty: &Value,
@@ -1236,8 +1259,8 @@ pub(crate) enum Unified {
 /// (`lang.md` 2.6, 3.3), and it and the equations after it are what a branch
 /// has as hypotheses. `depth` is above every variable the values mention,
 /// for the conversions it asks.
-pub(crate) fn unify(
-    kernel: &mut Kernel,
+pub(crate) fn unify<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     equations: Vec<(Value, Value)>,
     solvable: &dyn Fn(Lvl) -> bool,
@@ -1257,8 +1280,8 @@ pub(crate) fn unify(
 /// equations that two constructors or two tuples give carry the types of
 /// their fields when their own carried types, so that every equation left
 /// open says what its two sides are.
-fn unify_typed(
-    kernel: &mut Kernel,
+fn unify_typed<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     equations: Vec<Equation>,
     solvable: &dyn Fn(Lvl) -> bool,
@@ -1342,8 +1365,8 @@ fn variable(value: &Value, solvable: &dyn Fn(Lvl) -> bool) -> Option<Lvl> {
 
 /// Binds `lvl` to `value` in a substitution that stays idempotent: what was
 /// bound before is read again with the new binding in it.
-fn bind(
-    kernel: &mut Kernel,
+fn bind<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     map: &mut BTreeMap<Lvl, Value>,
     lvl: Lvl,
     value: Value,
@@ -1389,8 +1412,8 @@ fn pairs(
 
 /// `types` is the type of each side, when known; the pieces are then typed
 /// too.
-fn split(
-    kernel: &mut Kernel,
+fn split<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     left: &Value,
     right: &Value,
     types: Option<&(Value, Value)>,
@@ -1474,8 +1497,8 @@ fn split(
 /// The type of each field of the tuple `fields` of type `ty`, each read at
 /// the fields before it; `None` when `ty` is not a tuple type of that many
 /// fields.
-fn tuple_types(
-    kernel: &mut Kernel,
+fn tuple_types<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ty: &Value,
     fields: &[Value],
 ) -> Result<Option<Vec<Value>>, Refusal> {
@@ -1497,7 +1520,11 @@ fn tuple_types(
 
 /// The fields of a constructor applied to the parameters of its type and all
 /// its fields; `None` when it is not applied to all of them.
-fn fields_of<'v>(kernel: &Kernel, ctor: CtorId, args: &'v [Value]) -> Option<&'v [Value]> {
+fn fields_of<'v, S: Terms>(
+    kernel: &Kernel<'_, S>,
+    ctor: CtorId,
+    args: &'v [Value],
+) -> Option<&'v [Value]> {
     let (params, fields) = ctor_shape(kernel, ctor)?;
     if args.len() != params + fields {
         return None;
@@ -1507,14 +1534,14 @@ fn fields_of<'v>(kernel: &Kernel, ctor: CtorId, args: &'v [Value]) -> Option<&'v
 
 /// True when `lvl` stands in `term` under constructors only, so no value of
 /// the variable can make the two equal.
-fn rigid(kernel: &mut Kernel, term: &Value, lvl: Lvl) -> Result<bool, Refusal> {
+fn rigid<S: Terms>(kernel: &mut Kernel<'_, S>, term: &Value, lvl: Lvl) -> Result<bool, Refusal> {
     enter(kernel, Origin::CHECKER)?;
     let found = rigid_in(kernel, term, lvl);
     leave(kernel);
     found
 }
 
-fn rigid_in(kernel: &mut Kernel, term: &Value, lvl: Lvl) -> Result<bool, Refusal> {
+fn rigid_in<S: Terms>(kernel: &mut Kernel<'_, S>, term: &Value, lvl: Lvl) -> Result<bool, Refusal> {
     let term = whnf(kernel, term)?;
     let parts: Vec<Value> = match term.kind() {
         ValueKind::Var(found, spine) => return Ok(*found == lvl && spine.is_empty()),
@@ -1539,7 +1566,12 @@ fn rigid_in(kernel: &mut Kernel, term: &Value, lvl: Lvl) -> Result<bool, Refusal
 /// mentions only the ones its text reads: `function (at) { T(at) }` written
 /// under `x` does not mention `x`. So where the variable is held somewhere in
 /// the value, the functions and the types are opened and read.
-fn read_in(kernel: &mut Kernel, term: &Value, lvl: Lvl, depth: Lvl) -> Result<bool, Refusal> {
+fn read_in<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    term: &Value,
+    lvl: Lvl,
+    depth: Lvl,
+) -> Result<bool, Refusal> {
     if !mentions(term, lvl) {
         return Ok(false);
     }
@@ -1650,8 +1682,8 @@ struct Shape {
 }
 
 impl Shape {
-    fn of(
-        kernel: &mut Kernel,
+    fn of<S: Terms>(
+        kernel: &mut Kernel<'_, S>,
         type_con: TypeConId,
         args: &[Value],
         ctor: CtorId,
@@ -1678,8 +1710,8 @@ impl Shape {
 }
 
 /// The result indices of `ctor` at these parameters and fields.
-pub(crate) fn result_indices(
-    kernel: &mut Kernel,
+pub(crate) fn result_indices<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ctor: CtorId,
     params: &[Value],
     fields: &[Value],

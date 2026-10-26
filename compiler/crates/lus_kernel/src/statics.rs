@@ -9,6 +9,7 @@ use lus_core::ids::Origin;
 use lus_core::ids::{GlobalId, Lvl, TermId};
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
+use lus_core::store::Terms;
 use lus_core::term::Term;
 
 use crate::conv::conv;
@@ -26,7 +27,10 @@ use crate::{Kernel, Refusal, Why};
 /// of them, where the number is inside the array or one past its end. It is
 /// a value form: a symbol and a constant offset that the
 /// linker resolves, so nothing in it runs and nothing in it is used.
-pub fn is_address_form(kernel: &mut Kernel, term: TermId) -> Result<bool, Refusal> {
+pub fn is_address_form<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    term: TermId,
+) -> Result<bool, Refusal> {
     let store = kernel.store;
     match store.term(term) {
         Some(Term::Global(id)) => {
@@ -82,7 +86,10 @@ pub fn is_address_form(kernel: &mut Kernel, term: TermId) -> Result<bool, Refusa
 /// name of a cell of static memory, the address of a field inside one of
 /// them, or that of the element at a number inside the array. It is a
 /// value form a `const` may give: a symbol and a constant offset.
-pub fn is_address_value(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
+pub fn is_address_value<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<bool, Refusal> {
     let mut at = value.clone();
     loop {
         let next = match at.kind() {
@@ -122,7 +129,10 @@ pub fn is_address_value(kernel: &mut Kernel, value: &Value) -> Result<bool, Refu
 }
 
 /// The type `T` when the declared type of the global `id` is `Ref(T)`.
-pub(crate) fn points_to(kernel: &mut Kernel, id: GlobalId) -> Result<Option<Value>, Refusal> {
+pub(crate) fn points_to<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+) -> Result<Option<Value>, Refusal> {
     let signature = kernel.signature;
     let (Some(decl), Some(reference)) = (
         signature.global(id),
@@ -149,7 +159,10 @@ pub(crate) fn points_to(kernel: &mut Kernel, id: GlobalId) -> Result<Option<Valu
 /// `Ref(T)`; what it starts with is a value form of `T`; and its access is
 /// a declared value of type `Access(cell, value)`, whole. Gives the terms
 /// of the cell, which mention no token `main` holds.
-pub(crate) fn check_cell(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<TermId>, Refusal> {
+pub(crate) fn check_cell<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+) -> Result<Vec<TermId>, Refusal> {
     let signature = kernel.signature;
     let Some(decl) = signature.global(id).copied() else {
         return Ok(Vec::new());
@@ -160,7 +173,7 @@ pub(crate) fn check_cell(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<TermId
         return Err(kernel.refuse_at(decl.ty, Why::Static));
     }
     if let Some(cell) = signature.static_cell(id).copied() {
-        let refuse = |kernel: &Kernel| kernel.refuse_at(decl.ty, Why::Static);
+        let refuse = |kernel: &Kernel<'_, S>| kernel.refuse_at(decl.ty, Why::Static);
         let builtins = signature.builtins();
         let (Some(reference), Some(access), Some(init)) = (
             builtins.global(Known::MemoryRef),

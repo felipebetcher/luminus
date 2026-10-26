@@ -15,6 +15,7 @@
 //! The kind of a function is read here too (`lang.md` 1.2, 2.5): erased,
 //! tracked, or one that runs, off its function type.
 
+use lus_core::store::Terms;
 use std::collections::BTreeMap;
 
 use lus_core::check::Kind;
@@ -229,7 +230,7 @@ fn of_declared_sort(sort: SortClass) -> Class4 {
 /// call, and a sort after them. A function type is one whatever its
 /// binders are given, and a sort is one under any variables. `None` for any
 /// other type or spine, which is read by evaluating it.
-fn written_sort(kernel: &Kernel, ty: TermId, spine: &[Elim]) -> Option<SortClass> {
+fn written_sort<S: Terms>(kernel: &Kernel<'_, S>, ty: TermId, spine: &[Elim]) -> Option<SortClass> {
     let mut ty = ty;
     for elim in spine {
         let (Elim::App(_), Some(Term::Pi(_, result, _))) = (elim, kernel.store.term(ty)) else {
@@ -268,8 +269,8 @@ fn read_tracked(class: Class4, held: Class4) -> Class4 {
 /// `written` at the head of its type, or `None` with nothing written
 /// (`lang.md` 1.2): `0 T` only mentions the value, `1 T` uses it once, and
 /// `tracked T` is read at the class of `T` ([`read_tracked`]).
-fn of_mark(
-    kernel: &mut Kernel,
+fn of_mark<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     written: Written,
     ty: &Value,
@@ -294,8 +295,8 @@ fn of_mark(
 /// value, `tracked T` owns it out of the program where `T` is used once,
 /// `1 T` uses it once, and with nothing written the binder has the class of
 /// its type.
-pub fn declared(
-    kernel: &mut Kernel,
+pub fn declared<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     written: Written,
     ty: &Value,
@@ -309,8 +310,8 @@ pub fn declared(
 /// The class a binder whose type is `ty` counts at, under what is written at
 /// the head of its type (`lang.md` 1.2): the class it is declared of, where
 /// a class not known counts as rule 2 of 1.3 says.
-pub fn counting(
-    kernel: &mut Kernel,
+pub fn counting<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     written: Written,
     ty: &Value,
@@ -322,8 +323,8 @@ pub fn counting(
 /// (`lang.md` 2.4). Inside a value held `tracked` a field of a `0 type` has
 /// the class its own fields give: the mark before `type` only sets the class
 /// of a binder that writes nothing.
-pub fn field_held(
-    kernel: &mut Kernel,
+pub fn field_held<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     whole: Class,
     written: Written,
@@ -351,8 +352,8 @@ pub fn acts(class: Class4) -> bool {
 /// the type says already is no error of the core, and the only mark a type
 /// cannot have is `1 T` on a type that is not in the program: `T` has to be
 /// of class `*` or `1` there. `tracked T` and `0 T` fit every type.
-pub fn check_written(
-    kernel: &mut Kernel,
+pub fn check_written<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     written: Written,
     ty: &Value,
@@ -377,7 +378,11 @@ pub fn check_written(
 /// locals and nothing else of `cx`, so the last answer is kept with the type
 /// and the context it was found for: a call asks it of the type of an
 /// argument to count the argument, and again to read the value given.
-pub fn class_of(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Class4, Refusal> {
+pub fn class_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<Class4, Refusal> {
     if let Some((was, under, class)) = &kernel.last_class
         && was.same(ty)
         && under.same_locals(cx)
@@ -391,7 +396,11 @@ pub fn class_of(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Class4,
 
 /// The class of the type `ty` as a value held `tracked` reads it (`lang.md`
 /// 2.4): a `0 type` in it has the class its fields give.
-pub fn class_held(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<Class4, Refusal> {
+pub fn class_held<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<Class4, Refusal> {
     Walk::new(kernel, true).class_of(cx, ty)
 }
 
@@ -410,7 +419,7 @@ enum ByType {
 /// binder declared of a type known to be used once runs. The rest is read
 /// down its chain of results: it is erased when what it finally gives is of
 /// class `0` or is a type.
-fn by_type(kernel: &mut Kernel, ty: &Value) -> Result<ByType, Refusal> {
+fn by_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<ByType, Refusal> {
     let mut walk = Walk::new(kernel, false);
     let mut cx = Context::new();
     let mut ty = ty.clone();
@@ -453,7 +462,7 @@ fn by_type(kernel: &mut Kernel, ty: &Value) -> Result<ByType, Refusal> {
 }
 
 /// True when `ty` is a sort: what is of it is a type.
-fn is_sort(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+fn is_sort<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     Ok(matches!(whnf(kernel, ty)?.kind(), ValueKind::Sort(..)))
 }
 
@@ -462,7 +471,10 @@ fn is_sort(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
 /// such a result counts as `1`, and `0 function` is how that function is
 /// erased. `None` for a type that is no function type and whose class is not
 /// known.
-pub fn kind_by_type(kernel: &mut Kernel, ty: &Value) -> Result<Option<Kind>, Refusal> {
+pub fn kind_by_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<Kind>, Refusal> {
     Ok(match by_type(kernel, ty)? {
         ByType::Known(kind) => Some(kind),
         ByType::Open { function: true } => Some(Kind::Runs),
@@ -474,7 +486,10 @@ pub fn kind_by_type(kernel: &mut Kernel, ty: &Value) -> Result<Option<Kind>, Ref
 /// (`lang.md` 1.2, 2.5): `Some(true)` when it is, `Some(false)` when it runs
 /// or is tracked, and `None` when the class of what it finally gives is not
 /// known.
-pub fn erased_by_type(kernel: &mut Kernel, ty: &Value) -> Result<Option<bool>, Refusal> {
+pub fn erased_by_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<bool>, Refusal> {
     Ok(match by_type(kernel, ty)? {
         ByType::Known(kind) => Some(kind == Kind::Erased),
         ByType::Open { .. } => None,
@@ -483,8 +498,8 @@ pub fn erased_by_type(kernel: &mut Kernel, ty: &Value) -> Result<Option<bool>, R
 
 /// The kind of the function type `ty`, whose variables are the locals of
 /// `cx` (`lang.md` 1.2, 2.5); `None` when `ty` is no function type.
-pub fn kind_of_function(
-    kernel: &mut Kernel,
+pub fn kind_of_function<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
 ) -> Result<Option<Kind>, Refusal> {
@@ -499,8 +514,8 @@ pub fn kind_of_function(
 
 /// The kind of the type of the global `id`, as [`kind_of_function`] finds
 /// it. The type is closed, so the kind is found once, in the empty context.
-pub fn kind_of_global(
-    kernel: &mut Kernel,
+pub fn kind_of_global<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     at: Origin,
 ) -> Result<Option<Kind>, Refusal> {
@@ -519,7 +534,11 @@ pub fn kind_of_global(
 /// True when the function type `ty`, written `0 function`, would be erased
 /// with nothing written: the mark says what the result says already
 /// (`lang.md` 1.2).
-pub fn erased_unwritten(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<bool, Refusal> {
+pub fn erased_unwritten<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<bool, Refusal> {
     let normal = whnf(kernel, ty)?;
     let ValueKind::Pi(telescope, closure, PiClass::Zero) = normal.kind() else {
         return Ok(false);
@@ -532,14 +551,17 @@ pub fn erased_unwritten(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result
 /// of a type known to be used once (rule 6 of `lang.md` 1.3): a
 /// function of that type takes or gives a value used once. False for a type
 /// that is no function type.
-pub fn takes_or_gives_once(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+pub fn takes_or_gives_once<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<bool, Refusal> {
     takes_or_gives_once_in(kernel, &Context::new(), ty)
 }
 
 /// [`takes_or_gives_once`] for a function type whose variables are the
 /// locals of `cx`.
-pub fn takes_or_gives_once_in(
-    kernel: &mut Kernel,
+pub fn takes_or_gives_once_in<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
 ) -> Result<bool, Refusal> {
@@ -561,22 +583,30 @@ pub fn takes_or_gives_once_in(
 /// function type that runs, or a tuple type, a `type` or an array with a
 /// field in the program whose type holds one (`lang.md` 2.5, rule 6 of 1.3).
 /// A type variable holds none.
-pub fn holds_code(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<bool, Refusal> {
+pub fn holds_code<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<bool, Refusal> {
     Ok(!formation::Walk::new(Judgment::NoCode).read(kernel, cx, ty)?)
 }
 
 /// True when a value of the type `ty` may hold an action by its type: `ty`
 /// is a function type that runs or is tracked and takes or gives a value
 /// used once, or has such a field in the program (rule 6 of `lang.md` 1.3).
-pub fn may_hold_action(kernel: &mut Kernel, cx: &Context, ty: &Value) -> Result<bool, Refusal> {
+pub fn may_hold_action<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<bool, Refusal> {
     Ok(!formation::Walk::new(Judgment::NoAction).read(kernel, cx, ty)?)
 }
 
 /// Goes under the binders of a telescope: each is a local of its type, a
 /// variable of the next level. It gives the context with them in scope and
 /// their variables.
-pub fn open_binders(
-    kernel: &mut Kernel,
+pub fn open_binders<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     telescope: &Telescope,
 ) -> Result<(Context, Vec<Value>), Refusal> {
@@ -605,8 +635,8 @@ pub(crate) type Waiting = (MatchId, Vec<(Context, Value)>);
 /// that looks at a type reads such a `match` branch by branch (`lang.md`
 /// 3.6, 3.8). `None` for any other type, and where the type of what the
 /// `match` takes apart is not read.
-pub(crate) fn waiting_match(
-    kernel: &mut Kernel,
+pub(crate) fn waiting_match<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     normal: &Value,
 ) -> Result<Option<Waiting>, Refusal> {
@@ -639,7 +669,7 @@ pub(crate) fn waiting_match(
 /// class not known, which counts as used once. A field of class `0` is no
 /// field in the program, so a `* type` whose fields give the class `0` is
 /// accepted.
-pub fn check_declared(kernel: &mut Kernel, id: TypeConId) -> Result<(), Refusal> {
+pub fn check_declared<S: Terms>(kernel: &mut Kernel<'_, S>, id: TypeConId) -> Result<(), Refusal> {
     let Some(decl) = kernel.signature.type_con(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
@@ -720,8 +750,8 @@ pub enum Formula {
 
 /// The walk of one question: the formers whose formula is being computed, the
 /// outermost first, and the first of them a recursive occurrence reached.
-struct Walk<'k, 'a> {
-    kernel: &'k mut Kernel<'a>,
+struct Walk<'k, 'a, S: Terms> {
+    kernel: &'k mut Kernel<'a, S>,
     /// True when the question is asked of a field of a value held
     /// `tracked`: a `0 type` is then read by its fields (`lang.md` 2.4).
     through: bool,
@@ -736,8 +766,8 @@ struct Walk<'k, 'a> {
     again: bool,
 }
 
-impl<'k, 'a> Walk<'k, 'a> {
-    fn new(kernel: &'k mut Kernel<'a>, through: bool) -> Self {
+impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
+    fn new(kernel: &'k mut Kernel<'a, S>, through: bool) -> Self {
         Walk {
             kernel,
             through,
@@ -749,7 +779,7 @@ impl<'k, 'a> Walk<'k, 'a> {
     }
 }
 
-impl Walk<'_, '_> {
+impl<S: Terms> Walk<'_, '_, S> {
     fn refuse(&self, why: Why) -> Refusal {
         self.kernel.refuse(Origin::CHECKER, why)
     }

@@ -19,6 +19,7 @@
 //! instance read once. What is refused is the root, at its call. An erased
 //! position runs nothing and chooses nothing, so a call there is not read.
 
+use lus_core::store::Terms;
 use std::collections::BTreeMap;
 
 use lus_core::ids::{CtorId, GlobalId, Lvl, Origin};
@@ -58,7 +59,7 @@ enum Order {
 
 /// Checks the orders the calls of the global `id` give, and those of every
 /// instance its calls reach with their keys closed (`Why::Order`).
-pub fn check_orders(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+pub fn check_orders<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
     let checked = check_calls(kernel, id);
@@ -66,7 +67,7 @@ pub fn check_orders(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
     checked
 }
 
-fn check_calls(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+fn check_calls<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let calls = kernel.key_calls.get(&id).cloned().unwrap_or_default();
     let own = key_levels(kernel, id)?;
     let mut walk = Instances::default();
@@ -88,7 +89,7 @@ fn check_calls(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
 
 /// The levels of the keys of the global `id` in its body: its binders are
 /// its first locals.
-fn key_levels(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<Lvl>, Refusal> {
+fn key_levels<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<Vec<Lvl>, Refusal> {
     let ty = declared_type(kernel, id, Origin::CHECKER)?;
     let ty = whnf(kernel, &ty)?;
     let ValueKind::Pi(telescope, _, _) = ty.kind() else {
@@ -115,9 +116,9 @@ struct Instances {
 impl Instances {
     /// True when the call of `callee` with the closed `keys` gives orders
     /// its instructions admit, in it and in every instance it reaches.
-    fn admits(
+    fn admits<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         callee: GlobalId,
         keys: &[Value],
     ) -> Result<bool, Refusal> {
@@ -153,9 +154,9 @@ impl Instances {
 
     /// What the walk found of the instance of `callee` at `keys`, when it
     /// read it already.
-    fn find(
+    fn find<S: Terms>(
         &self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         callee: GlobalId,
         keys: &[Value],
     ) -> Result<Option<bool>, Refusal> {
@@ -167,9 +168,9 @@ impl Instances {
         Ok(None)
     }
 
-    fn set(
+    fn set<S: Terms>(
         &mut self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         callee: GlobalId,
         keys: &[Value],
         admitted: bool,
@@ -191,7 +192,7 @@ impl Instances {
 /// it: the orders of an instance are judged wherever its definition stands,
 /// so they do not hang on which definitions one run checks. Its refusal, if
 /// it has one, names it.
-fn calls_of(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<KeyCall>, Refusal> {
+fn calls_of<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<Vec<KeyCall>, Refusal> {
     if !kernel.typed.contains(&id) {
         let global = kernel.global;
         let typed = crate::typing::check_global(kernel, id);
@@ -202,7 +203,11 @@ fn calls_of(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<KeyCall>, Refusal> 
 }
 
 /// True when two lists of closed keys are the same values.
-fn same_keys(kernel: &mut Kernel, left: &[Value], right: &[Value]) -> Result<bool, Refusal> {
+fn same_keys<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    left: &[Value],
+    right: &[Value],
+) -> Result<bool, Refusal> {
     if left.len() != right.len() {
         return Ok(false);
     }
@@ -216,7 +221,10 @@ fn same_keys(kernel: &mut Kernel, left: &[Value], right: &[Value]) -> Result<boo
 
 /// For an instruction of `lang.md` 4.10, the orders each of its keys
 /// admits, in the order of its keys: `None` for a key that admits any.
-fn instruction(kernel: &Kernel, callee: GlobalId) -> Option<&'static [Option<&'static [Order]>]> {
+fn instruction<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    callee: GlobalId,
+) -> Option<&'static [Option<&'static [Order]>]> {
     const READ: &[Order] = &[Order::Relaxed, Order::Acquire, Order::Sequential];
     const WRITE: &[Order] = &[Order::Relaxed, Order::Release, Order::Sequential];
     const FENCE: &[Order] = &[Order::Acquire, Order::Release, Order::Sequential];
@@ -240,8 +248,8 @@ fn instruction(kernel: &Kernel, callee: GlobalId) -> Option<&'static [Option<&'s
 /// True when each closed key of an instruction is an order its place
 /// admits. A key that is no order constructor is not judged here: one
 /// that rests on a key is read at each instance.
-fn orders_admitted(
-    kernel: &mut Kernel,
+fn orders_admitted<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     admitted: &[Option<&[Order]>],
     keys: &[Value],
 ) -> Result<bool, Refusal> {
@@ -264,7 +272,7 @@ fn orders_admitted(
 }
 
 /// The order the constructor `ctor` of `Order` is.
-fn order_of(kernel: &Kernel, ctor: CtorId) -> Option<Order> {
+fn order_of<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> Option<Order> {
     let builtins = kernel.signature.builtins();
     [
         (builtins.ctor(Known::AtomicOrderCtorRelaxed), Order::Relaxed),

@@ -30,6 +30,7 @@
 //! refused. So the walk keeps two sets of counts, the ones of the paths that
 //! return and the ones of the paths that never do.
 
+use lus_core::store::Terms;
 use std::collections::BTreeMap;
 
 use lus_core::check::Kind;
@@ -50,7 +51,7 @@ use crate::{Kernel, Refusal, Why, statics};
 /// Checks the uses of every binder of the global `id` against the classes of
 /// their types (`Why::Marks`, `Why::Capture`), and its entry in the table of
 /// erased definitions (`Why::ErasedUse`, `Why::ErasedMatch`, `Why::Erased`).
-pub fn check_marks(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+pub fn check_marks<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
     let checked = Walk::new(kernel).global(id);
@@ -714,8 +715,8 @@ enum Stands {
     Erased,
 }
 
-struct Walk<'k, 'a> {
-    kernel: &'k mut Kernel<'a>,
+struct Walk<'k, 'a, S: Terms> {
+    kernel: &'k mut Kernel<'a, S>,
     /// The kind of the function whose body is being counted: one that runs,
     /// or a tracked one (`lang.md` 1.2). An erased one is not counted.
     kind: Kind,
@@ -748,8 +749,8 @@ enum Left {
 /// How deep a record is read for the `Mask`s of the first thread it holds.
 const LEFT_DEPTH: u32 = 32;
 
-impl<'k, 'a> Walk<'k, 'a> {
-    fn new(kernel: &'k mut Kernel<'a>) -> Self {
+impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
+    fn new(kernel: &'k mut Kernel<'a, S>) -> Self {
         Walk {
             kernel,
             kind: Kind::Runs,
@@ -1731,7 +1732,7 @@ impl<'k, 'a> Walk<'k, 'a> {
         whole: Class,
         at: Origin,
     ) -> Result<(Scope, Vec<Class>), Refusal> {
-        let mut each = |kernel: &mut Kernel, cx: &Context, field: &BranchField| {
+        let mut each = |kernel: &mut Kernel<'_, S>, cx: &Context, field: &BranchField| {
             let class = class::field_held(kernel, cx, whole, field.written, &field.ty)?;
             Ok((Bound::Value(class).closedness(), class))
         };

@@ -22,6 +22,7 @@
 use lus_core::ids::{CtorId, GlobalId};
 use lus_core::integer::{IntegerType, Operation, Sign, Width};
 use lus_core::library::Known;
+use lus_core::store::Terms;
 use num_bigint::{BigInt, BigUint};
 
 use crate::eval::{self, whnf};
@@ -30,7 +31,10 @@ use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal};
 
 /// The literal `value` computes to: its type and its bits.
-pub fn literal(kernel: &mut Kernel, value: &Value) -> Result<Option<(IntegerType, u64)>, Refusal> {
+pub fn literal<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<(IntegerType, u64)>, Refusal> {
     let value = whnf(kernel, value)?;
     Ok(match value.kind() {
         ValueKind::Integer(ty, bits) => Some((*ty, *bits)),
@@ -94,7 +98,7 @@ pub fn number(ty: IntegerType, bits: u64) -> BigInt {
 /// A closed `Int`: `.NonNeg` of the number, or `.Neg` of the `Nat` before
 /// how far below zero it is, so every integer has one spelling (`lang.md`
 /// 2.11). `None` when the library declares no `Int`.
-pub fn int_value(kernel: &Kernel, number: &BigInt) -> Option<Value> {
+pub fn int_value<S: Terms>(kernel: &Kernel<'_, S>, number: &BigInt) -> Option<Value> {
     let builtins = kernel.signature.builtins();
     let (ctor, field) = match number.to_biguint() {
         Some(value) => (builtins.ctor(Known::PreludeIntCtorNonNeg)?, value),
@@ -121,7 +125,10 @@ pub enum Bits {
 /// The operation `value` computes to, when it is a constructor of a type
 /// of three with no field: `.And`, `.Or` and `.Xor`, in that order
 /// (`lang.md` 2.11).
-pub fn bitwise_op(kernel: &mut Kernel, value: &Value) -> Result<Option<Bits>, Refusal> {
+pub fn bitwise_op<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<Bits>, Refusal> {
     Ok(match plain_ctor(kernel, value, 3)? {
         Some(0) => Some(Bits::And),
         Some(1) => Some(Bits::Or),
@@ -132,7 +139,11 @@ pub fn bitwise_op(kernel: &mut Kernel, value: &Value) -> Result<Option<Bits>, Re
 
 /// The number of the constructor `value` computes to, when it has no
 /// field and its type has `count` constructors.
-fn plain_ctor(kernel: &mut Kernel, value: &Value, count: usize) -> Result<Option<u32>, Refusal> {
+fn plain_ctor<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+    count: usize,
+) -> Result<Option<u32>, Refusal> {
     let value = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args) = value.kind() else {
         return Ok(None);
@@ -148,7 +159,10 @@ fn plain_ctor(kernel: &mut Kernel, value: &Value, count: usize) -> Result<Option
 }
 
 /// The width `value` computes to, when it is a constructor of `Width`.
-pub fn width_of(kernel: &mut Kernel, value: &Value) -> Result<Option<Width>, Refusal> {
+pub fn width_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<Width>, Refusal> {
     let widths = kernel.signature.builtins().ctors(Known::WIDTHS);
     let value = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args) = value.kind() else {
@@ -167,8 +181,8 @@ pub fn width_of(kernel: &mut Kernel, value: &Value) -> Result<Option<Width>, Ref
 
 /// True when `sign` and `width` compute to the constructors of the keys of
 /// `ty`.
-fn keys_of(
-    kernel: &mut Kernel,
+fn keys_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ty: IntegerType,
     sign: &Value,
     width: &Value,
@@ -190,8 +204,8 @@ fn keys_of(
 /// width, and two literals of the type of those keys. It gives the type
 /// and the two values, or `None` when an operand is no literal or is of
 /// another type.
-pub fn operands(
-    kernel: &mut Kernel,
+pub fn operands<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     args: &[Value],
 ) -> Result<Option<(IntegerType, i128, i128)>, Refusal> {
     let [sign, width, a, b, ..] = args else {
@@ -268,8 +282,8 @@ pub(crate) fn misses(operation: Operation, ty: IntegerType, a: i128, b: i128) ->
 /// holds is the decided hole of `Builtins.equations` for that answer,
 /// applied to the keys and the operands, which typing accepts on literals
 /// that satisfy it only. Two equal literals are `.Yes(.Refl)`.
-pub fn operation(
-    kernel: &mut Kernel,
+pub fn operation<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     operation: Operation,
     id: GlobalId,
     args: &[Value],
@@ -304,8 +318,8 @@ pub fn operation(
 /// the difference or the product, cut to the width, with `.Refl`
 /// (`lang.md` 2.11). It owes nothing, so two literals of one type always
 /// reduce.
-pub fn wrapping(
-    kernel: &mut Kernel,
+pub fn wrapping<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     operation: Operation,
     id: GlobalId,
     args: &[Value],
@@ -347,8 +361,8 @@ fn wrapped(operation: Operation, ty: IntegerType, a: i128, b: i128) -> Option<u6
 /// `.Error` holds is the decided hole of `Builtins.equations` for that form,
 /// applied to the keys and the operands, which typing accepts on literals
 /// that break what the operator owes only.
-pub fn checked(
-    kernel: &mut Kernel,
+pub fn checked<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     operation: Operation,
     id: GlobalId,
     args: &[Value],
@@ -387,8 +401,8 @@ pub fn checked(
 /// stuck where it does not. `convert_wrap` is the value modulo `pow2` of
 /// the width of the target. `convert_checked` is `.Some` of what `convert`
 /// gives, and `.None` where the target does not hold the value.
-pub fn conversion(
-    kernel: &mut Kernel,
+pub fn conversion<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     conversion: eval::Conversion,
     id: GlobalId,
     args: &[Value],
@@ -426,8 +440,8 @@ pub fn conversion(
 /// The value of the literal a conversion converts, and the type it converts
 /// to, read off its arguments: the keys of the source, the keys of the
 /// target, and a literal of the source.
-fn conversion_operands(
-    kernel: &mut Kernel,
+fn conversion_operands<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     args: &[Value],
 ) -> Result<Option<(i128, IntegerType)>, Refusal> {
     let [from_sign, from_width, sign, width, x, ..] = args else {
@@ -464,8 +478,8 @@ fn converted(conversion: eval::Conversion, to: IntegerType, value: i128) -> Opti
 /// `lt`, `eq`, a checked form and `convert_checked`, whose values are no
 /// such pair, when an argument is no literal, and where the literals break
 /// what the operation owes.
-pub fn paired_literal(
-    kernel: &mut Kernel,
+pub fn paired_literal<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     which: eval::Machine,
     args: &[Value],
 ) -> Result<Option<Value>, Refusal> {
@@ -481,7 +495,10 @@ pub fn paired_literal(
 }
 
 /// The sign `value` computes to, when it is a constructor of `Sign`.
-pub fn sign_of(kernel: &mut Kernel, value: &Value) -> Result<Option<Sign>, Refusal> {
+pub fn sign_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<Sign>, Refusal> {
     let builtins = *kernel.signature.builtins();
     let value = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args) = value.kind() else {
@@ -499,8 +516,8 @@ pub fn sign_of(kernel: &mut Kernel, value: &Value) -> Result<Option<Sign>, Refus
 /// field, with the type of that field in weak head normal form, and
 /// `.None`, the constructor of none. `None` when `ty` is no type former of
 /// those two constructors and no index.
-fn some_or_none(
-    kernel: &mut Kernel,
+fn some_or_none<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ty: &Value,
 ) -> Result<Option<(Vec<Value>, eval::Answer, CtorId)>, Refusal> {
     let ValueKind::TypeCon(former, args) = ty.kind() else {

@@ -180,10 +180,6 @@ pub struct TermStore {
     /// nothing was. A copy that stopped at a mark is still a prefix of this
     /// store while the mark lies within it.
     kept: Option<StoreMark>,
-    /// What a copy made of deltas holds of the nodes, the term lists and the
-    /// binders: only what its reader reaches, by the ids of the store it
-    /// copies. `None` for a store that is no such copy.
-    sparse: Option<Box<Sparse>>,
 }
 
 /// The table of what each `match` names. It is read through a shared
@@ -331,27 +327,13 @@ impl TermStore {
     }
 
     /// The node under `id`, or `None` when the store does not hold it.
-    #[inline]
     pub fn term(&self, id: TermId) -> Option<Term> {
-        match self.terms.get(id.index() as usize) {
-            Some(term) => Some(*term),
-            None => self.copied_node(id),
-        }
-    }
-
-    /// The node under `id` in a copy, which holds no list of nodes of its
-    /// own.
-    #[inline(never)]
-    fn copied_node(&self, id: TermId) -> Option<Term> {
-        self.sparse.as_ref()?.node(id)
+        self.terms.get(id.index() as usize).copied()
     }
 
     /// Where the node under `id` came from.
     pub fn origin(&self, id: TermId) -> Option<Origin> {
-        match self.origins.get(id.index() as usize) {
-            Some(origin) => Some(*origin),
-            None => self.copied_node(id).map(|_| Origin::CHECKER),
-        }
+        self.origins.get(id.index() as usize).copied()
     }
 
     /// How many times a node handed out changed: it was overwritten, or the
@@ -362,9 +344,6 @@ impl TermStore {
 
     /// How many nodes the store holds.
     pub fn term_count(&self) -> u32 {
-        if let Some(sparse) = &self.sparse {
-            return count(sparse.lens.terms);
-        }
         count(self.terms.len())
     }
 
@@ -381,12 +360,8 @@ impl TermStore {
     /// The binders of a telescope, or `None` when the store has no such
     /// telescope.
     pub fn telescope(&self, id: TelescopeId) -> Option<&[Binder]> {
-        let range = *self.telescopes.get(id.index() as usize)?;
-        let found = slice(&self.binders, range);
-        if found.len() == range.len as usize {
-            return Some(found);
-        }
-        Some(self.copied_binders(range))
+        let range = self.telescopes.get(id.index() as usize)?;
+        Some(slice(&self.binders, *range))
     }
 
     /// How many binders a telescope has. An unknown telescope has none.
@@ -402,29 +377,8 @@ impl TermStore {
     }
 
     /// The terms a range points at. A range that does not fit gives nothing.
-    #[inline]
     pub fn terms(&self, range: Range<TermId>) -> &[TermId] {
-        let found = slice(&self.term_lists, range);
-        if found.len() == range.len as usize {
-            return found;
-        }
-        self.copied_list(range)
-    }
-
-    /// The terms a range points at in a copy.
-    #[inline(never)]
-    fn copied_list(&self, range: Range<TermId>) -> &[TermId] {
-        self.sparse
-            .as_ref()
-            .map_or(&[], |sparse| sparse.list(range))
-    }
-
-    /// The binders a range points at in a copy.
-    #[inline(never)]
-    fn copied_binders(&self, range: Range<Binder>) -> &[Binder] {
-        self.sparse
-            .as_ref()
-            .map_or(&[], |sparse| sparse.binders(range))
+        slice(&self.term_lists, range)
     }
 
     /// Adds the branches of a `match` as neighbours.
@@ -526,23 +480,7 @@ impl TermStore {
     /// The terms a built-in form of memory holds, in the order they are
     /// written. None of them stands under a binder of the form.
     pub fn form_parts(&self, form: Form) -> Vec<TermId> {
-        match form {
-            Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_) => {
-                Vec::new()
-            }
-            Form::Cell(part) | Form::Frame(part) | Form::Field(part, ..) | Form::Cut(part) => {
-                vec![part]
-            }
-            Form::End(frame, access)
-            | Form::Sized(frame, access)
-            | Form::ValueRef(frame, access)
-            | Form::ValueFrozen(frame, access) => vec![frame, access],
-            Form::Mend(content, parts) => {
-                let mut found = vec![content];
-                found.extend_from_slice(self.terms(parts));
-                found
-            }
-        }
+        Terms::form_parts(self, form)
     }
 
     /// The same form over other parts, given in the order [`form_parts`]
@@ -577,21 +515,7 @@ impl TermStore {
     /// does, in code: every part but a type and the content a mend names,
     /// which are erased.
     pub fn form_code_parts(&self, form: Form) -> Vec<TermId> {
-        match form {
-            Form::Bytes(_)
-            | Form::Frozen(_)
-            | Form::ConstantRef(_)
-            | Form::ConstantFrozen(_)
-            // The value is chosen in each copy, and is no code there.
-            | Form::ValueRef(..)
-            | Form::ValueFrozen(..)
-            | Form::Cell(_)
-            | Form::Frame(_)
-            | Form::Sized(..) => Vec::new(),
-            Form::Field(part, ..) | Form::Cut(part) => vec![part],
-            Form::End(frame, access) => vec![frame, access],
-            Form::Mend(_, parts) => self.terms(parts).to_vec(),
-        }
+        Terms::form_code_parts(self, form)
     }
 
     /// The terms an array type, a list, a built-in form or a `Const` holds,
@@ -599,18 +523,7 @@ impl TermStore {
     /// these binds a variable, so a walk over terms reads their parts here
     /// with nothing to shift.
     pub fn flat_parts(&self, term: Term) -> Option<Vec<TermId>> {
-        Some(match term {
-            Term::Const(written, value) => vec![written, value],
-            Term::Array(elem, len) => vec![elem, len],
-            Term::List(elem, items) => {
-                let mut found = vec![elem];
-                found.extend_from_slice(self.terms(items));
-                found
-            }
-            Term::Repeat(elem, item, count) => vec![elem, item, count],
-            Term::Form(id) => self.form_parts(self.form(id)?),
-            _ => return None,
-        })
+        Terms::flat_parts(self, term)
     }
 
     // ---- literals ----------------------------------------------------------
@@ -625,10 +538,7 @@ impl TermStore {
 
     /// The number under `id`.
     pub fn nat(&self, id: NatId) -> Option<&BigUint> {
-        match self.nats.get(id.index() as usize) {
-            Some(value) => Some(value),
-            None => self.sparse.as_ref()?.nat(id),
-        }
+        self.nats.get(id.index() as usize)
     }
 
     /// Adds the bytes of a string literal. Equal literals share one id, so
@@ -678,19 +588,6 @@ impl TermStore {
 
     /// The point the store stands at now, for [`TermStore::rewind`].
     pub fn mark(&self) -> StoreMark {
-        let mut mark = self.own_mark();
-        if let Some(sparse) = &self.sparse {
-            mark.terms = sparse.lens.terms;
-            mark.binders = sparse.lens.binders;
-            mark.term_lists = sparse.lens.term_lists;
-            mark.nats = sparse.lens.nats;
-        }
-        mark
-    }
-
-    /// The point the store stands at, by the lengths of its own lists.
-    #[inline]
-    fn own_mark(&self) -> StoreMark {
         StoreMark {
             terms: self.terms.len(),
             binders: self.binders.len(),
@@ -811,7 +708,6 @@ impl TermStore {
             decided: tail(&self.decided, mark.decided),
             evidence: tail(&self.evidence, mark.evidence),
             forms: tail(&self.forms, mark.forms),
-            strings: tail(&self.strings, mark.strings),
             ..StoreDelta::default()
         };
         self.reach(roots, reached, &mut delta);
@@ -1003,15 +899,6 @@ impl TermStore {
         }
     }
 
-    /// True when this store is a copy that was asked for a node, a term list
-    /// or a run of binders it does not hold: what read it may have read
-    /// wrong.
-    pub fn missed(&self) -> bool {
-        self.sparse
-            .as_ref()
-            .is_some_and(|sparse| sparse.missed.load(Ordering::Relaxed))
-    }
-
     /// Notes that the lists were cut back to `mark`.
     fn cut_to(&mut self, mark: StoreMark) {
         let now = self.mark();
@@ -1024,62 +911,6 @@ impl TermStore {
         let mut mark = self.mark();
         mark.terms = at;
         self.cut_to(mark);
-    }
-
-    /// Adds what `delta` holds at the end of each list. False, with nothing
-    /// changed, when the store does not stand where the delta starts. A
-    /// delta carries no origins, so from here the store reads every node as
-    /// one the checker made. It carries no table of shared nodes either:
-    /// the store is a copy to read, and an add there would share nothing.
-    pub fn apply(&mut self, delta: StoreDelta) -> bool {
-        let here = self.mark();
-        let from = StoreMark {
-            overwritten: here.overwritten,
-            ..delta.from
-        };
-        if here != from {
-            return false;
-        }
-        for (at, bytes) in delta.strings.iter().enumerate() {
-            let id = StrId::new(count(self.strings.len().saturating_add(at)));
-            self.string_ids.insert(bytes.clone(), id);
-        }
-        let sparse = self.sparse.get_or_insert_with(Box::default);
-        for (id, term) in delta.nodes {
-            sparse.put_node(id, term);
-        }
-        for items in delta.lists {
-            sparse.list_items.extend(items);
-        }
-        for binders in delta.binders {
-            sparse.run_items.extend(binders);
-        }
-        for (start, held) in delta.lists_by_place {
-            sparse.lists.insert(start, held);
-        }
-        sparse.nats.extend(delta.nats);
-        sparse.lens = Lens {
-            terms: delta.to.terms,
-            binders: delta.to.binders,
-            term_lists: delta.to.term_lists,
-            nats: delta.to.nats,
-        };
-        self.telescopes.extend(delta.telescopes);
-        for (telescope, held) in delta.telescopes_held {
-            if let Some(range) = self.telescopes.get_mut(telescope.index() as usize) {
-                *range = held;
-            }
-        }
-        self.branch_lists.extend(delta.branch_lists);
-        self.name_lists.extend(delta.name_lists);
-        self.lets.extend(delta.lets);
-        self.matches.extend(delta.matches);
-        self.fixes.extend(delta.fixes);
-        self.decided.extend(delta.decided);
-        self.evidence.extend(delta.evidence);
-        self.forms.extend(delta.forms);
-        self.strings.extend(delta.strings);
-        true
     }
 }
 
@@ -1113,7 +944,6 @@ pub struct StoreDelta {
     evidence: Vec<Evidence>,
     forms: Vec<Form>,
     nats: Vec<(NatId, BigUint)>,
-    strings: Vec<Box<[u8]>>,
 }
 
 /// Where a copy starts reading: the terms, telescopes, term lists and
@@ -1227,15 +1057,6 @@ fn at_held<T>(at: u32, len: u32) -> Option<Range<T>> {
         .then(|| Range::new(at | HELD, len))
 }
 
-/// The lengths of the lists of the store a copy follows.
-#[derive(Clone, Copy, Default)]
-struct Lens {
-    terms: usize,
-    binders: usize,
-    term_lists: usize,
-    nats: usize,
-}
-
 /// How many nodes a page of a copy's table of nodes spans, as a power of
 /// two.
 const PAGE_BITS: u32 = 6;
@@ -1244,11 +1065,18 @@ const PAGE_BITS: u32 = 6;
 /// place among the nodes held, or zero when it is not held.
 type Page = Box<[u32; 1 << PAGE_BITS]>;
 
-/// What a copy holds of the nodes, the term lists and the binders.
+/// A copy of a store made of deltas ([`TermStore::delta_since`]) that holds
+/// only what its reader reaches, under the ids of the store it copies: the
+/// nodes, the term lists, the binders and the numbers met from the roots,
+/// and the small lists whole. It holds no origins: every node it holds
+/// reads as one the checker made. What it is asked for and does not hold
+/// it answers as missing, and notes ([`StoreCopy::missed`]).
 #[derive(Default)]
-struct Sparse {
-    /// The pages of the table of nodes, by the ids they span: the nodes a
-    /// reader reaches stand near one another, so most pages are absent.
+pub struct StoreCopy {
+    /// Where the store it copies stood at the last delta.
+    at: StoreMark,
+    /// The pages of the table of nodes, by the ids they span: most are
+    /// absent.
     pages: Vec<Option<Page>>,
     /// The nodes held.
     items: Vec<Term>,
@@ -1263,27 +1091,81 @@ struct Sparse {
     run_items: Vec<Binder>,
     /// The closed natural numbers the nodes held name.
     nats: HashMap<NatId, BigUint, IdHash>,
-    lens: Lens,
+    telescopes: Vec<Range<Binder>>,
+    branch_lists: Vec<BranchData>,
+    name_lists: Vec<Name>,
+    lets: Vec<LetData>,
+    matches: Vec<MatchData>,
+    fixes: Vec<FixData>,
+    decided: Vec<DecidedData>,
+    evidence: Vec<Evidence>,
+    forms: Vec<Form>,
     /// Set when the copy was asked for what it does not hold.
     missed: AtomicBool,
 }
 
-impl Clone for Sparse {
-    fn clone(&self) -> Self {
-        Sparse {
-            pages: self.pages.clone(),
-            items: self.items.clone(),
-            lists: self.lists.clone(),
-            list_items: self.list_items.clone(),
-            run_items: self.run_items.clone(),
-            nats: self.nats.clone(),
-            lens: self.lens,
-            missed: AtomicBool::new(self.missed.load(Ordering::Relaxed)),
-        }
+impl StoreCopy {
+    /// A copy that holds nothing, for the store as it stands before
+    /// anything is added.
+    pub fn new() -> Self {
+        StoreCopy::default()
     }
-}
 
-impl Sparse {
+    /// Where the store it copies stood at the last delta.
+    pub fn mark(&self) -> StoreMark {
+        self.at
+    }
+
+    /// True when the copy was asked for a node, a list, a telescope or a
+    /// number it does not hold: what read it may have read wrong.
+    pub fn missed(&self) -> bool {
+        self.missed.load(Ordering::Relaxed)
+    }
+
+    /// Adds what `delta` holds. False, with nothing changed, when the copy
+    /// does not stand where the delta starts.
+    pub fn apply(&mut self, delta: StoreDelta) -> bool {
+        let from = StoreMark {
+            overwritten: self.at.overwritten,
+            ..delta.from
+        };
+        if self.at != from {
+            return false;
+        }
+        for (id, term) in delta.nodes {
+            self.put_node(id, term);
+        }
+        for items in delta.lists {
+            self.list_items.extend(items);
+        }
+        for binders in delta.binders {
+            self.run_items.extend(binders);
+        }
+        for (start, held) in delta.lists_by_place {
+            self.lists.insert(start, held);
+        }
+        self.nats.extend(delta.nats);
+        self.telescopes.extend(delta.telescopes);
+        for (telescope, held) in delta.telescopes_held {
+            if let Some(range) = self.telescopes.get_mut(telescope.index() as usize) {
+                *range = held;
+            }
+        }
+        self.branch_lists.extend(delta.branch_lists);
+        self.name_lists.extend(delta.name_lists);
+        self.lets.extend(delta.lets);
+        self.matches.extend(delta.matches);
+        self.fixes.extend(delta.fixes);
+        self.decided.extend(delta.decided);
+        self.evidence.extend(delta.evidence);
+        self.forms.extend(delta.forms);
+        self.at = StoreMark {
+            overwritten: self.at.overwritten,
+            ..delta.to
+        };
+        true
+    }
+
     fn node(&self, id: TermId) -> Option<Term> {
         let at = id.index() as usize;
         let place = self
@@ -1330,10 +1212,6 @@ impl Sparse {
         self.held(&self.list_items, range.start, range.len)
     }
 
-    fn binders(&self, range: Range<Binder>) -> &[Binder] {
-        self.held(&self.run_items, range.start, range.len)
-    }
-
     /// The `len` items held from the marked place `start`. A place not
     /// marked is no run the copy holds.
     fn held<'a, T>(&self, items: &'a [T], start: u32, len: u32) -> &'a [T] {
@@ -1350,16 +1228,234 @@ impl Sparse {
         }
     }
 
+    fn miss(&self) {
+        self.missed.store(true, Ordering::Relaxed);
+    }
+}
+
+/// What a reader of the core reads of a store: the store a run built, or a
+/// copy that holds only what its reader reaches ([`StoreCopy`]). The kernel
+/// reads through it, so that each is read by its own code and the store a
+/// run builds pays nothing for the copy.
+pub trait Terms {
+    /// The node under `id`, or `None` when the store does not hold it.
+    fn term(&self, id: TermId) -> Option<Term>;
+
+    /// Where the node under `id` came from.
+    fn origin(&self, id: TermId) -> Option<Origin>;
+
+    /// The binders of a telescope, or `None` when there is no such
+    /// telescope.
+    fn telescope(&self, id: TelescopeId) -> Option<&[Binder]>;
+
+    /// How many binders a telescope has. An unknown telescope has none.
+    fn telescope_len(&self, id: TelescopeId) -> u32 {
+        self.telescope(id).map_or(0, |binders| count(binders.len()))
+    }
+
+    /// The terms a range points at. A range that does not fit gives nothing.
+    fn terms(&self, range: Range<TermId>) -> &[TermId];
+
+    /// The branches a range points at.
+    fn branches(&self, range: Range<BranchData>) -> &[BranchData];
+
+    /// The names a range points at.
+    fn names(&self, range: Range<Name>) -> &[Name];
+
+    /// The parts of a `Let`.
+    fn let_data(&self, id: LetId) -> Option<LetData>;
+
+    /// The parts of a `match`.
+    fn match_data(&self, id: MatchId) -> Option<MatchData>;
+
+    /// The parts of a local recursive function.
+    fn fix_data(&self, id: FixId) -> Option<FixData>;
+
+    /// The parts of a decided hole.
+    fn decided(&self, id: DecidedId) -> Option<DecidedData>;
+
+    /// The evidence of a decided hole.
+    fn evidence(&self, id: CertificateId) -> Option<&Evidence>;
+
+    /// The form under `id`.
+    fn form(&self, id: FormId) -> Option<Form>;
+
+    /// A closed natural number.
+    fn nat(&self, id: NatId) -> Option<&BigUint>;
+
+    /// The terms a built-in form of memory holds, in the order they are
+    /// written. None of them stands under a binder of the form.
+    fn form_parts(&self, form: Form) -> Vec<TermId> {
+        match form {
+            Form::Bytes(_) | Form::Frozen(_) | Form::ConstantRef(_) | Form::ConstantFrozen(_) => {
+                Vec::new()
+            }
+            Form::Cell(part) | Form::Frame(part) | Form::Field(part, ..) | Form::Cut(part) => {
+                vec![part]
+            }
+            Form::End(frame, access)
+            | Form::Sized(frame, access)
+            | Form::ValueRef(frame, access)
+            | Form::ValueFrozen(frame, access) => vec![frame, access],
+            Form::Mend(content, parts) => {
+                let mut found = vec![content];
+                found.extend_from_slice(self.terms(parts));
+                found
+            }
+        }
+    }
+
+    /// The terms of a built-in form of memory that stand where the form
+    /// does, in code: every part but a type and the content a mend names,
+    /// which are erased.
+    fn form_code_parts(&self, form: Form) -> Vec<TermId> {
+        match form {
+                Form::Bytes(_)
+                | Form::Frozen(_)
+                | Form::ConstantRef(_)
+                | Form::ConstantFrozen(_)
+                // The value is chosen in each copy, and is no code there.
+                | Form::ValueRef(..)
+                | Form::ValueFrozen(..)
+                | Form::Cell(_)
+                | Form::Frame(_)
+                | Form::Sized(..) => Vec::new(),
+                Form::Field(part, ..) | Form::Cut(part) => vec![part],
+                Form::End(frame, access) => vec![frame, access],
+                Form::Mend(_, parts) => self.terms(parts).to_vec(),
+            }
+    }
+
+    /// The terms an array type, a list, a built-in form or a `Const` holds,
+    /// in the order they are written; `None` for any other term. None of
+    /// these binds a variable, so a walk over terms reads their parts here
+    /// with nothing to shift.
+    fn flat_parts(&self, term: Term) -> Option<Vec<TermId>> {
+        Some(match term {
+            Term::Const(written, value) => vec![written, value],
+            Term::Array(elem, len) => vec![elem, len],
+            Term::List(elem, items) => {
+                let mut found = vec![elem];
+                found.extend_from_slice(self.terms(items));
+                found
+            }
+            Term::Repeat(elem, item, count) => vec![elem, item, count],
+            Term::Form(id) => self.form_parts(self.form(id)?),
+            _ => return None,
+        })
+    }
+}
+
+impl Terms for TermStore {
+    fn term(&self, id: TermId) -> Option<Term> {
+        TermStore::term(self, id)
+    }
+
+    fn origin(&self, id: TermId) -> Option<Origin> {
+        TermStore::origin(self, id)
+    }
+
+    fn telescope(&self, id: TelescopeId) -> Option<&[Binder]> {
+        TermStore::telescope(self, id)
+    }
+
+    fn terms(&self, range: Range<TermId>) -> &[TermId] {
+        TermStore::terms(self, range)
+    }
+
+    fn branches(&self, range: Range<BranchData>) -> &[BranchData] {
+        TermStore::branches(self, range)
+    }
+
+    fn names(&self, range: Range<Name>) -> &[Name] {
+        TermStore::names(self, range)
+    }
+
+    fn let_data(&self, id: LetId) -> Option<LetData> {
+        TermStore::let_data(self, id)
+    }
+
+    fn match_data(&self, id: MatchId) -> Option<MatchData> {
+        TermStore::match_data(self, id)
+    }
+
+    fn fix_data(&self, id: FixId) -> Option<FixData> {
+        TermStore::fix_data(self, id)
+    }
+
+    fn decided(&self, id: DecidedId) -> Option<DecidedData> {
+        TermStore::decided(self, id)
+    }
+
+    fn evidence(&self, id: CertificateId) -> Option<&Evidence> {
+        TermStore::evidence(self, id)
+    }
+
+    fn form(&self, id: FormId) -> Option<Form> {
+        TermStore::form(self, id)
+    }
+
+    fn nat(&self, id: NatId) -> Option<&BigUint> {
+        TermStore::nat(self, id)
+    }
+}
+
+impl Terms for StoreCopy {
+    fn term(&self, id: TermId) -> Option<Term> {
+        self.node(id)
+    }
+
+    fn origin(&self, id: TermId) -> Option<Origin> {
+        self.node(id).map(|_| Origin::CHECKER)
+    }
+
+    fn telescope(&self, id: TelescopeId) -> Option<&[Binder]> {
+        let range = *self.telescopes.get(id.index() as usize)?;
+        Some(self.held(&self.run_items, range.start, range.len))
+    }
+
+    fn terms(&self, range: Range<TermId>) -> &[TermId] {
+        self.list(range)
+    }
+
+    fn branches(&self, range: Range<BranchData>) -> &[BranchData] {
+        slice(&self.branch_lists, range)
+    }
+
+    fn names(&self, range: Range<Name>) -> &[Name] {
+        slice(&self.name_lists, range)
+    }
+
+    fn let_data(&self, id: LetId) -> Option<LetData> {
+        self.lets.get(id.index() as usize).copied()
+    }
+
+    fn match_data(&self, id: MatchId) -> Option<MatchData> {
+        self.matches.get(id.index() as usize).copied()
+    }
+
+    fn fix_data(&self, id: FixId) -> Option<FixData> {
+        self.fixes.get(id.index() as usize).copied()
+    }
+
+    fn decided(&self, id: DecidedId) -> Option<DecidedData> {
+        self.decided.get(id.index() as usize).copied()
+    }
+
+    fn evidence(&self, id: CertificateId) -> Option<&Evidence> {
+        self.evidence.get(id.index() as usize)
+    }
+
+    fn form(&self, id: FormId) -> Option<Form> {
+        self.forms.get(id.index() as usize).copied()
+    }
+
     fn nat(&self, id: NatId) -> Option<&BigUint> {
         let found = self.nats.get(&id);
         if found.is_none() {
             self.miss();
         }
         found
-    }
-
-    fn miss(&self) {
-        self.missed.store(true, Ordering::Relaxed);
     }
 }
 
@@ -1652,14 +1748,13 @@ mod tests {
     #[test]
     fn a_copy_holds_what_its_roots_reach_and_says_when_it_lacks_one() {
         let mut store = TermStore::new();
-        let mut copy = TermStore::new();
+        let mut copy = StoreCopy::new();
         let mut reached = Reached::default();
         let one = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
         let args = store.add_terms(&[one, one]);
         let head = store.add(Term::Integer(IntegerType::U64, 7), Origin(7));
         let call = store.add(Term::App(head, args), Origin(2));
         let unreached = store.add(Term::Integer(IntegerType::U64, 8), Origin(8));
-        let named = store.add_str(b"one");
         let roots = Roots {
             terms: vec![call],
             ..Roots::default()
@@ -1677,11 +1772,9 @@ mod tests {
         assert_eq!(copied, head);
         assert_eq!(copy.terms(list), &[one, one]);
         assert_eq!(copy.term(one), store.term(one));
-        assert_eq!(copy.term_count(), store.term_count());
+        assert_eq!(copy.mark(), store.mark());
         // The copy knows no place: every node it holds is the checker's.
         assert_eq!(copy.origin(call), Some(Origin::CHECKER));
-        assert_eq!(copy.str_bytes(named), Some(&b"one"[..]));
-        assert_eq!(copy.add_str(b"one"), named);
         assert!(!copy.missed());
         // What a statement takes back of its own leaves the copy a prefix,
         // and a later root reaches what the copy holds already and more.
@@ -1709,7 +1802,7 @@ mod tests {
         assert_eq!(copy.term(alone), None);
         assert!(copy.missed());
         // So is a list a node points at, asked by its place in the store.
-        let mut other = TermStore::new();
+        let mut other = StoreCopy::new();
         let mut reached = Reached::default();
         let roots = Roots {
             terms: vec![call],

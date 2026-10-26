@@ -9,6 +9,7 @@
 //! and a spine, and `whnf` unfolds it when its head matters. So conversion
 //! can compare two calls of one function by their arguments first.
 
+use lus_core::store::Terms;
 use std::collections::BTreeMap;
 
 use std::rc::Rc;
@@ -179,7 +180,11 @@ impl Cache {
 
 /// `count` variables that stand for binders inside a `Closure::Value`, the
 /// first of which is returned, or `Why::Limit` when they ran out.
-pub fn placeholders(kernel: &mut Kernel, count: u32, at: Origin) -> Result<Lvl, Refusal> {
+pub fn placeholders<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    count: u32,
+    at: Origin,
+) -> Result<Lvl, Refusal> {
     let first = kernel.cache.placeholders(count);
     if kernel.cache.exhausted {
         return Err(kernel.refuse(at, Why::Limit));
@@ -190,7 +195,7 @@ pub fn placeholders(kernel: &mut Kernel, count: u32, at: Origin) -> Result<Lvl, 
 /// One step deeper, or `Why::Limit` past `MAX_DEPTH`. Every recursive
 /// function of the kernel goes through this and `leave`, so no input can
 /// exhaust the stack below that depth.
-pub(crate) fn enter(kernel: &mut Kernel, at: Origin) -> Result<(), Refusal> {
+pub(crate) fn enter<S: Terms>(kernel: &mut Kernel<'_, S>, at: Origin) -> Result<(), Refusal> {
     if kernel.cache.depth >= MAX_DEPTH || kernel.cache.exhausted {
         return Err(kernel.refuse(at, Why::Limit));
     }
@@ -200,14 +205,14 @@ pub(crate) fn enter(kernel: &mut Kernel, at: Origin) -> Result<(), Refusal> {
 }
 
 /// One step back up.
-pub(crate) fn leave(kernel: &mut Kernel) {
+pub(crate) fn leave<S: Terms>(kernel: &mut Kernel<'_, S>) {
     kernel.cache.depth = kernel.cache.depth.saturating_sub(1);
 }
 
 /// The start of an `eval`, a `whnf`, a `conv` or a substitution. The first
 /// one to start counts its steps from zero, and the ones it runs count
 /// against the same limit.
-pub(crate) fn begin(kernel: &mut Kernel) {
+pub(crate) fn begin<S: Terms>(kernel: &mut Kernel<'_, S>) {
     if kernel.cache.busy == 0 {
         kernel.cache.steps = 0;
     }
@@ -215,13 +220,13 @@ pub(crate) fn begin(kernel: &mut Kernel) {
 }
 
 /// The end of what `begin` started.
-pub(crate) fn end(kernel: &mut Kernel) {
+pub(crate) fn end<S: Terms>(kernel: &mut Kernel<'_, S>) {
     kernel.cache.busy = kernel.cache.busy.saturating_sub(1);
 }
 
 /// Counts one step against `MAX_STEPS`, or refuses with `Why::Limit` past
 /// it. A program the kernel cannot finish is not one it said yes to.
-pub(crate) fn step(kernel: &mut Kernel, at: Origin) -> Result<(), Refusal> {
+pub(crate) fn step<S: Terms>(kernel: &mut Kernel<'_, S>, at: Origin) -> Result<(), Refusal> {
     kernel.cache.steps = kernel.cache.steps.saturating_add(1);
     kernel.cache.work = kernel.cache.work.saturating_add(1);
     if kernel.cache.steps > MAX_STEPS {
@@ -231,7 +236,7 @@ pub(crate) fn step(kernel: &mut Kernel, at: Origin) -> Result<(), Refusal> {
 }
 
 /// The place of a term, for a refusal.
-fn place(kernel: &Kernel, term: TermId) -> Origin {
+fn place<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Origin {
     kernel.store.origin(term).unwrap_or(Origin::CHECKER)
 }
 
@@ -245,7 +250,11 @@ fn place(kernel: &Kernel, term: TermId) -> Origin {
 /// none, so its value is kept for the run: one value stands for every
 /// evaluation of it. A term that makes a new value each time it is
 /// evaluated, as a call that is no term does, is evaluated each time.
-pub fn eval(kernel: &mut Kernel, env: &Env, term: TermId) -> Result<Value, Refusal> {
+pub fn eval<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    term: TermId,
+) -> Result<Value, Refusal> {
     let shared = match kernel.terms.get(&term) {
         Some(TermFacts {
             value: Some(value), ..
@@ -279,7 +288,11 @@ const KEPT_CALLS: usize = 1024;
 /// again under the same environment, which gives the same value. A value
 /// that handed out variables of closures is not kept, since evaluated again
 /// it would hand out others (see `placeholders`).
-pub(crate) fn eval_kept(kernel: &mut Kernel, env: &Env, term: TermId) -> Result<Value, Refusal> {
+pub(crate) fn eval_kept<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    term: TermId,
+) -> Result<Value, Refusal> {
     let made = kernel.cache.placeholders;
     let value = eval(kernel, env, term)?;
     if kernel.cache.placeholders == made && matches!(kernel.store.term(term), Some(Term::App(..))) {
@@ -319,7 +332,12 @@ impl TermFacts {
     }
 }
 
-fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result<Value, Refusal> {
+fn eval_term<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    term: TermId,
+    at: Origin,
+) -> Result<Value, Refusal> {
     let store = kernel.store;
     let Some(node) = store.term(term) else {
         return Err(kernel.refuse(at, Why::Malformed));
@@ -457,7 +475,12 @@ fn eval_term(kernel: &mut Kernel, env: &Env, term: TermId, at: Origin) -> Result
 /// A built-in form of memory under `env` (`lang.md` 2.10, 2.11). A form
 /// that makes or takes a token never reduces, and gives a new value each
 /// time it stands, as a call that is no term does (rule 6 of 1.3).
-fn eval_form(kernel: &mut Kernel, env: &Env, form: Form, at: Origin) -> Result<Value, Refusal> {
+fn eval_form<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    form: Form,
+    at: Origin,
+) -> Result<Value, Refusal> {
     Ok(match form {
         Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) => new_value(kernel, at)?,
         Form::Frame(cell) => Value::new(ValueKind::Frame(eval(kernel, env, cell)?)),
@@ -484,8 +507,8 @@ fn eval_form(kernel: &mut Kernel, env: &Env, form: Form, at: Origin) -> Result<V
 
 /// A constructor applied to `args`, with `zero` read as `Nat(0)` and `succ`
 /// of a literal as the next literal (`lang.md` 2.11). Each of those is a step.
-fn make_ctor(
-    kernel: &mut Kernel,
+fn make_ctor<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: CtorId,
     args: Few<Value>,
     at: Origin,
@@ -508,7 +531,7 @@ fn make_ctor(
 
 /// How many parameters the type of a constructor has, and how many fields
 /// the constructor has.
-pub fn ctor_shape(kernel: &Kernel, id: CtorId) -> Option<(usize, usize)> {
+pub fn ctor_shape<S: Terms>(kernel: &Kernel<'_, S>, id: CtorId) -> Option<(usize, usize)> {
     let decl = kernel.signature.ctor(id)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
     let params = kernel.store.telescope(owner.params)?.len();
@@ -517,7 +540,7 @@ pub fn ctor_shape(kernel: &Kernel, id: CtorId) -> Option<(usize, usize)> {
 }
 
 /// How many parameters and indices a type former takes.
-fn type_con_arity(kernel: &Kernel, id: TypeConId) -> Option<usize> {
+fn type_con_arity<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> Option<usize> {
     let decl = kernel.signature.type_con(id)?;
     let params = kernel.store.telescope(decl.params)?.len();
     let indices = kernel.store.telescope(decl.indices)?.len();
@@ -529,7 +552,7 @@ fn type_con_arity(kernel: &Kernel, id: TypeConId) -> Option<usize> {
 /// value is not stuck, is a loop with no state that a call of nothing
 /// gives back as it is, or is an action about to be called, whose call is a
 /// new value.
-fn push_all(kernel: &Kernel, value: &Value, rest: &[Elim]) -> Option<Value> {
+fn push_all<S: Terms>(kernel: &Kernel<'_, S>, value: &Value, rest: &[Elim]) -> Option<Value> {
     if matches!(rest.first(), Some(Elim::App(_))) && is_bare_action(kernel, value) {
         return None;
     }
@@ -586,8 +609,8 @@ fn push_elim(value: &Value, elim: Elim) -> Option<Value> {
 /// `fun` called with `args`. A function substitutes; a constructor or a type
 /// former takes the arguments it still waits for; a stuck head keeps the
 /// call in its spine.
-pub fn apply(
-    kernel: &mut Kernel,
+pub fn apply<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     fun: &Value,
     args: impl Into<Few<Value>>,
     at: Origin,
@@ -664,7 +687,7 @@ pub fn apply(
 
 /// True when `value` is an action with nothing waiting on it: the next call
 /// of it is no term (rule 6 of `lang.md` 1.3).
-fn is_bare_action(kernel: &Kernel, value: &Value) -> bool {
+fn is_bare_action<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     matches!(
         value.kind(),
         ValueKind::Global(id, spine) if spine.is_empty() && kernel.is_action(*id)
@@ -673,7 +696,10 @@ fn is_bare_action(kernel: &Kernel, value: &Value) -> bool {
 
 /// A value no other value is: a variable of the kernel's own, which no
 /// context and no closure holds. It is what a call that is no term gives.
-pub(crate) fn new_value(kernel: &mut Kernel, at: Origin) -> Result<Value, Refusal> {
+pub(crate) fn new_value<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    at: Origin,
+) -> Result<Value, Refusal> {
     let lvl = placeholders(kernel, 1, at)?;
     kernel.given.insert(lvl, None);
     Ok(Value::var(lvl))
@@ -681,7 +707,7 @@ pub(crate) fn new_value(kernel: &mut Kernel, at: Origin) -> Result<Value, Refusa
 
 /// True when the `Fix` is a loop with no binder: the term stands for the
 /// loop running, not for a function.
-pub fn is_stateless_loop(kernel: &Kernel, id: FixId) -> bool {
+pub fn is_stateless_loop<S: Terms>(kernel: &Kernel<'_, S>, id: FixId) -> bool {
     kernel.store.fix_data(id).is_some_and(|data| {
         data.kind == FixKind::Loop && kernel.store.telescope_len(data.telescope) == 0
     })
@@ -689,8 +715,8 @@ pub fn is_stateless_loop(kernel: &Kernel, id: FixId) -> bool {
 
 /// The field `field` of `value`: of a tuple, of a constructor applied to its
 /// fields. On a stuck head the projection waits in its spine.
-pub fn project(
-    kernel: &mut Kernel,
+pub fn project<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     value: &Value,
     field: u32,
     at: Origin,
@@ -723,8 +749,8 @@ pub fn project(
 /// constructor with the fields in the environment, the `zero` or `succ`
 /// branch of a literal, the branch of a tuple, or the catch-all. On a stuck
 /// head the `match` waits in its spine.
-pub fn take_apart(
-    kernel: &mut Kernel,
+pub fn take_apart<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     scrutinee: &Value,
     id: MatchId,
     env: &Env,
@@ -797,8 +823,8 @@ pub fn take_apart(
 }
 
 /// Runs the eliminations of a spine on a value, first one first.
-pub fn replay(
-    kernel: &mut Kernel,
+pub fn replay<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     value: Value,
     spine: &[Elim],
     at: Origin,
@@ -823,7 +849,11 @@ pub fn replay(
 
 /// The binders of a telescope, its second part included. A constructor's
 /// copies of its type's parameters are erased and implicit (`lang.md` 2.3).
-pub fn binders(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<Vec<Binder>, Refusal> {
+pub fn binders<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    telescope: &Telescope,
+    at: Origin,
+) -> Result<Vec<Binder>, Refusal> {
     if let Some(made) = &telescope.made {
         return Ok(made.binders.clone());
     }
@@ -850,7 +880,11 @@ pub fn binders(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<Vec
 /// The declared type of the global `id`, evaluated. The type is closed and
 /// the signature never changes, so it is evaluated once for the run and the
 /// same value is given at every mention.
-pub fn declared_type(kernel: &mut Kernel, id: GlobalId, at: Origin) -> Result<Value, Refusal> {
+pub fn declared_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+    at: Origin,
+) -> Result<Value, Refusal> {
     let index = id.index() as usize;
     if let Some(Some(known)) = kernel.declared_types.get(index) {
         return Ok(known.clone());
@@ -868,7 +902,7 @@ pub fn declared_type(kernel: &mut Kernel, id: GlobalId, at: Origin) -> Result<Va
 
 /// The name of the global `id` with nothing applied: one value for every
 /// mention in the run.
-fn global_value(kernel: &mut Kernel, id: GlobalId) -> Value {
+fn global_value<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Value {
     let at = id.index() as usize;
     if kernel.global_values.len() <= at {
         kernel.global_values.resize(at.saturating_add(1), None);
@@ -883,7 +917,11 @@ fn global_value(kernel: &mut Kernel, id: GlobalId) -> Value {
 
 /// How many binders a telescope has, its second part included, as
 /// [`binders`] gives them, without making the list.
-pub fn binder_count(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Result<usize, Refusal> {
+pub fn binder_count<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    telescope: &Telescope,
+    at: Origin,
+) -> Result<usize, Refusal> {
     if let Some(made) = &telescope.made {
         return Ok(made.binders.len());
     }
@@ -903,8 +941,8 @@ pub fn binder_count(kernel: &Kernel, telescope: &Telescope, at: Origin) -> Resul
 
 /// The type of `binder`, one of the binders of `telescope`, with the values
 /// of the binders before it.
-pub fn binder_type(
-    kernel: &mut Kernel,
+pub fn binder_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     telescope: &Telescope,
     binder: &Binder,
     earlier: &[Value],
@@ -926,7 +964,7 @@ pub fn binder_type(
 
 /// What `term` names past its own binders, and whether it makes a
 /// closure, read off the term once for the run.
-fn facts(kernel: &mut Kernel, term: TermId) -> Result<TermFacts, Refusal> {
+fn facts<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<TermFacts, Refusal> {
     if let Some(known) = kernel.terms.get(&term) {
         return Ok(known.clone());
     }
@@ -964,8 +1002,8 @@ fn facts(kernel: &mut Kernel, term: TermId) -> Result<TermFacts, Refusal> {
 }
 
 /// What a closure stands for with `args` for its binders.
-pub fn open(
-    kernel: &mut Kernel,
+pub fn open<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     closure: &Closure,
     args: &[Value],
     at: Origin,
@@ -1026,8 +1064,8 @@ struct Substitution<'m> {
 ///
 /// It is how a `Closure::Value` is opened, how the type of a `Lam` is made one,
 /// and how a context whose variables got definitions is read again.
-pub fn substitute(
-    kernel: &mut Kernel,
+pub fn substitute<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     value: &Value,
     map: &BTreeMap<Lvl, Value>,
 ) -> Result<Value, Refusal> {
@@ -1049,7 +1087,11 @@ impl<'m> Substituting<'m> {
     }
 
     /// `value` under the substitution, as [`substitute`] gives it.
-    pub(crate) fn value(&mut self, kernel: &mut Kernel, value: &Value) -> Result<Value, Refusal> {
+    pub(crate) fn value<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        value: &Value,
+    ) -> Result<Value, Refusal> {
         if self.0.map.is_empty() {
             return Ok(value.clone());
         }
@@ -1062,8 +1104,8 @@ impl<'m> Substituting<'m> {
     }
 }
 
-fn subst_value(
-    kernel: &mut Kernel,
+fn subst_value<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     work: &mut Substitution<'_>,
     value: &Value,
 ) -> Result<Value, Refusal> {
@@ -1122,8 +1164,8 @@ fn same_closure(made: &Closure, given: &Closure) -> bool {
     }
 }
 
-fn subst_kind(
-    kernel: &mut Kernel,
+fn subst_kind<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     work: &mut Substitution<'_>,
     value: &Value,
 ) -> Result<Value, Refusal> {
@@ -1257,8 +1299,8 @@ fn subst_kind(
     Ok(Value::new(kind))
 }
 
-fn subst_values(
-    kernel: &mut Kernel,
+fn subst_values<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     work: &mut Substitution<'_>,
     values: &[Value],
 ) -> Result<Few<Value>, Refusal> {
@@ -1269,8 +1311,8 @@ fn subst_values(
     Ok(out)
 }
 
-fn subst_spine(
-    kernel: &mut Kernel,
+fn subst_spine<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     work: &mut Substitution<'_>,
     spine: &[Elim],
 ) -> Result<Spine, Refusal> {
@@ -1285,8 +1327,8 @@ fn subst_spine(
     Ok(out)
 }
 
-fn subst_telescope(
-    kernel: &mut Kernel,
+fn subst_telescope<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     work: &mut Substitution<'_>,
     telescope: &Telescope,
 ) -> Result<Telescope, Refusal> {
@@ -1315,8 +1357,8 @@ fn subst_telescope(
     })
 }
 
-fn subst_closure(
-    kernel: &mut Kernel,
+fn subst_closure<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     work: &mut Substitution<'_>,
     closure: &Closure,
 ) -> Result<Closure, Refusal> {
@@ -1343,7 +1385,11 @@ fn subst_closure(
 /// bottom in a loop, sharing the part below a cell already rebuilt, so a long
 /// environment costs no stack. A cell whose value and whose cells below are
 /// what they were is kept as it is.
-fn subst_env(kernel: &mut Kernel, work: &mut Substitution<'_>, env: &Env) -> Result<Env, Refusal> {
+fn subst_env<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    work: &mut Substitution<'_>,
+    env: &Env,
+) -> Result<Env, Refusal> {
     let mut cells: Vec<&Env> = Vec::new();
     let mut at = env;
     let mut rebuilt = loop {
@@ -1383,7 +1429,7 @@ fn subst_env(kernel: &mut Kernel, work: &mut Substitution<'_>, env: &Env) -> Res
 /// The weak head normal form of `value`: its head unfolded and its waiting
 /// eliminations run as far as the rules of evaluation go. More than
 /// `MAX_STEPS` steps refuse with `Why::Limit`.
-pub fn whnf(kernel: &mut Kernel, value: &Value) -> Result<Value, Refusal> {
+pub fn whnf<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Value, Refusal> {
     // A value and what `whnf` reads never change, so the form found is kept
     // with the value: a value asked again costs nothing.
     if let Some(known) = value.known_normal() {
@@ -1398,8 +1444,8 @@ pub fn whnf(kernel: &mut Kernel, value: &Value) -> Result<Value, Refusal> {
 /// a call of one of `heads`: such a call is given back as it stands. It is
 /// how a proposition that is a function with a body, as `IntLe` is, is read
 /// by its name (`lang.md` 3.1).
-pub(crate) fn whnf_to(
-    kernel: &mut Kernel,
+pub(crate) fn whnf_to<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     value: &Value,
     heads: &[Option<GlobalId>],
 ) -> Result<Value, Refusal> {
@@ -1417,7 +1463,7 @@ pub(crate) fn whnf_to(
 /// or `contents`, which compute on a list kept as calls, or a
 /// transparent `Fix` that is called or is a loop with no binder. Conversion
 /// never calls two such values different without unfolding them.
-pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
+pub fn reducible<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
     match value.kind() {
         ValueKind::Global(id, spine) => {
             unfoldable(kernel, *id)
@@ -1441,7 +1487,7 @@ pub fn reducible(kernel: &Kernel, value: &Value) -> bool {
 /// True when a call of this global unfolds to its body: a transparent
 /// definition that has one and is no action, whose call is no term (rule 6
 /// of `lang.md` 1.3).
-pub fn unfoldable(kernel: &Kernel, id: GlobalId) -> bool {
+pub fn unfoldable<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     !kernel.is_action(id)
         && kernel.signature.global(id).is_some_and(|decl| {
             decl.kind == GlobalKind::Def
@@ -1452,7 +1498,11 @@ pub fn unfoldable(kernel: &Kernel, id: GlobalId) -> bool {
 
 /// The weak head normal form of `term` under `env`, from the cache when this
 /// term was seen under this very environment in the check of this global.
-pub fn whnf_term(kernel: &mut Kernel, env: &Env, term: TermId) -> Result<Value, Refusal> {
+pub fn whnf_term<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    term: TermId,
+) -> Result<Value, Refusal> {
     let key = (term.index(), env.address());
     if let Some((kept, value)) = kernel.cache.whnf.get(&key)
         && kept.same(env)
@@ -1471,8 +1521,8 @@ pub fn whnf_term(kernel: &mut Kernel, env: &Env, term: TermId) -> Result<Value, 
 /// too. `None` when the head takes no step: no definition, no rule, or a
 /// value that is no call. It is how a call that no rule of 3.1 reads is
 /// read through its definition (`lang.md` 3.1).
-pub(crate) fn unfold_once_to(
-    kernel: &mut Kernel,
+pub(crate) fn unfold_once_to<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     value: &Value,
     heads: &[Option<GlobalId>],
 ) -> Result<Option<Value>, Refusal> {
@@ -1487,8 +1537,8 @@ pub(crate) fn unfold_once_to(
     found
 }
 
-fn unfold_head(
-    kernel: &mut Kernel,
+fn unfold_head<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     value: Value,
     heads: &[Option<GlobalId>],
 ) -> Result<Value, Refusal> {
@@ -1511,7 +1561,10 @@ fn unfold_head(
 /// `Fix` to its body, or a call a literal, machine or layout rule computes
 /// to what it computes. `None` when the head does not change: `value` is in
 /// weak head normal form.
-pub(crate) fn unfold_once(kernel: &mut Kernel, value: &Value) -> Result<Option<Value>, Refusal> {
+pub(crate) fn unfold_once<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
     let next = match value.kind() {
         ValueKind::Global(id, spine) => {
             if let Some(computed) = machine_rule(kernel, *id, spine)? {
@@ -1549,7 +1602,7 @@ pub(crate) fn unfold_once(kernel: &mut Kernel, value: &Value) -> Result<Option<V
 /// highest global its body names, and any other head is 0. Conversion
 /// unfolds the higher of two heads first, since it unfolds toward the
 /// lower.
-pub(crate) fn height(kernel: &mut Kernel, value: &Value) -> Result<u32, Refusal> {
+pub(crate) fn height<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<u32, Refusal> {
     match value.kind() {
         ValueKind::Global(id, _) => global_height(kernel, *id),
         ValueKind::Fix(id, ..) => {
@@ -1563,7 +1616,7 @@ pub(crate) fn height(kernel: &mut Kernel, value: &Value) -> Result<u32, Refusal>
 }
 
 /// The definitional height of the global `id`.
-fn global_height(kernel: &mut Kernel, id: GlobalId) -> Result<u32, Refusal> {
+fn global_height<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<u32, Refusal> {
     if let Some(&known) = kernel.cache.heights.get(&id) {
         return Ok(known);
     }
@@ -1584,7 +1637,7 @@ fn global_height(kernel: &mut Kernel, id: GlobalId) -> Result<u32, Refusal> {
 }
 
 /// The highest definitional height of the globals the term `term` names.
-fn term_height(kernel: &mut Kernel, term: TermId) -> Result<u32, Refusal> {
+fn term_height<S: Terms>(kernel: &mut Kernel<'_, S>, term: TermId) -> Result<u32, Refusal> {
     let store = kernel.store;
     let mut highest = 0;
     let mut waiting = vec![term];
@@ -1614,8 +1667,8 @@ fn term_height(kernel: &mut Kernel, term: TermId) -> Result<u32, Refusal> {
 /// A call of a transparent global with a body, unfolded once; `None` when the
 /// global has no body to unfold (an `extern`, an `axiom`, or what may not
 /// end) or is an action, which never unfolds.
-fn unfold_global(
-    kernel: &mut Kernel,
+fn unfold_global<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
@@ -1648,7 +1701,10 @@ fn unfold_global(
 /// The declared type of the global `id` when it is a constant: a
 /// definition whose type is no function type and no sort, so its value is
 /// a value the program may hold (`lang.md` 2.15). `None` for any other.
-fn constant_type(kernel: &mut Kernel, id: GlobalId) -> Result<Option<Value>, Refusal> {
+fn constant_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+) -> Result<Option<Value>, Refusal> {
     let ty = declared_type(kernel, id, Origin::CHECKER)?;
     let normal = whnf(kernel, &ty)?;
     Ok(match normal.kind() {
@@ -1659,7 +1715,10 @@ fn constant_type(kernel: &mut Kernel, id: GlobalId) -> Result<Option<Value>, Ref
 
 /// True when `value` names a constant: its name, or a field of it read by
 /// projections. A type names such a value by its name (`lang.md` 2.10).
-pub(crate) fn names_constant(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
+pub(crate) fn names_constant<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<bool, Refusal> {
     let ValueKind::Global(id, spine) = value.kind() else {
         return Ok(false);
     };
@@ -1676,8 +1735,8 @@ pub(crate) fn names_constant(kernel: &mut Kernel, value: &Value) -> Result<bool,
 /// A call of a transparent `Fix`, unfolded once with the `Fix` itself in the
 /// environment; `None` when it is opaque or not called. A loop with no binder
 /// is its result, so it unfolds with no call.
-fn unfold_fix(
-    kernel: &mut Kernel,
+fn unfold_fix<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: FixId,
     env: &Env,
     spine: &[Elim],
@@ -1740,8 +1799,8 @@ pub const MAX_POW2: u32 = 1 << 16;
 /// `T`, and `rep(T, value)`, the value seen through that layout (`lang.md`
 /// 2.10), with the rest of the spine run on the result. `None` when the
 /// global is neither, or the call is stuck: both are declared with no body.
-fn layout_rule(
-    kernel: &mut Kernel,
+fn layout_rule<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
@@ -1790,8 +1849,8 @@ enum Reads {
 /// list the call unfolds through its body with the list as it was read, so
 /// the list is not read twice. `None` when the global is none of the three,
 /// or is not given all its arguments.
-fn repeat_rule(
-    kernel: &mut Kernel,
+fn repeat_rule<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
@@ -1835,7 +1894,7 @@ fn repeat_rule(
 /// Which of `length`, `content_at` and `contents` this global is: each
 /// computes on a list kept as calls with or without a body (`lang.md`
 /// 2.11).
-fn reads_kept(kernel: &Kernel, id: GlobalId) -> Option<Reads> {
+fn reads_kept<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Reads> {
     let builtins = kernel.signature.builtins();
     if builtins.global(Known::PreludeLength) == Some(id) {
         Some(Reads::Length)
@@ -1878,8 +1937,8 @@ impl Kept {
 /// than a call of `replicate` or `update`, or, where `read` is false, taken
 /// as it stands too. Only the calls are read, never a cell, so the cost is
 /// the number of writes.
-pub(crate) fn kept_list(
-    kernel: &mut Kernel,
+pub(crate) fn kept_list<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     list: &Value,
     read: bool,
 ) -> Result<Option<Kept>, Refusal> {
@@ -1932,8 +1991,8 @@ pub(crate) fn kept_list(
 /// What `reads`, of the element type `of`, gives on the kept list `kept`
 /// at `index`, when there is one and it is closed. `None` when the index is
 /// not closed, or for `contents` of a list that was written.
-fn of_kept(
-    kernel: &mut Kernel,
+fn of_kept<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     reads: Reads,
     of: &Value,
     kept: &Kept,
@@ -1980,14 +2039,14 @@ fn of_kept(
 
 /// True for `layout` and `rep`, which compute by the rules of `lang.md`
 /// 2.10 and have no body.
-fn layout_primitive(kernel: &Kernel, id: GlobalId) -> bool {
+fn layout_primitive<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     let builtins = kernel.signature.builtins();
     builtins.global(Known::PreludeLayoutOf) == Some(id)
         || builtins.global(Known::PreludeRep) == Some(id)
 }
 
 /// Which literal rule computes a call of this global, if one does.
-fn builtin(kernel: &Kernel, id: GlobalId) -> Option<Builtin> {
+fn builtin<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Builtin> {
     let builtins = kernel.signature.builtins();
     let known = [
         (builtins.global(Known::PreludeAdd), Builtin::Add),
@@ -2014,8 +2073,8 @@ fn builtin(kernel: &Kernel, id: GlobalId) -> Option<Builtin> {
 /// the rest of the spine run on the result. `None` when the global is none
 /// of those builtins or an argument is not closed: the call then unfolds
 /// through its body, when it has one.
-fn literal_rule(
-    kernel: &mut Kernel,
+fn literal_rule<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
@@ -2038,7 +2097,11 @@ fn literal_rule(
 /// dividend. `nat` and `int` read their last argument: the ones before it
 /// are the keys of its type, which the literal has itself. `nat` computes on
 /// a literal of an unsigned type only.
-fn compute(kernel: &mut Kernel, which: Builtin, args: &[Value]) -> Result<Option<Value>, Refusal> {
+fn compute<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    which: Builtin,
+    args: &[Value],
+) -> Result<Option<Value>, Refusal> {
     let number = |n: BigUint| Some(Value::new(ValueKind::Nat(n)));
     let computed = match (which, args) {
         (Builtin::Nat, [.., machine]) => match integers::literal(kernel, machine)? {
@@ -2141,8 +2204,8 @@ fn compute(kernel: &mut Kernel, which: Builtin, args: &[Value]) -> Result<Option
 /// body, which counts in unary: that is what keeps a sum of a big literal
 /// and a constant one step, and `pow2(bits(.W64))` one number (`lang.md`
 /// 2.11).
-pub(crate) fn closed_number(
-    kernel: &mut Kernel,
+pub(crate) fn closed_number<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<BigUint>, Refusal> {
     enter(kernel, Origin::CHECKER)?;
@@ -2151,7 +2214,10 @@ pub(crate) fn closed_number(
     found
 }
 
-fn read_closed(kernel: &mut Kernel, value: &Value) -> Result<Option<BigUint>, Refusal> {
+fn read_closed<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<BigUint>, Refusal> {
     let builtins = *kernel.signature.builtins();
     // The `succ`s peeled so far. They are counted in a loop, so a long chain
     // costs no stack.
@@ -2264,7 +2330,7 @@ const CHECKED: [Operation; 7] = [
 ];
 
 /// Which machine extern this global is, when the library named it.
-pub fn machine(kernel: &Kernel, id: GlobalId) -> Option<Machine> {
+pub fn machine<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Machine> {
     let builtins = kernel.signature.builtins();
     let named = |global: &Option<GlobalId>| *global == Some(id);
     let arithmetic = [Operation::Add, Operation::Sub, Operation::Mul];
@@ -2300,8 +2366,8 @@ pub fn machine(kernel: &Kernel, id: GlobalId) -> Option<Machine> {
 /// when the global is no such extern, or the call has no equation that
 /// applies: an integer that is not a literal, or a precondition that the
 /// literals break.
-fn machine_rule(
-    kernel: &mut Kernel,
+fn machine_rule<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
@@ -2322,8 +2388,8 @@ fn machine_rule(
 /// names on `args` (`lang.md` 2.11, 2.15), or `None` when the call has no
 /// equation that applies. Whether a call reduces is read off signatures,
 /// never off a body.
-pub fn equation(
-    kernel: &mut Kernel,
+pub fn equation<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     which: Machine,
     id: GlobalId,
     args: &[Value],
@@ -2352,7 +2418,7 @@ pub enum Hole {
 }
 
 /// Which proof of an equation the decided hole `id` is, when it is one.
-pub fn equation_hole(kernel: &Kernel, id: DecidedId) -> Option<Hole> {
+pub fn equation_hole<S: Terms>(kernel: &Kernel<'_, S>, id: DecidedId) -> Option<Hole> {
     let equations = kernel.signature.builtins().equations;
     let known = [
         (equations.lt_yes, Hole::LtYes),
@@ -2372,7 +2438,10 @@ pub fn equation_hole(kernel: &Kernel, id: DecidedId) -> Option<Hole> {
 
 /// The proof the `.Error` of the checked form of `operation` holds: the
 /// decided hole the library names for it, or `None` when it names none.
-pub(crate) fn misses_hole(kernel: &Kernel, operation: Operation) -> Option<DecidedId> {
+pub(crate) fn misses_hole<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    operation: Operation,
+) -> Option<DecidedId> {
     let at = CHECKED.iter().position(|each| *each == operation)?;
     let misses = kernel.signature.builtins().equations.misses;
     misses.get(at).copied().flatten()
@@ -2381,7 +2450,7 @@ pub(crate) fn misses_hole(kernel: &Kernel, operation: Operation) -> Option<Decid
 /// The extern whose equation gives the proof `hole`, when the proof is
 /// applied to `count` arguments: four, the two keys first, as an operation
 /// or a checked form of the eight types takes them (`lang.md` 2.11).
-pub fn hole_extern(kernel: &Kernel, hole: Hole, count: usize) -> Option<GlobalId> {
+pub fn hole_extern<S: Terms>(kernel: &Kernel<'_, S>, hole: Hole, count: usize) -> Option<GlobalId> {
     let builtins = kernel.signature.builtins();
     let of = |operation: Operation| {
         Operation::ALL
@@ -2410,8 +2479,8 @@ pub fn hole_extern(kernel: &Kernel, hole: Hole, count: usize) -> Option<GlobalId
 /// the literals do not satisfy the equation, so that the proof would state
 /// what is false, or when the extern is not declared as `machine.lus`
 /// declares it.
-pub fn hole_type(
-    kernel: &mut Kernel,
+pub fn hole_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     hole: Hole,
     args: &[Value],
 ) -> Result<Option<Value>, Refusal> {
@@ -2433,7 +2502,7 @@ pub fn hole_type(
     let Some(result) = result_type(kernel, id, args)? else {
         return Ok(None);
     };
-    let decided = |kernel: &mut Kernel, yes: bool| match decision(kernel, &result) {
+    let decided = |kernel: &mut Kernel<'_, S>, yes: bool| match decision(kernel, &result) {
         Some((params, one, other)) => {
             only_field_type(kernel, if yes { one } else { other }, &params)
         }
@@ -2448,8 +2517,8 @@ pub fn hole_type(
 
 /// The result type of the extern `id` at `args`, in weak head normal form, or
 /// `None` when its type is not a function of that many binders.
-pub(crate) fn result_type(
-    kernel: &mut Kernel,
+pub(crate) fn result_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     args: &[Value],
 ) -> Result<Option<Value>, Refusal> {
@@ -2470,8 +2539,8 @@ pub(crate) fn result_type(
 
 /// The pair of `first` and `.Refl`, when `ty` is a tuple type of two fields
 /// whose second, at `first`, is an equality whose sides convert.
-pub(crate) fn refl_pair(
-    kernel: &mut Kernel,
+pub(crate) fn refl_pair<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ty: &Value,
     first: Value,
 ) -> Result<Option<Value>, Refusal> {
@@ -2490,7 +2559,10 @@ pub(crate) fn refl_pair(
 /// `.Refl` of the equality `ty`, when `ty` is the prelude's `Eq` and its one
 /// constructor, at the parameters of `ty`, has the indices of `ty`: the sides
 /// convert.
-pub(crate) fn refl_of(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
+pub(crate) fn refl_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<Value>, Refusal> {
     let ValueKind::TypeCon(eq, args) = ty.kind() else {
         return Ok(None);
     };
@@ -2537,8 +2609,8 @@ pub(crate) type Answer = (CtorId, Value);
 /// A type former of two constructors of one field each and no index, applied
 /// in `ty`: its parameters as given, and each constructor with its field's
 /// type at them.
-pub(crate) fn two_answers(
-    kernel: &mut Kernel,
+pub(crate) fn two_answers<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ty: &Value,
 ) -> Result<Option<(Vec<Value>, Answer, Answer)>, Refusal> {
     let ValueKind::TypeCon(former, args) = ty.kind() else {
@@ -2584,7 +2656,7 @@ pub(crate) fn two_answers(
 /// Which is which is read off the declaration of the type former: the field
 /// of `.Yes` is written as the parameter itself. So nothing is evaluated or
 /// unfolded to tell them apart.
-fn decision(kernel: &Kernel, ty: &Value) -> Option<(Vec<Value>, CtorId, CtorId)> {
+fn decision<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> Option<(Vec<Value>, CtorId, CtorId)> {
     let ValueKind::TypeCon(former, args) = ty.kind() else {
         return None;
     };
@@ -2614,8 +2686,8 @@ fn decision(kernel: &Kernel, ty: &Value) -> Option<(Vec<Value>, CtorId, CtorId)>
 
 /// The type of the one field of `ctor`, at the parameters `params` of its
 /// type, in weak head normal form.
-fn only_field_type(
-    kernel: &mut Kernel,
+fn only_field_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ctor: CtorId,
     params: &[Value],
 ) -> Result<Option<Value>, Refusal> {
@@ -2636,8 +2708,8 @@ fn only_field_type(
 
 /// `.Yes(proof)` when `holds`, `.No(proof)` otherwise, of the decision `ty`,
 /// or `None` when there is no proof to put in it.
-pub(crate) fn decide(
-    kernel: &mut Kernel,
+pub(crate) fn decide<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ty: &Value,
     holds: bool,
     proof: Option<Value>,
@@ -2653,7 +2725,10 @@ pub(crate) fn decide(
 
 /// `.Yes(.Refl)` of the decision `ty` whose proposition is an equality of two
 /// equal literals: `.Refl` is built only when its sides convert.
-pub(crate) fn decide_same(kernel: &mut Kernel, ty: &Value) -> Result<Option<Value>, Refusal> {
+pub(crate) fn decide_same<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+) -> Result<Option<Value>, Refusal> {
     let Some((params, yes, _)) = decision(kernel, ty) else {
         return Ok(None);
     };
@@ -2671,8 +2746,8 @@ pub(crate) fn decide_same(kernel: &mut Kernel, ty: &Value) -> Result<Option<Valu
 
 /// The result `ty` of a checked sum: its parameters, then `.Ok`, the
 /// constructor whose field is a pair, and `.Error`, the other.
-pub(crate) fn sum_or_not(
-    kernel: &mut Kernel,
+pub(crate) fn sum_or_not<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     ty: &Value,
 ) -> Result<Option<(Vec<Value>, Answer, Answer)>, Refusal> {
     let Some((params, first, second)) = two_answers(kernel, ty)? else {
@@ -2692,9 +2767,9 @@ pub(crate) fn sum_or_not(
 /// that was running back after it. The strict evaluator counts its steps
 /// against its own limit and calls the rules of this module for single
 /// steps, which would otherwise add up to one count across its whole run.
-pub(crate) fn apart<'a, T>(
-    kernel: &mut Kernel<'a>,
-    run: impl FnOnce(&mut Kernel<'a>) -> Result<T, Refusal>,
+pub(crate) fn apart<'a, T, S: Terms>(
+    kernel: &mut Kernel<'a, S>,
+    run: impl FnOnce(&mut Kernel<'a, S>) -> Result<T, Refusal>,
 ) -> Result<T, Refusal> {
     let (steps, busy) = (kernel.cache.steps, kernel.cache.busy);
     kernel.cache.busy = 0;
@@ -2708,8 +2783,8 @@ pub(crate) fn apart<'a, T>(
 /// A call of a builtin a literal rule computes, on arguments that read as
 /// closed numbers or as literals, computed in binary, or `None` when the
 /// global is none of those or an argument does not read so (`lang.md` 2.11).
-pub(crate) fn literal_call(
-    kernel: &mut Kernel,
+pub(crate) fn literal_call<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     args: &[Value],
 ) -> Result<Option<Value>, Refusal> {
@@ -2721,7 +2796,7 @@ pub(crate) fn literal_call(
 
 /// True when a literal rule computes calls of this global: a function of
 /// `Nat` that counts, `int_diff`, `nat` or `int`.
-pub(crate) fn is_literal_builtin(kernel: &Kernel, id: GlobalId) -> bool {
+pub(crate) fn is_literal_builtin<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     builtin(kernel, id).is_some()
 }
 

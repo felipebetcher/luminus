@@ -15,6 +15,7 @@
 //! global is `main`, and reads the bindings in that global only: another
 //! function of that type that starts with the same bindings is refused.
 
+use lus_core::store::Terms;
 use std::collections::BTreeSet;
 
 use lus_core::ids::{GlobalId, LetId, Lvl, Origin, TermId, TypeConId};
@@ -79,9 +80,9 @@ impl Held {
     /// this kind a binding at the start of `main` binds: `Mask(first, .Top)`,
     /// an access at a cell of static memory, whatever it holds and whatever
     /// the part, or a `Device`, whatever its address and its part.
-    pub fn is_bound_type(
+    pub fn is_bound_type<S: Terms>(
         self,
-        kernel: &mut Kernel,
+        kernel: &mut Kernel<'_, S>,
         depth: Lvl,
         ty: &Value,
     ) -> Result<bool, Refusal> {
@@ -96,8 +97,8 @@ impl Held {
 /// The bindings at the start of the body of `main` in the global `id`, each
 /// with the term it is, its value and the declared value it binds. The run
 /// ends at the first binding of anything else. No other global has them.
-fn start_of_main(
-    kernel: &mut Kernel,
+fn start_of_main<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: GlobalId,
 ) -> Result<Vec<(LetId, TermId, TermId, GlobalId)>, Refusal> {
     let store = kernel.store;
@@ -143,8 +144,8 @@ fn start_of_main(
 /// The bindings at the start of `main` in the global `id` that bind a token
 /// of the kind `held`, each as its id, its term and its value. The three
 /// kinds come in any order (`lang.md` 4.2).
-fn bound_at_start(
-    kernel: &mut Kernel,
+fn bound_at_start<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     held: Held,
 ) -> Result<Vec<(LetId, TermId, TermId)>, Refusal> {
@@ -159,7 +160,10 @@ fn bound_at_start(
 /// The bindings at the start of `main` in the global `id`, each with the
 /// kind of token it binds: inside the body of each, `main` may leave a
 /// token of that kind.
-pub fn bindings_of_main(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<(LetId, Held)>, Refusal> {
+pub fn bindings_of_main<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+) -> Result<Vec<(LetId, Held)>, Refusal> {
     let mut out = Vec::new();
     for held in Held::ALL {
         let bound = bound_at_start(kernel, id, held)?;
@@ -170,7 +174,11 @@ pub fn bindings_of_main(kernel: &mut Kernel, id: GlobalId) -> Result<Vec<(LetId,
 
 /// True when `ty`, under `depth` locals, is `Mask(first, .Top)`, the type
 /// of the `Mask` of the first thread with every invariant closed.
-fn is_first_root(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Refusal> {
+fn is_first_root<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    ty: &Value,
+) -> Result<bool, Refusal> {
     let builtins = kernel.signature.builtins();
     let (Some(mask), Some(first), Some(top)) = (
         builtins.global(Known::InvariantMask),
@@ -187,7 +195,7 @@ fn is_first_root(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Re
 
 /// True when `ty` is the type of an access to a cell of static memory,
 /// whatever the cell holds and whatever the part.
-fn is_access(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+fn is_access<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let Some(access) = kernel.signature.builtins().global(Known::MemoryAccess) else {
         return Ok(false);
     };
@@ -214,7 +222,7 @@ fn is_access(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
 
 /// True when `ty` is the type of a `Device`, whatever its address and its
 /// part.
-fn is_device(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+fn is_device<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let Some(device) = kernel.signature.builtins().type_con(Known::DeviceDevice) else {
         return Ok(false);
     };
@@ -229,14 +237,18 @@ fn is_device(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
 /// leave at its `}` (`lang.md` 4.2): the `Mask` of the first thread,
 /// which ends with the thread; a token at an address inside a cell of
 /// static memory; or a `Device`. A cell and a register do not end.
-pub fn may_leave(kernel: &mut Kernel, depth: Lvl, ty: &Value) -> Result<bool, Refusal> {
+pub fn may_leave<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    ty: &Value,
+) -> Result<bool, Refusal> {
     Ok(is_first_root(kernel, depth, ty)? || is_inside(kernel, ty)? || is_device(kernel, ty)?)
 }
 
 /// True when `ty` is the type of a token at an address inside a cell of
 /// static memory: the access to the cell, to a field, to a cell or to a
 /// range of it, or the `Shell` of a record there.
-fn is_inside(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let builtins = *kernel.signature.builtins();
     let ty = whnf(kernel, ty)?;
     let ValueKind::Global(former, spine) = ty.kind() else {
@@ -298,8 +310,8 @@ enum Mention {
 /// part of every term is read, the erased ones too, and each mention is
 /// counted where it stands. A token bound twice is refused at the second
 /// binding.
-fn only_bound(
-    kernel: &Kernel,
+fn only_bound<S: Terms>(
+    kernel: &Kernel<'_, S>,
     terms: Vec<TermId>,
     allowed: &[(TermId, TermId)],
     held: Held,
@@ -369,8 +381,8 @@ fn only_bound(
 /// that its type and its body mention a token only as the value of a
 /// binding at the start of `main`, once (`lang.md` 2.2, 2.15, 4.2, 4.8).
 /// `former` is the type former the global is bound to, if any.
-pub fn check_held(
-    kernel: &mut Kernel,
+pub fn check_held<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     former: Option<TypeConId>,
 ) -> Result<(), Refusal> {
@@ -395,8 +407,8 @@ pub fn check_held(
 
 /// The check of `check_held` for the kind `held`. `mentioned` are the
 /// globals `terms` mention.
-fn check_kind(
-    kernel: &mut Kernel,
+fn check_kind<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: GlobalId,
     mut terms: Vec<TermId>,
     mentioned: &FxSet<GlobalId>,
@@ -429,7 +441,7 @@ fn check_kind(
 }
 
 /// The globals `terms` mention, in every part [`only_bound`] reads.
-fn globals_in(kernel: &Kernel, terms: Vec<TermId>) -> FxSet<GlobalId> {
+fn globals_in<S: Terms>(kernel: &Kernel<'_, S>, terms: Vec<TermId>) -> FxSet<GlobalId> {
     let store = kernel.store;
     let mut found = FxSet::default();
     let mut seen: FxSet<TermId> = FxSet::default();
@@ -457,13 +469,13 @@ fn globals_in(kernel: &Kernel, terms: Vec<TermId>) -> FxSet<GlobalId> {
 /// value is the constructor of `Device` at that type, that address and the
 /// part 1, where `value` is a name with no body, of type `Ref(T)`, that is
 /// no cell of static memory.
-fn check_device(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
+fn check_device<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let signature = kernel.signature;
     let (Some(decl), Some(value)) = (signature.global(id).copied(), signature.value_of_device(id))
     else {
         return Ok(());
     };
-    let refuse = |kernel: &Kernel| kernel.refuse_at(decl.ty, Why::Device);
+    let refuse = |kernel: &Kernel<'_, S>| kernel.refuse_at(decl.ty, Why::Device);
     let (Some(device), Some(ctor), Some(at)) = (
         signature.builtins().type_con(Known::DeviceDevice),
         signature.builtins().ctor(Known::DeviceDeviceCtorDevice),
@@ -515,7 +527,7 @@ fn check_device(kernel: &mut Kernel, id: GlobalId) -> Result<(), Refusal> {
 /// `main` and nowhere else (`lang.md` 4.2), and a former is not `main`: its
 /// parameters and indices, and the fields and indices of its constructors,
 /// are read.
-pub fn check_former_held(kernel: &Kernel, id: TypeConId) -> Result<(), Refusal> {
+pub fn check_former_held<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> Result<(), Refusal> {
     let Some(found) = former_terms(kernel.store, kernel.signature, id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };

@@ -14,6 +14,7 @@
 //! that holds a code address is closed and holds no action. Typing asks here
 //! which calls are terms, and refuses the others where no code is.
 
+use lus_core::store::Terms;
 use std::collections::BTreeSet;
 
 use lus_core::check::Kind;
@@ -31,8 +32,8 @@ use crate::{Kernel, Refusal, Why, class, ending, forms, running};
 /// its body mentions a true entry where it runs. So a cycle of definitions that call each
 /// other is a cycle of actions only when one of them has a reason of its
 /// own.
-pub fn check_action(
-    kernel: &mut Kernel,
+pub fn check_action<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cycles: &ending::Cycles,
     id: GlobalId,
 ) -> Result<(), Refusal> {
@@ -52,7 +53,11 @@ pub fn check_action(
 
 /// Whether the rule makes `id` an action, with the table read for every
 /// global outside the cycle of `id`.
-fn is_action(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Result<bool, Refusal> {
+fn is_action<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cycles: &ending::Cycles,
+    id: GlobalId,
+) -> Result<bool, Refusal> {
     let cycle: Vec<GlobalId> = match cycles.cycle(id) {
         [] => vec![id],
         members => members.to_vec(),
@@ -96,7 +101,7 @@ fn is_action(kernel: &mut Kernel, cycles: &ending::Cycles, id: GlobalId) -> Resu
 /// tracked, and a binder or its result is declared of a type known to be
 /// used once (rule 6 of `lang.md` 1.3). A declared function is an action
 /// by its type alone.
-fn acts_by_type(kernel: &mut Kernel, id: GlobalId) -> Result<bool, Refusal> {
+fn acts_by_type<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<bool, Refusal> {
     let Some(decl) = kernel.signature.global(id).copied() else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
@@ -110,7 +115,11 @@ fn acts_by_type(kernel: &mut Kernel, id: GlobalId) -> Result<bool, Refusal> {
 /// The kind of the global `id` of type `ty` (`lang.md` 1.2, 2.8): what may
 /// not end runs, a definition written `0 T` is erased, and any other is as
 /// its type says. Where the type leaves it open, the table of kinds says it.
-pub(crate) fn kind_of(kernel: &mut Kernel, id: GlobalId, ty: &Value) -> Result<Kind, Refusal> {
+pub(crate) fn kind_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+    ty: &Value,
+) -> Result<Kind, Refusal> {
     let entry = id.index() as usize;
     if kernel.info.may_not_end.get(entry) == Some(&true) {
         return Ok(Kind::Runs);
@@ -126,7 +135,7 @@ pub(crate) fn kind_of(kernel: &mut Kernel, id: GlobalId, ty: &Value) -> Result<K
 
 /// True when the body of the global `id` binds a local with an address: the
 /// cell of a local stands in it (`lang.md` 2.10).
-fn binds_cell(kernel: &Kernel, id: GlobalId) -> Result<bool, Refusal> {
+fn binds_cell<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<bool, Refusal> {
     let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
         return Ok(false);
     };
@@ -138,7 +147,10 @@ fn binds_cell(kernel: &Kernel, id: GlobalId) -> Result<bool, Refusal> {
 /// written (`lang.md` 2.14), so the body calls an action (rule 6 of 1.3). A
 /// loop that is one by its body mentions what makes it one in the body of
 /// `id` too.
-fn runs_loop_that_acts(kernel: &mut Kernel, id: GlobalId) -> Result<bool, Refusal> {
+fn runs_loop_that_acts<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+) -> Result<bool, Refusal> {
     let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
         return Ok(false);
     };
@@ -149,7 +161,7 @@ fn runs_loop_that_acts(kernel: &mut Kernel, id: GlobalId) -> Result<bool, Refusa
 }
 
 /// True when `body` binds a local with an address (`lang.md` 2.10).
-fn binds_cell_in(kernel: &Kernel, body: TermId) -> Result<bool, Refusal> {
+fn binds_cell_in<S: Terms>(kernel: &Kernel<'_, S>, body: TermId) -> Result<bool, Refusal> {
     let store = kernel.store;
     let mut seen: BTreeSet<TermId> = BTreeSet::new();
     let mut todo = vec![body];
@@ -188,7 +200,10 @@ fn binds_cell_in(kernel: &Kernel, body: TermId) -> Result<bool, Refusal> {
 /// `twice`, which calls it (rule 6 of `lang.md` 1.3, as 2.8 reads what may
 /// not end). A definition erased by its type runs nothing, and a
 /// declaration has no body.
-fn called_by(kernel: &mut Kernel, id: GlobalId) -> Result<BTreeSet<GlobalId>, Refusal> {
+fn called_by<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+) -> Result<BTreeSet<GlobalId>, Refusal> {
     let Some(body) = kernel.signature.global(id).and_then(|decl| decl.body) else {
         return Ok(BTreeSet::new());
     };
@@ -205,7 +220,11 @@ fn called_by(kernel: &mut Kernel, id: GlobalId) -> Result<BTreeSet<GlobalId>, Re
 /// local bound to a value (2.7, 2.15). A key is a closed value that is not
 /// known here, so it is read by its type: it holds an action where a value
 /// of the type of the part read off it may hold one.
-fn holds_action(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool, Refusal> {
+fn holds_action<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+) -> Result<bool, Refusal> {
     let store = kernel.store;
     let signature = kernel.signature;
     // Each entry is a term, how many locals of `cx` it stands among, and how
@@ -302,7 +321,10 @@ fn holds_action(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<bool,
 /// value holds nothing this way: the name of a function that is no action
 /// holds none, and a lambda written in the argument is read by what it
 /// names ([`holds_action`]).
-fn computes_to_action(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusal> {
+fn computes_to_action<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<bool, Refusal> {
     let mut todo = vec![value.clone()];
     while let Some(at) = todo.pop() {
         let normal = whnf(kernel, &at)?;
@@ -319,7 +341,7 @@ fn computes_to_action(kernel: &mut Kernel, value: &Value) -> Result<bool, Refusa
 
 /// True when `term`, among the locals of `cx`, is a projection of a
 /// projection, and so on, of a key of `cx`.
-fn off_a_key(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
+fn off_a_key<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, term: TermId) -> bool {
     let mut at = term;
     loop {
         match kernel.store.term(at) {
@@ -340,7 +362,11 @@ fn off_a_key(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
 /// address. It is read off the term and what the loop closes over, wherever
 /// the loop is met: typing, evaluation and the strict evaluator ask the
 /// same of it, in any order.
-pub(crate) fn loop_acts_at(kernel: &mut Kernel, id: FixId, env: &Env) -> Result<bool, Refusal> {
+pub(crate) fn loop_acts_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: FixId,
+    env: &Env,
+) -> Result<bool, Refusal> {
     let Some(data) = kernel.store.fix_data(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     };
@@ -376,8 +402,8 @@ pub(crate) fn loop_acts_at(kernel: &mut Kernel, id: FixId, env: &Env) -> Result<
 /// holds a token is (rule 6 of `lang.md` 1.3, 2.14). A type variable is of
 /// a class not known whatever its sort (rule 2), so the type is read in no
 /// context.
-pub(crate) fn loop_acts_by_type(
-    kernel: &mut Kernel,
+pub(crate) fn loop_acts_by_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     id: FixId,
     env: &Env,
 ) -> Result<bool, Refusal> {
@@ -399,8 +425,8 @@ pub(crate) fn loop_acts_by_type(
 /// binds a local with an address; and the locals of the scope it names
 /// where it runs, each by its index in what the loop closes over, `outer`
 /// of them. The body stands under the states of the loop and its own name.
-fn read_loop_body(
-    kernel: &mut Kernel,
+fn read_loop_body<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     body: TermId,
     telescope: TelescopeId,
     outer: u32,
@@ -428,7 +454,11 @@ fn read_loop_body(
 /// True when the value `fun`, typed already in `cx`, is a function of an
 /// erased function type: a value of it is of class `0`, held at `0`
 /// wherever it stands (`lang.md` 1.2).
-fn held_at_zero(kernel: &mut Kernel, cx: &Context, fun: TermId) -> Result<bool, Refusal> {
+fn held_at_zero<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    fun: TermId,
+) -> Result<bool, Refusal> {
     let fun_ty = typing::type_of(kernel, cx, fun)?;
     let fun_ty = whnf(kernel, &fun_ty)?;
     if !matches!(fun_ty.kind(), ValueKind::Pi(..)) {
@@ -446,8 +476,8 @@ fn held_at_zero(kernel: &mut Kernel, cx: &Context, fun: TermId) -> Result<bool, 
 /// actions. A function value held at `0` runs nothing: one of an erased or
 /// a tracked function type, which is of class `0` (1.2, 2.5), or one read
 /// off a local held at `0`.
-pub(crate) fn acts_through(
-    kernel: &mut Kernel,
+pub(crate) fn acts_through<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     fun: TermId,
     fun_ty: &Value,
@@ -466,7 +496,7 @@ pub(crate) fn acts_through(
 /// True when `term`, among the locals of `cx`, is a local held at `0`, or a
 /// projection of a projection, and so on, of one: a field of a value held
 /// at `0` is held there too (`lang.md` 2.4).
-fn off_a_local_held_at_zero(kernel: &Kernel, cx: &Context, term: TermId) -> bool {
+fn off_a_local_held_at_zero<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, term: TermId) -> bool {
     let mut at = term;
     loop {
         match kernel.store.term(at) {
@@ -485,8 +515,8 @@ fn off_a_local_held_at_zero(kernel: &Kernel, cx: &Context, term: TermId) -> bool
 /// function value that is not known is no term; a function held at `0` is
 /// closed, so a call through it is one. A constructor, a type former and a
 /// decided hole run nothing.
-pub(crate) fn is_term(
-    kernel: &mut Kernel,
+pub(crate) fn is_term<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     fun: TermId,
     args: &[TermId],
@@ -579,8 +609,8 @@ pub(crate) fn is_term(
 /// True when `term` is a call that is no term, or a built-in form of memory
 /// that makes or takes a token, which stands as such a call does (rule 6 of
 /// `lang.md` 1.3, 2.10).
-pub(crate) fn is_action_call(
-    kernel: &mut Kernel,
+pub(crate) fn is_action_call<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
 ) -> Result<bool, Refusal> {
@@ -606,7 +636,11 @@ pub(crate) fn is_action_call(
 /// 1.3): a variable no other value shares, so two such calls are never the
 /// same value, whatever their arguments. Any other term is what it
 /// evaluates to.
-pub(crate) fn value_of(kernel: &mut Kernel, cx: &Context, term: TermId) -> Result<Value, Refusal> {
+pub(crate) fn value_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+) -> Result<Value, Refusal> {
     if is_action_call(kernel, cx, term)? {
         let at = kernel.store.origin(term).unwrap_or(Origin::CHECKER);
         return crate::eval::new_value(kernel, at);

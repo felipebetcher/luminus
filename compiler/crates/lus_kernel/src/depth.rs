@@ -14,11 +14,12 @@ use crate::value::few;
 use crate::value::{Elim, Value, ValueKind};
 use crate::{Kernel, Refusal};
 use lus_core::library::Known;
+use lus_core::store::Terms;
 
 /// `(P, level)` when `goal` is `Lt(depth(P), level)`, which computes to
 /// `Le(.Succ(depth(P)), level)`.
-pub(crate) fn goal_on_depth(
-    kernel: &mut Kernel,
+pub(crate) fn goal_on_depth<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     goal: &Value,
 ) -> Result<Option<(Value, Value)>, Refusal> {
     let builtins = *kernel.signature.builtins();
@@ -59,7 +60,7 @@ pub(crate) fn goal_on_depth(
 
 /// `Lt(bound, level)`, as it computes: `Le(.Succ(bound), level)`. `None`
 /// when the prelude does not define `Le` or `Nat`.
-pub(crate) fn below(kernel: &Kernel, bound: Value, level: Value) -> Option<Value> {
+pub(crate) fn below<S: Terms>(kernel: &Kernel<'_, S>, bound: Value, level: Value) -> Option<Value> {
     let builtins = kernel.signature.builtins();
     let (le, succ) = (
         builtins.type_con(Known::PreludeLe)?,
@@ -73,8 +74,8 @@ pub(crate) fn below(kernel: &Kernel, bound: Value, level: Value) -> Option<Value
 /// of `lang.md` 3.6, in the order the type gives them, each with the context
 /// it stands in. A part of the type that nothing computes reaches `depth` of
 /// itself.
-pub fn reaches(
-    kernel: &mut Kernel,
+pub fn reaches<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
 ) -> Result<Vec<(Context, Value)>, Refusal> {

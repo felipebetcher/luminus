@@ -6,6 +6,7 @@
 use lus_core::check::Kind;
 use lus_core::ids::{GlobalId, Origin, TermId};
 use lus_core::library::Known;
+use lus_core::store::Terms;
 use lus_core::term::{SortClass, Term};
 
 use crate::class::{self, Class4};
@@ -19,7 +20,7 @@ use crate::value::{Elim, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, arith};
 
 /// `Nat`, as a value.
-fn nat_type(kernel: &Kernel, at: Origin) -> Result<Value, Refusal> {
+fn nat_type<S: Terms>(kernel: &Kernel<'_, S>, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().type_con(Known::PreludeNat) {
         Some(nat) => Ok(Value::new(ValueKind::TypeCon(nat, Few::new()))),
         None => Err(kernel.refuse(at, Why::Malformed)),
@@ -30,8 +31,8 @@ fn nat_type(kernel: &Kernel, at: Origin) -> Result<Value, Refusal> {
 
 /// The type of `Array(elem, len)`: `elem` is a type of class `1` or `*`, and
 /// `len` is a `Nat` (`lang.md` 2.10).
-pub(crate) fn array_type(
-    kernel: &mut Kernel,
+pub(crate) fn array_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     elem: TermId,
     len: TermId,
@@ -48,8 +49,8 @@ pub(crate) fn array_type(
 }
 
 /// The type of `[a, b]`: a `List` of `elem`.
-pub(crate) fn list_type(
-    kernel: &mut Kernel,
+pub(crate) fn list_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     elem: TermId,
     items: &[TermId],
@@ -64,8 +65,8 @@ pub(crate) fn list_type(
 }
 
 /// The type of `[item; count]`: a `List` of `elem`, with `count` a `Nat`.
-pub(crate) fn repeat_type(
-    kernel: &mut Kernel,
+pub(crate) fn repeat_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     elem: TermId,
     item: TermId,
@@ -85,8 +86,8 @@ pub(crate) fn repeat_type(
 /// of the array when its element type converts with `T` and the number of
 /// its items, or its count, converts with `n` (`lang.md` 2.10); otherwise it
 /// is a `List`, typed as one.
-pub(crate) fn array_value(
-    kernel: &mut Kernel,
+pub(crate) fn array_value<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     expected: &Value,
@@ -137,8 +138,8 @@ pub(crate) fn array_value(
 /// other value stands as it is: a list of contents given for an array is
 /// that list already, and a name in hand, a constant's too, is the list of
 /// its full cells.
-pub(crate) fn named(
-    kernel: &mut Kernel,
+pub(crate) fn named<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     value: &Value,
     expected: &Value,
@@ -151,8 +152,8 @@ pub(crate) fn named(
 }
 
 /// [`named`], or `None` when the value stands as it is.
-fn named_at(
-    kernel: &mut Kernel,
+fn named_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     value: &Value,
     expected: &Value,
@@ -229,7 +230,11 @@ fn named_at(
 /// that value, so a type that names the cast names the value: a literal
 /// there is the list of its cells, every one full (`lang.md` 2.10). The
 /// value is given at `Family(from)`, and named at that type.
-fn named_cast(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<Option<Value>, Refusal> {
+fn named_cast<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
     let builtins = *kernel.signature.builtins();
     let (cast, cast_with) = (
         builtins.global(Known::PreludeCast),
@@ -286,8 +291,8 @@ enum Types<'t> {
 /// The fields of a value written out, each named at its type, or `None`
 /// when every one stands as it is. The type of a field is read with the
 /// fields before it as they are named.
-fn named_fields(
-    kernel: &mut Kernel,
+fn named_fields<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     binders: &[lus_core::term::Binder],
     types: Types<'_>,
@@ -313,8 +318,8 @@ fn named_fields(
 }
 
 /// A value of `Array(elem, n)` as a type names it.
-fn named_cells(
-    kernel: &mut Kernel,
+fn named_cells<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     value: &Value,
     elem: &Value,
@@ -378,8 +383,8 @@ fn named_cells(
 const MAX_ITEMS: usize = 1 << 16;
 
 /// The list of values `list`, each element named at `elem`.
-fn named_items(
-    kernel: &mut Kernel,
+fn named_items<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     list: &Value,
     elem: &Value,
@@ -435,8 +440,8 @@ pub(crate) enum Stands {
 /// Any other term does not stand for the array: one of another type, one in
 /// a position that runs or is tracked, where a list of class `0` is no
 /// array.
-pub(crate) fn array_content(
-    kernel: &mut Kernel,
+pub(crate) fn array_content<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     expected: &Value,
@@ -520,8 +525,8 @@ pub(crate) fn array_content(
 ///
 /// Any other term does not stand for the list, and none does in a position
 /// that runs or is tracked.
-pub(crate) fn content_list(
-    kernel: &mut Kernel,
+pub(crate) fn content_list<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     term: TermId,
     expected: &Value,
@@ -575,7 +580,7 @@ enum Shape {
     Repeat(TermId, TermId),
 }
 
-fn list_of(kernel: &Kernel, elem: Value, at: Origin) -> Result<Value, Refusal> {
+fn list_of<S: Terms>(kernel: &Kernel<'_, S>, elem: Value, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().type_con(Known::PreludeList) {
         Some(list) => Ok(Value::new(ValueKind::TypeCon(list, few![elem]))),
         None => Err(kernel.refuse(at, Why::Malformed)),
@@ -584,7 +589,11 @@ fn list_of(kernel: &Kernel, elem: Value, at: Origin) -> Result<Value, Refusal> {
 
 /// True when a local in scope has a type convertible with `fact`: a proof of
 /// it that is in scope.
-fn has_proof(kernel: &mut Kernel, cx: &Context, fact: &Value) -> Result<bool, Refusal> {
+fn has_proof<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    fact: &Value,
+) -> Result<bool, Refusal> {
     let types: Vec<Value> = cx.locals().map(|local| local.ty.clone()).collect();
     for ty in types {
         if conv(kernel, cx.depth(), &ty, fact)? {
@@ -596,8 +605,8 @@ fn has_proof(kernel: &mut Kernel, cx: &Context, fact: &Value) -> Result<bool, Re
 
 /// True when two array lengths are decided equal: they convert, or a proof of
 /// `Eq(Nat, n, m)` is in scope (`lang.md` 3.1).
-fn length_decided(
-    kernel: &mut Kernel,
+fn length_decided<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     n: &Value,
     m: &Value,
@@ -611,8 +620,8 @@ fn length_decided(
 
 /// True when two values of the type `ty` are decided equal: they convert, or
 /// a proof of `Eq(ty, n, m)` either way round is in scope (`lang.md` 3.1).
-fn decided_equal(
-    kernel: &mut Kernel,
+fn decided_equal<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
     n: &Value,
@@ -642,7 +651,11 @@ fn decided_equal(
 /// variable held in the program, the value a call that is no term gave, a
 /// top-level constant, a call that is a term and is given values, or a
 /// field in the program of one.
-pub(crate) fn in_hand(kernel: &mut Kernel, cx: &Context, value: &Value) -> Result<bool, Refusal> {
+pub(crate) fn in_hand<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    value: &Value,
+) -> Result<bool, Refusal> {
     let Some(Named {
         mut base,
         spine,
@@ -721,8 +734,8 @@ struct Named {
 /// stops too at a call that is a term and is given values ([`given_values`]).
 /// A variable is in hand when it is held in the program. `None` for any
 /// other value.
-fn held_by_name(
-    kernel: &mut Kernel,
+fn held_by_name<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     value: &Value,
 ) -> Result<Option<Named>, Refusal> {
@@ -735,8 +748,8 @@ fn held_by_name(
 }
 
 /// [`held_by_name`], inside the count of its steps.
-fn held_by_name_at(
-    kernel: &mut Kernel,
+fn held_by_name_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     value: &Value,
 ) -> Result<Option<Named>, Refusal> {
@@ -797,8 +810,8 @@ fn held_by_name_at(
 /// read from the call follow it. `None` for any other value: a call of a
 /// local or of a function value has no global for its head, and `absurd`
 /// and `cast` give a result of a class not known.
-fn given_values(
-    kernel: &mut Kernel,
+fn given_values<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
     cx: &Context,
     value: &Value,
 ) -> Result<Option<Named>, Refusal> {
@@ -863,7 +876,7 @@ fn given_values(
 
 /// True when `ty` is an integer type, `Integer(sign, width)` (`lang.md`
 /// 2.11).
-fn is_integer_type(kernel: &mut Kernel, ty: &Value) -> Result<bool, Refusal> {
+fn is_integer_type<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let Some(integer) = kernel.signature.builtins().global(Known::MachineInteger) else {
         return Ok(false);
     };
