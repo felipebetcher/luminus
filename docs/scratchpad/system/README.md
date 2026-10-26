@@ -190,6 +190,22 @@ What the checker refused while writing the suite:
    checker and the kernel refuses it, "a class written on a type does
    not fit the type"; the same lambda inline as an argument passes.
 
+## Where wave 2 stands
+
+**Facts to LLVM**, landed at c64b9ec5. `buckets` now matches C, 320 ms
+to 70 ms: a word a proof says is a power of two becomes
+`llvm.assume(ctpop(x) == 1)` at the entry (compiler.md 3.7, LLVM reads it
+since 20). `noalias` now reaches arrays a function writes, by following a
+token through `cast`/`cast_with` and past class `0` bindings; 15 of 17
+programs gain it, but none moves, since all inline into `main`. `first`
+stays a tie: a `dereferenceable` kept it out of line gives 0.836 of C,
+but inlined into a function that frees, LLVM 21 drops the fact. `range`
+not written: the suite's bounds are on parameters, and `nuw` already
+gives what a `range` would; the plumbing was not worth it here. State of
+the suite against C in instructions: `scatter` 0.61, `jump` 0.71,
+`kinds` 0.75, `windows` 0.78, `trees` 0.99, the other twelve within
+0.5% of C.
+
 ## Under discussion
 
 Carried from the rounds before, undecided:
