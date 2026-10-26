@@ -26,8 +26,12 @@
 //! by the term the type is written as and the place of the binder: the
 //! holes of a body stand under the same binders, and a type with no unknown
 //! is the same value under each. One whose reading looked at the
-//! definitions of the branches is not kept. It is kept while no node of the
-//! store is written over or taken back.
+//! definitions of the branches is not kept. A value reads only nodes the
+//! store held when it was read, so it is kept while none of those is
+//! written over, and past a checkpoint the context goes back to when it
+//! was read before the checkpoint: the nodes, the solutions and the
+//! globals it was read from are there again as they were. Any other change
+//! to the store drops them all.
 //!
 //! Last, the scope of the last goal as the decision prepared it: its facts,
 //! the steps taken on them, and what the decision read of them. It is known
@@ -73,11 +77,14 @@ pub struct Reads {
 
 /// The value of the type of each binder read, by the term of the type and
 /// the place of the binder, with the count of rewrites of the store they
-/// were read under.
+/// stand under. Each value comes with the count of values kept before it,
+/// which tells it from a checkpoint, and with how many nodes the store held
+/// when it was read.
 #[derive(Default)]
 struct BinderTypes {
     rewrites: u64,
-    values: BTreeMap<(TermId, u32), Value>,
+    values: BTreeMap<(TermId, u32), (Value, u64, u32)>,
+    kept: u64,
 }
 
 /// The reading of the first hypotheses of a hole as a problem of 3.1.
@@ -104,12 +111,55 @@ pub(crate) struct FactRead {
 impl Reads {
     /// Forgets everything.
     pub fn clear(&self) {
+        self.clear_but_binder_types();
+        self.binder_types.borrow_mut().values.clear();
+    }
+
+    /// Forgets everything but the values of the types of binders.
+    fn clear_but_binder_types(&self) {
         self.facts.borrow_mut().clear();
         self.reading.replace(None);
         self.solved.borrow_mut().clear();
         self.decided.borrow_mut().clear();
         self.prepared.replace(None);
-        self.binder_types.borrow_mut().values.clear();
+    }
+
+    /// How many values of types of binders were kept so far: a checkpoint
+    /// notes it, and going back to it keeps those.
+    pub fn binder_types_kept(&self) -> u64 {
+        self.binder_types.borrow().kept
+    }
+
+    /// Forgets what the context going back to a checkpoint takes back.
+    /// `rewrites` is the count of rewrites of the store before it went
+    /// back, and `kept` the count of values of types of binders when the
+    /// checkpoint was taken. A value that still stood and was kept before
+    /// the checkpoint was read from nodes, solutions and globals that were
+    /// there at the checkpoint and are there again as they were.
+    pub fn go_back(&self, cx: &Cx, rewrites: u64, kept: u64) {
+        self.clear_but_binder_types();
+        let mut types = self.binder_types.borrow_mut();
+        if types.rewrites == rewrites {
+            types.values.retain(|_, (_, number, _)| *number < kept);
+            types.rewrites = cx.store().rewrites();
+        } else {
+            types.values.clear();
+        }
+    }
+
+    /// Forgets the values of types of binders that the node `node`, just
+    /// written over, may stand in: those read when the store held it.
+    /// `rewrites` is the count of rewrites of the store before the write.
+    pub fn written_over(&self, cx: &Cx, node: TermId, rewrites: u64) {
+        let mut types = self.binder_types.borrow_mut();
+        if types.rewrites == rewrites {
+            types
+                .values
+                .retain(|_, (_, _, terms)| *terms <= node.index());
+            types.rewrites = cx.store().rewrites();
+        } else {
+            types.values.clear();
+        }
     }
 
     /// Decides a problem of 3.1 as [`decide_within`] does. A problem
@@ -165,7 +215,7 @@ impl Reads {
         if kept.rewrites != cx.store().rewrites() {
             return None;
         }
-        kept.values.get(&(ty, at)).cloned()
+        kept.values.get(&(ty, at)).map(|(value, ..)| value.clone())
     }
 
     /// Keeps the value of the type of a binder, whose term holds no
@@ -177,7 +227,10 @@ impl Reads {
             kept.values.clear();
             kept.rewrites = now;
         }
-        kept.values.insert((ty, at), value);
+        let number = kept.kept;
+        kept.kept = number.saturating_add(1);
+        let terms = cx.store().term_count();
+        kept.values.insert((ty, at), (value, number, terms));
     }
 
     /// What was read of the hypothesis a local is.

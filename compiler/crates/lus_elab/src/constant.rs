@@ -267,7 +267,7 @@ pub(crate) enum Subject<'a> {
 /// Writes a node into the core under an id that is already in the terms that
 /// hold it.
 fn put(ctx: &mut Ctx, node: TermId, term: Term, origin: Origin) -> Elab<()> {
-    if ctx.cx_mut().store_mut().overwrite(node, term, origin) {
+    if ctx.overwrite(node, term, origin) {
         Ok(())
     } else {
         Err(ElabError::Core(lus_core::error::CoreError::BadId))

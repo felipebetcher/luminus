@@ -750,6 +750,8 @@ pub struct Checkpoint {
     signature: SignatureMark,
     metas: MetaMark,
     levels: LevelMark,
+    /// How many values of types of binders the decision of holes had kept.
+    binder_types: u64,
     /// The equations that wait are dropped when they are solved and changed
     /// when a cast holds them, so they are kept whole. A definition starts
     /// with none, so the copy is of one definition's equations at most.
@@ -1306,6 +1308,18 @@ impl<'s> Ctx<'s> {
     /// The same, to add to them.
     pub fn cx_mut(&mut self) -> &mut Cx {
         &mut self.cx
+    }
+
+    /// Writes `term` over the node `node` of the store, as
+    /// [`lus_core::store::TermStore::overwrite`] does, and drops what the
+    /// decision of holes kept that may read the node.
+    pub fn overwrite(&mut self, node: TermId, term: Term, origin: Origin) -> bool {
+        let rewrites = self.cx.store().rewrites();
+        let written = self.cx.store_mut().overwrite(node, term, origin);
+        if written {
+            self.hole_reads.written_over(&self.cx, node, rewrites);
+        }
+        written
     }
 
     /// The universe levels of the run.
@@ -4244,6 +4258,7 @@ impl<'s> Ctx<'s> {
             signature: self.cx.signature_mut().mark(),
             metas: self.cx.metas_mut().mark(),
             levels: self.levels.mark(),
+            binder_types: self.hole_reads.binder_types_kept(),
             unifier: self.unifier.clone(),
             scope: self.scope(),
             rebinds: self.rebinds.len(),
@@ -4336,6 +4351,7 @@ impl<'s> Ctx<'s> {
     }
 
     fn go_back(&mut self, checkpoint: Checkpoint, keep_terms: bool) {
+        let rewrites = self.cx.store().rewrites();
         let Checkpoint {
             module,
             statement,
@@ -4343,6 +4359,7 @@ impl<'s> Ctx<'s> {
             signature,
             metas,
             levels,
+            binder_types,
             unifier,
             scope,
             rebinds,
@@ -4382,8 +4399,6 @@ impl<'s> Ctx<'s> {
         self.pending_full = pending_full;
         self.pending_units = pending_units;
         self.memory = memory;
-        // A term or an unknown that what is kept names is handed out again.
-        self.hole_reads.clear();
         self.scope_read = None;
         self.holes_tried.clear();
         self.module = module;
@@ -4412,6 +4427,9 @@ impl<'s> Ctx<'s> {
             || self.cx.signature().type_con_count() < type_cons_before;
         self.cx.metas_mut().rewind(metas);
         self.levels.rewind(levels);
+        // A term or an unknown that what is kept names is handed out again,
+        // but for what was read before the checkpoint.
+        self.hole_reads.go_back(&self.cx, rewrites, binder_types);
         self.unifier = unifier;
         let Scope {
             locals,
