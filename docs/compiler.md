@@ -520,11 +520,28 @@ the goal holds only when the certificate refutes its negation. The search is
 not trusted; a counterexample or a search that gives up decides nothing.
 
 **Its values** are simpler than the checker's: no glued forms, no unknowns,
-and a stuck `match` is an elimination in a spine. It keeps a cache of weak
-head normal forms for the check of one definition. For the whole run it
-keeps what never changes: the class formula of each type former, the kind of
-each global's type, the declared type and the value of each global, and
-what the body of each loop says of it. It has no cache of conversion.
+and a stuck `match` is an elimination in a spine. A value keeps its weak
+head normal form once `whnf` found it, and which variables it may mention
+once that was asked. An environment binds the arguments of a call in one
+cell.
+
+For the check of one definition the kernel keeps the weak head normal form
+of a term under an environment, and the value of a call typing checked,
+under the environment it was checked in, at most 1,024 of them; each is
+keyed by the term and the address of the environment, and kept with that
+environment. It keeps the class it found last, with the type and the
+context it was asked of; the scopes of the goals of its holes, so each
+binder of a scope is typed once; the facts of its locals as its lambdas
+ask them; and the values that calls that are no term gave.
+
+For the whole run it keeps what never changes: what evaluation learned of
+each term it met (the variables it names, whether it makes a closure, and
+the value of a closed term that makes none), the declared type of each
+global and the value of its name, the class formula of each type former,
+the kind of each global's type, the height of each global, what the body
+of each loop says of it, what each decided hole names of its locals, and
+which holes had their evidence checked and their goal found a type. It has
+no cache of conversion.
 
 **Its limits.** One outermost evaluation or conversion takes at most
 1,000,000 steps, at a depth of at most 10,000. A `const` takes at most
