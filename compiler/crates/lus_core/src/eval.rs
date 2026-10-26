@@ -157,6 +157,8 @@ pub struct Cx {
     quoted: crate::quote::Quoted,
     /// The nodes of environments that calls left behind, for later calls.
     spares: crate::value::Spares,
+    /// The pairs of terms found not to convert lately.
+    apart: RefCell<crate::conv::Apart>,
 }
 
 impl Cx {
@@ -180,6 +182,7 @@ impl Cx {
             here: None,
             quoted: crate::quote::Quoted::default(),
             spares: crate::value::Spares::default(),
+            apart: RefCell::new(crate::conv::Apart::default()),
         }
     }
 
@@ -217,6 +220,11 @@ impl Cx {
             removals: self.metas.removals(),
             here: self.here,
         }
+    }
+
+    /// The pairs of terms found not to convert lately.
+    pub(crate) fn apart(&self) -> &RefCell<crate::conv::Apart> {
+        &self.apart
     }
 
     /// The terms of the values quoted lately.
@@ -287,6 +295,7 @@ impl Cx {
         // constructors and the builtins, so any change can change it.
         self.globals.get_mut().values.clear();
         self.quoted = crate::quote::Quoted::default();
+        *self.apart.get_mut() = crate::conv::Apart::default();
         &mut self.signature
     }
 

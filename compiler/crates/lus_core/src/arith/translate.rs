@@ -52,12 +52,12 @@ use crate::arith::certificate::{Certificate, EndAt, FactRef};
 use crate::arith::linear::{BigInt, Linear, Unknown, gcd};
 use crate::arith::problem::{Guarded, Problem};
 use crate::arith::rational::Rational;
-use crate::conv::{ConvAt, ConvMode, NoSolving, convert};
+use crate::conv::converts_unsolved;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, Unfolding, apply_at, close_body, force_at, force_at_with, global_value, open_telescope,
 };
-use crate::ids::{GlobalId, Lvl, Origin, TermId};
+use crate::ids::{GlobalId, Lvl, TermId};
 use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -1606,16 +1606,7 @@ impl<'a> Translation<'a> {
     /// refute, so a goal may be lost but none is invented. Running out of
     /// depth is still reported, because that is a term the checker refuses.
     fn convertible(&mut self, cx: &mut Cx, left: &Value, right: &Value) -> Result<bool, CoreError> {
-        let at = ConvAt {
-            depth: self.depth,
-            mode: ConvMode::Full,
-            origin: Origin::CHECKER,
-        };
-        match convert(cx, self.levels, at, left, right, &mut NoSolving) {
-            Ok(answer) => Ok(answer.is_equal()),
-            Err(CoreError::TooDeep) => Err(CoreError::TooDeep),
-            Err(_) => Ok(false),
-        }
+        converts_unsolved(cx, self.levels, self.depth, left, right)
     }
 
     /// What `lang.md` 3.1 lists under "Built in", stated in the order of the

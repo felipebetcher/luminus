@@ -44,17 +44,18 @@
 //! attempt, and the work is at most twice the work of comparing the unfolded
 //! forms. This is the scheme of smalltt.
 
+use std::collections::HashSet;
 use std::fmt;
 
 use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
-    Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with, force_borrowed,
-    repeat_of,
+    Cx, DefStamp, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with,
+    force_borrowed, repeat_of,
 };
 use crate::eval::{OpenBinder, open_telescope};
 use crate::ids::{
-    CtorId, DecidedId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId,
+    CtorId, DecidedId, FixId, Ix, LevelId, Lvl, MatchId, MetaId, Name, Origin, TelescopeId, TermId,
 };
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -200,6 +201,102 @@ impl FlexHandler for NoSolving {
     ) -> Result<Option<Conv>, CoreError> {
         Ok(None)
     }
+}
+
+/// Pairs of terms found not to convert with nothing solved, each pair as
+/// written under the binders both stand under. The reading of 3.1 asks of
+/// every two atoms whether they convert, the steps of the contents ask it of
+/// a list and the sides of each equation in scope, and the readings of one
+/// goal ask the same pairs again (`lang.md` 3.1). A pair is known while what the
+/// comparison read stands: the solutions, the nodes of the store, the local
+/// definitions in force and the module whose constructors are seen. A
+/// level never makes two values differ, so the levels are not read.
+#[derive(Default)]
+pub struct Apart {
+    under: Option<ApartUnder>,
+    pairs: HashSet<(TermId, TermId, Lvl)>,
+}
+
+/// What a pair kept in [`Apart`] was compared under.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ApartUnder {
+    changes: u64,
+    rewrites: u64,
+    defs: Option<DefStamp>,
+    here: Option<u32>,
+}
+
+impl ApartUnder {
+    fn now(cx: &Cx) -> ApartUnder {
+        ApartUnder {
+            changes: cx.metas().changes(),
+            rewrites: cx.store().rewrites(),
+            defs: cx.def_stamp(),
+            here: cx.here(),
+        }
+    }
+}
+
+/// Whether two values under `depth` binders convert with nothing solved and
+/// every definition unfolded, as a decision reads two atoms or two lists.
+/// A comparison that cannot be made is read as "not the same", and only
+/// running out of depth is an error. Two values found apart are kept as
+/// written, so the next reading of the same goal does not compare them
+/// again.
+pub fn converts_unsolved(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+) -> Result<bool, CoreError> {
+    let written = match (
+        crate::quote::quote(cx, depth, left, crate::quote::QuoteMode::Folded),
+        crate::quote::quote(cx, depth, right, crate::quote::QuoteMode::Folded),
+    ) {
+        (Ok(left), Ok(right)) => Some((left, right)),
+        _ => None,
+    };
+    if let Some((one, other)) = written
+        && known_apart(cx, depth, one, other)
+    {
+        return Ok(false);
+    }
+    let at = ConvAt {
+        depth,
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    match convert(cx, levels, at, left, right, &mut NoSolving) {
+        Ok(answer) if answer.is_equal() => Ok(true),
+        Ok(_) => {
+            if let Some((one, other)) = written {
+                note_apart(cx, depth, one, other);
+            }
+            Ok(false)
+        }
+        Err(CoreError::TooDeep) => Err(CoreError::TooDeep),
+        Err(_) => Ok(false),
+    }
+}
+
+/// Whether the values written `left` and `right` under `depth` binders were
+/// found not to convert, with nothing solved, under what stands now.
+fn known_apart(cx: &Cx, depth: Lvl, left: TermId, right: TermId) -> bool {
+    let apart = cx.apart().borrow();
+    apart.under == Some(ApartUnder::now(cx)) && apart.pairs.contains(&(left, right, depth))
+}
+
+/// Keeps that the values written `left` and `right` under `depth` binders
+/// do not convert, with nothing solved, under what stands now.
+fn note_apart(cx: &Cx, depth: Lvl, left: TermId, right: TermId) {
+    let now = ApartUnder::now(cx);
+    let mut apart = cx.apart().borrow_mut();
+    if apart.under != Some(now) {
+        apart.pairs.clear();
+        apart.under = Some(now);
+    }
+    apart.pairs.insert((left, right, depth));
 }
 
 /// Whether two values are the same, where `at` says they stand.

@@ -29,7 +29,7 @@ use std::rc::Rc;
 
 use lus_core::arith::translate::{Kept, Translated, translate, translate_kept};
 use lus_core::check::typing::{Locals, type_of_at};
-use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
+use lus_core::conv::converts_unsolved;
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, Unfolding, eval_at, force_at, force_at_with};
 use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Mark, Name, Origin, TermId, TypeConId};
@@ -1713,16 +1713,8 @@ fn convertible(
     a: &Value,
     b: &Value,
 ) -> Result<bool, CoreError> {
-    let at = ConvAt {
-        depth: scope.depth(),
-        mode: ConvMode::Full,
-        origin: Origin::CHECKER,
-    };
-    match convert(cx, scope.levels, at, a, b, &mut NoSolving) {
-        Ok(answer) => Ok(answer.is_equal()),
-        Err(CoreError::TooDeep) => Err(CoreError::TooDeep),
-        Err(_) => Ok(false),
-    }
+    let depth = scope.depth();
+    converts_unsolved(cx, scope.levels, depth, a, b)
 }
 
 /// `Refl` at a value: `Eq(T, left, right)` keeps the type and the left side
