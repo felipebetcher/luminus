@@ -113,6 +113,33 @@ Wave 2, each as a piece of wave 1 lands:
 - The trace of 5, once the system layer gives it events.
 - SIMD, after floats.
 
+## Found while building
+
+**Bench**, landed at 41a88c43, eleven programs. Nine match C within
+0.8% of instructions. `scan` is 3.3 times C and `sieve` 1.8: a `loop`
+whose `match` ends each branch in its own `self` lowers to two back
+edges, and LLVM does not vectorize it; with one `self` both match C.
+That is a piece of lowering, in progress. The facts written today buy
+nothing on the suite: with and without `--no-attributes` the counts are
+equal within 0.4%, since every function is inlined into `main` and LLVM
+sees what the facts say. What the checker refused, with a reproduction
+in the shared file `f_5h4pvhrjzv` for 1, 2 and 6:
+
+1. LUS7001: the kernel refuses a content equation the checker wrote at
+   the `self` of a loop that fills a heap block. A disagreement between
+   the two checkers; the first to fix.
+2. LUS4020: a recursive function with an inferred measure that takes the
+   `Host` or the `Heap` sees the token twice. A written `fuel` avoids it.
+3. LUS4005: a read at `i * dim + k` under `Eq(nat(dim), 128)` has its
+   bound decided and its cell not found full.
+4. LUS9002 on a CRC table as a `const`: an `xor` with a 32-bit literal
+   reads too deep.
+5. LUS9002 on `[0; 4096]` filled by a loop.
+6. A loop whose array state starts from a closed `[0; 256]` checks in
+   over 30 s at 64 cells, 3 s at 16.
+7. The fill example of lang.md 2.14 does not check as written:
+   `[value; nat(i)]` needs `.Init`, and the exit needs `no_spare`.
+
 ## Under discussion
 
 Carried from the rounds before, undecided:
