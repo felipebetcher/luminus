@@ -177,7 +177,7 @@ use crate::rir::build::{Body, BuildError, Builder, is_name};
 use crate::rir::verify::{crosses, holds_code};
 use crate::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FuncId, IntOp, Lay, LayoutId,
-    Op, Order, Program, SymbolId, Ty, ValueId, VariantId, Wrap,
+    Op, Order, Program, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap,
 };
 
 /// What an extern of the table lowers to: an instruction of `lang.md` 5, or
@@ -344,11 +344,37 @@ pub enum IntegerRow {
     ConvertWrap,
     /// `convert_checked(x)`: the number at the other type, when it has it.
     ConvertChecked,
+    /// `not(a)`: an `xor` with all ones.
+    Not,
+    /// `popcount(a)`.
+    Popcount,
+    /// `clz(a)`: the width at zero.
+    Clz,
+    /// `ctz(a)`: the width at zero.
+    Ctz,
+    /// `bswap(a)`.
+    Bswap,
+    /// `bitreverse(a)`.
+    Bitreverse,
+    /// `min(a, b)`, unsigned or signed.
+    Min,
+    /// `max(a, b)`, unsigned or signed.
+    Max,
+    /// `rotate_left(a, b)`.
+    RotateLeft,
+    /// `rotate_right(a, b)`.
+    RotateRight,
+    /// `mul_wide(a, b)`: a multiply at twice the width, in two words.
+    MulWide,
+    /// `add_carry(a, b, carry)`: two adds with their overflow bits.
+    AddCarry,
+    /// `sub_borrow(a, b, borrow)`: two subtracts with their overflow bits.
+    SubBorrow,
 }
 
 impl IntegerRow {
     /// Every row, in order.
-    pub const ALL: [IntegerRow; 25] = [
+    pub const ALL: [IntegerRow; 38] = [
         IntegerRow::AddExact,
         IntegerRow::SubExact,
         IntegerRow::MulExact,
@@ -374,6 +400,19 @@ impl IntegerRow {
         IntegerRow::Convert,
         IntegerRow::ConvertWrap,
         IntegerRow::ConvertChecked,
+        IntegerRow::Not,
+        IntegerRow::Popcount,
+        IntegerRow::Clz,
+        IntegerRow::Ctz,
+        IntegerRow::Bswap,
+        IntegerRow::Bitreverse,
+        IntegerRow::Min,
+        IntegerRow::Max,
+        IntegerRow::RotateLeft,
+        IntegerRow::RotateRight,
+        IntegerRow::MulWide,
+        IntegerRow::AddCarry,
+        IntegerRow::SubBorrow,
     ];
 
     /// The extern of the library it is.
@@ -404,6 +443,19 @@ impl IntegerRow {
             IntegerRow::Convert => Known::MachineConvert,
             IntegerRow::ConvertWrap => Known::MachineConvertWrap,
             IntegerRow::ConvertChecked => Known::MachineConvertChecked,
+            IntegerRow::Not => Known::MachineNot,
+            IntegerRow::Popcount => Known::MachinePopcount,
+            IntegerRow::Clz => Known::MachineClz,
+            IntegerRow::Ctz => Known::MachineCtz,
+            IntegerRow::Bswap => Known::MachineBswap,
+            IntegerRow::Bitreverse => Known::MachineBitreverse,
+            IntegerRow::Min => Known::MachineMin,
+            IntegerRow::Max => Known::MachineMax,
+            IntegerRow::RotateLeft => Known::MachineRotateLeft,
+            IntegerRow::RotateRight => Known::MachineRotateRight,
+            IntegerRow::MulWide => Known::MachineMulWide,
+            IntegerRow::AddCarry => Known::MachineAddCarry,
+            IntegerRow::SubBorrow => Known::MachineSubBorrow,
         }
     }
 
@@ -442,6 +494,21 @@ impl IntegerRow {
             IntegerRow::ShrChecked => IntegerShape::Checked(CheckedOp::ShiftRight),
             IntegerRow::Convert | IntegerRow::ConvertWrap => IntegerShape::Convert,
             IntegerRow::ConvertChecked => IntegerShape::ConvertChecked,
+            IntegerRow::Not => IntegerShape::Unary(UnaryOp::Not),
+            IntegerRow::Popcount => IntegerShape::Unary(UnaryOp::Popcount),
+            IntegerRow::Clz => IntegerShape::Unary(UnaryOp::LeadingZeros),
+            IntegerRow::Ctz => IntegerShape::Unary(UnaryOp::TrailingZeros),
+            IntegerRow::Bswap => IntegerShape::Unary(UnaryOp::SwapBytes),
+            IntegerRow::Bitreverse => IntegerShape::Unary(UnaryOp::ReverseBits),
+            IntegerRow::Min if signed => IntegerShape::Op(IntOp::MinSigned),
+            IntegerRow::Min => IntegerShape::Op(IntOp::MinUnsigned),
+            IntegerRow::Max if signed => IntegerShape::Op(IntOp::MaxSigned),
+            IntegerRow::Max => IntegerShape::Op(IntOp::MaxUnsigned),
+            IntegerRow::RotateLeft => IntegerShape::Op(IntOp::RotateLeft),
+            IntegerRow::RotateRight => IntegerShape::Op(IntOp::RotateRight),
+            IntegerRow::MulWide => IntegerShape::Wide(WideOp::MulWide),
+            IntegerRow::AddCarry => IntegerShape::Wide(WideOp::AddCarry),
+            IntegerRow::SubBorrow => IntegerShape::Wide(WideOp::SubBorrow),
         }
     }
 }
@@ -459,6 +526,10 @@ enum IntegerShape {
     Convert,
     /// One operand, and the variant of the result type.
     ConvertChecked,
+    /// One operand, and a result of its type.
+    Unary(UnaryOp),
+    /// Two or three unsigned operands of one type, and two results of it.
+    Wide(WideOp),
 }
 
 /// Each extern of the library that is not of the integers, and its row.
@@ -1043,6 +1114,17 @@ impl Externs {
                 answer,
             });
         }
+        if let IntegerShape::Unary(op) = shape {
+            agree(rest.is_empty() && signs == [signed] && widths == [ty])?;
+            return Ok(Kind::IntUnary { op, ty });
+        }
+        if let IntegerShape::Wide(op) = shape {
+            // Unsigned only: the width is the one key.
+            let count = if op.carries() { 2 } else { 1 };
+            let same = rest.iter().all(|other| *other == (false, ty));
+            agree(!signed && rest.len() == count && same && signs.is_empty() && widths == [ty])?;
+            return Ok(Kind::IntWide { op, ty });
+        }
         let &[second] = rest else {
             return Err(ask.internal("an operation on integers that does not take two of them"));
         };
@@ -1061,8 +1143,11 @@ impl Externs {
                 checked: self.checked_of(ask, ty)?,
                 answer: ask.answer(ty)?,
             },
-            IntegerShape::Convert | IntegerShape::ConvertChecked => {
-                return Err(ask.internal("a conversion that was not planned as one"));
+            IntegerShape::Convert
+            | IntegerShape::ConvertChecked
+            | IntegerShape::Unary(_)
+            | IntegerShape::Wide(_) => {
+                return Err(ask.internal("an operation that was not planned as one"));
             }
         })
     }
@@ -2327,6 +2412,16 @@ enum Kind {
         op: IntOp,
         ty: Ty,
     },
+    /// One operation on one integer of a type.
+    IntUnary {
+        op: UnaryOp,
+        ty: Ty,
+    },
+    /// One operation on unsigned integers of a type that gives two.
+    IntWide {
+        op: WideOp,
+        ty: Ty,
+    },
     /// One comparison of two integers of a type.
     IntCompare {
         op: Compare,
@@ -2512,6 +2607,33 @@ impl Plan {
                     ty: *ty,
                     a,
                     b,
+                })?)
+            }
+            Kind::IntUnary { op, ty } => {
+                let [a] = out.ones()?;
+                value(out.op(Op::IntUnary {
+                    op: *op,
+                    ty: *ty,
+                    a,
+                })?)
+            }
+            Kind::IntWide { op, ty } => {
+                let (a, b, carry) = match op.carries() {
+                    true => {
+                        let [a, b, carry] = out.ones()?;
+                        (a, b, Some(carry))
+                    }
+                    false => {
+                        let [a, b] = out.ones()?;
+                        (a, b, None)
+                    }
+                };
+                value(out.op(Op::IntWide {
+                    op: *op,
+                    ty: *ty,
+                    a,
+                    b,
+                    carry,
                 })?)
             }
             Kind::IntCompare { op, ty, dec } => {

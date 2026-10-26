@@ -94,6 +94,10 @@
 //! op       ::= "const" NUM                            a 64 bit word
 //!            | "const" int NUM                        an integer of that width
 //!            | "int" intop int VALUE "," VALUE        two integers of one width
+//!            | "unary" unop int VALUE                 one integer
+//!            | "wide" wideop int VALUE "," VALUE [ "," VALUE ]
+//!                                                     two words; the third
+//!                                                     value is a carry
 //!            | "checked" chkop [ "signed" ] int VALUE "," VALUE ":" NAME
 //!            | "compare" cmp int VALUE "," VALUE ":" NAME
 //!            | "convert" [ "signed" ] int "to" int VALUE
@@ -143,6 +147,9 @@
 //! intop    ::= "add" | "addnuw" | "addnsw" | "sub" | "subnuw" | "subnsw"
 //!            | "mul" | "mulnuw" | "mulnsw" | "udiv" | "sdiv" | "urem" | "srem"
 //!            | "and" | "or" | "xor" | "shl" | "lshr" | "ashr"
+//!            | "umin" | "smin" | "umax" | "smax" | "rotl" | "rotr"
+//! unop     ::= "not" | "ctpop" | "ctlz" | "cttz" | "bswap" | "bitreverse"
+//! wideop   ::= "mulwide" | "addcarry" | "subborrow"
 //! chkop    ::= "add" | "sub" | "mul" | "div" | "rem" | "shl" | "shr"
 //! cmp      ::= "ult" | "slt" | "eq"
 //!
@@ -207,8 +214,8 @@ use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
     Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, Declared, DeclaredId,
     End, Export, FuncId, Function, FunctionFacts, Inst, IntOp, Lay, LayoutId, LeavesError, Op,
-    Order, ParamFacts, Program, StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef,
-    VariantId,
+    Order, ParamFacts, Program, StringId, StructDef, Symbol, SymbolId, Ty, UnaryOp, ValueId,
+    VariantDef, VariantId, WideOp,
 };
 
 /// What is wrong with one line of a text program, and where.
@@ -845,6 +852,18 @@ enum RawOp {
         ty: Ty,
         a: Tagged,
         b: Tagged,
+    },
+    IntUnary {
+        op: UnaryOp,
+        ty: Ty,
+        a: Tagged,
+    },
+    IntWide {
+        op: WideOp,
+        ty: Ty,
+        a: Tagged,
+        b: Tagged,
+        carry: Option<Tagged>,
     },
     IntChecked {
         op: CheckedOp,
@@ -1751,6 +1770,39 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             line.punct(",")?;
             let b = line.tagged('v', "a value")?;
             Ok(RawOp::Int { op, ty, a, b })
+        }
+        "unary" => {
+            let at = line.pos();
+            let name = line.word()?;
+            let op = UnaryOp::of_text(&name)
+                .ok_or_else(|| error(at, format!("`{name}` is no operation on one integer")))?;
+            let ty = read_int_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            Ok(RawOp::IntUnary { op, ty, a })
+        }
+        "wide" => {
+            let at = line.pos();
+            let name = line.word()?;
+            let op = WideOp::of_text(&name)
+                .ok_or_else(|| error(at, format!("`{name}` is no operation in two words")))?;
+            let ty = read_int_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let b = line.tagged('v', "a value")?;
+            let carry = match op.carries() {
+                true => {
+                    line.punct(",")?;
+                    Some(line.tagged('v', "a value")?)
+                }
+                false => None,
+            };
+            Ok(RawOp::IntWide {
+                op,
+                ty,
+                a,
+                b,
+                carry,
+            })
         }
         "checked" => {
             let at = line.pos();
@@ -2978,6 +3030,27 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             ty: *ty,
             a: body.value(*a, errors)?,
             b: body.value(*b, errors)?,
+        },
+        RawOp::IntUnary { op, ty, a } => Op::IntUnary {
+            op: *op,
+            ty: *ty,
+            a: body.value(*a, errors)?,
+        },
+        RawOp::IntWide {
+            op,
+            ty,
+            a,
+            b,
+            carry,
+        } => Op::IntWide {
+            op: *op,
+            ty: *ty,
+            a: body.value(*a, errors)?,
+            b: body.value(*b, errors)?,
+            carry: match carry {
+                Some(carry) => Some(body.value(*carry, errors)?),
+                None => None,
+            },
         },
         RawOp::IntChecked {
             op,

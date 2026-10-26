@@ -711,7 +711,9 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 
 | Library | Externs | What they become |
 |---|---|---|
-| `machine` | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`; `add_wrap`, `sub_wrap`, `mul_wrap`; the `_checked` forms of `add`, `sub`, `mul`, `div`, `rem`, `shl`, `shr`; `and`, `or`, `xor`, `shl`, `shr`, `lt`, `eq`; `convert`, `convert_wrap`, `convert_checked` | One instruction on integers. The sign and the width are keys, closed at every instance |
+| `machine` | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`; `add_wrap`, `sub_wrap`, `mul_wrap`; the `_checked` forms of `add`, `sub`, `mul`, `div`, `rem`, `shl`, `shr`; `and`, `or`, `xor`, `shl`, `shr`, `lt`, `eq`; `min`, `max`, `rotate_left`, `rotate_right`; `convert`, `convert_wrap`, `convert_checked` | One instruction on integers, `int`, `checked`, `compare` or `convert`. The sign and the width are keys, closed at every instance |
+| `machine` | `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | `unary`: one instruction on one integer |
+| `machine` | `mul_wide`, `add_carry`, `sub_borrow` | `wide`: one instruction on unsigned integers that gives two, the low word and the high word. The width is the one key |
 | `memory` | `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, `free_libc` | `malloc`, `realloc`, `free` |
 | `memory` | `read`, `move_out`, `write`, and their `_at` forms | A load or a store of each leaf |
 | `memory` | `index`, `slice`, `move_array`, `alloca`, `retype` | An address, `memmove`, an array on the stack, the same address |

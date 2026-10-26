@@ -9779,8 +9779,22 @@ definition and every tracked function. After that:
     zero extension where the source is unsigned and a sign extension where
     it is signed, to a narrower type a truncation, and to a type of the
     same width nothing. `convert_checked` adds the compares of the value
-    with the bounds of the target. Of `memory.lus` it has the loads and
-    stores above;
+    with the bounds of the target. It has the operations called by name,
+    each an instruction or an intrinsic of LLVM at the width: `not` an `xor`
+    with all ones; `popcount`, `clz` and `ctz` are `llvm.ctpop`, and
+    `llvm.ctlz` and `llvm.cttz` told that zero is no poison, so at zero
+    they give the width; `bswap` is `llvm.bswap`, which LLVM has of whole
+    pairs of bytes, so of a `u8` it is the operand; `bitreverse` is
+    `llvm.bitreverse`; `min` and `max` are `llvm.umin`, `llvm.smin`,
+    `llvm.umax` and `llvm.smax`; `rotate_left` and `rotate_right` are
+    `llvm.fshl` and `llvm.fshr` of the operand with itself, which read the
+    count modulo the width; `mul_wide` is a multiply at twice the width of
+    the two operands extended with zeros, cut into its two words, an integer
+    type that never crosses a call; `add_carry` and `sub_borrow` are two of
+    `llvm.uadd.with.overflow` or `llvm.usub.with.overflow`, the second on
+    the carry as a bit, and the carry out is the `or` of their two bits,
+    the shape the code generator makes one add with carry of. Of
+    `memory.lus` it has the loads and stores above;
     `eq_ref`, a comparison of two words; `address`, which is `ptrtoaddr`
     where the LLVM in use has it and `ptrtoint` where it has not, the same
     number; `with_address`, a byte offset by the difference of the two

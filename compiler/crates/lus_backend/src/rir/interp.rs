@@ -1408,6 +1408,33 @@ impl<'a> Machine<'a> {
                     }
                 }
             }
+            Op::IntUnary { op, ty, a } => {
+                let x = self.integer(base, *a, *ty)?;
+                Self::made(*ty, int::unary(*op, *ty, x))?
+            }
+            Op::IntWide {
+                op,
+                ty,
+                a,
+                b,
+                carry,
+            } => {
+                let (x, y) = (self.integer(base, *a, *ty)?, self.integer(base, *b, *ty)?);
+                let c = match carry {
+                    Some(carry) => self.integer(base, *carry, *ty)?,
+                    None => 0,
+                };
+                match int::wide(*op, *ty, x, y, c) {
+                    Ok((low, high)) => {
+                        let values = vec![Self::made(*ty, low)?, Self::made(*ty, high)?];
+                        return self.results(base, inst, values);
+                    }
+                    Err(why) => {
+                        let what = format!("`wide {}` of {x}, {y} and {c} is {why}", op.text());
+                        return Err(self.no_result(frame, what));
+                    }
+                }
+            }
             Op::IntChecked {
                 op,
                 signed,

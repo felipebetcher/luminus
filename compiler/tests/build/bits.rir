@@ -1,0 +1,405 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "every operation was used"
+string s1 = "an operation is wrong"
+
+function examples_dbits_dmain() -> () total {
+b0():
+    v0 = const i16 13330
+    v1 = const i16 11336
+    v2 = const i8 202
+    v3 = const i8 7
+    v4 = const i8 250
+    v5 = slot [i8; 3]
+    v6 = const 0
+    v7 = elemaddr inbounds v5, i8, v6
+    store v7, v2
+    v8 = const 1
+    v9 = elemaddr inbounds v5, i8, v8
+    store v9, v3
+    v10 = const 2
+    v11 = elemaddr inbounds v5, i8, v10
+    store v11, v4
+    v12 = const i16 4660
+    v13 = slot [i16; 1]
+    v14 = const 0
+    v15 = elemaddr inbounds v13, i16, v14
+    store v15, v12
+    v16 = const i32 4660
+    v17 = const i32 2147483649
+    v18 = slot [i32; 2]
+    v19 = const 0
+    v20 = elemaddr inbounds v18, i32, v19
+    store v20, v16
+    v21 = const 1
+    v22 = elemaddr inbounds v18, i32, v21
+    store v22, v17
+    v23 = const 10
+    v24 = const 18446744073709551615
+    v25 = const 1
+    v26 = slot [i64; 3]
+    v27 = const 0
+    v28 = elemaddr inbounds v26, i64, v27
+    store v28, v23
+    v29 = const 1
+    v30 = elemaddr inbounds v26, i64, v29
+    store v30, v24
+    v31 = const 2
+    v32 = elemaddr inbounds v26, i64, v31
+    store v32, v25
+    v33 = const 0
+    v34 = elemaddr inbounds v5, i8, v33
+    v35 = load v34 : i8
+    v36 = const 1
+    v37 = elemaddr inbounds v5, i8, v36
+    v38 = load v37 : i8
+    v39 = const 2
+    v40 = elemaddr inbounds v5, i8, v39
+    v41 = load v40 : i8
+    v42 = const 0
+    v43 = elemaddr inbounds v13, i16, v42
+    v44 = load v43 : i16
+    v45 = const 0
+    v46 = elemaddr inbounds v18, i32, v45
+    v47 = load v46 : i32
+    v48 = const 1
+    v49 = elemaddr inbounds v18, i32, v48
+    v50 = load v49 : i32
+    v51 = const 0
+    v52 = elemaddr inbounds v26, i64, v51
+    v53 = load v52 : i64
+    v54 = const 1
+    v55 = elemaddr inbounds v26, i64, v54
+    v56 = load v55 : i64
+    v57 = const 2
+    v58 = elemaddr inbounds v26, i64, v57
+    v59 = load v58 : i64
+    v60 = call examples_dbits_dwrong(v35, v38, v41, v44, v47, v50, v53, v56, v59)
+    v61 = const 0
+    v62 = compare eq i64 v60, v61 : Dec
+    switch v62 { Yes => b1, No => b2 }
+b1():
+    v63 = string s0
+    v64 = callsymbol puts(v63)
+    jump b3()
+b2():
+    v65 = string s1
+    v66 = callsymbol puts(v65)
+    jump b3()
+b3():
+    return
+}
+
+function examples_dbits_dwrong(v0: i8, v1: i8, v2: i8, v3: i16, v4: i32, v5: i32, v6: i64, v7: i64, v8: i64) -> (i64) total {
+b0(v0: i8, v1: i8, v2: i8, v3: i16, v4: i32, v5: i32, v6: i64, v7: i64, v8: i64):
+    v9 = call examples_dbits_dtwice(v4)
+    v10 = compare ult i8 v1, v0 : Dec
+    switch v10 { Yes => b1, No => b2 }
+b1():
+    v11 = call examples_dbits_dclamp(v2, v1, v0)
+    jump b3(v11)
+b2():
+    v13 = const i8 0
+    jump b3(v13)
+b3(v12: i8):
+    v14 = call examples_dbits_dtally(v0, v1, v2, v0)
+    v15 = const 0
+    v16 = compare eq i64 v6, v15 : Dec
+    switch v16 { Yes => b4, No => b5 }
+b4():
+    v17 = const 0
+    jump b6(v17)
+b5():
+    v19 = call examples_dbits_dnormal(v6)
+    jump b6(v19)
+b6(v18: i64):
+    v20 = const i32 0
+    v21 = compare eq i32 v4, v20 : Dec
+    switch v21 { Yes => b7, No => b8 }
+b7():
+    v22 = const i32 0
+    jump b9(v22)
+b8():
+    v24 = call examples_dbits_dlowest(v4)
+    jump b9(v24)
+b9(v23: i32):
+    v25 = call examples_dbits_dturn(v5)
+    v26, v27 = call examples_dbits_dtens(v7)
+    v28, v29, v30 = call examples_dbits_dadd128(v7, v8, v8, v6)
+    v31, v32, v33 = call examples_dbits_dsub128(v8, v6, v7, v8)
+    v34 = unary bswap i16 v3
+    v35 = unary bitreverse i16 v3
+    v36 = const i32 4660
+    v37 = compare eq i32 v9, v36 : Dec
+    v38 = const i8 202
+    v39 = compare eq i8 v12, v38 : Dec
+    switch v37 { Yes => b10, No => b11 }
+b10():
+    v40 = const 0
+    jump b12(v40)
+b11():
+    v42 = const 1
+    jump b12(v42)
+b12(v41: i64):
+    switch v39 { Yes => b13, No => b14 }
+b13():
+    v43 = const 0
+    jump b15(v43)
+b14():
+    v45 = const 2
+    jump b15(v45)
+b15(v44: i64):
+    v46 = int or i64 v41, v44
+    v47 = const 1
+    v48 = compare eq i64 v14, v47 : Dec
+    switch v48 { Yes => b16, No => b17 }
+b16():
+    v49 = const 0
+    jump b18(v49)
+b17():
+    v51 = const 4
+    jump b18(v51)
+b18(v50: i64):
+    v52 = int or i64 v46, v50
+    v53 = const 11529215046068469760
+    v54 = compare eq i64 v18, v53 : Dec
+    switch v54 { Yes => b19, No => b20 }
+b19():
+    v55 = const 0
+    jump b21(v55)
+b20():
+    v57 = const 8
+    jump b21(v57)
+b21(v56: i64):
+    v58 = int or i64 v52, v56
+    v59 = const i32 1165
+    v60 = compare eq i32 v23, v59 : Dec
+    switch v60 { Yes => b22, No => b23 }
+b22():
+    v61 = const 0
+    jump b24(v61)
+b23():
+    v63 = const 16
+    jump b24(v63)
+b24(v62: i64):
+    v64 = int or i64 v58, v62
+    v65 = const i32 2147483649
+    v66 = compare eq i32 v25, v65 : Dec
+    switch v66 { Yes => b25, No => b26 }
+b25():
+    v67 = const 0
+    jump b27(v67)
+b26():
+    v69 = const 32
+    jump b27(v69)
+b27(v68: i64):
+    v70 = int or i64 v64, v68
+    v71 = const 9
+    v72 = compare eq i64 v27, v71 : Dec
+    switch v72 { Yes => b28, No => b29 }
+b28():
+    v73 = const 0
+    jump b30(v73)
+b29():
+    v75 = const 64
+    jump b30(v75)
+b30(v74: i64):
+    v76 = int or i64 v70, v74
+    v77 = const 18446744073709551606
+    v78 = compare eq i64 v26, v77 : Dec
+    switch v78 { Yes => b31, No => b32 }
+b31():
+    v79 = const 0
+    jump b33(v79)
+b32():
+    v81 = const 128
+    jump b33(v81)
+b33(v80: i64):
+    v82 = int or i64 v76, v80
+    v83 = const 0
+    v84 = compare eq i64 v28, v83 : Dec
+    switch v84 { Yes => b34, No => b35 }
+b34():
+    v85 = const 0
+    jump b36(v85)
+b35():
+    v87 = const 256
+    jump b36(v87)
+b36(v86: i64):
+    v88 = int or i64 v82, v86
+    v89 = const 12
+    v90 = compare eq i64 v29, v89 : Dec
+    switch v90 { Yes => b37, No => b38 }
+b37():
+    v91 = const 0
+    jump b39(v91)
+b38():
+    v93 = const 512
+    jump b39(v93)
+b39(v92: i64):
+    v94 = int or i64 v88, v92
+    v95 = const 2
+    v96 = compare eq i64 v31, v95 : Dec
+    switch v96 { Yes => b40, No => b41 }
+b40():
+    v97 = const 0
+    jump b42(v97)
+b41():
+    v99 = const 1024
+    jump b42(v99)
+b42(v98: i64):
+    v100 = int or i64 v94, v98
+    v101 = const 8
+    v102 = compare eq i64 v32, v101 : Dec
+    switch v102 { Yes => b43, No => b44 }
+b43():
+    v103 = const 0
+    jump b45(v103)
+b44():
+    v105 = const 2048
+    jump b45(v105)
+b45(v104: i64):
+    v106 = int or i64 v100, v104
+    v107 = const i16 13330
+    v108 = compare eq i16 v34, v107 : Dec
+    switch v108 { Yes => b46, No => b47 }
+b46():
+    v109 = const 0
+    jump b48(v109)
+b47():
+    v111 = const 4096
+    jump b48(v111)
+b48(v110: i64):
+    v112 = int or i64 v106, v110
+    v113 = const i16 11336
+    v114 = compare eq i16 v35, v113 : Dec
+    switch v114 { Yes => b49, No => b50 }
+b49():
+    v115 = const 0
+    jump b51(v115)
+b50():
+    v117 = const 8192
+    jump b51(v117)
+b51(v116: i64):
+    v118 = int or i64 v112, v116
+    return v118
+}
+
+function examples_dbits_dtwice(v0: i32) -> (i32) total {
+b0(v0: i32):
+    v1 = unary not i32 v0
+    v2 = unary not i32 v1
+    return v2
+}
+
+function examples_dbits_dclamp(v0: i8, v1: i8, v2: i8) -> (i8) total {
+b0(v0: i8, v1: i8, v2: i8):
+    v3 = int umax i8 v0, v1
+    v4 = int umin i8 v3, v2
+    return v4
+}
+
+function examples_dbits_dtally(v0: i8, v1: i8, v2: i8, v3: i8) -> (i64) total {
+b0(v0: i8, v1: i8, v2: i8, v3: i8):
+    v4 = slot [i8; 4]
+    v5 = const 0
+    v6 = elemaddr inbounds v4, i8, v5
+    store v6, v0
+    v7 = const 1
+    v8 = elemaddr inbounds v4, i8, v7
+    store v8, v1
+    v9 = const 2
+    v10 = elemaddr inbounds v4, i8, v9
+    store v10, v2
+    v11 = const 3
+    v12 = elemaddr inbounds v4, i8, v11
+    store v12, v3
+    v13 = const 0
+    v14 = slot [i64; 9]
+    v15 = const 0
+    v16 = elemaddr inbounds v14, i64, v15
+    store v16, v13
+    v17 = const 1
+    v18 = elemaddr inbounds v14, i64, v17
+    store v18, v13
+    v19 = const 2
+    v20 = elemaddr inbounds v14, i64, v19
+    store v20, v13
+    v21 = const 3
+    v22 = elemaddr inbounds v14, i64, v21
+    store v22, v13
+    v23 = const 4
+    v24 = elemaddr inbounds v14, i64, v23
+    store v24, v13
+    v25 = const 5
+    v26 = elemaddr inbounds v14, i64, v25
+    store v26, v13
+    v27 = const 6
+    v28 = elemaddr inbounds v14, i64, v27
+    store v28, v13
+    v29 = const 7
+    v30 = elemaddr inbounds v14, i64, v29
+    store v30, v13
+    v31 = const 8
+    v32 = elemaddr inbounds v14, i64, v31
+    store v32, v13
+    v33 = const 0
+    v34 = elemaddr inbounds v4, i8, v33
+    v35 = load v34 : i8
+    v36 = unary ctpop i8 v35
+    v37 = convert i8 to i64 v36
+    v38 = const 1
+    v39 = elemaddr inbounds v14, i64, v37
+    store v39, v38
+    v40 = elemaddr inbounds v14, i64, v37
+    v41 = load v40 : i64
+    return v41
+}
+
+function examples_dbits_dnormal(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = unary ctlz i64 v0
+    v2 = int shl i64 v0, v1
+    return v2
+}
+
+function examples_dbits_dlowest(v0: i32) -> (i32) total {
+b0(v0: i32):
+    v1 = unary cttz i32 v0
+    v2 = int lshr i32 v0, v1
+    return v2
+}
+
+function examples_dbits_dturn(v0: i32) -> (i32) total {
+b0(v0: i32):
+    v1 = const i32 13
+    v2 = int rotl i32 v0, v1
+    v3 = const i32 13
+    v4 = int rotr i32 v2, v3
+    return v4
+}
+
+function examples_dbits_dtens(v0: i64) -> (i64, i64) total {
+b0(v0: i64):
+    v1 = const 10
+    v2, v3 = wide mulwide i64 v0, v1
+    return v2, v3
+}
+
+function examples_dbits_dadd128(v0: i64, v1: i64, v2: i64, v3: i64) -> (i64, i64, i64) total {
+b0(v0: i64, v1: i64, v2: i64, v3: i64):
+    v4 = const 0
+    v5, v6 = wide addcarry i64 v0, v2, v4
+    v7, v8 = wide addcarry i64 v1, v3, v6
+    return v5, v7, v8
+}
+
+function examples_dbits_dsub128(v0: i64, v1: i64, v2: i64, v3: i64) -> (i64, i64, i64) total {
+b0(v0: i64, v1: i64, v2: i64, v3: i64):
+    v4 = const 0
+    v5, v6 = wide subborrow i64 v0, v2, v4
+    v7, v8 = wide subborrow i64 v1, v3, v6
+    return v5, v7, v8
+}
+
+main = examples_dbits_dmain

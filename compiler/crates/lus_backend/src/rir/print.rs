@@ -419,6 +419,34 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
                 value_text(*b)
             );
         }
+        Op::IntUnary { op, ty, a } => {
+            let _ = write!(
+                out,
+                "unary {} {} {}",
+                op.text(),
+                ty_text(program, *ty),
+                value_text(*a)
+            );
+        }
+        Op::IntWide {
+            op,
+            ty,
+            a,
+            b,
+            carry,
+        } => {
+            let _ = write!(
+                out,
+                "wide {} {} {}, {}",
+                op.text(),
+                ty_text(program, *ty),
+                value_text(*a),
+                value_text(*b)
+            );
+            if let Some(carry) = carry {
+                let _ = write!(out, ", {}", value_text(*carry));
+            }
+        }
         Op::IntChecked {
             op,
             signed,

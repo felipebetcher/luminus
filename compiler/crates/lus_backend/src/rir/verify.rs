@@ -1656,6 +1656,20 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             body.read(*a, Some(Want::Is(*ty)), site, errors);
             body.read(*b, Some(Want::Is(*ty)), site, errors);
         }
+        Op::IntUnary { ty, a, .. } => {
+            check_integer(*ty, at, errors);
+            body.read(*a, Some(Want::Is(*ty)), site, errors);
+        }
+        Op::IntWide {
+            ty, a, b, carry, ..
+        } => {
+            check_integer(*ty, at, errors);
+            body.read(*a, Some(Want::Is(*ty)), site, errors);
+            body.read(*b, Some(Want::Is(*ty)), site, errors);
+            if let Some(carry) = carry {
+                body.read(*carry, Some(Want::Is(*ty)), site, errors);
+            }
+        }
         Op::IntChecked {
             ty, a, b, option, ..
         } => {

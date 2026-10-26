@@ -6,7 +6,7 @@
 //! with these functions, each on the number its operands are, so that what
 //! it gives is said once and apart from how the emitter writes it.
 
-use super::{CheckedOp, Compare, IntOp, Ty, Wrap};
+use super::{CheckedOp, Compare, IntOp, Ty, UnaryOp, WideOp, Wrap};
 
 /// Why an instruction on integers has no result: the proof its operation
 /// owes did not hold (`lang.md` 2.12).
@@ -18,6 +18,8 @@ pub enum NoResult {
     QuotientDoesNotFit,
     /// A shift by the width or more.
     ShiftPastTheWidth,
+    /// A carry or a borrow that is neither 0 nor 1.
+    CarryPastOne,
 }
 
 impl std::fmt::Display for NoResult {
@@ -26,6 +28,7 @@ impl std::fmt::Display for NoResult {
             NoResult::DivisionByZero => "a division by zero",
             NoResult::QuotientDoesNotFit => "a quotient that does not fit its type",
             NoResult::ShiftPastTheWidth => "a shift by the width of its type or more",
+            NoResult::CarryPastOne => "a carry or a borrow that is neither 0 nor 1",
         })
     }
 }
@@ -128,6 +131,67 @@ pub fn int_op(op: IntOp, ty: Ty, a: u64, b: u64) -> Result<u64, NoResult> {
         IntOp::ShiftRightArithmetic => {
             let by = shift(ty, b)?;
             bits_of(ty, number(ty, true, a) >> by)
+        }
+        IntOp::MinUnsigned => x.min(y),
+        IntOp::MaxUnsigned => x.max(y),
+        IntOp::MinSigned | IntOp::MaxSigned => {
+            let lesser = number(ty, true, a) <= number(ty, true, b);
+            match lesser == (op == IntOp::MinSigned) {
+                true => x,
+                false => y,
+            }
+        }
+        IntOp::RotateLeft | IntOp::RotateRight => {
+            // The count is read unsigned, modulo the width.
+            let bits = width(ty);
+            let by = u32::try_from(y % u64::from(bits)).unwrap_or(0);
+            let left = match op {
+                IntOp::RotateLeft => by,
+                _ => (bits - by) % bits,
+            };
+            let turned = (u128::from(x) << left) | (u128::from(x) >> (bits - left));
+            u64::try_from(turned & u128::from(mask(ty))).unwrap_or(0)
+        }
+    })
+}
+
+/// What a [`UnaryOp`] gives of an integer of a type, as bits.
+pub fn unary(op: UnaryOp, ty: Ty, a: u64) -> u64 {
+    let x = a & mask(ty);
+    // The bits stand at the bottom of the word, with zeros above the width.
+    let unused = 64 - width(ty);
+    match op {
+        UnaryOp::Not => !x & mask(ty),
+        UnaryOp::Popcount => u64::from(x.count_ones()),
+        UnaryOp::LeadingZeros => u64::from(x.leading_zeros() - unused),
+        UnaryOp::TrailingZeros => u64::from(x.trailing_zeros().min(width(ty))),
+        UnaryOp::SwapBytes => x.swap_bytes() >> unused,
+        UnaryOp::ReverseBits => x.reverse_bits() >> unused,
+    }
+}
+
+/// What a [`WideOp`] gives of unsigned integers of a type: the low word and
+/// the high word, the carry out or the borrow out.
+pub fn wide(op: WideOp, ty: Ty, a: u64, b: u64, carry: u64) -> Result<(u64, u64), NoResult> {
+    let (x, y, c) = (
+        u128::from(a & mask(ty)),
+        u128::from(b & mask(ty)),
+        u128::from(carry & mask(ty)),
+    );
+    if op != WideOp::MulWide && c > 1 {
+        return Err(NoResult::CarryPastOne);
+    }
+    let bits = width(ty);
+    let low = |whole: u128| u64::try_from(whole & u128::from(mask(ty))).unwrap_or(0);
+    let high = |whole: u128| u64::try_from(whole >> bits).unwrap_or(0);
+    Ok(match op {
+        WideOp::MulWide => (low(x * y), high(x * y)),
+        WideOp::AddCarry => (low(x + y + c), high(x + y + c)),
+        // Below zero the difference borrows one past the width.
+        WideOp::SubBorrow => {
+            let borrows = x < y + c;
+            let whole = (x + (u128::from(borrows) << bits)) - (y + c);
+            (low(whole), u64::from(borrows))
         }
     })
 }

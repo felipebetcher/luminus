@@ -180,11 +180,23 @@ pub enum IntOp {
     /// `a >> b` with the sign from above. A proof says `b`, read unsigned,
     /// is below the width.
     ShiftRightArithmetic,
+    /// The lesser of two unsigned numbers.
+    MinUnsigned,
+    /// The lesser of two signed numbers.
+    MinSigned,
+    /// The greater of two unsigned numbers.
+    MaxUnsigned,
+    /// The greater of two signed numbers.
+    MaxSigned,
+    /// The bits of `a` turned left by `b`, read unsigned, modulo the width.
+    RotateLeft,
+    /// The bits of `a` turned right by `b`, read unsigned, modulo the width.
+    RotateRight,
 }
 
 impl IntOp {
     /// Every operation, in the order above.
-    pub const ALL: [IntOp; 19] = [
+    pub const ALL: [IntOp; 25] = [
         IntOp::Add(Wrap::May),
         IntOp::Add(Wrap::NotUnsigned),
         IntOp::Add(Wrap::NotSigned),
@@ -204,6 +216,12 @@ impl IntOp {
         IntOp::ShiftLeft,
         IntOp::ShiftRightLogical,
         IntOp::ShiftRightArithmetic,
+        IntOp::MinUnsigned,
+        IntOp::MinSigned,
+        IntOp::MaxUnsigned,
+        IntOp::MaxSigned,
+        IntOp::RotateLeft,
+        IntOp::RotateRight,
     ];
 
     /// How the text form writes it.
@@ -228,12 +246,102 @@ impl IntOp {
             IntOp::ShiftLeft => "shl",
             IntOp::ShiftRightLogical => "lshr",
             IntOp::ShiftRightArithmetic => "ashr",
+            IntOp::MinUnsigned => "umin",
+            IntOp::MinSigned => "smin",
+            IntOp::MaxUnsigned => "umax",
+            IntOp::MaxSigned => "smax",
+            IntOp::RotateLeft => "rotl",
+            IntOp::RotateRight => "rotr",
         }
     }
 
     /// The operation the text form writes so, if it is one.
     pub fn of_text(text: &str) -> Option<IntOp> {
         IntOp::ALL.into_iter().find(|op| op.text() == text)
+    }
+}
+
+/// What an [`Op::IntUnary`] computes of one integer. None reads a sign.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum UnaryOp {
+    /// Every bit flipped.
+    Not,
+    /// How many bits are ones.
+    Popcount,
+    /// How many zeros stand above the highest one: the width at zero.
+    LeadingZeros,
+    /// How many zeros stand below the lowest one: the width at zero.
+    TrailingZeros,
+    /// The bytes in the other order. Of one byte it is that byte.
+    SwapBytes,
+    /// The bits in the other order.
+    ReverseBits,
+}
+
+impl UnaryOp {
+    /// Every operation, in the order above.
+    pub const ALL: [UnaryOp; 6] = [
+        UnaryOp::Not,
+        UnaryOp::Popcount,
+        UnaryOp::LeadingZeros,
+        UnaryOp::TrailingZeros,
+        UnaryOp::SwapBytes,
+        UnaryOp::ReverseBits,
+    ];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            UnaryOp::Not => "not",
+            UnaryOp::Popcount => "ctpop",
+            UnaryOp::LeadingZeros => "ctlz",
+            UnaryOp::TrailingZeros => "cttz",
+            UnaryOp::SwapBytes => "bswap",
+            UnaryOp::ReverseBits => "bitreverse",
+        }
+    }
+
+    /// The operation the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<UnaryOp> {
+        UnaryOp::ALL.into_iter().find(|op| op.text() == text)
+    }
+}
+
+/// What an [`Op::IntWide`] computes of unsigned integers of one width: a
+/// result of twice the width, as its low word and its high word.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum WideOp {
+    /// `a * b`: the low word and the high word of the product.
+    MulWide,
+    /// `a + b + carry`: the sum modulo the width, and the carry out. A proof
+    /// says `carry` is 0 or 1.
+    AddCarry,
+    /// `a - b - borrow`: the difference modulo the width, and the borrow
+    /// out. A proof says `borrow` is 0 or 1.
+    SubBorrow,
+}
+
+impl WideOp {
+    /// Every operation, in the order above.
+    pub const ALL: [WideOp; 3] = [WideOp::MulWide, WideOp::AddCarry, WideOp::SubBorrow];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            WideOp::MulWide => "mulwide",
+            WideOp::AddCarry => "addcarry",
+            WideOp::SubBorrow => "subborrow",
+        }
+    }
+
+    /// The operation the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<WideOp> {
+        WideOp::ALL.into_iter().find(|op| op.text() == text)
+    }
+
+    /// True when it takes a carry or a borrow after its two operands.
+    pub fn carries(self) -> bool {
+        self != WideOp::MulWide
     }
 }
 
@@ -806,6 +914,29 @@ pub enum Op {
         a: ValueId,
         /// The right operand.
         b: ValueId,
+    },
+    /// One operation on one integer of the type `ty`, which gives a second.
+    IntUnary {
+        /// What is computed.
+        op: UnaryOp,
+        /// The integer type of the operand and of the result.
+        ty: Ty,
+        /// The operand.
+        a: ValueId,
+    },
+    /// One operation on unsigned integers of the type `ty` that gives two:
+    /// the low word and the high word of a result of twice the width.
+    IntWide {
+        /// What is computed.
+        op: WideOp,
+        /// The integer type of every operand and of both results.
+        ty: Ty,
+        /// The left operand.
+        a: ValueId,
+        /// The right operand.
+        b: ValueId,
+        /// The carry or the borrow, of an operation that takes one.
+        carry: Option<ValueId>,
     },
     /// One operation on two integers of the type `ty` that decides, when
     /// the program runs, what the operation owes: constructor 0 holds the
@@ -1568,7 +1699,8 @@ impl Program {
         let one = |ty: Ty| Some(vec![ty]);
         match op {
             Op::ConstI64(_) | Op::SizeOf(_) => one(Ty::I64),
-            Op::Const { ty, .. } | Op::Int { ty, .. } => one(*ty),
+            Op::Const { ty, .. } | Op::Int { ty, .. } | Op::IntUnary { ty, .. } => one(*ty),
+            Op::IntWide { ty, .. } => Some(vec![*ty, *ty]),
             Op::Convert { to, .. } => one(*to),
             Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
                 one(Ty::Variant(*option))

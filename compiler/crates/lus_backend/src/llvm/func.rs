@@ -36,7 +36,9 @@ use crate::llvm::facts::{
     function_attributes, parameter_attributes, powers_of_two, proof_facts_written, result_address,
     result_attributes,
 };
-use crate::llvm::intrinsic::{Checked, Intrinsic, Sign, Used, Width, checked_overflow};
+use crate::llvm::intrinsic::{
+    Checked, Intrinsic, OnBits, Sign, Used, Width, checked_overflow, on_bits,
+};
 use crate::llvm::memory::{At, Mem, Step, align_of, elem_addr, field_addr, splits};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
@@ -51,7 +53,7 @@ use crate::rir::int::{number, range};
 use crate::rir::verify::{Dominators, successors};
 use crate::rir::{
     Block, BlockId, CArg, CType, CheckedOp, End, FuncId, Function, Inst, IntOp, Lay, Op, Order,
-    Program, Symbol, SymbolId, Ty, ValueId, VariantId, Wrap,
+    Program, Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap,
 };
 
 /// What the module gathers while its functions are written: everything that is
@@ -458,7 +460,9 @@ impl<'a> Func<'a> {
                 .ok_or_else(|| self.broken("a power of two at no width"))?;
             let operand = self.operand(value)?;
             let (count, one) = (self.names.take(), self.names.take());
-            self.collected.intrinsics.add(Intrinsic::Ctpop(width));
+            self.collected
+                .intrinsics
+                .add(Intrinsic::Integer(OnBits::Ctpop, width));
             self.collected.intrinsics.add(Intrinsic::Assume);
             let kind = width.text();
             let _ = writeln!(
@@ -582,6 +586,14 @@ impl<'a> Func<'a> {
             | Op::SizeOf(_)
             | Op::Make { .. } => Ok(()),
             Op::Int { op, ty, a, b } => self.int(out, inst, *op, *ty, *a, *b),
+            Op::IntUnary { op, ty, a } => self.int_unary(out, inst, *op, *ty, *a),
+            Op::IntWide {
+                op,
+                ty,
+                a,
+                b,
+                carry,
+            } => self.int_wide(out, inst, (*op, *ty), (*a, *b, *carry)),
             Op::IntChecked {
                 op,
                 signed,
@@ -966,6 +978,34 @@ impl<'a> Func<'a> {
             Wrap::NotSigned if proof_facts_written(self.options) => " nsw",
             _ => "",
         };
+        // The order and the rotations are intrinsics. A rotation is a funnel
+        // shift of the operand with itself, which reads its count modulo
+        // the width.
+        let intrinsic = match op {
+            IntOp::MinUnsigned => Some((OnBits::Umin, false)),
+            IntOp::MinSigned => Some((OnBits::Smin, false)),
+            IntOp::MaxUnsigned => Some((OnBits::Umax, false)),
+            IntOp::MaxSigned => Some((OnBits::Smax, false)),
+            IntOp::RotateLeft => Some((OnBits::Fshl, true)),
+            IntOp::RotateRight => Some((OnBits::Fshr, true)),
+            _ => None,
+        };
+        if let Some((which, twice)) = intrinsic {
+            let width = self.width_of(ty, "int")?;
+            let operands: &[&str] = match twice {
+                true => &[&left, &left, &right],
+                false => &[&left, &right],
+            };
+            let into = format!("%v{result}");
+            on_bits(
+                out,
+                &mut self.collected.intrinsics,
+                (which, width),
+                operands,
+                &into,
+            );
+            return Ok(());
+        }
         let (name, flag) = match op {
             IntOp::Add(wrap) => ("add", flag(wrap)),
             IntOp::Sub(wrap) => ("sub", flag(wrap)),
@@ -980,8 +1020,147 @@ impl<'a> Func<'a> {
             IntOp::ShiftLeft => ("shl", ""),
             IntOp::ShiftRightLogical => ("lshr", ""),
             IntOp::ShiftRightArithmetic => ("ashr", ""),
+            IntOp::MinUnsigned
+            | IntOp::MinSigned
+            | IntOp::MaxUnsigned
+            | IntOp::MaxSigned
+            | IntOp::RotateLeft
+            | IntOp::RotateRight => return Err(self.broken("an intrinsic that was not written")),
         };
         let _ = writeln!(out, "  %v{result} = {name}{flag} {kind} {left}, {right}");
+        Ok(())
+    }
+
+    /// The intrinsic width of an integer type.
+    fn width_of(&self, ty: Ty, what: &str) -> Result<Width, EmitError> {
+        ty.bits()
+            .and_then(Width::of_bits)
+            .ok_or_else(|| self.broken(format!("`{what}` is on integers, and {ty:?} is none")))
+    }
+
+    /// One operation on one integer. Flipping every bit is an `xor` with
+    /// all ones, and the bytes of one byte are that byte: LLVM has `bswap`
+    /// of whole pairs of bytes only.
+    fn int_unary(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        op: UnaryOp,
+        ty: Ty,
+        a: ValueId,
+    ) -> Result<(), EmitError> {
+        let result = self.one_result(inst)?;
+        let kind = self.integer(ty, "unary")?;
+        self.wants(a, ty, "unary")?;
+        let operand = self.operand(a)?;
+        let which = match op {
+            UnaryOp::Not => {
+                let _ = writeln!(out, "  %v{result} = xor {kind} {operand}, -1");
+                return Ok(());
+            }
+            UnaryOp::SwapBytes if ty == Ty::I8 => {
+                let _ = writeln!(out, "  %v{result} = bitcast {kind} {operand} to {kind}");
+                return Ok(());
+            }
+            UnaryOp::Popcount => OnBits::Ctpop,
+            UnaryOp::LeadingZeros => OnBits::Ctlz,
+            UnaryOp::TrailingZeros => OnBits::Cttz,
+            UnaryOp::SwapBytes => OnBits::Bswap,
+            UnaryOp::ReverseBits => OnBits::Bitreverse,
+        };
+        let width = self.width_of(ty, "unary")?;
+        let into = format!("%v{result}");
+        on_bits(
+            out,
+            &mut self.collected.intrinsics,
+            (which, width),
+            &[&operand],
+            &into,
+        );
+        Ok(())
+    }
+
+    /// One operation on unsigned integers of one width that gives two
+    /// words. The whole product is a multiply at twice the width, which
+    /// LLVM has inside a function and never across a call. A sum with a
+    /// carry is two adds with their overflow bits, whose carry in is a bit:
+    /// the shape the code generator makes one add with carry of.
+    fn int_wide(
+        &mut self,
+        out: &mut String,
+        inst: &Inst,
+        (op, ty): (WideOp, Ty),
+        (a, b, carry): (ValueId, ValueId, Option<ValueId>),
+    ) -> Result<(), EmitError> {
+        let [low, high] = inst.results.as_slice() else {
+            return Err(self.broken(format!(
+                "this wide defines two values and {} are named",
+                inst.results.len()
+            )));
+        };
+        let (low, high) = (format!("%v{}", low.index()), format!("%v{}", high.index()));
+        let kind = self.integer(ty, "wide")?;
+        let width = self.width_of(ty, "wide")?;
+        let bits = ty.bits().unwrap_or(64);
+        self.wants(a, ty, "wide")?;
+        self.wants(b, ty, "wide")?;
+        let (left, right) = (self.operand(a)?, self.operand(b)?);
+        let checked = match op {
+            WideOp::MulWide => {
+                let double = format!("i{}", 2 * bits);
+                let (x, y, product, upper) = (
+                    self.names.take(),
+                    self.names.take(),
+                    self.names.take(),
+                    self.names.take(),
+                );
+                let _ = writeln!(out, "  {x} = zext {kind} {left} to {double}");
+                let _ = writeln!(out, "  {y} = zext {kind} {right} to {double}");
+                let _ = writeln!(out, "  {product} = mul nuw {double} {x}, {y}");
+                let _ = writeln!(out, "  {low} = trunc {double} {product} to {kind}");
+                let _ = writeln!(out, "  {upper} = lshr {double} {product}, {bits}");
+                let _ = writeln!(out, "  {high} = trunc {double} {upper} to {kind}");
+                return Ok(());
+            }
+            WideOp::AddCarry => Checked::Add,
+            WideOp::SubBorrow => Checked::Sub,
+        };
+        let Some(carry) = carry else {
+            return Err(self.broken("a wide that carries has no carry"));
+        };
+        self.wants(carry, ty, "wide")?;
+        let carry = self.operand(carry)?;
+        // The carry is 0 or 1, as a proof says: its low bit is all of it.
+        let (bit, word, first, out_bit) = (
+            self.names.take(),
+            self.names.take(),
+            self.names.take(),
+            self.names.take(),
+        );
+        let (first_wrapped, second_wrapped) = (self.names.take(), self.names.take());
+        let _ = writeln!(out, "  {bit} = trunc {kind} {carry} to i1");
+        let _ = writeln!(out, "  {word} = zext i1 {bit} to {kind}");
+        let intrinsic = Intrinsic::Overflow(checked, Sign::Unsigned, width);
+        let used = &mut self.collected.intrinsics;
+        checked_overflow(
+            out,
+            &mut self.names,
+            used,
+            intrinsic,
+            (&left, &right),
+            (&first, &first_wrapped),
+        );
+        checked_overflow(
+            out,
+            &mut self.names,
+            used,
+            intrinsic,
+            (&first, &word),
+            (&low, &second_wrapped),
+        );
+        // Of the two steps one at most wraps.
+        let _ = writeln!(out, "  {out_bit} = or i1 {first_wrapped}, {second_wrapped}");
+        let _ = writeln!(out, "  {high} = zext i1 {out_bit} to {kind}");
         Ok(())
     }
 

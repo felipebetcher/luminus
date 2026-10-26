@@ -15,8 +15,9 @@ pub enum Intrinsic {
     /// subtract or a multiply and whether it fits, of unsigned or of signed
     /// numbers, at one of the four widths.
     Overflow(Checked, Sign, Width),
-    /// `llvm.ctpop.i64` and its like: how many bits of an integer are ones.
-    Ctpop(Width),
+    /// `llvm.ctpop.i64` and its like: an intrinsic of one integer type that
+    /// gives one of that type, at one of the four widths.
+    Integer(OnBits, Width),
     /// `llvm.assume`: a condition a proof says holds.
     Assume,
     /// `llvm.stacksave.p0`: the stack pointer before a block that makes an
@@ -94,7 +95,7 @@ impl Intrinsic {
                 };
                 format!("llvm.{sign}{}.with.overflow.{}", which.text(), width.text())
             }
-            Intrinsic::Ctpop(width) => format!("llvm.ctpop.{}", width.text()),
+            Intrinsic::Integer(which, width) => format!("llvm.{}.{}", which.text(), width.text()),
             Intrinsic::Assume => "llvm.assume".to_string(),
             Intrinsic::StackSave => "llvm.stacksave.p0".to_string(),
             Intrinsic::StackRestore => "llvm.stackrestore.p0".to_string(),
@@ -112,9 +113,13 @@ impl Intrinsic {
                 let kind = width.text();
                 format!("declare {{ {kind}, i1 }} @{}({kind}, {kind})", self.name())
             }
-            Intrinsic::Ctpop(width) => {
+            Intrinsic::Integer(which, width) => {
                 let kind = width.text();
-                format!("declare {kind} @{}({kind})", self.name())
+                let mut params = vec![kind; which.operands()];
+                if which.asks_zero() {
+                    params.push("i1");
+                }
+                format!("declare {kind} @{}({})", self.name(), params.join(", "))
             }
             Intrinsic::Assume => "declare void @llvm.assume(i1 noundef)".to_string(),
             Intrinsic::StackSave => "declare ptr @llvm.stacksave.p0()".to_string(),
@@ -190,6 +195,97 @@ impl Checked {
             Checked::Mul => "mul",
         }
     }
+}
+
+/// An intrinsic of one integer type that gives one of that type.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum OnBits {
+    /// How many bits are ones.
+    Ctpop,
+    /// How many zeros stand above the highest one.
+    Ctlz,
+    /// How many zeros stand below the lowest one.
+    Cttz,
+    /// The bytes in the other order. LLVM has it of a width of whole pairs
+    /// of bytes only.
+    Bswap,
+    /// The bits in the other order.
+    Bitreverse,
+    /// The lesser of two unsigned numbers.
+    Umin,
+    /// The lesser of two signed numbers.
+    Smin,
+    /// The greater of two unsigned numbers.
+    Umax,
+    /// The greater of two signed numbers.
+    Smax,
+    /// The high word of two words shifted left, modulo the width: a
+    /// rotation left where both words are one.
+    Fshl,
+    /// The low word of two words shifted right, modulo the width.
+    Fshr,
+}
+
+impl OnBits {
+    /// How the name of its intrinsic writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            OnBits::Ctpop => "ctpop",
+            OnBits::Ctlz => "ctlz",
+            OnBits::Cttz => "cttz",
+            OnBits::Bswap => "bswap",
+            OnBits::Bitreverse => "bitreverse",
+            OnBits::Umin => "umin",
+            OnBits::Smin => "smin",
+            OnBits::Umax => "umax",
+            OnBits::Smax => "smax",
+            OnBits::Fshl => "fshl",
+            OnBits::Fshr => "fshr",
+        }
+    }
+
+    /// How many integers it takes.
+    pub fn operands(self) -> usize {
+        match self {
+            OnBits::Ctpop | OnBits::Ctlz | OnBits::Cttz | OnBits::Bswap | OnBits::Bitreverse => 1,
+            OnBits::Umin | OnBits::Smin | OnBits::Umax | OnBits::Smax => 2,
+            OnBits::Fshl | OnBits::Fshr => 3,
+        }
+    }
+
+    /// True for the two counts of zeros, which take a bit after their
+    /// operand: whether a zero operand gives poison.
+    pub fn asks_zero(self) -> bool {
+        matches!(self, OnBits::Ctlz | OnBits::Cttz)
+    }
+}
+
+/// Writes an intrinsic of one integer type and binds what it gives to
+/// `into`. A count of zeros is asked with `false`: at zero it is the width,
+/// as `clz` and `ctz` of `machine.lus` are.
+pub fn on_bits(
+    out: &mut String,
+    used: &mut Used,
+    (which, width): (OnBits, Width),
+    operands: &[&str],
+    into: &str,
+) {
+    let kind = width.text();
+    let mut args: Vec<String> = operands
+        .iter()
+        .map(|operand| format!("{kind} {operand}"))
+        .collect();
+    if which.asks_zero() {
+        args.push("i1 false".to_string());
+    }
+    let intrinsic = Intrinsic::Integer(which, width);
+    used.add(intrinsic);
+    let _ = writeln!(
+        out,
+        "  {into} = call {kind} @{}({})",
+        intrinsic.name(),
+        args.join(", ")
+    );
 }
 
 /// Writes an overflow intrinsic and binds its two halves. `operands` are

@@ -41,7 +41,7 @@ use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::{RirErrorKind, verify};
 use lus_backend::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, Datum, End, FuncId, IntOp, Lay, Op, Program,
-    StringId, SymbolId, Ty, ValueId, VariantId, Wrap,
+    StringId, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap,
 };
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{Class, GlobalId, Lvl, Name, Origin};
@@ -180,6 +180,8 @@ fn ran_both_ways(program: &Program, name: &str) -> String {
 enum Expect {
     /// These bits.
     Bits(u64),
+    /// The two words of an instruction that gives two.
+    Words(u64, u64),
     /// The answer of a comparison.
     Holds(bool),
     /// A checked operation has no result here.
@@ -188,12 +190,16 @@ enum Expect {
     NotRun,
 }
 
-/// One instruction on two integers.
+/// One instruction on two integers. An instruction on one reads the first
+/// alone, and one that gives two words takes a carry of 0 or 1 where it
+/// takes one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Binary {
     Int(IntOp),
     Checked(CheckedOp, bool),
     Compare(Compare),
+    Unary(UnaryOp),
+    Wide(WideOp, u64),
 }
 
 impl Binary {
@@ -204,6 +210,8 @@ impl Binary {
             Binary::Checked(op, true) => format!("checked {} signed", op.text()),
             Binary::Checked(op, false) => format!("checked {}", op.text()),
             Binary::Compare(op) => format!("compare {}", op.text()),
+            Binary::Unary(op) => format!("unary {}", op.text()),
+            Binary::Wide(op, carry) => format!("wide {} carry {carry}", op.text()),
         }
     }
 
@@ -215,7 +223,19 @@ impl Binary {
             found.push(Binary::Checked(op, true));
         }
         found.extend(Compare::ALL.into_iter().map(Binary::Compare));
+        found.extend(UnaryOp::ALL.into_iter().map(Binary::Unary));
+        for op in WideOp::ALL {
+            found.push(Binary::Wide(op, 0));
+            if op.carries() {
+                found.push(Binary::Wide(op, 1));
+            }
+        }
         found
+    }
+
+    /// True for an instruction that reads its first operand alone.
+    fn unary(self) -> bool {
+        matches!(self, Binary::Unary(_))
     }
 }
 
@@ -241,7 +261,38 @@ macro_rules! oracle {
                 None => Expect::Nothing,
             };
             let count = count_of(ub as u64);
+            let width = <$unsigned>::BITS;
+            // The count of a rotation is read unsigned, modulo the width.
+            let turn = (ub % (width as $unsigned)) as u32;
+            let words = |whole: u128, high: u128| {
+                Expect::Words(whole as $unsigned as u64, high as $unsigned as u64)
+            };
+            let (wa, wb) = (ua as u128, ub as u128);
             match op {
+                Binary::Int(IntOp::MinUnsigned) => Expect::Bits(ua.min(ub) as u64),
+                Binary::Int(IntOp::MaxUnsigned) => Expect::Bits(ua.max(ub) as u64),
+                Binary::Int(IntOp::MinSigned) => Expect::Bits(ia.min(ib) as $unsigned as u64),
+                Binary::Int(IntOp::MaxSigned) => Expect::Bits(ia.max(ib) as $unsigned as u64),
+                Binary::Int(IntOp::RotateLeft) => Expect::Bits(ua.rotate_left(turn) as u64),
+                Binary::Int(IntOp::RotateRight) => Expect::Bits(ua.rotate_right(turn) as u64),
+                Binary::Unary(UnaryOp::Not) => Expect::Bits((!ua) as u64),
+                Binary::Unary(UnaryOp::Popcount) => Expect::Bits(u64::from(ua.count_ones())),
+                Binary::Unary(UnaryOp::LeadingZeros) => Expect::Bits(u64::from(ua.leading_zeros())),
+                Binary::Unary(UnaryOp::TrailingZeros) => {
+                    Expect::Bits(u64::from(ua.trailing_zeros()))
+                }
+                Binary::Unary(UnaryOp::SwapBytes) => Expect::Bits(ua.swap_bytes() as u64),
+                Binary::Unary(UnaryOp::ReverseBits) => Expect::Bits(ua.reverse_bits() as u64),
+                Binary::Wide(WideOp::MulWide, _) => words(wa * wb, (wa * wb) >> width),
+                Binary::Wide(WideOp::AddCarry, carry) => {
+                    let sum = wa + wb + u128::from(carry);
+                    words(sum, sum >> width)
+                }
+                Binary::Wide(WideOp::SubBorrow, borrow) => {
+                    let (diff, borrows) = ua.overflowing_sub(ub);
+                    let (diff, again) = diff.overflowing_sub(borrow as $unsigned);
+                    words(u128::from(diff), u128::from(borrows || again))
+                }
                 Binary::Int(IntOp::Add(Wrap::May)) => Expect::Bits(ua.wrapping_add(ub) as u64),
                 Binary::Int(IntOp::Sub(Wrap::May)) => Expect::Bits(ua.wrapping_sub(ub) as u64),
                 Binary::Int(IntOp::Mul(Wrap::May)) => Expect::Bits(ua.wrapping_mul(ub) as u64),
@@ -608,6 +659,9 @@ fn binary_checks(builder: &mut Builder, named: &Named, ty: Ty) -> FuncId {
     for op in Binary::all() {
         for (a, x) in values.iter().enumerate() {
             for (b, y) in values.iter().enumerate() {
+                if op.unary() && b > 0 {
+                    continue;
+                }
                 let expect = expect(ty, op, *x, *y);
                 if expect == Expect::NotRun {
                     continue;
@@ -655,6 +709,27 @@ fn binary_checks(builder: &mut Builder, named: &Named, ty: Ty) -> FuncId {
                     _ => None,
                 };
                 must_decide(f, named, at, (ty, found, want), case.message)
+            }
+            (Binary::Unary(op), Expect::Bits(bits)) => {
+                let found = one(f, Op::IntUnary { op, ty, a });
+                must_be(f, named, at, (ty, found, bits), case.message)
+            }
+            (Binary::Wide(op, carry), Expect::Words(low, high)) => {
+                let carry = match op.carries() {
+                    true => Some(one(f, Op::Const { ty, bits: carry })),
+                    false => None,
+                };
+                let found = f
+                    .op(Op::IntWide {
+                        op,
+                        ty,
+                        a,
+                        b,
+                        carry,
+                    })
+                    .expect("an instruction");
+                let next = must_be(f, named, at, (ty, found[0], low), case.message);
+                must_be(f, named, next, (ty, found[1], high), case.message)
             }
             (Binary::Compare(op), Expect::Holds(holds)) => {
                 let found = one(
@@ -1471,6 +1546,15 @@ impl Rows {
             terms.push((format!("Result({name})"), b.app(head, &[integer, fact])));
             let head = b.type_con(option);
             terms.push((format!("Option({name})"), b.app(head, &[integer])));
+            // Two words of the type, as `mul_wide` and `add_carry` give
+            // them: a record of two leaves.
+            let words = b.declare_type_of(&format!("Words_{name}"), &[], &[], Some(Class::Many));
+            let fields = [
+                b.written(Written::None, "low", integer),
+                b.written(Written::None, "high", integer),
+            ];
+            b.declare_ctor(words, "Words", &fields, &[]);
+            terms.push((format!("Words({name})"), b.type_con(words)));
         }
         // extern Unaligned: function (T: * Type) -> * Type; of bytes.lus,
         // and Packet = type { Packet(tag: u8, value: Unaligned(u32), tail:
@@ -1740,6 +1824,16 @@ fn binary_rows(signed: bool) -> Vec<(IntegerRow, Binary)> {
         (IntegerRow::And, Binary::Int(IntOp::And)),
         (IntegerRow::Or, Binary::Int(IntOp::Or)),
         (IntegerRow::Xor, Binary::Int(IntOp::Xor)),
+        (
+            IntegerRow::Min,
+            Binary::Int(by_sign(IntOp::MinUnsigned, IntOp::MinSigned)),
+        ),
+        (
+            IntegerRow::Max,
+            Binary::Int(by_sign(IntOp::MaxUnsigned, IntOp::MaxSigned)),
+        ),
+        (IntegerRow::RotateLeft, Binary::Int(IntOp::RotateLeft)),
+        (IntegerRow::RotateRight, Binary::Int(IntOp::RotateRight)),
         (IntegerRow::Shl, Binary::Int(IntOp::ShiftLeft)),
         (
             IntegerRow::Shr,
@@ -1872,6 +1966,7 @@ fn binary_row_functions(rows: &mut Rows) -> Vec<RowFunction> {
                 Binary::Int(_) => rows.integer(kind),
                 Binary::Compare(_) => rows.value("Dec"),
                 Binary::Checked(..) => rows.value(&format!("Result({})", kind_text(kind))),
+                Binary::Unary(_) | Binary::Wide(..) => panic!("{op:?} is no row on two"),
             };
             let leaves = rows.leaves(&result);
             let plan = rows.binary(row, kind, &result);
@@ -1941,7 +2036,7 @@ fn the_eight_integer_types_are_one_leaf_each_of_their_width() {
 fn each_row_on_two_integers_is_the_one_instruction_its_keys_choose() {
     let mut rows = Rows::new();
     let functions = binary_row_functions(&mut rows);
-    assert_eq!(functions.len(), 22 * 8);
+    assert_eq!(functions.len(), 26 * 8);
     let program = finished(rows, None);
     checked_text(&program);
     for found in &functions {
@@ -1976,6 +2071,7 @@ fn each_row_on_two_integers_is_the_one_instruction_its_keys_choose() {
                     .count();
                 assert_eq!((ops.len(), makes), (3, 2), "{said}");
             }
+            Binary::Unary(_) | Binary::Wide(..) => panic!("{said} is no row on two"),
         }
     }
 }
@@ -2049,6 +2145,7 @@ fn every_row_on_two_integers_agrees_with_rust_interpreted_and_built() {
                     next
                 }
                 Expect::NotRun => at,
+                Expect::Words(..) => panic!("{message:?} gives two words"),
             };
         }
         f.end(End::Return(Vec::new())).expect("a return");
@@ -2058,6 +2155,184 @@ fn every_row_on_two_integers_agrees_with_rust_interpreted_and_built() {
     let (_, builder) = rows.table.into_parts();
     let program = with_main(builder, &checks);
     assert_eq!(ran_both_ways(&program, "rows"), "exit 0\n");
+}
+
+/// The rows on one integer, each with its instruction.
+fn unary_rows() -> Vec<(IntegerRow, UnaryOp)> {
+    vec![
+        (IntegerRow::Not, UnaryOp::Not),
+        (IntegerRow::Popcount, UnaryOp::Popcount),
+        (IntegerRow::Clz, UnaryOp::LeadingZeros),
+        (IntegerRow::Ctz, UnaryOp::TrailingZeros),
+        (IntegerRow::Bswap, UnaryOp::SwapBytes),
+        (IntegerRow::Bitreverse, UnaryOp::ReverseBits),
+    ]
+}
+
+/// The rows on unsigned integers that give two words.
+fn wide_rows() -> Vec<(IntegerRow, WideOp)> {
+    vec![
+        (IntegerRow::MulWide, WideOp::MulWide),
+        (IntegerRow::AddCarry, WideOp::AddCarry),
+        (IntegerRow::SubBorrow, WideOp::SubBorrow),
+    ]
+}
+
+/// One function of each row on one integer at every sign and width, and of
+/// each row in two words at every unsigned width. A row in two words with
+/// a carry takes it as its third parameter.
+fn named_row_functions(rows: &mut Rows) -> Vec<RowFunction> {
+    let mut planned = Vec::new();
+    for kind in kinds() {
+        let operand = rows.runtime(rows.integer(kind));
+        let result = rows.integer(kind);
+        for (row, op) in unary_rows() {
+            let args = [rows.sign(kind), rows.width(kind), operand.clone()];
+            let plan = rows.plan(&qualified_name(row), &args, &result);
+            planned.push((row, kind, Binary::Unary(op), plan, vec![kind.1], 1));
+        }
+        if kind.0 {
+            continue;
+        }
+        let words = rows.value(&format!("Words({})", kind_text(kind)));
+        for (row, op) in wide_rows() {
+            let mut args = vec![rows.width(kind), operand.clone(), operand.clone()];
+            let mut takes = 2;
+            if op.carries() {
+                args.push(operand.clone());
+                args.push(rows.erased());
+                takes = 3;
+            }
+            let plan = rows.plan(&qualified_name(row), &args, &words);
+            planned.push((row, kind, Binary::Wide(op, 0), plan, vec![kind.1; 2], takes));
+        }
+    }
+    let builder = rows.table.builder_mut();
+    let mut found = Vec::new();
+    for (row, kind, op, plan, leaves, takes) in planned {
+        let name = format!("{}_{}", row.known().name(), kind_text(kind));
+        let before = if matches!(op, Binary::Wide(..)) { 1 } else { 2 };
+        let after = usize::from(takes == 3);
+        let func = row_function(
+            builder,
+            &name,
+            &plan,
+            &vec![kind.1; takes],
+            before,
+            after,
+            leaves,
+        );
+        found.push(RowFunction {
+            func,
+            row,
+            kind,
+            op,
+            result: kind.1,
+        });
+    }
+    found
+}
+
+#[test]
+fn each_named_row_is_the_one_instruction_its_keys_choose() {
+    let mut rows = Rows::new();
+    let functions = named_row_functions(&mut rows);
+    assert_eq!(functions.len(), 6 * 8 + 3 * 4);
+    let program = finished(rows, None);
+    checked_text(&program);
+    for found in &functions {
+        let ops = ops_of(&program, found.func);
+        let function = program.function(found.func).expect("the function");
+        let params: Vec<ValueId> = function.params().iter().map(|param| param.0).collect();
+        let ty = found.kind.1;
+        let said = format!("{:?} at {}", found.row, kind_text(found.kind));
+        let want = match found.op {
+            Binary::Unary(op) => Op::IntUnary {
+                op,
+                ty,
+                a: params[0],
+            },
+            Binary::Wide(op, _) => Op::IntWide {
+                op,
+                ty,
+                a: params[0],
+                b: params[1],
+                carry: params.get(2).copied(),
+            },
+            other => panic!("{other:?} is no named row"),
+        };
+        assert_eq!(ops, vec![want], "{said}");
+    }
+}
+
+#[test]
+fn every_named_row_agrees_with_rust_interpreted_and_built() {
+    let mut rows = Rows::new();
+    let functions = named_row_functions(&mut rows);
+    let builder = rows.table.builder_mut();
+    let named = Named::new(builder);
+    let mut checks = Vec::new();
+    for kind in kinds() {
+        let ty = kind.1;
+        let values = row_samples(ty);
+        // A call, the samples it takes by their place, and what Rust says.
+        let mut cases: Vec<(FuncId, Vec<usize>, Expect, StringId)> = Vec::new();
+        for found in functions.iter().filter(|found| found.kind == kind) {
+            let name = format!("{:?} {}", found.row, kind_text(kind));
+            match found.op {
+                Binary::Unary(_) => {
+                    for (a, x) in values.iter().enumerate() {
+                        let message = builder.string(format!("{name} {x}").as_bytes());
+                        cases.push((found.func, vec![a], expect(ty, found.op, *x, 0), message));
+                    }
+                }
+                Binary::Wide(op, _) => {
+                    // The carry is one of the samples: 0 or 1.
+                    let carries: &[usize] = if op.carries() { &[0, 1] } else { &[0] };
+                    for (a, x) in values.iter().enumerate() {
+                        for (b, y) in values.iter().enumerate() {
+                            for &c in carries {
+                                let op = Binary::Wide(op, values[c]);
+                                let text = format!("{name} {x}, {y}, {}", values[c]);
+                                let message = builder.string(text.as_bytes());
+                                let mut at = vec![a, b];
+                                if matches!(op, Binary::Wide(wide, _) if wide.carries()) {
+                                    at.push(c);
+                                }
+                                cases.push((found.func, at, expect(ty, op, *x, *y), message));
+                            }
+                        }
+                    }
+                }
+                other => panic!("{other:?} is no named row"),
+            }
+        }
+        let func = builder
+            .declare_function(&format!("named_{}", kind_text(kind)), Vec::new())
+            .expect("a function");
+        let mut function = builder.function(func).expect("the function opens");
+        let f = &mut function;
+        let (mut at, _) = block(f, &[]);
+        let held = opaque(f, ty, &values);
+        for (callee, places, expect, message) in cases {
+            let args = places.iter().map(|place| held[*place]).collect();
+            let found = f.op(Op::Call { func: callee, args }).expect("a call");
+            at = match expect {
+                Expect::Bits(bits) => must_be(f, &named, at, (ty, found[0], bits), message),
+                Expect::Words(low, high) => {
+                    let next = must_be(f, &named, at, (ty, found[0], low), message);
+                    must_be(f, &named, next, (ty, found[1], high), message)
+                }
+                other => panic!("{message:?} gives {other:?}"),
+            };
+        }
+        f.end(End::Return(Vec::new())).expect("a return");
+        function.finish().expect("the function is whole");
+        checks.push(func);
+    }
+    let (_, builder) = rows.table.into_parts();
+    let program = with_main(builder, &checks);
+    assert_eq!(ran_both_ways(&program, "named_rows"), "exit 0\n");
 }
 
 /// The keys of a conversion as a call gives them: the sign and the width of

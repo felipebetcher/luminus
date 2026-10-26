@@ -984,7 +984,11 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
             None => Err(unknown("constant", id.index())),
         },
         Op::SizeOf(lay) | Op::Slot(lay) | Op::Alloca { of: lay, .. } => check_lay(program, lay),
-        Op::Const { .. } | Op::Int { .. } | Op::Convert { .. } => Ok(()),
+        Op::Const { .. }
+        | Op::Int { .. }
+        | Op::IntUnary { .. }
+        | Op::IntWide { .. }
+        | Op::Convert { .. } => Ok(()),
         Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
             check_variant(program, *option)
         }

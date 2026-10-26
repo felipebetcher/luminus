@@ -337,7 +337,12 @@ fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
         | Op::Int { a, b, .. }
         | Op::IntChecked { a, b, .. }
         | Op::IntCompare { a, b, .. } => vec![a, b],
-        Op::Convert { a, .. } | Op::ConvertChecked { a, .. } => vec![a],
+        Op::Convert { a, .. } | Op::ConvertChecked { a, .. } | Op::IntUnary { a, .. } => vec![a],
+        Op::IntWide { a, b, carry, .. } => {
+            let mut all = vec![a, b];
+            all.extend(carry.as_mut());
+            all
+        }
         Op::Make { fields, .. } => fields.iter_mut().collect(),
         Op::FieldAddr { base, .. } => vec![base],
         Op::ElemAddr { base, index, .. } => vec![base, index],
