@@ -450,13 +450,41 @@ fn no_name(_: Name) -> bool {
 /// the value it is defined to.
 pub type Refinements = BTreeMap<(TermId, Lvl), Vec<(Lvl, value::Value)>>;
 
-impl<'a> Kernel<'a> {
-    /// A kernel over this program, before any global is checked.
-    pub fn new(store: &'a TermStore, signature: &'a Signature, info: &'a CheckInfo) -> Self {
-        Kernel {
-            store,
-            signature,
-            info,
+/// What a kernel keeps from one part of a program to the next: everything
+/// but what it reads, which [`Kernel::resume`] is given again.
+struct Kept {
+    levels: level::Graph,
+    cache: eval::Cache,
+    global: GlobalId,
+    formulas: class::Formulas,
+    function_kinds: BTreeMap<GlobalId, Option<lus_core::check::Kind>>,
+    refinements: Refinements,
+    tracked_functions: Vec<(GlobalId, TermId, typing::Context)>,
+    code_bindings: BTreeSet<LetId>,
+    calls_through_once: BTreeSet<GlobalId>,
+    key_calls: BTreeMap<GlobalId, Vec<order::KeyCall>>,
+    typed: BTreeSet<GlobalId>,
+    given: BTreeMap<lus_core::ids::Lvl, Option<value::Value>>,
+    loop_bodies: BTreeMap<FixId, (bool, Vec<u32>)>,
+    declared_types: Vec<Option<value::Value>>,
+    global_values: Vec<Option<value::Value>>,
+    in_evidence: u32,
+    sorts_asked: BTreeMap<MatchId, SortClass>,
+    sizing: Vec<TypeConId>,
+    laying: u32,
+    readings: Option<Vec<Option<lus_core::arith::problem::Problem>>>,
+    decided: BTreeSet<lus_core::ids::DecidedId>,
+    goals: BTreeSet<lus_core::ids::DecidedId>,
+    scopes: typing::Scopes,
+    local_facts: typing::LocalFacts,
+    last_class: Option<(value::Value, typing::Context, class::Class4)>,
+    terms: fx::FxMap<TermId, eval::TermFacts>,
+}
+
+impl Kept {
+    /// What a kernel holds before any global is checked.
+    fn new() -> Kept {
+        Kept {
             levels: level::Graph::new(),
             cache: eval::Cache::new(),
             global: GlobalId::new(0),
@@ -472,13 +500,8 @@ impl<'a> Kernel<'a> {
             loop_bodies: BTreeMap::new(),
             declared_types: Vec::new(),
             global_values: Vec::new(),
-            actions: (0..signature.global_count())
-                .map(|at| signature.is_action(GlobalId::new(at)))
-                .collect(),
             in_evidence: 0,
             sorts_asked: BTreeMap::new(),
-            some_value: &no_name,
-            mains: &[],
             sizing: Vec::new(),
             laying: 0,
             readings: None,
@@ -488,6 +511,92 @@ impl<'a> Kernel<'a> {
             local_facts: typing::LocalFacts::default(),
             last_class: None,
             terms: fx::FxMap::default(),
+        }
+    }
+}
+
+impl<'a> Kernel<'a> {
+    /// A kernel over this program, before any global is checked.
+    pub fn new(store: &'a TermStore, signature: &'a Signature, info: &'a CheckInfo) -> Self {
+        Kernel::resume(store, signature, info, Kept::new())
+    }
+
+    /// A kernel over this program that holds what an earlier one kept. The
+    /// program may have grown since, but what the earlier one read stands
+    /// as it was: every value it computed holds here too.
+    fn resume(
+        store: &'a TermStore,
+        signature: &'a Signature,
+        info: &'a CheckInfo,
+        kept: Kept,
+    ) -> Self {
+        Kernel {
+            store,
+            signature,
+            info,
+            actions: (0..signature.global_count())
+                .map(|at| signature.is_action(GlobalId::new(at)))
+                .collect(),
+            some_value: &no_name,
+            mains: &[],
+            levels: kept.levels,
+            cache: kept.cache,
+            global: kept.global,
+            formulas: kept.formulas,
+            function_kinds: kept.function_kinds,
+            refinements: kept.refinements,
+            tracked_functions: kept.tracked_functions,
+            code_bindings: kept.code_bindings,
+            calls_through_once: kept.calls_through_once,
+            key_calls: kept.key_calls,
+            typed: kept.typed,
+            given: kept.given,
+            loop_bodies: kept.loop_bodies,
+            declared_types: kept.declared_types,
+            global_values: kept.global_values,
+            in_evidence: kept.in_evidence,
+            sorts_asked: kept.sorts_asked,
+            sizing: kept.sizing,
+            laying: kept.laying,
+            readings: kept.readings,
+            decided: kept.decided,
+            goals: kept.goals,
+            scopes: kept.scopes,
+            local_facts: kept.local_facts,
+            last_class: kept.last_class,
+            terms: kept.terms,
+        }
+    }
+
+    /// What this kernel keeps for the next part of the program.
+    fn keep(self) -> Kept {
+        Kept {
+            levels: self.levels,
+            cache: self.cache,
+            global: self.global,
+            formulas: self.formulas,
+            function_kinds: self.function_kinds,
+            refinements: self.refinements,
+            tracked_functions: self.tracked_functions,
+            code_bindings: self.code_bindings,
+            calls_through_once: self.calls_through_once,
+            key_calls: self.key_calls,
+            typed: self.typed,
+            given: self.given,
+            loop_bodies: self.loop_bodies,
+            declared_types: self.declared_types,
+            global_values: self.global_values,
+            in_evidence: self.in_evidence,
+            sorts_asked: self.sorts_asked,
+            sizing: self.sizing,
+            laying: self.laying,
+            readings: self.readings,
+            decided: self.decided,
+            goals: self.goals,
+            scopes: self.scopes,
+            local_facts: self.local_facts,
+            last_class: self.last_class,
+            terms: self.terms,
         }
     }
 
@@ -556,50 +665,134 @@ pub fn check_program(
     some_value: &dyn Fn(Name) -> bool,
     mains: &[GlobalId],
 ) -> Result<(), Vec<Refusal>> {
-    let mut kernel = Kernel::new(store, signature, info);
-    kernel.some_value = some_value;
-    kernel.mains = mains;
-    let mut refusals: Vec<Refusal> = Vec::new();
-    let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
-    // Typing comes first for every global: the rules of recursion of a cycle
-    // read what typing learned in the branches of every member of it.
-    for &id in globals {
-        if refused(&refusals, id) {
-            continue;
+    let mut checking = Checking::new();
+    checking.module(store, signature, info, globals, some_value, mains);
+    checking.finish(store, signature, info, some_value, mains)
+}
+
+/// The check of a program given a module at a time, in the order the
+/// elaborator left them, each with the core as it stood then. A global
+/// mentions only the globals of its module and of the modules before it, and
+/// a cycle stays inside one module, so each global is checked against what
+/// [`check_program`] would read at the end. What the kernel computed of the
+/// earlier modules is kept, so each of their values is computed once.
+///
+/// Each later core has to extend the earlier one: its terms and its
+/// signature hold every entry of the earlier one as it was. A caller that
+/// cannot say so checks the whole program at the end instead.
+pub struct Checking {
+    /// What the kernel computed so far.
+    kept: Option<Kept>,
+    /// The globals checked so far, in order.
+    globals: Vec<GlobalId>,
+    /// The refusals so far, at most one for each global.
+    refusals: Vec<Refusal>,
+}
+
+impl Default for Checking {
+    fn default() -> Self {
+        Checking::new()
+    }
+}
+
+impl Checking {
+    /// A check that has read nothing.
+    pub fn new() -> Checking {
+        Checking {
+            kept: Some(Kept::new()),
+            globals: Vec::new(),
+            refusals: Vec::new(),
         }
-        if let Err(refusal) = check_types(&mut kernel, id) {
+    }
+
+    /// Checks the globals of one module, typing first for each of them and
+    /// then the rest, as [`check_program`] does for a whole program.
+    pub fn module(
+        &mut self,
+        store: &TermStore,
+        signature: &Signature,
+        info: &CheckInfo,
+        globals: &[GlobalId],
+        some_value: &dyn Fn(Name) -> bool,
+        mains: &[GlobalId],
+    ) {
+        let kept = self.kept.take().unwrap_or_else(Kept::new);
+        let mut kernel = Kernel::resume(store, signature, info, kept);
+        kernel.some_value = some_value;
+        kernel.mains = mains;
+        let refusals = &mut self.refusals;
+        let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
+        // Typing comes first for every global: the rules of recursion of a
+        // cycle read what typing learned in the branches of every member of
+        // it.
+        for &id in globals {
+            if refused(refusals, id) {
+                continue;
+            }
+            if let Err(refusal) = check_types(&mut kernel, id) {
+                refusals.push(refusal);
+            }
+        }
+        let cycles = cycles_of(&kernel, globals, refusals);
+        for &id in globals {
+            if refused(refusals, id) {
+                continue;
+            }
+            if let Err(refusal) = check_rest(&mut kernel, &cycles, id) {
+                refusals.push(refusal);
+            }
+        }
+        self.globals.extend_from_slice(globals);
+        self.kept = Some(kernel.keep());
+    }
+
+    /// True once a global of a module checked so far was refused.
+    pub fn refused(&self) -> bool {
+        !self.refusals.is_empty()
+    }
+
+    /// The checks of the whole program, once every module is checked: what
+    /// no global reaches, and the universe levels. It gives every refusal,
+    /// at most one for each global and in the order the globals were given,
+    /// or nothing when the kernel says yes.
+    pub fn finish(
+        self,
+        store: &TermStore,
+        signature: &Signature,
+        info: &CheckInfo,
+        some_value: &dyn Fn(Name) -> bool,
+        mains: &[GlobalId],
+    ) -> Result<(), Vec<Refusal>> {
+        let Checking {
+            kept,
+            globals,
+            mut refusals,
+        } = self;
+        let mut kernel = Kernel::resume(store, signature, info, kept.unwrap_or_else(Kept::new));
+        kernel.some_value = some_value;
+        kernel.mains = mains;
+        let refused = |refusals: &[Refusal], id: GlobalId| refusals.iter().any(|r| r.global == id);
+        for refusal in check_unreached(&mut kernel, &globals) {
+            if !refused(&refusals, refusal.global) {
+                refusals.push(refusal);
+            }
+        }
+        kernel.cache.clear();
+        if let Err(refusal) = level::check_levels(&kernel)
+            && !refused(&refusals, refusal.global)
+        {
             refusals.push(refusal);
         }
-    }
-    let cycles = cycles_of(&kernel, globals, &mut refusals);
-    for &id in globals {
-        if refused(&refusals, id) {
-            continue;
+        if refusals.is_empty() {
+            return Ok(());
         }
-        if let Err(refusal) = check_rest(&mut kernel, &cycles, id) {
-            refusals.push(refusal);
-        }
+        // A refusal of the levels is found last, so the list is put back in
+        // the order of the globals; the sort is stable, and a global given
+        // twice counts at its first place.
+        let place = |id: GlobalId| globals.iter().position(|g| *g == id).unwrap_or(usize::MAX);
+        refusals.sort_by_key(|refusal| place(refusal.global));
+        Err(refusals)
     }
-    for refusal in check_unreached(&mut kernel, globals) {
-        if !refused(&refusals, refusal.global) {
-            refusals.push(refusal);
-        }
-    }
-    kernel.cache.clear();
-    if let Err(refusal) = level::check_levels(&kernel)
-        && !refused(&refusals, refusal.global)
-    {
-        refusals.push(refusal);
-    }
-    if refusals.is_empty() {
-        return Ok(());
-    }
-    // A refusal of the levels is found last, so the list is put back in the
-    // order of `globals`; the sort is stable, and a global given twice
-    // counts at its first place.
-    let place = |id: GlobalId| globals.iter().position(|g| *g == id).unwrap_or(usize::MAX);
-    refusals.sort_by_key(|refusal| place(refusal.global));
-    Err(refusals)
 }
 
 /// The layout of each type of `types`, as `layout` computes it whole
