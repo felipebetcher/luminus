@@ -19,14 +19,17 @@
 //! normal form and an open recursive function has none: it answers
 //! `CoreError::TooDeep`. Error messages use `Folded` for that reason.
 
+use std::collections::HashMap;
+
 use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
+use crate::eval::force_at_with;
 use crate::eval::open_telescope;
-use crate::eval::{Cx, Unfolding, apply_spine, close_body, eval_at, force_at, force_at_with};
-use crate::ids::{FixId, Ix, LetId, Lvl, MatchId, Origin, TelescopeId, TermId};
+use crate::eval::{Cx, DefStamp, Unfolding, apply_spine, close_body, eval_at, force_at};
+use crate::ids::{FixId, IdHash, Ix, LetId, Lvl, MatchId, Origin, TelescopeId, TermId};
 use crate::library::Known;
 use crate::term::{Binder, BranchData, FixData, Form, LetData, MatchData, Range, Term};
-use crate::value::{Closure, Elim, Env, FormValue, Head, Spine};
+use crate::value::{Closure, Elim, Env, FormValue, Head, Identity, Spine};
 use crate::value::{UnfoldHead, Value};
 
 /// How much of a glued value a quoted term shows.
@@ -40,7 +43,7 @@ pub enum QuoteMode {
 
 /// The term of a value, in a context of `depth` binders.
 pub fn quote(cx: &mut Cx, depth: Lvl, value: &Value, mode: QuoteMode) -> Result<TermId, CoreError> {
-    quote_in(cx, Here, depth, value, mode, 0)
+    quote_kept(cx, depth, value, mode)
 }
 
 /// The same, counting from a depth a caller already reached.
@@ -51,7 +54,114 @@ pub fn quote_at(
     mode: QuoteMode,
     rec: u32,
 ) -> Result<TermId, CoreError> {
+    if rec == 0 {
+        return quote_kept(cx, depth, value, mode);
+    }
     quote_in(cx, Here, depth, value, mode, rec)
+}
+
+/// The terms of the values quoted lately, so that a value quoted again
+/// gives back the term it gave, which no one changes once it is written.
+/// A value is quoted again where it is passed around: a hypothesis for each
+/// candidate of a search, a type each time a check asks whether it is known.
+///
+/// What a value quotes to rests on more than the value: the solutions of
+/// the metas, the local definitions in force, the module whose constructors
+/// are seen, and the store, which a rewind takes nodes from and an
+/// overwrite changes. All of it is `Under`, and a change to any of it
+/// forgets every term kept. A quote that read a local definition is not
+/// kept: what it rests on is in `Lazy::get`'s hands.
+#[derive(Default)]
+pub(crate) struct Quoted {
+    under: Option<Under>,
+    kept: HashMap<Key, Kept, IdHash>,
+}
+
+/// What every term kept was quoted under.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Under {
+    pub(crate) rewrites: u64,
+    pub(crate) changes: u64,
+    pub(crate) def: Option<DefStamp>,
+    pub(crate) here: Option<u32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct Key {
+    value: Identity,
+    depth: Lvl,
+    mode: QuoteMode,
+}
+
+struct Kept {
+    term: TermId,
+    /// How many calls the quote applied under a limit on the work, which a
+    /// quote given back from here takes from the limit as well. `None` when
+    /// there was no limit and nothing counted them.
+    spent: Option<u64>,
+    /// The value itself, which keeps the parts its identity is the address
+    /// of from being freed and their addresses from being reused.
+    _value: Value,
+}
+
+impl Quoted {
+    /// Forgets every term kept when what they rest on changed.
+    fn now(&mut self, under: Under) {
+        if self.under != Some(under) {
+            self.under = Some(under);
+            if !self.kept.is_empty() {
+                self.kept.clear();
+            }
+        }
+    }
+}
+
+/// [`quote_in`] with no renaming, from the terms kept when the value was
+/// quoted already under the same `Under`.
+fn quote_kept(
+    cx: &mut Cx,
+    depth: Lvl,
+    value: &Value,
+    mode: QuoteMode,
+) -> Result<TermId, CoreError> {
+    // A reading of the metas wants to see each one the quote asks for.
+    let Some(identity) = value.identity().filter(|_| !cx.metas().reading()) else {
+        return quote_in(cx, Here, depth, value, mode, 0);
+    };
+    let key = Key {
+        value: identity,
+        depth,
+        mode,
+    };
+    let under = cx.quote_under();
+    let left = cx.work_left();
+    let quoted = cx.quoted_mut();
+    quoted.now(under);
+    if let Some(kept) = quoted.kept.get(&key) {
+        match (left, kept.spent) {
+            (u64::MAX, _) => return Ok(kept.term),
+            (left, Some(spent)) if spent <= left => {
+                let term = kept.term;
+                cx.set_work(left - spent);
+                return Ok(term);
+            }
+            _ => {}
+        }
+    }
+    let reads = cx.def_reads();
+    let term = quote_in(cx, Here, depth, value, mode, 0)?;
+    if cx.def_reads() == reads {
+        let spent = (left != u64::MAX).then(|| left - cx.work_left());
+        cx.quoted_mut().kept.insert(
+            key,
+            Kept {
+                term,
+                spent,
+                _value: value.clone(),
+            },
+        );
+    }
+    Ok(term)
 }
 
 /// The term of a value of a context of `depth` binders, written under `to`
@@ -700,6 +810,54 @@ mod tests {
     use super::*;
     use crate::ids::Lvl;
     use crate::integer::IntegerType;
+    use crate::meta::MetaMode;
+    use std::rc::Rc;
+
+    /// An unknown applied to one argument, which is a value with a shared
+    /// part, and the context it was made in.
+    fn applied_unknown() -> (Cx, Value) {
+        let mut cx = Cx::default();
+        let ty = Value::Integer(IntegerType::U64, 0);
+        let meta = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
+        let args: Rc<[Value]> = Rc::from([Value::Integer(IntegerType::U64, 1)]);
+        (cx, Value::Flex(meta, Spine::one(Elim::App(args))))
+    }
+
+    #[test]
+    fn a_value_quoted_again_gives_back_its_term() {
+        let (mut cx, value) = applied_unknown();
+        let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
+        let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
+        assert!(first.is_ok());
+        assert_eq!(first, again);
+    }
+
+    #[test]
+    fn a_solution_given_since_writes_the_value_again() {
+        let (mut cx, value) = applied_unknown();
+        let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
+        let ty = Value::Integer(IntegerType::U64, 0);
+        let other = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
+        let solved = cx
+            .metas_mut()
+            .solve(other, Value::Integer(IntegerType::U64, 2));
+        assert!(solved.is_ok());
+        let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
+        assert!(again.is_ok());
+        assert_ne!(first, again);
+    }
+
+    #[test]
+    fn a_term_taken_back_by_a_rewind_is_written_again() {
+        let (mut cx, value) = applied_unknown();
+        let mark = cx.store().mark();
+        let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
+        assert!(first.is_ok());
+        cx.store_mut().rewind(mark);
+        let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
+        let again = again.ok().and_then(|term| cx.store().term(term));
+        assert!(matches!(again, Some(Term::App(..))));
+    }
 
     #[test]
     fn a_variable_that_is_not_in_the_context_is_an_error() {

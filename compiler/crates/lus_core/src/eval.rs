@@ -149,6 +149,8 @@ pub struct Cx {
     /// the constructors it sees are those of that module and the exported
     /// ones (`lang.md` 2.9). `None` sees every constructor.
     here: Option<u32>,
+    /// The terms of the values quoted lately.
+    quoted: crate::quote::Quoted,
 }
 
 impl Cx {
@@ -169,6 +171,7 @@ impl Cx {
             globals: RefCell::new(Globals::default()),
             knowns: RefCell::new(Knowns::default()),
             here: None,
+            quoted: crate::quote::Quoted::default(),
         }
     }
 
@@ -197,6 +200,21 @@ impl Cx {
     /// one said before, for the caller to put back.
     pub fn set_here(&mut self, here: Option<u32>) -> Option<u32> {
         std::mem::replace(&mut self.here, here)
+    }
+
+    /// What a quote rests on besides the value it quotes.
+    pub(crate) fn quote_under(&self) -> crate::quote::Under {
+        crate::quote::Under {
+            rewrites: self.store.rewrites(),
+            changes: self.metas.changes(),
+            def: self.innermost_def(),
+            here: self.here,
+        }
+    }
+
+    /// The terms of the values quoted lately.
+    pub(crate) fn quoted_mut(&mut self) -> &mut crate::quote::Quoted {
+        &mut self.quoted
     }
 
     /// The module of the definition being checked, when one was said.
@@ -256,6 +274,7 @@ impl Cx {
         // The value of a global reads the bodies and types of others, the
         // constructors and the builtins, so any change can change it.
         self.globals.get_mut().values.clear();
+        self.quoted = crate::quote::Quoted::default();
         &mut self.signature
     }
 

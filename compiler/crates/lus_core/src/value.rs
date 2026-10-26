@@ -99,6 +99,68 @@ impl Value {
     }
 }
 
+/// Which value a value is among those alive with it: its tag, the ids it
+/// holds, and the address of each shared part it holds, read without going
+/// through any. Every part of a value is immutable, so two values with the
+/// same identity read the same, while one of them is kept alive to keep the
+/// addresses from being reused.
+pub(crate) type Identity = [usize; 6];
+
+impl Value {
+    /// The identity of the value, or `None` for one that holds no shared
+    /// part and is written as one node: it is as cheap to quote again as to
+    /// look up.
+    pub(crate) fn identity(&self) -> Option<Identity> {
+        let (tag, a, b, c, spine) = match self {
+            Value::Rigid(Head::Var(_) | Head::Global(_) | Head::Decided(_), spine)
+                if spine.is_empty() =>
+            {
+                return None;
+            }
+            Value::Rigid(head, spine) => {
+                let (tag, a, b) = match head {
+                    Head::Var(level) => (0, level.0 as usize, 0),
+                    Head::Global(id) => (1, id.index() as usize, 0),
+                    Head::Fix(id, env) => (2, id.index() as usize, env.address()),
+                    Head::Decided(id) => (3, id.index() as usize, 0),
+                    Head::Bound(id, env) => (4, id.index() as usize, env.address()),
+                    Head::Form(form) => (5, Rc::as_ptr(form).addr(), 0),
+                };
+                (tag, a, b, 0, Some(spine))
+            }
+            Value::Flex(meta, spine) => (6, meta.index() as usize, 0, 0, Some(spine)),
+            // The cell is made with the call, so it tells the call apart.
+            Value::Unfold(_, spine, lazy) => (7, lazy.address(), 0, 0, Some(spine)),
+            Value::Pi(closure, class) => {
+                let (a, b, c) = closure.identity();
+                (8 + *class as usize, a, b, c, None)
+            }
+            Value::Lam(closure) => {
+                let (a, b, c) = closure.identity();
+                (11, a, b, c, None)
+            }
+            Value::TupleTy(closure, class) => {
+                let (a, b, c) = closure.identity();
+                (
+                    12 + class.map_or(0, |class| class as usize + 1),
+                    a,
+                    b,
+                    c,
+                    None,
+                )
+            }
+            Value::Tuple(lazy, fields) => (17, lazy.address(), fields.as_ptr().addr(), 0, None),
+            Value::TypeCon(_, args) | Value::Ctor(_, args) if args.is_empty() => return None,
+            Value::TypeCon(id, args) => (18, id.index() as usize, args.as_ptr().addr(), 0, None),
+            Value::Ctor(id, args) => (19, id.index() as usize, args.as_ptr().addr(), 0, None),
+            Value::Array(parts) => (20, Rc::as_ptr(parts).addr(), 0, 0, None),
+            Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => return None,
+        };
+        let (d, e) = spine.map_or((0, 0), Spine::identity);
+        Some([tag, a, b, c, d, e])
+    }
+}
+
 /// What a stuck value is stuck on.
 #[derive(Clone, Debug)]
 pub enum Head {
@@ -316,6 +378,18 @@ impl Spine {
         }
     }
 
+    /// Which spine this is, as two words: no elimination, one elimination
+    /// by what it holds, or the address of a run of them.
+    fn identity(&self) -> (usize, usize) {
+        match &self.0 {
+            Run::None => (0, 0),
+            Run::One(Elim::App(args)) => (1, args.as_ptr().addr()),
+            Run::One(Elim::Proj(field, name)) => (2 | (*field as usize) << 2, name.0 as usize),
+            Run::One(Elim::Match(id, env)) => (3 | (id.index() as usize) << 2, env.address()),
+            Run::Many(elims) => (4, elims.as_ptr().addr()),
+        }
+    }
+
     /// The spine with one more elimination after the others.
     pub fn push(&mut self, elim: Elim) {
         self.extend(std::iter::once(elim));
@@ -429,6 +503,18 @@ pub struct Closure {
     pub telescope: TelescopeId,
     /// The body, under every binder.
     pub body: TermId,
+}
+
+impl Closure {
+    /// Which closure this is: its environment by where it is kept, and its
+    /// telescope and body by their ids.
+    fn identity(&self) -> (usize, usize, usize) {
+        (
+            self.env.address(),
+            self.telescope.index() as usize,
+            self.body.index() as usize,
+        )
+    }
 }
 
 /// The values the free variables of a term stand for, innermost first. It is a

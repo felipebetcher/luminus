@@ -185,6 +185,11 @@ impl MetaStore {
         *self.reads.borrow_mut() = Some(Vec::new());
     }
 
+    /// True while a reading is open.
+    pub fn reading(&self) -> bool {
+        self.reads.borrow().is_some()
+    }
+
     /// Closes the reading and gives the metas it found with no solution,
     /// each once, oldest first.
     pub fn end_reading(&self) -> Vec<MetaId> {
