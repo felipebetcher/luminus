@@ -1,0 +1,54 @@
+// scan.lus
+// A byte scan: 2,000 passes over a block of 1 MiB of random bytes, each of
+// which counts the bytes equal to one value, as a loop of memchr would.
+//
+// What the types say and C does not: each read is inside the block, and the
+// count is at most the number of bytes read, so neither it nor the sum of the
+// counts wraps, and neither is checked.
+
+memory = std.memory;
+(Ref, Access) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+data = bench.data;
+report = bench.report;
+
+count_of = function (
+    count: u64,
+    values: Ref(Array(u8, nat(count))),
+    cells: 0 Array(u8, nat(count)),
+    filled: Filled(cells),
+    read: Access(values, cells),
+    byte: u8,
+) -> (found: u64, found_ok: Le(nat(found), nat(count)), read) {
+    loop (i: u64 = 0, found: u64 = 0, found_ok: Le(nat(found), nat(i)), i_ok: Le(nat(i), nat(count))) {
+        .Yes = i < count else { .No { (found) } };
+        match values[i] == byte {
+            .Yes { self(i = i + 1, found = found + 1) }
+            .No { self(i = i + 1, found) }
+        }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 2) = [1048576, 2000];
+    count = inputs[0];
+    passes = inputs[1];
+    .Some(value = (at = values)) = memory.alloc_array(count, T = u8).made else {
+        .None { match abort(status = 1) { } }
+    };
+    (cells = cells, filled = filled) = data.random_u8(count, values, seed = 1);
+    total: u64 = loop (
+        r: u64 = 0,
+        total: u64 = 0,
+        total_ok: Le(nat(total), mul(nat(r), nat(count))),
+    ) {
+        .Yes = r < passes else { .No { total } };
+        (to = byte) = convert(x = r % 256, sign = .Unsigned, width = .W8);
+        (found) = count_of(count, values, byte, cells = cells, filled = filled);
+        self(r = r + 1, total = total + found)
+    };
+    memory.free_array(at = values);
+    close_heap();
+    report.print_hex(value = total);
+};

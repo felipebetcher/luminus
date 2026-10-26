@@ -1,0 +1,99 @@
+// copy.lus
+// Copy and set: 40,000 passes over two blocks of 65,536 words. Each pass sets
+// every word of the target to the number of the pass, reads one, copies the source over
+// the target, and reads one: the loops of memset and memcpy.
+//
+// What the types say and C does not: each index is inside its block, and the
+// two blocks are apart. Each function reaches its block through its address
+// alone, so its address is `noalias` (lang.md 4.6): C says so only with
+// `restrict`.
+
+memory = std.memory;
+(Ref, Access) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+data = bench.data;
+report = bench.report;
+
+// Every word of the block is `value`. The block stays full: each write puts a
+// value in a cell of a full block, and the checker decides `filled` at each
+// turn from the one before (lang.md 3.1).
+set = function (
+    count: u64,
+    values: Ref(Array(u64, nat(count))),
+    cells: 0 Array(u64, nat(count)),
+    filled: Filled(cells),
+    access: Access(values, cells),
+    value: u64,
+) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    loop (
+        i: u64 = 0,
+        cells: 0 Array(u64, nat(count)),
+        filled: Filled(cells),
+        access: Access(values, cells),
+    ) {
+        .Yes = i < count else { .No { (cells) } };
+        mut values[i] = value;
+        self(i = i + 1)
+    }
+};
+
+// The source is read through any part of its access, and the target is
+// written through the whole of its own.
+copy = function (
+    count: u64,
+    source: Ref(Array(u64, nat(count))),
+    from: 0 Array(u64, nat(count)),
+    from_filled: Filled(from),
+    read: Access(source, from),
+    target: Ref(Array(u64, nat(count))),
+    cells: 0 Array(u64, nat(count)),
+    filled: Filled(cells),
+    access: Access(target, cells),
+) -> (read, cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(target, cells)) {
+    loop (
+        i: u64 = 0,
+        cells: 0 Array(u64, nat(count)),
+        filled: Filled(cells),
+        access: Access(target, cells),
+    ) {
+        .Yes = i < count else { .No { (cells) } };
+        mut target[i] = source[i];
+        self(i = i + 1)
+    }
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 2) = [65536, 40000];
+    count = inputs[0];
+    passes = inputs[1];
+    .Some(value = (at = source)) = memory.alloc_array(count, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    .Some(value = (at = target)) = memory.alloc_array(count, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    (cells = from, filled = from_filled) = data.random_u64(count, values = source, seed = 1);
+    (cells = start, filled = start_filled) = data.random_u64(count, values = target, seed = 2);
+    // The access to the target changes, so it is a state, and it leaves the
+    // loop in its value (lang.md 2.14).
+    done: (total: u64, cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(target, cells)) = loop (
+        r: u64 = 0,
+        total: u64 = 0,
+        cells: 0 Array(u64, nat(count)) = start,
+        filled: Filled(cells) = start_filled,
+        access: Access(target, cells),
+    ) {
+        .Yes = r < passes else { .No { (total, cells = cells) } };
+        (cells = set_cells, filled = set_filled) = set(count, values = target, value = r, cells = cells, filled = filled);
+        a = target[r % count];
+        (cells = copied, filled = copied_filled) = copy(count, source, target, from = from, from_filled = from_filled, cells = set_cells, filled = set_filled);
+        b = target[{ r * 7 } % count];
+        self(r = r + 1, total = total ^ a ^ b)
+    };
+    (total) = done;
+    memory.free_array(at = source);
+    memory.free_array(at = target);
+    close_heap();
+    report.print_hex(value = total);
+};

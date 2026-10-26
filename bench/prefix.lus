@@ -1,0 +1,91 @@
+// prefix.lus
+// Prefix sums: 25,000 passes over a block of 65,536 words of 32 bits, each
+// of which writes the running sums into a block of 64-bit words, then reads
+// one and changes one input.
+//
+// What the types say and C does not: each index is inside its block, the two
+// blocks are apart, and no sum wraps. Each input is below 2^32 by its type,
+// and there are fewer than 2^32 of them, so the running sum is at most
+// i * (2^32 - 1): the loop carries that bound, the `+` compiles with no check,
+// and LLVM is told it does not wrap (`nuw`).
+
+memory = std.memory;
+(Ref, Access) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+data = bench.data;
+report = bench.report;
+
+prefix = function (
+    count: u64,
+    small: Lt(nat(count), pow2(32)),
+    values: Ref(Array(u32, nat(count))),
+    from: 0 Array(u32, nat(count)),
+    from_filled: Filled(from),
+    read: Access(values, from),
+    sums: Ref(Array(u64, nat(count))),
+    cells: 0 Array(u64, nat(count)),
+    filled: Filled(cells),
+    access: Access(sums, cells),
+) -> (read, cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(sums, cells)) {
+    loop (
+        i: u64 = 0,
+        total: u64 = 0,
+        total_ok: Le(nat(total), mul(nat(i), 4294967295)),
+        i_ok: Le(nat(i), nat(count)),
+        cells: 0 Array(u64, nat(count)),
+        filled: Filled(cells),
+        access: Access(sums, cells),
+    ) {
+        .Yes = i < count else { .No { (cells) } };
+        (to = value) = convert(x = values[i], sign = .Unsigned, width = .W64);
+        sum = total + value;
+        mut sums[i] = sum;
+        self(i = i + 1, total = sum)
+    }
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 2) = [65536, 25000];
+    count = inputs[0];
+    passes = inputs[1];
+    .Some(value = (at = values)) = memory.alloc_array(count, T = u32).made else {
+        .None { match abort(status = 1) { } }
+    };
+    .Some(value = (at = sums)) = memory.alloc_array(count, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    (cells = from, filled = from_filled) = data.random_u32(count, values, seed = 1);
+    (cells = start, filled = start_filled) = data.random_u64(count, values = sums, seed = 2);
+    done: (
+        total: u64,
+        from: 0 Array(u32, nat(count)),
+        from_filled: Filled(from),
+        read: Access(values, from),
+        cells: 0 Array(u64, nat(count)),
+        filled: Filled(cells),
+        access: Access(sums, cells),
+    ) = loop (
+        r: u64 = 0,
+        total: u64 = 0,
+        from: 0 Array(u32, nat(count)),
+        from_filled: Filled(from),
+        read: Access(values, from),
+        cells: 0 Array(u64, nat(count)) = start,
+        filled: Filled(cells) = start_filled,
+        access: Access(sums, cells),
+    ) {
+        .Yes = r < passes else { .No { (total, from = from, cells = cells) } };
+        (cells = summed, filled = summed_filled) = prefix(count, values, sums, from = from, from_filled = from_filled, cells = cells, filled = filled);
+        at = r * 7919 % count;
+        picked = sums[at];
+        (to = changed) = convert(x = r, sign = .Unsigned, width = .W32);
+        mut values[at] = changed;
+        self(r = r + 1, total = total ^ picked)
+    };
+    (total) = done;
+    memory.free_array(at = values);
+    memory.free_array(at = sums);
+    close_heap();
+    report.print_hex(value = total);
+};

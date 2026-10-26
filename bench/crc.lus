@@ -1,0 +1,93 @@
+// crc.lus
+// CRC-32 of 1 MiB of random bytes, 300 times, a byte at a time through a
+// table of 256 words.
+//
+// The table is built when the program starts, in the frame of main, as C
+// builds it. Each step reads the table at `(crc ^ byte) % 256`, which is
+// below 256 by 3.1, so the read has no check; the remainder by 256 is the
+// mask C writes.
+
+memory = std.memory;
+(Ref, Access) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+data = bench.data;
+report = bench.report;
+
+// The reflected polynomial of CRC-32, as zlib's table. The table starts as
+// zeros, so it is full, and each write keeps it so (lang.md 3.1).
+fill_table = function (
+    table: Ref(Array(u32, 256)),
+    cells: 0 Array(u32, 256),
+    filled: Filled(cells),
+    access: Access(table, cells),
+) -> (cells: 0 Array(u32, 256), filled: Filled(cells), access: Access(table, cells)) {
+    loop (
+        n: u32 = 0,
+        cells: 0 Array(u32, 256),
+        filled: Filled(cells),
+        access: Access(table, cells),
+    ) {
+        .Yes = n < 256 else { .No { (cells) } };
+        c: u32 = loop (k: u32 = 0, c: u32 = n) {
+            .Yes = k < 8 else { .No { c } };
+            match c % 2 == 1 {
+                .Yes { self(k = k + 1, c = 3988292384 ^ { c >> 1 }) }
+                .No { self(k = k + 1, c = c >> 1) }
+            }
+        };
+        (to = at) = convert(x = n, sign = .Unsigned, width = .W64);
+        mut table[at] = c;
+        self(n = n + 1)
+    }
+};
+
+crc32 = function (
+    count: u64,
+    values: Ref(Array(u8, nat(count))),
+    cells: 0 Array(u8, nat(count)),
+    filled: Filled(cells),
+    read: Access(values, cells),
+    table: Ref(Array(u32, 256)),
+    entries: 0 Array(u32, 256),
+    full: Filled(entries),
+    look: Access(table, entries),
+) -> (crc: u32, read, look) {
+    loop (i: u64 = 0, crc: u32 = 4294967295) {
+        .Yes = i < count else { .No { (crc = crc ^ 4294967295) } };
+        (to = byte) = convert(x = values[i], sign = .Unsigned, width = .W32);
+        (to = at) = convert(x = { crc ^ byte } % 256, sign = .Unsigned, width = .W64);
+        self(i = i + 1, crc = table[at] ^ { crc >> 8 })
+    }
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    table: Array(u32, 256) = [0; 256];
+    (cells = entries, filled = full) = fill_table(table = table.ref);
+    inputs: Array(u64, 2) = [1048576, 300];
+    count = inputs[0];
+    passes = inputs[1];
+    .Some(value = (at = values)) = memory.alloc_array(count, T = u8).made else {
+        .None { match abort(status = 1) { } }
+    };
+    (cells = cells, filled = filled) = data.random_u8(count, values, seed = 1);
+    // Each pass writes one byte, so no two passes sum the same bytes.
+    done: (total: u64, cells: 0 Array(u8, nat(count)), filled: Filled(cells), access: Access(values, cells)) = loop (
+        r: u64 = 0,
+        total: u64 = 0,
+        cells: 0 Array(u8, nat(count)),
+        filled: Filled(cells),
+        access: Access(values, cells),
+    ) {
+        .Yes = r < passes else { .No { (total, cells = cells) } };
+        (crc) = crc32(count, values, table = table.ref, cells = cells, filled = filled, entries = entries, full = full);
+        (to = wide) = convert(x = crc, sign = .Unsigned, width = .W64);
+        (to = byte) = convert(x = r % 256, sign = .Unsigned, width = .W8);
+        mut values[r] = byte;
+        self(r = r + 1, total = add_wrap(a = mul_wrap(a = total, b = 31).product, b = wide).sum)
+    };
+    (total) = done;
+    memory.free_array(at = values);
+    close_heap();
+    report.print_hex(value = total);
+};
