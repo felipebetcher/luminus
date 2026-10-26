@@ -323,7 +323,7 @@ fn walk(
     // 1. The scrutinee. Its value and the type term are taken before the
     // binding, because both stand outside it.
     let env_outer = ctx.env().clone();
-    let outer_value = ctx.eval(subject.term)?;
+    let mut outer_value = ctx.eval(subject.term)?;
     // A variable nothing has defined, written as that variable, learns its
     // constructor in each branch, and every entry of the context that
     // mentions it with it. A name bound to it, `y = x;`, is refined as a name
@@ -358,12 +358,19 @@ fn walk(
     // In scope the binding has no name: what it holds is in scope by other
     // names already, and no hole reads it as a fact of its own (`lang.md`
     // 3.1). Its text goes into the core term and into a mismatch.
+    let new = !path && lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), subject.term, 0)?;
     let bound = if path {
         None
     } else {
         let nameless = ctx.no_name();
         Some(ctx.push_bound(None, nameless, subject.ty.clone(), None))
     };
+    // A call that is no term gives a new value: the binding is a variable
+    // that only its type speaks of, as the core binds it (`lang.md` 2.7 and
+    // rule 6 of 1.3).
+    if let (true, Some(level)) = (new, bound) {
+        outer_value = Value::var(level);
+    }
     let scrutinee = match bound {
         Some(level) => {
             let Some(ix) = level.to_index(ctx.depth()) else {

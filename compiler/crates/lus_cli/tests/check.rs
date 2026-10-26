@@ -1640,3 +1640,51 @@ outer = function (depth: u64) -> u64 {
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
 }
+
+/// A call of a function that takes the `Heap` is an action by its type, so
+/// its binding is a new value (rule 6 of `lang.md` 1.3), and a pattern on it
+/// owes an equation on that value. A call of `self` is bound by the
+/// statement that takes it apart, not in front of it as an action called by
+/// its name is. The tree is the shape of a binary tree made node by node.
+#[test]
+fn a_pattern_on_a_call_of_itself_that_is_an_action_reads_a_new_value() {
+    let text = "\
+memory = std.memory;
+(Ref, Access, Alloc, Heap) = std.memory;
+Node = type {
+    Node(left: Option(Ref(Self)), right: Option(Ref(Self))),
+};
+Holds = tracked type (root: Option(Ref(Node))) {
+    Leaf: Self(.None),
+    Branch(
+        p: 0 Ref(Node),
+        left: 0 Option(Ref(Node)),
+        right: 0 Option(Ref(Node)),
+        access: Access(p, .Node(left, right)),
+        alloc: Alloc(p),
+        lower: Self(left),
+        upper: Self(right),
+    ): Self(.Some(value = p)),
+};
+make = function (state: Heap, depth: u64) -> (state, tree: Option(Ref(Node)), holds: Holds(tree)) {
+    .Some(value = (at = p)) = memory.alloc(T = Node).made else {
+        .None { (tree = .None, holds = .Leaf) }
+    };
+    match depth == 0 {
+        .Yes {
+            mut p.deref = .Node(left = .None, right = .None);
+            (tree = .Some(value = p), holds = .Branch(lower = .Leaf, upper = .Leaf))
+        }
+        .No {
+            (tree = l, holds = below_left) = self(depth = depth - 1);
+            (tree = r, holds = below_right) = self(depth = depth - 1);
+            mut p.deref = .Node(left = l, right = r);
+            (tree = .Some(value = p), holds = .Branch(lower = below_left, upper = below_right))
+        }
+    }
+};
+";
+    let (status, out, _) = check_on_the_library("pattern_on_a_self_call_that_acts", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}
