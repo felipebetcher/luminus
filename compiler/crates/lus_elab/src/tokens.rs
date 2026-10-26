@@ -2492,9 +2492,14 @@ fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit) -> E
             let base = ctx.add(node, request.origin);
             node = Term::Proj(base, *number, *name);
         }
-        ctx.cx_mut()
+        // The node of a request is made apart, so a refusal is a fault.
+        if !ctx
+            .cx_mut()
             .store_mut()
-            .overwrite(request.node, node, request.origin);
+            .overwrite(request.node, node, request.origin)
+        {
+            return Err(ElabError::Core(CoreError::BadId));
+        }
     }
     if !request.fact {
         let fields = candidate.steps.iter().map(|(number, _)| *number).collect();
@@ -2538,9 +2543,14 @@ fn take_cast(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit)
     if ctx.depth() == request.depth
         && let Some(node) = ctx.cx().store().term(term)
     {
-        ctx.cx_mut()
+        // The node of a request is made apart, so a refusal is a fault.
+        if !ctx
+            .cx_mut()
             .store_mut()
-            .overwrite(request.node, node, request.origin);
+            .overwrite(request.node, node, request.origin)
+        {
+            return Err(ElabError::Core(CoreError::BadId));
+        }
     }
     if !request.fact {
         let fields = candidate.steps.iter().map(|(number, _)| *number).collect();
@@ -2664,9 +2674,14 @@ fn build(ctx: &mut Ctx, request: &Request, asked: &Value, pass: Pass) -> Elab<Bu
     if ctx.depth() == request.depth
         && let Some(node) = ctx.cx().store().term(term)
     {
-        ctx.cx_mut()
+        // The node of a request is made apart, so a refusal is a fault.
+        if !ctx
+            .cx_mut()
             .store_mut()
-            .overwrite(request.node, node, request.origin);
+            .overwrite(request.node, node, request.origin)
+        {
+            return Err(ElabError::Core(CoreError::BadId));
+        }
     }
     Ok(Built::Made)
 }
