@@ -435,10 +435,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
    type of no size, and a type of several constructors whose indices leave
    one at each instance (section 3.3), whose bytes tell no constructor
    (section 5). A type of several constructors of which every one but one
-   is never built has nothing to tell apart: its value is that one, and the
-   `match` is its branch (section 5). Any other `match` on a value in the
-   program is a jump on its tag and a use of it, whatever its constructors
-   (section 2.6).
+   is never built, as `Result((host: Host), Exited)`, has nothing to tell
+   apart: its value is that one, and the `match` is its branch (section 5).
+   Any other `match` on a value in the program is a jump on its tag and a
+   use of it, whatever its constructors (section 2.6).
 6. **An action is not a term.** A function type **takes or gives a value
    used once** when the function runs or is tracked and a binder or the
    result is declared of a type known to be used once (rule 2). A binder
@@ -862,11 +862,11 @@ extern never_both: tracked function (name: Name, red: Red(name), green: Green(na
 ```
 
 `match never_both() { }` ends a path where both are in scope (section 2.6).
-Such a declaration is false when its binders can hold together: `exit` gives
-the `Host` back, and does not give `Empty`, since a `Host` and a status do
-(section 4.2). A function that runs and never returns is not declared: it is
-written as a definition with an `unbounded` loop (`abort` in `effects.lus`),
-which the checker never erases (section 2.8).
+Such a declaration is false when its binders can hold together. A function
+that runs and never returns is not declared to `Empty` either: its binders
+hold, and a `match` on its call would end a path that says nothing of it.
+`exit` gives an `Exited` (section 4.2), which no `match` takes apart, so
+the stop is given back and shows in every signature up to `main`.
 
 **The top level.** There is no variable of the program at the top level, so
 every definition there is the checker's. A definition of a value of class
@@ -1729,7 +1729,8 @@ In each branch the indices of the scrutinee's type are unified with the
 constructor's result type, and the equalities that produces are applied to
 the whole context (Agda style, with the K rule). A branch whose constructor
 cannot unify is omitted, and a `match` with no branches is allowed when no
-constructor fits (`match e { }` with `e: Empty`).
+constructor fits (`match e { }` with `e: Empty`). A `match` on an `Exited`
+is an error (LUS2042): one is only given back (section 4.2).
 
 Unifying the indices goes equation by equation, left to right, with five
 rules. A variable against a term that does not mention it is solved, on
@@ -1839,12 +1840,25 @@ and every branch must agree.
 
 A `match` with no branches agrees with any usage and with any tokens.
 Control never gets past it, so a value used once still in scope is not lost
-there: either the scrutinee never returns (`match abort(status = 1) { }`)
-or the hypotheses are contradictory and this code does not run. A branch
-that ends in such a `match` is a path like any other up to that point: what
-it reads adds to what its path read before it. Only what it leaves unused
-is excused, and only there. A `match` whose every branch ends that way
-never returns itself, and excuses what all of them leave unused.
+there: the hypotheses are contradictory, or a declared function to `Empty`
+was called where its binders cannot hold together (section 2.2), and this
+code does not run. A branch that ends in such a `match` is a path like any
+other up to that point: what it reads adds to what its path read before it.
+Only what it leaves unused is excused, and only there. A `match` whose every
+branch ends that way never returns itself, and excuses what all of them
+leave unused.
+
+**A path that gives an `Exited`.** The end of a path whose value is an
+`Exited`, or a constructor one of whose fields is one, is such an end:
+`.Error(reason = exit(status = 1))`, or `reason` after `.Error(reason)`.
+`exit` never returns, and nothing else gives an `Exited` (section 4.2), so
+control never gets there. Its value is made, and what making it reads
+counts; then the values used once, the tokens and the cells of the locals
+in scope there are excused, as at a `match` with no branches. The end of a
+path is the last expression of a block, of a branch and of a branch after
+`else`, and an exit of a loop (section 2.14). An `Exited` anywhere else is
+a value used once like any other: `exit(status = 1);` drops it, which is
+LUS4001.
 
 **Tokens.** The branches of a `match` leave the same tokens. A token leaves
 a branch in one of two ways: as a token of the scope outside the branch, one
@@ -4017,9 +4031,10 @@ has to reach this one (section 2.2).
   two of them in a row. Several values leave as a tuple. A loop with no exit
   has the type that is expected, whatever it is, since no value ever has to fit
   it. It agrees with any tokens too, as a `match` with no branch does (section
-  2.6): control never gets past it, so no token has to leave it. `abort` in
-  `effects.lus` is such a loop at `Empty`: it takes the `Host`, and gives
-  `Empty` and no `Host`. With no expected type, the error is "cannot infer".
+  2.6): control never gets past it, so no token has to leave it. With no
+  expected type, the error is "cannot infer". An exit whose value is an
+  `Exited`, or holds one, gives no captured token and no hidden state beside
+  its value: control never gets there (section 2.6).
 - **Tail position.** A loop's `self`, or a loop's label, may be called in tail
   position only, and anywhere else it is an error (LUS5002). It is not a value:
   it cannot be passed or stored. The tail positions of a block are its last
@@ -6322,15 +6337,19 @@ and for threads. Those of invariants, of ghost state and of atomics are in
 sections 4.8 to 4.10.
 
 **`Host`.** `Host` is the right to do anything observable. It is a token
-with no index, declared in `effects.lus`. `main` takes it and gives it back:
+with no index, declared in `effects.lus`. `main` takes it, and gives it
+back, or gives the `Exited` of `exit` (below), or either in a `Result`:
 
 ```
 main = function (host: Host) -> (host) { ... };
+main = function (host: Host) -> Exited { ... };
+main = function (host: Host) -> Result((host: Host), Exited) { ... };
 ```
 
-`main` has this type and no other (LUS6005). Its result is a tuple of class
-`tracked`, so its body has no value, and the `Host` is found at each exit
-(section 2.5). `main` is the one of the root module, the file named on the
+`main` has one of these types and no other (LUS6005). A result `(host)` is
+a tuple of class `tracked`, so the body has no value, and the `Host` is
+found at each exit (section 2.5); in a `Result` it is `.Ok(value = { })`.
+`main` is the one of the root module, the file named on the
 command line (section 5), and nothing calls it, itself included: a call of it
 would get a second `Mask(invariant.first, .Top)` and a second access to each
 cell of static memory (below). Nothing names it either but its definition: a
@@ -6349,7 +6368,8 @@ pub extern puts: function (host: Host, text: Ref(Str), bytes: 0 Str, part: Part,
                            read: Access(text, bytes, part))
     -> (host, read);
 
-pub extern exit: function (host: Host, status: u64) -> (host);
+pub Exited = tracked type { };
+pub extern exit: function (host: Host, status: u64) -> Exited;
 
 pub open_heap = tracked function (host: Host) -> (host, heap: Heap) { (heap = .Heap) };
 pub close_heap = tracked function (host: Host, heap: Heap) -> (host) { .Heap = heap; };
@@ -6360,25 +6380,32 @@ The `Host` is found, and comes back with no name (section 2.7). `puts` reads
 the string through an access of any part, which it gives back. For a string
 literal the `Frozen` of the literal answers (section 4.6).
 
-`exit` ends the process. Its type says that it gives the `Host` back: a
-declared function whose result is `Empty` says that its binders never hold
-together, and a function that runs and never returns is a definition
-(section 2.2). `abort` is the
-definition that never returns:
+**`Exited`.** `exit` ends the process with a status, and never returns. It
+takes the `Host` and gives an `Exited`, which nothing else gives. `Exited`
+has no constructor, and a `match` on one is an error (LUS2042), so nothing
+is proved from it: the one thing done with one is to give it back. It is a
+token, used once, so it is not dropped (LUS4001). A function that may stop
+the program says so in its result, `Result(T, Exited)`, or `Exited` when
+it never comes back, and its caller passes the `.Error` up with a binding
+with exits (section 2.7), up to `main` if need be:
 
 ```
-pub abort = function (host: Host, status: u64) -> Empty {
-    loop () unbounded {
-        exit(status);
-        self()
-    }
+first = function (found: Option(u64), host: Host) -> Result((got: u64, host: Host), Exited) {
+    .Some(value = got) = found else { .None { .Error(reason = exit(status = 1)) } };
+    .Ok(value = (got))
+};
+
+main = function (host: Host) -> Exited {
+    .Ok(value = (got)) = first(found = .Some(value = 7)) else { .Error(reason) { reason } };
+    exit(status = got)
 };
 ```
 
-It takes the `Host` and gives `Empty`, and no `Host`. Its loop has no exit, so
-it agrees with any tokens (section 2.14): the `Host` that `exit` gives back at
-each turn has nowhere to go, and owes nothing. `match abort(status = 1) { }`
-ends a path, and agrees with any usage and with any tokens (section 2.6).
+So a signature that names no `Exited` never stops the program. A path that
+gives an `Exited` never gets to its end, and leaves what it holds there
+(section 2.6). No `.Error` of an `Exited` is ever built: `Result(T, Exited)`
+has the layout of `T` (section 5). A thread gives back what `spawn` asks,
+so only the thread of `main` stops the program.
 
 **`Heap`.** `Heap` is the state of `malloc`, the allocator of the library
 (section 4.7). It is a token with no index, data of `memory.lus`, `pub Heap =
@@ -6512,7 +6539,8 @@ It takes an `Alloc` of any region and of any part, and gives nothing. Nobody
 holds the whole `Alloc` again, so the allocation is never freed. A `main`
 that returns has freed every cell it allocated, or leaked it by name, and
 `close_heap` has nothing to count. The two other ways around are visible in
-the source: an `unbounded` loop that never leaves, and `abort`.
+the source: an `unbounded` loop that never leaves, and a path that gives an
+`Exited`.
 
 **The stack.** An array in the frame whose length arrives when the program
 runs is C99's variable-length array:
@@ -9383,9 +9411,10 @@ definition and every tracked function. After that:
 - a type of several constructors of which every one but one has a field of
   a type of no constructor is laid out as that one alone, a record with no
   tag: no value holds a field of a type of no constructor, so the others are
-  never built. `Result(u64, Empty)` is one `u64`. A value of another
-  constructor is unreachable code, and so is the branch of a `match` that
-  takes it;
+  never built. `Result(T, Exited)` has the layout of `T` (section 4.2),
+  `Result(u64, Exited)` is one `u64`, and `Result((host: Host), Exited)` has
+  no byte. A value of another constructor is unreachable code, and so is
+  the branch of a `match` that takes it;
 - a type of two constructors that needs a tag, one with no leaf in the
   program and one whose one leaf in the program is an address, of a `Ref`
   or of a `Thread`, is one word: the address, and zero for the constructor
@@ -9426,7 +9455,9 @@ definition and every tracked function. After that:
   variable of the program mentions an erased value the layout cannot depend
   on, so two instances that differ only there are one. Monomorphization goes
   from `main` outwards. `main` (section 4.2) is the C `main` of the program:
-  the `Host` is a token, so it receives nothing, and it returns 0;
+  the `Host` is a token, so it receives nothing, and it returns 0. A `main`
+  that gives an `Exited` gives nothing in the program, and never gets there:
+  `exit` ended the process with its status;
 - a generic definition is compiled once per instance, and at an instance a
   binder has the presence its class gives there: one whose type is of class
   `0` or `tracked` once the instance is known is erased there. A body that
@@ -9824,7 +9855,7 @@ a program named like one of them, `app.memory`, is not the library: its
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift` and `ShiftedRight`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap` (section 2.11). `std.machine`, always in scope |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
-| `effects.lus` | `Host`, `Str`, `puts`, `exit`, `abort`, `open_heap`, `close_heap` |
+| `effects.lus` | `Host`, `Str`, `puts`, `Exited`, `exit`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and whose constructor each function writes; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
@@ -10052,6 +10083,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2039 | a part written with a zero | The literal: in `m/n` neither number is zero (section 2.11). |
 | LUS2040 | a write to a top-level definition | The name: "`limit` is a top-level definition, and nothing writes it: bind a local, `limit_now = limit;`" (section 2.7). |
 | LUS2041 | a mention of `main` | Where `main` is named: a call of it, `self` inside it, or its name as a value or in a type. Nothing names `main` but its definition (section 4.2). |
+| LUS2042 | a `match` on an `Exited` | The scrutinee: "an `Exited` is never taken apart: give it back, in the result of the function, up to `main`" (section 4.2). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lex` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
@@ -10059,7 +10091,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS3005 | `Valid` or `Kept` fails | The type, and the byte that no rule reads: a byte that is `.Uninit` at an integer, a byte not known to be a number at an integer, a number at a `Ref`, a tag of no constructor, or the field that keeps the type from being whole (section 3.5). Of `Kept`, the byte that is not the value's: a piece at an integer, and below part 1 a full byte at padding. Where the length is what fails, what LUS3001 shows of `Eq(length(bytes), size(T))`. Where the bound of an address is, the address and the type it is read at. Where a field of the proof is not proved, its type. |
 | LUS3006 | the depth of a type is not below a level | The type, the level, and the `Mask` that the type reaches, with the field it stands in, and what LUS3001 shows of the `Lt(bound, level)` that failed. Where a part of the type is not computed, a type variable or an application of a variable, that part: the fact `Lt(depth(P), level)` of it in scope decides it. A level of `0` is above no depth (section 3.6). |
 | LUS3007 | `Objective` fails | The type, the token or the fact in it that is not objective, and the field it stands in: "the content holds an `Access`: put it under `At`". Where a part of the type is not decided, a type variable or an application of a variable, that part, and the fact `Objective(P)` that would decide it (section 3.8). |
-| LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Stake` was neither cancelled nor made permanent. `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
+| LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Stake` was neither cancelled nor made permanent, an `Exited` was not given back (section 4.2). `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
 | LUS4002 | an erased definition is used at runtime | The definition, and the first thing in it that only works erased. An erased or a tracked function used as a value in a position that runs: it has no address. `x = .Uninit;`: a value of an erased type in a position that runs. |
 | LUS4003 | a runtime match on an erased value | The value, its type and the class it is held at, and the constructors that fit its type. In a function that runs, a value that is erased or held `tracked` is taken apart only where at most one constructor fits (rule 5 of 1.3). |
 | LUS4004 | a lambda or a local function captures a runtime variable | The variable, held at `*`, `1` or `tracked`, and where the lambda mentions it. What a lambda needs of the program goes in as explicit state (section 4.5). It is for a lambda that runs: a lambda where an erased value is expected only mentions the variables of the enclosing scope (section 2.5). |
@@ -10097,7 +10129,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6002 | a runtime binder has no layout | The binder in the program, or the step that lays the type out, and the erased value its type is stuck on, the length that runs, or that the type takes `2^64` bytes or more: "`Array(u64, nat(count))` has no layout here: `count` runs; allocate it". |
 | LUS6003 | retired | Was "a recursive call needs a new lambda type at every turn". A lambda captures no runtime variable (section 2.5). |
 | LUS6004 | a definition calls itself at a larger type | The call, and the two instances, with their `Type` arguments and keys: the one being built and the larger one it asks for. A chain of instances of one cycle that grows past 256 is the same error: that depth is a limit of the compiler. |
-| LUS6005 | `main` has the wrong type | Its type, and the one it has to have: `function (host: Host) -> (host)`. A file built with no `main`: "the file has no `main`", at the start of the file. |
+| LUS6005 | `main` has the wrong type | Its type, and the ones it may have: `function (host: Host) -> (host)`, `-> Exited` or `-> Result((host: Host), Exited)`. A file built with no `main`: "the file has no `main`", at the start of the file. |
 | LUS6006 | an `extern` symbol has two C types | The two declarations, or the two instances of one generic `extern`, and the C types each gives the symbol. An erased function, a tracked function and an instruction of the backend's table are no symbols. |
 | LUS6007 | retired | Was "a function value with captures is stored or returned". A function value is a code address (section 5). |
 | LUS6008 | an instance erases a binder the generic body reads or matches on | The definition, the argument and the binder: "give `T` the class `*` or `1`, or match on a type with a tag". |

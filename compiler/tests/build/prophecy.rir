@@ -46,7 +46,7 @@ b6(v15: ptr):
     unreachable
 b7(v16: ptr):
     v20 = const 1
-    call std_deffects_dabort(v20)
+    callsymbol exit(v20)
     unreachable
 }
 
@@ -71,14 +71,6 @@ function main_dlook(v0: ptr nonnull) -> (i64) total {
 b0(v0: ptr):
     v1 = atomicload acquire v0
     return v1
-}
-
-function std_deffects_dabort(v0: i64) -> () {
-b0(v0: i64):
-    jump b1()
-b1():
-    callsymbol exit(v0)
-    unreachable
 }
 
 main = main_dmain

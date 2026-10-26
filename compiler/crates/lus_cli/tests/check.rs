@@ -632,7 +632,7 @@ fn check_on_the_library(name: &str, text: &str) -> (u8, String, String) {
 /// `make` takes its input from its caller, so that a call of it computes
 /// something at runtime (`lang.md` 2.15).
 const FLAG: &str = "\
-(Host, puts, abort) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 Flag = 1 type { up, down };
 make = function (n: u64) -> Flag {
     match eq(a = n, b = 3) {
@@ -650,18 +650,20 @@ spend = function (host: Host, flag: Flag) -> (host) {
 
 #[test]
 fn a_value_read_once_on_each_path_is_one() {
-    // Once on the path that returns and once on the one that ends in
-    // `abort`: exactly one use on every path is `1` (`lang.md` 1.2).
+    // Once on the path that returns and once on the one that gives the
+    // `Exited` of `exit`: exactly one use on every path is `1` (`lang.md`
+    // 1.2).
     let text = format!(
-        "{FLAG}run = function (host: Host, n: u64) -> (host) {{
+        "{FLAG}run = function (host: Host, n: u64) -> Result((host: Host), Exited) {{
     flag = make(n);
     .Yes = lt(a = n, b = 9) else {{
         .No {{
             spend(flag);
-            match abort(status = 1) {{ }}
+            .Error(reason = exit(status = 1))
         }}
     }};
     spend(flag);
+    .Ok(value = {{ }})
 }};
 "
     );
@@ -673,17 +675,18 @@ fn a_value_read_once_on_each_path_is_one() {
 
 #[test]
 fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
-    // The `.No` path ends in `abort` and does not read `flag`: that is the one
-    // thing such a branch is excused (`lang.md` 2.6), so the join is the
-    // `.Yes` path alone, and `flag` is `1`. This is the shape of
-    // `.Some(value = cell) = found else { .None { match abort(status = 1) { } } };`.
+    // The `.No` path gives the `Exited` of `exit` and does not read `flag`:
+    // that is the one thing such a branch is excused (`lang.md` 2.6), so the
+    // join is the `.Yes` path alone, and `flag` is `1`. This is the shape of
+    // `.Some(value = cell) = found else { .None { .Error(reason = exit(status = 1)) } };`.
     let text = format!(
-        "{FLAG}run = function (host: Host, n: u64) -> (host) {{
+        "{FLAG}run = function (host: Host, n: u64) -> Result((host: Host), Exited) {{
     flag = make(n);
     .Yes = lt(a = n, b = 9) else {{
-        .No {{ match abort(status = 1) {{ }} }}
+        .No {{ .Error(reason = exit(status = 1)) }}
     }};
     spend(flag);
+    .Ok(value = {{ }})
 }};
 "
     );
@@ -1098,18 +1101,21 @@ pub through = function (start: u64) -> u64 {
 /// A `match` that is the whole value of a binding runs before the pattern
 /// takes its value apart, so a branch that never returns leaves nothing to
 /// the rest of the block, as under a plain name (`lang.md` 2.6 and 2.7). The
-/// scrutinee reads the input, so it is no closed computation (2.15).
+/// scrutinee reads the input, so it is no closed computation (2.15). The
+/// branch that never returns is a `match` with no branch on a call that
+/// gives `Empty`, which has the type that is expected (`lang.md` 2.6).
 #[test]
 fn a_pattern_binds_a_match_whose_other_branch_never_returns() {
     let text = "\
-(Host, abort, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
+extern halt: function (host: Host) -> Empty;
 pair = function (n: u64) -> (a: u64, b: u64) { (a = n, b = n) };
-go = function (host: Host, n: u64) -> (host) {
+go = function (host: Host, n: u64) -> Exited {
     (a = x) = match lt(a = n, b = 9) {
         .Yes { pair(n) }
-        .No { match abort(status = 1) { } }
+        .No { match halt() { } }
     };
-    exit(status = x);
+    exit(status = x)
 };
 ";
     let (status, out, _) = check_on_the_library("pattern_over_match", text);
@@ -1122,16 +1128,17 @@ go = function (host: Host, n: u64) -> (host) {
 #[test]
 fn a_pattern_with_exits_binds_a_match_whose_other_branch_never_returns() {
     let text = "\
-(Host, abort, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
+extern halt: function (host: Host) -> Empty;
 find = function (n: u64) -> Option(u64) { .Some(value = n) };
-go = function (host: Host, n: u64) -> (host) {
+go = function (host: Host, n: u64) -> Exited {
     .Some(value = x) = match lt(a = n, b = 9) {
         .Yes { find(n) }
-        .No { match abort(status = 1) { } }
+        .No { match halt() { } }
     } else {
-        .None { match abort(status = 2) { } }
+        .None { exit(status = 2) }
     };
-    exit(status = x);
+    exit(status = x)
 };
 ";
     let (status, out, _) = check_on_the_library("pattern_with_exits_over_match", text);
@@ -1240,13 +1247,13 @@ pub below = function (x: u64, small: Lt(nat(x), limit)) -> u64 { step(x) };
 fn the_address_of_the_name_of_a_static_cell_is_a_word_that_holds_its_address() {
     let text = "\
 memory = std.memory;
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 pub counter = memory.static(value = 40, T = u64);
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host) -> Exited {
     at = counter.ref;
     cell = at.deref;
     mut cell.deref = 42;
-    exit(status = counter.deref);
+    exit(status = counter.deref)
 };
 ";
     let (status, out, dump) = check_on_the_library("ref_of_a_static_cell", text);
@@ -1260,12 +1267,12 @@ pub main = function (host: Host) -> (host) {
 fn the_address_of_a_declared_value_is_a_word_that_holds_its_address() {
     let text = "\
 (Ref) = std.memory;
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 pub extern UART0: Ref(u64);
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host) -> Exited {
     at = UART0.ref;
     port: Ref(u64) = at.deref;
-    exit(status = 0);
+    exit(status = 0)
 };
 ";
     let (status, out, dump) = check_on_the_library("ref_of_a_declared_value", text);
@@ -1279,13 +1286,13 @@ pub main = function (host: Host) -> (host) {
 fn the_word_that_holds_the_address_of_a_static_cell_is_not_written() {
     let text = "\
 memory = std.memory;
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 pub counter = memory.static(value = 40, T = u64);
 pub other = memory.static(value = 1, T = u64);
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host) -> Exited {
     at = counter.ref;
     mut at.deref = other;
-    exit(status = 0);
+    exit(status = 0)
 };
 ";
     let (status, out, _) = check_on_the_library("ref_of_a_static_cell_written", text);
@@ -1470,7 +1477,7 @@ pub three: u64 = const first(n = 3);
 #[test]
 fn a_type_binder_on_an_erased_function_value_is_accepted() {
     let text = "\
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 extern word_in: function () -> u64;
 same = 0 function (T: Type, x: T) -> T { x };
 on_type = function (a: u64, f: 0 function (T: Type, x: T) -> T) -> u64 {
@@ -1483,7 +1490,7 @@ on_family = function (a: u64, f: 0 function (F: function (n: u64) -> Type, x: F(
     t: Eq(f(Word, a), f(Word, a)) = .Refl;
     a
 };
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host) -> Exited {
     a = on_type(a = word_in(), f = same);
     exit(status = on_family(a, f = made))
 };

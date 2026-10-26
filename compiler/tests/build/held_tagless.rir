@@ -32,7 +32,7 @@ b0():
     call main_dturns(v4)
     v5 = const 4
     call main_dboth(v5)
-    return
+    unreachable
 }
 
 function main_dmade(v0: i64) -> () total {

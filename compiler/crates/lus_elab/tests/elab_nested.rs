@@ -20,7 +20,7 @@ fn accepted(text: &str) -> Out {
     out
 }
 
-const EXIT: &str = "(exit, abort) = std.effects;\n";
+const EXIT: &str = "(exit, Exited) = std.effects;\nextern halt: function (host: Host) -> Empty;\n";
 
 #[test]
 fn a_plain_block_statement_leaves_the_token_it_used() {
@@ -32,16 +32,16 @@ fn a_plain_block_statement_leaves_the_token_it_used() {
 #[test]
 fn a_match_inside_an_argument_threads_the_host() {
     accepted(&format!(
-        "{EXIT}main = function (host: Host, c: u64) -> (host) {{\n    \
-         exit(status = match c == 1 {{ .Yes {{ puts(text = \"a\"); 1 }} .No {{ 2 }} }});\n}};\n"
+        "{EXIT}main = function (host: Host, c: u64) -> Exited {{\n    \
+         exit(status = match c == 1 {{ .Yes {{ puts(text = \"a\"); 1 }} .No {{ 2 }} }})\n}};\n"
     ));
 }
 
 #[test]
 fn a_loop_inside_an_argument_gives_the_host_back() {
     accepted(&format!(
-        "{EXIT}main = function (host: Host) -> (host) {{\n    \
-         exit(status = loop (i: u64 = 0) {{ .Yes = i < 3 else {{ .No {{ i }} }}; puts(text = \"x\"); self(i = i + 1) }});\n}};\n"
+        "{EXIT}main = function (host: Host) -> Exited {{\n    \
+         exit(status = loop (i: u64 = 0) {{ .Yes = i < 3 else {{ .No {{ i }} }}; puts(text = \"x\"); self(i = i + 1) }})\n}};\n"
     ));
 }
 
@@ -133,11 +133,11 @@ fn a_match_whose_branches_never_return_owes_no_token() {
     accepted(&format!(
         "{EXIT}main = function (host: Host, c: Dec(Unit)) -> (host) {{\n    \
          puts(text = \"b\");\n    \
-         match c {{ .Yes {{ match abort(status = 1) {{ }} }} .No {{ match abort(status = 2) {{ }} }} }}\n}};\n"
+         match c {{ .Yes {{ match halt() {{ }} }} .No {{ match halt() {{ }} }} }}\n}};\n"
     ));
     accepted(&format!(
         "{EXIT}main = function (host: Host, c: Dec(Unit)) -> (host) {{\n    \
-         match c {{ .Yes {{ match abort(status = 1) {{ }} }} .No {{ puts(text = \"n\"); }} }};\n    \
+         match c {{ .Yes {{ match halt() {{ }} }} .No {{ puts(text = \"n\"); }} }};\n    \
          puts(text = \"b\");\n}};\n"
     ));
 }

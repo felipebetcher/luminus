@@ -123,7 +123,6 @@ fn run(text: &str) -> Left {
 const SUM_OF: &str = "\
 memory = std.memory;
 (Ref, Access) = std.memory;
-(Host, abort) = std.effects;
 
 sum_of = function (
     n: Nat,
@@ -133,14 +132,13 @@ sum_of = function (
     read: Access(values, items, part = _),
     count: u64,
     count_ok: Eq(nat(count), n),
-    host: Host,
-) -> (total: u64, read, host) {
+) -> (total: Option(u64), read) {
     loop (i: u64 = 0, total: u64 = 0) {
         .Yes = i < count else {
-            .No { (total) }
+            .No { (total = .Some(value = total)) }
         };
         .Ok(value = (sum = next)) = add_checked(a = total, b = values[i]) else {
-            .Error { match abort(status = 1) { } }
+            .Error { (total = .None) }
         };
         self(i = i + 1, total = next)
     }

@@ -3,7 +3,7 @@
 // (lang.md section 5). The checker accepts the body, since `T` may be in the
 // program; the instance is refused.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 extern byte_in: function () -> u8;
 
@@ -14,7 +14,7 @@ pick = function (T: Type, o: Option(T), d: u8) -> (kept: Option(T), n: u8) {
     }
 };
 
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host) -> Exited {
     picked = pick(o = .None, d = byte_in(), T = Unit);
     exit(status = 0)
 };

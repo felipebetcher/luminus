@@ -20,11 +20,11 @@
     (field_pat
       (name exit))
     (field_pat
-      (name abort))
-    (field_pat
       (name open_heap))
     (field_pat
-      (name close_heap)))
+      (name close_heap))
+    (field_pat
+      (name Exited)))
   (path
     (name std)
     effects))
@@ -154,14 +154,21 @@
       (type
         (name Host)))
     (result
-      (tuple_type
-        (binder handle
-          (type
-            (call
-              (name Arc)
-              (arg
-                (name value)))))
-        (given host)))
+      (call
+        (name Result)
+        (arg
+          (tuple_type
+            (binder handle
+              (type
+                (call
+                  (name Arc)
+                  (arg
+                    (name value)))))
+            (binder host
+              (type
+                (name Host)))))
+        (arg
+          (name Exited))))
     (body
       (block
         (let
@@ -175,23 +182,27 @@
               (ctor None)
               (block
                 (tail
-                  (match
-                    (call
-                      (name abort)
-                      (arg status
-                        (number 1)))))))))
+                  (call
+                    (ctor Error)
+                    (arg reason
+                      (call
+                        (name exit)
+                        (arg status
+                          (number 1))))))))))
         (tail
-          (tuple
-            (arg
-              (name handle))))))))
+          (call
+            (ctor Ok)
+            (arg value
+              (tuple
+                (arg
+                  (name handle))))))))))
 (def main
   (function
     (binder host
       (type
         (name Host)))
     (result
-      (tuple_type
-        (given host)))
+      (name Exited))
     (body
       (block
         (expr
@@ -220,11 +231,10 @@
                   (call
                     (name close_heap)))
                 (tail
-                  (match
-                    (call
-                      (name abort)
-                      (arg status
-                        (number 1)))))))))
+                  (call
+                    (name exit)
+                    (arg status
+                      (number 1))))))))
         (let
           (tuple
             (field_pat first
@@ -238,13 +248,25 @@
             (arg arc
               (name one))))
         (let
-          (tuple
-            (field_pat handle
-              (name b)))
+          (ctor Ok
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat handle
+                    (name b))))))
           (call
             (name handle_or_end)
             (arg second
-              (name spare_b))))
+              (name spare_b)))
+          (else
+            (branch
+              (ctor Error
+                (fields
+                  (field_pat
+                    (name reason))))
+              (block
+                (tail
+                  (name reason))))))
         (let
           (tuple
             (field_pat first
@@ -258,13 +280,25 @@
             (arg arc
               (name two))))
         (let
-          (tuple
-            (field_pat handle
-              (name c)))
+          (ctor Ok
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat handle
+                    (name c))))))
           (call
             (name handle_or_end)
             (arg second
-              (name spare_c))))
+              (name spare_c)))
+          (else
+            (branch
+              (ctor Error
+                (fields
+                  (field_pat
+                    (name reason))))
+              (block
+                (tail
+                  (name reason))))))
         (let
           (tuple
             (field_pat first
@@ -278,13 +312,25 @@
             (arg arc
               (name three))))
         (let
-          (tuple
-            (field_pat handle
-              (name d)))
+          (ctor Ok
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat handle
+                    (name d))))))
           (call
             (name handle_or_end)
             (arg second
-              (name spare_d))))
+              (name spare_d)))
+          (else
+            (branch
+              (ctor Error
+                (fields
+                  (field_pat
+                    (name reason))))
+              (block
+                (tail
+                  (name reason))))))
         (let
           (tuple
             (field_pat running
@@ -393,7 +439,7 @@
         (expr
           (call
             (name close_heap)))
-        (expr
+        (tail
           (call
             (name exit)
             (arg status

@@ -87,6 +87,9 @@
           (let
             (ctor Heap)
             (name heap)))))))
+(def (pub) Exited
+  (mark tracked
+    (type_def)))
 (extern (pub) exit
   (type
     (function
@@ -97,30 +100,4 @@
         (type
           (name u64)))
       (result
-        (tuple_type
-          (given host))))))
-(def (pub) abort
-  (function
-    (binder host
-      (type
-        (name Host)))
-    (binder status
-      (type
-        (name u64)))
-    (result
-      (name Empty))
-    (body
-      (block
-        (tail
-          (loop
-            (unbounded)
-            (body
-              (block
-                (expr
-                  (call
-                    (name exit)
-                    (arg
-                      (name status))))
-                (tail
-                  (call
-                    (self_fn)))))))))))
+        (name Exited)))))

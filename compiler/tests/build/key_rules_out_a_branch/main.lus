@@ -4,7 +4,7 @@
 // 2.15). `key_rules_out_a_branch.c` defines `six`, an input the checker
 // cannot compute.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 Pick = type (wide: Bool) {
     Wide(low: u64): Self(.Yes),
@@ -22,6 +22,6 @@ read = function (w: const Bool, p: Pick(w)) -> u64 {
     }
 };
 
-main = function (host: Host) -> (host) {
-    exit(status = read(p = .Wide(low = six()), w = .Yes) ^ read(p = .Narrow(small = six()), w = .No));
+main = function (host: Host) -> Exited {
+    exit(status = read(p = .Wide(low = six()), w = .Yes) ^ read(p = .Narrow(small = six()), w = .No))
 };

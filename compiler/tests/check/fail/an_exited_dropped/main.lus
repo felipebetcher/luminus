@@ -1,0 +1,7 @@
+// An Exited is a token: it is used once, and the one use there is gives it
+// back (lang.md 4.2). A function that takes one and gives a u64 drops it,
+// which is LUS4001.
+
+(Exited) = std.effects;
+
+forget = function (stopped: Exited, x: u64) -> u64 { x };   //~ ERROR LUS4001

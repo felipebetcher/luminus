@@ -971,7 +971,10 @@ fn build_of_a_main_that_takes_no_world_shows_its_type() {
     assert!(err.starts_with("error[LUS6005]: "), "{err}");
     assert!(err.contains("= type: function () -> u64\n"), "{err}");
     assert!(
-        err.contains("= expected: function (host: Host) -> (host)\n"),
+        err.contains(
+            "= expected: function (host: Host) -> (host), or -> Exited, \
+             or -> Result((host: Host), Exited)\n"
+        ),
         "{err}"
     );
     names_everything(&err);

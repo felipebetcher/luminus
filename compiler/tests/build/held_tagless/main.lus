@@ -7,7 +7,7 @@
 // `match` takes apart the one constructor its indices leave, reading its
 // fields from the block. No tag is read or written.
 
-(Host, puts, exit) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 
 Pick = type (wide: Bool) {
     Wide(low: u64, high: u64): Self(.Yes),
@@ -127,7 +127,7 @@ turns = function (host: Host, count: u64) -> (host) {
     match last_total(count) == 32 { .Yes { puts(text = "a pick that is the state of a loop keeps the last turn"); } .No { puts(text = "the pick of the loop is wrong"); } };
 };
 
-both = function (host: Host, count: u64) -> (host) {
+both = function (host: Host, count: u64) -> Exited {
     sum: u64 = loop (i: u64 = 0, sum: u64 = 0) {
         .Yes = i < count else {
             .No { sum }
@@ -138,14 +138,14 @@ both = function (host: Host, count: u64) -> (host) {
         self(i = i + 1, sum = next)
     };
     // 0 + 2, 1 + 2, 9 and 9: the program ends with 23.
-    exit(status = sum);
+    exit(status = sum)
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     made(low = 30);
     passed(small = 7);
     cell(low = 40);
     constant(extra = 0);
     turns(count = 3);
-    both(count = 4);
+    both(count = 4)
 };

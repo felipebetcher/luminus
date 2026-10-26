@@ -58,7 +58,7 @@ fn repeats_of_two_counts_differ() {
 #[test]
 fn a_local_repeat_of_a_hundred_thousand_cells_is_written_and_read() {
     let out = run_main(
-        "(Host, exit) = std.effects;\n\
+        "(Host, exit, Exited) = std.effects;\n\
          \n\
          big = function (i: u64, inside: Lt(nat(i), 100000)) -> u64 {\n\
          \x20   xs: Array(u64, 100000) = [0; 100000];\n\
@@ -66,10 +66,10 @@ fn a_local_repeat_of_a_hundred_thousand_cells_is_written_and_read() {
          \x20   xs[i]\n\
          };\n\
          \n\
-         main = function (host: Host) -> (host) {\n\
+         main = function (host: Host) -> Exited {\n\
          \x20   inputs: Array(u64, 2) = [1, 2];\n\
          \x20   i = inputs[0];\n\
-         \x20   exit(status = big(i));\n\
+         \x20   exit(status = big(i))\n\
          };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
@@ -80,18 +80,18 @@ fn a_local_repeat_of_a_hundred_thousand_cells_is_written_and_read() {
 #[test]
 fn a_repeat_of_a_hundred_thousand_cells_is_passed_by_value() {
     let out = run_main(
-        "(Host, exit) = std.effects;\n\
+        "(Host, exit, Exited) = std.effects;\n\
          \n\
          keep = function (xs: Array(u64, 100000)) -> Array(u64, 100000) {\n\
          \x20   xs\n\
          };\n\
          \n\
-         main = function (host: Host) -> (host) {\n\
+         main = function (host: Host) -> Exited {\n\
          \x20   inputs: Array(u64, 2) = [1, 2];\n\
          \x20   i = inputs[0];\n\
          \x20   xs: Array(u64, 100000) = [1; 100000];\n\
          \x20   ys = keep(xs);\n\
-         \x20   exit(status = i);\n\
+         \x20   exit(status = i)\n\
          };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
@@ -103,16 +103,16 @@ fn a_repeat_of_a_hundred_thousand_cells_is_passed_by_value() {
 #[test]
 fn a_write_at_the_last_cell_of_a_long_local_is_read_back() {
     let out = run_main(
-        "(Host, exit) = std.effects;\n\
+        "(Host, exit, Exited) = std.effects;\n\
          \n\
-         main = function (host: Host) -> (host) {\n\
+         main = function (host: Host) -> Exited {\n\
          \x20   data: Array(u64, 100000) = [7; 100000];\n\
          \x20   mut data[99999] = 3;\n\
          \x20   mut data[5] = 4;\n\
          \x20   mut data[99999] = 2;\n\
          \x20   (sum = some) = add_wrap(a = data[99999], b = data[5]);\n\
          \x20   (sum = status) = add_wrap(a = some, b = data[6]);\n\
-         \x20   exit(status);\n\
+         \x20   exit(status)\n\
          };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
@@ -124,16 +124,16 @@ fn a_write_at_the_last_cell_of_a_long_local_is_read_back() {
 #[test]
 fn a_long_repeat_given_back_is_read_at_its_last_cell() {
     let out = run_main(
-        "(Host, exit) = std.effects;\n\
+        "(Host, exit, Exited) = std.effects;\n\
          \n\
          make = function (seed: u64) -> Array(u64, 5000) {\n\
          \x20   [7; 5000]\n\
          };\n\
          \n\
-         main = function (host: Host) -> (host) {\n\
+         main = function (host: Host) -> Exited {\n\
          \x20   inputs: Array(u64, 2) = [1, 2];\n\
          \x20   data: Array(u64, 5000) = make(seed = inputs[0]);\n\
-         \x20   exit(status = data[4999]);\n\
+         \x20   exit(status = data[4999])\n\
          };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);

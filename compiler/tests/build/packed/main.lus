@@ -8,7 +8,7 @@
 // it back. Neither is an instruction. The law `unpack_pack` says that what
 // was packed is what is unpacked, so the sum below is known to fit.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 (Ref, Access) = std.memory;
 bytes = std.bytes;
 (Unaligned) = std.bytes;
@@ -36,7 +36,7 @@ stamp = function (
     mut at.stamp = bytes.pack(item = time);
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     packet: Packet = .Packet(kind = 1, length = bytes.pack(item = 0), stamp = bytes.pack(item = 0));
     stamp(at = packet.ref, length = 30, time = 11);
     // Two loads at alignment 1.
@@ -47,5 +47,5 @@ main = function (host: Host) -> (host) {
     (to = wide) = convert(x = length, sign = .Unsigned, width = .W64);
     (to = kind) = convert(x = packet.kind, sign = .Unsigned, width = .W64);
     // 30 + 11 + 1.
-    exit(status = wide + time + kind);
+    exit(status = wide + time + kind)
 };

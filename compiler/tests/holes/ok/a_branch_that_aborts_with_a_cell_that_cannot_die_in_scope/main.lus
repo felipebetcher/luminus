@@ -1,22 +1,24 @@
-// A branch that ends at an abort owes nothing of what is in scope: the local
+// A branch that gives an `Exited` owes nothing of what is in scope: the local
 // cell that holds a vector, which cannot die, is left in it (lang.md 2.6).
-(Host, puts, open_heap, close_heap, abort) = std.effects;
+(Host, puts, open_heap, close_heap, exit, Exited) = std.effects;
 vec = std.vec;
 
-pub run = function (host: Host, n: u64) -> (host) {
+pub run = function (host: Host, n: u64) -> Result((host: Host), Exited) {
     open_heap();
     .Some(value = numbers) = vec.new(cap = 16, T = u64).made else {
         .None {
             puts(text = "out of memory");
             close_heap();
+            .Ok(value = { })
         }
     };
     kept = numbers;
     held = kept.ref;
-    match n == 0 {
-        .Yes { match abort(status = 1) { } }
-        .No { known: Lt(0, nat(n)) = _; }
+    .No = n == 0 else {
+        .Yes { .Error(reason = exit(status = 1)) }
     };
+    known: Lt(0, nat(n)) = _;
     vec.free(vector = kept);
     close_heap();
+    .Ok(value = { })
 };

@@ -10,7 +10,7 @@
 // index, and of a field, is read in any function through the `Frozen` of the
 // constant: one load from read-only static data, with no access passed.
 
-(Host, puts, exit) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 memory = std.memory;
 
 Pair = type {
@@ -39,7 +39,7 @@ right_of_pair = function () -> u64 {
     at.deref
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     before = left_at.deref;
     mut left_at.deref = 20;
     mut right_at.deref = 10;
@@ -53,5 +53,5 @@ main = function (host: Host) -> (host) {
     (sum = cells) = add_wrap(a = second(), b = last());
     (sum = both) = add_wrap(a = fields, b = cells);
     (sum = status) = add_wrap(a = both, b = right_of_pair());
-    exit(status);
+    exit(status)
 };

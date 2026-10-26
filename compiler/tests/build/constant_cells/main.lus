@@ -5,7 +5,7 @@
 // to the cell, by cell and by field, and mends it back as it was (lang.md
 // 2.15 and 4.6).
 
-(Host, puts, exit) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 
 Pair = * type { Pair(first: u64, rest: Array(u64, 3)) };
 pair: Pair = .Pair(first = 1, rest = [2, 3, 4]);
@@ -25,7 +25,7 @@ nth = function (j: u64, inside: Lt(nat(j), 3)) -> u64 {
     at.deref
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     a = second(i = 0);
     b = second(i = 1);
     c = last();
@@ -33,5 +33,5 @@ main = function (host: Host) -> (host) {
     match a == 2 { .Yes { puts(text = "grid[0][1] is 2"); } .No { puts(text = "grid[0][1] is not 2"); } };
     match b == 4 { .Yes { puts(text = "grid[1][1] is 4"); } .No { puts(text = "grid[1][1] is not 4"); } };
     match c == 4 { .Yes { puts(text = "pair.rest[2] is 4"); } .No { puts(text = "pair.rest[2] is not 4"); } };
-    exit(status = d);
+    exit(status = d)
 };

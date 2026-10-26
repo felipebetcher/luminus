@@ -916,6 +916,10 @@ table! {
     EffectsHost: "effects" "Host" Global;
     EffectsPuts: "effects" "puts" Global;
     EffectsExit: "effects" "exit" Global;
+    ///
+    /// `Exited` of `effects.lus`, what `exit` gives: a type with no
+    /// constructor that the program never takes apart (`lang.md` 4.2).
+    EffectsExited: "effects" "Exited" Type;
     // `device.lus`
     ///
     /// `Device` of `device.lus`, the right to use a register of the

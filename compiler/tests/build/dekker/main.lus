@@ -37,7 +37,7 @@ invariant = std.invariant;
 ghost = std.ghost;
 (Name, Variable, Admits) = std.ghost;
 (Ref, Access, Part) = std.memory;
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 
@@ -1359,7 +1359,7 @@ run_second = function (state: Second, thread: ThreadId, host: Host, root: Mask(t
     (result = (down = rested))
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     first_flag: u64 = 0;
     second_flag: u64 = 0;
     turn: u64 = 0;
@@ -1408,5 +1408,5 @@ main = function (host: Host) -> (host) {
     atomic.seq_unshare(at = second_flag.ref);
     atomic.seq_unshare(at = turn.ref);
     atomic.seq_unshare(at = count.ref);
-    exit(status = count);
+    exit(status = count)
 };

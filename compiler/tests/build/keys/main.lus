@@ -3,7 +3,7 @@
 // the literal at the key's width are decided there (lang.md 2.11). Each
 // takes the host, so each call runs.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 first = function (host: Host, width: const Width) -> (x: Integer(.Unsigned, width), small: Lt(nat(x), 10), host) {
     match width {
@@ -18,10 +18,10 @@ zero = function (host: Host, sign: const Sign, width: const Width) -> (x: Intege
     (x = 0, host = host)
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     a = first(width = .W8).x;
     b = first(width = .W64).x;
     c = convert(x = a, sign = .Unsigned, width = .W64);
     z = zero(sign = .Unsigned, width = .W64).x;
-    exit(status = b + c.to);
+    exit(status = b + c.to)
 };

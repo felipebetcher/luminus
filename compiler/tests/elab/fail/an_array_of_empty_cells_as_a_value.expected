@@ -10,7 +10,7 @@ error[LUS2024]: an unknown constructor: `.Uninit` stands where `Integer(Unsigned
 error[LUS2019]: a class argument does not fit: `List(Content(u64))` is of class `0`, and a type of `* Type` stands here
   --> compiler/tests/elab/fail/an_array_of_empty_cells_as_a_value/main.lus:16:46
    |
-16 |     exit(status = keep(x = [.Uninit; 4], T = List(Content(u64))));   //~ ERROR LUS2019
+16 |     exit(status = keep(x = [.Uninit; 4], T = List(Content(u64))))   //~ ERROR LUS2019
    |                                              ^^^^^^^^^^^^^^^^^^
    = argument: List(Content(u64))
    = class: 0

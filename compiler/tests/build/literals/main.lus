@@ -4,7 +4,7 @@
 // index the program reads from its frame, so each read runs and owes that
 // its cell is full.
 
-(Host, puts, exit) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 memory = std.memory;
 
 Pair = type {
@@ -55,7 +55,7 @@ keyed = function (host: Host, i: u64, table: const Array(u64, 3)) -> (x: u64, ho
     (x = i, host = host)
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     inputs: Array(u64, 2) = [1, 2];
     i = inputs[0];
     j = inputs[1];
@@ -89,5 +89,5 @@ main = function (host: Host) -> (host) {
     b = keyed(i = j, table = [7; 3]).x;
     (sum = keys) = add_wrap(a, b);
     (sum = status) = add_wrap(a = keys, b = last);
-    exit(status);
+    exit(status)
 };

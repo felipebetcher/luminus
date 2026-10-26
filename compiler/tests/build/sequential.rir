@@ -45,7 +45,7 @@ b6(v15: ptr):
     switch v22 { equal => b11, differ => b8 }
 b7(v16: ptr):
     v36 = const 1
-    call std_deffects_dabort(v36)
+    callsymbol exit(v36)
     unreachable
 b8():
     v23 = fieldaddr v20, thread, 1
@@ -79,7 +79,7 @@ b13(v30: ptr):
     unreachable
 b14(v31: ptr):
     v35 = const 1
-    call std_deffects_dabort(v35)
+    callsymbol exit(v35)
     unreachable
 }
 
@@ -105,14 +105,6 @@ b0(v0: ptr):
     v1 = const 1
     v2 = atomicadd seqcell v0, v1
     return
-}
-
-function std_deffects_dabort(v0: i64) -> () {
-b0(v0: i64):
-    jump b1()
-b1():
-    callsymbol exit(v0)
-    unreachable
 }
 
 main = main_dmain

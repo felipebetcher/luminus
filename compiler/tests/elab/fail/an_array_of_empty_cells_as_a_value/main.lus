@@ -4,7 +4,7 @@
 // constructor of it. A list of contents is of class `0`, so no binder that
 // runs takes it.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 keep = function (T: * Type, x: T) -> u64 { 0 };
 
@@ -12,11 +12,11 @@ empty = function (host: Host) -> (host) {
     cells: Array(u64, 4) = [.Uninit; 4];   //~ ERROR LUS2024
 };
 
-listed = function (host: Host) -> (host) {
-    exit(status = keep(x = [.Uninit; 4], T = List(Content(u64))));   //~ ERROR LUS2019
+listed = function (host: Host) -> Exited {
+    exit(status = keep(x = [.Uninit; 4], T = List(Content(u64))))   //~ ERROR LUS2019
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     empty();
-    listed();
+    listed()
 };

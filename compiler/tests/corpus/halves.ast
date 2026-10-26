@@ -22,7 +22,7 @@
     (field_pat
       (name exit))
     (field_pat
-      (name abort)))
+      (name Exited)))
   (path
     (name std)
     effects))
@@ -90,16 +90,15 @@
                 (name count))))
           (arg
             (name n)))))
-    (binder host
-      (type
-        (name Host)))
     (result
       (tuple_type
         (binder total
           (type
-            (name u64)))
-        (given read)
-        (given host)))
+            (call
+              (name Option)
+              (arg
+                (name u64)))))
+        (given read)))
     (body
       (block
         (tail
@@ -125,8 +124,11 @@
                       (block
                         (tail
                           (tuple
-                            (arg
-                              (name total))))))))
+                            (arg total
+                              (call
+                                (ctor Some)
+                                (arg value
+                                  (name total))))))))))
                 (let
                   (ctor Ok
                     (fields
@@ -147,11 +149,9 @@
                       (ctor Error)
                       (block
                         (tail
-                          (match
-                            (call
-                              (name abort)
-                              (arg status
-                                (number 1)))))))))
+                          (tuple
+                            (arg total
+                              (ctor None))))))))
                 (tail
                   (call
                     (self_fn)
@@ -212,7 +212,10 @@
           (tuple_type
             (binder total
               (type
-                (name u64)))
+                (call
+                  (name Option)
+                  (arg
+                    (name u64)))))
             (binder read
               (type
                 (call
@@ -283,8 +286,7 @@
       (type
         (name Host)))
     (result
-      (tuple_type
-        (given host)))
+      (name Exited))
     (body
       (block
         (let
@@ -341,10 +343,16 @@
             (tuple_type
               (binder a
                 (type
-                  (name u64)))
+                  (call
+                    (name Option)
+                    (arg
+                      (name u64)))))
               (binder b
                 (type
-                  (name u64)))))
+                  (call
+                    (name Option)
+                    (arg
+                      (name u64)))))))
           (match
             (call
               (path
@@ -435,6 +443,40 @@
             (number 0))
           (number 0))
         (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (name a))))
+          (path
+            (name sums)
+            a)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (call
+                    (name exit)
+                    (arg status
+                      (number 1))))))))
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (name b))))
+          (path
+            (name sums)
+            b)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (call
+                    (name exit)
+                    (arg status
+                      (number 1))))))))
+        (let
           (ctor Ok
             (fields
               (field_pat value
@@ -443,25 +485,20 @@
                     (name total))))))
           (call
             (name add_checked)
-            (arg a
-              (path
-                (name sums)
-                a))
-            (arg b
-              (path
-                (name sums)
-                b)))
+            (arg
+              (name a))
+            (arg
+              (name b)))
           (else
             (branch
               (ctor Error)
               (block
                 (tail
-                  (match
-                    (call
-                      (name abort)
-                      (arg status
-                        (number 1)))))))))
-        (expr
+                  (call
+                    (name exit)
+                    (arg status
+                      (number 1))))))))
+        (tail
           (call
             (name exit)
             (arg status

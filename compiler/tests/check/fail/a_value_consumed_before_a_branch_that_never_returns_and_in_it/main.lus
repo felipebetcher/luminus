@@ -1,20 +1,21 @@
-// A branch that ends in a `match` with no branch never returns, but it is a
-// path like any other up to that point (lang.md 2.6): what it reads adds to
-// what its path read before it. `held` is consumed once by `close` and once
-// more on the `.No` path, in the argument of `abort`, so that path uses it
+// A branch that gives an `Exited` never returns, but it is a path like any
+// other up to that point (lang.md 2.6): what it reads adds to what its path
+// read before it. `held` is consumed once by `close` and once more on the
+// `.No` path, in the argument of `exit`, so that path uses it
 // twice, and it is used exactly once. Only what such a branch leaves unused
 // is excused. The error stands at the second use, and the marker is on that
 // line.
 
 Held = 1 type { Held };
-(Host, abort) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 extern close: function (held: Held) -> u64;
 extern spend: function (held: Held) -> u64;
 
-bad = function (host: Host, held: Held, a: u64, b: u64) -> (host) {
+bad = function (host: Host, held: Held, a: u64, b: u64) -> Result((host: Host), Exited) {
     closed = close(held);
     .Yes = lt(a, b) else {
-        .No { match abort(status = spend(held)) { } }   //~ ERROR LUS4001
+        .No { .Error(reason = exit(status = spend(held))) }   //~ ERROR LUS4001
     };
+    .Ok(value = { })
 };

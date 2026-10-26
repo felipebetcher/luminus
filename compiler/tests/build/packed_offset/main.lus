@@ -11,12 +11,12 @@
 // where the cell is asked. What is read back is what was packed, the law
 // `unpack_pack`, and the program exits with it: 30.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 memory = std.memory;
 bytes = std.bytes;
 (Unaligned) = std.bytes;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     word: u64 = 0;
     buffer = bytes.bytes_of(at = word.ref);
     (piece) = memory.slice(at = buffer, from = 1, count = 4);
@@ -25,5 +25,5 @@ main = function (host: Host) -> (host) {
     mut field.deref = bytes.pack(item = 30);
     length = bytes.unpack(item = field.deref);
     (to = status) = convert(x = length, sign = .Unsigned, width = .W64);
-    exit(status);
+    exit(status)
 };

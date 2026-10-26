@@ -3,7 +3,7 @@
 // cell two arrays deep under a field of the key is read through its address,
 // which is a constant offset into the data of the key's value.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 Grid = * type { Grid(a: u64, rows: Array(Array(u64, 2), 2)) };
 
@@ -14,6 +14,6 @@ deep = function (p: const Grid) -> u64 {
     at.deref
 };
 
-main = function (host: Host) -> (host) {
-    exit(status = deep(p = grid) ^ grid.a);
+main = function (host: Host) -> Exited {
+    exit(status = deep(p = grid) ^ grid.a)
 };

@@ -5,7 +5,7 @@
 // takes the slots of the other functions of the cycle too, so a jump to
 // another one writes the next value into that function's slot.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
 
@@ -26,6 +26,6 @@ pong = function (values: Array(u64, 6000), n: u64, fuel: Acc(Lt, nat(n))) -> u64
     }
 };
 
-main = function (host: Host) -> (host) {
-    exit(status = ping(values = [7; 5000], n = 4, fuel = wf_nat()));
+main = function (host: Host) -> Exited {
+    exit(status = ping(values = [7; 5000], n = 4, fuel = wf_nat()))
 };

@@ -25,7 +25,7 @@ threads = std.threads;
 invariant = std.invariant;
 (Name) = std.ghost;
 (Ref, Access) = std.memory;
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (Phase, Write, Cell, Seen, Turn, none) = std.atomic;
 
@@ -152,7 +152,7 @@ wait = function (
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     done: u64 = 0;
     // The access to `done` goes into the atomic cell.
     (shared = fact) = start(at = done.ref);
@@ -163,5 +163,5 @@ main = function (host: Host) -> (host) {
     // the access to `done` again.
     invariant.cancel(handle = fact);
     atomic.unshare(at = done.ref);
-    exit(status = done);
+    exit(status = done)
 };

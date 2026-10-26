@@ -8,7 +8,7 @@
 // The program prints what the three reads found and exits with what it
 // wrote.
 
-(Host, puts, exit) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 (Ref, Access) = std.memory;
 
 // A cell of each of three arrays. Each access is read and given back.
@@ -29,7 +29,7 @@ three = function (
     (one = a[0], two = b[1], last = c[0])
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     data: Array(u64, 2) = [1, 2];
     (one, two, last) = three(a = data.ref, b = data.ref, c = data.ref);
     match one == 1 {
@@ -45,5 +45,5 @@ main = function (host: Host) -> (host) {
         .No { puts(text = "the third read found another number"); }
     };
     mut data[1] = 4;
-    exit(status = data[1]);
+    exit(status = data[1])
 };

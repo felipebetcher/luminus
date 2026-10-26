@@ -1,0 +1,36 @@
+// A function that may stop the program says so in its result, and its caller
+// passes the stop up to main (lang.md 4.2). No `.Error` of an Exited is ever
+// built, so `Result(u64, Exited)` is one u64, and the branch that takes it
+// apart is unreachable (lang.md 5).
+//
+// `count` captures the Host and the Heap in its loop: the exits that fall
+// through give both back beside the value, and the exit that stops gives
+// neither, and leaves the Heap open (lang.md 2.6, 2.14). The first call
+// prints two lines and returns; the second prints four and stops the program
+// with the status 7.
+
+(Host, puts, exit, Exited, open_heap, close_heap) = std.effects;
+memory = std.memory;
+
+// The checker lays it out as the backend does: one u64.
+one_word: Eq(memory.size(Result(u64, Exited)), 8) = .Refl;
+
+count = function (n: u64, host: Host) -> Result((got: u64, host: Host), Exited) {
+    open_heap();
+    r: Result(u64, Exited) = loop (i: u64 = 0) {
+        .Yes = i < n else { .No { .Ok(value = i) } };
+        puts(text = "turn");
+        .Yes = i < 3 else { .No { .Error(reason = exit(status = 7)) } };
+        self(i = i + 1)
+    };
+    .Ok(value = got) = r else { .Error(reason) { .Error(reason) } };
+    close_heap();
+    .Ok(value = (got))
+};
+
+main = function (host: Host) -> Exited {
+    .Ok(value = (got)) = count(n = 2) else { .Error(reason) { reason } };
+    puts(text = "back");
+    .Ok(value = (got = last)) = count(n = 9) else { .Error(reason) { reason } };
+    exit(status = last)
+};

@@ -8,8 +8,7 @@ open_heap = function (host: Host) { (host, Heap); }
 close_heap : tracked function (host: Host, heap: Heap) -> (host'1: Host)
 roles close_heap(host found, heap found)
 close_heap = function (host: Host, heap: Heap) { match heap as _ return (host'1: Host) { Heap with (_: 0 Eq(Heap, heap, Heap)) => (host), }; }
-extern exit : function (host: Host, status: u64) -> (host'1: Host)
+Exited erased : Type
+Exited = Exited
+extern exit : function (host: Host, status: u64) -> Exited
 roles exit(host found, status named)
-abort may not end : function (host: Host, status: u64) -> Empty
-roles abort(host found, status named)
-abort = function (host: Host, status: u64) { { host'1: tracked Host = host; (loop _(host'2: tracked Host) -> Empty unbounded { { exit(status): tracked (host'3: Host) = exit(host'2, status); _(exit(status).host); }; })(host'1); }; }

@@ -2,7 +2,7 @@
 // address of that value in read-only static data, one place per value
 // (lang.md 2.15).
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 read = function (n: const u64) -> (got: u64, same: Eq(got, n)) {
     p = n.ref;
@@ -20,10 +20,10 @@ right = function (pair: const (left: u64, right: u64)) -> (got: u64, same: Eq(go
     (got = q.deref)
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     x = read(n = 2).got;
     y = read(n = 3).got;
     z = local(a = 1).got;
     w = right(pair = (left = 1, right = 9)).got;
-    exit(status = x + y + z + w);
+    exit(status = x + y + z + w)
 };

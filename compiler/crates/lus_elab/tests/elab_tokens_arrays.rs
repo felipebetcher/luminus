@@ -874,12 +874,12 @@ fn three_addresses_into_an_array_of_arrays_are_written_and_read() {
 fn the_address_of_a_cell_of_an_array_of_arrays_in_a_record_is_read() {
     let grid = "pub Grid = * type { pub Grid(a: u64, rows: Array(Array(u64, 2), 2)) };\n";
     for text in [
-        "(exit) = std.effects;\n\
-         pub main = function (host: Host) -> (host) {\n\
+        "(exit, Exited) = std.effects;\n\
+         pub main = function (host: Host) -> Exited {\n\
          \x20   p: Grid = .Grid(a = 1, rows = [[1, 2], [3, 4]]);\n\
          \x20   at = p.rows[1][0].ref;\n\
          \x20   w = at.deref;\n\
-         \x20   match w == 3 { .Yes { exit(status = 0); } .No { exit(status = 1); } }\n\
+         \x20   match w == 3 { .Yes { exit(status = 0) } .No { exit(status = 1) } }\n\
          };\n",
         "pub pair: Grid = .Grid(a = 1, rows = [[1, 2], [3, 4]]);\n\
          pub read = function () -> u64 {\n\

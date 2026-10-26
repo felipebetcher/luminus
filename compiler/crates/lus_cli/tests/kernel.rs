@@ -1185,8 +1185,8 @@ fn an_array_parameter_is_in_hand_where_the_body_calls_itself() {
 fn an_array_state_of_a_loop_is_read_at_an_index() {
     accepted_over_the_library(
         "array_state_of_a_loop",
-        "(Host, exit) = std.effects;\n\
-         main = function (host: Host) -> (host) {\n\
+        "(Host, exit, Exited) = std.effects;\n\
+         main = function (host: Host) -> Exited {\n\
          \x20   total: u64 = loop (i: u64 = 0, sum: u64 = 0, values: Array(u64, 4) = [1; 4]) {\n\
          \x20       match i < 4 {\n\
          \x20           .Yes {\n\
@@ -1197,7 +1197,7 @@ fn an_array_state_of_a_loop_is_read_at_an_index() {
          \x20           .No { sum }\n\
          \x20       }\n\
          \x20   };\n\
-         \x20   exit(status = total);\n\
+         \x20   exit(status = total)\n\
          };\n",
     );
 }
@@ -1332,12 +1332,12 @@ fn a_const_array_is_read_where_it_is_computed() {
     accepted_over_the_library(
         "const_array_read",
         "(Ref) = std.memory;\n\
-         (Host, exit) = std.effects;\n\
+         (Host, exit, Exited) = std.effects;\n\
          make = function () -> Array(u64, 4) { [7; 4] };\n\
          copied = function (host: Host) -> (host) { data: Array(u64, 4) = const make(); x = data; };\n\
-         main = function (host: Host) -> (host) {\n\
+         main = function (host: Host) -> Exited {\n\
          \x20   data: Array(u64, 4) = const make();\n\
-         \x20   exit(status = data[3]);\n\
+         \x20   exit(status = data[3])\n\
          };\n",
     );
 }

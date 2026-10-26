@@ -8,7 +8,7 @@
 // checker gives a `Shape` 24 bytes, and it ends with the tag, 2, only where
 // the program that runs lays a `Shape` out the same way.
 
-(Host, puts, exit) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 (Ref) = std.memory;
 bytes = std.bytes;
 
@@ -22,7 +22,7 @@ Shape = type {
 // checked against `size(Link)`.
 Link = type { End, Next(at: Ref(u64)) };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     shape: Shape = .Wide(low = 7, high = 9);
     raw = bytes.bytes_of(at = shape.ref);
     // The bytes are numbers from here on, and no more a `Shape` to the
@@ -65,5 +65,5 @@ main = function (host: Host) -> (host) {
     // The cell of `link` is not written again: its end reads no byte
     // either.
     (to = status) = convert(x = tag, sign = .Unsigned, width = .W64);
-    exit(status);
+    exit(status)
 };

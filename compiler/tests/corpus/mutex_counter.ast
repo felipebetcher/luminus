@@ -31,7 +31,9 @@
     (field_pat
       (name Host))
     (field_pat
-      (name exit)))
+      (name exit))
+    (field_pat
+      (name Exited)))
   (path
     (name std)
     effects))
@@ -316,8 +318,7 @@
       (type
         (name Host)))
     (result
-      (tuple_type
-        (given host)))
+      (name Exited))
     (body
       (block
         (let
@@ -465,7 +466,7 @@
               (name fact))
             (arg all
               (name all))))
-        (expr
+        (tail
           (call
             (name exit)
             (arg status

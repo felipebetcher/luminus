@@ -1204,6 +1204,16 @@ pub fn exit_leaf(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<Option<T
     ctx.exit_frames().extend(popped);
     let value = made?;
     let origin = ctx.origin_of_expr(expr);
+    // A path that gives an `Exited` never gets to its end: it is asked
+    // nothing, and gives the tuple of the innermost frame that wraps
+    // (`lang.md` 2.6).
+    let stated = frames
+        .iter()
+        .find(|frame| frame.wraps)
+        .map_or(&result, |frame| &frame.tuple);
+    if let Some(stopped) = crate::block::exited_end(ctx, value, &result, stated, origin)? {
+        return Ok(Some(stopped));
+    }
     Ok(Some(ends(ctx, &frames, &before, meets, value, origin)?))
 }
 

@@ -22,7 +22,7 @@
 ghost = std.ghost;
 (Name, Variable, Agreed, Admits, Key, Joins, Token, VariableMap) = std.ghost;
 (Ref, Access) = std.memory;
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 // ---- The state -------------------------------------------------------------
 
@@ -389,7 +389,7 @@ read = function (
     (got, token = held)
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     cells: Array(u64, 4) = [5, 6, 7, 8];
     (name = table, token = whole) = ghost.start(
         law = slots(4),
@@ -415,5 +415,5 @@ main = function (host: Host) -> (host) {
     ghost.forget(own = written);
     ghost.forget(own = kept);
     ghost.forget(own = given);
-    exit(status = got);
+    exit(status = got)
 };

@@ -2,7 +2,7 @@
 // The layout of a binder cannot depend on an erased value, so `x` has none
 // (lang.md 5).
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 extern seed: function () -> u64;
 
@@ -17,6 +17,6 @@ keep = function (n: Nat, x: Slot(n)) -> u64 {   //~ ERROR LUS6002
     0
 };
 
-pub main = function (host: Host) -> (host) {
-    exit(status = keep(x = seed(), n = 0));
+pub main = function (host: Host) -> Exited {
+    exit(status = keep(x = seed(), n = 0))
 };

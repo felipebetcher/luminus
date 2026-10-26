@@ -434,7 +434,9 @@ the loads of the bytes of its string up to the zero byte. `Access` at
 that ends every thread, so `exit` is a loop that never ends and takes no
 step of memory: a run of the program that ends at `exit` is the beginning
 of a run of the model that loops there, and safety is a fact of every
-beginning of a run.
+beginning of a run. What `exit` gives, an `Exited`, is a type of no
+constructor, which holds of no state: its lemma gives `False`, and a loop
+that never ends gives it.
 
 **A string literal.** The checker gives a string literal
 `Frozen(literal, bytes)` with nothing written (`lang.md` 2.11, 4.6): its

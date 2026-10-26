@@ -3,7 +3,7 @@
 // local has no layout: `alloca` or an allocator gives a cell of that length
 // (lang.md 2.10 and 5).
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 extern count: function () -> u64;
 
@@ -12,10 +12,10 @@ first = function (n: u64, some: Lt(0, nat(n))) -> u64 {
     xs[0]
 };
 
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host) -> Exited {
     n = count();
     match 0 < n {
-        .Yes { exit(status = first(n)); }
-        .No { exit(status = 0); }
-    };
+        .Yes { exit(status = first(n)) }
+        .No { exit(status = 0) }
+    }
 };

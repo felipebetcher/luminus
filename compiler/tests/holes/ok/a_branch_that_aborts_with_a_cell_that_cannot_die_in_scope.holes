@@ -1,6 +1,6 @@
-hole compiler/tests/holes/ok/a_branch_that_aborts_with_a_cell_that_cannot_die_in_scope/main.lus:18:38
+hole compiler/tests/holes/ok/a_branch_that_aborts_with_a_cell_that_cannot_die_in_scope/main.lus:20:28
   goal Lt(0, nat(n))
   hypothesis the hypothesis of the branch `.Some(value = numbers)` at line 8: Eq(vec.new(cap = 16, T = u64).made, Some(value = numbers))
-  hypothesis the `refutation` that `.No` leaves out at line 18: Not(Eq(n, 0))
-  hypothesis the hypothesis of the branch `.No` at line 18: Eq(eq(a = n, b = 0), No)
+  hypothesis the `refutation` that `.No` leaves out at line 17: Not(Eq(n, 0))
+  hypothesis the hypothesis of the branch `.No` at line 17: Eq(eq(a = n, b = 0), No)
   decided

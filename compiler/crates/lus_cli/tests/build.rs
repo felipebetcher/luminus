@@ -649,11 +649,11 @@ fn an_extern_of_a_file_of_the_program_named_like_one_of_the_library_is_its_own()
         ("memory.lus", "pub extern free: function (x: u64) -> u64;\n"),
         (
             "main.lus",
-            "(Host, exit) = std.effects;\n\
+            "(Host, exit, Exited) = std.effects;\n\
              (free) = app.memory;\n\
              \n\
-             main = function (host: Host) -> (host) {\n    \
-                 exit(status = free(x = 3));\n\
+             main = function (host: Host) -> Exited {\n    \
+                 exit(status = free(x = 3))\n\
              };\n",
         ),
     ];

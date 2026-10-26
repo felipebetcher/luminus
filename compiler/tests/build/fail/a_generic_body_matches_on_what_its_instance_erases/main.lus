@@ -3,7 +3,7 @@
 // constructors fit it: there is no tag to read, and the instance is refused
 // there (lang.md 5).
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 extern seed: function () -> u64;
 
@@ -19,7 +19,7 @@ which = function (T: Type, x: Pick(T), n: u64) -> (value: T, n: u64) {
     }
 };
 
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host) -> Exited {
     (n) = which(x = .A(value = 5), n = seed(), T = Nat);
-    exit(status = n);
+    exit(status = n)
 };

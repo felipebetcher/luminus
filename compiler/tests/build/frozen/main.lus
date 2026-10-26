@@ -6,11 +6,11 @@
 // is read from there on. Nothing is known of the number but that it is one:
 // two reads give the same.
 
-(Host, puts, exit, open_heap, close_heap) = std.effects;
+(Host, puts, exit, open_heap, close_heap, Exited) = std.effects;
 memory = std.memory;
 bytes = std.bytes;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     open_heap();
     match memory.alloc(T = u64).made {
         .Some(value = (at)) {
@@ -23,11 +23,11 @@ main = function (host: Host) -> (host) {
                 .Yes { puts(text = "the number stays"); }
                 .No { puts(text = "the number changed"); }
             };
-            exit(status = 9);
+            exit(status = 9)
         }
         .None {
             close_heap();
-            exit(status = 1);
+            exit(status = 1)
         }
-    };
+    }
 };

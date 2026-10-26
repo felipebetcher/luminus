@@ -17,7 +17,7 @@
 // through its `Frozen`, which is in scope where the address of the element
 // is written.
 
-(Host, puts, exit) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 memory = std.memory;
 
 Pair = type {
@@ -33,7 +33,7 @@ places: Array(memory.Ref(u64), 4) = [one, two, cell.right.ref, table[3].ref];
 current = memory.static(value = two, T = memory.Ref(u64));
 first = one;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     start_at = places[0].ref;
     start = start_at.deref;
     mut start.deref = 11;
@@ -70,5 +70,5 @@ main = function (host: Host) -> (host) {
     (sum = fields) = add_wrap(a = cell.right, b = eight);
     (sum = both) = add_wrap(a = cells, b = fields);
     (sum = status) = add_wrap(a = both, b = eleven);
-    exit(status);
+    exit(status)
 };

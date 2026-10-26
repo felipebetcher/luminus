@@ -735,8 +735,8 @@ module std.effects
   item pub puts extern after 3
   item pub open_heap def after 4
   item pub close_heap def after 5
-  item pub exit extern after 6
-  item pub abort def after 7
+  item pub Exited def after 6
+  item pub exit extern after 7
 module examples.counter
   path examples/counter.lus
   state ok
@@ -837,6 +837,7 @@ module examples.slots
   bound Access = memory.Access
   bound Host = effects.Host
   bound exit = effects.exit
+  bound Exited = effects.Exited
   item keys def after 4
   item owned def after 5
   item same def after 6
@@ -1069,6 +1070,7 @@ module examples.seq_cell
   bound Host = effects.Host
   bound puts = effects.puts
   bound exit = effects.exit
+  bound Exited = effects.Exited
   bound Ref = memory.Ref
   bound Part = memory.Part
   bound Name = ghost.Name
@@ -1253,6 +1255,7 @@ module examples.binary_search
   bound Host = effects.Host
   bound puts = effects.puts
   bound exit = effects.exit
+  bound Exited = effects.Exited
   item Ord def after 1
   item pub Holds def after 4
   item pub Found def after 5
@@ -1304,9 +1307,9 @@ module examples.arc_shared
   bound Arc = arc.Arc
   bound Host = effects.Host
   bound exit = effects.exit
-  bound abort = effects.abort
   bound open_heap = effects.open_heap
   bound close_heap = effects.close_heap
+  bound Exited = effects.Exited
   bound ThreadId = invariant.ThreadId
   bound Mask = invariant.Mask
   item Holder def after 5
@@ -1333,6 +1336,7 @@ module examples.flag
   bound Access = memory.Access
   bound Host = effects.Host
   bound exit = effects.exit
+  bound Exited = effects.Exited
   bound ThreadId = invariant.ThreadId
   bound Bound = invariant.Bound
   bound Below = invariant.Below
@@ -1368,7 +1372,7 @@ module examples.halves
   bound Access = memory.Access
   bound Host = effects.Host
   bound exit = effects.exit
-  bound abort = effects.abort
+  bound Exited = effects.Exited
   bound ThreadId = invariant.ThreadId
   bound Mask = invariant.Mask
   item sum_of def after 5
@@ -1396,6 +1400,7 @@ module examples.mutex_counter
   bound ghost = std.ghost
   bound Host = effects.Host
   bound exit = effects.exit
+  bound Exited = effects.Exited
   bound ThreadId = invariant.ThreadId
   bound Mask = invariant.Mask
   bound Invariant = invariant.Invariant

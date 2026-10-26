@@ -425,6 +425,16 @@ fn walk(
         unrefined,
     };
     let term = match ctx.force(&subject.ty)? {
+        Value::TypeCon(type_con, _)
+            if ctx
+                .cx()
+                .signature()
+                .builtins()
+                .type_con(Known::EffectsExited)
+                == Some(type_con) =>
+        {
+            return Err(match_on_exited(ctx, subject.origin));
+        }
         Value::TypeCon(type_con, args) => inductive(ctx, &shape, type_con, &args, cases, at, rest)?,
         Value::TupleTy(closure, _) => tuple(ctx, &shape, &closure, cases, at, rest)?,
         other => return Err(no_constructors(ctx, &other, subject.origin)),
@@ -3807,6 +3817,18 @@ fn no_constructors(ctx: &mut Ctx, ty: &Value, origin: Origin) -> ElabError {
     };
     diagnostic = diagnostic.with_data("type", Data::str(text));
     ElabError::of(diagnostic)
+}
+
+/// LUS2042: an `Exited` is never taken apart. The one thing done with one is
+/// to give it back, so that a function that may stop the program says so in
+/// its result (`lang.md` 4.2).
+fn match_on_exited(ctx: &mut Ctx, origin: Origin) -> ElabError {
+    let loc = ctx.loc(origin);
+    ElabError::of(Diagnostic::new(
+        codes::MATCH_ON_EXITED,
+        loc,
+        "an `Exited` is never taken apart: give it back, in the result of the function, up to `main`",
+    ))
 }
 
 /// What a value that is no inductive type and no tuple type is, in words

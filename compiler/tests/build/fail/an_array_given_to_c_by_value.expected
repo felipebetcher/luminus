@@ -1,7 +1,7 @@
 error[LUS6010]: an array crosses to C by value: `main.sum3` takes or gives an array by value, and C has none: pass its address, a `Ref(Array(..))`, or put the array in a record, which crosses as a C struct
   --> compiler/tests/build/fail/an_array_given_to_c_by_value/main.lus:12:19
    |
-12 |     exit(status = sum3(values = data));   //~ ERROR LUS6010
+12 |     exit(status = sum3(values = data))   //~ ERROR LUS6010
    |                   ^^^^^^^^^^^^^^^^^^^
    = declared: main.sum3
 1 error

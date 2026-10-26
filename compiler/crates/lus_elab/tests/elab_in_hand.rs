@@ -218,15 +218,15 @@ fn a_repeat_of_a_count_not_known_is_spelled_one_way() {
 #[test]
 fn a_static_cell_of_a_literal_is_read_by_index() {
     accepted(
-        "(Host, exit) = std.effects;\n\
+        "(Host, exit, Exited) = std.effects;\n\
          pub cells = memory.static(value = [1, 2, 3], T = Array(u32, 3));\n\
          pub zeros = memory.static(value = [0; 100], T = Array(u64, 100));\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host) -> Exited {\n\
          \x20   x = cells[1];\n\
          \x20   y = zeros[99];\n\
          \x20   wide = convert(x, sign = .Unsigned, width = .W64);\n\
          \x20   (sum = status) = add_wrap(a = wide.to, b = y);\n\
-         \x20   exit(status);\n\
+         \x20   exit(status)\n\
          };\n",
     );
 }
@@ -236,15 +236,15 @@ fn a_static_cell_of_a_literal_is_read_by_index() {
 #[test]
 fn a_key_is_given_an_array_literal() {
     accepted(
-        "(Host, exit) = std.effects;\n\
+        "(Host, exit, Exited) = std.effects;\n\
          pub first = function (host: Host, i: u64, table: const Array(u32, 3)) -> (x: u64, host) {\n\
          \x20   (x = i, host = host)\n\
          };\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host) -> Exited {\n\
          \x20   a = first(i = 1, table = [1, 2, 3]).x;\n\
          \x20   b = first(i = 2, table = [7; 3]).x;\n\
          \x20   (sum = status) = add_wrap(a, b);\n\
-         \x20   exit(status);\n\
+         \x20   exit(status)\n\
          };\n",
     );
 }

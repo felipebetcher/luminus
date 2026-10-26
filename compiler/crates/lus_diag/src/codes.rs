@@ -156,6 +156,8 @@ codes! {
     /// A mention of `main` other than its definition: a call of it, `self`
     /// inside it, or its name as a value.
     MAIN_IS_NAMED = 2041, "a mention of `main`";
+    /// A `match` on an `Exited`, which is only given back.
+    MATCH_ON_EXITED = 2042, "a `match` on an `Exited`";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.

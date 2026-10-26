@@ -253,6 +253,17 @@ again under it. A function the scrutinee holds is written again with each
 (`cases::rebound`). The `match` joins the tokens the branches leave, each
 with the type every branch gives it.
 
+**A path that gives an `Exited`** (`lang.md` 2.6). `block::exited_end`
+writes the end of such a path as the `match` with no branch on the
+`Exited` it gives, after the calls bound in front of it, at the type the
+place asks, the tuple of the hidden states where a loop or a `match` gives
+one. The passes over the core, the kernel and the lowering then read it as
+any `match` with no branch: it agrees with any usage and any tokens, and is
+`unreachable`. The end of a path is asked of the tokens it leaves only once
+its value is made, so such an end is asked nothing. The cells of the locals
+end before the value is made; only where ending them fails is the value
+made alone, and kept when it is such an end (`memory::end_cells`).
+
 **Facts of tokens.** A fact is the result of a `tracked function` that
 `memory.lus` declares. `facts` states it by writing that call in front of a
 statement, as a move is written. Nothing is assumed that the library does
@@ -634,7 +645,7 @@ What the lowering refuses is one code each:
 |---|---|
 | LUS6002 | A binder in the program whose type has no layout (`lang.md` 5) |
 | LUS6004 | A definition that calls itself at a larger type, or a chain of instances of one cycle longer than 256 |
-| LUS6005 | `main` is not `function (host: Host) -> (host)` (`lower/instance`), or the file has none (`lus_cli`) |
+| LUS6005 | `main` is not `function (host: Host) -> (host)`, `-> Exited` or `-> Result((host: Host), Exited)` (`lower/instance`), or the file has none (`lus_cli`) |
 | LUS6006 | One `extern` symbol at two C types |
 | LUS6008 | A generic body that reads or matches on a binder its instance erases, where an argument of the instance is of class `0`. Where none is, the checker should have refused it, and it is LUS9003 |
 | LUS6010 | An array passed to C by value |
@@ -1097,7 +1108,7 @@ and `freeze`.
 
 ## 5. Errors
 
-The codes are the table of `lang.md` section 8: 120 rows, 100 codes and 20
+The codes are the table of `lang.md` section 8: 121 rows, 101 codes and 20
 retired. `lus_diag::codes` holds each code as a constant with its title,
 word for word the "Error" column, and `RETIRED` the numbers the language no
 longer has: a retired code keeps its row, marked retired, and no constant

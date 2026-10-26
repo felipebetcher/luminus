@@ -7,7 +7,7 @@
 //
 // The program exits with what it read, 9.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 (alloca) = std.memory;
 
 last = function (n: u64, some: Lt(0, nat(n))) -> u64 {
@@ -16,6 +16,6 @@ last = function (n: u64, some: Lt(0, nat(n))) -> u64 {
     at[n - 1]
 };
 
-main = function (host: Host) -> (host) {
-    exit(status = last(n = 5));
+main = function (host: Host) -> Exited {
+    exit(status = last(n = 5))
 };

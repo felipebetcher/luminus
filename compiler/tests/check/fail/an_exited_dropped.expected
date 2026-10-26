@@ -1,0 +1,9 @@
+error[LUS4001]: usage of `name` does not match its type: `stopped` is used 0 times, and its binder says `tracked`
+ --> compiler/tests/check/fail/an_exited_dropped/main.lus:7:29
+  |
+7 | forget = function (stopped: Exited, x: u64) -> u64 { x };   //~ ERROR LUS4001
+  |                             ^^^^^^
+  = path: stopped
+  = mark: tracked
+  = count: 0 times
+1 error

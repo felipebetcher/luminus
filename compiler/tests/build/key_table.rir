@@ -34,7 +34,7 @@ b7(v13: i32):
     switch v14 { value => b9, overflow => b10 }
 b8():
     v23 = const 1
-    call std_deffects_dabort(v23)
+    callsymbol exit(v23)
     unreachable
 b9(v15: i32):
     v17 = make Result_i32.Ok(v15)
@@ -50,7 +50,7 @@ b12(v19: i32):
     jump b1(v21, v19)
 b13():
     v22 = const 1
-    call std_deffects_dabort(v22)
+    callsymbol exit(v22)
     unreachable
 b14(v24: i32):
     v25 = convert i32 to i64 v24
@@ -72,14 +72,6 @@ b0(v0: i64):
     v2 = elemaddr inbounds v1, i32, v0
     v3 = load v2 : i32
     return v3
-}
-
-function std_deffects_dabort(v0: i64) -> () {
-b0(v0: i64):
-    jump b1()
-b1():
-    callsymbol exit(v0)
-    unreachable
 }
 
 main = main_dmain

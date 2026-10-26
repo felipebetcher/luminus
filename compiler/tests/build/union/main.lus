@@ -16,14 +16,14 @@
 // two `u32` and read as a `u64`. Where the low byte is first, the program
 // exits with 1 + 2 + 4 + 3.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 bytes = std.bytes;
 
 Halves = type {
     Halves(low: u32, high: u32),
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     // 0x0000000200000001: the low half holds 1 and the high half 2.
     word: u64 = 8589934593;
     raw = bytes.bytes_of(at = word.ref);
@@ -44,5 +44,5 @@ main = function (host: Host) -> (host) {
     (sum = first) = add_wrap(a = low, b = high);
     (sum = second) = add_wrap(a = top, b = bottom);
     (sum = status) = add_wrap(a = first, b = second);
-    exit(status);
+    exit(status)
 };

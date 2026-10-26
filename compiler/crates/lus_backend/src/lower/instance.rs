@@ -41,7 +41,7 @@ use lus_core::components::components;
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force, open_telescope};
-use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId};
+use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::print::print_term;
@@ -500,9 +500,10 @@ fn type_args(instance: &Instance) -> Vec<Option<TypeKey>> {
         .collect()
 }
 
-/// The type `main` has: it takes the `Host` and gives it back
-/// (`lang.md` 4.2).
-pub const MAIN_TYPE: &str = "function (host: Host) -> (host)";
+/// The types `main` may have: it takes the `Host`, and gives it back, or
+/// an `Exited`, or either in a `Result` (`lang.md` 4.2).
+pub const MAIN_TYPE: &str =
+    "function (host: Host) -> (host), or -> Exited, or -> Result((host: Host), Exited)";
 
 /// Checks that `main` is a definition of the type the language gives it
 /// (`lang.md` 4.2 and 5), or gives LUS6005.
@@ -537,10 +538,15 @@ pub fn main_of(
     if decl.kind != GlobalKind::Def || !global_exists(cx, levels, info, main)? {
         return Err(wrong);
     }
-    let Some(host) = cx.signature().builtins().global(Known::EffectsHost) else {
+    let builtins = cx.signature().builtins();
+    let Some(host) = builtins.global(Known::EffectsHost) else {
         return Err(wrong);
     };
-    let fits = takes_and_gives_host(cx, levels, decl.ty, host);
+    let ends = (
+        builtins.type_con(Known::EffectsExited),
+        builtins.type_con(Known::PreludeResult),
+    );
+    let fits = takes_and_gives_host(cx, levels, decl.ty, host, ends);
     if fits.map_err(|error| core_error(origin, error))? {
         Ok(())
     } else {
@@ -552,12 +558,14 @@ pub fn main_of(
 
 /// Whether a closed type is `function (host: Host) -> (host)`: a function
 /// that runs, of one explicit binder with no mark whose type is `Host`, to
-/// the tuple of one field of that type.
+/// the tuple of one field of that type, or to `Exited`, or to the `Result`
+/// of the two.
 fn takes_and_gives_host(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     ty: TermId,
     host: GlobalId,
+    (exited, result): (Option<TypeConId>, Option<TypeConId>),
 ) -> Result<bool, CoreError> {
     let Value::Pi(closure, class) = force(cx, eval(cx, &Env::empty(), ty)?)? else {
         return Ok(false);
@@ -587,8 +595,19 @@ fn takes_and_gives_host(
     if !same(cx, levels, Lvl(0), &taken, &host)? {
         return Ok(false);
     }
-    let result = close_body(cx, &closure, &params, 0)?;
-    let Value::TupleTy(fields, _) = force(cx, result)? else {
+    let given = force(cx, close_body(cx, &closure, &params, 0)?)?;
+    let is_exited = |ty: &Value| matches!(ty, Value::TypeCon(id, args) if Some(*id) == exited && args.is_empty());
+    let given = match given {
+        Value::TypeCon(id, args) if Some(id) == result && args.len() == 2 => {
+            if !is_exited(&force(cx, args[1].clone())?) {
+                return Ok(false);
+            }
+            force(cx, args[0].clone())?
+        }
+        other if is_exited(&other) => return Ok(true),
+        other => other,
+    };
+    let Value::TupleTy(fields, _) = given else {
         return Ok(false);
     };
     let binders = cx

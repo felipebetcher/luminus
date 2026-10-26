@@ -3,16 +3,16 @@
 // The pair is stated in front of the exit, before the result takes them, and
 // its fact decides the hole (lang.md 4.6).
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 (Ref, Access) = std.memory;
 
 both = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,
                  left: Access(a, x), right: Access(b, y)) -> (left, right, apart: Not(Eq(a, b))) {
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     one: u64 = 1;
     two: u64 = 2;
     both(a = one.ref, b = two.ref);
-    exit(status = 0);
+    exit(status = 0)
 };

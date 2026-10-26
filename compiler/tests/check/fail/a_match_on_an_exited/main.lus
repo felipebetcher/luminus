@@ -1,0 +1,10 @@
+// An Exited is never taken apart: the one thing done with one is to give it
+// back, so that a function that may stop the program says so in its result
+// (lang.md 4.2). A `match` on one is LUS2042, even with no branch.
+
+(Host, exit, Exited) = std.effects;
+
+stop = function (host: Host) -> Exited {
+    stopped = exit(status = 1);
+    match stopped { }   //~ ERROR LUS2042
+};

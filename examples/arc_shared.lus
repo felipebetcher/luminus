@@ -13,7 +13,7 @@
 arc = std.arc;
 threads = std.threads;
 (Arc) = std.arc;
-(Host, exit, abort, open_heap, close_heap) = std.effects;
+(Host, exit, open_heap, close_heap, Exited) = std.effects;
 (ThreadId, Mask) = std.invariant;
 
 Holder = (handle: Arc(7, T = u64));
@@ -40,31 +40,38 @@ read_and_drop = function (
 };
 
 // The handle that `clone` made. Nothing bounds the count of an Arc, so `clone`
-// gives none where the count is full, and the program ends there.
+// gives none where the count is full, and the program ends there: the result
+// says so, and main passes the Exited on (lang.md 4.2).
 handle_or_end = function (value: 0 u64, second: Option(Arc(value)), host: Host)
-    -> (handle: Arc(value), host) {
+    -> Result((handle: Arc(value), host: Host), Exited) {
     .Some(value = handle) = second else {
-        .None { match abort(status = 1) { } }
+        .None { .Error(reason = exit(status = 1)) }
     };
-    (handle)
+    .Ok(value = (handle))
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     open_heap();
     // With no memory the program ends there, as it does where a count is
     // full.
     .Some(value = one) = arc.new(value = 7, T = u64).made else {
         .None {
             close_heap();
-            match abort(status = 1) { }
+            exit(status = 1)
         }
     };
     (first = two, second = spare_b) = arc.clone(arc = one);
-    (handle = b) = handle_or_end(second = spare_b);
+    .Ok(value = (handle = b)) = handle_or_end(second = spare_b) else {
+        .Error(reason) { reason }
+    };
     (first = three, second = spare_c) = arc.clone(arc = two);
-    (handle = c) = handle_or_end(second = spare_c);
+    .Ok(value = (handle = c)) = handle_or_end(second = spare_c) else {
+        .Error(reason) { reason }
+    };
     (first = a, second = spare_d) = arc.clone(arc = three);
-    (handle = d) = handle_or_end(second = spare_d);
+    .Ok(value = (handle = d)) = handle_or_end(second = spare_d) else {
+        .Error(reason) { reason }
+    };
     (running = first) = threads.start(state = (handle = a), run = read_and_drop);
     (running = second) = threads.start(state = (handle = b), run = read_and_drop);
     (running = third) = threads.start(state = (handle = c), run = read_and_drop);
@@ -76,5 +83,5 @@ main = function (host: Host) -> (host) {
     // Each is 7, so the sum fits.
     total = from_first + from_second + from_third + from_fourth;
     close_heap();
-    exit(status = total);
+    exit(status = total)
 };

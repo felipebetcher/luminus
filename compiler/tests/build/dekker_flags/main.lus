@@ -33,7 +33,7 @@ invariant = std.invariant;
 ghost = std.ghost;
 (Name, Variable, Admits) = std.ghost;
 (Ref, Access) = std.memory;
-(Host, puts, exit, abort) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 
@@ -672,7 +672,7 @@ run_second = function (second: Second, thread: ThreadId, host: Host, root: Mask(
     (result = (got = loaded, outcome = crown, paid = done))
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     f1: u64 = 0;
     f2: u64 = 0;
     // The access to each flag goes into its sequential cell.
@@ -681,13 +681,13 @@ main = function (host: Host) -> (host) {
         state = (state = (f1 = f1.ref, f2 = f2.ref, shared = fact), mine = idle_1),
         run = run_first,
     ) else {
-        .Error { match abort(status = 1) { } }
+        .Error { exit(status = 1) }
     };
     .Ok(value = two) = threads.spawn(
         state = (state = (f1 = f1.ref, f2 = f2.ref, shared = fact), mine = idle_2),
         run = run_second,
     ) else {
-        .Error { match abort(status = 1) { } }
+        .Error { exit(status = 1) }
     };
     (got = got_1, outcome = crown_1, paid = read_1) = threads.join(thread = one);
     (got = got_2, outcome = crown_2, paid = read_2) = threads.join(thread = two);
@@ -704,5 +704,5 @@ main = function (host: Host) -> (host) {
     finish_spare(spare = end_spare);
     atomic.seq_unshare(at = f1.ref);
     atomic.seq_unshare(at = f2.ref);
-    exit(status = 0);
+    exit(status = 0)
 };

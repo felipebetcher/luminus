@@ -2,7 +2,7 @@
 // C could not call it through its address: a code address crosses to C in
 // no way, alone or in a record (lang.md 5).
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 Holder = (run: function (n: u64) -> u64, n: u64);
 
@@ -19,6 +19,6 @@ held = function (n: u64) -> u64 {
     apply_held(holder = (run = one, n))   //~ ERROR LUS6011
 };
 
-pub main = function (host: Host) -> (host) {
-    exit(status = alone(n = 1) ^ held(n = 2));
+pub main = function (host: Host) -> Exited {
+    exit(status = alone(n = 1) ^ held(n = 2))
 };

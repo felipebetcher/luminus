@@ -25,7 +25,7 @@ invariant = std.invariant;
 ghost = std.ghost;
 (Name, Variable, Admits) = std.ghost;
 (Ref, Access) = std.memory;
-(Host, exit, abort) = std.effects;
+(Host, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 
@@ -341,7 +341,7 @@ add_second = function (state: Second, thread: ThreadId, host: Host, root: Mask(t
     (result = (paid = receipt))
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     counter: u64 = 0;
     // The access to `counter` goes into the sequential cell.
     (shared = fact, first = ticket_1, second = ticket_2) = start(at = counter.ref);
@@ -349,13 +349,13 @@ main = function (host: Host) -> (host) {
         state = (at = counter.ref, shared = fact, mine = ticket_1),
         run = add_first,
     ) else {
-        .Error { match abort(status = 1) { } }
+        .Error { exit(status = 1) }
     };
     .Ok(value = two) = threads.spawn(
         state = (at = counter.ref, shared = fact, mine = ticket_2),
         run = add_second,
     ) else {
-        .Error { match abort(status = 1) { } }
+        .Error { exit(status = 1) }
     };
     (paid = receipt_1) = threads.join(thread = one);
     (paid = receipt_2) = threads.join(thread = two);
@@ -383,5 +383,5 @@ main = function (host: Host) -> (host) {
     finish(slot = end_1, paid = back_1);
     finish(slot = end_2, paid = back_2);
     atomic.seq_unshare(at = counter.ref);
-    exit(status = got);
+    exit(status = got)
 };

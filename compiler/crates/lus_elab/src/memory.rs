@@ -1019,9 +1019,24 @@ pub fn end_cells(ctx: &mut Ctx, leaf: ExprId, body: Rest<'_>) -> Elab<TermId> {
         return body(ctx);
     }
     let here = ctx.locals_len();
+    let checkpoint = ctx.checkpoint();
     let made = ends(ctx, &ending, leaf, body);
     ctx.truncate_locals(here);
-    made
+    let Err(error) = made else {
+        return made;
+    };
+    // A path that gives an `Exited` never gets to the `}`, so the cells
+    // whose scope it leaves owe nothing there (`lang.md` 2.6). Only an end
+    // that fails is asked this.
+    ctx.rewind(checkpoint);
+    let again = ctx.checkpoint();
+    match body(ctx) {
+        Ok(term) if crate::block::is_exited_end(ctx, term) => Ok(term),
+        _ => {
+            ctx.rewind(again);
+            Err(error)
+        }
+    }
 }
 
 fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> Elab<TermId> {

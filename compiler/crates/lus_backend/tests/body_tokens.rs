@@ -3415,7 +3415,7 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
         let [LowerError::WrongMain { expected, .. }] = errors.as_slice() else {
             panic!("{errors:?}");
         };
-        assert_eq!(*expected, "function (host: Host) -> (host)");
+        assert_eq!(*expected, lus_backend::lower::instance::MAIN_TYPE);
 
         // main = function (x: u64) -> u64 { x }: no `Host` at all.
         let mut w = World::new();

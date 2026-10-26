@@ -2,12 +2,12 @@
 // value of it to C. At `Nat`, of class `0`, that value is erased: the
 // instance has nothing to hand over, and it is refused there (lang.md 5).
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 extern keep: function (T: Type, x: T) -> u64;
 
 pass = function (T: Type, x: T) -> u64 { keep(x) };   //~ ERROR LUS6008
 
-pub main = function (host: Host) -> (host) {
-    exit(status = pass(x = 5, T = Nat));
+pub main = function (host: Host) -> Exited {
+    exit(status = pass(x = 5, T = Nat))
 };

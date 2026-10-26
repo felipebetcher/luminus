@@ -24,7 +24,9 @@
     (field_pat
       (name puts))
     (field_pat
-      (name exit)))
+      (name exit))
+    (field_pat
+      (name Exited)))
   (path
     (name std)
     effects))
@@ -443,8 +445,7 @@
       (type
         (name Host)))
     (result
-      (tuple_type
-        (given host)))
+      (name Exited))
     (body
       (block
         (let
@@ -617,7 +618,7 @@
                     (name puts)
                     (arg text
                       (str "5 is not found"))))))))
-        (expr
+        (tail
           (call
             (name exit)
             (arg

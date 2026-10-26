@@ -1140,11 +1140,11 @@ fn a_cell_written_at_the_end_of_a_long_local_array_is_read_back() {
     // last cell: the read owes that cell full, and gives its content, each
     // found off the calls and not the `100000` cells.
     let refused = kernel_says_over_the_library(
-        "(Host, exit) = std.effects;\n\
-         main = function (host: Host) -> (host) {\n\
+        "(Host, exit, Exited) = std.effects;\n\
+         main = function (host: Host) -> Exited {\n\
          \x20   data: Array(u64, 100000) = [7; 100000];\n\
          \x20   mut data[99999] = 3;\n\
-         \x20   exit(status = data[99999]);\n\
+         \x20   exit(status = data[99999])\n\
          };\n",
     );
     assert_eq!(refused, Vec::new());
@@ -1156,16 +1156,16 @@ fn a_local_array_of_many_cells_costs_what_one_of_four_does() {
     // that list with one cell set: its length, and the cell read back, are
     // each found without the `100000` cells.
     let refused = kernel_says_over_the_library(
-        "(Host, exit) = std.effects;\n\
+        "(Host, exit, Exited) = std.effects;\n\
          big = function (i: u64, inside: Lt(nat(i), 100000)) -> u64 {\n\
          \x20   xs: Array(u64, 100000) = [0; 100000];\n\
          \x20   mut xs[i] = 7;\n\
          \x20   xs[i]\n\
          };\n\
-         main = function (host: Host) -> (host) {\n\
+         main = function (host: Host) -> Exited {\n\
          \x20   inputs: Array(u64, 2) = [1, 2];\n\
          \x20   i = inputs[0];\n\
-         \x20   exit(status = big(i));\n\
+         \x20   exit(status = big(i))\n\
          };\n",
     );
     assert_eq!(refused, Vec::new());
@@ -1177,16 +1177,16 @@ fn an_array_of_many_cells_is_passed_by_value_as_one_of_four_is() {
     // read off the sort `FilledCells` declares, and its proof is compared
     // with the goal by the repeat each holds, not by its cells.
     let refused = kernel_says_over_the_library(
-        "(Host, exit) = std.effects;\n\
+        "(Host, exit, Exited) = std.effects;\n\
          keep = function (xs: Array(u64, 100000)) -> Array(u64, 100000) {\n\
          \x20   xs\n\
          };\n\
-         main = function (host: Host) -> (host) {\n\
+         main = function (host: Host) -> Exited {\n\
          \x20   inputs: Array(u64, 2) = [1, 2];\n\
          \x20   i = inputs[0];\n\
          \x20   xs: Array(u64, 100000) = [1; 100000];\n\
          \x20   ys = keep(xs);\n\
-         \x20   exit(status = i);\n\
+         \x20   exit(status = i)\n\
          };\n",
     );
     assert_eq!(refused, Vec::new());

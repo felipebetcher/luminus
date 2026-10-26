@@ -7,7 +7,7 @@
 // is one load at an offset. A constant of one word and a record are read in
 // place the same way.
 
-(Host, puts, exit) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 
 Pair = type {
     Pair(left: u64, right: u64),
@@ -39,7 +39,7 @@ whole = function () -> Pair {
 
 // The index is read from an array in the frame, so the call of `power` is no
 // closed computation: it runs.
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     inputs: Array(u64, 2) = [3, 0];
     high = power(index = inputs[0]);
     low = power(index = inputs[1]);
@@ -53,5 +53,5 @@ main = function (host: Host) -> (host) {
     (sum = pair_sum) = add_wrap(a = left, b = right);
     (sum = with_limit) = add_wrap(a = pair_sum, b = bound());
     (sum = status) = add_wrap(a = table_sum, b = with_limit);
-    exit(status);
+    exit(status)
 };

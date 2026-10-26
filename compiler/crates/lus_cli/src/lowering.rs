@@ -732,7 +732,10 @@ pub flip = function (b: Bit) -> Bit {
         let none = no_main(main.file, expected);
         assert_eq!(none.code, codes::MAIN_HAS_THE_WRONG_TYPE);
         assert_eq!(none.data, vec![("expected", Data::str(expected))]);
-        assert_eq!(MAIN_TYPE, "function (host: Host) -> (host)");
+        assert_eq!(
+            MAIN_TYPE,
+            "function (host: Host) -> (host), or -> Exited, or -> Result((host: Host), Exited)"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

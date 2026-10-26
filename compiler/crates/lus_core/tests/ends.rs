@@ -61,7 +61,7 @@ fn unbounded_loop(b: &mut Builder, name: &str, result: TermId, origin: Origin) -
     b.app(fix, &[])
 }
 
-/// A definition whose body is an `unbounded` loop, as `abort` of `lang.md`
+/// A definition whose body is an `unbounded` loop, as `never` of `lang.md`
 /// 2.8 is written.
 fn define_spinner(b: &mut Builder, name: &str, ty: TermId, origin: Origin) -> GlobalId {
     let body = unbounded_loop(b, name, ty, origin);

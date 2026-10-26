@@ -6,7 +6,7 @@
 // end of `larger`, where each comes back at its own address. Nothing of it
 // runs: the program reads the larger value, 7, and exits with it.
 
-(Host, puts, exit) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 (Ref, Access) = std.memory;
 
 pick = function (first: Ref(u64), second: Ref(u64), x: 0 u64, y: 0 u64,
@@ -35,7 +35,7 @@ larger = function (a: Ref(u64), b: Ref(u64), x: 0 u64, y: 0 u64,
     (value)
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     a: u64 = 3;
     b: u64 = 7;
     (value) = larger(a = a.ref, b = b.ref);
@@ -43,5 +43,5 @@ main = function (host: Host) -> (host) {
         .Yes { puts(text = "the larger is 7"); }
         .No { puts(text = "the larger is not 7"); }
     };
-    exit(status = value);
+    exit(status = value)
 };

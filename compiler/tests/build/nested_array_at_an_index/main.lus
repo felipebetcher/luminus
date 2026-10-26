@@ -5,9 +5,9 @@
 // `.Init(nth(l, i))`, which is full because every value of `l` is filled
 // (lang.md 3.1, `filled_nth`). The program exits with 2 + 4 + 1 + 3.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host) -> Exited {
     c: Array(Array(u64, 2), 2) = [[1, 2], [3, 4]];
     total: u64 = loop (i: u64 = 0, sum: u64 = 0) {
         .Yes = i < 2 else {

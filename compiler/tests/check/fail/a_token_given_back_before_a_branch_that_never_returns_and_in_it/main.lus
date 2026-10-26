@@ -1,23 +1,24 @@
 // The token is given back once before the binding with exits and once more in
 // the branch that never returns, which would give it back twice on that path
-// before `abort` (lang.md 2.6). A branch that never returns is excused only
+// before `exit` (lang.md 2.6). A branch that never returns is excused only
 // what it leaves unused. The `Ticket` is a token, found where it is asked, and
 // it has no constructor to build, so on the `.No` path the second `give_back`
 // finds none (lang.md 4.6). The marker is on that line.
 
-(Host, abort) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 extern Ticket: tracked Type;
 extern take: tracked function () -> (ticket: Ticket);
 extern give_back: tracked function (ticket: Ticket);
 
-bad = function (host: Host, a: u64, b: u64) -> (host) {
+bad = function (host: Host, a: u64, b: u64) -> Result((host: Host), Exited) {
     take();
     give_back();
     .Yes = lt(a, b) else {
         .No {
             give_back();   //~ ERROR LUS4018
-            match abort(status = 1) { }
+            .Error(reason = exit(status = 1))
         }
     };
+    .Ok(value = { })
 };

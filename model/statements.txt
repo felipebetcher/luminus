@@ -138,7 +138,7 @@ std/bytes.v value_piece 9a41a3f2eb741a80
 std/device.v freezes 08ce0d0f9fb92264
 std/device.v read 1031692f0b3b4bb2
 std/device.v write fafebefb9453421d
-std/effects.v exit_spec a58da06dde2326c3
+std/effects.v exit_spec 728081bed8533360
 std/effects.v puts_spec 4f05c5378a74f8d2
 std/ghost.v cut d82a6bfdaab4e6d0
 std/ghost.v forget 17fa0d9023953be6

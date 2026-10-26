@@ -10,7 +10,8 @@
 
     [exit] ends the process. The machine has no step that ends every
     thread, so [exit] is a loop that takes no step of memory and never
-    ends. A run of the program in which the process ends at [exit] is the
+    ends. What it gives is an [Exited], a type of no constructor, which
+    holds of no state: [False]. A loop that never ends gives it. A run of the program in which the process ends at [exit] is the
     beginning of a run of this machine in which the thread loops there,
     and safety is a fact of every beginning of a run: no thread of it is
     stuck. So what the model proves safe with this [exit] is safe with
@@ -77,9 +78,10 @@ Section effects.
       rewrite cells_cons. iFrame.
   Qed.
 
-  (** [exit]: the [Host] and a status, and the [Host] back. *)
+  (** [exit]: the [Host] and a status, and an [Exited], which is [False]:
+      it never returns. *)
   Lemma exit_spec Host tid E (status : Z) :
-    {{{ Host }}} exit [ #status ] @ tid; E {{{ RET #☠; Host }}}.
+    {{{ Host }}} exit [ #status ] @ tid; E {{{ RET #☠; False }}}.
   Proof.
     iIntros (Φ) "Hh Post". iLöb as "IH". wp_rec. iApply ("IH" with "Hh Post").
   Qed.

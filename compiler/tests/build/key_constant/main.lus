@@ -9,7 +9,7 @@
 // The program exits with 3 ^ 30 ^ 300 ^ 7, 310, which the exit status
 // holds as 54.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 Pair = * type { Pair(first: u64, rest: Array(u64, 3)) };
 
@@ -26,10 +26,10 @@ row_first = function (i: u64, g: const Array(Array(u64, 2), 2), inside: Lt(nat(i
 };
 any = function (i: u64, s: const Array(u64, 4), inside: Lt(nat(i), 4)) -> u64 { s[i] };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     a = at(i = 2, p = table);
     b = rest_at(i = 1, p = pair);
     c = row_first(i = 1, g = grid);
     d = any(i = 3, s = sevens);
-    exit(status = a ^ b ^ c ^ d);
+    exit(status = a ^ b ^ c ^ d)
 };

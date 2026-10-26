@@ -9,7 +9,7 @@
 // The program exits with what the last turn read, 99,999, which is 159 as an
 // exit status.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 (alloca) = std.memory;
 
 turns = function (n: u64, some: Lt(0, nat(n))) -> u64 {
@@ -24,6 +24,6 @@ turns = function (n: u64, some: Lt(0, nat(n))) -> u64 {
     }
 };
 
-main = function (host: Host) -> (host) {
-    exit(status = turns(n = 10000));
+main = function (host: Host) -> Exited {
+    exit(status = turns(n = 10000))
 };

@@ -1,0 +1,6 @@
+error[LUS2042]: a `match` on an `Exited`: an `Exited` is never taken apart: give it back, in the result of the function, up to `main`
+ --> compiler/tests/check/fail/a_match_on_an_exited/main.lus:9:11
+  |
+9 |     match stopped { }   //~ ERROR LUS2042
+  |           ^^^^^^^
+1 error

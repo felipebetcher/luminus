@@ -12,19 +12,22 @@
 // that it is the state that was given. So the access in it is the access to
 // the first half, and main sums that half too.
 //
+// A sum that does not fit a u64 is `.None`, and main stops there. A thread
+// gives back what spawn's type says, so only main stops the program: it gives
+// the Exited that `exit` gives (lang.md 4.2).
+//
 // The program exits with the sum, 36.
 
 memory = std.memory;
 threads = std.threads;
 (Ref, Access) = std.memory;
-(Host, exit, abort) = std.effects;
+(Host, exit, Exited) = std.effects;
 (ThreadId, Mask) = std.invariant;
 
 // The sum of the cells of an array, through any part of the access to it.
 // `long` says that the items are as many as the cells: the content of an array
 // owes its length (lang.md 2.10). Nothing bounds the cells, so the sum is
-// checked: one that does not fit a u64 ends the program. The Host is captured
-// by the loop for that, and comes back as it was.
+// checked: one that does not fit a u64 is `.None`.
 sum_of = function (
     n: Nat,
     items: List(u64),
@@ -33,14 +36,13 @@ sum_of = function (
     read: Access(values, items),
     count: u64,
     count_ok: Eq(nat(count), n),
-    host: Host,
-) -> (total: u64, read, host) {
+) -> (total: Option(u64), read) {
     loop (i: u64 = 0, total: u64 = 0) {
         .Yes = i < count else {
-            .No { (total) }
+            .No { (total = .Some(value = total)) }
         };
         .Ok(value = (sum = next)) = add_checked(a = total, b = values[i]) else {
-            .Error { match abort(status = 1) { } }
+            .Error { (total = .None) }
         };
         self(i = i + 1, total = next)
     }
@@ -57,7 +59,7 @@ Half = (
 
 // What it gives back: the sum, and the access as it took it.
 Summed = function (state: Half) -> Type {
-    (total: u64, read: Access(state.values, state.items))
+    (total: Option(u64), read: Access(state.values, state.items))
 };
 
 sum_half = function (state: Half, thread: ThreadId, host: Host, root: Mask(thread, .Top))
@@ -68,13 +70,13 @@ sum_half = function (state: Half, thread: ThreadId, host: Host, root: Mask(threa
     (result = (total))
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     data: Array(u64, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
     (piece = left) = memory.slice(at = data.ref, from = 0, count = 4);
     (piece = right) = memory.slice(at = data.ref, from = 4, count = 4);
     // The access to `data` is cut at 4 where the state asks the access to
     // `left`. Each branch leaves the two ranges in scope, as it found them.
-    sums: (a: u64, b: u64) = match threads.spawn(state = (values = left), run = sum_half) {
+    sums: (a: Option(u64), b: Option(u64)) = match threads.spawn(state = (values = left), run = sum_half) {
         .Ok(value = worker) {
             // main sums its half while the thread sums the other.
             (total = b) = sum_of(values = right, count = 4);
@@ -94,8 +96,10 @@ main = function (host: Host) -> (host) {
     // The two ranges are here, and the access to `data` is mended where the
     // write asks it.
     mut data[0] = 0;
-    .Ok(value = (sum = total)) = add_checked(a = sums.a, b = sums.b) else {
-        .Error { match abort(status = 1) { } }
+    .Some(value = a) = sums.a else { .None { exit(status = 1) } };
+    .Some(value = b) = sums.b else { .None { exit(status = 1) } };
+    .Ok(value = (sum = total)) = add_checked(a, b) else {
+        .Error { exit(status = 1) }
     };
-    exit(status = total);
+    exit(status = total)
 };

@@ -301,13 +301,14 @@ fn a_binding_over_a_match_with_a_branch_that_never_returns_keeps_the_token() {
     clean(
         "effects = std.effects;\n\
          pub pair = function (x: u64) -> (left: u64, right: u64) { (left = x, right = x) };\n\
+         pub extern halt: function (host: Host) -> Empty;\n\
          pub p1 = function (host: Host, c: u64) -> (host, got: u64) {\n\
-         \x20   (left = a) = match c == 0 { .Yes { pair(x = c) } .No { match effects.abort(status = 1) { } } };\n\
+         \x20   (left = a) = match c == 0 { .Yes { pair(x = c) } .No { match halt() { } } };\n\
          \x20   puts(text = \"x\");\n\
          \x20   (got = a)\n\
          };\n\
          pub p2 = function (host: Host, c: u64) -> (host, got: u64) {\n\
-         \x20   v = match c == 0 { .Yes { pair(x = c) } .No { match effects.abort(status = 1) { } } };\n\
+         \x20   v = match c == 0 { .Yes { pair(x = c) } .No { match halt() { } } };\n\
          \x20   puts(text = \"x\");\n\
          \x20   (got = v.left)\n\
          };\n",
@@ -328,8 +329,8 @@ fn branches_that_never_return_leave_the_tokens_after_the_match() {
          pub never = function (host: Host, c: u64) -> (host: Host, got: u64) {\n\
          \x20   puts(text = \"b\");\n\
          \x20   match c == 0 {\n\
-         \x20       .Yes { match effects.abort(status = 1) { } }\n\
-         \x20       .No { match effects.abort(status = 2) { } }\n\
+         \x20       .Yes { match halt() { } }\n\
+         \x20       .No { match halt() { } }\n\
          \x20   }\n\
          };\n\
          pub bare = function (host: Host, c: u64) -> (host: Host, got: u64) {\n\
@@ -342,7 +343,7 @@ fn branches_that_never_return_leave_the_tokens_after_the_match() {
          };\n\
          pub only = function (host: Host, c: u64, t: Tok) -> (host: Host, got: u64) {\n\
          \x20   match c == 0 {\n\
-         \x20       .Yes { use_tok(); match effects.abort(status = 1) { } }\n\
+         \x20       .Yes { use_tok(); match halt() { } }\n\
          \x20       .No { }\n\
          \x20   };\n\
          \x20   r = use_tok();\n\
@@ -355,21 +356,22 @@ fn branches_that_never_return_leave_the_tokens_after_the_match() {
 /// `match` with no branch does: the tokens its branches took are owed to no
 /// one, and none is in hand after it (`lang.md` 2.6). So a call after it that
 /// asks the `Host` both branches took finds none (LUS4018), as after a bare
-/// `match effects.abort(status = 1) { }`.
+/// `match halt() { }`.
 #[test]
 fn no_token_a_match_that_never_returns_took_is_in_hand_after_it() {
     let out = codes(
         "effects = std.effects;\n\
+         pub extern halt: function (host: Host) -> Empty;\n\
          pub never = function (host: Host, c: u64) -> (host: Host, got: u64) {\n\
          \x20   match c == 0 {\n\
-         \x20       .Yes { match effects.abort(status = 1) { } }\n\
-         \x20       .No { match effects.abort(status = 2) { } }\n\
+         \x20       .Yes { match halt() { } }\n\
+         \x20       .No { match halt() { } }\n\
          \x20   };\n\
          \x20   puts(text = \"b\");\n\
          \x20   (got = c)\n\
          };\n\
          pub bare = function (host: Host, c: u64) -> (host: Host, got: u64) {\n\
-         \x20   v: u64 = match effects.abort(status = 1) { };\n\
+         \x20   v: u64 = match halt() { };\n\
          \x20   puts(text = \"b\");\n\
          \x20   (got = v)\n\
          };\n",

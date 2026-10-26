@@ -6,7 +6,7 @@
 //
 // `put` and `twice` reach the cell through `p` alone, and are told so.
 
-(Host, puts, exit) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 (Ref, Access) = std.memory;
 
 Box = type {
@@ -47,7 +47,7 @@ twice = function (p: Ref(u64), old: 0 u64, w: Access(p, old)) -> (w: Access(p, 5
     put(p, value = 5);
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     cell: u64 = 0;
     box: Box = .Box(p = cell.ref);
     (x = x) = both(p = cell.ref, b = box.ref);
@@ -56,5 +56,5 @@ main = function (host: Host) -> (host) {
         .No { puts(text = "the second read is stale"); }
     };
     twice(p = cell.ref);
-    exit(status = cell);
+    exit(status = cell)
 };

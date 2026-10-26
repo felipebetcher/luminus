@@ -12,7 +12,7 @@ use std_lib::run_main;
 #[test]
 fn a_branch_under_an_as_name_holds_array_literals() {
     let out = run_main(
-        "(Host, exit) = std.effects;\n\
+        "(Host, exit, Exited) = std.effects;\n\
          \n\
          pick = function (o: Option(u64)) -> u64 {\n\
          \x20   match o {\n\
@@ -26,10 +26,10 @@ fn a_branch_under_an_as_name_holds_array_literals() {
          \x20   }\n\
          };\n\
          \n\
-         main = function (host: Host) -> (host) {\n\
+         main = function (host: Host) -> Exited {\n\
          \x20   inputs: Array(u64, 2) = [1, 2];\n\
          \x20   i = inputs[0];\n\
-         \x20   exit(status = pick(o = .Some(value = i)));\n\
+         \x20   exit(status = pick(o = .Some(value = i)))\n\
          };\n",
     );
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);

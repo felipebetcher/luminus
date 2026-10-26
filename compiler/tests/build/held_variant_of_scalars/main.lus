@@ -7,7 +7,7 @@
 //
 // The program exits with 3.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 Mixed = type {
     Words(w: Array(u64, 1366)),
@@ -23,9 +23,9 @@ pick = function (m: Mixed) -> u8 {
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     bytes: Mixed = .Bytes(b = [3; 1366]);
     got = pick(m = bytes);
     (to) = convert(x = got, sign = .Unsigned, width = .W64);
-    exit(status = to);
+    exit(status = to)
 };

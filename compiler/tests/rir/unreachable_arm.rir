@@ -4,8 +4,8 @@
 // gave; under `--no-attributes` the emitter traps on them instead, and
 // neither trap is reached.
 // What it stands for: a `match` whose impossible branch is `match absurd { }`
-// (lang.md 5), and the `abort` of effects.lus, whose unbounded loop
-// after `exit` never runs a turn.
+// (lang.md 5), and the end of a path that gives the `Exited` of `exit`,
+// a `match` with no branch on it (lang.md 2.6).
 // What it prints: 7. The status is 3.
 
 variant Dec { yes; no; }

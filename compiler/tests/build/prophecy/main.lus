@@ -24,7 +24,7 @@ invariant = std.invariant;
 prophecy = std.prophecy;
 (Name) = std.ghost;
 (Ref, Access) = std.memory;
-(Host, exit, abort) = std.effects;
+(Host, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (Phase, Write, Cell, Seen, Turn, none) = std.atomic;
 (Prophecy) = std.prophecy;
@@ -167,7 +167,7 @@ kept = function (values: List(u64), got: u64, rest: List(u64), told: Eq(values, 
     .Refl
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     done: u64 = 0;
     (first = written, shared = fact) = start(at = done.ref);
     // The values the prophecy will be resolved with, and the first of them:
@@ -178,7 +178,7 @@ main = function (host: Host) -> (host) {
         state = (at = done.ref, first = written, shared = fact),
         run = set,
     ) else {
-        .Error { match abort(status = 1) { } }
+        .Error { exit(status = 1) }
     };
     // The load: 0 where it comes before the store, 7 where it comes after.
     (got, rest = later, told = said) = look(at = done.ref, shared = fact);
@@ -188,5 +188,5 @@ main = function (host: Host) -> (host) {
     threads.join(thread = worker);
     invariant.cancel(handle = fact);
     atomic.unshare(at = done.ref);
-    exit(status = done);
+    exit(status = done)
 };

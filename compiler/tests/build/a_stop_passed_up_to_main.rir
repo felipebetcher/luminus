@@ -1,0 +1,46 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+symbol exit(int)
+string s0 = "back"
+string s1 = "turn"
+
+function main_dmain() -> () {
+b0():
+    v0 = const 2
+    v1 = call main_dcount(v0)
+    v2 = string s0
+    v3 = callsymbol puts(v2)
+    v4 = const 9
+    v5 = call main_dcount(v4)
+    callsymbol exit(v5)
+    unreachable
+}
+
+function main_dcount(v0: i64) -> (i64) {
+b0(v0: i64):
+    v1 = const 0
+    jump b1(v1)
+b1(v2: i64):
+    v3 = compare ult i64 v2, v0 : Dec
+    switch v3 { Yes => b2, No => b3 }
+b2():
+    v4 = string s1
+    v5 = callsymbol puts(v4)
+    v6 = const 3
+    v7 = compare ult i64 v2, v6 : Dec
+    switch v7 { Yes => b4, No => b5 }
+b3():
+    jump b6(v2)
+b4():
+    v8 = const 1
+    v9 = int addnuw i64 v2, v8
+    jump b1(v9)
+b5():
+    v10 = const 7
+    callsymbol exit(v10)
+    unreachable
+b6(v11: i64):
+    return v11
+}
+
+main = main_dmain

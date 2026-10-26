@@ -184,7 +184,7 @@ fn call(
     let forced = ctx.force(&fun_ty)?;
     let mut callee_kind = Callee::of_function(ctx, &forced)?;
     // A definition that may not end runs, whatever its result, and is never
-    // erased (`lang.md` 2.2 and 2.8): `abort` at `Empty` names its runtime
+    // erased (`lang.md` 2.8): one whose result is `Empty` names its runtime
     // binders as any runtime callee does.
     if callee_kind == Callee::Erased
         && written.iter().any(|arg| arg.name.is_some())

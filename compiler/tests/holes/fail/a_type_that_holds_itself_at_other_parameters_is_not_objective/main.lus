@@ -3,7 +3,7 @@
 // it is read by the rules, and its `x` is a `Host`, which is not objective.
 // The marker is on the hole.
 
-(Host, puts, abort, exit) = std.effects;
+(Host, puts, exit) = std.effects;
 
 Pick = function (b: Bool) -> tracked Type { match b { .Yes { Host } .No { Unit } } };
 Flip = function (b: Bool) -> Bool { match b { .Yes { .No } .No { .Yes } } };

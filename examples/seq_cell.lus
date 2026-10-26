@@ -17,7 +17,7 @@
 //
 // The program exits with what the last load gives, which it proves is 10.
 
-(Host, puts, exit) = std.effects;
+(Host, puts, exit, Exited) = std.effects;
 (Ref, Part) = std.memory;
 (Name) = std.ghost;
 (ThreadId, Bound, Mask) = std.invariant;
@@ -66,7 +66,7 @@ settle = function (
     (got = loaded, last = left)
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     counter: u64 = 0;
     // The whole access to `counter` goes into the cell.
     atomic.seq_share(at = counter.ref);
@@ -128,5 +128,5 @@ main = function (host: Host) -> (host) {
 
     // The whole Seen is back, so the access to `counter` is too.
     atomic.seq_unshare(at = counter.ref);
-    exit(status = got);
+    exit(status = got)
 };
