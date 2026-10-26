@@ -4137,30 +4137,39 @@ has to reach this one (section 2.2).
 An array filled by a loop carries the access to it as a state, whose content
 says how far it is filled:
 
-```
+```lus
+(Ref, Access) = std.memory;
+
 fill = function (n: Nat, buffer: Ref(Array(u64, n)), access: Access(buffer, [.Uninit; n]),
                  count: u64, same: Eq(nat(count), n), value: u64)
     -> (access: Access(buffer, [value; n])) {
     loop (
         i: u64 = 0,
         i_ok: Le(nat(i), n),
-        access: Access(buffer, append([value; nat(i)], [.Uninit; sub(n, nat(i))])),
+        access: Access(buffer, append([Content.Init(value); nat(i)], [.Uninit; sub(n, nat(i))])),
     ) {
         .Yes = i < count else {
-            .No { ... }                // i is n: the access is the one the result names
+            .No {
+                // i is n: no empty cell is left
+                full = fill_done(value, _, _, k = nat(i), n = n, spare = sub(n, nat(i)));
+                (access)
+            }
         };
         mut buffer[i] = value;
-        ...
-        self(i = i + 1)                // `access` is found, with the content the write left
+        next = i + 1;
+        step = fill_step(value, _, _, k = nat(i), next = nat(next), spare = sub(n, nat(i)), rest = sub(n, nat(next)));
+        self(i = next)                 // `access` is found, with the content `step` names
     }
 };
 ```
 
 The state `access` is found at the entry, where its content is proved to be the
-`[.Uninit; n]` of the access in scope, and at the `self`, where a lemma of the
-prelude in scope says that the content the write left is the one the state
-asks. At the exit it is the field `access` of the result of `fill`, which is
-the expected type of the loop.
+`[.Uninit; n]` of the access in scope, and at the `self`, where `fill_step` of
+the prelude says that the content the write left is the one the state asks.
+At the exit it is the field `access` of the result of `fill`, which is the
+expected type of the loop, and `fill_done` says that the content is
+`[value; n]` once no empty cell is left. The `_` of each are decided where
+the search needs them (section 3.1, "When").
 
 An invariant is a state declared `0` with no start value, and the result type
 may depend on the states through it:

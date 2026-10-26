@@ -9454,6 +9454,243 @@
                   (name rest))
                 (arg
                   (ctor Uninit))))))))))
+(def (pub) fill_step
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder item
+      (type
+        (name T)))
+    (binder k
+      (type
+        (name Nat)))
+    (binder next
+      (type
+        (name Nat)))
+    (binder grown
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name next))
+          (arg
+            (call
+              (ctor Succ)
+              (arg
+                (name k)))))))
+    (binder spare
+      (type
+        (name Nat)))
+    (binder rest
+      (type
+        (name Nat)))
+    (binder room
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name spare))
+          (arg
+            (call
+              (ctor Succ)
+              (arg
+                (name rest)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name update)
+            (arg
+              (call
+                (name append)
+                (arg
+                  (call
+                    (name replicate)
+                    (arg
+                      (name k))
+                    (arg
+                      (call
+                        (ctor Init)
+                        (arg
+                          (name item))))))
+                (arg
+                  (call
+                    (name replicate)
+                    (arg
+                      (name spare))
+                    (arg
+                      (ctor Uninit))))))
+            (arg
+              (name k))
+            (arg
+              (call
+                (ctor Init)
+                (arg
+                  (name item))))))
+        (arg
+          (call
+            (name append)
+            (arg
+              (call
+                (name replicate)
+                (arg
+                  (name next))
+                (arg
+                  (call
+                    (ctor Init)
+                    (arg
+                      (name item))))))
+            (arg
+              (call
+                (name replicate)
+                (arg
+                  (name rest))
+                (arg
+                  (ctor Uninit))))))))
+    (body
+      (block
+        (let
+          (ctor Refl)
+          (name grown))
+        (let
+          (ctor Refl)
+          (name room))
+        (tail
+          (match
+            (name k)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name k1))))
+              (block
+                (tail
+                  (call
+                    (name cons_same)
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name item))
+                        (arg
+                          (ctor Refl))
+                        (arg
+                          (ctor Refl))
+                        (arg k
+                          (name k1))
+                        (arg next
+                          (call
+                            (ctor Succ)
+                            (arg
+                              (name k1))))
+                        (arg spare
+                          (call
+                            (ctor Succ)
+                            (arg
+                              (name rest))))
+                        (arg rest
+                          (name rest))))
+                    (arg head
+                      (call
+                        (ctor Init)
+                        (arg
+                          (name item))))))))))))))
+(def (pub) fill_done
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder item
+      (type
+        (name T)))
+    (binder k
+      (type
+        (name Nat)))
+    (binder n
+      (type
+        (name Nat)))
+    (binder full
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name k))
+          (arg
+            (name n)))))
+    (binder spare
+      (type
+        (name Nat)))
+    (binder none
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name spare))
+          (arg
+            (number 0)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name append)
+            (arg
+              (call
+                (name replicate)
+                (arg
+                  (name k))
+                (arg
+                  (call
+                    (path
+                      (name Content)
+                      Init)
+                    (arg
+                      (name item))))))
+            (arg
+              (call
+                (name replicate)
+                (arg
+                  (name spare))
+                (arg
+                  (ctor Uninit))))))
+        (arg
+          (call
+            (name replicate)
+            (arg
+              (name n))
+            (arg
+              (call
+                (ctor Init)
+                (arg
+                  (name item))))))))
+    (body
+      (block
+        (let
+          (ctor Refl)
+          (name full))
+        (let
+          (ctor Refl)
+          (name none))
+        (tail
+          (call
+            (name append_nil)
+            (arg list
+              (call
+                (name replicate)
+                (arg
+                  (name k))
+                (arg
+                  (call
+                    (ctor Init)
+                    (arg
+                      (name item))))))))))))
 (def (pub) either
   (function
     (binder a

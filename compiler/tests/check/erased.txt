@@ -143,6 +143,8 @@ std/prelude.lus
   set_nth_append: erased
   update_snoc: erased
   snoc_spare: erased
+  fill_step: erased
+  fill_done: erased
   either: erased
   neither: erased
   has_array: erased

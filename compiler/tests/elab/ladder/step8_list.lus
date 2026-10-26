@@ -1863,6 +1863,43 @@ pub snoc_spare = function (
     update_snoc(items, item, replicate(rest, .Uninit))
 };
 
+// A write of `item` to the first empty cell after `k` cells that hold it: the
+// cells that hold it are `next`, one more, and the empty ones `rest`, one
+// fewer. The content of an array a loop fills with one value.
+pub fill_step = function (
+    T: Type,
+    item: T,
+    k: Nat,
+    next: Nat,
+    grown: Eq(next, .Succ(k)),
+    spare: Nat,
+    rest: Nat,
+    room: Eq(spare, .Succ(rest)),
+) -> Eq(
+    update(append(replicate(k, .Init(item)), replicate(spare, .Uninit)), k, .Init(item)),
+    append(replicate(next, .Init(item)), replicate(rest, .Uninit)),
+) {
+    .Refl = grown;
+    .Refl = room;
+    match k {
+        .Zero { .Refl }
+        .Succ(k1) {
+            cons_same(
+                self(item, .Refl, .Refl, k = k1, next = .Succ(k1), spare = .Succ(rest), rest = rest),
+                head = .Init(item),
+            )
+        }
+    }
+};
+
+// The same array once no empty cell is left: `n` cells that hold `item`.
+pub fill_done = function (T: Type, item: T, k: Nat, n: Nat, full: Eq(k, n), spare: Nat, none: Eq(spare, 0))
+    -> Eq(append(replicate(k, Content.Init(item)), replicate(spare, .Uninit)), replicate(n, .Init(item))) {
+    .Refl = full;
+    .Refl = none;
+    append_nil(list = replicate(k, .Init(item)))
+};
+
 // ---- Filled ----------------------------------------------------------------
 // The steps a hole of Filled is proved by (lang.md 3.1). The checker decides
 // such a hole by looking at the type and then at the value, and writes the
