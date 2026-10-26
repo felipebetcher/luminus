@@ -1,0 +1,34 @@
+// report.lus
+// What a program of the suite prints: its result, a u64, as sixteen hex
+// digits, one to a line. The library prints only strings, so each digit is
+// one of sixteen literals. report.h prints the same lines from C.
+
+(Host, puts) = std.effects;
+
+digit = function (host: Host, n: u64) -> (host) {
+    .No = n == 0 else { .Yes { puts(text = "0"); } };
+    .No = n == 1 else { .Yes { puts(text = "1"); } };
+    .No = n == 2 else { .Yes { puts(text = "2"); } };
+    .No = n == 3 else { .Yes { puts(text = "3"); } };
+    .No = n == 4 else { .Yes { puts(text = "4"); } };
+    .No = n == 5 else { .Yes { puts(text = "5"); } };
+    .No = n == 6 else { .Yes { puts(text = "6"); } };
+    .No = n == 7 else { .Yes { puts(text = "7"); } };
+    .No = n == 8 else { .Yes { puts(text = "8"); } };
+    .No = n == 9 else { .Yes { puts(text = "9"); } };
+    .No = n == 10 else { .Yes { puts(text = "a"); } };
+    .No = n == 11 else { .Yes { puts(text = "b"); } };
+    .No = n == 12 else { .Yes { puts(text = "c"); } };
+    .No = n == 13 else { .Yes { puts(text = "d"); } };
+    .No = n == 14 else { .Yes { puts(text = "e"); } };
+    puts(text = "f");
+};
+
+// The digits from the highest.
+pub print_hex = function (host: Host, value: u64) -> (host) {
+    loop (k: u64 = 0) {
+        .Yes = k < 16 else { .No { } };
+        digit(n = { value >> { 60 - 4 * k } } % 16);
+        self(k = k + 1)
+    }
+};

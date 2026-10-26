@@ -1,0 +1,101 @@
+// search.lus
+// Binary search: ten million searches in a sorted block of 65,536 numbers.
+//
+// The loop is the one of examples/binary_search.lus, at u64 and with the
+// order written in: it gives the first index whose number is not below the
+// key, as C's lower bound does. What the types say and C does not: every read
+// is inside the block, `lower + (upper - lower) / 2` and `mid + 1` do not
+// wrap, the search ends, and the index that comes back is at most the count,
+// so ten million of them add up with no overflow and no check.
+
+memory = std.memory;
+(Ref, Access) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+data = bench.data;
+report = bench.report;
+
+// The block holds 3 * i + 1 at i: sorted, with two keys missing between each
+// two numbers. `small` keeps 3 * i + 1 below 2^64. The loop is the one of
+// data.lus.
+sorted = function (
+    count: u64,
+    values: Ref(Array(u64, nat(count))),
+    access: Access(values, [.Uninit; nat(count)]),
+    small: Lt(nat(count), pow2(32)),
+) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    loop (
+        i: u64 = 0,
+        xs: List(u64) = .Nil,
+        xs_ok: Eq(nat(i), length(xs)),
+        i_ok: Le(nat(i), nat(count)),
+        cells: 0 Array(u64, nat(count)),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u64))),
+        access: Access(values, cells),
+    ) {
+        .Yes = i < count else {
+            .No {
+                spare = data.no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
+                (cells)
+            }
+        };
+        value = 3 * i + 1;
+        mut values[i] = value;
+        after = i + 1;
+        grown = length_append(xs, .Cons(value, .Nil));
+        added = data.snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
+        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
+        self(i = after, xs = snoc(xs, value), cells_ok = trans(step, added))
+    }
+};
+
+// The first index whose number is not below `key`, or `count`. The width of
+// the range goes down at each turn, and the checker finds it (lang.md 2.14).
+find = function (
+    count: u64,
+    values: Ref(Array(u64, nat(count))),
+    cells: 0 Array(u64, nat(count)),
+    filled: Filled(cells),
+    read: Access(values, cells),
+    key: u64,
+) -> (index: u64, index_ok: Le(nat(index), nat(count)), read) {
+    loop (
+        lower: u64 = 0,
+        upper = count,
+        upper_ok: Le(nat(upper), nat(count)),
+        lower_ok: Le(nat(lower), nat(upper)),
+    ) {
+        .Yes = lower < upper else { .No { (index = lower) } };
+        mid = lower + { upper - lower } / 2;
+        match values[mid] < key {
+            .Yes { self(lower = mid + 1, upper) }
+            .No { self(lower, upper = mid) }
+        }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 2) = [65536, 10000000];
+    count = inputs[0];
+    searches = inputs[1];
+    .Some(value = (at = values)) = memory.alloc_array(count, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    (cells = cells, filled = filled) = sorted(count, values);
+    // `total_ok` bounds the sum by the turns: each index is at most `count`.
+    total: u64 = loop (
+        k: u64 = 0,
+        x: u64 = 1,
+        total: u64 = 0,
+        total_ok: Le(nat(total), mul(nat(k), nat(count))),
+    ) {
+        .Yes = k < searches else { .No { total } };
+        y = data.next(x);
+        (index) = find(count, values, key = { y >> 33 } % 196610, cells = cells, filled = filled);
+        self(k = k + 1, x = y, total = total + index)
+    };
+    memory.free_array(at = values);
+    close_heap();
+    report.print_hex(value = total);
+};

@@ -1,0 +1,175 @@
+// data.lus
+// The inputs of the programs: blocks of the heap filled from the first cell
+// to the last, and the numbers of one generator to fill them with. bench.h
+// has the same generator for C.
+//
+// A block comes from `alloc_array` empty. A loop that fills it carries the
+// items written so far, `xs`, and an equation: the content of the block is
+// `contents(xs)` and then the cells still empty (lang.md 2.14, "Writes").
+// Each turn writes the first empty cell, and `snoc_at` says that the content
+// is then `contents(snoc(xs, item))` and one empty cell less. At the end no
+// cell is empty, and `filled_of` gives what a read asks of the block:
+// `Filled` of its content (lang.md 3.1). After that, a write over a full
+// cell keeps the block full, and a loop that writes carries `Filled` alone,
+// as `table.lus` of the examples does.
+
+(Ref, Access) = std.memory;
+
+// The numbers of the generator: a linear congruential generator of 64 bits,
+// Knuth's MMIX constants. It wraps by design.
+pub next = function (x: u64) -> u64 {
+    add_wrap(a = mul_wrap(a = x, b = 6364136223846793005).product, b = 1442695040888963407).sum
+};
+
+// ---- Lemmas ------------------------------------------------------------------
+
+// A list followed by no empty cell is the list.
+pub no_spare = function (T: Type, cells: List(Content(T)), k: Nat, none: Eq(k, 0))
+    -> Eq(append(cells, [.Uninit; k]), cells) {
+    match none { .Refl { append_nil(list = cells) } }
+};
+
+// A write to the first empty cell, at an index that is the length of what is
+// full, adds the item at the end. `snoc_spare` of the prelude with the index
+// as a name of its own: the loop writes at `nat(i)`, not at `length(xs)`.
+pub snoc_at = function (
+    T: Type,
+    items: List(T),
+    item: T,
+    i: Nat,
+    at: Eq(i, length(items)),
+    spare: Nat,
+    rest: Nat,
+    room: Eq(spare, .Succ(rest)),
+) -> Eq(
+    update(append(contents(items), [.Uninit; spare]), i, .Init(item)),
+    append(contents(snoc(items, item)), [.Uninit; rest]),
+) {
+    match at { .Refl { snoc_spare(items, item, room, spare = spare, rest = rest) } }
+};
+
+// An array that holds the values of a list is full.
+pub filled_of = function (
+    T: * Type,
+    n: Nat,
+    xs: List(T),
+    long: Eq(length(xs), n),
+    cells: 0 Array(T, n),
+    whole: Eq(cells, contents(xs), T = List(Content(T))),
+    solid: Solid(T),
+) -> Filled(cells) {
+    same = array_eq(whole, a = cells, b = contents(xs));
+    full: Filled(contents(xs), T = Array(T, n)) = _;
+    cast(value = full, Family = function (x) { Filled(x) }, eq = sym(same))
+};
+
+// ---- Filling -----------------------------------------------------------------
+// The step of the content is written out at each `self`, `cells_ok = trans(..)`:
+// left to the checker, the same equation is decided, and the kernel refuses
+// the proof it writes for it (LUS7001).
+
+// `count` numbers of the generator from `seed`, whole.
+pub random_u64 = function (
+    count: u64,
+    values: Ref(Array(u64, nat(count))),
+    access: Access(values, [.Uninit; nat(count)]),
+    seed: u64,
+) -> (cells: 0 Array(u64, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    loop (
+        i: u64 = 0,
+        x = seed,
+        xs: List(u64) = .Nil,
+        xs_ok: Eq(nat(i), length(xs)),
+        i_ok: Le(nat(i), nat(count)),
+        cells: 0 Array(u64, nat(count)),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u64))),
+        access: Access(values, cells),
+    ) {
+        .Yes = i < count else {
+            .No {
+                spare = no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                filled: Filled(cells) = filled_of(xs, _, trans(cells_ok, spare), _);
+                (cells)
+            }
+        };
+        value = next(x);
+        mut values[i] = value;
+        after = i + 1;
+        grown = length_append(xs, .Cons(value, .Nil));
+        added = snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
+        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
+        self(i = after, x = value, xs = snoc(xs, value), cells_ok = trans(step, added))
+    }
+};
+
+// `count` bytes: the high byte of each number of the generator from `seed`,
+// whose bits are the most random of the number.
+pub random_u8 = function (
+    count: u64,
+    values: Ref(Array(u8, nat(count))),
+    access: Access(values, [.Uninit; nat(count)]),
+    seed: u64,
+) -> (cells: 0 Array(u8, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    loop (
+        i: u64 = 0,
+        x = seed,
+        xs: List(u8) = .Nil,
+        xs_ok: Eq(nat(i), length(xs)),
+        i_ok: Le(nat(i), nat(count)),
+        cells: 0 Array(u8, nat(count)),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u8))),
+        access: Access(values, cells),
+    ) {
+        .Yes = i < count else {
+            .No {
+                spare = no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                filled: Filled(cells) = filled_of(xs, _, trans(cells_ok, spare), _);
+                (cells)
+            }
+        };
+        y = next(x);
+        (to = value) = convert(x = y >> 56, sign = .Unsigned, width = .W8);
+        mut values[i] = value;
+        after = i + 1;
+        grown = length_append(xs, .Cons(value, .Nil));
+        added = snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
+        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(u8)), B = List(Content(u8)));
+        self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
+    }
+};
+
+// `count` words of 32 bits: the high half of each number of the generator
+// from `seed`.
+pub random_u32 = function (
+    count: u64,
+    values: Ref(Array(u32, nat(count))),
+    access: Access(values, [.Uninit; nat(count)]),
+    seed: u64,
+) -> (cells: 0 Array(u32, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    loop (
+        i: u64 = 0,
+        x = seed,
+        xs: List(u32) = .Nil,
+        xs_ok: Eq(nat(i), length(xs)),
+        i_ok: Le(nat(i), nat(count)),
+        cells: 0 Array(u32, nat(count)),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(u32))),
+        access: Access(values, cells),
+    ) {
+        .Yes = i < count else {
+            .No {
+                spare = no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                filled: Filled(cells) = filled_of(xs, _, trans(cells_ok, spare), _);
+                (cells)
+            }
+        };
+        y = next(x);
+        (to = value) = convert(x = y >> 32, sign = .Unsigned, width = .W32);
+        mut values[i] = value;
+        after = i + 1;
+        grown = length_append(xs, .Cons(value, .Nil));
+        added = snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
+        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(u32)), B = List(Content(u32)));
+        self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
+    }
+};

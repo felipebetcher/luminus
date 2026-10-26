@@ -14,6 +14,7 @@ are erased before codegen. The target writer is a language model.
 | `docs/compiler.md` | what the compiler is: crates, pipeline, command line, errors, limits, tests |
 | `std/` | the standard library, in `.lus` |
 | `examples/` | whole programs |
+| `bench/` | programs in Luminus, each beside the same program in C, and `run.sh`, which builds and measures them |
 | `compiler/` | the compiler `lus`, a Cargo workspace: its crates in `compiler/crates/`, its test programs in `compiler/tests/` |
 | `model/` | the model in Rocq over Iris that proves what `std/` assumes of memory and of concurrency; `model/README.md` has the versions and the build |
 
@@ -98,3 +99,7 @@ target/debug/lus build --root std=../std -o hello ../examples/hello.lus
 them alone. `LUS_BLESS=1` in the environment writes the snapshot files
 again. `compiler/bench.sh` measures a check of the library: instructions,
 time and the counts of the work, against a saved baseline.
+`bench/run.sh` measures the code `lus build` makes: each program of
+`bench/` built with the facts of its proofs, built with `--no-attributes`,
+and its C file through the same `clang`, by instructions and time, against
+a saved baseline.
