@@ -20,6 +20,12 @@ lus_elab = { workspace = true }
 lus_kernel = { workspace = true }
 lus_syntax = { workspace = true }
 
+# The checker makes tens of millions of short-lived allocations per run.
+# jemalloc serves them with fewer instructions than the system allocator
+# and, with one arena, less peak memory. Windows with MSVC has no jemalloc.
+[target.'cfg(not(target_env = "msvc"))'.dependencies]
+tikv-jemallocator = "0.6"
+
 [dev-dependencies]
 libtest-mimic = { workspace = true }
 lus_testkit = { workspace = true }

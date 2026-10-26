@@ -2,6 +2,21 @@
 
 use std::io::Write;
 
+#[cfg(not(target_env = "msvc"))]
+#[global_allocator]
+static ALLOCATOR: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
+/// jemalloc reads its options from this symbol before `main` runs. One
+/// arena keeps the peak lower than the default of four per core, and the
+/// run has two threads, so one arena costs it nothing.
+// SAFETY: the symbol is the name jemalloc looks up (`_rjem_` is the prefix
+// `tikv-jemallocator` builds it with); it holds a NUL-terminated string
+// that is only read, so no other definition of it exists to clash with.
+#[cfg(not(target_env = "msvc"))]
+#[allow(unsafe_code)]
+#[unsafe(export_name = "_rjem_malloc_conf")]
+pub static MALLOC_CONF: &[u8] = b"narenas:1\0";
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Neither stream is locked for the run: a panic of the compiler writes
