@@ -780,7 +780,7 @@ fn one_more(store: &mut TermStore, signature: &mut Signature, find: Find) {
         let head = store.add(Term::Ctor(succ), Origin::CHECKER);
         let args = store.add_terms(&[length]);
         let more = store.add(Term::App(head, args), Origin::CHECKER);
-        assert!(store.overwrite(array, Term::Array(elem, more), Origin::CHECKER));
+        assert!(store.overwrite_shared(array, Term::Array(elem, more), Origin::CHECKER));
     }
 }
 
@@ -802,7 +802,7 @@ fn one_less(store: &mut TermStore, signature: &mut Signature, find: Find) {
             panic!("`.Succ` takes one argument");
         };
         let less = *less;
-        assert!(store.overwrite(array, Term::Array(elem, less), Origin::CHECKER));
+        assert!(store.overwrite_shared(array, Term::Array(elem, less), Origin::CHECKER));
     }
 }
 
@@ -819,7 +819,7 @@ fn proof_swapped(store: &mut TermStore, signature: &Signature, find: Find, level
         };
         let other = store.add(Term::Var(Ix(depth - 1 - level)), Origin::CHECKER);
         let form = store.add_form(Form::Sized(list, other));
-        assert!(store.overwrite(term, Term::Form(form), Origin::CHECKER));
+        assert!(store.overwrite_shared(term, Term::Form(form), Origin::CHECKER));
     }
 }
 
@@ -835,7 +835,7 @@ fn given_bare(store: &mut TermStore, signature: &Signature, find: Find) {
             unreachable!("a list with its proof");
         };
         let node = store.term(list).expect("the list");
-        assert!(store.overwrite(term, node, Origin::CHECKER));
+        assert!(store.overwrite_shared(term, node, Origin::CHECKER));
     }
 }
 

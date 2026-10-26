@@ -254,8 +254,8 @@ fn swap_branches(store: &mut TermStore, signature: &Signature, id: GlobalId) {
         store.term(first).expect("a body"),
         store.term(second).expect("a body"),
     );
-    assert!(store.overwrite(first, other, Origin::CHECKER));
-    assert!(store.overwrite(second, one, Origin::CHECKER));
+    assert!(store.overwrite_shared(first, other, Origin::CHECKER));
+    assert!(store.overwrite_shared(second, one, Origin::CHECKER));
 }
 
 #[test]
@@ -309,7 +309,7 @@ anyone = function (thread: ThreadId) -> Kind { .Atomic };
 /// Makes the body of the definition `from` the body of `to`.
 fn same_body(store: &mut TermStore, signature: &Signature, from: GlobalId, to: GlobalId) {
     let given = store.term(body_of(signature, to)).expect("the body");
-    assert!(store.overwrite(body_of(signature, from), given, Origin::CHECKER));
+    assert!(store.overwrite_shared(body_of(signature, from), given, Origin::CHECKER));
 }
 
 #[test]
@@ -389,7 +389,7 @@ fn renumbered(store: &mut TermStore, signature: &Signature, id: GlobalId, from: 
     )
     .expect("the number");
     let number = store.add_nat(BigUint::from(to));
-    assert!(store.overwrite(at, Term::Nat(number), Origin::CHECKER));
+    assert!(store.overwrite_shared(at, Term::Nat(number), Origin::CHECKER));
 }
 
 #[test]

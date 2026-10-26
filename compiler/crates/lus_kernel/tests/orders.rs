@@ -179,7 +179,7 @@ fn give_order(
                     .collect();
                 let made = store.add_terms(&made);
                 let origin = store.origin(at).unwrap_or(Origin::CHECKER);
-                assert!(store.overwrite(at, Term::App(head, made), origin));
+                assert!(store.overwrite_shared(at, Term::App(head, made), origin));
                 changed += 1;
             }
         }

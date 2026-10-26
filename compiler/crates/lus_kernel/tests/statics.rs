@@ -197,7 +197,7 @@ fn rewrite(store: &mut TermStore, signature: &Signature, name: GlobalId, body: T
     let Some(Term::Lam(telescope, _)) = store.term(whole) else {
         panic!("the function is no lambda");
     };
-    assert!(store.overwrite(whole, Term::Lam(telescope, body), Origin::CHECKER));
+    assert!(store.overwrite_shared(whole, Term::Lam(telescope, body), Origin::CHECKER));
 }
 
 /// The cell is read and written in `main` through the access bound at its
@@ -227,7 +227,7 @@ fn mention_in_former(
     let of = store.terms(args)[0];
     let token = store.add(Term::Global(token), Origin::CHECKER);
     let args = store.add_terms(&[of, token, token]);
-    assert!(store.overwrite(same, Term::App(head, args), Origin::CHECKER));
+    assert!(store.overwrite_shared(same, Term::App(head, args), Origin::CHECKER));
 }
 
 /// leaves it at its `}`: nothing is refused.
@@ -408,7 +408,7 @@ fn set_index(store: &mut TermStore, signature: &Signature, element: GlobalId, in
     let number = store.add_nat(index.into());
     let number = store.add(Term::Nat(number), Origin::CHECKER);
     let args = store.add_terms(&[ty, length, array, number]);
-    assert!(store.overwrite(at, Term::App(head, args), Origin::CHECKER));
+    assert!(store.overwrite_shared(at, Term::App(head, args), Origin::CHECKER));
 }
 
 /// What the kernel says of the element address with that index.

@@ -214,7 +214,7 @@ fn relit(
     let Some(Term::Integer(ty, _)) = store.term(at) else {
         unreachable!("the term is a literal");
     };
-    assert!(store.overwrite(at, Term::Integer(ty, to), Origin::CHECKER));
+    assert!(store.overwrite_shared(at, Term::Integer(ty, to), Origin::CHECKER));
 }
 
 /// How many steps the checker takes to compute each of the constants

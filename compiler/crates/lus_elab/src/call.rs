@@ -770,9 +770,16 @@ fn match_with(
 
     // The variables of the binders left out came into scope one by one, so
     // each term made on the way is written again where all of them stand.
+    // A slot may be the node a request writes its answer over, so the node
+    // written again is shared with no other.
     if leaving_out {
         for (slot, value) in terms.iter_mut().zip(&metas) {
-            *slot = Some(ctx.quote(value)?);
+            let quoted = ctx.quote(value)?;
+            let store = ctx.cx_mut().store_mut();
+            let (Some(node), Some(origin)) = (store.term(quoted), store.origin(quoted)) else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            *slot = Some(store.add_apart(node, origin));
         }
     }
 
@@ -1024,7 +1031,12 @@ fn match_with(
             && !is_written_value_form(ctx, term)
         {
             let at_term = ctx.cx().store().origin(term).unwrap_or(origin);
-            let held = ctx.add(Term::Const(term, term), at_term);
+            // The checker writes the value over this node once it has run
+            // the argument, so the node is shared with no other.
+            let held = ctx
+                .cx_mut()
+                .store_mut()
+                .add_apart(Term::Const(term, term), at_term);
             if let Some(slot) = terms.get_mut(at) {
                 *slot = Some(held);
             }

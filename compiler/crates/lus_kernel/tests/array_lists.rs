@@ -153,7 +153,7 @@ fn renumber(store: &mut TermStore, signature: &Signature, term: TermId, from: u6
     let Some(Term::Integer(ty, _)) = store.term(at) else {
         unreachable!("an integer was picked");
     };
-    assert!(store.overwrite(at, Term::Integer(ty, from + 1), Origin::CHECKER));
+    assert!(store.overwrite_shared(at, Term::Integer(ty, from + 1), Origin::CHECKER));
 }
 
 /// `x` is a local array given a literal, and its cell is written with it.
@@ -273,7 +273,7 @@ fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
     let bare = kernel_says("bare", JOINED, &names, &|store, signature, find| {
         let (at, list, _) = sized(store, signature, find("joined"));
         let list = store.term(list).expect("the list");
-        assert!(store.overwrite(at, list, Origin::CHECKER));
+        assert!(store.overwrite_shared(at, list, Origin::CHECKER));
     });
     assert_eq!(bare, vec![("joined".to_string(), Why::Mismatch)]);
     // The proof is of `append(cells, a)`, and the list is `append(cells,
@@ -287,7 +287,7 @@ fn an_array_in_scope_under_a_list_function_is_the_list_of_its_cells() {
             panic!("`append` takes three arguments");
         };
         let left = store.term(left).expect("the left list");
-        assert!(store.overwrite(right, left, Origin::CHECKER));
+        assert!(store.overwrite_shared(right, left, Origin::CHECKER));
     });
     assert_eq!(other, vec![("joined".to_string(), Why::Mismatch)]);
 }
@@ -331,7 +331,7 @@ fn an_array_in_scope_given_at_another_length_is_cast_by_the_checker() {
             panic!("`cast` takes six arguments");
         };
         assert_eq!(store.term(value), Some(Term::Var(Ix(1))));
-        assert!(store.overwrite(cast, Term::Var(Ix(1)), Origin::CHECKER));
+        assert!(store.overwrite_shared(cast, Term::Var(Ix(1)), Origin::CHECKER));
     });
     assert_eq!(bare, vec![("given".to_string(), Why::Mismatch)]);
     // A cast to `m`, its own length, gives an `Array(u64, m)` still.
@@ -341,7 +341,7 @@ fn an_array_in_scope_given_at_another_length_is_cast_by_the_checker() {
             panic!("`cast` takes six arguments");
         };
         let from = store.term(from).expect("the length of `a`");
-        assert!(store.overwrite(to, from, Origin::CHECKER));
+        assert!(store.overwrite_shared(to, from, Origin::CHECKER));
     });
     assert_eq!(own, vec![("given".to_string(), Why::Mismatch)]);
 }

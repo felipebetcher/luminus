@@ -193,6 +193,13 @@ impl TermStore {
         id
     }
 
+    /// Adds a node that no other add gives back, for a node that
+    /// [`TermStore::overwrite`] writes later: what is written there is meant
+    /// for this one place.
+    pub fn add_apart(&mut self, term: Term, origin: Origin) -> TermId {
+        self.add(term, origin)
+    }
+
     /// Puts a new node and a new origin under an id that is already handed
     /// out, so that every term that holds the id reads the new one. False,
     /// with nothing changed, when the store does not hold the id.
@@ -209,6 +216,14 @@ impl TermStore {
             }
             _ => false,
         }
+    }
+
+    /// Writes a node already handed out whether or not it may be shared, for
+    /// a test that alters a checked program: every term that holds the id
+    /// reads the new node.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn overwrite_shared(&mut self, id: TermId, term: Term, origin: Origin) -> bool {
+        self.overwrite(id, term, origin)
     }
 
     /// The node under `id`, or `None` when the store does not hold it.

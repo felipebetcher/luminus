@@ -3572,10 +3572,13 @@ impl<'s> Ctx<'s> {
     /// The term and the value of `?m` applied to the variables it is a
     /// function of.
     fn applied(&mut self, meta: MetaId, levels: &[Lvl], origin: Origin) -> Elab<(TermId, Value)> {
-        let head = self.add(Term::Meta(meta), origin);
+        // The node given back may be written over with what solves the
+        // unknown at this place, so it is shared with no other.
         if levels.is_empty() {
-            return Ok((head, Value::Flex(meta, Spine::new())));
+            let node = self.cx.store_mut().add_apart(Term::Meta(meta), origin);
+            return Ok((node, Value::Flex(meta, Spine::new())));
         }
+        let head = self.add(Term::Meta(meta), origin);
         let mut terms = Vec::with_capacity(levels.len());
         let mut values = Vec::with_capacity(levels.len());
         for level in levels {
@@ -3586,7 +3589,10 @@ impl<'s> Ctx<'s> {
             values.push(Value::var(*level));
         }
         let range = self.cx.store_mut().add_terms(&terms);
-        let term = self.add(Term::App(head, range), origin);
+        let term = self
+            .cx
+            .store_mut()
+            .add_apart(Term::App(head, range), origin);
         let args: Args = values.into();
         Ok((term, Value::Flex(meta, Spine::one(Elim::App(args)))))
     }

@@ -128,7 +128,7 @@ fn key_on_m(store: &mut TermStore, text: Text, of: &[Of]) {
             _ => None,
         };
         if let Some(made) = made {
-            assert!(store.overwrite(id, made, Origin::CHECKER));
+            assert!(store.overwrite_shared(id, made, Origin::CHECKER));
             changed += 1;
         }
     }
@@ -253,7 +253,7 @@ fn made_to_run(store: &mut TermStore, text: Text) {
             .is_some_and(|binders| binders.iter().any(|binder| text(binder.name) == "T"));
         if names_t {
             let made = Term::Pi(telescope, result, PiClass::Computed);
-            assert!(store.overwrite(id, made, Origin::CHECKER));
+            assert!(store.overwrite_shared(id, made, Origin::CHECKER));
             changed += 1;
         }
     }
@@ -311,7 +311,7 @@ fn key_changed_in_self_calls(store: &mut TermStore, signature: &Signature, place
     for (at, head, mut args) in calls {
         args[place] = zero;
         let args = store.add_terms(&args);
-        assert!(store.overwrite(at, Term::App(head, args), Origin::CHECKER));
+        assert!(store.overwrite_shared(at, Term::App(head, args), Origin::CHECKER));
     }
 }
 

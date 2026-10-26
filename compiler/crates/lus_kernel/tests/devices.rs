@@ -197,7 +197,7 @@ fn rewrite(store: &mut TermStore, signature: &Signature, name: GlobalId, body: T
     let Some(Term::Lam(telescope, _)) = store.term(whole) else {
         panic!("the function is no lambda");
     };
-    assert!(store.overwrite(whole, Term::Lam(telescope, body), Origin::CHECKER));
+    assert!(store.overwrite_shared(whole, Term::Lam(telescope, body), Origin::CHECKER));
 }
 
 /// Writes `token` for both sides of the equation that is the type of the
@@ -225,7 +225,7 @@ fn mention_in_former(
     let of = store.terms(args)[0];
     let token = store.add(Term::Global(token), Origin::CHECKER);
     let args = store.add_terms(&[of, token, token]);
-    assert!(store.overwrite(same, Term::App(head, args), Origin::CHECKER));
+    assert!(store.overwrite_shared(same, Term::App(head, args), Origin::CHECKER));
 }
 
 /// Two registers are written and read in `main` through the `Device`s
@@ -400,7 +400,7 @@ fn rewrite_mends(store: &mut TermStore, change: Mended) {
         let parts = store.add_terms(&parts);
         let form = store.add_form(Form::Mend(at, parts));
         let origin = store.origin(term).unwrap_or(Origin::CHECKER);
-        assert!(store.overwrite(term, Term::Form(form), origin));
+        assert!(store.overwrite_shared(term, Term::Form(form), origin));
         found += 1;
     }
     assert!(found > 0, "the program mends nothing");
@@ -514,7 +514,7 @@ pub main = function (host: Host) -> (host) {
             body: inner,
             ..device
         });
-        assert!(store.overwrite(first, Term::Let(outer), Origin::CHECKER));
+        assert!(store.overwrite_shared(first, Term::Let(outer), Origin::CHECKER));
     });
     assert_eq!(refused, Vec::new());
 }
@@ -560,7 +560,7 @@ pub main = function (host: Host) -> (host) {
         let thread = store.add(Term::Var(Ix(1)), Origin::CHECKER);
         let bound = store.add(Term::Var(Ix(0)), Origin::CHECKER);
         let args = store.add_terms(&[thread, bound]);
-        assert!(store.overwrite(field, Term::App(head, args), Origin::CHECKER));
+        assert!(store.overwrite_shared(field, Term::App(head, args), Origin::CHECKER));
     });
     assert_eq!(refused, vec![("Keep".to_string(), Why::Stored)]);
 }

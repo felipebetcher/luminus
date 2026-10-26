@@ -132,7 +132,7 @@ fn no_fact(store: &mut TermStore, signature: &Signature, name: GlobalId, number:
     for telescope in [typed, written] {
         let ty = store.telescope(telescope).expect("the binders")[number].ty;
         let first = u32::try_from(number - 1).expect("a small number");
-        assert!(store.overwrite(ty, Term::Var(Ix(first)), Origin::CHECKER));
+        assert!(store.overwrite_shared(ty, Term::Var(Ix(first)), Origin::CHECKER));
     }
 }
 
@@ -251,7 +251,7 @@ fn same_body(store: &mut TermStore, signature: &Signature, from: GlobalId, to: G
             .expect("the definition has a body")
     };
     let given = store.term(body(to)).expect("the body");
-    assert!(store.overwrite(body(from), given, Origin::CHECKER));
+    assert!(store.overwrite_shared(body(from), given, Origin::CHECKER));
 }
 
 #[test]
@@ -385,7 +385,7 @@ fn widened(store: &mut TermStore, signature: &Signature, holed: GlobalId, holds:
     ];
     given.extend_from_slice(store.terms(args));
     let given = store.add_terms(&given);
-    assert!(store.overwrite(app, Term::App(head, given), Origin::CHECKER));
+    assert!(store.overwrite_shared(app, Term::App(head, given), Origin::CHECKER));
 }
 
 /// The first application of a decided hole met under `term`, and how many

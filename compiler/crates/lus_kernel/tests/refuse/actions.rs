@@ -7,8 +7,8 @@
 //! no action that runs.
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, CtorId, GlobalId, TermId, TypeConId};
-use lus_core::term::{FixKind, PiClass, Unfold, Written};
+use lus_core::ids::{Class, CtorId, GlobalId, Ix, Origin, TermId, TypeConId};
+use lus_core::term::{FixKind, PiClass, Term, Unfold, Written};
 use lus_kernel::Why;
 
 use crate::tokens::Tk;
@@ -751,7 +751,8 @@ fn typed_before_its_loop(mark: Written) -> (Tk, GlobalId) {
     let t = tk.plain("T", sort);
     let of_t = tk.var(0);
     let x = tk.plain("x", of_t);
-    let stand_in = tk.var(0);
+    // The stand-in is written over, so it is a node of its own.
+    let stand_in = tk.t.b.store.add_apart(Term::Var(Ix(0)), Origin::CHECKER);
     let (of_t, given) = (tk.var(1), tk.var(0));
     let proof_ty = tk.eq_of(of_t, stand_in, given);
     let (of_t, given) = (tk.var(1), tk.var(0));

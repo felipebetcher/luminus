@@ -135,8 +135,8 @@ fn in_the_program(store: &mut TermStore, signature: &Signature, name: GlobalId) 
     };
     let typed = unmarked(store, typed);
     let written = unmarked(store, written);
-    assert!(store.overwrite(decl.ty, Term::Pi(typed, result, class), Origin::CHECKER));
-    assert!(store.overwrite(body, Term::Lam(written, inner), Origin::CHECKER));
+    assert!(store.overwrite_shared(decl.ty, Term::Pi(typed, result, class), Origin::CHECKER));
+    assert!(store.overwrite_shared(body, Term::Lam(written, inner), Origin::CHECKER));
 }
 
 /// `pick` binds the fields of a `Pair` held as `held` says, and states an
