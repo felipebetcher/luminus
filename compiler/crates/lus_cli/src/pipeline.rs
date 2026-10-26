@@ -1,12 +1,17 @@
-//! The kernel on a thread of its own, one module behind the elaborator.
+//! The kernel on a thread of its own, a few definitions behind the
+//! elaborator.
 //!
-//! The elaborator leaves a module with its terms and its part of the
-//! signature final: a statement rewinds and overwrites only what it made,
-//! and no module is elaborated before one it imports. The passes over the
-//! core run on the module there (`lus_elab::passes::module`). Then the terms
-//! added since the module before are copied to the thread, with the
-//! signature and the tables of the passes as they stand, and the kernel
-//! checks the module there.
+//! What a top-level statement made is final once the elaborator leaves it:
+//! a statement rewinds and overwrites only what it made, and no module is
+//! elaborated before one it imports. Only a forward declaration waits for
+//! its body. So a module so far in which nothing waits is closed: nothing
+//! in it mentions what is not final, and no cycle reaches past it. The
+//! passes over the core run on such a piece (`lus_elab::passes::part`),
+//! then the terms added since the piece before are copied to the thread,
+//! with the signature and the tables of the passes as they stand, and the
+//! kernel checks the piece there. A piece is handed over at the end of each
+//! module, and inside one once the store has grown enough to be worth a
+//! copy of the signature.
 //!
 //! The copy holds no origins: the kernel reads a place only to report a
 //! refusal. A refusal is a fault of the compiler, so it is rare, and the
@@ -46,6 +51,11 @@ use crate::BIG_STACK;
 /// What the kernel answers on a whole run.
 pub(crate) type Answer = Result<(), Vec<Refusal>>;
 
+/// How many nodes the store grows by, at least, between two pieces handed
+/// over inside a module: a count, so that one program is cut alike on every
+/// machine.
+const PIECE: usize = 1 << 15;
+
 /// The name of the kernel's thread, by which its panics are known.
 const KERNEL_THREAD: &str = "lus kernel";
 
@@ -57,10 +67,14 @@ pub(crate) struct Pipeline {
     to_thread: Option<mpsc::Sender<Message>>,
     /// Where the answer comes back.
     answer: Option<thread::JoinHandle<Option<Answer>>>,
-    /// Where the store stood when the last module was copied.
+    /// Where the store stood when the last piece was copied.
     mark: StoreMark,
-    /// How many modules were handed over.
-    modules: usize,
+    /// Where the run stood then: the modules it had left and the globals
+    /// it held. A run made again from the start stands before.
+    at: (usize, u32),
+    /// How many nodes the store grows by, at least, between two pieces
+    /// inside a module.
+    piece: usize,
 }
 
 /// What the elaborator sends.
@@ -102,6 +116,12 @@ impl Pipeline {
     /// Starts the thread. With no thread to be had, the kernel runs at the
     /// end.
     pub(crate) fn start() -> Pipeline {
+        Pipeline::start_with(PIECE)
+    }
+
+    /// The same, with pieces inside a module once the store has grown by
+    /// `piece` nodes.
+    fn start_with(piece: usize) -> Pipeline {
         quiet_kernel_panics();
         let (to_thread, from_main) = mpsc::channel();
         let started = thread::Builder::new()
@@ -113,7 +133,8 @@ impl Pipeline {
                 to_thread: Some(to_thread),
                 answer: Some(handle),
                 mark: StoreMark::default(),
-                modules: 0,
+                at: (0, 0),
+                piece,
             },
             Err(_) => Pipeline::stopped(),
         }
@@ -125,30 +146,40 @@ impl Pipeline {
             to_thread: None,
             answer: None,
             mark: StoreMark::default(),
-            modules: 0,
+            at: (0, 0),
+            piece: PIECE,
         }
     }
 
-    /// Hands the module the elaborator and the passes just left to the
-    /// thread. An error of the run, a run made again from the start, or a
-    /// copy that would not be a prefix stops the thread: its answer would
-    /// not count.
-    pub(crate) fn left(&mut self, session: &Session, run: &mut Elaboration) {
+    /// Whether a piece is worth handing over now: the module is whole, or
+    /// the store grew by [`PIECE`] nodes since the last piece. Each piece
+    /// costs a copy of the signature and of the tables, so a definition
+    /// that adds little waits for the next one.
+    pub(crate) fn wants(&self, run: &Elaboration, whole: bool) -> bool {
+        let nodes = run.ctx().cx().store().term_count() as usize;
+        whole || (self.to_thread.is_some() && nodes >= self.mark.terms().saturating_add(self.piece))
+    }
+
+    /// Hands to the thread the piece of a module the elaborator just left
+    /// and the passes just ran over. An error of the run, a run made again
+    /// from the start, or a copy that would not be a prefix stops the
+    /// thread: its answer would not count.
+    pub(crate) fn left(&mut self, session: &Session, run: &mut Elaboration, piece: &Declared) {
         if self.to_thread.is_none() {
             return;
         }
-        let made_again = run.declared().len() != self.modules.saturating_add(1);
+        let at = (run.declared().len(), piece.globals.1);
+        let made_again = at < self.at;
+        self.at = at;
         let failed = !session.diagnostics().is_empty() || !run.diagnostics().is_empty();
         let delta = run.ctx_mut().cx_mut().store_mut().delta_since(self.mark);
-        let (Some(delta), Some(declared), false, false) =
-            (delta, run.declared().last().cloned(), made_again, failed)
-        else {
+        let (Some(delta), false, false) = (delta, made_again, failed) else {
             self.stop();
             return;
         };
         self.mark = run.ctx().cx().store().mark();
-        self.modules = run.declared().len();
         let ctx = run.ctx();
+        let globals = piece.globals.0..piece.globals.1;
         let module = Module {
             delta,
             signature: ctx.cx().signature().clone(),
@@ -156,11 +187,11 @@ impl Pipeline {
             mains: run
                 .definitions()
                 .iter()
-                .filter(|defined| defined.module == declared.module)
+                .filter(|defined| globals.contains(&defined.global.index()))
                 .filter(|defined| ctx.text_of(defined.name) == "main")
                 .map(|defined| defined.global)
                 .collect(),
-            declared,
+            declared: *piece,
         };
         self.send(Message::Module(Box::new(module)));
     }
@@ -327,7 +358,7 @@ impl Copy {
 mod tests {
     use lus_core::ids::GlobalId;
     use lus_diag::diagnostic::Diagnostic;
-    use lus_elab::top::{Elaboration, elaborate_each};
+    use lus_elab::top::{Declared, Elaboration, elaborate_each};
     use lus_elab::{Session, passes};
     use lus_kernel::Why;
 
@@ -351,8 +382,17 @@ pub three = function (b: Bit) -> Bit { flip(b) };
 pub four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
 ";
 
-    /// A root `std` of its own: `a.lus`, then `b.lus`, which imports it,
-    /// beside an empty `prelude` and `machine`.
+    /// A definition of `std.c` that calls one forward-declared before it
+    /// and defined after it.
+    const CYCLE: &str = "\
+(Bit) = std.a;
+later: function (b: Bit) -> Bit;
+pub even = function (b: Bit) -> Bit { later(b) };
+later = function (b: Bit) -> Bit { b };
+";
+
+    /// A root `std` of its own: `a.lus`, then `b.lus` and `c.lus`, which
+    /// import it, beside an empty `prelude` and `machine`.
     fn session_of_two(name: &str) -> (std::path::PathBuf, Session) {
         let dir = std::env::temp_dir().join(format!("lus-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -361,6 +401,7 @@ pub four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
             ("machine.lus", ""),
             ("a.lus", BIT),
             ("b.lus", LATER),
+            ("c.lus", CYCLE),
         ];
         for (file, text) in files {
             let path = dir.join(file);
@@ -383,14 +424,18 @@ pub four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
             .map(|defined| defined.global)
     }
 
-    /// Gives `of` the declared type of `like` once the elaborator leaves
-    /// `std.b`, as a checker that was wrong would: the passes do not type a
-    /// body against its type, and the kernel does.
-    fn swap_type(session: &Session, run: &mut Elaboration, of: &str, like: &str) {
-        let left_b = run
-            .declared()
-            .last()
-            .is_some_and(|declared| session.name_of(declared.module) == "std.b");
+    /// Gives `of` the declared type of `like` as soon as the elaborator
+    /// leaves a statement of `std.b` with both declared, as a checker that
+    /// was wrong would: the passes do not type a body against its type, and
+    /// the kernel does.
+    fn swap_type(
+        session: &Session,
+        run: &mut Elaboration,
+        so_far: &Declared,
+        of: &str,
+        like: &str,
+    ) {
+        let left_b = session.name_of(so_far.module) == "std.b";
         let (Some(of), Some(like), true) = (global_named(run, of), global_named(run, like), left_b)
         else {
             return;
@@ -402,9 +447,9 @@ pub four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
         }
     }
 
-    /// The run with `of` given the type of `like` as `std.b` is left, with
-    /// the passes over each module as the command runs them, and what the
-    /// passes found.
+    /// The run with `of` given the type of `like` in `std.b`, with the passes
+    /// over each closed part as the command runs them, and what the passes
+    /// found.
     fn changed_run<'s>(
         session: &'s Session,
         pipeline: &mut Pipeline,
@@ -412,16 +457,20 @@ pub four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
         like: &str,
     ) -> (Elaboration<'s>, Vec<Diagnostic>) {
         let mut passed = passes::Passed::default();
-        let mut run = elaborate_each(session, &mut |run| {
-            swap_type(session, run, of, like);
-            passes::module(run, &mut passed);
-            pipeline.left(session, run);
+        let mut run = elaborate_each(session, &mut |run, so_far, whole| {
+            swap_type(session, run, so_far, of, like);
+            if !pipeline.wants(run, whole) {
+                return;
+            }
+            if let Some(piece) = passes::part(run, &mut passed, so_far, whole) {
+                pipeline.left(session, run, &piece);
+            }
         });
         let found = passes::finish(&mut run, passed);
         (run, found)
     }
 
-    /// The run with `of` given the type of `like` as `std.b` is left: what
+    /// The run with `of` given the type of `like` in `std.b`: what
     /// the thread answered, what the kernel answers on the whole run, and
     /// what the command reports with the thread and with none.
     fn changed(
@@ -430,7 +479,7 @@ pub four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
         like: &str,
     ) -> (Option<Answer>, Answer, Vec<Diagnostic>, Vec<Diagnostic>) {
         let (dir, session) = session_of_two(name);
-        let mut pipeline = Pipeline::start();
+        let mut pipeline = Pipeline::start_with(0);
         let (mut run, passes) = changed_run(&session, &mut pipeline, of, like);
         assert!(
             session.diagnostics().is_empty(),
@@ -457,7 +506,7 @@ pub four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
         let mut reported = Vec::new();
         for threaded in [true, false] {
             let mut pipeline = if threaded {
-                Pipeline::start()
+                Pipeline::start_with(0)
             } else {
                 Pipeline::stopped()
             };
@@ -480,9 +529,9 @@ pub four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
 
     #[test]
     fn a_refusal_in_a_later_module_is_reported_as_on_the_whole_run() {
-        let (piped, whole, threaded, none) = changed("later-refusal", "three", "four");
+        let (piped, whole, threaded, none) = changed("later-refusal", "four", "three");
         let Err(refusals) = &whole else {
-            panic!("the kernel accepts `three` at the type of `four`");
+            panic!("the kernel accepts `four` at the type of `three`");
         };
         assert_eq!(refusals.len(), 1, "{refusals:?}");
         assert_ne!(refusals[0].why, Why::Limit);
@@ -505,5 +554,40 @@ pub four = function (b: Bit, c: Bit) -> Bit { flip(b = c) };
         assert_eq!(piped, None);
         assert_eq!(threaded.len(), 1, "{threaded:?}");
         assert_eq!(threaded, none);
+    }
+
+    #[test]
+    fn a_forward_declaration_keeps_its_piece_open_until_its_definition() {
+        let (dir, session) = session_of_two("forward");
+        let mut pipeline = Pipeline::start_with(0);
+        let mut passed = passes::Passed::default();
+        let mut pieces: Vec<Declared> = Vec::new();
+        let mut run = elaborate_each(&session, &mut |run, so_far, whole| {
+            if let Some(piece) = passes::part(run, &mut passed, so_far, whole) {
+                pieces.push(piece);
+                pipeline.left(&session, run, &piece);
+            }
+        });
+        let found = passes::finish(&mut run, passed);
+        assert!(run.diagnostics().is_empty(), "{:?}", run.diagnostics());
+        assert!(found.is_empty(), "{found:?}");
+        let (Some(even), Some(odd)) = (global_named(&run, "even"), global_named(&run, "later"))
+        else {
+            panic!("no `even` or `later`");
+        };
+        // `even` is left while `later` waits for its body, so the two are
+        // one piece, handed over once `later` is defined.
+        let holds = |piece: &Declared, id: GlobalId| {
+            (piece.globals.0..piece.globals.1).contains(&id.index())
+        };
+        let Some(piece) = pieces.iter().find(|piece| holds(piece, even)) else {
+            panic!("`even` in no piece: {pieces:?}");
+        };
+        assert!(holds(piece, odd), "{pieces:?}");
+        // The pieces before are cut at statements: more than one per module.
+        assert!(pieces.len() > run.declared().len(), "{pieces:?}");
+        let globals = crate::kernel_globals(&run);
+        assert_eq!(pipeline.end(&mut run, &globals, &[]), Some(Ok(())));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

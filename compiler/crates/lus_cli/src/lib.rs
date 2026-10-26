@@ -450,8 +450,9 @@ fn kernel(
     }
 }
 
-/// Elaborates the session, runs the passes over each module as it is left,
-/// and keeps the kernel a module behind on a thread of its own, which
+/// Elaborates the session, runs the passes over each closed part of a module
+/// as it is left, and keeps the kernel a part behind on a thread of its own,
+/// which
 /// [`kernel`] asks for its answer. What the passes found is reported by
 /// `lus_elab::passes::finish`.
 fn elaborate_beside_kernel(
@@ -459,9 +460,13 @@ fn elaborate_beside_kernel(
 ) -> (Elaboration<'_>, lus_elab::passes::Passed, Pipeline) {
     let mut pipeline = Pipeline::start();
     let mut passed = lus_elab::passes::Passed::default();
-    let run = lus_elab::top::elaborate_each(session, &mut |run| {
-        lus_elab::passes::module(run, &mut passed);
-        pipeline.left(session, run);
+    let run = lus_elab::top::elaborate_each(session, &mut |run, so_far, whole| {
+        if !pipeline.wants(run, whole) {
+            return;
+        }
+        if let Some(piece) = lus_elab::passes::part(run, &mut passed, so_far, whole) {
+            pipeline.left(session, run, &piece);
+        }
     });
     (run, passed, pipeline)
 }
