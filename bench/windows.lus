@@ -1,0 +1,138 @@
+// windows.lus
+// Window sums: 2,000 passes over 4,096 windows of 64 numbers each, in a block
+// of 65,536. Each window starts at an offset read from a table of 32-bit
+// offsets, and each number of it is read at the offset and a 32-bit index.
+//
+// What the types say and C does not: an offset and the index within the
+// window add up to less than the count, so the 32-bit sum does not wrap, and
+// its extension to 64 bits is the sum of the extensions: `add nuw` (lang.md
+// 2.12). In C a sum of two `uint32_t` may wrap, so LLVM vectorizes the window
+// behind a test that it does not. Adding in 64 bits, `(uint64_t)start + i`,
+// says the same in C.
+
+memory = std.memory;
+(Ref, Access) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+data = bench.data;
+report = bench.report;
+
+// An offset whose window of `w` numbers is inside a block of `n`. The bound
+// is erased, and an offset is a 32-bit word.
+Start = function (n: Nat, w: Nat) -> Type {
+    (at: u32, at_ok: Le(add(nat(at), w), n))
+};
+
+// `count` offsets from `seed` for windows of `width` in a block of `size`,
+// whole. The loop is the one of data.lus.
+starts = function (
+    size: u64,
+    width: u32,
+    room: Lt(nat(width), nat(size)),
+    small: Lt(nat(size), pow2(32)),
+    count: u64,
+    values: Ref(Array(Start(nat(size), nat(width)), nat(count))),
+    access: Access(values, [.Uninit; nat(count)]),
+    seed: u64,
+) -> (
+    cells: 0 Array(Start(nat(size), nat(width)), nat(count)),
+    filled: Filled(cells),
+    access: Access(values, cells),
+) {
+    (to = wide) = convert(x = width, sign = .Unsigned, width = .W64);
+    last = size - wide;
+    some: Lt(0, nat(last)) = _;
+    loop (
+        i: u64 = 0,
+        x = seed,
+        xs: List(Start(nat(size), nat(width))) = .Nil,
+        xs_ok: Eq(nat(i), length(xs)),
+        i_ok: Le(nat(i), nat(count)),
+        cells: 0 Array(Start(nat(size), nat(width)), nat(count)),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Start(nat(size), nat(width))))),
+        access: Access(values, cells),
+    ) {
+        .Yes = i < count else {
+            .No {
+                spare = data.no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
+                (cells)
+            }
+        };
+        y = data.next(x);
+        high = y >> 33;
+        offset = high % last;
+        below = data.rem_below(nat(high), nat(last), some);
+        (to = at) = convert(x = offset, sign = .Unsigned, width = .W32);
+        value: Start(nat(size), nat(width)) = (at);
+        mut values[i] = value;
+        after = i + 1;
+        grown = length_append(xs, .Cons(value, .Nil));
+        added = data.snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
+        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(Start(nat(size), nat(width)))), B = List(Content(Start(nat(size), nat(width)))));
+        self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
+    }
+};
+
+// The sum of every window, wrapping. With `small`, the index of a number is
+// a 32-bit word.
+sums = function (
+    size: u64,
+    small: Lt(nat(size), pow2(32)),
+    width: u32,
+    values: Ref(Array(u64, nat(size))),
+    v: 0 Array(u64, nat(size)),
+    v_filled: Filled(v),
+    v_read: Access(values, v),
+    count: u64,
+    table: Ref(Array(Start(nat(size), nat(width)), nat(count))),
+    t: 0 Array(Start(nat(size), nat(width)), nat(count)),
+    t_filled: Filled(t),
+    t_read: Access(table, t),
+) -> (total: u64, v_read, t_read) {
+    loop (j: u64 = 0, total: u64 = 0) {
+        .Yes = j < count else { .No { (total) } };
+        (at = start) = table[j];
+        sum: u64 = loop (i: u32 = 0, i_ok: Le(nat(i), nat(width)), sum: u64 = 0) {
+            .Yes = i < width else { .No { sum } };
+            (to = at) = convert(x = start + i, sign = .Unsigned, width = .W64);
+            self(i = i + 1, sum = add_wrap(a = sum, b = values[at]).sum)
+        };
+        self(j = j + 1, total = add_wrap(a = total, b = sum).sum)
+    }
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 3) = [65536, 4096, 2000];
+    size = inputs[0];
+    count = inputs[1];
+    passes = inputs[2];
+    width: u32 = 64;
+    .Some(value = (at = values)) = memory.alloc_array(count = size, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    .Some(value = (at = table)) = memory.alloc_array(count, T = Start(nat(size), nat(width))).made else {
+        .None { match abort(status = 1) { } }
+    };
+    (cells = v, filled = v_filled) = data.random_u64(count = size, values, seed = 1);
+    (cells = t, filled = t_filled) = starts(size, width, count, values = table, seed = 2);
+    // Each pass adds the pass to one number, so no pass is the one before.
+    done: (total: u64, v: 0 Array(u64, nat(size)), v_access: Access(values, v)) = loop (
+        r: u64 = 0,
+        total: u64 = 0,
+        v: 0 Array(u64, nat(size)) = v,
+        v_filled: Filled(v) = v_filled,
+        v_access: Access(values, v),
+    ) {
+        .Yes = r < passes else { .No { (total, v = v) } };
+        (total = sum) = sums(size, width, values, count, table, v = v, v_filled = v_filled, t = t, t_filled = t_filled);
+        at = r % size;
+        mut values[at] = add_wrap(a = values[at], b = r).sum;
+        self(r = r + 1, total = add_wrap(a = total, b = sum).sum)
+    };
+    (total) = done;
+    memory.free_array(at = values);
+    memory.free_array(at = table);
+    close_heap();
+    report.print_hex(value = total);
+};
