@@ -9,7 +9,7 @@
 // Two turns of three count, so the loop gives 60,000, which is 96 as an exit
 // status.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 (alloca) = std.memory;
 
 turns = function (n: u64, some: Lt(0, nat(n))) -> u64 {
@@ -37,6 +37,6 @@ turns = function (n: u64, some: Lt(0, nat(n))) -> u64 {
     }
 };
 
-main = function (host: Host) -> (host) {
-    exit(status = turns(n = 10000));
+main = function (host: Host) -> Exited {
+    exit(status = turns(n = 10000))
 };

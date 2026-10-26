@@ -8,7 +8,7 @@
 // Two calls of three count, so the function gives 60,000, which is 96 as an
 // exit status.
 
-(Host, exit) = std.effects;
+(Host, exit, Exited) = std.effects;
 
 turns = function (n: u64) -> u64 {
     go = function (
@@ -32,7 +32,7 @@ turns = function (n: u64) -> u64 {
     go(n, i = 0, found = 0)
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host) -> Exited {
     inputs: Array(u64, 1) = [90000];
-    exit(status = turns(n = inputs[0]));
+    exit(status = turns(n = inputs[0]))
 };
