@@ -100,6 +100,13 @@ pub struct StoreMark {
     overwritten: usize,
 }
 
+impl StoreMark {
+    /// How many nodes the store held.
+    pub fn terms(self) -> usize {
+        self.terms
+    }
+}
+
 /// Holds every term of a run and the side lists they point into.
 #[derive(Clone, Default)]
 pub struct TermStore {
