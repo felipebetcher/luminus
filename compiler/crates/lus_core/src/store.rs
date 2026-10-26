@@ -9,7 +9,8 @@
 //! range that does not fit gives an empty slice, so no malformed id can make
 //! the compiler panic.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use hashbrown::HashTable;
@@ -19,7 +20,7 @@ use crate::arith::certificate::Certificate;
 use crate::arith::problem::Problem;
 use crate::count;
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, Name, NatId, Origin};
-use crate::ids::{StrId, TelescopeId, TermId};
+use crate::ids::{IdHash, StrId, TelescopeId, TermId};
 use crate::term::{
     Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Term,
 };
@@ -179,9 +180,10 @@ pub struct TermStore {
     /// nothing was. A copy that stopped at a mark is still a prefix of this
     /// store while the mark lies within it.
     kept: Option<StoreMark>,
-    /// True of a copy made of deltas, which carry no origins: it reads
-    /// every node it holds as one the checker made.
-    placeless: bool,
+    /// What a copy made of deltas holds of the nodes, the term lists and the
+    /// binders: only what its reader reaches, by the ids of the store it
+    /// copies. `None` for a store that is no such copy.
+    sparse: Option<Box<Sparse>>,
 }
 
 /// The table of what each `match` names. It is read through a shared
@@ -329,17 +331,27 @@ impl TermStore {
     }
 
     /// The node under `id`, or `None` when the store does not hold it.
+    #[inline]
     pub fn term(&self, id: TermId) -> Option<Term> {
-        self.terms.get(id.index() as usize).copied()
+        match self.terms.get(id.index() as usize) {
+            Some(term) => Some(*term),
+            None => self.copied_node(id),
+        }
+    }
+
+    /// The node under `id` in a copy, which holds no list of nodes of its
+    /// own.
+    #[inline(never)]
+    fn copied_node(&self, id: TermId) -> Option<Term> {
+        self.sparse.as_ref()?.node(id)
     }
 
     /// Where the node under `id` came from.
     pub fn origin(&self, id: TermId) -> Option<Origin> {
-        let at = id.index() as usize;
-        if self.placeless {
-            return self.terms.get(at).map(|_| Origin::CHECKER);
+        match self.origins.get(id.index() as usize) {
+            Some(origin) => Some(*origin),
+            None => self.copied_node(id).map(|_| Origin::CHECKER),
         }
-        self.origins.get(at).copied()
     }
 
     /// How many times a node handed out changed: it was overwritten, or the
@@ -350,6 +362,9 @@ impl TermStore {
 
     /// How many nodes the store holds.
     pub fn term_count(&self) -> u32 {
+        if let Some(sparse) = &self.sparse {
+            return count(sparse.lens.terms);
+        }
         count(self.terms.len())
     }
 
@@ -366,8 +381,12 @@ impl TermStore {
     /// The binders of a telescope, or `None` when the store has no such
     /// telescope.
     pub fn telescope(&self, id: TelescopeId) -> Option<&[Binder]> {
-        let range = self.telescopes.get(id.index() as usize)?;
-        Some(slice(&self.binders, *range))
+        let range = *self.telescopes.get(id.index() as usize)?;
+        let found = slice(&self.binders, range);
+        if found.len() == range.len as usize {
+            return Some(found);
+        }
+        Some(self.copied_binders(range))
     }
 
     /// How many binders a telescope has. An unknown telescope has none.
@@ -383,8 +402,29 @@ impl TermStore {
     }
 
     /// The terms a range points at. A range that does not fit gives nothing.
+    #[inline]
     pub fn terms(&self, range: Range<TermId>) -> &[TermId] {
-        slice(&self.term_lists, range)
+        let found = slice(&self.term_lists, range);
+        if found.len() == range.len as usize {
+            return found;
+        }
+        self.copied_list(range)
+    }
+
+    /// The terms a range points at in a copy.
+    #[inline(never)]
+    fn copied_list(&self, range: Range<TermId>) -> &[TermId] {
+        self.sparse
+            .as_ref()
+            .map_or(&[], |sparse| sparse.list(range))
+    }
+
+    /// The binders a range points at in a copy.
+    #[inline(never)]
+    fn copied_binders(&self, range: Range<Binder>) -> &[Binder] {
+        self.sparse
+            .as_ref()
+            .map_or(&[], |sparse| sparse.binders(range))
     }
 
     /// Adds the branches of a `match` as neighbours.
@@ -585,7 +625,10 @@ impl TermStore {
 
     /// The number under `id`.
     pub fn nat(&self, id: NatId) -> Option<&BigUint> {
-        self.nats.get(id.index() as usize)
+        match self.nats.get(id.index() as usize) {
+            Some(value) => Some(value),
+            None => self.sparse.as_ref()?.nat(id),
+        }
     }
 
     /// Adds the bytes of a string literal. Equal literals share one id, so
@@ -635,6 +678,19 @@ impl TermStore {
 
     /// The point the store stands at now, for [`TermStore::rewind`].
     pub fn mark(&self) -> StoreMark {
+        let mut mark = self.own_mark();
+        if let Some(sparse) = &self.sparse {
+            mark.terms = sparse.lens.terms;
+            mark.binders = sparse.lens.binders;
+            mark.term_lists = sparse.lens.term_lists;
+            mark.nats = sparse.lens.nats;
+        }
+        mark
+    }
+
+    /// The point the store stands at, by the lengths of its own lists.
+    #[inline]
+    fn own_mark(&self) -> StoreMark {
         StoreMark {
             terms: self.terms.len(),
             binders: self.binders.len(),
@@ -732,18 +788,21 @@ impl TermStore {
     /// catch up by adding: since the last delta, a list was cut back below
     /// `mark` or a node older than it was overwritten or put back. Either
     /// way, from here a delta is taken from the store as it stands.
-    pub fn delta_since(&mut self, mark: StoreMark) -> Option<StoreDelta> {
+    pub fn delta_since(
+        &mut self,
+        mark: StoreMark,
+        roots: &Roots,
+        reached: &mut Reached,
+    ) -> Option<StoreDelta> {
         let now = self.mark();
         let kept = self.kept.take().unwrap_or(now);
         if !mark.within(kept) || !mark.within(now) {
             return None;
         }
-        Some(StoreDelta {
+        let mut delta = StoreDelta {
             from: mark,
-            terms: tail(&self.terms, mark.terms),
-            binders: tail(&self.binders, mark.binders),
+            to: now,
             telescopes: tail(&self.telescopes, mark.telescopes),
-            term_lists: tail(&self.term_lists, mark.term_lists),
             branch_lists: tail(&self.branch_lists, mark.branch_lists),
             name_lists: tail(&self.name_lists, mark.name_lists),
             lets: tail(&self.lets, mark.lets),
@@ -752,9 +811,205 @@ impl TermStore {
             decided: tail(&self.decided, mark.decided),
             evidence: tail(&self.evidence, mark.evidence),
             forms: tail(&self.forms, mark.forms),
-            nats: tail(&self.nats, mark.nats),
             strings: tail(&self.strings, mark.strings),
-        })
+            ..StoreDelta::default()
+        };
+        self.reach(roots, reached, &mut delta);
+        Some(delta)
+    }
+
+    /// Puts in `delta` every node, term list and run of binders that
+    /// `roots` reach and `reached` does not hold yet, and notes them there.
+    fn reach(&self, roots: &Roots, reached: &mut Reached, delta: &mut StoreDelta) {
+        let mut todo: Vec<TermId> = roots.terms.clone();
+        for &telescope in &roots.telescopes {
+            self.reach_telescope(telescope, reached, delta, &mut todo);
+        }
+        for &list in &roots.lists {
+            let _ = self.reach_list(list, true, reached, delta, &mut todo);
+        }
+        for &decided in &roots.decided {
+            self.reach_decided(decided, reached, delta, &mut todo);
+        }
+        while let Some(id) = todo.pop() {
+            if !reached.first_node(id) {
+                continue;
+            }
+            let Some(term) = self.term(id) else {
+                continue;
+            };
+            let mut copied = term;
+            match term {
+                Term::Var(_)
+                | Term::Global(_)
+                | Term::TypeCon(_)
+                | Term::Ctor(_)
+                | Term::Meta(_)
+                | Term::Sort(..)
+                | Term::Integer(..)
+                | Term::Str(_) => {}
+                Term::Nat(at) => {
+                    if let Some(value) = self.nat(at) {
+                        delta.nats.push((at, value.clone()));
+                    }
+                }
+                Term::Pi(telescope, body, _) | Term::Lam(telescope, body) => {
+                    self.reach_telescope(telescope, reached, delta, &mut todo);
+                    todo.push(body);
+                }
+                Term::TupleTy(telescope, _) => {
+                    self.reach_telescope(telescope, reached, delta, &mut todo);
+                }
+                Term::App(head, list) | Term::Tuple(head, list) | Term::List(head, list) => {
+                    todo.push(head);
+                    // The copy reads the list where it holds it, with no
+                    // table between.
+                    let held = self.reach_list(list, false, reached, delta, &mut todo);
+                    let list = held.unwrap_or(list);
+                    copied = match term {
+                        Term::App(..) => Term::App(head, list),
+                        Term::Tuple(..) => Term::Tuple(head, list),
+                        _ => Term::List(head, list),
+                    };
+                }
+                Term::Proj(of, ..) => todo.push(of),
+                Term::Let(at) => {
+                    if let Some(data) = self.let_data(at) {
+                        todo.extend([data.ty, data.value, data.body]);
+                    }
+                }
+                Term::Match(at) => {
+                    if let Some(data) = self.match_data(at) {
+                        todo.extend([data.scrutinee, data.motive]);
+                        todo.extend(data.default);
+                        for branch in self.branches(data.branches) {
+                            self.reach_telescope(branch.hypotheses, reached, delta, &mut todo);
+                            todo.push(branch.body);
+                        }
+                    }
+                }
+                Term::Fix(at) => {
+                    if let Some(data) = self.fix_data(at) {
+                        self.reach_telescope(data.telescope, reached, delta, &mut todo);
+                        todo.extend([data.result, data.body]);
+                    }
+                }
+                Term::Decided(at) => self.reach_decided(at, reached, delta, &mut todo),
+                Term::Array(first, second) | Term::Const(first, second) => {
+                    todo.extend([first, second]);
+                }
+                Term::Repeat(elem, item, times) => todo.extend([elem, item, times]),
+                Term::Form(at) => {
+                    if let Some(form) = self.form(at) {
+                        if let Form::Mend(_, parts) = form {
+                            let _ = self.reach_list(parts, true, reached, delta, &mut todo);
+                        }
+                        todo.extend(self.form_parts(form));
+                    }
+                }
+            }
+            delta.nodes.push((id, copied));
+        }
+    }
+
+    /// The binders of a telescope, for [`TermStore::reach`].
+    fn reach_telescope(
+        &self,
+        telescope: TelescopeId,
+        reached: &mut Reached,
+        delta: &mut StoreDelta,
+        todo: &mut Vec<TermId>,
+    ) {
+        let Some(&range) = self.telescopes.get(telescope.index() as usize) else {
+            return;
+        };
+        let binders = slice(&self.binders, range);
+        let held = match reached.held_run(range.start, range.len) {
+            Some(held) => held,
+            None => {
+                for binder in binders {
+                    todo.push(binder.ty);
+                    todo.extend(binder.default);
+                }
+                delta.binders.push(binders.to_vec());
+                reached.hold_run(range.start, range.len)
+            }
+        };
+        if reached.telescopes.insert(telescope.index())
+            && let Some(held) = held
+        {
+            delta.telescopes_held.push((telescope, held));
+        }
+    }
+
+    /// The terms of a list, for [`TermStore::reach`]. It gives the run
+    /// where the copy holds the list, marked, for a node to point at; a list
+    /// that no node of the copy points at, but a decided hole, a form or the
+    /// signature, is read `by_place`, through the copy's table.
+    fn reach_list(
+        &self,
+        list: Range<TermId>,
+        by_place: bool,
+        reached: &mut Reached,
+        delta: &mut StoreDelta,
+        todo: &mut Vec<TermId>,
+    ) -> Option<Range<TermId>> {
+        let held = match reached.held_list(list.start, list.len) {
+            Some(held) => held,
+            None => {
+                let items = slice(&self.term_lists, list);
+                todo.extend_from_slice(items);
+                delta.lists.push(items.to_vec());
+                reached.hold_list(list.start, list.len)
+            }
+        };
+        if by_place
+            && let Some(held) = held
+            && reached.by_place.insert(list.start)
+        {
+            delta.lists_by_place.push((list.start, held));
+        }
+        held
+    }
+
+    /// The goal, the hypotheses and the evidence of a decided hole, for
+    /// [`TermStore::reach`].
+    fn reach_decided(
+        &self,
+        decided: DecidedId,
+        reached: &mut Reached,
+        delta: &mut StoreDelta,
+        todo: &mut Vec<TermId>,
+    ) {
+        let Some(data) = self.decided(decided) else {
+            return;
+        };
+        todo.push(data.goal);
+        let _ = self.reach_list(data.hypotheses, true, reached, delta, todo);
+        let mut evidence: Vec<&Evidence> = data
+            .certificate
+            .and_then(|at| self.evidence(at))
+            .into_iter()
+            .collect();
+        while let Some(found) = evidence.pop() {
+            match found {
+                Evidence::Term(term) => todo.push(*term),
+                Evidence::Depth(parts) => evidence.extend(parts.iter()),
+                Evidence::Refuted(_)
+                | Evidence::Splits
+                | Evidence::Objective
+                | Evidence::NoMask => {}
+            }
+        }
+    }
+
+    /// True when this store is a copy that was asked for a node, a term list
+    /// or a run of binders it does not hold: what read it may have read
+    /// wrong.
+    pub fn missed(&self) -> bool {
+        self.sparse
+            .as_ref()
+            .is_some_and(|sparse| sparse.missed.load(Ordering::Relaxed))
     }
 
     /// Notes that the lists were cut back to `mark`.
@@ -789,11 +1044,32 @@ impl TermStore {
             let id = StrId::new(count(self.strings.len().saturating_add(at)));
             self.string_ids.insert(bytes.clone(), id);
         }
-        self.placeless = true;
-        self.terms.extend(delta.terms);
-        self.binders.extend(delta.binders);
+        let sparse = self.sparse.get_or_insert_with(Box::default);
+        for (id, term) in delta.nodes {
+            sparse.put_node(id, term);
+        }
+        for items in delta.lists {
+            sparse.list_items.extend(items);
+        }
+        for binders in delta.binders {
+            sparse.run_items.extend(binders);
+        }
+        for (start, held) in delta.lists_by_place {
+            sparse.lists.insert(start, held);
+        }
+        sparse.nats.extend(delta.nats);
+        sparse.lens = Lens {
+            terms: delta.to.terms,
+            binders: delta.to.binders,
+            term_lists: delta.to.term_lists,
+            nats: delta.to.nats,
+        };
         self.telescopes.extend(delta.telescopes);
-        self.term_lists.extend(delta.term_lists);
+        for (telescope, held) in delta.telescopes_held {
+            if let Some(range) = self.telescopes.get_mut(telescope.index() as usize) {
+                *range = held;
+            }
+        }
         self.branch_lists.extend(delta.branch_lists);
         self.name_lists.extend(delta.name_lists);
         self.lets.extend(delta.lets);
@@ -802,22 +1078,32 @@ impl TermStore {
         self.decided.extend(delta.decided);
         self.evidence.extend(delta.evidence);
         self.forms.extend(delta.forms);
-        self.nats.extend(delta.nats);
         self.strings.extend(delta.strings);
         true
     }
 }
 
-/// What one store added after a mark: the end of each of its lists but
-/// the origins.
+/// What one store added after a mark, for a copy that reads only what its
+/// reader reaches: the end of each list of its own, and the nodes, the term
+/// lists and the runs of binders the roots reach that the copy does not
+/// hold yet, without their origins.
 #[derive(Clone, Default)]
 pub struct StoreDelta {
     /// The mark the delta starts at.
     from: StoreMark,
-    terms: Vec<Term>,
-    binders: Vec<Binder>,
+    /// The mark it brings the copy to.
+    to: StoreMark,
+    nodes: Vec<(TermId, Term)>,
+    /// The term lists and the runs of binders, each put after those the
+    /// copy holds.
+    lists: Vec<Vec<TermId>>,
+    binders: Vec<Vec<Binder>>,
+    /// The lists read by their place in the store, with where the copy
+    /// holds them.
+    lists_by_place: Vec<(u32, Range<TermId>)>,
+    /// The telescopes whose binders the copy now holds, each with where.
+    telescopes_held: Vec<(TelescopeId, Range<Binder>)>,
     telescopes: Vec<Range<Binder>>,
-    term_lists: Vec<TermId>,
     branch_lists: Vec<BranchData>,
     name_lists: Vec<Name>,
     lets: Vec<LetData>,
@@ -826,8 +1112,255 @@ pub struct StoreDelta {
     decided: Vec<DecidedData>,
     evidence: Vec<Evidence>,
     forms: Vec<Form>,
-    nats: Vec<BigUint>,
+    nats: Vec<(NatId, BigUint)>,
     strings: Vec<Box<[u8]>>,
+}
+
+/// Where a copy starts reading: the terms, telescopes, term lists and
+/// decided holes that the signature names for what it is to check.
+#[derive(Clone, Default, Debug)]
+pub struct Roots {
+    pub terms: Vec<TermId>,
+    pub telescopes: Vec<TelescopeId>,
+    pub lists: Vec<Range<TermId>>,
+    pub decided: Vec<DecidedId>,
+}
+
+/// What a store handed to its copy so far, so that each node, term list
+/// and run of binders goes once.
+#[derive(Default)]
+pub struct Reached {
+    /// One bit for each node.
+    nodes: Vec<u64>,
+    /// The term lists and the runs of binders the copy holds, by their
+    /// first place in the store: how many items, and where the copy holds
+    /// them.
+    lists: HashMap<u32, (u32, u32), IdHash>,
+    runs: HashMap<u32, (u32, u32), IdHash>,
+    /// How many terms and binders the copy holds in its own lists, so that
+    /// where it puts the next one is known here.
+    list_items: u32,
+    run_items: u32,
+    /// The telescopes the copy reads its binders of where it holds them.
+    telescopes: HashSet<u32, IdHash>,
+    /// The lists the copy reads by their place in the store.
+    by_place: HashSet<u32, IdHash>,
+}
+
+impl Reached {
+    /// True the first time the node is met.
+    fn first_node(&mut self, id: TermId) -> bool {
+        let at = id.index() as usize;
+        let (word, bit) = (at / 64, 1u64 << (at % 64));
+        if self.nodes.len() <= word {
+            self.nodes.resize(word.saturating_add(1), 0);
+        }
+        match self.nodes.get_mut(word) {
+            Some(bits) if *bits & bit == 0 => {
+                *bits |= bit;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Where the copy holds the list from `start` with `len` terms, when it
+    /// holds it with as many at least; the inner `None` when it holds it
+    /// but cannot say where.
+    fn held_list(&self, start: u32, len: u32) -> Option<Option<Range<TermId>>> {
+        held(&self.lists, start, len)
+    }
+
+    /// Notes that the copy holds the list from `start` with `len` terms, put
+    /// after those it held, and gives where.
+    fn hold_list(&mut self, start: u32, len: u32) -> Option<Range<TermId>> {
+        hold(&mut self.lists, &mut self.list_items, start, len)
+    }
+
+    /// The same for a run of binders.
+    fn held_run(&self, start: u32, len: u32) -> Option<Option<Range<Binder>>> {
+        held(&self.runs, start, len)
+    }
+
+    /// The same for a run of binders.
+    fn hold_run(&mut self, start: u32, len: u32) -> Option<Range<Binder>> {
+        hold(&mut self.runs, &mut self.run_items, start, len)
+    }
+}
+
+/// The high bit of the first place of a run that a copy holds in its own
+/// lists: a store holds fewer than 2^31 items in a list, so no run of the
+/// store it copies has it.
+const HELD: u32 = 1 << 31;
+
+/// See [`Reached::held_list`]. An empty run is held anywhere.
+fn held<T>(
+    seen: &HashMap<u32, (u32, u32), IdHash>,
+    start: u32,
+    len: u32,
+) -> Option<Option<Range<T>>> {
+    if len == 0 {
+        return Some(None);
+    }
+    let &(held, at) = seen.get(&start)?;
+    (held >= len).then(|| at_held(at, len))
+}
+
+/// See [`Reached::hold_list`].
+fn hold<T>(
+    seen: &mut HashMap<u32, (u32, u32), IdHash>,
+    items: &mut u32,
+    start: u32,
+    len: u32,
+) -> Option<Range<T>> {
+    let at = *items;
+    *items = items.saturating_add(len);
+    seen.insert(start, (len, at));
+    at_held(at, len)
+}
+
+/// The run of `len` items from `at` in a copy's own list, marked as held
+/// there, or `None` when it reaches as far as the mark.
+fn at_held<T>(at: u32, len: u32) -> Option<Range<T>> {
+    at.checked_add(len)
+        .is_some_and(|end| end < HELD)
+        .then(|| Range::new(at | HELD, len))
+}
+
+/// The lengths of the lists of the store a copy follows.
+#[derive(Clone, Copy, Default)]
+struct Lens {
+    terms: usize,
+    binders: usize,
+    term_lists: usize,
+    nats: usize,
+}
+
+/// How many nodes a page of a copy's table of nodes spans, as a power of
+/// two.
+const PAGE_BITS: u32 = 6;
+
+/// One page of a copy's table of nodes: for each node, one more than its
+/// place among the nodes held, or zero when it is not held.
+type Page = Box<[u32; 1 << PAGE_BITS]>;
+
+/// What a copy holds of the nodes, the term lists and the binders.
+#[derive(Default)]
+struct Sparse {
+    /// The pages of the table of nodes, by the ids they span: the nodes a
+    /// reader reaches stand near one another, so most pages are absent.
+    pages: Vec<Option<Page>>,
+    /// The nodes held.
+    items: Vec<Term>,
+    /// The terms of the lists held, one after the other. A node points at
+    /// its list there, by a run marked [`HELD`].
+    list_items: Vec<TermId>,
+    /// The lists read by their place in the store, each with where it is
+    /// held.
+    lists: HashMap<u32, Range<TermId>, IdHash>,
+    /// The binders of the telescopes held, one after the other. A telescope
+    /// points at its run there, marked [`HELD`].
+    run_items: Vec<Binder>,
+    /// The closed natural numbers the nodes held name.
+    nats: HashMap<NatId, BigUint, IdHash>,
+    lens: Lens,
+    /// Set when the copy was asked for what it does not hold.
+    missed: AtomicBool,
+}
+
+impl Clone for Sparse {
+    fn clone(&self) -> Self {
+        Sparse {
+            pages: self.pages.clone(),
+            items: self.items.clone(),
+            lists: self.lists.clone(),
+            list_items: self.list_items.clone(),
+            run_items: self.run_items.clone(),
+            nats: self.nats.clone(),
+            lens: self.lens,
+            missed: AtomicBool::new(self.missed.load(Ordering::Relaxed)),
+        }
+    }
+}
+
+impl Sparse {
+    fn node(&self, id: TermId) -> Option<Term> {
+        let at = id.index() as usize;
+        let place = self
+            .pages
+            .get(at >> PAGE_BITS)
+            .and_then(Option::as_ref)
+            .map_or(0, |page| page[at & ((1 << PAGE_BITS) - 1)]);
+        let found = place
+            .checked_sub(1)
+            .and_then(|place| self.items.get(place as usize))
+            .copied();
+        if found.is_none() {
+            self.miss();
+        }
+        found
+    }
+
+    fn put_node(&mut self, id: TermId, term: Term) {
+        let at = id.index() as usize;
+        let page = at >> PAGE_BITS;
+        if self.pages.len() <= page {
+            self.pages.resize_with(page.saturating_add(1), || None);
+        }
+        let place = count(self.items.len()).saturating_add(1);
+        self.items.push(term);
+        if let Some(slot) = self.pages.get_mut(page) {
+            let page = slot.get_or_insert_with(|| Box::new([0; 1 << PAGE_BITS]));
+            page[at & ((1 << PAGE_BITS) - 1)] = place;
+        }
+    }
+
+    fn list(&self, range: Range<TermId>) -> &[TermId] {
+        let range = if range.start & HELD == 0 && range.len > 0 {
+            match self.lists.get(&range.start) {
+                Some(held) if held.len >= range.len => Range::new(held.start, range.len),
+                _ => {
+                    self.miss();
+                    return &[];
+                }
+            }
+        } else {
+            range
+        };
+        self.held(&self.list_items, range.start, range.len)
+    }
+
+    fn binders(&self, range: Range<Binder>) -> &[Binder] {
+        self.held(&self.run_items, range.start, range.len)
+    }
+
+    /// The `len` items held from the marked place `start`. A place not
+    /// marked is no run the copy holds.
+    fn held<'a, T>(&self, items: &'a [T], start: u32, len: u32) -> &'a [T] {
+        if len == 0 {
+            return &[];
+        }
+        let at = (start & !HELD) as usize;
+        match items.get(at..at.saturating_add(len as usize)) {
+            Some(found) if start & HELD != 0 => found,
+            _ => {
+                self.miss();
+                &[]
+            }
+        }
+    }
+
+    fn nat(&self, id: NatId) -> Option<&BigUint> {
+        let found = self.nats.get(&id);
+        if found.is_none() {
+            self.miss();
+        }
+        found
+    }
+
+    fn miss(&self) {
+        self.missed.store(true, Ordering::Relaxed);
+    }
 }
 
 impl StoreMark {
@@ -1117,35 +1650,77 @@ mod tests {
     }
 
     #[test]
-    fn a_copy_that_takes_each_delta_reads_as_the_store() {
+    fn a_copy_holds_what_its_roots_reach_and_says_when_it_lacks_one() {
         let mut store = TermStore::new();
         let mut copy = TermStore::new();
+        let mut reached = Reached::default();
         let one = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
-        let _ = store.add_terms(&[one]);
+        let args = store.add_terms(&[one, one]);
+        let head = store.add(Term::Integer(IntegerType::U64, 7), Origin(7));
+        let call = store.add(Term::App(head, args), Origin(2));
+        let unreached = store.add(Term::Integer(IntegerType::U64, 8), Origin(8));
         let named = store.add_str(b"one");
-        let Some(delta) = store.delta_since(StoreMark::default()) else {
+        let roots = Roots {
+            terms: vec![call],
+            ..Roots::default()
+        };
+        let Some(delta) = store.delta_since(StoreMark::default(), &roots, &mut reached) else {
             panic!("an empty copy is a prefix of any store");
         };
         assert!(copy.apply(delta.clone()));
         // A delta applies where it starts and nowhere else.
         assert!(!copy.apply(delta));
+        // The copy reads the list of a node it holds where it holds it.
+        let Some(Term::App(copied, list)) = copy.term(call) else {
+            panic!("the copy lacks the call");
+        };
+        assert_eq!(copied, head);
+        assert_eq!(copy.terms(list), &[one, one]);
+        assert_eq!(copy.term(one), store.term(one));
+        assert_eq!(copy.term_count(), store.term_count());
+        // The copy knows no place: every node it holds is the checker's.
+        assert_eq!(copy.origin(call), Some(Origin::CHECKER));
+        assert_eq!(copy.str_bytes(named), Some(&b"one"[..]));
+        assert_eq!(copy.add_str(b"one"), named);
+        assert!(!copy.missed());
+        // What a statement takes back of its own leaves the copy a prefix,
+        // and a later root reaches what the copy holds already and more.
         let mark = store.mark();
-        // What a statement takes back of its own leaves the copy a prefix.
         let inner = store.mark();
         let _ = store.add(Term::Integer(IntegerType::U64, 9), Origin(9));
         store.rewind(inner);
-        let two = store.add(Term::Integer(IntegerType::U64, 2), Origin(2));
-        let Some(delta) = store.delta_since(mark) else {
+        let pair = store.add(Term::Array(call, unreached), Origin(3));
+        let roots = Roots {
+            terms: vec![pair],
+            ..Roots::default()
+        };
+        let Some(delta) = store.delta_since(mark, &roots, &mut reached) else {
             panic!("nothing before the mark changed");
         };
         assert!(copy.apply(delta));
-        assert_eq!(copy.term(one), store.term(one));
-        assert_eq!(copy.term(two), store.term(two));
-        // The copy knows no place: every node it holds is the checker's.
-        assert_eq!(copy.origin(two), Some(Origin::CHECKER));
-        assert_eq!(copy.origin(TermId::new(99)), None);
-        assert_eq!(copy.str_bytes(named), Some(&b"one"[..]));
-        assert_eq!(copy.add_str(b"one"), named);
+        assert_eq!(copy.term(unreached), store.term(unreached));
+        assert!(!copy.missed());
+        // A node no root reaches is not held, and asking for it is noted.
+        let alone = store.add(Term::Integer(IntegerType::U64, 10), Origin(10));
+        let Some(delta) = store.delta_since(store.mark(), &Roots::default(), &mut reached) else {
+            panic!("nothing changed");
+        };
+        let _ = delta;
+        assert_eq!(copy.term(alone), None);
+        assert!(copy.missed());
+        // So is a list a node points at, asked by its place in the store.
+        let mut other = TermStore::new();
+        let mut reached = Reached::default();
+        let roots = Roots {
+            terms: vec![call],
+            ..Roots::default()
+        };
+        let Some(delta) = store.delta_since(StoreMark::default(), &roots, &mut reached) else {
+            panic!("an empty copy is a prefix of any store");
+        };
+        assert!(other.apply(delta));
+        assert_eq!(other.terms(args), &[] as &[TermId]);
+        assert!(other.missed());
     }
 
     #[test]
@@ -1154,25 +1729,27 @@ mod tests {
         let start = store.mark();
         let one = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
         let mark = store.mark();
-        assert!(store.delta_since(start).is_some());
+        let mut reached = Reached::default();
+        let roots = Roots::default();
+        assert!(store.delta_since(start, &roots, &mut reached).is_some());
         // The store goes back past the mark and grows again to it.
         store.rewind(start);
         // Made apart, so that it may be written over below.
         let again = store.add_apart(Term::Integer(IntegerType::U64, 3), Origin(3));
         assert_eq!(again, one);
         assert_eq!(store.mark(), mark);
-        assert!(store.delta_since(mark).is_none());
+        assert!(store.delta_since(mark, &roots, &mut reached).is_none());
         // From there a delta is taken from the store as it stands.
-        assert!(store.delta_since(mark).is_some());
+        assert!(store.delta_since(mark, &roots, &mut reached).is_some());
         assert!(store.overwrite(one, Term::Integer(IntegerType::U64, 4), Origin(4)));
-        assert!(store.delta_since(mark).is_none());
+        assert!(store.delta_since(mark, &roots, &mut reached).is_none());
         // A node put back as it was is a change too.
         let mark = store.mark();
         let before = store.mark();
         assert!(store.overwrite(one, Term::Integer(IntegerType::U64, 5), Origin(5)));
-        assert!(store.delta_since(mark).is_none());
+        assert!(store.delta_since(mark, &roots, &mut reached).is_none());
         store.rewind_overwrites(before);
-        assert!(store.delta_since(mark).is_none());
+        assert!(store.delta_since(mark, &roots, &mut reached).is_none());
     }
 
     #[test]
