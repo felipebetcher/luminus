@@ -139,10 +139,11 @@ it holds; a type whose every constructor but one holds a type of no
 constructor is laid out as that one. `bench.sh`: instructions +0.16%,
 peak +1 MB, with `halves` and `arc_shared` rewritten. A probe that types
 a function ending in `exit` as `-> Empty` is refused (LUS2001), so an
-`Exited` is never a proof. Open: a thread cannot stop the program, since
-`spawn` fixes its result and the `Host` must come back; `halves.lus` now
-gives `.None` on overflow and `main` stops. `rep` is stuck at a type laid
-out as one constructor alone.
+`Exited` is never a proof. A thread stops the program through its result
+(5ef38b9f): `R(state)` a `Result(T, Exited)` that `join` hands up, the
+stopping path of `run` owing no `Host` and no `Mask` by the same 2.6 end
+rule; `halves.lus` stops from whichever thread overflows. `rep` is stuck
+at a type laid out as one constructor alone.
 
 **Six programs where a fact matters**, landed at 430a41a3, none with
 several `self` in a loop. Luminus against C in instructions: `kinds`
