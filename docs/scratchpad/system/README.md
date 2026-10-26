@@ -125,6 +125,26 @@ equal within 0.4%, since every function is inlined into `main` and LLVM
 sees what the facts say. What the checker refused, with a reproduction
 in the shared file `f_5h4pvhrjzv` for 1, 2 and 6:
 
+**Lowering**, landed at 64e4156f: a `loop` with several `self` calls
+lowers to one back edge, through a join block. `scan` 7.37 G to 2.22 G
+and `sieve` 3.52 G to 1.95 G, C's counts; the other nine within noise;
+all eleven between 0.992 and 1.004 of C. Open: a local recursive
+function with several tail calls, being measured.
+
+**Exited**, landed at b482936c. `pub Exited = tracked type { }` in
+`effects.lus`; `exit` gives one; a `match` on it is LUS2042, dropping it
+LUS4001; a path that ends in one, bare or in a constructor, excuses what
+it holds; a type whose every constructor but one holds a type of no
+constructor is laid out as that one. `bench.sh`: instructions +0.16%,
+peak +1 MB, with `halves` and `arc_shared` rewritten. A probe that types
+a function ending in `exit` as `-> Empty` is refused (LUS2001), so an
+`Exited` is never a proof. Open: a thread cannot stop the program, since
+`spawn` fixes its result and the `Host` must come back; `halves.lus` now
+gives `.None` on overflow and `main` stops. `rep` is stuck at a type laid
+out as one constructor alone.
+
+What the checker refused while writing the suite:
+
 1. LUS7001: the kernel refuses a content equation the checker wrote at
    the `self` of a loop that fills a heap block. A disagreement between
    the two checkers; the first to fix.
@@ -139,6 +159,10 @@ in the shared file `f_5h4pvhrjzv` for 1, 2 and 6:
    over 30 s at 64 cells, 3 s at 16.
 7. The fill example of lang.md 2.14 does not check as written:
    `[value; nat(i)]` needs `.Init`, and the exit needs `no_spare`.
+8. LUS7001, found while adding the integer operations: a local binding
+   `top = 0 function (d: Nat) -> Nat { match d { ... } }` passes the
+   checker and the kernel refuses it, "a class written on a type does
+   not fit the type"; the same lambda inline as an argument passes.
 
 ## Under discussion
 
