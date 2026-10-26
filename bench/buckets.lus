@@ -1,0 +1,163 @@
+// buckets.lus
+// Counting: 2,000 passes over 65,536 keys, each pass counting the keys by
+// their remainder by a width. The width of a pass is read from a table of 64,
+// each a power of two from 256 to 2,048, and the counters live in one block
+// of 2,048 that no pass clears.
+//
+// What the types say and C does not: a width read from the table is a power
+// of two, so the remainder is a mask. C writes the mask itself, `key & (width
+// - 1)`. Here the remainder is written: the checker reads `&` as an unknown
+// and `%` by a bound, so it is how a program here proves the counter it
+// reaches is inside the block (lang.md 3.1).
+
+memory = std.memory;
+(Ref, Access, Heap) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+data = bench.data;
+report = bench.report;
+
+// A width: a power of two, at most 2,048. The facts are erased, and a width
+// is one word.
+Width = (size: u64, k: Nat, power: Eq(nat(size), pow2(k)), some: Lt(0, nat(size)), fits: Le(nat(size), 2048));
+
+// The width of a number of the generator, by its top two bits.
+width_of = function (x: u64) -> Width {
+    top = x >> 62;
+    .No = top == 0 else { .Yes { (size = 256, k = 8) } };
+    .No = top == 1 else { .Yes { (size = 512, k = 9) } };
+    .No = top == 2 else { .Yes { (size = 1024, k = 10) } };
+    (size = 2048, k = 11)
+};
+
+// `count` widths from `seed`, whole. The loop is the one of data.lus.
+widths = function (
+    count: u64,
+    values: Ref(Array(Width, nat(count))),
+    access: Access(values, [.Uninit; nat(count)]),
+    seed: u64,
+) -> (cells: 0 Array(Width, nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    loop (
+        i: u64 = 0,
+        x = seed,
+        xs: List(Width) = .Nil,
+        xs_ok: Eq(nat(i), length(xs)),
+        i_ok: Le(nat(i), nat(count)),
+        cells: 0 Array(Width, nat(count)),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Width))),
+        access: Access(values, cells),
+    ) {
+        .Yes = i < count else {
+            .No {
+                spare = data.no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
+                (cells)
+            }
+        };
+        y = data.next(x);
+        value = width_of(x = y);
+        mut values[i] = value;
+        after = i + 1;
+        grown = length_append(xs, .Cons(value, .Nil));
+        added = data.snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
+        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(Width)), B = List(Content(Width)));
+        self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
+    }
+};
+
+// Every counter is 0.
+zeros = function (
+    counters: Ref(Array(u64, 2048)),
+    access: Access(counters, [.Uninit; 2048]),
+) -> (cells: 0 Array(u64, 2048), filled: Filled(cells), access: Access(counters, cells)) {
+    loop (
+        i: u64 = 0,
+        xs: List(u64) = .Nil,
+        xs_ok: Eq(nat(i), length(xs)),
+        i_ok: Le(nat(i), 2048),
+        cells: 0 Array(u64, 2048),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(2048, nat(i))]), T = List(Content(u64))),
+        access: Access(counters, cells),
+    ) {
+        .Yes = i < 2048 else {
+            .No {
+                spare = data.no_spare(_, cells = contents(xs), k = sub(2048, nat(i)));
+                filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
+                (cells)
+            }
+        };
+        mut counters[i] = 0;
+        after = i + 1;
+        grown = length_append(xs, .Cons(0, .Nil));
+        added = data.snoc_at(xs, 0, _, _, i = nat(i), spare = sub(2048, nat(i)), rest = sub(2048, nat(after)));
+        step = cong(function (c) { update(c, nat(i), .Init(0)) }, cells_ok, A = List(Content(u64)), B = List(Content(u64)));
+        self(i = after, xs = snoc(xs, 0), cells_ok = trans(step, added))
+    }
+};
+
+// One pass: each key adds one to the counter of its remainder by `width`.
+count_by = function (
+    count: u64,
+    keys: Ref(Array(u64, nat(count))),
+    k: 0 Array(u64, nat(count)),
+    k_filled: Filled(k),
+    k_read: Access(keys, k),
+    counters: Ref(Array(u64, 2048)),
+    c: 0 Array(u64, 2048),
+    c_filled: Filled(c),
+    c_access: Access(counters, c),
+    width: Width,
+) -> (k_read, c: 0 Array(u64, 2048), c_filled: Filled(c), c_access: Access(counters, c)) {
+    (size, some = some) = width;
+    loop (
+        i: u64 = 0,
+        c: 0 Array(u64, 2048),
+        c_filled: Filled(c),
+        c_access: Access(counters, c),
+    ) {
+        .Yes = i < count else { .No { (c) } };
+        key = keys[i];
+        at = key % size;
+        inside = data.rem_below(nat(key), nat(size), some);
+        mut counters[at] = add_wrap(a = counters[at], b = 1).sum;
+        self(i = i + 1)
+    }
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 3) = [65536, 64, 2000];
+    count = inputs[0];
+    tables = inputs[1];
+    passes = inputs[2];
+    .Some(value = (at = keys)) = memory.alloc_array(count, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    .Some(value = (at = table)) = memory.alloc_array(count = tables, T = Width).made else {
+        .None { match abort(status = 1) { } }
+    };
+    .Some(value = (at = counters)) = memory.alloc_array(count = 2048, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    (cells = k, filled = k_filled) = data.random_u64(count, values = keys, seed = 1);
+    (cells = t, filled = t_filled) = widths(count = tables, values = table, seed = 2);
+    (cells = c0, filled = c0_filled) = zeros(counters);
+    done: (total: u64, c: 0 Array(u64, 2048), c_access: Access(counters, c)) = loop (
+        r: u64 = 0,
+        total: u64 = 0,
+        c: 0 Array(u64, 2048) = c0,
+        c_filled: Filled(c) = c0_filled,
+        c_access: Access(counters, c),
+    ) {
+        .Yes = r < passes else { .No { (total, c = c) } };
+        width = table[r % tables];
+        (c = after, c_filled = after_filled) = count_by(count, keys, counters, width, k = k, k_filled = k_filled, c = c, c_filled = c_filled);
+        seen = counters[{ r * 7 } % 2048];
+        self(r = r + 1, total = add_wrap(a = total, b = seen).sum, c = after, c_filled = after_filled)
+    };
+    (total) = done;
+    memory.free_array(at = keys);
+    memory.free_array(at = table);
+    memory.free_array(at = counters);
+    close_heap();
+    report.print_hex(value = total);
+};
