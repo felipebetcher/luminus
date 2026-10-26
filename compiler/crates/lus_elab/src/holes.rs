@@ -85,7 +85,9 @@ use lus_core::zonk::{has_unsolved_meta, zonk};
 use lus_decide::closure::{Closure, Node, Reason};
 use lus_decide::contents::{self, ContentNames};
 use lus_decide::omega::{Decision, decide_within};
-use lus_decide::proof::{Reasons, Terms, closed_members, curry, evaluate, proof};
+use lus_decide::proof::{
+    Reasons, Terms, closed_members, curry, evaluate, proof, reads_by_a_literal,
+};
 use lus_diag::codes::{self, Code};
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::Loc;
@@ -4225,6 +4227,12 @@ impl Decide<'_> {
         terms: Terms,
     ) -> Result<(Vec<(TermId, Value)>, bool), CoreError> {
         let mut run = self.atoms_closure(cx, levels, scope, terms)?;
+        // An atom that is a call 3.1 reads by a literal needs the closure to
+        // know which numbers are literals: the equations between a number
+        // and a closed one go in for it (`lang.md` 3.1).
+        if atoms.iter().any(|(atom, _)| reads_by_a_literal(cx, atom)) {
+            self.literal_equations(cx, levels, scope, &mut run)?;
+        }
         if run.reasons.hypotheses.is_empty() {
             return Ok((Vec::new(), run.cut()));
         }
@@ -4308,7 +4316,7 @@ impl Decide<'_> {
         // Then the atoms that are numbers: the closure is read modulo
         // evaluation, and an atom it proves equal to a closed value is
         // that value, in the order of the atoms (`lang.md` 3.1).
-        let deep = evaluate(
+        let (deep, by_literal) = evaluate(
             cx,
             levels,
             &mut run.locals,
@@ -4362,10 +4370,91 @@ impl Decide<'_> {
             };
             found.push((term, equation(cx, of, atom, &value)));
         }
+        // Then the atoms that are a call 3.1 reads by a literal on
+        // arguments the closure proves literals: each is that call on the
+        // literals, a term of the problem (`lang.md` 3.1).
+        for (at, node) in nodes.iter().enumerate() {
+            let Some(node) = *node else {
+                continue;
+            };
+            let Some(class) = run.closure.class(node) else {
+                continue;
+            };
+            if values.contains_key(&class) {
+                continue;
+            }
+            let Some(member) = by_literal
+                .iter()
+                .copied()
+                .find(|member| run.closure.class(*member) == Some(class))
+            else {
+                continue;
+            };
+            let (Some((atom, is_int)), Some(value)) =
+                (atoms.get(at), run.terms.value(member).cloned())
+            else {
+                continue;
+            };
+            let of = match (is_int, &int) {
+                (false, _) => &nat,
+                (true, Some(int)) => int,
+                (true, None) => continue,
+            };
+            let made = proof(
+                cx,
+                levels,
+                &mut run.locals,
+                &mut run.closure,
+                &run.terms,
+                &run.reasons,
+                node,
+                member,
+                run.depth,
+            )?;
+            let Some(term) = made else {
+                continue;
+            };
+            found.push((term, equation(cx, of, atom, &value)));
+        }
         Ok((found, run.cut()))
     }
 
     // ---- congruence closure --------------------------------------------------
+
+    /// Merges into the closure each equation of the scope between a `Nat`
+    /// or an `Int` and a closed number, which the closure of the atoms
+    /// leaves to arithmetic otherwise.
+    fn literal_equations(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        run: &mut Run,
+    ) -> Result<(), CoreError> {
+        let builtins = *cx.signature().builtins();
+        let int = builtins.type_con(Known::PreludeInt);
+        for fact in scope.facts.iter().take(scope.held) {
+            let Some((ty, left, right)) = sides_of_equation(cx, &fact.ty)? else {
+                continue;
+            };
+            let number = is_nat(cx, &builtins, &ty)?
+                || matches!(force_at_with(cx, ty.clone(), 0, Unfolding::Yes)?,
+                    Value::TypeCon(id, args) if Some(id) == int && args.is_empty());
+            if !number || is_closed_value(cx, &left)? == is_closed_value(cx, &right)? {
+                continue;
+            }
+            let (Some(one), Some(two)) = (
+                self.curried(cx, levels, scope, run, &left)?,
+                self.curried(cx, levels, scope, run, &right)?,
+            ) else {
+                continue;
+            };
+            let at = u32::try_from(run.reasons.hypotheses.len()).unwrap_or(u32::MAX);
+            run.reasons.hypotheses.push(fact.term);
+            run.closure.merge(one, two, Reason::Hypothesis(at));
+        }
+        Ok(())
+    }
 
     /// Curries one value into the closure, and says so when it does not go in.
     ///
@@ -6337,6 +6426,16 @@ fn signature_at(
 /// A function value applied to its arguments.
 fn applied(cx: &Cx, fun: &Value, args: &[Value]) -> Result<Value, CoreError> {
     lus_core::eval::apply(cx, fun.clone(), args.to_vec().into())
+}
+
+/// Whether a value names no local: written with constructors and literals
+/// only, as a closed number is.
+fn is_closed_value(cx: &mut Cx, value: &Value) -> Result<bool, CoreError> {
+    match quote(cx, Lvl(0), value, QuoteMode::Folded) {
+        Ok(_) => Ok(true),
+        Err(CoreError::BadId) => Ok(false),
+        Err(error) => Err(error),
+    }
 }
 
 /// Whether a type is `Nat`.

@@ -5046,7 +5046,17 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   closure: `cong` at each argument replaced, and `refl` of a call where the
   call is its value by computation. They come after the pairs, in the order
   of the number of the atom: with `Eq(p.items, [1, 2, 3, 4])` in scope,
-  `Eq(length(p.items), 4)` is one. Only this group reads the closure modulo
+  `Eq(length(p.items), 4)` is one. Last come the atoms that are a call
+  this section reads by a literal, `mul`, `div` and `rem`, and `int_mul`,
+  `int_div`, `int_rem`, `int_floor` and `int_mod`, of which the closure
+  proves an argument equal to a closed number and not the other. The call
+  on that number is a term of the problem, and `Eq(atom, call)` is a
+  hypothesis, with the chain of the closure as its proof, in the order of
+  the number of the atom: with `Eq(nat(dim), 128)` in scope,
+  `Eq(mul(nat(i), nat(dim)), mul(nat(i), 128))` is one. Where an atom of
+  the problem is such a call, the closure reads also each `Eq` in scope
+  between a `Nat` or an `Int` and a closed number, which it leaves to
+  arithmetic otherwise. Only this group reads the closure modulo
   evaluation: a goal of 3.2 is brought to normal form before the closure
   reads it.
 

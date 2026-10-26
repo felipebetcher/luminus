@@ -1775,3 +1775,35 @@ fill = function (n: Nat, buffer: Ref(Array(u64, n)), access: Access(buffer, [.Un
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
 }
+
+// ---- a product by a number the scope says is a literal ----------------------
+
+/// A row of a matrix of a width given as a parameter, with the equation
+/// that it is 128: the product of the row and the width is the product by
+/// 128 (`lang.md` 3.1), so the overflow of `i * dim`, the bound of the index
+/// and the full cell of the read are all decided.
+#[test]
+fn a_read_at_a_product_by_a_width_equal_to_a_literal_is_decided() {
+    let text = "\
+(Ref, Access) = std.memory;
+get = function (
+    count: u64,
+    count_ok: Eq(nat(count), 16384),
+    dim: u64,
+    dim_ok: Eq(nat(dim), 128),
+    left: Ref(Array(u64, nat(count))),
+    first: 0 Array(u64, nat(count)),
+    first_filled: Filled(first),
+    read_a: Access(left, first),
+    i: u64,
+    i_ok: Lt(nat(i), 128),
+    k: u64,
+    k_ok: Lt(nat(k), 128),
+) -> (read_a, value: u64) {
+    (value = left[i * dim + k])
+};
+";
+    let (status, out, _) = check_on_the_library("product_by_a_width_equal_to_a_literal", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+}

@@ -1935,8 +1935,15 @@ fn family_binder(run: &Proofs<'_>) -> (Mark, Name, bool) {
 /// replaced, so the reading ends. What a merge gives a class is read again:
 /// `length(tail(items))` is `3` once `tail(items)` is `[2, 3, 4]`.
 ///
+/// A call that 3.1 reads by a literal, `mul`, `div` and `rem` and those of
+/// `Int`, whose arguments the closure proves equal to literals is that call
+/// on them too, by congruence, where it computes to no closed value:
+/// `mul(nat(i), nat(dim))` with `nat(dim)` equal to `128` is
+/// `mul(nat(i), 128)`, which 3.1 reads as a term.
+///
 /// It gives back each call whose value went deeper than the checker goes:
-/// that call is not merged.
+/// that call is not merged. And it gives back each call on literals of the
+/// paragraph above, which is in the class of the call it stands for.
 pub fn evaluate(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1945,18 +1952,20 @@ pub fn evaluate(
     terms: &mut Terms,
     reasons: &mut Reasons,
     depth: Lvl,
-) -> Result<Vec<Value>, CoreError> {
+) -> Result<(Vec<Value>, Vec<Node>), CoreError> {
     let mut deep = Vec::new();
+    let mut by_literal = Vec::new();
     if terms.depth() != Some(depth) {
-        return Ok(deep);
+        return Ok((deep, by_literal));
     }
     let eq = cx
         .signature()
         .builtins()
         .type_con(library::Known::PreludeEq);
     let Some(refl) = refl_of(cx, eq) else {
-        return Ok(deep);
+        return Ok((deep, by_literal));
     };
+    let interpreted = read_by_a_literal(cx);
     // Only the calls the table holds now are computed. A node this reading
     // makes is a call on values, or a closed value, and has no argument to
     // replace.
@@ -1990,20 +1999,27 @@ pub fn evaluate(
                 continue;
             };
             let mut replaced = 0usize;
+            let (mut literal, mut open) = (false, false);
             let mut with = Vec::with_capacity(args.len());
             for (arg, congruent) in args {
-                let member = closure
-                    .class(arg)
-                    .and_then(|class| written.get(&class).copied());
+                let class = closure.class(arg);
+                let member = class.and_then(|class| written.get(&class).copied());
                 let own = terms.value(arg).is_some_and(is_written);
+                let closed_class = class.is_some_and(|class| closed.contains_key(&class));
                 match member {
                     Some(member) if congruent && !own && member != arg => {
                         with.push((member, congruent));
                         replaced = replaced.saturating_add(1);
+                        literal |= closed_class;
                     }
                     _ => with.push((arg, congruent)),
                 }
+                open |= !closed_class;
             }
+            // A call 3.1 reads by a literal, on a literal and on an argument
+            // that is none, is a term as it stands: it is not computed.
+            let by_a_literal =
+                literal && open && is_read_by_a_literal(terms, closure, head, &interpreted);
             let Some(slot) = tried.get_mut(at as usize) else {
                 continue;
             };
@@ -2015,8 +2031,13 @@ pub fn evaluate(
                 continue;
             };
             let call = eval_at(run.cx, &fresh_env(depth), term, 0)?;
-            let result = match closed_value(run.cx, &call) {
-                Ok(Some(result)) => result,
+            let result = match by_a_literal {
+                true => Ok(None),
+                false => closed_value(run.cx, &call),
+            };
+            let result = match result {
+                Ok(Some(result)) => Some(result),
+                Ok(None) if by_a_literal => None,
                 Ok(None) => continue,
                 Err(CoreError::TooDeep) => {
                     deep.push(call);
@@ -2041,6 +2062,12 @@ pub fn evaluate(
             if terms.at(built).is_none() {
                 terms.record(built, Known::written(call, term));
             }
+            let Some(result) = result else {
+                // The call on the literals is in the class of the call by
+                // congruence, and is read as a term where it is named.
+                by_literal.push(built);
+                continue;
+            };
             let (Some(term), Some(ty)) = (
                 terms.term(run.cx, built)?,
                 terms.ty(run.cx, run.levels, run.locals, built)?,
@@ -2063,8 +2090,58 @@ pub fn evaluate(
             merged = true;
         }
         if !merged {
-            return Ok(deep);
+            return Ok((deep, by_literal));
         }
+    }
+}
+
+/// Whether a value is a call of a function 3.1 reads by a literal: an atom
+/// of this form is a term once the closure proves an argument a literal.
+pub fn reads_by_a_literal(cx: &Cx, value: &Value) -> bool {
+    let interpreted = read_by_a_literal(cx);
+    match value {
+        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            !spine.is_empty() && interpreted.contains(id)
+        }
+        _ => false,
+    }
+}
+
+/// The functions 3.1 reads by a literal (`lang.md` 3.1, "Terms"): a call of
+/// one of them on a literal is a term of the problem, where a call on two
+/// unknowns is an atom.
+fn read_by_a_literal(cx: &Cx) -> Vec<GlobalId> {
+    let builtins = cx.signature().builtins();
+    [
+        library::Known::PreludeMul,
+        library::Known::PreludeDiv,
+        library::Known::PreludeRem,
+        library::Known::PreludeIntMul,
+        library::Known::PreludeIntDiv,
+        library::Known::PreludeIntRem,
+        library::Known::PreludeIntFloor,
+        library::Known::PreludeIntMod,
+    ]
+    .into_iter()
+    .filter_map(|known| builtins.global(known))
+    .collect()
+}
+
+/// Whether the head of a call of the table is one of `interpreted`.
+fn is_read_by_a_literal(
+    terms: &Terms,
+    closure: &Closure,
+    head: Node,
+    interpreted: &[GlobalId],
+) -> bool {
+    let Some(Shape::Const(leaf)) = closure.shape(head) else {
+        return false;
+    };
+    match terms.head_value(leaf) {
+        Some(
+            Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _),
+        ) if spine.is_empty() => interpreted.contains(id),
+        _ => false,
     }
 }
 
