@@ -1,0 +1,127 @@
+# System
+
+What this round decides and builds: programs that talk to the machine and
+to the operating system, measured against C. Decided here, written in
+`lang.md` and `rationale.md` as each piece lands. The notes of the rounds
+before are deleted; `git show 005069cb:docs/scratchpad/externs/README.md`
+and `git show 005069cb:docs/scratchpad/speed/README.md` read them.
+
+## Where it starts
+
+Trunk `externs` at c9111a40. `lus check` of `std/` and `examples/`,
+release, quiet machine: 24.29 G instructions, 181 MB peak, 1.34 s. 7,785
+tests green. 205 externs in `std/`, 158 with a statement, each with a
+lemma of the same statement in `model/`.
+
+## The measure
+
+A change to the checker is read off `compiler/bench.sh`: it enters when
+instructions fall at least 0.5% and the peak rises at most a few MB; a
+change that costs instructions enters only when the peak falls at least
+10% per 1% of instructions and cycles do not rise. A change to the code
+the compiler makes is read off the runtime suite this round builds:
+instructions and time of each program, built with its facts and with
+`--no-attributes`, against the same program in C through the same clang.
+
+## Decided
+
+1. **Measure first, and hand LLVM every proven fact.** A suite of
+   programs in Luminus and C, one runner. Facts not yet written: `range`
+   on values with a proved bound, `nofree` and `captures(none)` on
+   addresses, `memory(argmem: read)` on pure functions, `dead_on_return`
+   on consumed outputs, `cold` on paths that stop the program, alias
+   scopes on slices proved apart. Each fact is measured by the suite.
+2. **Scalars.** `not`, `popcount`, `clz` and `ctz` total (the width at
+   zero, as Rust and Zig), `bswap`, `bitreverse`, rotations, `min`, `max`,
+   a 64 by 64 multiplication with a 128-bit result, add with carry; no
+   `i128` (its ABI was wrong until LLVM 18, and its division is a hidden
+   call). `usize` is `u64` while every target is 64-bit. Floats `f32` and
+   `f64` as data: bits in and out as a bijection; `+ - * / sqrt fma` with
+   the statement "where the exact result is not NaN, the bits are its
+   IEEE rounding; else some NaN", which is what LLVM promises without
+   fast-math. In a proof a finite float reads as a rational, `m * 2^e`,
+   and `round` is a function, so exactness, order and a single rounding
+   error are provable; compound error bounds are out.
+3. **`exit` gives a type that only it gives.** Working name `Exited`: no
+   constructor in the program, no `match` on it, so it proves nothing;
+   the one thing done with it is to give it back. `exit: function (host:
+   Host, status: u64) -> Exited`. A function that may stop the program
+   says so in its result, `Result(T, Exited)` or `Exited`, and its caller
+   passes the `.Error` up, to `main` if need be. At run time `exit` never
+   returns, so no `.Error(Exited)` is built: `Result(T, Exited)` has the
+   layout of `T` and the `.Error` branch is `unreachable`. A path that
+   gives an `Exited` leaves what it holds, as a `match` with no branches
+   does today. `abort` goes. "May not end" stays as it is, for servers.
+4. **C stays private.** The raw declarations of the system live in one
+   file of the library and are not `pub`; what is `pub` is an API of the
+   library, typed with tokens, as `Allocator` hides `malloc` and `spawn`
+   hides pthread today. Only what the operating system obliges comes in:
+   files (`open`, `read`, `write`, `close`, `fstat`), sockets (`socket`,
+   `bind`, `listen`, `accept`, `connect`, `send`, `recv`, `setsockopt`),
+   `poll`, `clock_gettime`, `nanosleep`, `mmap`, `munmap`, `getenv`, the
+   arguments. What they need of the compiler: linking libraries and
+   objects from the command line; calling variadic functions, since
+   `open` and `fcntl` are variadic and Apple arm64 passes variadic
+   arguments on the stack; `errno` read right after the call, ordered by
+   the `Host`; sizes and constants per target; the structs `sockaddr_in`,
+   `timespec`, `pollfd`, `stat` with their layout checked. No header
+   import, no callbacks, no unions, no `printf`: formatting is written in
+   the language.
+5. **The `Host` carries what the program did.** `Host(done)` with `done:
+   0 List(Event)`, as `Access(at, content)` carries the content of its
+   cell; each effect gives `Host(snoc(done, event))` back, with what it
+   read inside the event. `main` and a server can then state a property
+   of `done`. The runtime of I/O, blocking, threads or evented, is a
+   value of the library chosen by key, as `Allocator(id)`. From Zig:
+   asynchronous apart from concurrent, cancellation as a result, an
+   implementation that records for tests.
+6. **SIMD.** A vector of `n` lanes over an integer type; each operation
+   an `extern` whose statement is the scalar statement lane by lane
+   (HACL×N: one specification, every width). In: lane-wise arithmetic
+   and bits, splat, extract and insert with a proof of the index, shuffle
+   with constant indices, compare to a mask, select, reductions, aligned
+   load and store with a proof. Out: gather, scatter, lane division,
+   shuffle by a runtime index. Vectors of floats after 2; vectors never
+   cross the C ABI; one feature set per build.
+7. **Cost in types**, later: bounds on steps, allocations and bytes
+   moved of the abstract machine, never cycles. After 2 and 6.
+8. **Separate compilation and a cache by content**, a later round: units
+   with a boundary, and checked definitions kept by the hash of their
+   content, so that many near-identical trees share almost everything.
+
+Out, by decision: a verified backend, liveness of servers, compound
+rounding error, `i128`, `printf`, closures across the C boundary.
+
+## Pieces of work, in order
+
+Each piece is one branch and one commit series: `lang.md` and
+`rationale.md` in place, the `.lus`, the model's lemma where an extern
+changes, the compiler. A branch is checked narrowly while it is built;
+`compiler/check.sh` whole runs once when the pieces of a wave are joined.
+
+Wave 1, independent of each other:
+
+- **Bench.** The runtime suite and its runner.
+- **Scalars.** The integer operations of 2, and `usize`.
+- **Exited.** 3, whole.
+
+Wave 2, each as a piece of wave 1 lands:
+
+- Facts to LLVM, measured by Bench.
+- Floats as data, on the pattern of Scalars.
+- The C mechanics of 4 in the compiler; then the system layer of 4.
+- The trace of 5, once the system layer gives it events.
+- SIMD, after floats.
+
+## Under discussion
+
+Carried from the rounds before, undecided:
+
+- `Part` with its laws proved in Luminus; the content of an array as a
+  list, always.
+- A typed `print`: `fmt` as a closed list of characters and the fields as
+  keys; needs `Char` and types from data.
+- A variable of a thread, `thread_static`, which `errno` may need.
+- `pop` for `Vec`; `rc.lus` and `pool.lus`; lazy iterators.
+- Speed: elaborating the leaves of `examples/` in parallel is the one
+  lever left above 10% of the run; it costs 100 to 150 MB.
