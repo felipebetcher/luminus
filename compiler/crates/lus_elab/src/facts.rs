@@ -653,6 +653,7 @@ struct Held {
     cell: Value,
     at: Value,
     content: Value,
+    part: Value,
 }
 
 /// The accesses in scope that nothing used and that a call may take: one
@@ -700,6 +701,7 @@ fn accesses(ctx: &mut Ctx) -> Elab<Vec<Held>> {
             cell: cell.clone(),
             at: at.clone(),
             content: content.clone(),
+            part: part.clone(),
         });
     }
     Ok(found)
@@ -885,6 +887,13 @@ pub fn pairs_read(
             if !asked.iter().all(|level| known.contains(level)) {
                 continue;
             }
+            // A fact that is not stated where it is written is declined
+            // here, and the statement is not undone and elaborated again
+            // to learn it.
+            if refuted_here(ctx, fact, (left, right), origin)? {
+                decline(ctx, fact, &of);
+                continue;
+            }
             let loc = ctx.loc(origin);
             return Err(ElabError::Move(Box::new(crate::moves::Move {
                 kind: crate::moves::Kind::Pair {
@@ -987,6 +996,84 @@ fn decided(ctx: &mut Ctx, goal: Value, origin: Origin) -> Elab<Option<(TermId, V
     })
 }
 
+/// The goals of 3.1 the call of a fact of two accesses asks, by the names
+/// of its entries, in the order it asks them (`lang.md` 4.6): for
+/// `apart_ranges`, that each range has a cell; for `apart` and
+/// `apart_ranges`, that the two parts sum above 1; and that the cell has a
+/// size. Each access is given by its cell, its address and its part; the
+/// second by its address and its part. `None` where the library lacks a
+/// name the goals are written with, or where an address of
+/// `apart_ranges` is no range.
+fn asked_of_pair(
+    ctx: &mut Ctx,
+    fact: PairFact,
+    (cell, at, p): (&Value, &Value, &Value),
+    (to, q): (&Value, &Value),
+) -> Elab<Option<Vec<(&'static str, Value)>>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(lt), Some(size)) = (
+        builtins.global(Known::PreludeLt),
+        builtins.global(Known::MemorySize),
+    ) else {
+        return Ok(None);
+    };
+    let mut goals = Vec::new();
+    let mut sized_cell = cell.clone();
+    if fact == PairFact::ApartRanges {
+        let (Some(first), Some(second)) = (range_of(ctx, at)?, range_of(ctx, to)?) else {
+            return Ok(None);
+        };
+        sized_cell = first[0].clone();
+        for (name, range) in [("first", &first), ("second", &second)] {
+            let goal = applied(ctx, lt, vec![Value::Nat(0u8.into()), range[3].clone()])?;
+            goals.push((name, goal));
+        }
+    }
+    if fact != PairFact::Agree {
+        let (Some(part_lt), Some(part_sum)) = (
+            builtins.global(Known::MemoryPartLt),
+            builtins.global(Known::MemoryPartSum),
+        ) else {
+            return Ok(None);
+        };
+        let sum = applied(ctx, part_sum, vec![p.clone(), q.clone()])?;
+        let one = lus_core::check::tokens::whole(ctx.cx())?;
+        goals.push(("above", applied(ctx, part_lt, vec![one, sum])?));
+    }
+    let of_cell = applied(ctx, size, vec![sized_cell])?;
+    goals.push((
+        "sized",
+        applied(ctx, lt, vec![Value::Nat(0u8.into()), of_cell])?,
+    ));
+    Ok(Some(goals))
+}
+
+/// Whether 3.1 refutes, where the checker stands, a goal the call of the
+/// fact of two accesses asks. The call is written in front of the
+/// statement, where fewer facts stand than here, and a counterexample to
+/// more facts is one to fewer: such a fact is not stated there either
+/// (`lang.md` 4.6). A goal that is proved here, that waits for an unknown,
+/// or that meets a limit says nothing of what is decided there.
+fn refuted_here(
+    ctx: &mut Ctx,
+    fact: PairFact,
+    (left, right): (&Held, &Held),
+    origin: Origin,
+) -> Elab<bool> {
+    let first = (&left.cell, &left.at, &left.part);
+    let Some(goals) = asked_of_pair(ctx, fact, first, (&right.at, &right.part))? else {
+        return Ok(false);
+    };
+    for (_, goal) in goals {
+        match ctx.attempt(|ctx| ctx.ask_quietly(&goal, origin)) {
+            Ok(Asked::Proved(_)) => {}
+            Ok(Asked::Refuted(_)) => return Ok(true),
+            Ok(Asked::Waits(_)) | Err(_) => return Ok(false),
+        }
+    }
+    Ok(false)
+}
+
 /// What `body` makes, with one fact of two tokens stated in front of it:
 /// the call takes both and gives both back under their names, with the
 /// fact. Where what the call asks is not decided, nothing is stated, and
@@ -1020,59 +1107,33 @@ pub fn state_pair(
         let ([cell, at, x, p], [_, to, y, q]) = (one.as_slice(), other.as_slice()) else {
             return Ok(None);
         };
-        let mut entries: Vec<(&str, Entry)> = Vec::new();
         let mut of = vec![at.clone(), to.clone()];
         if fact == PairFact::Agree {
             of = vec![at.clone(), x.clone(), y.clone()];
         }
-        let mut sized_cell = cell.clone();
-        if fact == PairFact::ApartRanges {
-            // The four goals the call asks: each range has a cell, the
-            // cell has a size, and the parts sum above 1.
-            let (Some(first), Some(second), Some(lt)) = (
-                range_of(ctx, at)?,
-                range_of(ctx, to)?,
-                builtins.global(Known::PreludeLt),
-            ) else {
-                return Ok(None);
-            };
-            sized_cell = first[0].clone();
-            for (name, range) in [("first", &first), ("second", &second)] {
-                let goal = applied(ctx, lt, vec![Value::Nat(0u8.into()), range[3].clone()])?;
-                let Some((proof, goal)) = decided(ctx, goal, origin)? else {
+        let Some(goals) = asked_of_pair(ctx, fact, (cell, at, p), (to, q))? else {
+            return Ok(None);
+        };
+        let part_ty = builtins
+            .type_con(Known::MemoryPart)
+            .map(|part| Value::TypeCon(part, std::rc::Rc::from(Vec::new())));
+        let mut entries: Vec<(&str, Entry)> = Vec::new();
+        for (name, goal) in goals {
+            // The two parts are written before the proof of their sum,
+            // which no unknown stands in.
+            if name == "above" {
+                let Some(part_ty) = &part_ty else {
                     return Ok(None);
                 };
-                entries.push((name, Entry::Term(proof, goal)));
+                for (name, value) in [("p", p), ("q", q)] {
+                    entries.push((name, Entry::Term(ctx.quote(value)?, part_ty.clone())));
+                }
             }
-        }
-        if fact != PairFact::Agree {
-            let (Some(part_lt), Some(part_sum)) = (
-                builtins.global(Known::MemoryPartLt),
-                builtins.global(Known::MemoryPartSum),
-            ) else {
-                return Ok(None);
-            };
-            // The two parts are written: the proof is of their sum, which
-            // no unknown stands in.
-            let Some(part) = builtins.type_con(Known::MemoryPart) else {
-                return Ok(None);
-            };
-            let part_ty = Value::TypeCon(part, std::rc::Rc::from(Vec::new()));
-            for (name, value) in [("p", p), ("q", q)] {
-                entries.push((name, Entry::Term(ctx.quote(value)?, part_ty.clone())));
-            }
-            let sum = applied(ctx, part_sum, vec![p.clone(), q.clone()])?;
-            let one = lus_core::check::tokens::whole(ctx.cx())?;
-            let goal = applied(ctx, part_lt, vec![one, sum])?;
             let Some((proof, goal)) = decided(ctx, goal, origin)? else {
                 return Ok(None);
             };
-            entries.push(("above", Entry::Term(proof, goal)));
+            entries.push((name, Entry::Term(proof, goal)));
         }
-        let Some((proof, goal)) = sized(ctx, &sized_cell, origin)? else {
-            return Ok(None);
-        };
-        entries.push(("sized", Entry::Term(proof, goal)));
         entries.push(("left", Entry::Term(left_path, left_ty)));
         entries.push(("right", Entry::Term(right_path, right_ty)));
         let floor = ctx.request_floor();
