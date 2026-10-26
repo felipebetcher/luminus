@@ -1,0 +1,82 @@
+// The structs of the system, declared as records: a record is laid out as
+// the C struct of the target (lang.md 5), so it crosses to C as the struct
+// of the system's headers. `sockaddr_in` differs between the machines, and
+// is a `match` on the target (lang.md 6). `system_structs.c` builds against
+// the headers, checks the layouts there, and checks each field it is given.
+
+(Host, puts) = std.effects;
+(Ref, Access) = std.memory;
+(Target, target) = std.target;
+
+// `struct timespec`.
+Time = type { Time(seconds: i64, nanoseconds: i64) };
+
+// `struct pollfd`.
+Watched = type { Watched(descriptor: i32, events: i16, returned: i16) };
+
+// `struct sockaddr_in`: macOS has its length first, and one byte of family.
+// A function of the machine, so that a `match` on `target` checks each
+// branch at the type of its own machine.
+InternetAddressOn = function (machine: Target) -> Type {
+    match machine {
+        .Arm64Apple {
+            type { InternetAddress(length: u8, family: u8, port: u16, address: u32, zero: u64) }
+        }
+        .X86_64Linux { type { InternetAddress(family: u16, port: u16, address: u32, zero: u64) } }
+    }
+};
+InternetAddress = InternetAddressOn(target);
+
+address_family_internet: u16 = 2;
+
+clock_monotonic: i32 = const match target { .Arm64Apple { 6 } .X86_64Linux { 1 } };
+
+extern clock_gettime: function (
+    host: Host,
+    clock: i32,
+    at: Ref(Time),
+    old: 0 Time,
+    access: Access(at, old),
+) -> (host, now: 0 Time, access: Access(at, now), status: i32);
+
+extern time_is: function (time: Time) -> (fits: i32);
+extern watched_is: function (watched: Watched) -> (fits: i32);
+extern address_is: function (address: InternetAddress) -> (fits: i32);
+extern time_of: function () -> Time;
+
+// Says whether C found each field where the program put it.
+say = function (host: Host, fits: i32) -> (host) {
+    match fits == 1 {
+        .Yes { puts(text = "as C reads it"); }
+        .No { puts(text = "a field is not where C reads it"); }
+    };
+};
+
+address_of = function (port: u16) -> InternetAddressOn(target) {
+    match target {
+        .Arm64Apple {
+            .InternetAddress(length = 16, family = 2, port, address = 16777343, zero = 0)
+        }
+        .X86_64Linux {
+            .InternetAddress(family = address_family_internet, port, address = 16777343, zero = 0)
+        }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    puts(text = "timespec:");
+    say(fits = time_is(time = .Time(seconds = 5, nanoseconds = 7)).fits);
+    puts(text = "pollfd:");
+    say(fits = watched_is(watched = .Watched(descriptor = 1, events = 4, returned = 0)).fits);
+    puts(text = "sockaddr_in:");
+    say(fits = address_is(address = const address_of(port = 20480)).fits);
+    puts(text = "timespec from C:");
+    .Time(seconds, nanoseconds) = time_of();
+    say(fits = time_is(time = .Time(seconds, nanoseconds)).fits);
+    now: Time = .Time(seconds = 0, nanoseconds = 0);
+    (status) = clock_gettime(clock = clock_monotonic, at = now.ref);
+    match status == 0 {
+        .Yes { puts(text = "clock_gettime wrote the time"); }
+        .No { puts(text = "clock_gettime failed"); }
+    };
+};

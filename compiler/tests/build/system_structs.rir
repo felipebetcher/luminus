@@ -1,0 +1,90 @@
+variant Dec { Yes; No; }
+layout Time = struct { i64, i64 }
+layout Watched = struct { i32, i16, i16 }
+layout __ = struct { i8, i8, i16, i32, i64 }
+symbol puts(const ptr) -> int
+symbol time_is(Time) -> i32
+symbol watched_is(Watched) -> i32
+symbol address_is(__) -> i32
+symbol time_of() -> Time
+symbol clock_gettime(signed i32, ptr) -> i32
+string s0 = "timespec:"
+string s1 = "pollfd:"
+string s2 = "sockaddr_in:"
+string s3 = "timespec from C:"
+string s4 = "clock_gettime wrote the time"
+string s5 = "clock_gettime failed"
+string s6 = "as C reads it"
+string s7 = "a field is not where C reads it"
+
+function main_dmain() -> () {
+b0():
+    v0 = string s0
+    v1 = callsymbol puts(v0)
+    v2 = const 5
+    v3 = const 7
+    v4 = callsymbol time_is(Time{v2, v3})
+    call main_dsay(v4)
+    v5 = string s1
+    v6 = callsymbol puts(v5)
+    v7 = const i32 1
+    v8 = const i16 4
+    v9 = const i16 0
+    v10 = callsymbol watched_is(Watched{v7, v8, v9})
+    call main_dsay(v10)
+    v11 = string s2
+    v12 = callsymbol puts(v11)
+    v13 = const i8 16
+    v14 = const i8 2
+    v15 = const i16 20480
+    v16 = const i32 16777343
+    v17 = const 0
+    v18 = callsymbol address_is(__{v13, v14, v15, v16, v17})
+    call main_dsay(v18)
+    v19 = string s3
+    v20 = callsymbol puts(v19)
+    v21, v22 = callsymbol time_of()
+    v23 = callsymbol time_is(Time{v21, v22})
+    call main_dsay(v23)
+    v24 = const 0
+    v25 = const 0
+    v26 = slot Time
+    v27 = fieldaddr v26, Time, 0
+    store v27, v24
+    v28 = fieldaddr v26, Time, 1
+    store v28, v25
+    v29 = const i32 6
+    v30 = callsymbol clock_gettime(v29, v26)
+    v31 = const i32 0
+    v32 = compare eq i32 v30, v31 : Dec
+    switch v32 { Yes => b1, No => b2 }
+b1():
+    v33 = string s4
+    v34 = callsymbol puts(v33)
+    jump b3()
+b2():
+    v35 = string s5
+    v36 = callsymbol puts(v35)
+    jump b3()
+b3():
+    return
+}
+
+function main_dsay(v0: i32) -> () total {
+b0(v0: i32):
+    v1 = const i32 1
+    v2 = compare eq i32 v0, v1 : Dec
+    switch v2 { Yes => b1, No => b2 }
+b1():
+    v3 = string s6
+    v4 = callsymbol puts(v3)
+    jump b3()
+b2():
+    v5 = string s7
+    v6 = callsymbol puts(v5)
+    jump b3()
+b3():
+    return
+}
+
+main = main_dmain

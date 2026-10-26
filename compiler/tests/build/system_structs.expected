@@ -1,0 +1,10 @@
+timespec:
+as C reads it
+pollfd:
+as C reads it
+sockaddr_in:
+as C reads it
+timespec from C:
+as C reads it
+clock_gettime wrote the time
+exit 0
