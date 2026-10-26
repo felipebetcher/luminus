@@ -1971,6 +1971,7 @@ fn state_arguments(
         inside: true,
         one_entry: crate::call::OneEntry::No,
         constructor: false,
+        tuple: false,
     };
     call::match_entries(
         ctx,

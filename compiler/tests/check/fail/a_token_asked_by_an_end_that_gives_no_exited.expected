@@ -1,0 +1,9 @@
+error[LUS4018]: there is no access here: no `effects.Host` is in scope for `host`: `host` went to `exit` at line 8
+ --> compiler/tests/check/fail/a_token_asked_by_an_end_that_gives_no_exited/main.lus:9:5
+  |
+9 |     (r = 1)   //~ ERROR LUS4018
+  |     ^^^^^^^
+  = binder: host
+  = request: effects.Host
+  = went: `host` went to `exit` at line 8
+1 error

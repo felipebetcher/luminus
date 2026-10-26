@@ -17,11 +17,12 @@
 //! with no name, and a hole reads it (`lang.md` 2.7 and 3.1).
 
 use lus_core::error::CoreError;
-use lus_core::eval::eval_at;
-use lus_core::ids::{Name, Origin, TermId, TypeConId};
+use std::rc::Rc;
+
+use lus_core::ids::{Ix, Name, Origin, TermId, TypeConId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder, LetData, MatchData, Term, Written};
-use lus_core::value::{Env, Value};
+use lus_core::value::Value;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::{Loc, Span};
@@ -29,7 +30,7 @@ use lus_syntax::ast::{Ast, BinOp, Expr, ExprId, Ident, NodeId, Pat, Range, Stmt,
 use lus_syntax::intern::Symbol;
 
 use crate::changes::Branched;
-use crate::ctx::{Ctx, ErasedAs, InFront, Position, Stale, StaleKind};
+use crate::ctx::{Ctx, ErasedAs, InFront, LocalKind, Position, Stale, StaleKind};
 use crate::error::{Elab, ElabError};
 use crate::expr::{check, check_against, infer};
 use crate::hoist;
@@ -1515,11 +1516,16 @@ fn statements(
         (None, None) => ctx.origin_of_expr(block),
     };
     let made = made_type(ctx, block, expected)?;
-    crate::facts::stated(ctx, origin, &made, &mut |ctx| {
+    // A statement is no end of a path, whatever end holds the block
+    // (`lang.md` 2.6).
+    let was = ctx.set_stopping(false);
+    let made = crate::facts::stated(ctx, origin, &made, &mut |ctx| {
         crate::moves::statement(ctx, Some(&made), &mut |ctx| {
             statements_in_scope(ctx, block, stmts, tail, expected)
         })
-    })
+    });
+    ctx.set_stopping(was);
+    made
 }
 
 /// The type of what the statements of a block make. Where the block ends in
@@ -1623,11 +1629,14 @@ fn statements_in_scope(
             // before it is given (`lang.md` 2.10).
             crate::memory::end_cells(ctx, tail, &mut |ctx| {
                 note_block_end(ctx, block);
-                let made = tail_value(ctx, tail, expected)?;
-                // The value of the block is an exit: what it asks is found
-                // here (`lang.md` 2.5 and 4.6).
-                let floor = ctx.request_floor();
-                crate::tokens::settle_statement(ctx, floor)?;
+                let made = ctx.make_end(&mut |ctx| {
+                    let made = tail_value(ctx, tail, expected)?;
+                    // The value of the block is an exit: what it asks is
+                    // found here (`lang.md` 2.5 and 4.6).
+                    let floor = ctx.request_floor();
+                    crate::tokens::settle_statement(ctx, floor)?;
+                    Ok(made)
+                })?;
                 tupled(ctx, block, made, expected)
             })
         };
@@ -1828,9 +1837,7 @@ pub(crate) fn exited_end(
     else {
         return Ok(None);
     };
-    let Value::TypeCon(id, args) = ctx.force(ty)? else {
-        return Ok(None);
-    };
+    let bare = matches!(ctx.force(ty)?, Value::TypeCon(id, _) if id == exited);
     let depth = ctx.depth();
     // The calls bound in front of the value run first.
     let store = ctx.cx().store();
@@ -1847,11 +1854,11 @@ pub(crate) fn exited_end(
             .match_data(id)
             .filter(|data| data.type_con == Some(exited) && data.branches.is_empty())
             .map(|data| data.scrutinee),
-        Some(Term::Var(_) | Term::Proj(..)) if id == exited => Some(at),
+        Some(Term::Var(_) | Term::Proj(..)) if bare => Some(at),
         // A call is bound first, as a scrutinee that runs is (`lang.md`
         // 2.6).
-        _ if id == exited => {
-            let ty = ctx.quote(&Value::TypeCon(exited, args))?;
+        _ if bare => {
+            let ty = ctx.quote(&Value::TypeCon(exited, Rc::from(Vec::new())))?;
             let var = ctx.add(Term::Var(lus_core::ids::Ix(0)), origin);
             let body = no_branch_on(
                 ctx,
@@ -1869,19 +1876,16 @@ pub(crate) fn exited_end(
             });
             return Ok(Some(ctx.add(Term::Let(id), origin)));
         }
-        Some(Term::App(fun, given)) => exited_field(ctx, (fun, given), &args, (exited, inner))?,
+        Some(Term::App(..) | Term::Tuple(..)) => {
+            let lets = lets_of(ctx, term)?;
+            exited_inside(ctx, at, (exited, &lets))?
+        }
         _ => None,
     };
     let Some(scrutinee) = stop else {
         return Ok(None);
     };
-    let mut lets = Vec::new();
-    let mut at = term;
-    while let Some(Term::Let(id)) = ctx.cx().store().term(at) {
-        let data = ctx.cx().store().let_data(id).ok_or(CoreError::BadId)?;
-        at = data.body;
-        lets.push(data);
-    }
+    let lets = lets_of(ctx, term)?;
     let mut made = no_branch_on(ctx, (exited, scrutinee), Lvl(inner), stated, origin)?;
     for mut data in lets.into_iter().rev() {
         data.body = made;
@@ -1891,47 +1895,76 @@ pub(crate) fn exited_end(
     Ok(Some(made))
 }
 
-/// The field of type `Exited` of a constructor applied to the parameters of
-/// its type, then to its fields, under `inner` binders.
-fn exited_field(
+/// The bindings in front of a value, the outermost first.
+fn lets_of(ctx: &Ctx, term: TermId) -> Elab<Vec<LetData>> {
+    let store = ctx.cx().store();
+    let mut lets = Vec::new();
+    let mut at = term;
+    while let Some(Term::Let(id)) = store.term(at) {
+        let data = store.let_data(id).ok_or(CoreError::BadId)?;
+        at = data.body;
+        lets.push(data);
+    }
+    Ok(lets)
+}
+
+/// A variable of type `Exited` among the fields of a value, through its
+/// tuples and its constructors at any depth: the value holds what `exit`
+/// gave. `lets` are the bindings in front of the value, under which it
+/// stands.
+fn exited_inside(
     ctx: &Ctx,
-    (fun, given): (TermId, lus_core::term::Range<TermId>),
-    args: &[Value],
-    (exited, inner): (TypeConId, u32),
+    term: TermId,
+    (exited, lets): (TypeConId, &[LetData]),
 ) -> Elab<Option<TermId>> {
     let store = ctx.cx().store();
-    let Some(Term::Ctor(ctor)) = store.term(fun) else {
-        return Ok(None);
-    };
-    let given = store.terms(given).to_vec();
-    let signature = ctx.cx().signature();
-    let decl = signature.ctor(ctor).ok_or(CoreError::BadId)?;
-    let params = signature
-        .type_con(decl.type_con)
-        .ok_or(CoreError::BadId)?
-        .params;
-    let params = store.telescope(params).ok_or(CoreError::BadId)?.len();
-    let fields = store
-        .telescope(decl.fields)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
-    let (Some(params_given), true) = (args.get(..params), given.len() == params + fields.len())
-    else {
-        return Ok(None);
-    };
-    let mut env = Env::empty();
-    for param in params_given {
-        env = env.push(param.clone());
-    }
-    for (number, field) in fields.iter().enumerate() {
-        let field_ty = eval_at(ctx.cx(), &env, field.ty, inner)?;
-        if matches!(ctx.force(&field_ty)?, Value::TypeCon(id, _) if id == exited) {
-            return Ok(given.get(params + number).copied());
+    let fields = match store.term(term) {
+        Some(Term::Var(ix)) => {
+            return Ok(is_exited_var(ctx, ix, (exited, lets))?.then_some(term));
         }
-        let at = u32::try_from(number).map_or(u32::MAX, |n| inner.saturating_add(n));
-        env = env.push(Value::var(Lvl(at)));
+        Some(Term::App(fun, args)) if matches!(store.term(fun), Some(Term::Ctor(_))) => args,
+        Some(Term::Tuple(_, fields)) => fields,
+        _ => return Ok(None),
+    };
+    for &field in store.terms(fields) {
+        if let Some(found) = exited_inside(ctx, field, (exited, lets))? {
+            return Ok(Some(found));
+        }
     }
     Ok(None)
+}
+
+/// Whether the variable `ix`, under the bindings `lets` in front of the
+/// value, is of type `Exited`: a binding of them by the type it is written
+/// with, a local of the scope by its type.
+fn is_exited_var(ctx: &Ctx, ix: Ix, (exited, lets): (TypeConId, &[LetData])) -> Elab<bool> {
+    let store = ctx.cx().store();
+    let Some(from_inner) = (ix.0 as usize).checked_add(1) else {
+        return Ok(false);
+    };
+    if let Some(at) = lets.len().checked_sub(from_inner) {
+        let ty = lets.get(at).ok_or(CoreError::BadId)?.ty;
+        let head = match store.term(ty) {
+            Some(Term::App(fun, args)) if store.terms(args).is_empty() => store.term(fun),
+            other => other,
+        };
+        return Ok(matches!(head, Some(Term::TypeCon(id)) if id == exited));
+    }
+    let outer = from_inner - lets.len();
+    let Some(level) = (ctx.depth().0 as usize).checked_sub(outer) else {
+        return Ok(false);
+    };
+    for local in ctx.locals().iter().rev() {
+        if local.level.0 as usize == level
+            && matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_))
+        {
+            return Ok(matches!(ctx.force(&local.ty)?, Value::TypeCon(id, _) if id == exited));
+        }
+        if (local.level.0 as usize) < level {
+            break;
+        }
+    }
+    Ok(false)
 }
 
 /// Whether a term is the end of a path that gives an `Exited`, as

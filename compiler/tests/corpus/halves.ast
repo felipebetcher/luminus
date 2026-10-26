@@ -90,15 +90,30 @@
                 (name count))))
           (arg
             (name n)))))
+    (binder host
+      (type
+        (name Host)))
     (result
-      (tuple_type
-        (binder total
-          (type
-            (call
-              (name Option)
-              (arg
-                (name u64)))))
-        (given read)))
+      (call
+        (name Result)
+        (arg
+          (tuple_type
+            (binder total
+              (type
+                (name u64)))
+            (binder read
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (name values))
+                  (arg
+                    (name items)))))
+            (binder host
+              (type
+                (name Host)))))
+        (arg
+          (name Exited))))
     (body
       (block
         (tail
@@ -123,11 +138,11 @@
                       (ctor No)
                       (block
                         (tail
-                          (tuple
-                            (arg total
-                              (call
-                                (ctor Some)
-                                (arg value
+                          (call
+                            (ctor Ok)
+                            (arg value
+                              (tuple
+                                (arg
                                   (name total))))))))))
                 (let
                   (ctor Ok
@@ -149,9 +164,13 @@
                       (ctor Error)
                       (block
                         (tail
-                          (tuple
-                            (arg total
-                              (ctor None))))))))
+                          (call
+                            (ctor Error)
+                            (arg reason
+                              (call
+                                (name exit)
+                                (arg status
+                                  (number 1))))))))))
                 (tail
                   (call
                     (self_fn)
@@ -209,25 +228,27 @@
     (body
       (block
         (tail
-          (tuple_type
-            (binder total
-              (type
-                (call
-                  (name Option)
-                  (arg
-                    (name u64)))))
-            (binder read
-              (type
-                (call
-                  (name Access)
-                  (arg
-                    (path
-                      (name state)
-                      values))
-                  (arg
-                    (path
-                      (name state)
-                      items)))))))))))
+          (call
+            (name Result)
+            (arg
+              (tuple_type
+                (binder total
+                  (type
+                    (name u64)))
+                (binder read
+                  (type
+                    (call
+                      (name Access)
+                      (arg
+                        (path
+                          (name state)
+                          values))
+                      (arg
+                        (path
+                          (name state)
+                          items)))))))
+            (arg
+              (name Exited))))))))
 (def sum_half
   (function
     (binder state
@@ -265,21 +286,41 @@
               (name values)))
           (name state))
         (let
-          (tuple
-            (field_pat
-              (name total)))
+          (ctor Ok
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat
+                    (name total))))))
           (call
             (name sum_of)
             (arg
               (name values))
             (arg count
-              (number 4))))
+              (number 4)))
+          (else
+            (branch
+              (ctor Error
+                (fields
+                  (field_pat
+                    (name reason))))
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg
+                          (name reason))))))))))
         (tail
           (tuple
             (arg result
-              (tuple
-                (arg
-                  (name total))))))))))
+              (call
+                (ctor Ok)
+                (arg value
+                  (tuple
+                    (arg
+                      (name total))))))))))))
 (def main
   (function
     (binder host
@@ -338,21 +379,20 @@
             (arg count
               (number 4))))
         (let
-          (name sums)
+          (name summed)
           (type
-            (tuple_type
-              (binder a
-                (type
-                  (call
-                    (name Option)
-                    (arg
+            (call
+              (name Result)
+              (arg
+                (tuple_type
+                  (binder a
+                    (type
+                      (name u64)))
+                  (binder b
+                    (type
                       (name u64)))))
-              (binder b
-                (type
-                  (call
-                    (name Option)
-                    (arg
-                      (name u64)))))))
+              (arg
+                (name Exited))))
           (match
             (call
               (path
@@ -371,31 +411,64 @@
                     (name worker))))
               (block
                 (let
-                  (tuple
-                    (field_pat total
-                      (name b)))
+                  (ctor Ok
+                    (fields
+                      (field_pat value
+                        (tuple
+                          (field_pat total
+                            (name b))))))
                   (call
                     (name sum_of)
                     (arg values
                       (name right))
                     (arg count
-                      (number 4))))
+                      (number 4)))
+                  (else
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat
+                            (name reason))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Error)
+                            (arg
+                              (name reason))))))))
                 (let
-                  (tuple
-                    (field_pat total
-                      (name a)))
+                  (ctor Ok
+                    (fields
+                      (field_pat value
+                        (tuple
+                          (field_pat total
+                            (name a))))))
                   (call
                     (path
                       (name threads)
                       join)
                     (arg thread
-                      (name worker))))
+                      (name worker)))
+                  (else
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat
+                            (name reason))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Error)
+                            (arg
+                              (name reason))))))))
                 (tail
-                  (tuple
-                    (arg
-                      (name a))
-                    (arg
-                      (name b))))))
+                  (call
+                    (ctor Ok)
+                    (arg value
+                      (tuple
+                        (arg
+                          (name a))
+                        (arg
+                          (name b))))))))
             (branch
               (ctor Error
                 (fields
@@ -412,70 +485,84 @@
                       (name values)))
                   (name back))
                 (let
-                  (tuple
-                    (field_pat total
-                      (name a)))
+                  (ctor Ok
+                    (fields
+                      (field_pat value
+                        (tuple
+                          (field_pat total
+                            (name a))))))
                   (call
                     (name sum_of)
                     (arg
                       (name values))
                     (arg count
-                      (number 4))))
+                      (number 4)))
+                  (else
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat
+                            (name reason))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Error)
+                            (arg
+                              (name reason))))))))
                 (let
-                  (tuple
-                    (field_pat total
-                      (name b)))
+                  (ctor Ok
+                    (fields
+                      (field_pat value
+                        (tuple
+                          (field_pat total
+                            (name b))))))
                   (call
                     (name sum_of)
                     (arg values
                       (name right))
                     (arg count
-                      (number 4))))
+                      (number 4)))
+                  (else
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat
+                            (name reason))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Error)
+                            (arg
+                              (name reason))))))))
                 (tail
-                  (tuple
-                    (arg
-                      (name a))
-                    (arg
-                      (name b))))))))
+                  (call
+                    (ctor Ok)
+                    (arg value
+                      (tuple
+                        (arg
+                          (name a))
+                        (arg
+                          (name b))))))))))
         (write
           (index
             (name data)
             (number 0))
           (number 0))
         (let
-          (ctor Some
+          (ctor Ok
             (fields
               (field_pat value
-                (name a))))
-          (path
-            (name sums)
-            a)
+                (name sums))))
+          (name summed)
           (else
             (branch
-              (ctor None)
+              (ctor Error
+                (fields
+                  (field_pat
+                    (name reason))))
               (block
                 (tail
-                  (call
-                    (name exit)
-                    (arg status
-                      (number 1))))))))
-        (let
-          (ctor Some
-            (fields
-              (field_pat value
-                (name b))))
-          (path
-            (name sums)
-            b)
-          (else
-            (branch
-              (ctor None)
-              (block
-                (tail
-                  (call
-                    (name exit)
-                    (arg status
-                      (number 1))))))))
+                  (name reason))))))
         (let
           (ctor Ok
             (fields
@@ -485,10 +572,14 @@
                     (name total))))))
           (call
             (name add_checked)
-            (arg
-              (name a))
-            (arg
-              (name b)))
+            (arg a
+              (path
+                (name sums)
+                a))
+            (arg b
+              (path
+                (name sums)
+                b)))
           (else
             (branch
               (ctor Error)

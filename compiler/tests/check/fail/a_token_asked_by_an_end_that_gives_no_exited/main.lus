@@ -1,0 +1,10 @@
+// The tokens a value at the end of a path asks are owed to no one only where
+// that value gives an Exited (lang.md 2.6). Here the Exited is in scope and
+// the value holds none, so the Host that `exit` took is asked: LUS4018.
+
+(Host, exit, Exited) = std.effects;
+
+stops = function (host: Host) -> (host: Host, r: u64) {
+    reason = exit(status = 1);
+    (r = 1)   //~ ERROR LUS4018
+};

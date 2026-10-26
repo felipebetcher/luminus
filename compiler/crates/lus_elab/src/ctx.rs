@@ -806,6 +806,9 @@ pub struct Checkpoint {
     pending_units: Vec<(Value, Value, Origin)>,
     /// The locals with an address go with the locals.
     memory: crate::memory::State,
+    /// Whether a request of the end being made was answered by an `Exited`:
+    /// one answered since is undone with the request.
+    stopped: bool,
 }
 
 /// An expression of the source, by its module and its place in the tree,
@@ -910,6 +913,13 @@ pub struct Ctx<'s> {
     errors_in_full: bool,
     /// How many errors were built short so far.
     errors_short: u64,
+    /// True while the value at the end of a path is made, and its requests
+    /// asked: where it gives an `Exited`, one that no token answers is the
+    /// `match` with no branch on it (`lang.md` 2.6).
+    stopping: bool,
+    /// The error of the first request answered so, for an end that turns
+    /// out to give no `Exited`.
+    stopped: Option<ElabError>,
     /// How many locals came into scope in the run.
     pushes: u64,
     /// The type of a local as a binder of a metavariable, by the number of
@@ -1151,6 +1161,8 @@ impl<'s> Ctx<'s> {
             counts: Counts::default(),
             errors_in_full: true,
             errors_short: 0,
+            stopping: false,
+            stopped: None,
             pushes: 0,
             binder_types: BTreeMap::new(),
             casts: Vec::new(),
@@ -4292,6 +4304,7 @@ impl<'s> Ctx<'s> {
             pending_full: self.pending_full.clone(),
             pending_units: self.pending_units.clone(),
             memory: self.memory.clone(),
+            stopped: self.stopped.is_some(),
         }
     }
 
@@ -4393,7 +4406,11 @@ impl<'s> Ctx<'s> {
             pending_full,
             pending_units,
             memory,
+            stopped,
         } = checkpoint;
+        if !stopped {
+            self.stopped = None;
+        }
         self.tries.go_back(tries);
         self.requests = requests;
         self.pending_full = pending_full;
@@ -4571,6 +4588,42 @@ impl<'s> Ctx<'s> {
     /// Sets whether errors are built in full, and gives what it was.
     pub(crate) fn set_errors_in_full(&mut self, full: bool) -> bool {
         std::mem::replace(&mut self.errors_in_full, full)
+    }
+
+    /// Whether the value at the end of a path is being made.
+    pub(crate) fn stopping(&self) -> bool {
+        self.stopping
+    }
+
+    /// Sets whether the value at the end of a path is being made, and gives
+    /// what it was.
+    pub(crate) fn set_stopping(&mut self, stopping: bool) -> bool {
+        std::mem::replace(&mut self.stopping, stopping)
+    }
+
+    /// Notes a request of the end of a path answered by the `Exited` in
+    /// scope, with the error it is where the end gives none.
+    pub(crate) fn note_stopped(&mut self, error: ElabError) {
+        self.stopped.get_or_insert(error);
+    }
+
+    /// Makes the value at the end of a path with `make`, whose requests an
+    /// `Exited` in scope answers where no token does (`lang.md` 2.6). An
+    /// end that gives no `Exited` and had one answered so is the error of
+    /// that request.
+    pub(crate) fn make_end(
+        &mut self,
+        make: &mut dyn FnMut(&mut Ctx<'s>) -> Elab<TermId>,
+    ) -> Elab<TermId> {
+        let outer = self.stopped.take();
+        let was = std::mem::replace(&mut self.stopping, true);
+        let made = make(self);
+        self.stopping = was;
+        let stopped = std::mem::replace(&mut self.stopped, outer);
+        match (made, stopped) {
+            (Ok(term), Some(error)) if !crate::block::is_exited_end(self, term) => Err(error),
+            (made, _) => made,
+        }
     }
 
     /// Notes an error built short.

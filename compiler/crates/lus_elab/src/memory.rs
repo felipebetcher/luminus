@@ -1094,6 +1094,7 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
         fact: false,
         proposition: false,
         after: None,
+        field: false,
     };
     match crate::tokens::ask_last(ctx, &request) {
         Ok(()) => {}

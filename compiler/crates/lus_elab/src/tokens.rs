@@ -104,6 +104,9 @@ pub struct Request {
     /// the request was made start: each is a candidate too. What the call
     /// itself gave, between `limit` and this, is none.
     pub after: Option<usize>,
+    /// True for a found field of a tuple value: the token is in the value,
+    /// and asked by no call (`lang.md` 2.5).
+    pub field: bool,
 }
 
 /// How a value in scope holds what the search looks at.
@@ -499,7 +502,30 @@ fn at_or_below(ctx: &mut Ctx, lower: &Value, upper: &Value) -> Elab<bool> {
 
 /// Asks one request of the tokens in scope. `rivals` are the other
 /// requests of its call that take a share of the token it asks.
+///
+/// The value at the end of a path that gives an `Exited` is never given: a
+/// found field of its tuple that no token answers is the `match` with no
+/// branch on that `Exited`, as the end is (`lang.md` 2.6). The error is
+/// kept, for an end that turns out to give none.
 fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: Rivals) -> Elab<Asked> {
+    match ask_held(ctx, request, pass, rivals) {
+        Err(ElabError::Plain(diagnostic))
+            if diagnostic.code == codes::NO_ACCESS_HERE && ctx.stopping() && request.field =>
+        {
+            let Some(stopped) = exited_in_scope(ctx, request)? else {
+                return Err(ElabError::Plain(diagnostic));
+            };
+            stopped_answers(ctx, request, stopped)?;
+            ctx.note_stopped(ElabError::Plain(diagnostic));
+            Ok(Asked::Taken)
+        }
+        asked => asked,
+    }
+}
+
+/// Asks one request of the tokens in scope, as [`ask`] does, and fails
+/// where none answers.
+fn ask_held(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: Rivals) -> Elab<Asked> {
     ctx.counts_mut().requests += 1;
     // A request at a step below another of its call waits for it: the one
     // above takes its share of the token first, and this one is cut from
@@ -1247,6 +1273,7 @@ pub fn token_at(
         fact: false,
         proposition: false,
         after: None,
+        field: false,
     };
     let scan = scan_unused(ctx, request.limit, None, request.fact, Some(former.into()))?;
     for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
@@ -1792,6 +1819,7 @@ fn request_here(
         fact: false,
         proposition: false,
         after: None,
+        field: false,
     })
 }
 
@@ -1875,6 +1903,7 @@ fn holds_as(ctx: &mut Ctx, ty: &Value, parts: bool) -> Elab<bool> {
         fact: false,
         proposition: false,
         after: None,
+        field: false,
     };
     let former = Some(former_of(&asked));
     let scan = scan_unused(ctx, request.limit, None, false, former)?;
@@ -2502,6 +2531,71 @@ fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit) -> E
         let fields = candidate.steps.iter().map(|(number, _)| *number).collect();
         let at = ctx.loc(request.origin);
         note_use(ctx, candidate.root, fields, at, request_by(request));
+    }
+    Ok(())
+}
+
+/// The innermost local of the scope of a request whose type is `Exited`,
+/// with that former.
+fn exited_in_scope(ctx: &Ctx, request: &Request) -> Elab<Option<(Lvl, TypeConId)>> {
+    let Some(exited) = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::EffectsExited)
+    else {
+        return Ok(None);
+    };
+    let locals = ctx.locals().get(..request.limit).unwrap_or_default();
+    for local in locals.iter().rev() {
+        if !matches!(local.kind, LocalKind::Bound | LocalKind::Defined(_)) {
+            continue;
+        }
+        if matches!(ctx.force(&local.ty)?, Value::TypeCon(id, _) if id == exited) {
+            return Ok(Some((local.level, exited)));
+        }
+    }
+    Ok(None)
+}
+
+/// Answers a request with the `match` with no branch on an `Exited`, at the
+/// type the request asks: the code that holds the request never runs.
+fn stopped_answers(
+    ctx: &mut Ctx,
+    request: &Request,
+    (stopped, exited): (Lvl, TypeConId),
+) -> Elab<()> {
+    let asked = &ctx.force(&request.ty)?;
+    let no_branch = |ctx: &mut Ctx, depth: Lvl| -> Elab<Term> {
+        let ix = stopped.to_index(depth).ok_or(CoreError::BadId)?;
+        let scrutinee = ctx.add(Term::Var(ix), request.origin);
+        let under = Lvl(depth.0.saturating_add(1));
+        let motive = lus_core::quote::quote(
+            ctx.cx_mut(),
+            under,
+            asked,
+            lus_core::quote::QuoteMode::Folded,
+        )?;
+        let motive_name = ctx.no_name();
+        let store = ctx.cx_mut().store_mut();
+        let branches = store.add_branches(&[]);
+        let id = store.add_match(lus_core::term::MatchData {
+            scrutinee,
+            type_con: Some(exited),
+            motive_name,
+            motive,
+            branches,
+            default: None,
+        });
+        Ok(Term::Match(id))
+    };
+    let here = no_branch(ctx, ctx.depth())?;
+    let here = ctx.add(here, request.origin);
+    let value = ctx.eval(here)?;
+    ctx.unify(request.origin, &value, &request.stands_for)?;
+    let node = no_branch(ctx, request.depth)?;
+    if !ctx.overwrite(request.node, node, request.origin) {
+        return Err(ElabError::Core(CoreError::BadId));
     }
     Ok(())
 }

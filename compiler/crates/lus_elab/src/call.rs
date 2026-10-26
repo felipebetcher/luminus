@@ -216,6 +216,7 @@ fn call(
         inside: from_inside(ctx, callee, fun),
         one_entry: OneEntry::No,
         constructor: false,
+        tuple: false,
     };
     // Whether the result type differs from the one the place asks for at an
     // argument of one and the same former, which is a cast of `lang.md` 3.4
@@ -570,6 +571,9 @@ pub struct Call {
     /// fields of the value it builds, each counted at the class the field
     /// is held at there (`lang.md` 2.4).
     pub constructor: bool,
+    /// True when the entries are those of a tuple value: a token left out
+    /// is a found field of the tuple (`lang.md` 2.5).
+    pub tuple: bool,
 }
 
 /// The one entry of a tuple value. It gives one field of the tuple, of any
@@ -632,6 +636,7 @@ pub fn match_tuple(
             (true, false) => OneEntry::Named,
             (false, _) => OneEntry::No,
         },
+        tuple: true,
         ..Call::default()
     };
     match_entries(ctx, binders, args, origin, "this tuple", &call, None)
@@ -1315,6 +1320,7 @@ fn requests(
             fact,
             proposition,
             after: None,
+            field: call.tuple && binder.role == Role::Found,
         });
     }
     Ok(())
@@ -1495,6 +1501,7 @@ pub fn apply_binders(
         inside: false,
         one_entry: OneEntry::No,
         constructor: false,
+        tuple: false,
     };
     let asked_before = ctx.requests_len();
     let waiting = ctx.deferred_casts();

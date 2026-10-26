@@ -1849,11 +1849,14 @@ branch ends that way never returns itself, and excuses what all of them
 leave unused.
 
 **A path that gives an `Exited`.** The end of a path whose value is an
-`Exited`, or a constructor one of whose fields is one, is such an end:
-`.Error(reason = exit(status = 1))`, or `reason` after `.Error(reason)`.
-`exit` never returns, and nothing else gives an `Exited` (section 4.2), so
-control never gets there. Its value is made, and what making it reads
-counts; then the values used once, the tokens and the cells of the locals
+`Exited`, or holds one in a field of its tuples and constructors at any
+depth, is such an end: `.Error(reason = exit(status = 1))`, `reason` after
+`.Error(reason)`, or `(result = .Error(reason))`. `exit` never returns, and
+nothing else gives an `Exited` (section 4.2), so control never gets there.
+Its value is made, and what making it reads counts: a call in it runs
+first, and is given what it asks. The value itself is never given, so a
+token it asks, a found field of its tuple, that no token answers is owed to
+no one. Then the values used once, the tokens and the cells of the locals
 in scope there are excused, as at a `match` with no branches. The end of a
 path is the last expression of a block, of a branch and of a branch after
 `else`, and an exit of a loop (section 2.14). An `Exited` anywhere else is
@@ -6455,8 +6458,26 @@ main = function (host: Host) -> Exited {
 So a signature that names no `Exited` never stops the program. A path that
 gives an `Exited` never gets to its end, and leaves what it holds there
 (section 2.6). No `.Error` of an `Exited` is ever built: `Result(T, Exited)`
-has the layout of `T` (section 5). A thread gives back what `spawn` asks,
-so only the thread of `main` stops the program.
+has the layout of `T` (section 5).
+
+A thread stops the program the same way. Its result says so: `R(state)` is
+a `Result(T, Exited)`, which `join` gives to the thread that joins, and that
+thread passes the `.Error` up as from any call. On the path that stops, `run` gives back neither
+its `Host`, which `exit` took, nor its `Mask`: the path never gets to its
+end, and the fields its tuple asks are owed to no one (section 2.6).
+
+```
+Summed = function (state: Half) -> Type { Result((total: u64, read: Access(state.values, state.items)), Exited) };
+
+sum_half = function (state: Half, thread: ThreadId, host: Host, root: Mask(thread, .Top))
+    -> (host, root, result: Summed(state)) {
+    (values) = state;
+    .Ok(value = (total)) = sum_of(values, count = 4) else {
+        .Error(reason) { (result = .Error(reason)) }   // no `host`, no `root`
+    };
+    (result = .Ok(value = (total)))
+};
+```
 
 **`Heap`.** `Heap` is the state of `malloc`, the allocator of the library
 (section 4.7). It is a token with no index, data of `memory.lus`, `pub Heap =
@@ -6801,7 +6822,8 @@ pub extern join: function (R: Type, thread: Thread(R)) -> R;
   the other. So the work is done either way: `mutex_counter.lus`,
   `flag.lus` and `arc_shared.lus` go on there.
 - The thread has a `Host` and a `Mask` at `.Top` of its own (section 4.8),
-  which `run` takes and gives back. They end with the thread. A thread that
+  which `run` takes and gives back, but on a path that stops the program
+  (above). They end with the thread. A thread that
   allocates opens its own `Heap` from its `Host`. There is one `malloc`
   behind every `Heap`, so a cell that a thread allocated and gave back in
   its result, with its access and its `Alloc`, is freed under the `Heap` of
@@ -9951,7 +9973,7 @@ Rosetta Code. The C file is what the compiled loop is measured against.
 | `tagged.lus` | a tag in the low bit of an address, proved free (section 2.10) |
 | `words.lus` | a `u64` read as eight bytes, and read as a `u64` again (section 2.10) |
 | `files.lus` | C's files, through two declared functions (below) |
-| `halves.lus` | the two halves of an array, summed by `main` and by a thread it makes, and by `main` alone where `spawn` gives the state back (section 4.2) |
+| `halves.lus` | the two halves of an array, summed by `main` and by a thread it makes, and by `main` alone where `spawn` gives the state back; a sum that does not fit stops the program from the thread that finds it (section 4.2) |
 | `flag.lus` | a flag that one thread sets when it ends, and that another waits for (section 4.10) |
 | `mutex_counter.lus` | two threads that add one to a counter, under a mutex with a ticket for each; main, with both tickets back, ends the mutex with no test (section 4.10) |
 | `arc_shared.lus` | one value, shared by four threads through an `Arc` (section 4.10) |

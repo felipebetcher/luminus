@@ -12,9 +12,10 @@
 // that it is the state that was given. So the access in it is the access to
 // the first half, and main sums that half too.
 //
-// A sum that does not fit a u64 is `.None`, and main stops there. A thread
-// gives back what spawn's type says, so only main stops the program: it gives
-// the Exited that `exit` gives (lang.md 4.2).
+// A sum that does not fit a u64 stops the program, in whichever thread finds
+// it. Each says so in its result: `sum_of` gives a Result of an Exited, the
+// new thread gives it in its result, and main passes the `.Error` of the join
+// up as it passes its own (lang.md 4.2).
 //
 // The program exits with the sum, 36.
 
@@ -27,7 +28,8 @@ threads = std.threads;
 // The sum of the cells of an array, through any part of the access to it.
 // `long` says that the items are as many as the cells: the content of an array
 // owes its length (lang.md 2.10). Nothing bounds the cells, so the sum is
-// checked: one that does not fit a u64 is `.None`.
+// checked: one that does not fit a u64 ends the program. The Host is captured
+// by the loop for that, and comes back as it was where the loop ends.
 sum_of = function (
     n: Nat,
     items: List(u64),
@@ -36,13 +38,14 @@ sum_of = function (
     read: Access(values, items),
     count: u64,
     count_ok: Eq(nat(count), n),
-) -> (total: Option(u64), read) {
+    host: Host,
+) -> Result((total: u64, read: Access(values, items), host: Host), Exited) {
     loop (i: u64 = 0, total: u64 = 0) {
         .Yes = i < count else {
-            .No { (total = .Some(value = total)) }
+            .No { .Ok(value = (total)) }
         };
         .Ok(value = (sum = next)) = add_checked(a = total, b = values[i]) else {
-            .Error { (total = .None) }
+            .Error { .Error(reason = exit(status = 1)) }
         };
         self(i = i + 1, total = next)
     }
@@ -57,17 +60,22 @@ Half = (
     read: Access(values, items),
 );
 
-// What it gives back: the sum, and the access as it took it.
+// What it gives back: the sum, and the access as it took it, or the Exited
+// of a sum that does not fit.
 Summed = function (state: Half) -> Type {
-    (total: Option(u64), read: Access(state.values, state.items))
+    Result((total: u64, read: Access(state.values, state.items)), Exited)
 };
 
+// Where the sum stops the program, the Host and the Mask are not given back:
+// that path never gets to its end (lang.md 2.6).
 sum_half = function (state: Half, thread: ThreadId, host: Host, root: Mask(thread, .Top))
     -> (host, root, result: Summed(state)) {
     // The access goes into scope with no name.
     (values) = state;
-    (total) = sum_of(values, count = 4);
-    (result = (total))
+    .Ok(value = (total)) = sum_of(values, count = 4) else {
+        .Error(reason) { (result = .Error(reason)) }
+    };
+    (result = .Ok(value = (total)))
 };
 
 main = function (host: Host) -> Exited {
@@ -76,29 +84,36 @@ main = function (host: Host) -> Exited {
     (piece = right) = memory.slice(at = data.ref, from = 4, count = 4);
     // The access to `data` is cut at 4 where the state asks the access to
     // `left`. Each branch leaves the two ranges in scope, as it found them.
-    sums: (a: Option(u64), b: Option(u64)) = match threads.spawn(state = (values = left), run = sum_half) {
+    summed: Result((a: u64, b: u64), Exited) = match threads.spawn(state = (values = left), run = sum_half) {
         .Ok(value = worker) {
             // main sums its half while the thread sums the other.
-            (total = b) = sum_of(values = right, count = 4);
-            (total = a) = threads.join(thread = worker);
-            (a, b)
+            .Ok(value = (total = b)) = sum_of(values = right, count = 4) else {
+                .Error(reason) { .Error(reason) }
+            };
+            .Ok(value = (total = a)) = threads.join(thread = worker) else {
+                .Error(reason) { .Error(reason) }
+            };
+            .Ok(value = (a, b))
         }
         .Error(reason = (back, same = same)) {
             // No thread was made. `back` is the state that was given, so its
             // access is the access to `left`: the fields of `back` are the
             // ones of that state.
             (values) = back;
-            (total = a) = sum_of(values, count = 4);
-            (total = b) = sum_of(values = right, count = 4);
-            (a, b)
+            .Ok(value = (total = a)) = sum_of(values, count = 4) else {
+                .Error(reason) { .Error(reason) }
+            };
+            .Ok(value = (total = b)) = sum_of(values = right, count = 4) else {
+                .Error(reason) { .Error(reason) }
+            };
+            .Ok(value = (a, b))
         }
     };
     // The two ranges are here, and the access to `data` is mended where the
     // write asks it.
     mut data[0] = 0;
-    .Some(value = a) = sums.a else { .None { exit(status = 1) } };
-    .Some(value = b) = sums.b else { .None { exit(status = 1) } };
-    .Ok(value = (sum = total)) = add_checked(a, b) else {
+    .Ok(value = sums) = summed else { .Error(reason) { reason } };
+    .Ok(value = (sum = total)) = add_checked(a = sums.a, b = sums.b) else {
         .Error { exit(status = 1) }
     };
     exit(status = total)

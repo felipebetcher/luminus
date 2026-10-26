@@ -33,6 +33,11 @@ pub extern Thread: function (R: Type) -> 1 Type;
 // that thread at .Top, and gives both back: they end with the thread. A thread that
 // allocates opens its own Heap from its Host.
 //
+// A thread that may stop the program says so in its result: `R(state)` is a
+// Result of an Exited, and the joining thread passes its `.Error` up. On the
+// path that stops, `run` gives back neither the Host nor the Mask: that path
+// never gets to its end (lang.md 2.6 and 4.2).
+//
 // The result type is a family over the state, `R(state)`, so a token that
 // comes back speaks of the address that went in: an access in the result is
 // `Access(state.values, ...)`. The type of the state mentions no Mask and no
