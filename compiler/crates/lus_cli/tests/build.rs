@@ -420,12 +420,8 @@ fn dump_rir_is_its_snapshot(name: String) {
     let (status, out, err) = call(&["dump", "rir", "--root", &std, "--root", &examples, &file]);
     assert_eq!(status, 0, "{name}: status {status}\n{err}");
     assert!(err.is_empty(), "{name}: {err}");
-    let path = cases_dir().join(format!("{name}.rir"));
-    // A program that has no snapshot yet gets one only when it is blessed;
-    // the others are compared.
-    if path.is_file() || std::env::var_os("LUS_BLESS").is_some() {
-        snapshot(&path, &out);
-    }
+    // A program with no snapshot fails, as one whose snapshot differs does.
+    snapshot(&cases_dir().join(format!("{name}.rir")), &out);
 }
 
 /// The programs that spawn a thread and have a path of their own where no
