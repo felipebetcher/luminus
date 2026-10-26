@@ -829,6 +829,11 @@ struct Finder<'p> {
     /// For each binder in scope, the value a `let` bound it to, under the
     /// binders before it.
     defined: Vec<Option<TermId>>,
+    /// For each binder in scope that a branch of a `match` on a tuple bound,
+    /// the level of the variable the `match` takes apart and the number of
+    /// the field: in the branch that variable is the tuple of its fields
+    /// (`lang.md` 2.6).
+    field_of: Vec<Option<(usize, u32)>>,
 }
 
 impl Finder<'_> {
@@ -863,6 +868,20 @@ impl Finder<'_> {
                 _ => None,
             };
             self.defined.extend(under.iter().map(|_| value));
+            self.field_of.resize(base, None);
+            let taken_apart = match (node, slot) {
+                (Term::Match(id), Slot::Branch(at) | Slot::Hypothesis(at, _)) => {
+                    tuple_taken_apart(store, id, at, base)
+                }
+                _ => None,
+            };
+            self.field_of
+                .extend((0..under.len()).map(|number| match taken_apart {
+                    Some((level, fields)) if number < fields => {
+                        Some((level, u32::try_from(number).unwrap_or(u32::MAX)))
+                    }
+                    _ => None,
+                }));
             self.took.resize(base, None);
             self.took.extend(under.iter().map(|_| None));
             if let Some(last) = self.took.last_mut()
@@ -879,6 +898,7 @@ impl Finder<'_> {
             scope.truncate(base);
             self.took.truncate(base);
             self.defined.truncate(base);
+            self.field_of.truncate(base);
             self.sized.retain(|(depth, _, _)| *depth <= base);
         }
     }
@@ -1188,10 +1208,11 @@ impl Finder<'_> {
         let (a, at_a) = through(first);
         let (b, at_b) = through(second);
         let by = |outer: usize, inner: usize| u32::try_from(inner - outer).unwrap_or(u32::MAX);
+        let fields = &self.field_of;
         if at_a <= at_b {
-            same_lifted(store, a, b, by(at_a, at_b), 0)
+            same_lifted(store, fields, (a, at_a), b, by(at_a, at_b), 0)
         } else {
-            same_lifted(store, b, a, by(at_b, at_a), 0)
+            same_lifted(store, fields, (b, at_b), a, by(at_b, at_a), 0)
         }
     }
 
@@ -1592,6 +1613,25 @@ fn runtime_use(program: &Program, term: TermId, var: u32, skip: Option<u32>) -> 
     })
 }
 
+/// The level of the variable a branch of a `match` on a tuple takes apart,
+/// with the number of its fields, where the `match` stands at `depth`.
+fn tuple_taken_apart(
+    store: &TermStore,
+    id: lus_core::ids::MatchId,
+    at: usize,
+    depth: usize,
+) -> Option<(usize, usize)> {
+    let data = store.match_data(id)?;
+    let branch = store.branches(data.branches).get(at)?;
+    if branch.ctor.is_some() {
+        return None;
+    }
+    let Some(Term::Var(ix)) = store.term(data.scrutinee) else {
+        return None;
+    };
+    Some((depth.checked_sub(ix.0 as usize + 1)?, fields(store, branch)))
+}
+
 /// True of a type whose former surely holds something of the program: a
 /// declared type of class `*`, `1` or `tracked`, a declared function to
 /// such a sort, or a tuple type with such a field that is not written `0`.
@@ -1698,10 +1738,39 @@ fn length_computes(program: &Program, list: TermId) -> bool {
 /// Two terms that are the same tree, the first written `by` binders further
 /// out than the second: a variable free in the first, past the `under`
 /// binders it opens itself, is the one `by` higher in the second.
-fn same_lifted(store: &TermStore, outer: TermId, inner: TermId, by: u32, under: u32) -> bool {
+fn same_lifted(
+    store: &TermStore,
+    fields: &[Option<(usize, u32)>],
+    (outer, depth): (TermId, usize),
+    inner: TermId,
+    by: u32,
+    under: u32,
+) -> bool {
     let (Some(a), Some(b)) = (store.term(outer), store.term(inner)) else {
         return false;
     };
+    // A field of a variable that a `match` on a tuple took apart, and the
+    // binder of that field in its branch, are one value there (`lang.md`
+    // 2.6). `at` is the depth the term stands at.
+    let field = |term: Term, at: usize| {
+        let free = |ix: lus_core::ids::Ix| {
+            (ix.0 >= under)
+                .then(|| at.checked_sub(ix.0 as usize + 1))
+                .flatten()
+        };
+        match term {
+            Term::Proj(base, number, _) => match store.term(base)? {
+                Term::Var(ix) => Some((free(ix)?, number)),
+                _ => None,
+            },
+            Term::Var(ix) => fields.get(free(ix)?).copied().flatten(),
+            _ => None,
+        }
+    };
+    let at = depth + under as usize;
+    if let (Some(x), Some(y)) = (field(a, at), field(b, at + by as usize)) {
+        return x == y;
+    }
     // A list given for an array is that list, of its length (`lang.md`
     // 2.10), on either side.
     let sized = |term: Term| match term {
@@ -1712,10 +1781,10 @@ fn same_lifted(store: &TermStore, outer: TermId, inner: TermId, by: u32, under: 
         _ => None,
     };
     if let Some(list) = sized(a) {
-        return same_lifted(store, list, inner, by, under);
+        return same_lifted(store, fields, (list, depth), inner, by, under);
     }
     if let Some(list) = sized(b) {
-        return same_lifted(store, outer, list, by, under);
+        return same_lifted(store, fields, (outer, depth), list, by, under);
     }
     let shallow = match (a, b) {
         (Term::Var(x), Term::Var(y)) => {
@@ -1747,7 +1816,7 @@ fn same_lifted(store: &TermStore, outer: TermId, inner: TermId, by: u32, under: 
             .zip(&right_parts)
             .all(|((_, x, opened), (_, y, _))| {
                 let opened = u32::try_from(opened.len()).unwrap_or(u32::MAX);
-                same_lifted(store, *x, *y, by, under + opened)
+                same_lifted(store, fields, (*x, depth), *y, by, under + opened)
             })
 }
 
@@ -1935,6 +2004,7 @@ fn mutants(program: &Program) -> Vec<Mutant> {
             erased: 0,
             keys: own_keys(store, body),
             defined: Vec::new(),
+            field_of: Vec::new(),
         };
         finder.walk(body, &mut Vec::new(), &mut Vec::new());
         out.extend(finder.out);
