@@ -853,17 +853,30 @@ impl Body {
         Ok(())
     }
 
-    /// Sends the jump that ends a block to another block, with the same
-    /// arguments. A block that does not end in a jump is refused.
+    /// Sends the jump or the tail call that ends a block to another block,
+    /// with the same arguments. A block that ends otherwise is refused.
     pub fn redirect(&mut self, block: BlockId, to: BlockId) -> Result<(), BuildError> {
         self.check_block(to)?;
-        match self.ends.get_mut(block.index() as usize) {
-            Some(Some(End::Jump { to: target, .. })) => {
-                *target = to;
-                Ok(())
+        let Some(Some(end)) = self.ends.get_mut(block.index() as usize) else {
+            return Err(unknown("jump", block.index()));
+        };
+        match end {
+            End::Jump { to: target, .. } => *target = to,
+            End::TailCall { args, .. } => {
+                let args = std::mem::take(args);
+                *end = End::Jump { to, args };
             }
-            _ => Err(unknown("jump", block.index())),
+            _ => return Err(unknown("jump", block.index())),
         }
+        Ok(())
+    }
+
+    /// The types of the parameters of a block.
+    pub fn param_types(&self, block: BlockId) -> Result<Vec<Ty>, BuildError> {
+        self.blocks
+            .get(block.index() as usize)
+            .map(|made| made.params.iter().map(|(_, ty)| *ty).collect())
+            .ok_or_else(|| unknown("block", block.index()))
     }
 
     /// Gives the function its facts. They are one entry for each parameter, or

@@ -1,0 +1,38 @@
+// A function that calls itself in tail position from three places.
+//
+// A call of `self` in tail position is a jump (lang.md 5), so 90,000 calls
+// take no more stack than one. The local function takes the bound it counts
+// to, since it captures no runtime variable, and a fuel, since it recurses on
+// a number.
+//
+// Two calls of three count, so the function gives 60,000, which is 96 as an
+// exit status.
+
+(Host, exit) = std.effects;
+
+turns = function (n: u64) -> u64 {
+    go = function (
+        n: u64,
+        i: u64,
+        found: u64,
+        found_ok: Le(nat(found), nat(i)),
+        fuel: Acc(Lt, sub(nat(n), nat(i))) = wf_nat(),
+    ) -> u64 {
+        .Yes = i < n else { .No { found } };
+        match i % 3 == 0 {
+            .Yes { self(n, i = i + 1, found = found + 1, fuel = fuel.below(_)) }
+            .No {
+                match i % 3 == 1 {
+                    .Yes { self(n, i = i + 1, found, fuel = fuel.below(_)) }
+                    .No { self(n, i = i + 1, found = found + 1, fuel = fuel.below(_)) }
+                }
+            }
+        }
+    };
+    go(n, i = 0, found = 0)
+};
+
+main = function (host: Host) -> (host) {
+    inputs: Array(u64, 1) = [90000];
+    exit(status = turns(n = inputs[0]));
+};

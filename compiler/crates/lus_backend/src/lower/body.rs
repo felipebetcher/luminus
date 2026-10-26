@@ -20,11 +20,14 @@
 //! it is walked: the runtime IR has no block that the entry does not
 //! reach.
 //!
-//! **One back edge.** The first call of a loop's name jumps to its header.
-//! A second one makes a block that takes the header's parameters and jumps
-//! to it, and sends the first jump there too, as every later one goes. A
-//! loop then has one back edge, as a `for` of C has: the turns that differ
-//! meet before the next, and LLVM finds a step it can count and vectorize.
+//! **One back edge.** The first call of a loop's name jumps to its header,
+//! and the first tail call of a function to itself is a tail call. A second
+//! one makes a block that takes the parameters of the header or of the
+//! function and goes there, and sends the first there too, as every later
+//! one goes. A loop then has one back edge, as a `for` of C has, and so has
+//! the loop LLVM makes of a function's tail calls to itself: the turns that
+//! differ meet before the next, and LLVM finds a step it can count and
+//! vectorize.
 //!
 //! **Erasure.** An argument whose binder is erased is not lowered. One whose
 //! binder is named at runtime but has no size is lowered for what it does
@@ -605,8 +608,6 @@ enum SelfCall {
     /// The name of a `loop`: a jump to its header.
     Loop {
         header: BlockId,
-        /// The types of the header's parameters.
-        params: Vec<Ty>,
         presences: Vec<Presence>,
         /// How many leaves each state has by its type.
         sizes: Vec<usize>,
@@ -692,14 +693,23 @@ struct Walk<'b> {
     func: Option<FuncId>,
     /// `memmove`, once a value is written into a slot it may come from.
     moves: Option<SymbolId>,
-    /// The back edge of each loop that has one so far, by its header.
+    /// Where each loop goes round from, by its header, and the function's
+    /// tail calls to itself, by the entry.
     latches: BTreeMap<BlockId, Latch>,
 }
 
-/// Where a loop goes round from.
+/// Where a block goes round to: the header of a loop, or the start of the
+/// function, by a tail call of it.
+#[derive(Clone, Copy, Debug)]
+enum Round {
+    Loop(BlockId),
+    Itself(FuncId),
+}
+
+/// Where a loop or a function goes round from.
 #[derive(Clone, Copy, Debug)]
 enum Latch {
-    /// One block jumps to the header.
+    /// One block goes round, straight.
     One(BlockId),
     /// Several do, through this block.
     Made(BlockId),
@@ -1021,41 +1031,61 @@ impl<'b> Walk<'b> {
         level < self.base
     }
 
-    /// Where the open block goes round to the header of a loop: the header
-    /// for the first jump, a block before it once there are two.
-    fn back_edge(
+    /// Ends the open block by going round with these arguments: straight
+    /// for the first block that does, through one block for all of them
+    /// once there are two.
+    fn go_round(
         &mut self,
-        header: BlockId,
-        params: &[Ty],
+        round: Round,
+        args: Vec<ValueId>,
         origin: Origin,
-    ) -> Result<BlockId, LowerError> {
+    ) -> Result<(), LowerError> {
+        let key = match round {
+            Round::Loop(header) => header,
+            Round::Itself(_) => BlockId::new(0),
+        };
+        let with_args = |args: Vec<ValueId>| match round {
+            Round::Loop(header) => End::Jump { to: header, args },
+            Round::Itself(func) => End::TailCall { func, args },
+        };
         let from = self
             .block
-            .ok_or_else(|| internal(origin, "a jump to a loop with no block open"))?;
-        let first = match self.latches.get(&header) {
+            .ok_or_else(|| internal(origin, "a block goes round with no block open"))?;
+        let latch = match self.latches.get(&key).copied() {
             None => {
-                self.latches.insert(header, Latch::One(from));
-                return Ok(header);
+                self.latches.insert(key, Latch::One(from));
+                return self.end(with_args(args), origin);
             }
-            Some(Latch::Made(latch)) => return Ok(*latch),
-            Some(Latch::One(first)) => *first,
+            Some(Latch::Made(latch)) => latch,
+            Some(Latch::One(first)) => {
+                let lost = |_| internal(origin, "the runtime IR lost a block");
+                let params = self.body.param_types(key).map_err(lost)?;
+                let (latch, values) = self.new_block(&params, origin)?;
+                self.body.at(latch).map_err(lost)?;
+                self.body
+                    .end(self.leaves.builder().program(), with_args(values))
+                    .map_err(|_| internal(origin, "the runtime IR refused the end of a block"))?;
+                self.body.redirect(first, latch).map_err(lost)?;
+                self.body.at(from).map_err(lost)?;
+                self.latches.insert(key, Latch::Made(latch));
+                latch
+            }
         };
-        let lost = |_| internal(origin, "the runtime IR lost a block");
-        let (latch, values) = self.new_block(params, origin)?;
-        self.body.at(latch).map_err(lost)?;
-        self.body
-            .end(
-                self.leaves.builder().program(),
-                End::Jump {
-                    to: header,
-                    args: values,
-                },
-            )
-            .map_err(|_| internal(origin, "the runtime IR refused the end of a block"))?;
-        self.body.redirect(first, latch).map_err(lost)?;
-        self.body.at(from).map_err(lost)?;
-        self.latches.insert(header, Latch::Made(latch));
-        Ok(latch)
+        self.end(End::Jump { to: latch, args }, origin)
+    }
+
+    /// Ends the open block by a tail call. One of the function to itself
+    /// goes round as a loop does.
+    fn tail_call(
+        &mut self,
+        func: FuncId,
+        args: Vec<ValueId>,
+        origin: Origin,
+    ) -> Result<(), LowerError> {
+        if self.func == Some(func) {
+            return self.go_round(Round::Itself(func), args, origin);
+        }
+        self.end(End::TailCall { func, args }, origin)
     }
 
     fn self_call(&self, level: Lvl) -> Option<SelfCall> {
@@ -3378,7 +3408,7 @@ impl<'a> Lowering<'a> {
             flat.push(slot);
         }
         if tail_call {
-            w.end(End::TailCall { func, args: flat }, origin)?;
+            w.tail_call(func, flat, origin)?;
             return Ok(Vec::new());
         }
         let returned = w.op(Op::Call { func, args: flat }, origin)?;
@@ -3823,7 +3853,6 @@ impl<'a> Lowering<'a> {
         match call {
             SelfCall::Loop {
                 header,
-                params,
                 presences,
                 sizes,
                 slots,
@@ -3841,8 +3870,7 @@ impl<'a> Lowering<'a> {
                 check_sizes(lowered.iter().map(Vec::len), &sizes, origin)?;
                 let flat: Vec<ValueId> = lowered.into_iter().flatten().collect();
                 let args = self.write_states(w, &flat, &slots, origin)?;
-                let to = w.back_edge(header, &params, origin)?;
-                w.end(End::Jump { to, args }, origin)?;
+                w.go_round(Round::Loop(header), args, origin)?;
                 Ok(Vec::new())
             }
             SelfCall::Function {
@@ -3883,7 +3911,7 @@ impl<'a> Lowering<'a> {
                 let passed = self.out_slots(w, &outs, tail_call, origin)?;
                 flat.extend(passed.iter().map(|(_, address)| *address));
                 if tail_call {
-                    w.end(End::TailCall { func, args: flat }, origin)?;
+                    w.tail_call(func, flat, origin)?;
                     return Ok(Vec::new());
                 }
                 let leaves = w.op(Op::Call { func, args: flat }, origin)?;
@@ -5330,7 +5358,6 @@ impl<'a> Lowering<'a> {
             level,
             SelfCall::Loop {
                 header,
-                params: flat,
                 presences,
                 sizes,
                 slots,
