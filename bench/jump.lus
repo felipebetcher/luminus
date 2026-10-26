@@ -1,0 +1,211 @@
+// jump.lus
+// Pointer jumping: 1,000 rounds over 65,536 nodes, each with a successor and
+// a weight. A round gives each node the weight of its own and of its
+// successor, and the successor of its successor, as list ranking does: after
+// k rounds a node holds the sum of the 2^k weights on its path and the node
+// 2^k steps on. A round reads two arrays and writes two others, and the
+// rounds swap them.
+//
+// What the types say and C does not: the four arrays are apart, and a
+// successor read from memory is a node. The read at a successor is a gather,
+// at an index that is no function of the turn, so LLVM can bound neither it
+// nor its distance from the writes, and C's loop, over two halves of one
+// block, stays scalar. Here the two arrays a round reads are `noalias`
+// (lang.md 4.6), and the loop is vectorized. `restrict` on them would say it
+// in C.
+
+memory = std.memory;
+(Ref, Access, Heap) = std.memory;
+(Host, abort, open_heap, close_heap) = std.effects;
+data = bench.data;
+report = bench.report;
+
+// A successor: a node, below `n`. The bound is erased, and a link is one word.
+Link = function (n: Nat) -> Type {
+    (to: u64, to_ok: Lt(nat(to), n))
+};
+
+// `count` successors from `seed`, whole. The loop is the one of data.lus.
+links = function (
+    count: u64,
+    some: Lt(0, nat(count)),
+    values: Ref(Array(Link(nat(count)), nat(count))),
+    access: Access(values, [.Uninit; nat(count)]),
+    seed: u64,
+) -> (cells: 0 Array(Link(nat(count)), nat(count)), filled: Filled(cells), access: Access(values, cells)) {
+    loop (
+        i: u64 = 0,
+        x = seed,
+        xs: List(Link(nat(count))) = .Nil,
+        xs_ok: Eq(nat(i), length(xs)),
+        i_ok: Le(nat(i), nat(count)),
+        cells: 0 Array(Link(nat(count)), nat(count)),
+        cells_ok: Eq(cells, append(contents(xs), [.Uninit; sub(nat(count), nat(i))]), T = List(Content(Link(nat(count))))),
+        access: Access(values, cells),
+    ) {
+        .Yes = i < count else {
+            .No {
+                spare = data.no_spare(_, cells = contents(xs), k = sub(nat(count), nat(i)));
+                filled: Filled(cells) = data.filled_of(xs, _, trans(cells_ok, spare), _);
+                (cells)
+            }
+        };
+        y = data.next(x);
+        high = y >> 33;
+        to = high % count;
+        below = data.rem_below(nat(high), nat(count), some);
+        value: Link(nat(count)) = (to);
+        mut values[i] = value;
+        after = i + 1;
+        grown = length_append(xs, .Cons(value, .Nil));
+        added = data.snoc_at(xs, value, _, _, i = nat(i), spare = sub(nat(count), nat(i)), rest = sub(nat(count), nat(after)));
+        step = cong(function (c) { update(c, nat(i), .Init(value)) }, cells_ok, A = List(Content(Link(nat(count)))), B = List(Content(Link(nat(count)))));
+        self(i = after, x = y, xs = snoc(xs, value), cells_ok = trans(step, added))
+    }
+};
+
+// One round: from the weights and successors of `weight` and `next`, those of
+// `weight2` and `next2`.
+round = function (
+    count: u64,
+    weight: Ref(Array(u64, nat(count))),
+    w: 0 Array(u64, nat(count)),
+    w_filled: Filled(w),
+    w_read: Access(weight, w),
+    next: Ref(Array(Link(nat(count)), nat(count))),
+    s: 0 Array(Link(nat(count)), nat(count)),
+    s_filled: Filled(s),
+    s_read: Access(next, s),
+    weight2: Ref(Array(u64, nat(count))),
+    w2: 0 Array(u64, nat(count)),
+    w2_filled: Filled(w2),
+    w2_access: Access(weight2, w2),
+    next2: Ref(Array(Link(nat(count)), nat(count))),
+    s2: 0 Array(Link(nat(count)), nat(count)),
+    s2_filled: Filled(s2),
+    s2_access: Access(next2, s2),
+) -> (
+    w_read,
+    s_read,
+    w2: 0 Array(u64, nat(count)),
+    w2_filled: Filled(w2),
+    w2_access: Access(weight2, w2),
+    s2: 0 Array(Link(nat(count)), nat(count)),
+    s2_filled: Filled(s2),
+    s2_access: Access(next2, s2),
+) {
+    loop (
+        i: u64 = 0,
+        w2: 0 Array(u64, nat(count)),
+        w2_filled: Filled(w2),
+        w2_access: Access(weight2, w2),
+        s2: 0 Array(Link(nat(count)), nat(count)),
+        s2_filled: Filled(s2),
+        s2_access: Access(next2, s2),
+    ) {
+        .Yes = i < count else { .No { (w2 = w2, s2 = s2) } };
+        (to = k) = next[i];
+        mut weight2[i] = add_wrap(a = weight[i], b = weight[k]).sum;
+        mut next2[i] = next[k];
+        self(i = i + 1)
+    }
+};
+
+// `turns` turns over `count` nodes, and the weight of one node after each,
+// added up.
+jumps = function (
+    host: Host,
+    state: Heap,
+    count: u64,
+    some: Lt(0, nat(count)),
+    small: Lt(nat(count), pow2(32)),
+    turns: u64,
+) -> (host, state, total: u64) {
+    // Each block holds two generations, one in each half.
+    size = 2 * count;
+    .Some(value = (at = weights)) = memory.alloc_array(count = size, T = u64).made else {
+        .None { match abort(status = 1) { } }
+    };
+    .Some(value = (at = successors)) = memory.alloc_array(count = size, T = Link(nat(count))).made else {
+        .None { match abort(status = 1) { } }
+    };
+    (piece = weight) = memory.slice(at = weights, from = 0, count);
+    (piece = weight2) = memory.slice(at = weights, from = count, count);
+    (piece = next) = memory.slice(at = successors, from = 0, count);
+    (piece = next2) = memory.slice(at = successors, from = count, count);
+    // The search cuts a block at `count` and holds the rest with
+    // `size - count` cells, which it does not compare with `count`: the rest
+    // is cut again here, and the law of offsets says where its first range is.
+    (right = upper_weights) = memory.cut(at = weights, k = nat(count));
+    memory.cut(at = memory.at_offset(weights, nat(count), count = sub(nat(size), nat(count))), k = nat(count), access = upper_weights);
+    weights_law = memory.offset_of_offset(weights, nat(count), sub(nat(size), nat(count)), 0, nat(count));
+    (right = upper_successors) = memory.cut(at = successors, k = nat(count));
+    memory.cut(at = memory.at_offset(successors, nat(count), count = sub(nat(size), nat(count))), k = nat(count), access = upper_successors);
+    successors_law = memory.offset_of_offset(successors, nat(count), sub(nat(size), nat(count)), 0, nat(count));
+    (cells = w1, filled = w1_filled) = data.random_u64(count, values = weight2, seed = 2);
+    (cells = w0, filled = w0_filled) = data.random_u64(count, values = weight, seed = 1);
+    (cells = s1, filled = s1_filled) = links(count, values = next2, seed = 4);
+    (cells = s0, filled = s0_filled) = links(count, values = next, seed = 3);
+    // A turn is two rounds: from the low halves to the high ones, and back.
+    // The accesses change, so they are states, and leave the loop in its
+    // value (lang.md 2.14).
+    done: (
+        total: u64,
+        w: 0 Array(u64, nat(count)),
+        w_access: Access(weight, w),
+        s: 0 Array(Link(nat(count)), nat(count)),
+        s_access: Access(next, s),
+        w2: 0 Array(u64, nat(count)),
+        w2_access: Access(weight2, w2),
+        s2: 0 Array(Link(nat(count)), nat(count)),
+        s2_access: Access(next2, s2),
+    ) = loop (
+        r: u64 = 0,
+        total: u64 = 0,
+        w: 0 Array(u64, nat(count)) = w0,
+        w_filled: Filled(w) = w0_filled,
+        w_access: Access(weight, w),
+        s: 0 Array(Link(nat(count)), nat(count)) = s0,
+        s_filled: Filled(s) = s0_filled,
+        s_access: Access(next, s),
+        w2: 0 Array(u64, nat(count)) = w1,
+        w2_filled: Filled(w2) = w1_filled,
+        w2_access: Access(weight2, w2),
+        s2: 0 Array(Link(nat(count)), nat(count)) = s1,
+        s2_filled: Filled(s2) = s1_filled,
+        s2_access: Access(next2, s2),
+    ) {
+        .Yes = r < turns else { .No { (total, w = w, s = s, w2 = w2, s2 = s2) } };
+        (w2 = high_w, w2_filled = high_w_filled, s2 = high_s, s2_filled = high_s_filled) = round(
+            count, weight, next, weight2, next2,
+            w = w, w_filled = w_filled, s = s, s_filled = s_filled,
+            w2 = w2, w2_filled = w2_filled, s2 = s2, s2_filled = s2_filled,
+        );
+        (w2 = low_w, w2_filled = low_w_filled, s2 = low_s, s2_filled = low_s_filled) = round(
+            count, weight = weight2, next = next2, weight2 = weight, next2 = next,
+            w = high_w, w_filled = high_w_filled, s = high_s, s_filled = high_s_filled,
+            w2 = w, w2_filled = w_filled, s2 = s, s2_filled = s_filled,
+        );
+        at = r % count;
+        inside = data.rem_below(nat(r), nat(count), some);
+        seen = weight[at];
+        self(
+            r = r + 1,
+            total = add_wrap(a = total, b = seen).sum,
+            w = low_w, w_filled = low_w_filled, s = low_s, s_filled = low_s_filled,
+            w2 = high_w, w2_filled = high_w_filled, s2 = high_s, s2_filled = high_s_filled,
+        )
+    };
+    (total) = done;
+    memory.free_array(at = weights);
+    memory.free_array(at = successors);
+    (total)
+};
+
+main = function (host: Host) -> (host) {
+    open_heap();
+    inputs: Array(u64, 2) = [65536, 500];
+    (total) = jumps(count = inputs[0], turns = inputs[1]);
+    close_heap();
+    report.print_hex(value = total);
+};
