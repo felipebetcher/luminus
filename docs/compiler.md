@@ -62,6 +62,9 @@ The kernel shares data definitions with `lus_core` and nothing that judges:
 - `ids`, `term` (`Term`, `Form`, `Binder`, `MatchData`, `BranchData`,
   `FixKind`, `Unfold`, `Written`, `PiClass`, `SortClass`), `store::TermStore`
   with `Evidence`, `signature::Signature` with `Builtins`, and `GlobalKind`;
+- `store::Terms`, what a reader reads of a store, which the kernel is
+  generic over: the `TermStore` a run built, or the `StoreCopy` its thread
+  holds (section 3.5), each read by its own code;
 - `check::CheckInfo` and `check::Kind`, the tables of the passes, which it
   checks entry by entry;
 - `children::children`, the children of a term with the binders they stand
@@ -546,15 +549,16 @@ module so far in which nothing waits is closed: nothing in it mentions what
 is not final, and no cycle reaches past it. On such a piece the passes run
 (`lus_elab::passes::part`), the terms added since the piece before are
 copied to the kernel's thread with the signature and the tables of the
-passes (`TermStore::delta_since`, `apply`), and the kernel checks the
-piece there (`lus_kernel::Checking`). A piece is cut at the end of each
-module, and inside one once the store has grown by 32,768 nodes since the
-last: each costs a copy of the signature.
+passes (`TermStore::delta_since`, `StoreCopy::apply`), and the kernel
+checks the piece there (`lus_kernel::Checking`). A piece is cut at the end
+of each module, and inside one once the store has grown by 32,768 nodes
+since the last: each costs a copy of the signature.
 What no global reaches and the levels are checked once, at the end. The
-copy holds only what the kernel reads: the nodes, term lists and
-telescopes that the types, bodies, formers and constructors of the piece
-reach, under the ids of the store, and no origins, since a place is read
-only to report a refusal. Most of the store is what elaboration tried and
+copy, a `StoreCopy`, holds only what the kernel reads: the nodes, term
+lists and telescopes that the types, bodies, formers and constructors of
+the piece reach, under the ids of the store, and no origins, since a place
+is read only to report a refusal. The kernel reads it through `Terms`, so
+the store a run builds reads as it did before any copy. Most of the store is what elaboration tried and
 dropped, and a seventh of its nodes is reached. A node's list is read
 where the copy holds it, marked by the high bit of its first place; a
 copy asked for what it does not hold notes it.
