@@ -1,5 +1,9 @@
 //! The store of terms: one vector for each kind of node and one for
-//! each side list, as in the surface syntax tree. Terms are not hash-consed.
+//! each side list, as in the surface syntax tree. A node is hash-consed:
+//! adding one equal to a live node, origin included, gives the live one's id.
+//! Children are added before their parents, so two equal terms are one id.
+//! The side lists and the vectors of their own are not shared, so a node
+//! that holds one of them is new at each add and is not looked up.
 //!
 //! Every reader is total. An id the store does not hold gives `None`, and a
 //! range that does not fit gives an empty slice, so no malformed id can make
@@ -8,6 +12,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use hashbrown::HashTable;
 use num_bigint::BigUint;
 
 use crate::arith::certificate::Certificate;
@@ -102,6 +107,18 @@ pub struct TermStore {
     terms: Vec<Term>,
     /// Where each node came from, one for each node.
     origins: Vec<Origin>,
+    /// Every live node an add may give back, found by its node and its
+    /// origin. Only ids are kept: the key is read from `terms` and
+    /// `origins`.
+    shared: HashTable<TermId>,
+    /// The hash of each node, one for each node, so that the table grows
+    /// and the store goes back without hashing a node again.
+    hashes: Vec<u64>,
+    /// The live leaves the checker made, by their kind and their number:
+    /// most adds are one of them, and a slot read here is a small array
+    /// that stays in the cache where the table is not. They are not in
+    /// `shared`.
+    leaves: [Vec<Option<TermId>>; LEAF_KINDS],
     /// The binders of every telescope, as neighbours.
     binders: Vec<Binder>,
     /// The run of binders of each telescope. `TelescopeId` indexes this.
@@ -185,11 +202,44 @@ impl TermStore {
 
     // ---- terms -------------------------------------------------------------
 
-    /// Adds a node and says where it came from.
+    /// Adds a node and says where it came from. A live node equal to it,
+    /// with the same origin, is given back in its place.
     pub fn add(&mut self, term: Term, origin: Origin) -> TermId {
-        let id = TermId::new(count(self.terms.len()));
-        self.terms.push(term);
-        self.origins.push(origin);
+        if let Some((kind, at)) = leaf_slot(term, origin) {
+            if let Some(&Some(id)) = self.leaves[kind].get(at) {
+                return id;
+            }
+            let id = self.add_apart(term, origin);
+            let slots = &mut self.leaves[kind];
+            if slots.len() <= at {
+                slots.resize(at + 1, None);
+            }
+            slots[at] = Some(id);
+            return id;
+        }
+        if holds_a_new_part(term) {
+            return self.add_apart(term, origin);
+        }
+        let hash = node_hash(term, origin);
+        let TermStore {
+            terms,
+            origins,
+            shared,
+            hashes,
+            ..
+        } = self;
+        let equal = |id: &TermId| {
+            let at = id.index() as usize;
+            terms.get(at) == Some(&term) && origins.get(at) == Some(&origin)
+        };
+        if let Some(&id) = shared.find(hash, equal) {
+            return id;
+        }
+        let id = TermId::new(count(terms.len()));
+        terms.push(term);
+        origins.push(origin);
+        hashes.push(hash);
+        shared.insert_unique(hash, id, |id| stored_hash(hashes, *id));
         id
     }
 
@@ -197,13 +247,23 @@ impl TermStore {
     /// [`TermStore::overwrite`] writes later: what is written there is meant
     /// for this one place.
     pub fn add_apart(&mut self, term: Term, origin: Origin) -> TermId {
-        self.add(term, origin)
+        let id = TermId::new(count(self.terms.len()));
+        self.terms.push(term);
+        self.origins.push(origin);
+        // The table never holds this node, so its hash is never read.
+        self.hashes.push(0);
+        id
     }
 
     /// Puts a new node and a new origin under an id that is already handed
     /// out, so that every term that holds the id reads the new one. False,
-    /// with nothing changed, when the store does not hold the id.
+    /// with nothing changed, when the store does not hold the id or an add
+    /// may have given it out twice: only a node made by
+    /// [`TermStore::add_apart`] is written.
     pub fn overwrite(&mut self, id: TermId, term: Term, origin: Origin) -> bool {
+        if self.is_shared(id) {
+            return false;
+        }
         let at = id.index() as usize;
         match (self.terms.get_mut(at), self.origins.get_mut(at)) {
             (Some(node), Some(from)) => {
@@ -223,7 +283,33 @@ impl TermStore {
     /// reads the new node.
     #[cfg(any(test, feature = "testing"))]
     pub fn overwrite_shared(&mut self, id: TermId, term: Term, origin: Origin) -> bool {
+        if let Some(slot) = self.leaf_of(id) {
+            *slot = None;
+        }
+        let hash = stored_hash(&self.hashes, id);
+        if let Ok(entry) = self.shared.find_entry(hash, |found| *found == id) {
+            entry.remove();
+        }
         self.overwrite(id, term, origin)
+    }
+
+    /// The slot of the leaves that gives out the node under `id`, if one
+    /// does.
+    fn leaf_of(&mut self, id: TermId) -> Option<&mut Option<TermId>> {
+        let at = id.index() as usize;
+        let (kind, number) = leaf_slot(*self.terms.get(at)?, *self.origins.get(at)?)?;
+        self.leaves[kind]
+            .get_mut(number)
+            .filter(|slot| **slot == Some(id))
+    }
+
+    /// Whether an add may give out the node under `id`.
+    fn is_shared(&mut self, id: TermId) -> bool {
+        if self.leaf_of(id).is_some() {
+            return true;
+        }
+        let hash = stored_hash(&self.hashes, id);
+        self.shared.find(hash, |found| *found == id).is_some()
     }
 
     /// The node under `id`, or `None` when the store does not hold it.
@@ -555,8 +641,20 @@ impl TermStore {
     /// was there.
     pub fn rewind(&mut self, mark: StoreMark) {
         self.rewind_overwrites(mark);
+        for at in mark.terms..self.terms.len() {
+            let id = TermId::new(count(at));
+            if let Some(slot) = self.leaf_of(id) {
+                *slot = None;
+                continue;
+            }
+            let hash = stored_hash(&self.hashes, id);
+            if let Ok(entry) = self.shared.find_entry(hash, |found| *found == id) {
+                entry.remove();
+            }
+        }
         self.terms.truncate(mark.terms);
         self.origins.truncate(mark.terms);
+        self.hashes.truncate(mark.terms);
         self.binders.truncate(mark.binders);
         self.telescopes.truncate(mark.telescopes);
         self.term_lists.truncate(mark.term_lists);
@@ -599,6 +697,108 @@ impl TermStore {
     }
 }
 
+/// Whether a node holds a side list or an entry of a vector of its own,
+/// which each add makes anew: an equal node is then never live, and looking
+/// for one only spends a probe of the table and grows it.
+fn holds_a_new_part(term: Term) -> bool {
+    matches!(
+        term,
+        Term::Pi(..)
+            | Term::Lam(..)
+            | Term::App(..)
+            | Term::Let(_)
+            | Term::TupleTy(..)
+            | Term::Tuple(..)
+            | Term::Match(_)
+            | Term::Fix(_)
+            | Term::Nat(_)
+            | Term::List(..)
+            | Term::Form(_)
+    )
+}
+
+/// How many kinds of leaves have slots of their own.
+const LEAF_KINDS: usize = 4;
+
+/// A leaf numbers past this are found in the table: a slot for each
+/// number up to it is memory no run spends.
+const LEAF_NUMBERS: usize = 1 << 20;
+
+/// The kind of leaf and the number of its slot, for a leaf the checker made.
+fn leaf_slot(term: Term, origin: Origin) -> Option<(usize, usize)> {
+    if !origin.is_checker() {
+        return None;
+    }
+    let (kind, number) = match term {
+        Term::Var(ix) => (0, ix.0),
+        Term::Global(id) => (1, id.index()),
+        Term::Ctor(id) => (2, id.index()),
+        Term::TypeCon(id) => (3, id.index()),
+        _ => return None,
+    };
+    Some((kind, number as usize)).filter(|(_, number)| *number < LEAF_NUMBERS)
+}
+
+/// The hash a node is found by in the table of shared nodes. Every node
+/// fits in two words besides its variant, which two folded multiplies mix:
+/// the derived `Hash` costs a call into the hasher for each field, on the
+/// most frequent operation of the store.
+fn node_hash(term: Term, origin: Origin) -> u64 {
+    let pair = |low: u32, high: u32| u64::from(low) | u64::from(high) << 32;
+    let range = |range: Range<TermId>| pair(range.start, range.len);
+    let (variant, first, second): (u64, u64, u64) = match term {
+        Term::Var(ix) => (0, ix.0.into(), 0),
+        Term::Global(id) => (1, id.index().into(), 0),
+        Term::TypeCon(id) => (2, id.index().into(), 0),
+        Term::Ctor(id) => (3, id.index().into(), 0),
+        Term::Meta(id) => (4, id.index().into(), 0),
+        Term::Sort(level, class) => (5, level.index().into(), class as u64),
+        Term::Pi(binders, body, class) => (6, pair(binders.index(), body.index()), class as u64),
+        Term::Lam(binders, body) => (7, pair(binders.index(), body.index()), 0),
+        Term::App(head, args) => (8, head.index().into(), range(args)),
+        Term::Let(id) => (9, id.index().into(), 0),
+        Term::TupleTy(binders, class) => {
+            let class = class.map_or(0, |class| class as u64 + 1);
+            (10, binders.index().into(), class)
+        }
+        Term::Tuple(ty, fields) => (11, ty.index().into(), range(fields)),
+        Term::Proj(tuple, number, name) => (12, pair(tuple.index(), number), name.0.into()),
+        Term::Match(id) => (13, id.index().into(), 0),
+        Term::Fix(id) => (14, id.index().into(), 0),
+        Term::Nat(id) => (15, id.index().into(), 0),
+        Term::Integer(ty, bits) => (16, bits, (ty.sign as u64) << 8 | ty.width as u64),
+        Term::Str(id) => (17, id.index().into(), 0),
+        Term::Decided(id) => (18, id.index().into(), 0),
+        Term::Array(elem, len) => (19, pair(elem.index(), len.index()), 0),
+        Term::List(elem, items) => (20, elem.index().into(), range(items)),
+        Term::Repeat(elem, item, count) => {
+            (21, pair(elem.index(), item.index()), count.index().into())
+        }
+        Term::Const(written, value) => (22, pair(written.index(), value.index()), 0),
+        Term::Form(id) => (23, id.index().into(), 0),
+    };
+    let mixed = fold(
+        first ^ 0x243f_6a88_85a3_08d3,
+        second ^ 0x1319_8a2e_0370_7344,
+    );
+    fold(
+        mixed ^ variant ^ u64::from(origin.0) << 8,
+        0xa409_3822_299f_31d0,
+    )
+}
+
+/// The two halves of the full product of two words, folded into one: every
+/// bit of the result depends on every bit of both.
+fn fold(left: u64, right: u64) -> u64 {
+    let full = u128::from(left) * u128::from(right);
+    (full as u64) ^ (full >> 64) as u64
+}
+
+/// The hash kept for the node under `id`.
+fn stored_hash(hashes: &[u64], id: TermId) -> u64 {
+    hashes.get(id.index() as usize).copied().unwrap_or(0)
+}
+
 /// Puts `items` at the end of `side` as neighbours and gives the run they now
 /// occupy.
 fn append<T: Copy>(side: &mut Vec<T>, items: &[T]) -> Range<T> {
@@ -617,7 +817,7 @@ fn slice<T>(side: &[T], range: Range<T>) -> &[T] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ids::Name;
+    use crate::ids::{Ix, Name};
     use crate::integer::IntegerType;
     use crate::term::Written;
 
@@ -667,6 +867,81 @@ mod tests {
             store.add(Term::Integer(IntegerType::U64, 3), Origin(3)),
             dropped
         );
+    }
+
+    #[test]
+    fn an_equal_node_with_the_same_origin_is_the_same_id() {
+        let mut store = TermStore::new();
+        let one = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
+        let parent = store.add(Term::Array(one, one), Origin(1));
+        let again = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
+        assert_eq!(again, one);
+        assert_eq!(store.add(Term::Array(again, again), Origin(1)), parent);
+        // The origin is part of what is compared, so where a node came from
+        // stays one answer.
+        let elsewhere = store.add(Term::Integer(IntegerType::U64, 1), Origin(2));
+        assert_ne!(elsewhere, one);
+        assert_eq!(store.origin(elsewhere), Some(Origin(2)));
+        assert_eq!(store.term_count(), 3);
+    }
+
+    #[test]
+    fn only_a_node_made_apart_is_written_over() {
+        let mut store = TermStore::new();
+        let node = Term::Integer(IntegerType::U64, 1);
+        let shared = store.add(node, Origin(1));
+        let apart = store.add_apart(node, Origin(1));
+        assert_ne!(apart, shared);
+        assert_eq!(store.add(node, Origin(1)), shared);
+        let other = Term::Integer(IntegerType::U64, 2);
+        assert!(!store.overwrite(shared, other, Origin(1)));
+        assert_eq!(store.term(shared), Some(node));
+        assert!(store.overwrite(apart, other, Origin(1)));
+        assert_eq!(store.term(apart), Some(other));
+        // A node written over is not given out for its new content.
+        assert_ne!(store.add(other, Origin(1)), apart);
+    }
+
+    #[test]
+    fn a_leaf_the_checker_made_is_shared_and_taken_back() {
+        let mut store = TermStore::new();
+        let var = store.add(Term::Var(Ix(2)), Origin::CHECKER);
+        assert_eq!(store.add(Term::Var(Ix(2)), Origin::CHECKER), var);
+        assert_ne!(store.add(Term::Var(Ix(2)), Origin(1)), var);
+        assert!(!store.overwrite(var, Term::Var(Ix(3)), Origin::CHECKER));
+        let mark = store.mark();
+        let dropped = store.add(Term::Var(Ix(5)), Origin::CHECKER);
+        store.rewind(mark);
+        let other = store.add(Term::Var(Ix(6)), Origin::CHECKER);
+        assert_eq!(other, dropped);
+        let made = store.add(Term::Var(Ix(5)), Origin::CHECKER);
+        assert_ne!(made, other);
+        assert_eq!(store.term(made), Some(Term::Var(Ix(5))));
+    }
+
+    #[test]
+    fn a_node_that_holds_a_side_list_is_new_at_each_add() {
+        let mut store = TermStore::new();
+        let head = store.add(Term::Var(Ix(0)), Origin(1));
+        let args = store.add_terms(&[head]);
+        let call = store.add(Term::App(head, args), Origin(1));
+        assert_ne!(store.add(Term::App(head, args), Origin(1)), call);
+    }
+
+    #[test]
+    fn a_node_taken_back_is_not_given_out_again() {
+        let mut store = TermStore::new();
+        let mark = store.mark();
+        let first = Term::Integer(IntegerType::U64, 1);
+        let dropped = store.add(first, Origin(1));
+        store.rewind(mark);
+        let second = Term::Integer(IntegerType::U64, 2);
+        let reused = store.add(second, Origin(1));
+        assert_eq!(reused, dropped);
+        let made = store.add(first, Origin(1));
+        assert_ne!(made, reused);
+        assert_eq!(store.term(made), Some(first));
+        assert_eq!(store.term(reused), Some(second));
     }
 
     #[test]

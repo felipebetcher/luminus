@@ -15,6 +15,7 @@ workspace = true
 testing = []
 
 [dependencies]
+hashbrown = { workspace = true }
 num-bigint = { workspace = true }
 
 [dev-dependencies]

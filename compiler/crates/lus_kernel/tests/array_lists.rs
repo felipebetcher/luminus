@@ -108,6 +108,22 @@ fn walk(store: &TermStore, signature: &Signature, term: TermId, out: &mut Vec<Te
     }
 }
 
+/// Every term under `term`, itself first, in the order they are written,
+/// with the node that holds it and its place among the parts of that node.
+fn walk_held(
+    store: &TermStore,
+    signature: &Signature,
+    (term, holder): (TermId, Option<(TermId, usize)>),
+    out: &mut Vec<(TermId, Option<(TermId, usize)>)>,
+) {
+    out.push((term, holder));
+    let node = store.term(term).expect("a term of the store");
+    let children = lus_core::children::children(store, signature, node).expect("its children");
+    for (place, child) in children.into_iter().enumerate() {
+        walk_held(store, signature, (child.term, Some((term, place))), out);
+    }
+}
+
 /// The terms under `term` that `wanted` picks, in the order they are
 /// written.
 fn picked(
@@ -138,22 +154,42 @@ fn bindings(store: &TermStore, signature: &Signature, id: GlobalId) -> Vec<TermI
 /// Makes the number `from` under `term` the next number: the first one,
 /// or the last one with `last`.
 fn renumber(store: &mut TermStore, signature: &Signature, term: TermId, from: u64, last: bool) {
-    let numbers = picked(
-        store,
-        signature,
-        term,
-        &|term| matches!(term, Term::Integer(_, number) if number == from),
-    );
+    let mut all = Vec::new();
+    walk_held(store, signature, (term, None), &mut all);
+    let numbers: Vec<_> = all
+        .into_iter()
+        .filter(|(term, _)| {
+            matches!(store.term(*term), Some(Term::Integer(_, number)) if number == from)
+        })
+        .collect();
     let at = if last {
         numbers.last()
     } else {
         numbers.first()
     };
-    let at = *at.expect("the number is written there");
+    let (at, holder) = *at.expect("the number is written there");
     let Some(Term::Integer(ty, _)) = store.term(at) else {
         unreachable!("an integer was picked");
     };
-    assert!(store.overwrite_shared(at, Term::Integer(ty, from + 1), Origin::CHECKER));
+    // The node of the number may stand in other places too, so the node
+    // that holds it here is written again with a new number at that place.
+    let (holder, place) = holder.expect("the number is held");
+    let number = store.add(Term::Integer(ty, from + 1), Origin::CHECKER);
+    let node = store.term(holder);
+    let (Some(Term::App(_, held)) | Some(Term::List(_, held))) = node else {
+        unreachable!("a number held by {node:?}");
+    };
+    // The first part of a call or of a list is its head or its type.
+    let mut parts = store.terms(held).to_vec();
+    parts[place - 1] = number;
+    let parts = store.add_terms(&parts);
+    let rebuilt = match node {
+        Some(Term::App(head, _)) => Term::App(head, parts),
+        Some(Term::List(elem, _)) => Term::List(elem, parts),
+        _ => unreachable!("a number held by {node:?}"),
+    };
+    let origin = store.origin(holder).unwrap_or(Origin::CHECKER);
+    assert!(store.overwrite_shared(holder, rebuilt, origin));
 }
 
 /// `x` is a local array given a literal, and its cell is written with it.
