@@ -143,6 +143,20 @@ a function ending in `exit` as `-> Empty` is refused (LUS2001), so an
 gives `.None` on overflow and `main` stops. `rep` is stuck at a type laid
 out as one constructor alone.
 
+**Six programs where a fact matters**, landed at 430a41a3, none with
+several `self` in a loop. Luminus against C in instructions: `kinds`
+0.753 (a `match` with no other branch is an `unreachable` default and
+LLVM makes a table), `jump` 0.714 and `scatter` 0.611 (`noalias` on the
+arrays a round reads lets LLVM vectorize a gather; C needs `restrict`),
+`windows` 0.780 (`nuw` on a 32-bit sum), `first` 1.000, `buckets` 1.127
+and five times slower in time: a width proved a power of two is not
+passed to LLVM, so `%` is a division per key. Found: the alias walk of
+`lus_core` does not know `cast`, so no array a function writes ever gets
+`noalias`; `dereferenceable` is not written for a block of runtime size.
+Both are the piece "facts to LLVM", in progress. Found no gap at this
+LLVM: linear streams over several arrays, sentinel scans, masks and
+alignment, a field stable through a loop.
+
 What the checker refused while writing the suite:
 
 1. LUS7001: the kernel refuses a content equation the checker wrote at
@@ -159,7 +173,13 @@ What the checker refused while writing the suite:
    over 30 s at 64 cells, 3 s at 16.
 7. The fill example of lang.md 2.14 does not check as written:
    `[value; nat(i)]` needs `.Init`, and the exit needs `no_spare`.
-8. LUS7001, found while adding the integer operations: a local binding
+8. LUS4001: a token taken out of a loop result whose type mentions an
+   erased field of that result reads as used twice; LUS2002 if implicit.
+9. LUS4018: a range search cannot name the second half `[c, 2c)` of a
+   block of `2 * c`; an explicit `cut` with `offset_of_offset` works.
+10. LUS9002: cutting a block whose count is a closed constant computes
+    the content cell by cell.
+11. LUS7001, found while adding the integer operations: a local binding
    `top = 0 function (d: Nat) -> Nat { match d { ... } }` passes the
    checker and the kernel refuses it, "a class written on a type does
    not fit the type"; the same lambda inline as an argument passes.
