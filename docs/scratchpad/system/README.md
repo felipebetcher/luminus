@@ -67,6 +67,22 @@ instructions and time of each program, built with its facts and with
    `timespec`, `pollfd`, `stat` with their layout checked. No header
    import, no callbacks, no unions, no `printf`: formatting is written in
    the language.
+   The syntax settled for this piece: variadic calls use a pinned, typed
+   tail, `...` once inside an `extern function`, marking where the normal
+   C arguments end; the parameters after it are the variadic tail, named
+   and typed, passed by the variadic ABI (Apple arm64 stack, x86-64 `al`).
+   One declaration per call shape (Ada `C_Variadic_N`, Haskell `capi`); a
+   tail type narrower than 32 bits is refused (write `u32`, as Rust does);
+   `...` is legal nowhere else, and such a function is not a plain
+   function value. `errno` needs no new syntax: a plain extern reads it,
+   called right after the failing call and ordered by the `Host`, as
+   Rust's `last_os_error` is by convention, but here checked by the type.
+   Names: the raw externs are private and may keep the C symbol name; the
+   public API uses full words, `last_os_error`, not `errno`. Linking: `-l`,
+   `-L` and extra inputs on the command line, nothing in the source.
+   Per-target values: a `std.target` module the compiler writes per build,
+   the library choosing sizes and constants by `match target`.
+
 5. **The `Host` carries what the program did.** `Host(done)` with `done:
    0 List(Event)`, as `Access(at, content)` carries the content of its
    cell; each effect gives `Host(snoc(done, event))` back, with what it
@@ -219,6 +235,11 @@ the suite against C in instructions: `scatter` 0.61, `jump` 0.71,
 0.5% of C.
 
 ## Under discussion
+
+- A later round: sweep the names inherited from C, the terse
+  abbreviations that made sense for a human typist and not for an LLM
+  writer, and give the public API full words. The raw C externs stay
+  private with their symbol names; only what is `pub` is renamed.
 
 Carried from the rounds before, undecided:
 
