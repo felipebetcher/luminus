@@ -1,6 +1,5 @@
 //! The binary `lus`. It only calls `lus_cli::run`.
 
-#![forbid(unsafe_code)]
 
 use std::io::Write;
 

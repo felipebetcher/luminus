@@ -10,7 +10,6 @@
 //! into a core term, with every implicit argument and every conversion
 //! decided.
 
-#![forbid(unsafe_code)]
 
 pub mod address;
 pub mod block;

@@ -7,7 +7,14 @@ limits and the tests.
 `lang.md` wins and this file is fixed.
 
 The compiler is written in Rust, in `compiler/`, a Cargo workspace. The
-command is `lus`. `unsafe` is forbidden in every crate.
+command is `lus`. `unsafe` is forbidden in `lus_kernel`, the trust boundary,
+and denied everywhere else: a module that needs it allows it for itself,
+keeps each unsafe operation in its own block with a `// SAFETY:` comment
+that argues why the operation's conditions hold there, documents the
+conditions of every `unsafe fn` under `# Safety`, and offers a safe
+interface to the rest of the crate. A vetted crate is preferred to unsafe
+of our own where one exists, and a module with unsafe is run under Miri
+(`cargo +nightly miri test -p <crate>`) before it is merged.
 
 ## 1. Decisions
 

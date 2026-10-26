@@ -9,7 +9,15 @@ version = "0.0.0"
 publish = false
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `unsafe` is denied, not forbidden: a module that needs it allows it for
+# itself and says why (`docs/compiler.md`). The kernel forbids it outright.
+unsafe_code = "deny"
+unsafe_op_in_unsafe_fn = "deny"
+
+[workspace.lints.clippy]
+undocumented_unsafe_blocks = "deny"
+multiple_unsafe_ops_per_block = "deny"
+missing_safety_doc = "deny"
 
 [workspace.dependencies]
 lus_testkit = { path = "crates/lus_testkit" }

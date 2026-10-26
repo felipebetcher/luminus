@@ -6,7 +6,6 @@
 //! 10,000. What that thread writes comes back as bytes and is written out
 //! when it is done, so a run prints nothing until it has finished.
 
-#![forbid(unsafe_code)]
 
 mod args;
 mod build;
