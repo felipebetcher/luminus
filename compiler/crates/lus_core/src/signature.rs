@@ -1008,6 +1008,91 @@ impl Signature {
         self.builtins = mark.builtins;
         self.forget_class_formulas();
     }
+
+    // ---- prefixes ----------------------------------------------------------
+
+    /// True when `earlier` is a prefix of this signature: each of its
+    /// entries stands here as it was, and each entry added since is about a
+    /// global, a type former or a constructor `earlier` does not hold. A name
+    /// of the library that `earlier` left unset may be set since, to
+    /// something new: no term of `earlier` can mention it. What is computed
+    /// on demand and kept is not compared.
+    pub fn extends(&self, earlier: &Signature) -> bool {
+        let globals = earlier.globals.len();
+        let old_global = |id: &GlobalId| (id.index() as usize) < globals;
+        let new = |found: Found| match found {
+            Found::Global(id) => !old_global(&id),
+            Found::Type(id) => id.index() as usize >= earlier.type_cons.len(),
+            Found::Ctor(id) => id.index() as usize >= earlier.ctors.len(),
+        };
+        let (mine, theirs) = (&self.builtins, &earlier.builtins);
+        let builtins = mine
+            .found
+            .iter()
+            .zip(theirs.found.iter())
+            .all(|(now, was)| set_since(*now, *was, new))
+            && set_since(mine.first_root, theirs.first_root, |id| !old_global(&id))
+            && mine.some_value == theirs.some_value
+            && equations_extend(&mine.equations, &theirs.equations);
+        builtins
+            && self.globals.get(..globals) == Some(earlier.globals.as_slice())
+            && self.type_cons.get(..earlier.type_cons.len()) == Some(earlier.type_cons.as_slice())
+            && self.ctors.get(..earlier.ctors.len()) == Some(earlier.ctors.as_slice())
+            && (0..globals).all(|at| {
+                let id = GlobalId::new(count(at));
+                self.is_action(id) == earlier.is_action(id)
+            })
+            && same_below(&self.ghosts, &earlier.ghosts, old_global)
+            && same_below(&self.checker_runs, &earlier.checker_runs, old_global)
+            && same_keys_below(&self.modules, &earlier.modules, old_global)
+            && same_keys_below(&self.statics, &earlier.statics, old_global)
+            && same_keys_below(&self.static_accesses, &earlier.static_accesses, old_global)
+            && same_keys_below(&self.devices, &earlier.devices, old_global)
+            && same_keys_below(&self.device_values, &earlier.device_values, old_global)
+            && same_keys_below(&self.objective, &earlier.objective, old_global)
+    }
+}
+
+/// True when an entry that was set stands as it was, and one set since is
+/// `new`.
+fn set_since<T: PartialEq + Copy>(now: Option<T>, was: Option<T>, new: impl Fn(T) -> bool) -> bool {
+    match (now, was) {
+        (now, Some(_)) => now == was,
+        (Some(found), None) => new(found),
+        (None, None) => true,
+    }
+}
+
+/// True when every proof `earlier` held is held here as it was.
+fn equations_extend(now: &Equations, earlier: &Equations) -> bool {
+    let kept = |now: Option<DecidedId>, was: Option<DecidedId>| was.is_none() || now == was;
+    kept(now.lt_yes, earlier.lt_yes)
+        && kept(now.lt_no, earlier.lt_no)
+        && kept(now.eq_no, earlier.eq_no)
+        && now
+            .misses
+            .iter()
+            .zip(earlier.misses.iter())
+            .all(|(now, was)| kept(*now, *was))
+}
+
+/// True when the two sets hold the same of the ids `old` says are old.
+fn same_below(
+    now: &BTreeSet<GlobalId>,
+    earlier: &BTreeSet<GlobalId>,
+    old: impl Fn(&GlobalId) -> bool,
+) -> bool {
+    now.iter().filter(|id| old(id)).eq(earlier.iter())
+}
+
+/// True when the two tables hold the same entries under the keys `old` says
+/// are old.
+fn same_keys_below<V: PartialEq>(
+    now: &BTreeMap<GlobalId, V>,
+    earlier: &BTreeMap<GlobalId, V>,
+    old: impl Fn(&GlobalId) -> bool,
+) -> bool {
+    now.iter().filter(|(id, _)| old(id)).eq(earlier.iter())
 }
 
 #[cfg(test)]
@@ -1348,5 +1433,47 @@ mod tests {
             decl.map(|d| d.ctors.clone()),
             Some(ctor.into_iter().collect())
         );
+    }
+
+    #[test]
+    fn a_signature_extends_one_it_only_added_to() {
+        let mut store = TermStore::new();
+        let mut earlier = Signature::new();
+        let ty = a_term(&mut store);
+        let decl = GlobalDecl {
+            name: Name(1),
+            ty,
+            body: None,
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Def,
+        };
+        let old = earlier.add_global(decl);
+        let mut later = earlier.clone();
+        let new = later.add_global(decl);
+        assert_eq!(later.set_action(new), Ok(()));
+        later
+            .builtins_mut()
+            .set(Known::PreludeNat, Found::Global(new));
+        assert!(later.extends(&earlier));
+        assert!(!earlier.extends(&later));
+
+        // A change to an entry the earlier one held is no extension.
+        let mut acted = later.clone();
+        assert_eq!(acted.set_action(old), Ok(()));
+        assert!(!acted.extends(&earlier));
+        let mut retyped = later.clone();
+        // Made apart, since an equal term would be the same id.
+        let other = store.add_apart(Term::Sort(LevelId::new(0), SortClass::Any), Origin::CHECKER);
+        assert_eq!(retyped.set_global_ty(old, other), Ok(()));
+        assert!(!retyped.extends(&earlier));
+        let mut objective = later.clone();
+        objective.set_objective(old, true);
+        assert!(!objective.extends(&earlier));
+        // And so is a name of the library set to what the earlier one held.
+        let mut named = earlier.clone();
+        named
+            .builtins_mut()
+            .set(Known::PreludeNat, Found::Global(old));
+        assert!(!named.extends(&earlier));
     }
 }
