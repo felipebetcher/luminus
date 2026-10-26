@@ -27,7 +27,7 @@
 
 use std::rc::Rc;
 
-use lus_core::arith::translate::translate;
+use lus_core::arith::translate::{Kept, translate, translate_kept};
 use lus_core::check::typing::{Locals, type_of_at};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
@@ -282,6 +282,24 @@ pub struct Scope<'a> {
     /// The binders the scope was made with, as a `cong` is closed over them
     /// (`lang.md` 2.5): made once for every `cong` taken there.
     closing: Option<Rc<crate::closed::Scope>>,
+    /// What the conditions of the steps read of the hypotheses the scope was
+    /// made with, once one asked it.
+    held: Vec<Held>,
+}
+
+/// What a condition of a step reads of the hypotheses of the scope it was
+/// made with, under `depth` binders and its first `facts` hypotheses, at
+/// one nesting of the steps: the hypotheses that stand there, the equation
+/// the steps prove of each `length` in their types, and what 3.1 reads of
+/// the hypotheses. None of it reads the condition, and every condition
+/// asked there reads the same (`lang.md` 3.1).
+struct Held {
+    depth: Lvl,
+    facts: usize,
+    nesting: u32,
+    stated: Vec<(TermId, Value)>,
+    lengths: Vec<(TermId, Value)>,
+    kept: Kept,
 }
 
 /// Writes the decided term of a goal in the scope of the caller: the goal,
@@ -338,7 +356,14 @@ impl<'a> Scope<'a> {
             limit: None,
             failed: None,
             closing: None,
+            held: Vec::new(),
         })
+    }
+
+    /// Whether the scope stands as it was made: no split has added a binder
+    /// or a hypothesis of its own.
+    fn as_made(&self) -> bool {
+        self.locals.depth() == self.outer && self.hypotheses.len() == self.outer_facts
     }
 
     /// The binders in scope, as a `cong` is closed over them. Those the
@@ -1259,43 +1284,34 @@ impl Run<'_, '_> {
         if within(self.cx, depth, goal)?.is_none() {
             return Ok(None);
         }
-        let mut hypotheses: Vec<(TermId, Value)> = Vec::new();
-        let known: Vec<(Value, Value)> =
-            self.scope.hypotheses.iter().take(facts).cloned().collect();
-        for (proof, ty) in known {
-            if let Some(term) = within(self.cx, depth, &proof)? {
-                hypotheses.push((term, ty));
-            }
-        }
         let mut lengths = Vec::new();
         self.lengths_in(goal, &mut lengths, 0)?;
-        // A hypothesis reads a length too: `length(contents(items))` in a
-        // fact is `length(items)` in the goal only once both are normalized.
-        let stated: Vec<Value> = hypotheses.iter().map(|(_, ty)| ty.clone()).collect();
-        for ty in &stated {
-            self.lengths_in(ty, &mut lengths, 0)?;
-        }
+        let mut of_goal = Vec::new();
         for length in lengths {
-            let normal =
-                normalize_at(self.cx, self.scope, &length, self.nesting.saturating_add(1))?;
-            if normal.steps.is_empty() {
-                continue;
-            }
-            let Some(proof) = chain(self.cx, self.scope, &normal.from, &normal.steps)? else {
-                continue;
-            };
-            let nat = self.nat_ty()?;
-            let ty = self.equation(&nat, &normal.from, &normal.term)?;
-            let proof = self.eval(proof)?;
-            if within(self.cx, depth, &ty)?.is_none() {
-                continue;
-            }
-            if let Some(term) = within(self.cx, depth, &proof)? {
-                hypotheses.push((term, ty));
+            if let Some(equation) = self.length_equation(&length, depth)? {
+                of_goal.push(equation);
             }
         }
-        let Ok(mut translated) = translate(self.cx, self.scope.levels, depth, goal, &hypotheses)?
-        else {
+        // The hypotheses come first, then the equations of the lengths of
+        // the goal, then those of the lengths of the hypotheses.
+        let as_made = self.scope.as_made();
+        let mut held = self.held(depth, facts, as_made)?;
+        let mut hypotheses = held.stated.clone();
+        let read = hypotheses.len();
+        hypotheses.extend(of_goal);
+        hypotheses.extend(held.lengths.iter().cloned());
+        let first = translate_kept(
+            self.cx,
+            self.scope.levels,
+            depth,
+            goal,
+            &hypotheses,
+            (&mut held.kept, read),
+        );
+        if as_made {
+            self.scope.held.push(held);
+        }
+        let Ok(mut translated) = first? else {
             return Ok(None);
         };
         let mut decision = decide(&translated.problem, &translated.goal);
@@ -1375,6 +1391,72 @@ impl Run<'_, '_> {
                 certificate,
             })),
         )?))
+    }
+
+    /// What a condition reads of the hypotheses under `depth` binders and
+    /// the first `facts` of them: what was kept of them, where the scope
+    /// stands as it was made, or a new reading.
+    fn held(&mut self, depth: Lvl, facts: usize, as_made: bool) -> Result<Held, CoreError> {
+        let nesting = self.nesting;
+        let kept =
+            self.scope.held.iter().position(|held| {
+                held.depth == depth && held.facts == facts && held.nesting == nesting
+            });
+        if as_made && let Some(at) = kept {
+            return Ok(self.scope.held.swap_remove(at));
+        }
+        let mut stated: Vec<(TermId, Value)> = Vec::new();
+        let known: Vec<(Value, Value)> =
+            self.scope.hypotheses.iter().take(facts).cloned().collect();
+        for (proof, ty) in known {
+            if let Some(term) = within(self.cx, depth, &proof)? {
+                stated.push((term, ty));
+            }
+        }
+        // A hypothesis reads a length too: `length(contents(items))` in a
+        // fact is `length(items)` in the goal only once both are normalized.
+        let mut read = Vec::new();
+        for (_, ty) in &stated {
+            self.lengths_in(ty, &mut read, 0)?;
+        }
+        let mut lengths = Vec::new();
+        for length in read {
+            if let Some(equation) = self.length_equation(&length, depth)? {
+                lengths.push(equation);
+            }
+        }
+        Ok(Held {
+            depth,
+            facts,
+            nesting,
+            stated,
+            lengths,
+            kept: Kept::default(),
+        })
+    }
+
+    /// The equation the steps prove of a `length`, as a hypothesis under
+    /// `depth` binders: `None` where they take no step, or where it stands
+    /// under a later binder.
+    fn length_equation(
+        &mut self,
+        length: &Value,
+        depth: Lvl,
+    ) -> Result<Option<(TermId, Value)>, CoreError> {
+        let normal = normalize_at(self.cx, self.scope, length, self.nesting.saturating_add(1))?;
+        if normal.steps.is_empty() {
+            return Ok(None);
+        }
+        let Some(proof) = chain(self.cx, self.scope, &normal.from, &normal.steps)? else {
+            return Ok(None);
+        };
+        let nat = self.nat_ty()?;
+        let ty = self.equation(&nat, &normal.from, &normal.term)?;
+        let proof = self.eval(proof)?;
+        if within(self.cx, depth, &ty)?.is_none() {
+            return Ok(None);
+        }
+        Ok(within(self.cx, depth, &proof)?.map(|term| (term, ty)))
     }
 
     /// Every call of `length` in a proposition or a number, outermost first.
