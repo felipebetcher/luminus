@@ -192,6 +192,17 @@ What the checker refused while writing the suite:
 
 ## Where wave 2 stands
 
+**Scalars**, landed at 6011bbfa. `not`, `popcount`, `clz`/`ctz` (total,
+width at zero), `bswap`, `bitreverse`, rotations, `min`/`max`,
+`mul_wide`, `add_carry`, `sub_borrow`, each an `extern` of `machine.lus`
+with a statement over `Nat`, a row in the backend's table lowering to one
+LLVM instruction, equations on literals, a lemma in `widths.v` (the model
+compiled), and a use in `examples/bits.lus`. `usize` is a name of `u64`.
+`bench.sh`: the checker costs +0.7% from the larger prelude; the new
+`bits.lus` adds +2.7% of its own, checked work, not a regression. Open:
+signed `min`/`max` give holes nothing unless the operands are literals.
+
+
 **Facts to LLVM**, landed at c64b9ec5. `buckets` now matches C, 320 ms
 to 70 ms: a word a proof says is a power of two becomes
 `llvm.assume(ctpop(x) == 1)` at the entry (compiler.md 3.7, LLVM reads it
