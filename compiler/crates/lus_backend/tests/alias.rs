@@ -175,6 +175,23 @@ at = function (
 ) -> (got: u64, r) {
     (got = values[i])
 };
+
+// A write at an index is `forget_at`, `write_at` and a `cast` of the access.
+set = function (
+    n: u64,
+    values: Ref(Array(u64, nat(n))),
+    cells: 0 Array(u64, nat(n)),
+    w: Access(values, cells),
+    i: u64,
+    inside: Lt(nat(i), nat(n)),
+) -> (w: Access(values, update(cells, nat(i), .Init(3)))) {
+    mut values[i] = 3;
+};
+
+moved = function (p: Ref(u64), a: Content(u64), b: Content(u64), same: Eq(a, b), w: Access(p, a)) -> (w: Access(p, 9)) {
+    moved = cast(value = w, Family = function (x) { Access(p, x) }, eq = same);
+    mut p.deref = 9;
+};
 "#;
 
 /// What is said of the binder of that number of a definition.
@@ -200,6 +217,10 @@ fn the_table_follows_the_token_and_not_the_signature() {
     assert_eq!(binder(&told, "twice", 0), WRITTEN);
     // A read at an index of an array, through a part of its access.
     assert_eq!(binder(&told, "at", 1), READ);
+    // A write at an index, and an access given another type by `cast`,
+    // which gives it back as it is.
+    assert_eq!(binder(&told, "set", 1), WRITTEN);
+    assert_eq!(binder(&told, "moved", 0), WRITTEN);
 
     // `poke` uses the access to the cell of `p` at an address it reads from
     // a record, so nothing is said of `p`, there or in `both`, which gives
@@ -239,8 +260,10 @@ fn the_table_follows_the_token_and_not_the_signature() {
             ("both", 3),
             ("get", 0),
             ("keep", 4),
+            ("moved", 0),
             ("poke", 3),
             ("put", 0),
+            ("set", 1),
             ("twice", 0),
         ]
     );

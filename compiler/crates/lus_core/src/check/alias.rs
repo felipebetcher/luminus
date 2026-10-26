@@ -732,6 +732,10 @@ impl Walk<'_> {
         };
         let value = match cut {
             Some(access) => self.cut(access, data.ty, rec),
+            // A binding that is nothing at runtime runs nothing: a lemma
+            // about the address, as the checker writes inside a cut, holds
+            // no right to its cells.
+            None if self.erased_at(data.written, data.ty) => Abs::Clean,
             None => self.abs(data.value, rec),
         };
         // A binding that never comes back binds nothing that is used.
@@ -853,6 +857,20 @@ impl Walk<'_> {
     }
 
     fn call_global(&mut self, id: GlobalId, args: Range<TermId>, rec: u32) -> Abs {
+        // A cast gives back its value, and nothing else it takes runs: the
+        // family it is given may name the address, and is not walked.
+        if let Some((value, arity)) = self.transported(id) {
+            let terms = self.store.terms(args);
+            if terms.len() == arity
+                && let Some(value) = terms.get(value)
+            {
+                let given = self.abs(*value, rec);
+                if given != Abs::Clean {
+                    self.uses();
+                }
+                return given;
+            }
+        }
         let found = self.all(args, rec);
         if found.iter().all(|arg| *arg == Abs::Clean) {
             return Abs::Clean;
@@ -974,10 +992,16 @@ impl Walk<'_> {
     /// True for a binder that is nothing at runtime whatever it is given:
     /// one written `0`, a type, or a value of a type declared `0`.
     fn erased(&self, binder: &Binder) -> bool {
-        if binder.written == Written::Ghost {
+        self.erased_at(binder.written, binder.ty)
+    }
+
+    /// True for what is bound at a type with that mark: nothing at runtime
+    /// when the mark is `0`, or the type is a type or one declared `0`.
+    fn erased_at(&self, written: Written, ty: TermId) -> bool {
+        if written == Written::Ghost {
             return true;
         }
-        let head = match self.store.term(binder.ty) {
+        let head = match self.store.term(ty) {
             Some(Term::App(head, _)) => self.store.term(head),
             other => other,
         };
@@ -988,6 +1012,21 @@ impl Walk<'_> {
                 .type_con(id)
                 .is_some_and(|decl| decl.class == Some(Class::Zero)),
             _ => false,
+        }
+    }
+
+    /// The argument `cast` and `cast_with` of the prelude give back, for a
+    /// call of one of them. Each is a `match` on a proof of `Eq` that gives
+    /// that argument as it is (`lang.md` 3.4), and every other binder is a
+    /// type, a family of types, a value of class `0` or the proof.
+    fn transported(&self, id: GlobalId) -> Option<(usize, usize)> {
+        let b = &self.builtins;
+        if b.global(Known::PreludeCast) == Some(id) {
+            Some((4, 6))
+        } else if b.global(Known::PreludeCastWith) == Some(id) {
+            Some((6, 8))
+        } else {
+            None
         }
     }
 
