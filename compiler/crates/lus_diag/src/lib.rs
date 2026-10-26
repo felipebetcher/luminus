@@ -1,6 +1,5 @@
 //! Spans, the source map, diagnostics, and their text and JSON output.
 
-
 pub mod codes;
 pub mod diagnostic;
 pub mod json;

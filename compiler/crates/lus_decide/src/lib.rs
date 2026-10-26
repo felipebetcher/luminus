@@ -8,7 +8,6 @@
 //! its goal, which the checker reads. This crate depends on `lus_core` and on
 //! nothing else of the workspace.
 
-
 pub mod closed;
 pub mod closure;
 pub mod contents;

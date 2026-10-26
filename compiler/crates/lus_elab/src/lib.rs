@@ -10,7 +10,6 @@
 //! into a core term, with every implicit argument and every conversion
 //! decided.
 
-
 pub mod address;
 pub mod block;
 pub mod bundled;

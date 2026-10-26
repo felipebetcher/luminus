@@ -2,7 +2,6 @@
 //! a failing file, the path of the repository and the test programs of the
 //! runtime IR.
 
-
 pub mod generate;
 pub mod memory_files;
 pub mod rir;

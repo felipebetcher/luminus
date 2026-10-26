@@ -1,6 +1,5 @@
 //! The binary `lus`. It only calls `lus_cli::run`.
 
-
 use std::io::Write;
 
 fn main() {

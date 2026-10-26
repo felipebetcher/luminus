@@ -2,7 +2,6 @@
 //! text form, layout, LLVM IR and the `clang` driver. It depends on `lus_core`
 //! and on no other crate of the workspace.
 
-
 pub mod abi;
 pub mod driver;
 pub mod layout;
