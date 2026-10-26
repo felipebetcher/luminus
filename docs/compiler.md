@@ -96,7 +96,9 @@ source files
   -> elaborate             lus_elab::top. Source -> core, one definition at
                            a time, in order
   -> passes over the core  lus_elab::passes drives lus_core::check
-  -> kernel                lus_kernel, on a run with no error
+  -> kernel                lus_kernel, on a run with no error. It checks
+                           each module on a thread of its own as the
+                           elaborator leaves it
   ------------------------------------------------ `lus check` stops here
   -> lower                 lus_backend::lower. From `main` and the
                            exports outwards, one walk of each function
@@ -108,8 +110,9 @@ source files
 A program has three forms and no more: the AST, the core, the runtime IR.
 
 The work of a command runs on one thread with a stack of 1 GiB, since
-evaluation and conversion recurse to the depth limit. What it writes is
-printed when it is done.
+evaluation and conversion recurse to the depth limit, and the kernel on a
+second one with the same stack (section 3.5). What it writes is printed
+when it is done.
 
 ### 3.1 Parsing
 
@@ -382,7 +385,8 @@ memory of cells and the allocators of `memory.lus` (`lang.md` 2.15).
 and answer with data: what they infer goes into `CheckInfo`, and what they
 refuse is a `CheckError` with its code and what it shows (`lang.md` 8).
 `lus_elab::passes::run` drives them a module at a time, in the order the
-modules resolved in. Types are grouped by the mentions in their fields,
+modules resolved in; `lus check` and `lus build` run each module's as the
+elaborator leaves it (`passes::module`), so that the kernel can check it. Types are grouped by the mentions in their fields,
 definitions by the mentions in their bodies. A group is a cycle of forward
 declarations, or one declaration, and groups run callees first: a mention
 outside the group is read from the tables as they stand.
@@ -533,6 +537,25 @@ passes, only on a run with no other error (`lang.md` 8), and then on every
 definition. `lus build` and `lus run` compile only what it accepted. No
 flag skips it. A refusal is LUS7001 and names the reason; it is a fault of
 the compiler, never an error of the program.
+
+It runs beside the elaborator, a module behind (`lus_cli::pipeline`). A
+module's terms and its part of the signature are final when the elaborator
+leaves it, and a module mentions only itself and the modules before it.
+So then the passes run over the module (`lus_elab::passes::module`), and
+the terms added since the module before are copied to the kernel's thread
+with the signature and the tables of the passes (`TermStore::delta_since`,
+`apply`), and the kernel checks the module there (`lus_kernel::Checking`).
+What no global reaches and the levels are checked once, at the end. The
+copy holds no origins, since a place is read only to report a refusal.
+The thread's answer counts only on a run with no error, when each copy was
+a prefix of the core at the end (no list cut back or node overwritten
+below it, each signature `extends` the one before), the signature and the
+tables at the end are the last ones sent, the run was not made again from
+the start, and the kernel refused nothing there. Otherwise the kernel runs
+on the whole run at the end, so the answer and the places of a refusal are
+the same either way. Run between modules, the passes find fewer shared
+values of the globals ready than at the end, so the count of unfoldings of
+`--timings` is higher by those they compute again.
 
 **What it does not check.** The translation from the source to the core:
 parsing, names, and what the elaborator makes of a form. The backend. And an
