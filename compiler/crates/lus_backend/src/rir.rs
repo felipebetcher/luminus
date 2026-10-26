@@ -711,6 +711,16 @@ pub struct ParamFacts {
     pub nonnull: bool,
     /// How many bytes from it may be read. Zero says nothing.
     pub dereferenceable: u64,
+    /// It is an unsigned integer that is a power of two. The one fact that is
+    /// not of an address.
+    pub power_of_two: bool,
+}
+
+impl ParamFacts {
+    /// True when it says anything of an address.
+    pub fn of_address(&self) -> bool {
+        self.noalias || self.readonly || self.nonnull || self.dereferenceable != 0
+    }
 }
 
 /// One function: its blocks in order, the first of them the entry.

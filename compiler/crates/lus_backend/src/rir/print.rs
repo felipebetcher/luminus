@@ -334,6 +334,9 @@ fn print_function(program: &Program, function: &Function, out: &mut String) {
                 if facts.dereferenceable != 0 {
                     let _ = write!(text, " deref {}", facts.dereferenceable);
                 }
+                if facts.power_of_two {
+                    text.push_str(" pow2");
+                }
             }
             text
         })

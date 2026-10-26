@@ -1,0 +1,31 @@
+// A width that a proof beside it says is a power of two, in a record or as a
+// binder of its own. The proof is erased and the word is not, so LLVM is
+// told at the entry of each function, and the remainder by the width is its
+// low bits. 300 % 256 is 44 and 300 % 32 is 12: the status is 56.
+
+(Host, exit, Exited) = std.effects;
+
+Width = (size: u64, k: Nat, power: Eq(nat(size), pow2(k)), some: Lt(0, nat(size)));
+
+low = function (x: u64, width: Width) -> u64 {
+    (size, some = some) = width;
+    x % size
+};
+
+low_of = function (
+    x: u64,
+    size: u64,
+    k: Nat,
+    power: Eq(nat(size), pow2(k)),
+    some: Lt(0, nat(size)),
+) -> u64 {
+    x % size
+};
+
+main = function (host: Host) -> Exited {
+    inputs: Array(u64, 1) = [300];
+    x = inputs[0];
+    a = low(x, width = (size = 256, k = 8));
+    b = low_of(x, size = 32, k = 5);
+    exit(status = add_wrap(a, b).sum)
+};

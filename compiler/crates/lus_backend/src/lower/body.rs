@@ -130,7 +130,7 @@ use super::erase::{
     runtime_position_check,
 };
 use super::externs::{ExternArg, ExternCall, Externs};
-use super::facts::{FactsOf, LeafFact, Sized, facts_of, total};
+use super::facts::{FactsOf, LeafFact, Sized, facts_of, power_of_two, total};
 use super::instance::{Instances, Printer, main_of};
 use super::leaves::{LeafError, Leaves};
 use super::names::rewrite;
@@ -1799,6 +1799,28 @@ impl<'a> Lowering<'a> {
                     .leaf_facts(self.cx, self.levels, self.names, depth, &ty)
                     .map_err(|error| self.leaf_error(error, at, depth, &ty))?,
             );
+        }
+        // A binder that is one word, which another binder says is a power
+        // of two.
+        for place in 0..presences.len() {
+            let level = Lvl(count(place).saturating_add(1));
+            let Some(ty) = scope.locals().ty(level) else {
+                continue;
+            };
+            let forced = force(self.cx, ty.clone())
+                .map_err(|_| internal(origin, "a binder whose type does not evaluate"))?;
+            let Some(word) = power_of_two(self.cx, &forced) else {
+                continue;
+            };
+            let Some(slot) = (word.0 as usize)
+                .checked_sub(1)
+                .and_then(|place| kinds.get_mut(place))
+            else {
+                continue;
+            };
+            if *slot == [LeafFact::None] {
+                *slot = vec![LeafFact::PowerOfTwo];
+            }
         }
         // What the body says of each binder that is one address
         // (`lang.md` 5). Nothing is said where the walk has no answer for

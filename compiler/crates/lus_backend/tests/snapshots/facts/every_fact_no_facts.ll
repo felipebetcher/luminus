@@ -78,6 +78,13 @@ b1:
   ret i64 %v1
 }
 
+; function mask
+define internal fastcc noundef i64 @f.mask(i64 noundef %v0, i64 noundef %v1) nounwind {
+b0:
+  %v2 = urem i64 %v0, %v1
+  ret i64 %v2
+}
+
 ; function nowhere
 define internal fastcc noundef i64 @f.nowhere() nounwind {
 b0:

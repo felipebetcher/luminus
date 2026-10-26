@@ -33,7 +33,7 @@ use crate::abi::{
 use crate::layout::{Layouts, Target};
 use crate::llvm::atomic::{barrier_after_store, barrier_before_read, branch_on_read, order_text};
 use crate::llvm::facts::{
-    function_attributes, parameter_attributes, proof_facts_written, result_address,
+    function_attributes, parameter_attributes, powers_of_two, proof_facts_written, result_address,
     result_attributes,
 };
 use crate::llvm::intrinsic::{Checked, Intrinsic, Sign, Used, Width, checked_overflow};
@@ -424,6 +424,7 @@ impl<'a> Func<'a> {
             for line in &self.allocas {
                 let _ = writeln!(out, "{line}");
             }
+            self.assume_powers(out)?;
         }
         self.phis(out, index, block)?;
         for (number, inst) in block.insts.iter().enumerate() {
@@ -441,6 +442,33 @@ impl<'a> Func<'a> {
             }
         }
         self.end(out, index, block)
+    }
+
+    /// An assume that each parameter said to be a power of two has one bit
+    /// set, in the form LLVM reads a power of two from.
+    fn assume_powers(&mut self, out: &mut String) -> Result<(), EmitError> {
+        let params = self.function.params();
+        for index in powers_of_two(self.function, self.options)? {
+            let Some(&(value, ty)) = params.get(index) else {
+                return Err(self.broken(format!("no parameter {index} is a power of two")));
+            };
+            let width = ty
+                .bits()
+                .and_then(Width::of_bits)
+                .ok_or_else(|| self.broken("a power of two at no width"))?;
+            let operand = self.operand(value)?;
+            let (count, one) = (self.names.take(), self.names.take());
+            self.collected.intrinsics.add(Intrinsic::Ctpop(width));
+            self.collected.intrinsics.add(Intrinsic::Assume);
+            let kind = width.text();
+            let _ = writeln!(
+                out,
+                "  {count} = call {kind} @llvm.ctpop.{kind}({kind} {operand})"
+            );
+            let _ = writeln!(out, "  {one} = icmp eq {kind} {count}, 1");
+            let _ = writeln!(out, "  call void @llvm.assume(i1 {one})");
+        }
+        Ok(())
     }
 
     /// The parameters of a block, as one `phi` for each of their scalars. The

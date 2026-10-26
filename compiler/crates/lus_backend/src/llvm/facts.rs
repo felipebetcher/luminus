@@ -13,8 +13,11 @@
 //! | `dereferenceable` = n > 0 | `dereferenceable(n)` | the parameter |
 //! | `total` | `mustprogress willreturn` | the function, before `nounwind` |
 //! | `nonnull_result` | `nonnull` | what the function gives back in a register |
+//! | `power_of_two` | `llvm.assume(ctpop(x) == 1)` | the first lines of the entry block |
 //!
 //! The order is fixed: `noundef` first, then the rows above in that order.
+//! A power of two is no attribute: LLVM has none for it, and reads it from
+//! an assume (`ValueTracking`'s `isKnownToBeAPowerOfTwo`).
 //!
 //! [`proof_facts_written`] is the one place the whole emitter reads
 //! [`EmitOptions::facts`]. `--no-attributes` turns every fact a proof gave off
@@ -77,7 +80,7 @@ pub fn parameter_attributes(
             Some(fact) => *fact,
             None => ParamFacts::default(),
         };
-        if !says_something(&fact) {
+        if !fact.of_address() {
             found.push(String::new());
             continue;
         }
@@ -125,9 +128,32 @@ pub fn result_attributes(
     })
 }
 
-/// True when a parameter's facts say anything at all.
-fn says_something(fact: &ParamFacts) -> bool {
-    fact.noalias || fact.readonly || fact.nonnull || fact.dereferenceable != 0
+/// The parameters a function says are powers of two, by their number, when
+/// the facts are written. One that is no integer is a broken program, with
+/// the facts on and off.
+pub fn powers_of_two(function: &Function, options: EmitOptions) -> Result<Vec<usize>, EmitError> {
+    let params = function.params();
+    let mut found = Vec::new();
+    for (index, fact) in function.facts.params.iter().enumerate() {
+        if !fact.power_of_two {
+            continue;
+        }
+        match params.get(index) {
+            Some((_, ty)) if Ty::INTEGERS.contains(ty) => found.push(index),
+            other => {
+                return Err(EmitError::Broken(format!(
+                    "the parameter {index} of the function `{}` is {:?} and is said to be \
+                     a power of two, which only an integer may be",
+                    function.name,
+                    other.map(|(_, ty)| *ty)
+                )));
+            }
+        }
+    }
+    if !proof_facts_written(options) {
+        found.clear();
+    }
+    Ok(found)
 }
 
 /// The attributes of one parameter that carries facts, in the fixed order.
@@ -235,6 +261,7 @@ mod tests {
             readonly: true,
             nonnull: true,
             dereferenceable: 16,
+            power_of_two: false,
         }
     }
 

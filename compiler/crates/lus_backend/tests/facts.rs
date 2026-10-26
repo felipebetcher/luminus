@@ -109,6 +109,13 @@ b1(v1: i64, v2: ptr, v3: i64):
     return v1
 }
 
+// A proof beside the divisor said it is a power of two.
+function mask(v0: i64, v1: i64 pow2) -> (i64) {
+b0(v0: i64, v1: i64):
+    v2 = int urem i64 v0, v1
+    return v2
+}
+
 // A proof says control never gets here.
 function nowhere() -> (i64) {
 b0():
@@ -173,6 +180,20 @@ fn every_fact_is_an_attribute_of_the_definition() {
             "define internal tailcc void @f.walk(ptr noundef nonnull noalias %ret, \
              ptr noundef noalias nonnull dereferenceable(16) %v0, i64 noundef %v1) nounwind {"
         ),
+        "{found}"
+    );
+    // A power of two is an assume at the entry, in the form LLVM reads one.
+    assert!(
+        found.contains(
+            "@f.mask(i64 noundef %v0, i64 noundef %v1) nounwind {\nb0:\n  \
+             %t.0 = call i64 @llvm.ctpop.i64(i64 %v1)\n  \
+             %t.1 = icmp eq i64 %t.0, 1\n  \
+             call void @llvm.assume(i1 %t.1)\n"
+        ),
+        "{found}"
+    );
+    assert!(
+        found.contains("declare void @llvm.assume(i1 noundef)"),
         "{found}"
     );
     // A call site carries no fact: every function is `internal`, so LLVM reads
@@ -300,7 +321,8 @@ fn an_unreachable_a_trap_comes_before_is_what_no_attributes_leaves() {
 /// The attributes no program carries when the facts are off. `noalias` and
 /// `nonnull` stand on `%ret` alone, which [`no_attributes_holds`] tells apart
 /// by the name of the parameter they are on.
-const FORBIDDEN: [&str; 7] = [
+const FORBIDDEN: [&str; 8] = [
+    "assume",
     "noalias",
     "readonly",
     "nonnull",
@@ -474,6 +496,7 @@ fn every_parameter_fact() -> ParamFacts {
         readonly: true,
         nonnull: true,
         dereferenceable: 16,
+        power_of_two: false,
     }
 }
 
@@ -513,6 +536,23 @@ fn a_fact_on_a_parameter_that_is_not_an_address_is_broken() {
             "{ty:?}: {where_}"
         );
     }
+}
+
+#[test]
+fn a_power_of_two_that_is_no_integer_is_broken() {
+    let program = one_function(
+        vec![Ty::Ptr],
+        FunctionFacts {
+            total: false,
+            params: vec![ParamFacts {
+                power_of_two: true,
+                ..ParamFacts::default()
+            }],
+            nonnull_result: false,
+        },
+    );
+    let where_ = broken_place(&program);
+    assert!(where_.contains("only an integer may be"), "{where_}");
 }
 
 #[test]

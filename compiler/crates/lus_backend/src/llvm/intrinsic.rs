@@ -15,6 +15,10 @@ pub enum Intrinsic {
     /// subtract or a multiply and whether it fits, of unsigned or of signed
     /// numbers, at one of the four widths.
     Overflow(Checked, Sign, Width),
+    /// `llvm.ctpop.i64` and its like: how many bits of an integer are ones.
+    Ctpop(Width),
+    /// `llvm.assume`: a condition a proof says holds.
+    Assume,
     /// `llvm.stacksave.p0`: the stack pointer before a block that makes an
     /// array on the stack.
     StackSave,
@@ -90,6 +94,8 @@ impl Intrinsic {
                 };
                 format!("llvm.{sign}{}.with.overflow.{}", which.text(), width.text())
             }
+            Intrinsic::Ctpop(width) => format!("llvm.ctpop.{}", width.text()),
+            Intrinsic::Assume => "llvm.assume".to_string(),
             Intrinsic::StackSave => "llvm.stacksave.p0".to_string(),
             Intrinsic::StackRestore => "llvm.stackrestore.p0".to_string(),
             Intrinsic::Memcpy => "llvm.memcpy.p0.p0.i64".to_string(),
@@ -106,6 +112,11 @@ impl Intrinsic {
                 let kind = width.text();
                 format!("declare {{ {kind}, i1 }} @{}({kind}, {kind})", self.name())
             }
+            Intrinsic::Ctpop(width) => {
+                let kind = width.text();
+                format!("declare {kind} @{}({kind})", self.name())
+            }
+            Intrinsic::Assume => "declare void @llvm.assume(i1 noundef)".to_string(),
             Intrinsic::StackSave => "declare ptr @llvm.stacksave.p0()".to_string(),
             Intrinsic::StackRestore => "declare void @llvm.stackrestore.p0(ptr)".to_string(),
             Intrinsic::Memcpy => {

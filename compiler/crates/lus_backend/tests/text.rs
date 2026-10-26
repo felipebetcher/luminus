@@ -202,7 +202,7 @@ main = start
 "#;
 
 /// Facts on a function and on its parameters.
-const FACTS: &str = r#"function read_one(v0: ptr noalias readonly nonnull deref 64, v1: i64) -> (i64) total cycle 3 {
+const FACTS: &str = r#"function read_one(v0: ptr noalias readonly nonnull deref 64, v1: i64 pow2) -> (i64) total cycle 3 {
 b0(v0: ptr, v1: i64):
     v2 = elemaddr inbounds v0, i64, v1
     v3 = load v2 : i64
@@ -367,9 +367,16 @@ fn the_facts_of_a_function_and_of_a_parameter_come_back() {
             readonly: true,
             nonnull: true,
             dereferenceable: 64,
+            power_of_two: false,
         })
     );
-    assert_eq!(function.facts.params.get(1), Some(&ParamFacts::default()));
+    assert_eq!(
+        function.facts.params.get(1),
+        Some(&ParamFacts {
+            power_of_two: true,
+            ..ParamFacts::default()
+        })
+    );
 }
 
 #[test]
@@ -493,6 +500,7 @@ fn a_program_the_builder_makes_reads_back_as_itself() {
                 readonly: true,
                 nonnull: false,
                 dereferenceable: 0,
+                power_of_two: false,
             },
             ParamFacts::default(),
         ],

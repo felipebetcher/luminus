@@ -26,9 +26,18 @@
 //! is silent. The cell of a binder given back in place is there for the
 //! whole call, so its address is `dereferenceable` for the size of what it
 //! holds. A size is the target's, so it is settled with the layouts.
+//!
+//! **A power of two.** A word whose value a proof beside it says is
+//! `pow2(k)` has one bit set: a parameter of the function, or a field of a
+//! record it takes, next to a binder or a field of type `Eq(nat(x), pow2(k))`.
+//! The proof is erased and the word is not, so LLVM is told at the entry
+//! (`llvm::facts`), where it turns a remainder by the word into a mask.
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::GlobalId;
+use lus_core::eval::Cx;
+use lus_core::ids::{GlobalId, Lvl};
+use lus_core::library::Known;
+use lus_core::value::{Elim, Head, UnfoldHead, Value};
 
 use crate::layout::{Layouts, Target};
 use crate::rir::{End, FuncId, Function, FunctionFacts, Lay, Op, ParamFacts, Program, Ty};
@@ -44,6 +53,8 @@ pub enum LeafFact {
     /// The cell of a binder given back in place: never null, and a cell of
     /// this layout behind it for the whole call.
     Cell(Lay),
+    /// An unsigned integer that a proof beside it says is a power of two.
+    PowerOfTwo,
     /// A `Ref` whose cells the function reaches through it alone
     /// (`lang.md` 5): never null, and `noalias`.
     Alone {
@@ -109,6 +120,14 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
                 let index = at.saturating_add(place);
                 let (lay, alone, readonly) = match kind {
                     LeafFact::None => continue,
+                    LeafFact::PowerOfTwo => {
+                        if Ty::INTEGERS.contains(ty)
+                            && let Some(param) = params.get_mut(index)
+                        {
+                            param.power_of_two = true;
+                        }
+                        continue;
+                    }
                     LeafFact::Address => (None, false, false),
                     LeafFact::Cell(lay) => (Some(lay), false, false),
                     LeafFact::Alone { readonly, cell } => (cell.as_ref(), true, *readonly),
@@ -138,6 +157,53 @@ pub fn facts_of(of: &FactsOf<'_>) -> (FunctionFacts, Vec<(usize, Lay)>) {
         nonnull_result,
     };
     (facts, sized)
+}
+
+/// The variable a type says is a power of two: `Eq(nat(x), pow2(k))`, either
+/// way round, with `x` a variable. `nat` is the value of an unsigned integer
+/// (`machine.lus`), so `x` has one bit set.
+pub fn power_of_two(cx: &Cx, ty: &Value) -> Option<Lvl> {
+    let builtins = cx.signature().builtins();
+    let Value::TypeCon(former, args) = ty else {
+        return None;
+    };
+    if builtins.type_con(Known::PreludeEq) != Some(*former) {
+        return None;
+    }
+    let [_, left, right] = args.as_ref() else {
+        return None;
+    };
+    let nat = builtins.global(Known::MachineNat)?;
+    let pow2 = builtins.global(Known::PreludePow2)?;
+    let value_of = |side: &Value| match applied(side) {
+        Some((id, [_, x])) if id == nat => match x {
+            Value::Rigid(Head::Var(level), spine) if spine.as_slice().is_empty() => Some(*level),
+            _ => None,
+        },
+        _ => None,
+    };
+    let is_power = |side: &Value| matches!(applied(side), Some((id, [_])) if id == pow2);
+    if is_power(right) {
+        value_of(left)
+    } else if is_power(left) {
+        value_of(right)
+    } else {
+        None
+    }
+}
+
+/// A global and what it is applied to, whether it unfolds or not.
+fn applied(value: &Value) -> Option<(GlobalId, &[Value])> {
+    let (id, spine) = match value {
+        Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            (*id, spine)
+        }
+        _ => return None,
+    };
+    match spine.as_slice() {
+        [Elim::App(args)] => Some((id, args.as_ref())),
+        _ => None,
+    }
 }
 
 // ---- the whole program -------------------------------------------------------

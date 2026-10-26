@@ -263,6 +263,13 @@ pub enum RirErrorKind {
         /// The type it has.
         ty: Ty,
     },
+    /// A parameter that is no unsigned integer is said to be a power of two.
+    PowerOfTwoOnANonInteger {
+        /// Which parameter, counted from zero.
+        param: u32,
+        /// The type it has.
+        ty: Ty,
+    },
     /// `nonnull` sits on what a function gives back, and that is not one
     /// address.
     FactOnAResult,
@@ -1465,12 +1472,20 @@ fn check_facts(function: &Function, at: Place, errors: &mut Vec<RirError>) {
         );
     }
     for (index, fact) in facts.iter().enumerate() {
-        let says_something =
-            fact.noalias || fact.readonly || fact.nonnull || fact.dereferenceable != 0;
         let Some(&(_, ty)) = params.get(index) else {
             continue;
         };
-        if says_something && ty != Ty::Ptr {
+        if fact.power_of_two && !Ty::INTEGERS.contains(&ty) {
+            report(
+                errors,
+                at,
+                RirErrorKind::PowerOfTwoOnANonInteger {
+                    param: as_index(index),
+                    ty,
+                },
+            );
+        }
+        if fact.of_address() && ty != Ty::Ptr {
             report(
                 errors,
                 at,
@@ -2521,6 +2536,11 @@ fn write_kind(
         RirErrorKind::FactOnALeaf { param, ty } => write!(
             out,
             "parameter {param} is {} and carries a fact only an address may carry",
+            ty_text(names, *ty)
+        ),
+        RirErrorKind::PowerOfTwoOnANonInteger { param, ty } => write!(
+            out,
+            "parameter {param} is {} and is said to be a power of two, which only an integer may be",
             ty_text(names, *ty)
         ),
         RirErrorKind::FactOnAResult => out.write_str(

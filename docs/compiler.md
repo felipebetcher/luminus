@@ -668,7 +668,7 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
 | `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011); the entries of threads |
-| `lower/facts` | The facts of a function: that it returns, and what each address it takes or gives is. A `Ref` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
+| `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Ref` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
 
 **The runtime IR** (`rir`) is what is left when everything erased is gone:
@@ -688,8 +688,8 @@ functions, exports and `main`.
   it made, and `llvm` takes only a program that passed.
 - `rir/interp` runs a program in tests, on one flat memory laid out as the
   emitter would. In its strict mode it traps where a fact used is false:
-  `nuw` and `nsw`, `inbounds`, the alignment of a load or a store, and
-  `unreachable`. `rir/int` is what an instruction on integers computes,
+  `nuw` and `nsw`, `inbounds`, the alignment of a load or a store, a
+  power of two, and `unreachable`. `rir/int` is what an instruction on integers computes,
   on the bits of its operands, as the interpreter reads it.
 
 **The layout** (`layout`) gives size, alignment and field offsets for each
@@ -755,6 +755,7 @@ behaviour is a bug of the checker.
 | The same, and nothing writes through it | `alias` | `readonly` | not written |
 | The function holds the cell of the parameter from entry to exit, or gives a binder back in place | `alias`, and the layout | `dereferenceable(n)` | not written |
 | A definition that ends, calls only functions that end, calls nothing through a code address and never `exit` | 2.8, then the calls of the whole program | `mustprogress willreturn` | not written |
+| An unsigned parameter, or a word of a record it takes, is a power of two | a binder or a field beside it of type `Eq(nat(x), pow2(k))` | `llvm.assume(ctpop(x) == 1)` at the entry | no assume |
 
 What is not a fact of a proof stays in both modes: `noundef` on every
 parameter and result but a `byte` and what comes back from C, `nounwind`,
@@ -766,6 +767,10 @@ in it.
   Nothing is read off the signature: LLVM's `noalias` follows where a
   pointer came from, and the right to a cell follows the token. The backend
   writes nothing where the walk is silent.
+- **A power of two is an assume.** LLVM has no attribute for it and reads
+  it from `llvm.assume` of `ctpop(x) == 1` (`isKnownToBeAPowerOfTwo`, LLVM
+  20 on), which turns a remainder by `x` into a mask. The assume stands at
+  the entry, so it holds wherever the function is inlined.
 - **Facts are written on the definition of a function**, never at a call:
   every function of the program is `internal`, so LLVM reads the callee.
   Only `main` and the exports are symbols the linker sees.

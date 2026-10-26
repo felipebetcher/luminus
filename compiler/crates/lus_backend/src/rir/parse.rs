@@ -1555,7 +1555,7 @@ fn read_head(line: &mut Line) -> Result<RawFunction, TextError> {
     })
 }
 
-/// `v0: ptr noalias nonnull deref 64`
+/// `v0: ptr noalias nonnull deref 64`, or `v1: i64 pow2`
 fn read_param(line: &mut Line) -> Result<RawParam, TextError> {
     let value = line.tagged('v', "a value")?;
     line.punct(":")?;
@@ -1570,6 +1570,8 @@ fn read_param(line: &mut Line) -> Result<RawParam, TextError> {
             facts.nonnull = true;
         } else if line.eat_word("deref") {
             facts.dereferenceable = line.u64()?;
+        } else if line.eat_word("pow2") {
+            facts.power_of_two = true;
         } else {
             return Ok(RawParam { value, ty, facts });
         }

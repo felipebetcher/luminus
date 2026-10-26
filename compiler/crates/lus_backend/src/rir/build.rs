@@ -1633,6 +1633,7 @@ mod tests {
                 readonly: false,
                 nonnull: true,
                 dereferenceable: 64,
+                power_of_two: false,
             }],
             nonnull_result: false,
         })

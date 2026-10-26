@@ -4,6 +4,9 @@ target triple = "arm64-apple-macosx"
 declare ptr @malloc(i64 noundef)
 declare void @exit(i32 noundef)
 
+declare i64 @llvm.ctpop.i64(i64)
+declare void @llvm.assume(i1 noundef)
+
 ; function read_pair
 define internal fastcc noundef i64 @f.read_pair(ptr noundef noalias readonly nonnull dereferenceable(16) %v0, i64 noundef %v1) mustprogress willreturn nounwind {
 b0:
@@ -73,6 +76,16 @@ b1:
   %v2 = phi ptr [ %v0.2, %b0.arm0 ]
   %v3 = phi i64 [ %v0.3, %b0.arm0 ]
   ret i64 %v1
+}
+
+; function mask
+define internal fastcc noundef i64 @f.mask(i64 noundef %v0, i64 noundef %v1) nounwind {
+b0:
+  %t.0 = call i64 @llvm.ctpop.i64(i64 %v1)
+  %t.1 = icmp eq i64 %t.0, 1
+  call void @llvm.assume(i1 %t.1)
+  %v2 = urem i64 %v0, %v1
+  ret i64 %v2
 }
 
 ; function nowhere

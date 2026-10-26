@@ -1,0 +1,34 @@
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 300
+    v1 = slot [i64; 1]
+    v2 = const 0
+    v3 = elemaddr inbounds v1, i64, v2
+    store v3, v0
+    v4 = const 0
+    v5 = elemaddr inbounds v1, i64, v4
+    v6 = load v5 : i64
+    v7 = const 256
+    v8 = call main_dlow(v6, v7)
+    v9 = const 32
+    v10 = call main_dlow__of(v6, v9)
+    v11 = int add i64 v8, v10
+    callsymbol exit(v11)
+    unreachable
+}
+
+function main_dlow(v0: i64, v1: i64 pow2) -> (i64) total {
+b0(v0: i64, v1: i64):
+    v2 = int urem i64 v0, v1
+    return v2
+}
+
+function main_dlow__of(v0: i64, v1: i64 pow2) -> (i64) total {
+b0(v0: i64, v1: i64):
+    v2 = int urem i64 v0, v1
+    return v2
+}
+
+main = main_dmain

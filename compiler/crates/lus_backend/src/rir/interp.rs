@@ -35,8 +35,9 @@
 //! change nothing, and a `load` or a `store` reads and writes wherever its
 //! address is. Under [`Strict::Yes`] each one is checked where it is used,
 //! and so is the address of every `load` and `store` that is not marked
-//! `unaligned`, which the alignment of its leaf has to divide,
-//! and one that does not hold is [`InterpError::FactWasWrong`]: the proof that
+//! `unaligned`, which the alignment of its leaf has to divide, and a
+//! parameter said to be a power of two where a call enters, and one that
+//! does not hold is [`InterpError::FactWasWrong`]: the proof that
 //! gave it was wrong, and the emitter would have told LLVM something false.
 //! An `unreachable` end, and a `switch` with no arm for the constructor it
 //! meets, are errors: the emitter traps there under `--no-attributes`, so an
@@ -113,8 +114,9 @@ pub enum Strict {
     /// An `add`, `sub` or `mul` marked `nuw` or `nsw` that wraps, an `elemaddr`
     /// marked `inbounds` whose address leaves the block of its base, a
     /// `load` or a `store` not marked `unaligned` at an address the
-    /// alignment of its leaf does not divide, and an `unreachable` end that
-    /// is reached are [`InterpError::FactWasWrong`].
+    /// alignment of its leaf does not divide, a parameter said to be a
+    /// power of two that is not, and an `unreachable` end that is reached
+    /// are [`InterpError::FactWasWrong`].
     Yes,
 }
 
@@ -1248,6 +1250,24 @@ impl<'a> Machine<'a> {
             inst: 0,
             base,
         });
+        if self.strict == Strict::Yes {
+            let function = self.function(func)?;
+            for (index, (fact, arg)) in function.facts.params.iter().zip(&args).enumerate() {
+                let ones = match arg {
+                    Value::I64(bits) => bits.count_ones(),
+                    Value::I32(bits) => bits.count_ones(),
+                    Value::I16(bits) => bits.count_ones(),
+                    Value::I8(bits) => bits.count_ones(),
+                    _ => 1,
+                };
+                if fact.power_of_two && ones != 1 {
+                    let frame = self.top()?;
+                    let fact =
+                        format!("parameter {index} is said to be a power of two and is {arg:?}");
+                    return Err(self.wrong(frame, fact));
+                }
+            }
+        }
         self.enter(BlockId::new(0), args)
     }
 

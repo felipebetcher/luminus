@@ -108,7 +108,7 @@ use lus_core::term::Binder;
 use lus_core::value::{Elim, Env, Head, Value};
 
 use super::erase::{Field, Presence, is_type_or_family, open_fields};
-use super::facts::LeafFact;
+use super::facts::{LeafFact, power_of_two};
 use super::names::rewrite;
 use super::types::{TypeKeys, free_levels};
 use super::{NoLayout, TypeKey};
@@ -709,7 +709,7 @@ impl Leaves {
                 self.enter(ask, former, key, args)?;
                 let members = self.members::<A>(ask, depth, &fields);
                 self.stack.pop();
-                A::record(self, ask, former, members?)
+                A::record(self, ask, former, &fields, members?)
             }
             Shape::Variant {
                 former,
@@ -1267,6 +1267,7 @@ trait Answer {
         table: &mut Leaves,
         ask: &mut Ask<'_>,
         former: Option<TypeConId>,
+        fields: &[Field],
         members: Vec<Option<Self::Out>>,
     ) -> Result<Self::Out, LeafError>;
 
@@ -1329,6 +1330,7 @@ impl Answer for AskLeaves {
         _: &mut Leaves,
         _: &mut Ask<'_>,
         _: Option<TypeConId>,
+        _: &[Field],
         members: Vec<Option<Vec<Ty>>>,
     ) -> Result<Vec<Ty>, LeafError> {
         let all: Vec<Ty> = members.into_iter().flatten().flatten().collect();
@@ -1422,6 +1424,7 @@ impl Answer for AskLay {
         table: &mut Leaves,
         ask: &mut Ask<'_>,
         former: Option<TypeConId>,
+        _: &[Field],
         members: Vec<Option<Lay>>,
     ) -> Result<Lay, LeafError> {
         let lays: Vec<Lay> = members.into_iter().flatten().collect();
@@ -1512,11 +1515,18 @@ impl Answer for AskFacts {
 
     fn record(
         _: &mut Leaves,
-        _: &mut Ask<'_>,
+        ask: &mut Ask<'_>,
         _: Option<TypeConId>,
+        fields: &[Field],
         members: Vec<Option<Vec<LeafFact>>>,
     ) -> Result<Vec<LeafFact>, LeafError> {
-        let all: Vec<LeafFact> = members.into_iter().flatten().flatten().collect();
+        let powers = powers_beside(ask, fields, &members);
+        let mut all: Vec<LeafFact> = members.into_iter().flatten().flatten().collect();
+        for at in powers {
+            if let Some(slot) = all.get_mut(at) {
+                *slot = LeafFact::PowerOfTwo;
+            }
+        }
         Ok(match past_the_bound(all.len()) {
             true => vec![LeafFact::None],
             false => all,
@@ -1533,6 +1543,33 @@ impl Answer for AskFacts {
     ) -> Result<Vec<LeafFact>, LeafError> {
         Ok(vec![LeafFact::None])
     }
+}
+
+/// The leaves of a record that a field beside them says are powers of two
+/// (`lower::facts`), by their place among its leaves: each the one leaf of
+/// a field that is an unsigned integer.
+fn powers_beside(ask: &Ask<'_>, fields: &[Field], members: &[Option<Vec<LeafFact>>]) -> Vec<usize> {
+    let mut starts = Vec::with_capacity(members.len());
+    let mut at = 0usize;
+    for member in members {
+        starts.push(at);
+        at = at.saturating_add(member.as_ref().map_or(0, Vec::len));
+    }
+    let mut found = Vec::new();
+    for field in fields {
+        let Some(level) = power_of_two(ask.cx, &field.ty) else {
+            continue;
+        };
+        let Some(place) = fields.iter().position(|one| one.level == level) else {
+            continue;
+        };
+        if let (Some(Some(leaves)), Some(start)) = (members.get(place), starts.get(place))
+            && leaves.len() == 1
+        {
+            found.push(*start);
+        }
+    }
+    found
 }
 
 /// Which leaves of a type are the address of an array held in memory, one
@@ -1575,6 +1612,7 @@ impl Answer for AskHeld {
         _: &mut Leaves,
         _: &mut Ask<'_>,
         _: Option<TypeConId>,
+        _: &[Field],
         members: Vec<Option<Vec<bool>>>,
     ) -> Result<Vec<bool>, LeafError> {
         let all: Vec<bool> = members.into_iter().flatten().flatten().collect();
@@ -1647,6 +1685,7 @@ impl Answer for AskWhole {
         _: &mut Leaves,
         _: &mut Ask<'_>,
         _: Option<TypeConId>,
+        _: &[Field],
         members: Vec<Option<(u64, bool)>>,
     ) -> Result<(u64, bool), LeafError> {
         let all = members

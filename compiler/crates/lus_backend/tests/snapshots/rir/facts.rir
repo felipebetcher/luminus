@@ -1,4 +1,4 @@
-function read_one(v0: ptr noalias readonly nonnull deref 64, v1: i64) -> (i64) total cycle 3 {
+function read_one(v0: ptr noalias readonly nonnull deref 64, v1: i64 pow2) -> (i64) total cycle 3 {
 b0(v0: ptr, v1: i64):
     v2 = elemaddr inbounds v0, i64, v1
     v3 = load v2 : i64
