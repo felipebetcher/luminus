@@ -338,7 +338,6 @@ pub fn convert_at(
         pending: Vec::new(),
         same: HashMap::default(),
         found: Vec::new(),
-        unfoldings: 0,
     };
     let answer = run.values(At::of(at, rec), left, right)?;
     if answer.is_equal() {
@@ -424,16 +423,15 @@ struct Conversion<'a> {
     /// The `a = b` that `Sort` against `Sort` met, in order, and the use that
     /// made each. They reach the graph only through `flush`.
     pending: Vec<(LevelId, LevelId, Origin)>,
-    /// The pairs of glued calls found `Equal` in this run by unfolding, at
-    /// the depth they were compared at, each with the two values, which
-    /// keeps their addresses from being reused while the pair is kept.
+    /// The pairs of glued calls captured in an environment and found `Equal`
+    /// in this run by unfolding, at the depth they were compared at, each
+    /// with the two values, which keeps their addresses from being reused
+    /// while the pair is kept.
     same: HashMap<SameKey, (Value, Value), IdHash>,
     /// The keys of `same` in the order they were found. A pair is taken back
     /// with the level equalities its answer rests on, so a pair kept is
     /// always one whose equalities are in `pending`.
     found: Vec<SameKey>,
-    /// How many times this run unfolded a side.
-    unfoldings: u64,
 }
 
 /// Two glued calls by their identity, and the depth they stand at.
@@ -450,41 +448,9 @@ struct Mark {
 impl Conversion<'_> {
     // ---- the top of the comparison -----------------------------------------
 
-    /// Whether two values are the same. Two glued calls already found `Equal`
-    /// by unfolding, at this depth in this run, are not compared again. A
-    /// call is shared by every value that holds it, so a pair met again is
-    /// common: the stuck `match` of `add(f(n), x)`, with `f(n)` that unfolds
-    /// to `add(f(n - 1), x)`, holds `f(n - 1)`, whose own stuck `match` holds
-    /// `f(n - 2)`, and so on. Comparing each again at each level costs
-    /// `2^n`. A pair found `Equal` with nothing unfolded is not kept: it
-    /// costs no more to compare again than to look up.
-    fn values(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
-        let glued = matches!((left, right), (Value::Unfold(..), Value::Unfold(..)));
-        let key = |at: At| {
-            left.identity()
-                .zip(right.identity())
-                .map(|(one, other)| (one, other, at.depth))
-        };
-        if glued && !self.same.is_empty() && key(at).is_some_and(|key| self.same.contains_key(&key))
-        {
-            return Ok(Conv::Equal);
-        }
-        let unfoldings = self.unfoldings;
-        let answer = self.compared(at, left, right)?;
-        if glued
-            && answer.is_equal()
-            && self.unfoldings != unfoldings
-            && let Some(key) = key(at)
-        {
-            self.same.insert(key, (left.clone(), right.clone()));
-            self.found.push(key);
-        }
-        Ok(answer)
-    }
-
     /// Whether two values are the same. Both are forced first, without
     /// unfolding anything: the rules below decide what to unfold and when.
-    fn compared(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+    fn values(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
         let at = at.deeper()?;
         if same_variable(left, right) {
             return Ok(Conv::Equal);
@@ -619,13 +585,13 @@ impl Conversion<'_> {
                 }
                 self.take_back(mark);
             }
-            return self.unfolded(at, left, right);
+            return self.unfolded_kept(at, left, right);
         }
         if matches!(left, Value::Unfold(..)) || matches!(right, Value::Unfold(..)) {
             if at.mode == ConvMode::Rigid {
                 return Ok(self.different(left, right));
             }
-            return self.unfolded(at, left, right);
+            return self.unfolded_kept(at, left, right);
         }
         self.shapes(at, left, right)
     }
@@ -688,6 +654,7 @@ impl Conversion<'_> {
     }
 
     /// How far the run has gathered level equalities and equal pairs.
+    #[inline(always)]
     fn mark(&self) -> Mark {
         Mark {
             pending: self.pending.len(),
@@ -697,10 +664,13 @@ impl Conversion<'_> {
 
     /// Takes back the level equalities gathered since `mark`, and the equal
     /// pairs found since, whose answers rest on those equalities.
+    #[inline(always)]
     fn take_back(&mut self, mark: Mark) {
         self.pending.truncate(mark.pending);
-        for key in self.found.drain(mark.found..) {
-            self.same.remove(&key);
+        if self.found.len() > mark.found {
+            for key in self.found.drain(mark.found..) {
+                self.same.remove(&key);
+            }
         }
     }
 
@@ -711,6 +681,54 @@ impl Conversion<'_> {
             self.levels.add_eq(left, right, origin)?;
         }
         Ok(())
+    }
+
+    /// [`Conversion::unfolded`], where two glued calls already found `Equal`
+    /// by it, at this depth in this run, are not unfolded again. An
+    /// environment is shared by every value made under it, so the calls it
+    /// captured are met again: the stuck `match` of `add(f(n), x)`, with
+    /// `f(n)` that unfolds to `add(f(n - 1), x)`, captured `f(n - 1)`, whose
+    /// own stuck `match` captured `f(n - 2)`, and so on. Compared again at
+    /// each level, the pairs cost `2^n`. So a pair compared as a captured
+    /// value is kept. Any other pair is compared once in most runs, and is
+    /// unfolded at once: this lies on the hottest path of conversion, and a
+    /// key looked up there for nothing costs a short run more than it saves.
+    #[inline(always)]
+    fn unfolded_kept(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        let captured = matches!(self.path.last(), Some(Step::Captured(_)));
+        let glued = matches!((left, right), (Value::Unfold(..), Value::Unfold(..)));
+        if !glued || (!captured && self.same.is_empty()) {
+            return self.unfolded(at, left, right);
+        }
+        self.unfolded_remembered(at, captured, left, right)
+    }
+
+    /// [`Conversion::unfolded_kept`] where a pair may be kept or found.
+    #[inline(never)]
+    fn unfolded_remembered(
+        &mut self,
+        at: At,
+        captured: bool,
+        left: &Value,
+        right: &Value,
+    ) -> Result<Conv, CoreError> {
+        let key = || {
+            left.identity()
+                .zip(right.identity())
+                .map(|(one, other)| (one, other, at.depth))
+        };
+        if !self.same.is_empty() && key().is_some_and(|key| self.same.contains_key(&key)) {
+            return Ok(Conv::Equal);
+        }
+        let answer = self.unfolded(at, left, right);
+        if captured
+            && matches!(answer, Ok(Conv::Equal))
+            && let Some(key) = key()
+        {
+            self.same.insert(key, (left.clone(), right.clone()));
+            self.found.push(key);
+        }
+        answer
     }
 
     /// The two values compared again with one side unfolded, and the other
@@ -730,7 +748,6 @@ impl Conversion<'_> {
     /// arguments, and handing it the other side's call instead would ask a
     /// handler to solve a meta with a call that holds it.
     fn unfolded(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
-        self.unfoldings = self.unfoldings.saturating_add(1);
         let left_glued = matches!(left, Value::Unfold(..));
         let right_glued = matches!(right, Value::Unfold(..));
         if left_glued && right_glued {
