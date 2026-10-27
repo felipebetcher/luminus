@@ -1611,4 +1611,278 @@ Proof.
   all: try (rewrite infinity_bits; reflexivity).
 Qed.
 
+(** ** The square root *)
+
+Fixpoint isqrt (k : nat) (x : Z) : Z :=
+  match k with
+  | O => 0
+  | S k1 =>
+      let twice := 2 * isqrt k1 (x / 4) in
+      twice + below ((twice + 1) * (twice + 1)) (x + 1)
+  end.
+
+Definition root_bits (a : Z) : Z :=
+  let p := mw + 1 in
+  let M := significand a in
+  let E := scale a - point in
+  let most := Z.max 0 (2 * p - length_of M) in
+  let t := Z.max 0 (most - (E - most) mod 2) in
+  let X := M * 2 ^ t in
+  let q := isqrt (Z.to_nat p) X in
+  let kept := q + below q (Z.max 0 (X - q * q)) in
+  let f := (E - t) / 2 in
+  Z.abs (f + point - 1) * 2 ^ mw + kept.
+
+Definition root_outcome (a : Z) : Outcome :=
+  match class_of a with
+  | CNan => Nan
+  | CZero => Bits a
+  | _ =>
+      if Z.eqb (sign_bit a) 0 then
+        match class_of a with CInfinite => Bits a | _ => Bits (root_bits a) end
+      else Nan
+  end.
+
+(** [isqrt k x] is the root of [x], below [4 ^ k], rounded down. *)
+Lemma isqrt_spec k x :
+  0 <= x < 2 ^ (2 * Z.of_nat k) ->
+  let q := isqrt k x in 0 <= q /\ q * q <= x < (q + 1) * (q + 1).
+Proof.
+  revert x. induction k as [|k IH]; intros x Hx q.
+  - simpl in Hx. unfold q. simpl. lia.
+  - assert (Hk : 2 ^ (2 * Z.of_nat (S k)) = 4 * 2 ^ (2 * Z.of_nat k)).
+    { rewrite Nat2Z.inj_succ. replace (2 * Z.succ (Z.of_nat k)) with (2 + 2 * Z.of_nat k) by lia.
+      rewrite Z.pow_add_r by lia. reflexivity. }
+    assert (Hx4 : 0 <= x / 4 < 2 ^ (2 * Z.of_nat k)) by (split; [apply Z.div_pos; lia|apply Z.div_lt_upper_bound; lia]).
+    destruct (IH (x / 4) Hx4) as [P [L U]].
+    set (r := isqrt k (x / 4)) in *.
+    pose proof (Z.div_mod x 4 ltac:(lia)) as D. pose proof (Z.mod_pos_bound x 4 ltac:(lia)) as R.
+    unfold q. cbn [isqrt]. fold r. unfold below.
+    set (y := x / 4) in *.
+    assert (Lo : 4 * (r * r) <= x) by lia.
+    assert (Hi : x < (2 * r + 2) * (2 * r + 2)) by nia.
+    destruct (Z.ltb_spec ((2 * r + 1) * (2 * r + 1)) (x + 1)); split; nia.
+Qed.
+
+Lemma scale_pos b : 0 <= b -> 1 <= scale b.
+Proof.
+  intros Hb. unfold scale. destruct (Z.eqb_spec (exponent_field b) 0); [lia|].
+  assert (0 <= exponent_field b); [|lia].
+  unfold exponent_field, unsigned_bits. apply Z.div_pos; [|lia].
+  apply Z.mod_pos_bound. unfold sign_place. apply Z.pow_pos_nonneg; lia.
+Qed.
+
+(** Bits whose exponent field and digits are past the largest finite float
+    spell a number past the largest power of the format. *)
+Lemma past_largest G kept :
+  1 <= G -> 2 ^ mw <= kept <= 2 ^ (mw + 1) ->
+  exponent_top * 2 ^ mw <= (G - 1) * 2 ^ mw + kept ->
+  (bpow radix2 emax <= IZR kept * bpow radix2 (G - point))%R.
+Proof.
+  intros HG Hk Over. pose proof emax_point as EP.
+  assert (Pt : point = bias + mw) by reflexivity.
+  assert (P2 : 2 ^ (mw + 1) = 2 * 2 ^ mw) by (rewrite Z.pow_add_r by lia; lia).
+  replace emax with ((emax - (G - point)) + (G - point)) by lia. rewrite bpow_plus.
+  apply Rmult_le_compat_r; [apply Rlt_le, bpow_pos|].
+  destruct (Z_le_gt_dec G exponent_top) as [Below|Past].
+  - assert (Two : exponent_top - G <= 1) by nia.
+    rewrite bpow_nonneg by lia. apply IZR_le.
+    replace (emax - (G - point)) with (mw + (exponent_top - G)) by lia.
+    rewrite Z.pow_add_r by lia.
+    assert (exponent_top - G = 0 \/ exponent_top - G = 1) as [Z0|Z1] by lia.
+    + rewrite Z0. lia.
+    + rewrite Z1. nia.
+  - apply Rle_trans with (bpow radix2 mw).
+    + apply bpow_le. lia.
+    + rewrite bpow_nonneg by lia. apply IZR_le. lia.
+Qed.
+
+Lemma sqrt_bpow2 f : sqrt (bpow radix2 (2 * f)) = bpow radix2 f.
+Proof.
+  replace (2 * f) with (f + f) by lia. rewrite bpow_plus. apply sqrt_square. apply Rlt_le, bpow_pos.
+Qed.
+
+(** The root of a finite float above zero: [root_bits] is the bits of
+    Flocq's square root. A format whose largest exponent is at least two
+    past its precision has room for every root: both formats of the
+    library do. *)
+Theorem root_bits_spec nan a :
+  prec + 2 <= emax ->
+  0 <= a < 2 ^ (mw + ew + 1) -> (class_of a = CSubnormal \/ class_of a = CNormal) -> sign_bit a = 0 ->
+  bits_of_binary_float mw ew (Bsqrt prec emax Hprec Hmax nan BinarySingleNaN.mode_NE (of_bits a)) = root_bits a.
+Proof.
+  intros Hroot Ha Ca Sa.
+  assert (Fa : Finite a) by (apply class_finite; [lia|destruct Ca as [C|C]; rewrite C; reflexivity]).
+  destruct (of_bits_finite a Ha Fa) as [Ia Sga]. rewrite Sa in Sga. simpl in Sga.
+  set (p := mw + 1).
+  set (M := significand a). set (E := scale a - point).
+  set (most := Z.max 0 (2 * p - length_of M)).
+  set (t := Z.max 0 (most - (E - most) mod 2)).
+  set (X := M * 2 ^ t).
+  set (q := isqrt (Z.to_nat p) X).
+  set (kept := q + below q (Z.max 0 (X - q * q))).
+  set (f := (E - t) / 2).
+  (* The digits of the significand, and the integer X. *)
+  assert (Hm : 1 <= M < 2 ^ (mw + 1)).
+  { destruct (value_nonzero a Ha Ca) as [NZ _].
+    assert (NZ' : M <> 0).
+    { intros Z0. apply NZ. unfold value_top. rewrite Sa. simpl. fold M. rewrite Z0. reflexivity. }
+    assert (P2 : 2 ^ (mw + 1) = 2 * 2 ^ mw) by (rewrite Z.pow_add_r by lia; lia).
+    destruct (fields_bound a ltac:(lia)) as [_ Fr].
+    unfold M, significand in *. destruct (Z.eqb (exponent_field a) 0); lia. }
+  pose proof (size_bounds M ltac:(lia)) as [Ml Mh]. pose proof (size_pos M ltac:(lia)) as Ms.
+  assert (Msz : size M <= p).
+  { destruct (Z_le_gt_dec (size M) p) as [|G]; [lia|].
+    assert (2 ^ p <= 2 ^ (size M - 1)) by (apply Z.pow_le_mono_r; lia). unfold p in *. lia. }
+  assert (Hmost : most = 2 * p - size M) by (unfold most; rewrite length_of_size by lia; lia).
+  pose proof (Z.mod_pos_bound (E - most) 2 ltac:(lia)) as Rm.
+  assert (Ht : t = most - (E - most) mod 2) by (unfold t; lia).
+  assert (Even : E - t = 2 * f).
+  { unfold f. rewrite Ht. pose proof (Z.div_mod (E - most) 2 ltac:(lia)) as DM.
+    replace (E - (most - (E - most) mod 2)) with (2 * ((E - most) / 2) + 2 * ((E - most) mod 2)) by lia.
+    rewrite Z.mul_comm, Z.div_add_l, Z.mul_comm by lia. 
+    replace (2 * ((E - most) mod 2) / 2) with ((E - most) mod 2) by (rewrite Z.mul_comm, Z.div_mul; lia). lia. }
+  assert (HX : 2 ^ (2 * p - 2) <= X < 2 ^ (2 * p)).
+  { unfold X. assert (T : 0 <= t) by lia.
+    split.
+    - apply Z.le_trans with (2 ^ (size M - 1) * 2 ^ t).
+      + rewrite <- Z.pow_add_r by lia. apply Z.pow_le_mono_r; lia.
+      + apply Z.mul_le_mono_nonneg_r; [apply Z.pow_nonneg|]; lia.
+    - apply Z.lt_le_trans with (2 ^ size M * 2 ^ t).
+      + apply Z.mul_lt_mono_pos_r; [apply Z.pow_pos_nonneg|]; lia.
+      + rewrite <- Z.pow_add_r by lia. apply Z.pow_le_mono_r; lia. }
+  destruct (isqrt_spec (Z.to_nat p) X ltac:(rewrite Z2Nat.id by lia; lia)) as [Q0 [QL QU]].
+  fold q in Q0, QL, QU.
+  assert (Qb : 2 ^ (p - 1) <= q < 2 ^ p).
+  { split.
+    - destruct (Z_le_gt_dec (2 ^ (p - 1)) q) as [|L]; [lia|].
+      assert ((q + 1) * (q + 1) <= 2 ^ (p - 1) * 2 ^ (p - 1)) by nia.
+      rewrite <- Z.pow_add_r in H by lia. replace (p - 1 + (p - 1)) with (2 * p - 2) in H by lia. lia.
+    - destruct (Z_lt_le_dec q (2 ^ p)) as [|L]; [lia|].
+      assert (2 ^ p * 2 ^ p <= q * q) by nia.
+      rewrite <- Z.pow_add_r in H by lia. replace (p + p) with (2 * p) in H by lia. lia. }
+  (* The value, and its root. *)
+  assert (V : B2R (of_bits a) = (IZR M * bpow radix2 E)%R).
+  { rewrite value_B2R by assumption. unfold value_top, value_bottom. rewrite Sa. simpl. fold M.
+    rewrite bpow_split. unfold E. replace (- (scale a - point)) with (point - scale a) by lia.
+    rewrite mult_IZR. field. apply not_0_IZR, Z.pow_nonzero; lia. }
+  assert (VX : (IZR M * bpow radix2 E = IZR X * bpow radix2 (2 * f))%R).
+  { unfold X. rewrite mult_IZR, <- bpow_nonneg by lia. rewrite Rmult_assoc, <- bpow_plus.
+    f_equal. f_equal. lia. }
+  set (y := (sqrt (IZR X) * bpow radix2 f)%R).
+  assert (Xpos : (0 <= IZR X)%R) by (apply IZR_le; lia).
+  assert (Y : sqrt (B2R (of_bits a)) = y).
+  { rewrite V, VX. rewrite sqrt_mult by (try exact Xpos; apply Rlt_le, bpow_pos).
+    rewrite sqrt_bpow2. reflexivity. }
+  assert (SX : (bpow radix2 (p - 1) <= sqrt (IZR X) < bpow radix2 p)%R).
+  { split.
+    - rewrite <- sqrt_bpow2. apply sqrt_le_1_alt. rewrite bpow_nonneg by lia. apply IZR_le.
+      replace (2 * (p - 1)) with (2 * p - 2) by lia. lia.
+    - rewrite <- sqrt_bpow2. apply sqrt_lt_1_alt. split; [exact Xpos|].
+      rewrite bpow_nonneg by lia. apply IZR_lt. lia. }
+  assert (My : mag radix2 y = p + f :> Z).
+  { apply mag_unique_pos. unfold y. replace (p + f - 1) with ((p - 1) + f) by lia. rewrite !bpow_plus.
+    split; apply Rmult_le_compat_r || apply Rmult_lt_compat_r; try apply bpow_pos;
+      try apply Rlt_le, bpow_pos; lra. }
+  assert (Bias : bias = emax - 1) by (unfold bias, emax; lia).
+  assert (Fge : 1 - point <= f).
+  { assert (Sc : 1 <= scale a) by (apply scale_pos; lia).
+    unfold point, fraction_bits, prec in *. unfold E in Even. lia. }
+  assert (Cy : cexp radix2 fexp y = f).
+  { unfold cexp, FLT_exp. rewrite My. unfold prec, emax. rewrite emin_point. unfold p. lia. }
+  assert (Sy : scaled_mantissa radix2 fexp y = sqrt (IZR X)).
+  { unfold scaled_mantissa. rewrite Cy. unfold y. rewrite Rmult_assoc, <- bpow_plus.
+    rewrite Z.add_opp_diag_r. simpl. ring. }
+  (* To the nearest: the root of an integer is never a half. *)
+  assert (Fl : Zfloor (sqrt (IZR X)) = q).
+  { apply Zfloor_imp. split.
+    - rewrite <- (sqrt_square (IZR q)) by (apply IZR_le; lia). apply sqrt_le_1_alt.
+      rewrite <- mult_IZR. apply IZR_le. lia.
+    - rewrite <- (sqrt_square (IZR (q + 1))) by (apply IZR_le; lia). apply sqrt_lt_1_alt.
+      split; [exact Xpos|]. rewrite <- mult_IZR. apply IZR_lt. lia. }
+  assert (Half : (0 <= IZR q + / 2)%R) by (assert ((0 <= IZR q)%R) by (apply IZR_le; lia); lra).
+  assert (Sq : (sqrt ((IZR q + / 2) * (IZR q + / 2)) = IZR q + / 2)%R) by (apply sqrt_square; exact Half).
+  assert (Nq : ZnearestE (sqrt (IZR X)) = kept).
+  { unfold Znearest. rewrite Fl. unfold kept, below.
+    destruct (Z.ltb_spec q (Z.max 0 (X - q * q))) as [Up|Down].
+    - (* past the half *)
+      assert (G : (IZR q + / 2 < sqrt (IZR X))%R).
+      { rewrite <- Sq. apply sqrt_lt_1_alt. split; [nra|].
+        assert ((IZR (q * q + q + 1) <= IZR X)%R) by (apply IZR_le; lia).
+        rewrite !plus_IZR, mult_IZR in H. nra. }
+      rewrite Rcompare_Gt by lra.
+      rewrite Zceil_floor_neq; rewrite Fl; [reflexivity|lra].
+    - assert (L : (sqrt (IZR X) < IZR q + / 2)%R).
+      { rewrite <- Sq. apply sqrt_lt_1_alt. split; [exact Xpos|].
+        assert ((IZR X <= IZR (q * q + q))%R) by (apply IZR_le; lia).
+        rewrite plus_IZR, mult_IZR in H. nra. }
+      rewrite Rcompare_Lt by lra. lia. }
+  assert (Rd : round radix2 fexp ZnearestE y = (IZR kept * bpow radix2 f)%R).
+  { unfold round, F2R. simpl. rewrite Sy, Nq, Cy. reflexivity. }
+  (* Flocq's root of the float. *)
+  set (x := of_bits a) in *.
+  assert (Shape : exists m e H, x = @B754_finite prec emax false m e H).
+  { destruct (of_bits_number a Ha Ca) as [s0 [m [e [H E0]]]].
+    pose proof (sign_of_bits a Ha ltac:(destruct Ca as [C|C]; rewrite C; discriminate)) as S0.
+    fold x in E0, S0. rewrite E0 in S0. simpl in S0. rewrite Sa in S0. simpl in S0. subst s0.
+    destruct x as [s1|s1|s1 pl Hp|s1 m1 e1 H1]; try discriminate.
+    simpl in E0. injection E0 as -> -> ->. exists m, e, H1. reflexivity. }
+  destruct Shape as [m [e [H Ex]]].
+  destruct (Bsqrt_correct prec emax Hprec Hmax nan BinarySingleNaN.mode_NE x) as [Bz [Fz Sz]].
+  set (z := Bsqrt prec emax Hprec Hmax nan BinarySingleNaN.mode_NE x) in *.
+  change (BinarySingleNaN.round_mode BinarySingleNaN.mode_NE) with ZnearestE in Bz.
+  assert (Bz' : B2R z = (IZR kept * bpow radix2 f)%R) by (rewrite Bz, Y; exact Rd).
+  clear Bz. rename Bz' into Bz. rewrite Ex in Fz. simpl in Fz.
+  specialize (Sz (finite_not_nan z Fz)). rewrite Sga in Sz.
+  (* The bits are below an infinity, and spell the root. *)
+  assert (Kb : 2 ^ mw <= kept <= 2 ^ (mw + 1)).
+  { unfold kept, below. replace (p - 1) with mw in Qb by (unfold p; lia). unfold p in Qb.
+    destruct (Z.ltb _ _); lia. }
+  set (G := f + point).
+  assert (HG : 1 <= G) by (unfold G; lia).
+  assert (Fit : (G - 1) * 2 ^ mw + kept < exponent_top * 2 ^ mw).
+  { destruct (Z_lt_le_dec ((G - 1) * 2 ^ mw + kept) (exponent_top * 2 ^ mw)) as [L|Ov]; [exact L|].
+    exfalso. pose proof (past_largest G kept HG Kb Ov) as P.
+    replace (G - point) with f in P by (unfold G; lia).
+    pose proof (abs_B2R_lt_emax prec emax z) as A. rewrite Bz in A.
+    rewrite Rabs_pos_eq in A by (apply Rmult_le_pos; [apply IZR_le; lia|apply Rlt_le, bpow_pos]). lra. }
+  destruct (encode G kept 0 HG ltac:(lia) ltac:(right; lia) Fit ltac:(lia)) as [R [Fin [Sg VV]]].
+  rewrite Z.mul_0_l, Z.add_0_l in R, Fin, Sg, VV.
+  assert (RB : root_bits a = (G - 1) * 2 ^ mw + kept).
+  { unfold root_bits. fold p M E most t X q kept f. unfold G. rewrite Z.abs_eq by lia. reflexivity. }
+  rewrite RB.
+  destruct (of_bits_finite _ R Fin) as [F2 S2].
+  assert (EQ : z = of_bits ((G - 1) * 2 ^ mw + kept)).
+  { apply B2R_Bsign_inj; [exact Fz|exact F2| |].
+    - rewrite value_B2R by assumption. rewrite VV, Bz. simpl. replace (G - point) with f by (unfold G; lia). ring.
+    - rewrite S2, Sg, Sz. reflexivity. }
+  rewrite EQ. apply bits_of_of_bits. exact R.
+Qed.
+
+Theorem root_outcome_spec nan a :
+  prec + 2 <= emax -> 0 <= a < 2 ^ (mw + ew + 1) ->
+  Gives (root_outcome a)
+    (bits_of_binary_float mw ew (Bsqrt prec emax Hprec Hmax nan BinarySingleNaN.mode_NE (of_bits a))).
+Proof.
+  intros Hroot Ha.
+  assert (NaN : is_nan prec emax (Bsqrt prec emax Hprec Hmax nan BinarySingleNaN.mode_NE (of_bits a)) = true ->
+                class_of (bits_of_binary_float mw ew (Bsqrt prec emax Hprec Hmax nan BinarySingleNaN.mode_NE (of_bits a))) = CNan)
+    by apply nan_class.
+  pose proof (shape_of a Ha) as Pa.
+  unfold root_outcome. destruct (class_of a) eqn:Ca.
+  - unfold Gives. apply NaN. unfold Bsqrt. rewrite Pa. reflexivity.
+  - destruct (range_split a Ha) as [S|S]; rewrite S in *; simpl in Pa |- *; unfold Gives.
+    + transitivity (bits_of_binary_float mw ew (of_bits a)); [|apply bits_of_of_bits; exact Ha].
+      f_equal. rewrite (of_bits_infinity a Ha Ca), S. reflexivity.
+    + apply NaN. unfold Bsqrt. rewrite Pa. reflexivity.
+  - unfold Gives. transitivity (bits_of_binary_float mw ew (of_bits a)); [|apply bits_of_of_bits; exact Ha].
+    f_equal. rewrite (of_bits_zero a Ha Ca). reflexivity.
+  - destruct (range_split a Ha) as [S|S]; rewrite S; simpl; unfold Gives.
+    + apply root_bits_spec; auto.
+    + destruct Pa as [m [e [H E]]]. rewrite S in E. apply NaN. unfold Bsqrt. rewrite E. reflexivity.
+  - destruct (range_split a Ha) as [S|S]; rewrite S; simpl; unfold Gives.
+    + apply root_bits_spec; auto.
+    + destruct Pa as [m [e [H E]]]. rewrite S in E. apply NaN. unfold Bsqrt. rewrite E. reflexivity.
+Qed.
+
 End Format.

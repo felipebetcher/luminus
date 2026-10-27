@@ -18,6 +18,8 @@ depends: [
   "rocq-stdpp" {= "dev.2026-09-17.0.d510b616"}
   "rocq-iris" {= "dev.2026-09-24.0.8e490959"}
   "coq-gpfsl" {= "dev.2026-09-25.0.48b7183f"}
+  # The arithmetic of floats is held against Flocq's IEEE-754.
+  "coq-flocq" {= "4.2.2"}
 ]
 
 build: [make "-j%{jobs}%"]

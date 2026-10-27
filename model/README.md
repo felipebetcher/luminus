@@ -81,9 +81,9 @@ read again against its extern and the file is written again with
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 32 | 3 | | 29 | 29 | | |
-| `floats.lus` | 24 | 2 | | 22 | 16 | | 6 |
+| `floats.lus` | 24 | 2 | | 22 | 16 | 6 | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| all | 229 | 48 | 1 | 180 | 174 | | 6 |
+| all | 229 | 48 | 1 | 180 | 174 | 6 | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -1917,7 +1917,9 @@ Names of `floats.lus`: `Float` (`float`), `bits_of` (`bits_of`).
 | `less`, `less_equal`, `equal` | `less_spec`, `less_equal_spec`, `equal_spec` | False where either word is a NaN, and the operator on the two keys where neither is. |
 | `to_integer` | `to_integer_spec` | The fields, the significand shifted by the exponent less the place of its point, its sign, then the range. |
 | `from_integer` | `from_integer_spec` | The count of digits by `CtlzOp`, the top digits kept and rounded, then the fields. |
-| `sum`, `difference`, `product`, `quotient`, `square_root`, `fused_multiply_add` | | None yet: the statement of each is its outcome, and its lemma is the agreement of the outcome with Flocq's operation on the bits. |
+| `sum`, `product`, `quotient`, `fused_multiply_add` | `sum_outcome_spec`, `product_outcome_spec`, `quotient_outcome_spec`, `fused_outcome_spec` | Flocq's `Bplus`, `Bmult`, `Bdiv` and `Bfma` to the nearest, on the floats the bits decode to, for any NaN Flocq is given. |
+| `difference` | `difference_outcome_spec` | Flocq's `Bplus` of the first float and the second with its sign bit flipped, as IEEE-754 defines a difference. |
+| `square_root` | `root_outcome_spec` | Flocq's `Bsqrt` to the nearest, for a format whose largest exponent is two past its precision, as both are. |
 
 What each row says, where the name does not:
 
@@ -1940,6 +1942,16 @@ What each row says, where the name does not:
   bits below it where the sign is clear, and below it by them where it is
   set (`order_key_Z`). Each comparison reads the two keys, and gives false
   where either word is a NaN.
+- **The arithmetic** is stated against Flocq and not over the machine,
+  which has no float: each lemma of `rounding.v` says the bits Flocq's
+  operation gives, rounding to the nearest and with any NaN, are what the
+  outcome of `floats.lus` says, so the statement of each extern is
+  IEEE-754's. That is why each row is **less**: the instruction is read as
+  Flocq's operation, the one trust left, and the lemma is generic in the
+  format (`mw` and `ew` of Flocq's `Bits`), holding of binary32 and of
+  binary64. These lemmas rest on the axioms of Rocq's real numbers, as Flocq
+  does: classical logic, functional extensionality and the two of
+  `ClassicalDedekindReals`; `Print Assumptions` lists them.
 - **The conversions** are lines of steps: each `if:` chooses between two
   words already computed, and each count of a shift is taken at zero where
   it would be below zero, which is what `sub` of `Nat` does. Each word is
@@ -2009,9 +2021,11 @@ on the two programs.
 | std++ | `rocq-stdpp.dev.2026-09-17.0.d510b616` |
 | Iris | `rocq-iris.dev.2026-09-24.0.8e490959` |
 | gpfsl | `coq-gpfsl.dev.2026-09-25.0.48b7183f` |
+| Flocq | `coq-flocq.4.2.2`, with `coq-core.9.2.0`, the name Flocq asks Rocq by |
 
 `luminus-model.opam` states the same versions and is what the switch is made
-from.
+from. Flocq adds to a switch made before it with no rebuild:
+`opam install --switch=luminus-model coq-flocq.4.2.2 coq-core.9.2.0`.
 
 gpfsl is the constraint. Each of its versions names one version of Iris, and
 each Iris names one std++, so the three move together. Rocq 9.2.0 is the
