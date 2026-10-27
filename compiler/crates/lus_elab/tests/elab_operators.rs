@@ -164,6 +164,22 @@ pub grow = function (a: u64, b: u64) -> u64 {
     );
 }
 
+#[test]
+fn an_operator_gives_its_keys_as_the_value_forms_its_operand_type_computes_to() {
+    // A width written as a call is a key of the type all the same, and a key
+    // that runs is a value form (`lang.md` 2.15): `eq` is given `W64`, and
+    // not the call.
+    let out = run("\
+pub wide = function () -> Width { .W64 };
+pub same = function (a: Integer(.Unsigned, wide()), b: Integer(.Unsigned, wide())) -> Dec(Eq(a, b)) {
+    a == b
+};
+");
+    assert_eq!(out.codes(), Vec::<String>::new());
+    let body = body(&out, "same");
+    assert!(body.contains("eq(Unsigned, W64, a, b)"), "{body}");
+}
+
 // ---- the name of the value --------------------------------------------------
 
 #[test]

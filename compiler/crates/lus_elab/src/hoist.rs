@@ -1242,8 +1242,8 @@ fn operation_call(
     crate::call::apply_named(ctx, global, &entries, origin, name)
 }
 
-/// The sign and the width of an integer type, as the two entries a call of
-/// an operation gives its keys by. A type that is no `Integer(sign, width)`
+/// The sign and the width of an integer type, each as the value form it
+/// computes to, as the two entries a call of an operation gives its keys by. A type that is no `Integer(sign, width)`
 /// gives none, and the call says what it expected of the operand.
 fn key_entries(ctx: &mut Ctx, ty: &Value, entries: &mut Vec<(&str, Entry)>) -> Elab<()> {
     let builtins = *ctx.cx().signature().builtins();
@@ -1257,6 +1257,10 @@ fn key_entries(ctx: &mut Ctx, ty: &Value, entries: &mut Vec<(&str, Entry)>) -> E
         return Ok(());
     };
     let none = || lus_core::value::Args::from(Vec::new());
+    // A key is given its value form: a type may name it by a call that
+    // computes to one, as `Integer(.Unsigned, width_of(.Double))` of
+    // `floats.lus` does (`lang.md` 2.15).
+    let (sign, width) = (ctx.force(&sign)?, ctx.force(&width)?);
     let sign = ctx.quote(&sign)?;
     let width = ctx.quote(&width)?;
     entries.push(("sign", Entry::Term(sign, Value::TypeCon(sign_type, none()))));
