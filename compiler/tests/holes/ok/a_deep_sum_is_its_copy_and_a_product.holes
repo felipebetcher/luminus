@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/a_deep_sum_is_its_copy_and_a_product/main.lus:36:5
+  goal Eq(sum(256, x), mul(257, x))
+  decided

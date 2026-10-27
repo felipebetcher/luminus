@@ -996,8 +996,14 @@ impl Lazy {
                 let value = work.get(cx, depth)?;
                 eval::project_at(cx, value, *field, *name, depth)
             }
+            // The `match` waits on the head of its scrutinee, so the
+            // scrutinee is computed as far as `force` goes, through the cells
+            // it filled already. Taken one cell at a time, each glued step of
+            // it would be put under a new glued `match`: a scrutinee that is
+            // stuck `n` calls deep, as `f(n)` of `add(f(n - 1), x)` is, would
+            // cost `n` new cells at each `match` that waits on it.
             Work::Match(work, id, env) => {
-                let value = work.get(cx, depth)?;
+                let value = eval::force_at(cx, work.get(cx, depth)?, depth)?;
                 eval::match_value(cx, value, *id, env.clone(), depth)
             }
             #[cfg(test)]

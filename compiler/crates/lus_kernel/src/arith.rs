@@ -2761,15 +2761,28 @@ fn is_call_of(value: &Value, heads: &[Option<GlobalId>]) -> bool {
 /// (`lang.md` 3.1). So `align(u64)` is the literal `8` wherever a rule asks
 /// for a literal, and so is a sum or a product of such numbers. `None` for
 /// any other term.
+///
+/// The answer reads the value alone, so it is kept for the check of the
+/// global. Each level of a call read through its definition asks it of the
+/// operands of the step, and a stuck operand `n` calls deep would be read
+/// again at each of the `n` levels above it.
 fn number<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     value: &Value,
 ) -> Result<Option<BigUint>, Refusal> {
+    if let Some((_, known)) = kernel.cache.numbers.get(&value.address()) {
+        return Ok(known.clone());
+    }
     enter(kernel, Origin::CHECKER)?;
     let found = read_number(kernel, cx, value);
     leave(kernel);
-    found
+    let found = found?;
+    kernel
+        .cache
+        .numbers
+        .insert(value.address(), (value.clone(), found.clone()));
+    Ok(found)
 }
 
 fn read_number<S: Terms>(

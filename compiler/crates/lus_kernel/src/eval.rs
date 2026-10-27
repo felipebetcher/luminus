@@ -74,6 +74,10 @@ pub struct Cache {
     /// The value of a call typing checked, under the environment it was
     /// checked in, keyed and kept as `whnf` is.
     evals: FxMap<(u32, usize), (Env, Value)>,
+    /// The closed number a value reads as to the reading of `lang.md` 3.1,
+    /// or `None`, keyed by the address of the value. The value is kept with
+    /// the answer, so the address cannot be reused while the entry lives.
+    pub(crate) numbers: FxMap<usize, (Value, Option<BigUint>)>,
     /// How deep the kernel has recursed.
     depth: u32,
     /// How many steps the outermost `eval`, `whnf` or `conv` running has
@@ -143,6 +147,7 @@ impl Cache {
     pub fn clear(&mut self) {
         self.whnf.clear();
         self.evals.clear();
+        self.numbers.clear();
         self.depth = 0;
         self.steps = 0;
         self.busy = 0;
@@ -1604,6 +1609,10 @@ fn unfold_head<S: Terms>(
     heads: &[Option<GlobalId>],
 ) -> Result<Value, Refusal> {
     let mut value = value;
+    // The value asked about keeps its step, and the values the walk passes
+    // through do not: a walk that runs to the limit of steps would hold
+    // every one of them.
+    let mut asked = true;
     loop {
         if let ValueKind::Global(id, spine) = value.kind()
             && heads.contains(&Some(*id))
@@ -1611,7 +1620,13 @@ fn unfold_head<S: Terms>(
         {
             return Ok(value);
         }
-        match unfold_once(kernel, &value)? {
+        let next = if asked {
+            unfold_once(kernel, &value)?
+        } else {
+            step_through(kernel, &value)?
+        };
+        asked = false;
+        match next {
             Some(next) => value = next,
             None => return Ok(value),
         }
@@ -1622,7 +1637,38 @@ fn unfold_head<S: Terms>(
 /// `Fix` to its body, or a call a literal, machine or layout rule computes
 /// to what it computes. `None` when the head does not change: `value` is in
 /// weak head normal form.
+///
+/// The step is kept with the value, as `whnf` keeps the form it found. A
+/// reader that reads a call by what it computes to, as the reading of
+/// `lang.md` 3.1 does, asks the same call for its step more than once:
+/// first to test it for a closed number, then to read it. A step taken again
+/// would give a new value, and every step under it would be taken again.
 pub(crate) fn unfold_once<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
+    if let Some(known) = value.known_step() {
+        return Ok(known);
+    }
+    let step = step_at_head(kernel, value)?;
+    value.keep_step(step.as_ref());
+    Ok(step)
+}
+
+/// What [`unfold_once`] gives, for a value a walk passes through: the step
+/// the value kept, or one taken now and not kept.
+pub(crate) fn step_through<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
+    match value.known_step() {
+        Some(known) => Ok(known),
+        None => step_at_head(kernel, value),
+    }
+}
+
+/// What [`unfold_once`] gives, computed.
+fn step_at_head<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<Value>, Refusal> {
