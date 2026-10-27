@@ -1,0 +1,5555 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name Str)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Access))
+    (field_pat
+      (name Part))
+    (field_pat
+      (name Frozen)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Target))
+    (field_pat
+      (name target)))
+  (path
+    (name std)
+    target))
+(def (pub) Error
+  (type_def
+    (ctor_decl (pub) NotPermitted)
+    (ctor_decl (pub) NotFound)
+    (ctor_decl (pub) Interrupted)
+    (ctor_decl (pub) InputOutput)
+    (ctor_decl (pub) BadDescriptor)
+    (ctor_decl (pub) WouldBlock)
+    (ctor_decl (pub) OutOfMemory)
+    (ctor_decl (pub) PermissionDenied)
+    (ctor_decl (pub) AlreadyExists)
+    (ctor_decl (pub) NotADirectory)
+    (ctor_decl (pub) IsADirectory)
+    (ctor_decl (pub) InvalidArgument)
+    (ctor_decl (pub) TooManyFilesInSystem)
+    (ctor_decl (pub) TooManyOpenFiles)
+    (ctor_decl (pub) NoSpaceLeft)
+    (ctor_decl (pub) ReadOnlyFileSystem)
+    (ctor_decl (pub) BrokenPipe)
+    (ctor_decl (pub) NameTooLong)
+    (ctor_decl (pub) SymbolicLinkLoop)
+    (ctor_decl (pub) InProgress)
+    (ctor_decl (pub) AddressInUse)
+    (ctor_decl (pub) AddressNotAvailable)
+    (ctor_decl (pub) NetworkUnreachable)
+    (ctor_decl (pub) ConnectionAborted)
+    (ctor_decl (pub) ConnectionReset)
+    (ctor_decl (pub) NotConnected)
+    (ctor_decl (pub) TimedOut)
+    (ctor_decl (pub) ConnectionRefused)
+    (ctor_decl (pub) HostUnreachable)
+    (ctor_decl (pub) Other
+      (fields
+        (binder number
+          (type
+            (name i32)))))))
+(def (pub) number_of
+  (function
+    (binder error
+      (type
+        (name Error)))
+    (result
+      (name i32))
+    (body
+      (block
+        (tail
+          (match
+            (name error)
+            (branch
+              (ctor NotPermitted)
+              (block
+                (tail
+                  (number 1))))
+            (branch
+              (ctor NotFound)
+              (block
+                (tail
+                  (number 2))))
+            (branch
+              (ctor Interrupted)
+              (block
+                (tail
+                  (number 4))))
+            (branch
+              (ctor InputOutput)
+              (block
+                (tail
+                  (number 5))))
+            (branch
+              (ctor BadDescriptor)
+              (block
+                (tail
+                  (number 9))))
+            (branch
+              (ctor WouldBlock)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 35))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 11)))))))))
+            (branch
+              (ctor OutOfMemory)
+              (block
+                (tail
+                  (number 12))))
+            (branch
+              (ctor PermissionDenied)
+              (block
+                (tail
+                  (number 13))))
+            (branch
+              (ctor AlreadyExists)
+              (block
+                (tail
+                  (number 17))))
+            (branch
+              (ctor NotADirectory)
+              (block
+                (tail
+                  (number 20))))
+            (branch
+              (ctor IsADirectory)
+              (block
+                (tail
+                  (number 21))))
+            (branch
+              (ctor InvalidArgument)
+              (block
+                (tail
+                  (number 22))))
+            (branch
+              (ctor TooManyFilesInSystem)
+              (block
+                (tail
+                  (number 23))))
+            (branch
+              (ctor TooManyOpenFiles)
+              (block
+                (tail
+                  (number 24))))
+            (branch
+              (ctor NoSpaceLeft)
+              (block
+                (tail
+                  (number 28))))
+            (branch
+              (ctor ReadOnlyFileSystem)
+              (block
+                (tail
+                  (number 30))))
+            (branch
+              (ctor BrokenPipe)
+              (block
+                (tail
+                  (number 32))))
+            (branch
+              (ctor NameTooLong)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 63))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 36)))))))))
+            (branch
+              (ctor SymbolicLinkLoop)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 62))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 40)))))))))
+            (branch
+              (ctor InProgress)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 36))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 115)))))))))
+            (branch
+              (ctor AddressInUse)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 48))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 98)))))))))
+            (branch
+              (ctor AddressNotAvailable)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 49))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 99)))))))))
+            (branch
+              (ctor NetworkUnreachable)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 51))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 101)))))))))
+            (branch
+              (ctor ConnectionAborted)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 53))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 103)))))))))
+            (branch
+              (ctor ConnectionReset)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 54))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 104)))))))))
+            (branch
+              (ctor NotConnected)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 57))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 107)))))))))
+            (branch
+              (ctor TimedOut)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 60))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 110)))))))))
+            (branch
+              (ctor ConnectionRefused)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 61))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 111)))))))))
+            (branch
+              (ctor HostUnreachable)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 65))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 113)))))))))
+            (branch
+              (ctor Other
+                (fields
+                  (field_pat
+                    (name number))))
+              (block
+                (tail
+                  (name number))))))))))
+(def (pub) error_of
+  (function
+    (binder number
+      (type
+        (name i32)))
+    (result
+      (name Error))
+    (body
+      (block
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor NotPermitted)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor NotPermitted))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor NotFound)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor NotFound))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor Interrupted)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor Interrupted))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor InputOutput)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor InputOutput))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor BadDescriptor)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor BadDescriptor))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor WouldBlock)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor WouldBlock))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor OutOfMemory)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor OutOfMemory))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor PermissionDenied)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor PermissionDenied))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor AlreadyExists)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor AlreadyExists))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor NotADirectory)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor NotADirectory))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor IsADirectory)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor IsADirectory))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor InvalidArgument)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor InvalidArgument))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor TooManyFilesInSystem)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor TooManyFilesInSystem))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor TooManyOpenFiles)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor TooManyOpenFiles))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor NoSpaceLeft)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor NoSpaceLeft))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor ReadOnlyFileSystem)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor ReadOnlyFileSystem))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor BrokenPipe)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor BrokenPipe))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor NameTooLong)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor NameTooLong))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor SymbolicLinkLoop)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor SymbolicLinkLoop))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor InProgress)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor InProgress))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor AddressInUse)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor AddressInUse))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor AddressNotAvailable)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor AddressNotAvailable))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor NetworkUnreachable)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor NetworkUnreachable))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor ConnectionAborted)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor ConnectionAborted))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor ConnectionReset)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor ConnectionReset))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor NotConnected)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor NotConnected))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor TimedOut)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor TimedOut))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor ConnectionRefused)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor ConnectionRefused))))))
+        (let
+          (ctor No)
+          (binary ==
+            (name number)
+            (const
+              (call
+                (name number_of)
+                (arg error
+                  (ctor HostUnreachable)))))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (ctor HostUnreachable))))))
+        (tail
+          (call
+            (ctor Other)
+            (arg
+              (name number))))))))
+(extern error_cell_of_macos
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (result
+        (tuple_type
+          (given host)
+          (binder at
+            (type
+              (call
+                (name Ref)
+                (arg
+                  (name i32)))))
+          (binder number
+            (type
+              (mark 0
+                (name i32))))
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (call
+                    (ctor Init)
+                    (arg
+                      (name number)))))))))))
+  (symbol __error))
+(extern error_cell_of_linux
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (result
+        (tuple_type
+          (given host)
+          (binder at
+            (type
+              (call
+                (name Ref)
+                (arg
+                  (name i32)))))
+          (binder number
+            (type
+              (mark 0
+                (name i32))))
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (call
+                    (ctor Init)
+                    (arg
+                      (name number)))))))))))
+  (symbol __errno_location))
+(extern error_cell_done
+  (type
+    (mark tracked
+      (function
+        (binder at
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name i32)))))
+        (binder number
+          (type
+            (mark 0
+              (name i32))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name at))
+              (arg
+                (call
+                  (ctor Init)
+                  (arg
+                    (name number)))))))))))
+(def (pub) last_os_error
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)
+        (binder error
+          (type
+            (name Error)))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name at)))
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (call
+                    (name error_cell_of_macos)))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (call
+                    (name error_cell_of_linux)))))))
+        (let
+          (name got)
+          (deref
+            (name at)))
+        (expr
+          (call
+            (name error_cell_done)
+            (arg
+              (name at))))
+        (tail
+          (tuple
+            (arg error
+              (call
+                (name error_of)
+                (arg number
+                  (name got))))))))))
+(def (pub) Descriptor
+  (type_def
+    (ctor_decl Descriptor
+      (fields
+        (binder number
+          (type
+            (name i32)))))))
+(def (pub) Open
+  (mark tracked
+    (type_def
+      (params
+        (binder file
+          (type
+            (name Descriptor))))
+      (ctor_decl Open))))
+(def (pub) Opened
+  (type_def
+    (ctor_decl (pub) Opened
+      (fields
+        (binder file
+          (type
+            (name Descriptor)))
+        (binder open
+          (type
+            (call
+              (name Open)
+              (arg
+                (name file)))))))))
+(extern close
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (result
+        (tuple_type
+          (given host)
+          (binder status
+            (type
+              (name i32))))))))
+(def (pub) close_descriptor
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file)))))
+    (result
+      (tuple_type
+        (given host)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (ctor Open)
+          (name open))
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (call
+            (name close)
+            (arg descriptor
+              (path
+                (name file)
+                number))))
+        (tail
+          (match
+            (binary ==
+              (name status)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (ctor Unit))))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))))))))
+(def (pub) Purpose
+  (mark *
+    (type_def
+      (ctor_decl (pub) Reading)
+      (ctor_decl (pub) Writing)
+      (ctor_decl (pub) ReadingAndWriting))))
+(def (pub) Creation
+  (mark *
+    (type_def
+      (ctor_decl (pub) Existing)
+      (ctor_decl (pub) CreateOrOpen)
+      (ctor_decl (pub) CreateOrTruncate)
+      (ctor_decl (pub) CreateNew)
+      (ctor_decl (pub) CreateOrAppend))))
+(def purpose_flags
+  (function
+    (binder purpose
+      (type
+        (name Purpose)))
+    (result
+      (name i32))
+    (body
+      (block
+        (tail
+          (match
+            (name purpose)
+            (branch
+              (ctor Reading)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Writing)
+              (block
+                (tail
+                  (number 1))))
+            (branch
+              (ctor ReadingAndWriting)
+              (block
+                (tail
+                  (number 2))))))))))
+(def creation_flags
+  (function
+    (binder creation
+      (type
+        (name Creation)))
+    (result
+      (name i32))
+    (body
+      (block
+        (tail
+          (match
+            (name creation)
+            (branch
+              (ctor Existing)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor CreateOrOpen)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 512))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 64)))))))))
+            (branch
+              (ctor CreateOrTruncate)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 1536))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 576)))))))))
+            (branch
+              (ctor CreateNew)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 2560))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 192)))))))))
+            (branch
+              (ctor CreateOrAppend)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 520))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 1088)))))))))))))))
+(extern open
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder path
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name Str)))))
+      (binder bytes
+        (type
+          (mark 0
+            (name Str))))
+      (binder part
+        (type
+          (name Part)))
+      (binder path_read
+        (type
+          (call
+            (name Access)
+            (arg
+              (name path))
+            (arg
+              (name bytes))
+            (arg
+              (name part)))))
+      (binder flags
+        (type
+          (name i32)))
+      (binder mode
+        (type
+          (name u32)))
+      (variadic after 6)
+      (result
+        (tuple_type
+          (given host)
+          (given path_read)
+          (binder descriptor
+            (type
+              (name i32))))))))
+(def (pub) open_file
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder path
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name Str)))))
+    (binder bytes
+      (type
+        (mark 0
+          (name Str))))
+    (binder part
+      (type
+        (name Part)))
+    (binder path_read
+      (type
+        (call
+          (name Access)
+          (arg
+            (name path))
+          (arg
+            (name bytes))
+          (arg
+            (name part)))))
+    (binder purpose
+      (type
+        (name Purpose)))
+    (binder creation
+      (type
+        (name Creation)))
+    (binder permissions
+      (type
+        (name u32)))
+    (result
+      (tuple_type
+        (given host)
+        (given path_read)
+        (binder opened
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Opened))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (name flags)
+          (binary |
+            (call
+              (name purpose_flags)
+              (arg
+                (name purpose)))
+            (call
+              (name creation_flags)
+              (arg
+                (name creation)))))
+        (let
+          (tuple
+            (field_pat
+              (name descriptor)))
+          (call
+            (name open)
+            (arg
+              (name path))
+            (arg
+              (name flags))
+            (arg mode
+              (name permissions))))
+        (tail
+          (match
+            (binary <
+              (name descriptor)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg opened
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (name file)
+                  (type
+                    (name Descriptor))
+                  (call
+                    (ctor Descriptor)
+                    (arg number
+                      (name descriptor))))
+                (tail
+                  (tuple
+                    (arg opened
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (ctor Opened)
+                            (arg
+                              (name file))
+                            (arg open
+                              (ctor Open))))))))))))))))
+(extern read
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder n
+        (type
+          (name Nat)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name u8))
+                (arg
+                  (name n)))))))
+      (binder before
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (name n))))))
+      (binder access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name at))
+            (arg
+              (name before)))))
+      (binder size
+        (type
+          (name usize)))
+      (binder whole
+        (type
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name size))))
+            (arg
+              (name n)))))
+      (result
+        (tuple_type
+          (given host)
+          (binder got
+            (type
+              (name i64)))
+          (binder fresh
+            (type
+              (call
+                (name List)
+                (arg
+                  (name u8)))))
+          (binder within
+            (type
+              (call
+                (name Le)
+                (arg
+                  (call
+                    (name length)
+                    (arg
+                      (name fresh))))
+                (arg
+                  (name n)))))
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (call
+                        (name contents)
+                        (arg
+                          (name fresh))))
+                    (arg
+                      (call
+                        (name drop)
+                        (arg
+                          (call
+                            (name length)
+                            (arg
+                              (name fresh))))
+                        (arg
+                          (name before)))))))))
+          (binder told
+            (type
+              (function
+                (binder taken
+                  (type
+                    (name u64)))
+                (binder same
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name int)
+                          (arg
+                            (name taken))))
+                      (arg
+                        (call
+                          (name int)
+                          (arg
+                            (name got)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name length)
+                        (arg
+                          (name fresh))))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name taken))))))))))))))
+(extern write
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder n
+        (type
+          (name Nat)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name u8))
+                (arg
+                  (name n)))))))
+      (binder cells
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (name n))))))
+      (binder part
+        (type
+          (name Part)))
+      (binder access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name at))
+            (arg
+              (name cells))
+            (arg
+              (name part)))))
+      (binder count
+        (type
+          (name usize)))
+      (binder within
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name count))))
+            (arg
+              (name n)))))
+      (binder full
+        (type
+          (call
+            (name Filled)
+            (arg
+              (name cells)))))
+      (result
+        (tuple_type
+          (given host)
+          (given access)
+          (binder got
+            (type
+              (name i64)))
+          (binder told
+            (type
+              (function
+                (binder taken
+                  (type
+                    (name u64)))
+                (binder same
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name int)
+                          (arg
+                            (name taken))))
+                      (arg
+                        (call
+                          (name int)
+                          (arg
+                            (name got)))))))
+                (result
+                  (call
+                    (name Le)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name taken))))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name count))))))))))))))
+(def (pub) Came
+  (type_def
+    (params
+      (binder fresh
+        (type
+          (call
+            (name List)
+            (arg
+              (name u8))))))
+    (ctor_decl (pub) Came
+      (fields
+        (binder count
+          (type
+            (name usize)))
+        (binder long
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name length)
+                  (arg
+                    (name fresh))))
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name count)))))))))))
+(def (pub) Wrote
+  (type_def
+    (params
+      (binder count
+        (type
+          (name usize))))
+    (ctor_decl (pub) Wrote
+      (fields
+        (binder written
+          (type
+            (name usize)))
+        (binder below
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name written))))
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name count)))))))))))
+(def came_first
+  (function
+    (binder fresh
+      (type
+        (call
+          (name List)
+          (arg
+            (name u8)))))
+    (binder rest
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name u8)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name take)
+            (arg
+              (call
+                (name length)
+                (arg
+                  (name fresh))))
+            (arg
+              (call
+                (name append)
+                (arg
+                  (call
+                    (name contents)
+                    (arg
+                      (name fresh))))
+                (arg
+                  (name rest))))))
+        (arg
+          (call
+            (name contents)
+            (arg
+              (name fresh))))))
+    (body
+      (block
+        (tail
+          (call
+            (name cast)
+            (arg value
+              (call
+                (name take_append)
+                (arg
+                  (name rest))
+                (arg left
+                  (call
+                    (name contents)
+                    (arg
+                      (name fresh))))))
+            (arg Family
+              (function
+                (binder k
+                  (type
+                    (name Nat)))
+                (result
+                  (mark 0
+                    (type)))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name Eq)
+                        (arg
+                          (call
+                            (name take)
+                            (arg
+                              (name k))
+                            (arg
+                              (call
+                                (name append)
+                                (arg
+                                  (call
+                                    (name contents)
+                                    (arg
+                                      (name fresh))))
+                                (arg
+                                  (name rest))))))
+                        (arg
+                          (call
+                            (name contents)
+                            (arg
+                              (name fresh))))))))))
+            (arg eq
+              (call
+                (name length_contents)
+                (arg
+                  (name fresh))))))))))
+(def (pub) read_bytes
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file)))))
+    (binder n
+      (type
+        (name Nat)))
+    (binder buffer
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (name n)))))))
+    (binder before
+      (type
+        (mark 0
+          (call
+            (name Array)
+            (arg
+              (name u8))
+            (arg
+              (name n))))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name buffer))
+          (arg
+            (name before)))))
+    (binder size
+      (type
+        (name usize)))
+    (binder whole
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name size))))
+          (arg
+            (name n)))))
+    (binder full
+      (type
+        (call
+          (name Filled)
+          (arg
+            (name before)))))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (binder fresh
+          (type
+            (call
+              (name List)
+              (arg
+                (name u8)))))
+        (binder within
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name length)
+                  (arg
+                    (name fresh))))
+              (arg
+                (name n)))))
+        (binder after
+          (type
+            (mark 0
+              (call
+                (name Array)
+                (arg
+                  (name u8))
+                (arg
+                  (name n))))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name buffer))
+              (arg
+                (name after)))))
+        (binder still
+          (type
+            (call
+              (name Filled)
+              (arg
+                (name after)))))
+        (binder prefix
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name take)
+                  (arg
+                    (call
+                      (name length)
+                      (arg
+                        (name fresh))))
+                  (arg
+                    (name after))))
+              (arg
+                (call
+                  (name contents)
+                  (arg
+                    (name fresh)))))))
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name Came)
+                  (arg
+                    (name fresh))))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name got))
+            (field_pat fresh
+              (name fresh))
+            (field_pat told
+              (name told)))
+          (call
+            (name read)
+            (arg descriptor
+              (path
+                (name file)
+                number))
+            (arg at
+              (name buffer))
+            (arg
+              (name size))))
+        (let
+          (name prefix)
+          (call
+            (name came_first)
+            (arg
+              (name fresh))
+            (arg
+              (call
+                (name drop)
+                (arg
+                  (call
+                    (name length)
+                    (arg
+                      (name fresh))))
+                (arg
+                  (name before))))))
+        (tail
+          (match
+            (call
+              (name convert_checked)
+              (arg x
+                (name got))
+              (arg sign
+                (ctor Unsigned))
+              (arg width
+                (ctor W64)))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (tuple
+                      (field_pat
+                        (name to))
+                      (field_pat same
+                        (name same))))))
+              (block
+                (let
+                  (name came)
+                  (type
+                    (call
+                      (name Came)
+                      (arg
+                        (name fresh))))
+                  (call
+                    (ctor Came)
+                    (arg count
+                      (name to))
+                    (arg long
+                      (call
+                        (name told)
+                        (arg
+                          (name to))
+                        (arg
+                          (name same))))))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (name came))))
+                    (arg fresh
+                      (name fresh))
+                    (arg prefix
+                      (name prefix))))))
+            (branch
+              (ctor None)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))
+                    (arg fresh
+                      (name fresh))
+                    (arg prefix
+                      (name prefix))))))))))))
+(def (pub) write_bytes
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file)))))
+    (binder n
+      (type
+        (name Nat)))
+    (binder buffer
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (name n)))))))
+    (binder cells
+      (type
+        (mark 0
+          (call
+            (name Array)
+            (arg
+              (name u8))
+            (arg
+              (name n))))))
+    (binder part
+      (type
+        (name Part)))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name buffer))
+          (arg
+            (name cells))
+          (arg
+            (name part)))))
+    (binder count
+      (type
+        (name usize)))
+    (binder within
+      (type
+        (call
+          (name Le)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name count))))
+          (arg
+            (name n)))))
+    (binder full
+      (type
+        (call
+          (name Filled)
+          (arg
+            (name cells)))))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (given access)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name Wrote)
+                  (arg
+                    (name count))))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name got))
+            (field_pat told
+              (name told)))
+          (call
+            (name write)
+            (arg descriptor
+              (path
+                (name file)
+                number))
+            (arg at
+              (name buffer))
+            (arg
+              (name count))
+            (arg full
+              (name full))))
+        (tail
+          (match
+            (call
+              (name convert_checked)
+              (arg x
+                (name got))
+              (arg sign
+                (ctor Unsigned))
+              (arg width
+                (ctor W64)))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (tuple
+                      (field_pat
+                        (name to))
+                      (field_pat same
+                        (name same))))))
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (ctor Wrote)
+                            (arg written
+                              (name to))
+                            (arg below
+                              (call
+                                (name told)
+                                (arg
+                                  (name to))
+                                (arg
+                                  (name same))))))))))))
+            (branch
+              (ctor None)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))))))))
+(def StatusOn
+  (function
+    (binder machine
+      (type
+        (name Target)))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (match
+            (name machine)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (type_def
+                    (ctor_decl Status
+                      (fields
+                        (binder device
+                          (type
+                            (name i32)))
+                        (binder mode
+                          (type
+                            (name u16)))
+                        (binder links
+                          (type
+                            (name u16)))
+                        (binder inode
+                          (type
+                            (name u64)))
+                        (binder user
+                          (type
+                            (name u32)))
+                        (binder group
+                          (type
+                            (name u32)))
+                        (binder special
+                          (type
+                            (name i32)))
+                        (binder padding
+                          (type
+                            (name u32)))
+                        (binder accessed_seconds
+                          (type
+                            (name i64)))
+                        (binder accessed_nanoseconds
+                          (type
+                            (name i64)))
+                        (binder modified_seconds
+                          (type
+                            (name i64)))
+                        (binder modified_nanoseconds
+                          (type
+                            (name i64)))
+                        (binder changed_seconds
+                          (type
+                            (name i64)))
+                        (binder changed_nanoseconds
+                          (type
+                            (name i64)))
+                        (binder born_seconds
+                          (type
+                            (name i64)))
+                        (binder born_nanoseconds
+                          (type
+                            (name i64)))
+                        (binder size
+                          (type
+                            (name i64)))
+                        (binder blocks
+                          (type
+                            (name i64)))
+                        (binder block_size
+                          (type
+                            (name i32)))
+                        (binder flags
+                          (type
+                            (name u32)))
+                        (binder generation
+                          (type
+                            (name u32)))
+                        (binder spare
+                          (type
+                            (name i32)))
+                        (binder more_spare
+                          (type
+                            (name i64)))
+                        (binder last_spare
+                          (type
+                            (name i64)))))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (type_def
+                    (ctor_decl Status
+                      (fields
+                        (binder device
+                          (type
+                            (name u64)))
+                        (binder inode
+                          (type
+                            (name u64)))
+                        (binder links
+                          (type
+                            (name u64)))
+                        (binder mode
+                          (type
+                            (name u32)))
+                        (binder user
+                          (type
+                            (name u32)))
+                        (binder group
+                          (type
+                            (name u32)))
+                        (binder padding
+                          (type
+                            (name u32)))
+                        (binder special
+                          (type
+                            (name u64)))
+                        (binder size
+                          (type
+                            (name i64)))
+                        (binder block_size
+                          (type
+                            (name i64)))
+                        (binder blocks
+                          (type
+                            (name i64)))
+                        (binder accessed_seconds
+                          (type
+                            (name i64)))
+                        (binder accessed_nanoseconds
+                          (type
+                            (name i64)))
+                        (binder modified_seconds
+                          (type
+                            (name i64)))
+                        (binder modified_nanoseconds
+                          (type
+                            (name i64)))
+                        (binder changed_seconds
+                          (type
+                            (name i64)))
+                        (binder changed_nanoseconds
+                          (type
+                            (name i64)))
+                        (binder spare
+                          (type
+                            (name i64)))
+                        (binder more_spare
+                          (type
+                            (name i64)))
+                        (binder last_spare
+                          (type
+                            (name i64)))))))))))))))
+(def Status
+  (call
+    (name StatusOn)
+    (arg
+      (name target))))
+(def blank_status
+  (type
+    (call
+      (name StatusOn)
+      (arg
+        (name target))))
+  (const
+    (match
+      (name target)
+      (branch
+        (ctor Arm64Apple)
+        (block
+          (tail
+            (call
+              (ctor Status)
+              (arg device
+                (number 0))
+              (arg mode
+                (number 0))
+              (arg links
+                (number 0))
+              (arg inode
+                (number 0))
+              (arg user
+                (number 0))
+              (arg group
+                (number 0))
+              (arg special
+                (number 0))
+              (arg padding
+                (number 0))
+              (arg accessed_seconds
+                (number 0))
+              (arg accessed_nanoseconds
+                (number 0))
+              (arg modified_seconds
+                (number 0))
+              (arg modified_nanoseconds
+                (number 0))
+              (arg changed_seconds
+                (number 0))
+              (arg changed_nanoseconds
+                (number 0))
+              (arg born_seconds
+                (number 0))
+              (arg born_nanoseconds
+                (number 0))
+              (arg size
+                (number 0))
+              (arg blocks
+                (number 0))
+              (arg block_size
+                (number 0))
+              (arg flags
+                (number 0))
+              (arg generation
+                (number 0))
+              (arg spare
+                (number 0))
+              (arg more_spare
+                (number 0))
+              (arg last_spare
+                (number 0))))))
+      (branch
+        (ctor X86_64Linux)
+        (block
+          (tail
+            (call
+              (ctor Status)
+              (arg device
+                (number 0))
+              (arg inode
+                (number 0))
+              (arg links
+                (number 0))
+              (arg mode
+                (number 0))
+              (arg user
+                (number 0))
+              (arg group
+                (number 0))
+              (arg padding
+                (number 0))
+              (arg special
+                (number 0))
+              (arg size
+                (number 0))
+              (arg block_size
+                (number 0))
+              (arg blocks
+                (number 0))
+              (arg accessed_seconds
+                (number 0))
+              (arg accessed_nanoseconds
+                (number 0))
+              (arg modified_seconds
+                (number 0))
+              (arg modified_nanoseconds
+                (number 0))
+              (arg changed_seconds
+                (number 0))
+              (arg changed_nanoseconds
+                (number 0))
+              (arg spare
+                (number 0))
+              (arg more_spare
+                (number 0))
+              (arg last_spare
+                (number 0)))))))))
+(extern fstat
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name Status)))))
+      (binder before
+        (type
+          (mark 0
+            (name Status))))
+      (binder access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name at))
+            (arg
+              (name before)))))
+      (result
+        (tuple_type
+          (given host)
+          (binder after
+            (type
+              (mark 0
+                (name Status))))
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (name after)))))
+          (binder status
+            (type
+              (name i32))))))))
+(def (pub) Kind
+  (mark *
+    (type_def
+      (ctor_decl (pub) Regular)
+      (ctor_decl (pub) Directory)
+      (ctor_decl (pub) Special))))
+(def (pub) FileStatus
+  (type_def
+    (ctor_decl (pub) FileStatus
+      (fields
+        (binder size
+          (type
+            (name u64)))
+        (binder kind
+          (type
+            (name Kind)))))))
+(def (pub) file_status
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file)))))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name FileStatus))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (name status)
+          (type
+            (name Status))
+          (name blank_status))
+        (let
+          (tuple
+            (field_pat status
+              (name code)))
+          (call
+            (name fstat)
+            (arg descriptor
+              (path
+                (name file)
+                number))
+            (arg at
+              (address_of
+                (name status)))))
+        (tail
+          (match
+            (binary ==
+              (name code)
+              (number 0))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))
+            (branch
+              (ctor Yes)
+              (block
+                (let
+                  (name type_bits)
+                  (binary &
+                    (path
+                      (name status)
+                      mode)
+                    (number 61440)))
+                (let
+                  (name kind)
+                  (type
+                    (name Kind))
+                  (match
+                    (binary ==
+                      (name type_bits)
+                      (number 32768))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (ctor Regular))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (match
+                            (binary ==
+                              (name type_bits)
+                              (number 16384))
+                            (branch
+                              (ctor Yes)
+                              (block
+                                (tail
+                                  (ctor Directory))))
+                            (branch
+                              (ctor No)
+                              (block
+                                (tail
+                                  (ctor Special))))))))))
+                (let
+                  (name size)
+                  (type
+                    (name u64))
+                  (match
+                    (call
+                      (name convert_checked)
+                      (arg x
+                        (path
+                          (name status)
+                          size))
+                      (arg sign
+                        (ctor Unsigned))
+                      (arg width
+                        (ctor W64)))
+                    (branch
+                      (ctor Some
+                        (fields
+                          (field_pat value
+                            (tuple
+                              (field_pat
+                                (name to))))))
+                      (block
+                        (tail
+                          (name to))))
+                    (branch
+                      (ctor None)
+                      (block
+                        (tail
+                          (number 0))))))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (ctor FileStatus)
+                            (arg
+                              (name size))
+                            (arg
+                              (name kind))))))))))))))))
+(def Time
+  (type_def
+    (ctor_decl Time
+      (fields
+        (binder seconds
+          (type
+            (name i64)))
+        (binder nanoseconds
+          (type
+            (name i64)))))))
+(def (pub) Instant
+  (type_def
+    (ctor_decl (pub) Instant
+      (fields
+        (binder seconds
+          (type
+            (name i64)))
+        (binder nanoseconds
+          (type
+            (name i64)))))))
+(def (pub) Duration
+  (type_def
+    (ctor_decl (pub) Duration
+      (fields
+        (binder seconds
+          (type
+            (name i64)))
+        (binder nanoseconds
+          (type
+            (name i64)))))))
+(def (pub) Clock
+  (mark *
+    (type_def
+      (ctor_decl (pub) Monotonic)
+      (ctor_decl (pub) Calendar))))
+(def clock_number
+  (function
+    (binder clock
+      (type
+        (name Clock)))
+    (result
+      (name i32))
+    (body
+      (block
+        (tail
+          (match
+            (name clock)
+            (branch
+              (ctor Monotonic)
+              (block
+                (tail
+                  (const
+                    (match
+                      (name target)
+                      (branch
+                        (ctor Arm64Apple)
+                        (block
+                          (tail
+                            (number 6))))
+                      (branch
+                        (ctor X86_64Linux)
+                        (block
+                          (tail
+                            (number 1)))))))))
+            (branch
+              (ctor Calendar)
+              (block
+                (tail
+                  (number 0))))))))))
+(extern clock_gettime
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder clock
+        (type
+          (name i32)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name Time)))))
+      (binder before
+        (type
+          (mark 0
+            (name Time))))
+      (binder access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name at))
+            (arg
+              (name before)))))
+      (result
+        (tuple_type
+          (given host)
+          (binder after
+            (type
+              (mark 0
+                (name Time))))
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (name after)))))
+          (binder status
+            (type
+              (name i32))))))))
+(def (pub) now
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder clock
+      (type
+        (name Clock)))
+    (result
+      (tuple_type
+        (given host)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Instant))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (name cell)
+          (type
+            (name Time))
+          (call
+            (ctor Time)
+            (arg seconds
+              (number 0))
+            (arg nanoseconds
+              (number 0))))
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (call
+            (name clock_gettime)
+            (arg clock
+              (call
+                (name clock_number)
+                (arg
+                  (name clock))))
+            (arg at
+              (address_of
+                (name cell)))))
+        (tail
+          (match
+            (binary ==
+              (name status)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (ctor Instant)
+                            (arg seconds
+                              (path
+                                (name cell)
+                                seconds))
+                            (arg nanoseconds
+                              (path
+                                (name cell)
+                                nanoseconds))))))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))))))))
+(def (pub) elapsed
+  (function
+    (binder earlier
+      (type
+        (name Instant)))
+    (binder later
+      (type
+        (name Instant)))
+    (result
+      (call
+        (name Option)
+        (arg
+          (name Duration))))
+    (body
+      (block
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat diff
+                    (name seconds))))))
+          (call
+            (name sub_checked)
+            (arg a
+              (path
+                (name later)
+                seconds))
+            (arg b
+              (path
+                (name earlier)
+                seconds)))
+          (else
+            (branch
+              (ctor Error)
+              (block
+                (tail
+                  (ctor None))))))
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat diff
+                    (name nanoseconds))))))
+          (call
+            (name sub_checked)
+            (arg a
+              (path
+                (name later)
+                nanoseconds))
+            (arg b
+              (path
+                (name earlier)
+                nanoseconds)))
+          (else
+            (branch
+              (ctor Error)
+              (block
+                (tail
+                  (ctor None))))))
+        (tail
+          (match
+            (binary <
+              (name nanoseconds)
+              (number 0))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (call
+                    (ctor Some)
+                    (arg value
+                      (call
+                        (ctor Duration)
+                        (arg
+                          (name seconds))
+                        (arg
+                          (name nanoseconds))))))))
+            (branch
+              (ctor Yes)
+              (block
+                (let
+                  (ctor Ok
+                    (fields
+                      (field_pat value
+                        (tuple
+                          (field_pat diff
+                            (name fewer))))))
+                  (call
+                    (name sub_checked)
+                    (arg a
+                      (name seconds))
+                    (arg b
+                      (number 1)))
+                  (else
+                    (branch
+                      (ctor Error)
+                      (block
+                        (tail
+                          (ctor None))))))
+                (let
+                  (ctor Ok
+                    (fields
+                      (field_pat value
+                        (tuple
+                          (field_pat sum
+                            (name rest))))))
+                  (call
+                    (name add_checked)
+                    (arg a
+                      (name nanoseconds))
+                    (arg b
+                      (number 1000000000)))
+                  (else
+                    (branch
+                      (ctor Error)
+                      (block
+                        (tail
+                          (ctor None))))))
+                (tail
+                  (call
+                    (ctor Some)
+                    (arg value
+                      (call
+                        (ctor Duration)
+                        (arg seconds
+                          (name fewer))
+                        (arg nanoseconds
+                          (name rest))))))))))))))
+(extern nanosleep
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder asked
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name Time)))))
+      (binder asked_value
+        (type
+          (mark 0
+            (name Time))))
+      (binder part
+        (type
+          (name Part)))
+      (binder asked_read
+        (type
+          (call
+            (name Access)
+            (arg
+              (name asked))
+            (arg
+              (name asked_value))
+            (arg
+              (name part)))))
+      (binder left
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name Time)))))
+      (binder before
+        (type
+          (mark 0
+            (name Time))))
+      (binder left_access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name left))
+            (arg
+              (name before)))))
+      (result
+        (tuple_type
+          (given host)
+          (given asked_read)
+          (binder after
+            (type
+              (mark 0
+                (name Time))))
+          (binder left_access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name left))
+                (arg
+                  (name after)))))
+          (binder status
+            (type
+              (name i32))))))))
+(def (pub) Woken
+  (type_def
+    (ctor_decl (pub) Woken
+      (fields
+        (binder error
+          (type
+            (name Error)))
+        (binder left
+          (type
+            (name Duration)))))))
+(def (pub) sleep
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder duration
+      (type
+        (name Duration)))
+    (result
+      (tuple_type
+        (given host)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Woken)))))))
+    (body
+      (block
+        (let
+          (name asked)
+          (type
+            (name Time))
+          (call
+            (ctor Time)
+            (arg seconds
+              (path
+                (name duration)
+                seconds))
+            (arg nanoseconds
+              (path
+                (name duration)
+                nanoseconds))))
+        (let
+          (name left)
+          (type
+            (name Time))
+          (call
+            (ctor Time)
+            (arg seconds
+              (number 0))
+            (arg nanoseconds
+              (number 0))))
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (call
+            (name nanosleep)
+            (arg asked
+              (address_of
+                (name asked)))
+            (arg left
+              (address_of
+                (name left)))))
+        (tail
+          (match
+            (binary ==
+              (name status)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (ctor Unit))))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (let
+                  (name rest)
+                  (type
+                    (name Duration))
+                  (call
+                    (ctor Duration)
+                    (arg seconds
+                      (path
+                        (name left)
+                        seconds))
+                    (arg nanoseconds
+                      (path
+                        (name left)
+                        nanoseconds))))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (call
+                            (ctor Woken)
+                            (arg
+                              (name error))
+                            (arg left
+                              (name rest))))))))))))))))
+(def (pub) Variable
+  (type_def
+    (ctor_decl (pub) Variable
+      (fields
+        (binder value
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name Str)))))
+        (binder bytes
+          (type
+            (mark 0
+              (name Str))))
+        (binder frozen
+          (type
+            (call
+              (name Frozen)
+              (arg
+                (name value))
+              (arg
+                (name bytes)))))))))
+(extern getenv
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder name
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name Str)))))
+      (binder bytes
+        (type
+          (mark 0
+            (name Str))))
+      (binder part
+        (type
+          (name Part)))
+      (binder name_read
+        (type
+          (call
+            (name Access)
+            (arg
+              (name name))
+            (arg
+              (name bytes))
+            (arg
+              (name part)))))
+      (result
+        (tuple_type
+          (given host)
+          (given name_read)
+          (binder found
+            (type
+              (call
+                (name Option)
+                (arg
+                  (name Variable))))))))))
+(def (pub) environment_variable
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder name
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name Str)))))
+    (binder bytes
+      (type
+        (mark 0
+          (name Str))))
+    (binder part
+      (type
+        (name Part)))
+    (binder name_read
+      (type
+        (call
+          (name Access)
+          (arg
+            (name name))
+          (arg
+            (name bytes))
+          (arg
+            (name part)))))
+    (result
+      (tuple_type
+        (given host)
+        (given name_read)
+        (binder found
+          (type
+            (call
+              (name Option)
+              (arg
+                (name Variable)))))))
+    (body
+      (block
+        (tail
+          (call
+            (name getenv)
+            (arg
+              (name name))))))))
+(def InternetAddressOn
+  (function
+    (binder machine
+      (type
+        (name Target)))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (match
+            (name machine)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (type_def
+                    (ctor_decl InternetAddress
+                      (fields
+                        (binder length
+                          (type
+                            (name u8)))
+                        (binder family
+                          (type
+                            (name u8)))
+                        (binder port
+                          (type
+                            (name u16)))
+                        (binder address
+                          (type
+                            (name u32)))
+                        (binder zero
+                          (type
+                            (name u64)))))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (type_def
+                    (ctor_decl InternetAddress
+                      (fields
+                        (binder family
+                          (type
+                            (name u16)))
+                        (binder port
+                          (type
+                            (name u16)))
+                        (binder address
+                          (type
+                            (name u32)))
+                        (binder zero
+                          (type
+                            (name u64)))))))))))))))
+(def InternetAddress
+  (call
+    (name InternetAddressOn)
+    (arg
+      (name target))))
+(def internet
+  (type
+    (name i32))
+  (number 2))
+(def stream
+  (type
+    (name i32))
+  (number 1))
+(def address_size
+  (type
+    (name u32))
+  (number 16))
+(def socket_level
+  (type
+    (name i32))
+  (const
+    (match
+      (name target)
+      (branch
+        (ctor Arm64Apple)
+        (block
+          (tail
+            (number 65535))))
+      (branch
+        (ctor X86_64Linux)
+        (block
+          (tail
+            (number 1)))))))
+(def reuse_address
+  (type
+    (name i32))
+  (const
+    (match
+      (name target)
+      (branch
+        (ctor Arm64Apple)
+        (block
+          (tail
+            (number 4))))
+      (branch
+        (ctor X86_64Linux)
+        (block
+          (tail
+            (number 2)))))))
+(def no_signal_option
+  (type
+    (name i32))
+  (number 4130))
+(def send_flags
+  (type
+    (name i32))
+  (const
+    (match
+      (name target)
+      (branch
+        (ctor Arm64Apple)
+        (block
+          (tail
+            (number 0))))
+      (branch
+        (ctor X86_64Linux)
+        (block
+          (tail
+            (number 16384)))))))
+(def (pub) Endpoint
+  (type_def
+    (ctor_decl (pub) Endpoint
+      (fields
+        (binder address
+          (type
+            (name u32)))
+        (binder port
+          (type
+            (name u16)))))))
+(def (pub) loopback
+  (type
+    (name u32))
+  (number 2130706433))
+(def address_of
+  (function
+    (binder endpoint
+      (type
+        (name Endpoint)))
+    (result
+      (call
+        (name InternetAddressOn)
+        (arg
+          (name target))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat result
+              (name port)))
+          (call
+            (name bswap)
+            (arg a
+              (path
+                (name endpoint)
+                port))))
+        (let
+          (tuple
+            (field_pat result
+              (name address)))
+          (call
+            (name bswap)
+            (arg a
+              (path
+                (name endpoint)
+                address))))
+        (tail
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (call
+                    (ctor InternetAddress)
+                    (arg length
+                      (number 16))
+                    (arg family
+                      (number 2))
+                    (arg
+                      (name port))
+                    (arg
+                      (name address))
+                    (arg zero
+                      (number 0))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (call
+                    (ctor InternetAddress)
+                    (arg family
+                      (number 2))
+                    (arg
+                      (name port))
+                    (arg
+                      (name address))
+                    (arg zero
+                      (number 0))))))))))))
+(def endpoint_of
+  (function
+    (binder address
+      (type
+        (name InternetAddress)))
+    (result
+      (name Endpoint))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat result
+              (name port)))
+          (call
+            (name bswap)
+            (arg a
+              (path
+                (name address)
+                port))))
+        (let
+          (tuple
+            (field_pat result
+              (name number)))
+          (call
+            (name bswap)
+            (arg a
+              (path
+                (name address)
+                address))))
+        (tail
+          (call
+            (ctor Endpoint)
+            (arg address
+              (name number))
+            (arg
+              (name port))))))))
+(extern socket
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder domain
+        (type
+          (name i32)))
+      (binder kind
+        (type
+          (name i32)))
+      (binder protocol
+        (type
+          (name i32)))
+      (result
+        (tuple_type
+          (given host)
+          (binder descriptor
+            (type
+              (name i32))))))))
+(extern setsockopt
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder level
+        (type
+          (name i32)))
+      (binder option
+        (type
+          (name i32)))
+      (binder value
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name i32)))))
+      (binder held
+        (type
+          (mark 0
+            (name i32))))
+      (binder part
+        (type
+          (name Part)))
+      (binder value_read
+        (type
+          (call
+            (name Access)
+            (arg
+              (name value))
+            (arg
+              (name held))
+            (arg
+              (name part)))))
+      (binder length
+        (type
+          (name u32)))
+      (result
+        (tuple_type
+          (given host)
+          (given value_read)
+          (binder status
+            (type
+              (name i32))))))))
+(extern connect
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder address
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name InternetAddress)))))
+      (binder held
+        (type
+          (mark 0
+            (name InternetAddress))))
+      (binder part
+        (type
+          (name Part)))
+      (binder address_read
+        (type
+          (call
+            (name Access)
+            (arg
+              (name address))
+            (arg
+              (name held))
+            (arg
+              (name part)))))
+      (binder length
+        (type
+          (name u32)))
+      (result
+        (tuple_type
+          (given host)
+          (given address_read)
+          (binder status
+            (type
+              (name i32))))))))
+(extern bind
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder address
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name InternetAddress)))))
+      (binder held
+        (type
+          (mark 0
+            (name InternetAddress))))
+      (binder part
+        (type
+          (name Part)))
+      (binder address_read
+        (type
+          (call
+            (name Access)
+            (arg
+              (name address))
+            (arg
+              (name held))
+            (arg
+              (name part)))))
+      (binder length
+        (type
+          (name u32)))
+      (result
+        (tuple_type
+          (given host)
+          (given address_read)
+          (binder status
+            (type
+              (name i32))))))))
+(extern listen
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder backlog
+        (type
+          (name i32)))
+      (result
+        (tuple_type
+          (given host)
+          (binder status
+            (type
+              (name i32))))))))
+(extern accept
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder address
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name InternetAddress)))))
+      (binder before
+        (type
+          (mark 0
+            (name InternetAddress))))
+      (binder address_access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name address))
+            (arg
+              (name before)))))
+      (binder length
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u32)))))
+      (binder length_before
+        (type
+          (mark 0
+            (name u32))))
+      (binder length_access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name length))
+            (arg
+              (name length_before)))))
+      (result
+        (tuple_type
+          (given host)
+          (binder after
+            (type
+              (mark 0
+                (name InternetAddress))))
+          (binder address_access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name address))
+                (arg
+                  (name after)))))
+          (binder length_after
+            (type
+              (mark 0
+                (name u32))))
+          (binder length_access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name length))
+                (arg
+                  (name length_after)))))
+          (binder descriptor
+            (type
+              (name i32))))))))
+(extern getsockname
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder address
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name InternetAddress)))))
+      (binder before
+        (type
+          (mark 0
+            (name InternetAddress))))
+      (binder address_access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name address))
+            (arg
+              (name before)))))
+      (binder length
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u32)))))
+      (binder length_before
+        (type
+          (mark 0
+            (name u32))))
+      (binder length_access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name length))
+            (arg
+              (name length_before)))))
+      (result
+        (tuple_type
+          (given host)
+          (binder after
+            (type
+              (mark 0
+                (name InternetAddress))))
+          (binder address_access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name address))
+                (arg
+                  (name after)))))
+          (binder length_after
+            (type
+              (mark 0
+                (name u32))))
+          (binder length_access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name length))
+                (arg
+                  (name length_after)))))
+          (binder status
+            (type
+              (name i32))))))))
+(extern recv
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder n
+        (type
+          (name Nat)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name u8))
+                (arg
+                  (name n)))))))
+      (binder before
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (name n))))))
+      (binder access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name at))
+            (arg
+              (name before)))))
+      (binder size
+        (type
+          (name usize)))
+      (binder whole
+        (type
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name size))))
+            (arg
+              (name n)))))
+      (binder flags
+        (type
+          (name i32)))
+      (result
+        (tuple_type
+          (given host)
+          (binder got
+            (type
+              (name i64)))
+          (binder fresh
+            (type
+              (call
+                (name List)
+                (arg
+                  (name u8)))))
+          (binder within
+            (type
+              (call
+                (name Le)
+                (arg
+                  (call
+                    (name length)
+                    (arg
+                      (name fresh))))
+                (arg
+                  (name n)))))
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name at))
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (call
+                        (name contents)
+                        (arg
+                          (name fresh))))
+                    (arg
+                      (call
+                        (name drop)
+                        (arg
+                          (call
+                            (name length)
+                            (arg
+                              (name fresh))))
+                        (arg
+                          (name before)))))))))
+          (binder told
+            (type
+              (function
+                (binder taken
+                  (type
+                    (name u64)))
+                (binder same
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name int)
+                          (arg
+                            (name taken))))
+                      (arg
+                        (call
+                          (name int)
+                          (arg
+                            (name got)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name length)
+                        (arg
+                          (name fresh))))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name taken))))))))))))))
+(extern send
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder n
+        (type
+          (name Nat)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name u8))
+                (arg
+                  (name n)))))))
+      (binder cells
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (name n))))))
+      (binder part
+        (type
+          (name Part)))
+      (binder access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name at))
+            (arg
+              (name cells))
+            (arg
+              (name part)))))
+      (binder count
+        (type
+          (name usize)))
+      (binder within
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name count))))
+            (arg
+              (name n)))))
+      (binder full
+        (type
+          (call
+            (name Filled)
+            (arg
+              (name cells)))))
+      (binder flags
+        (type
+          (name i32)))
+      (result
+        (tuple_type
+          (given host)
+          (given access)
+          (binder got
+            (type
+              (name i64)))
+          (binder told
+            (type
+              (function
+                (binder taken
+                  (type
+                    (name u64)))
+                (binder same
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name int)
+                          (arg
+                            (name taken))))
+                      (arg
+                        (call
+                          (name int)
+                          (arg
+                            (name got)))))))
+                (result
+                  (call
+                    (name Le)
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name taken))))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name count))))))))))))))
+(def blank_address
+  (type
+    (call
+      (name InternetAddressOn)
+      (arg
+        (name target))))
+  (const
+    (match
+      (name target)
+      (branch
+        (ctor Arm64Apple)
+        (block
+          (tail
+            (call
+              (ctor InternetAddress)
+              (arg length
+                (number 0))
+              (arg family
+                (number 0))
+              (arg port
+                (number 0))
+              (arg address
+                (number 0))
+              (arg zero
+                (number 0))))))
+      (branch
+        (ctor X86_64Linux)
+        (block
+          (tail
+            (call
+              (ctor InternetAddress)
+              (arg family
+                (number 0))
+              (arg port
+                (number 0))
+              (arg address
+                (number 0))
+              (arg zero
+                (number 0)))))))))
+(def set_option
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder descriptor
+      (type
+        (name i32)))
+    (binder option
+      (type
+        (name i32)))
+    (result
+      (tuple_type
+        (given host)
+        (binder status
+          (type
+            (name i32)))))
+    (body
+      (block
+        (let
+          (name one)
+          (type
+            (name i32))
+          (number 1))
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (call
+            (name setsockopt)
+            (arg
+              (name descriptor))
+            (arg level
+              (name socket_level))
+            (arg
+              (name option))
+            (arg value
+              (address_of
+                (name one)))
+            (arg length
+              (number 4))))
+        (tail
+          (tuple
+            (arg
+              (name status))))))))
+(def quiet
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder descriptor
+      (type
+        (name i32)))
+    (result
+      (tuple_type
+        (given host)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Opened))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (name file)
+          (type
+            (name Descriptor))
+          (call
+            (ctor Descriptor)
+            (arg number
+              (name descriptor))))
+        (tail
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name status)))
+                  (call
+                    (name set_option)
+                    (arg
+                      (name descriptor))
+                    (arg option
+                      (name no_signal_option))))
+                (tail
+                  (match
+                    (binary ==
+                      (name status)
+                      (number 0))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (call
+                                    (ctor Opened)
+                                    (arg
+                                      (name file))
+                                    (arg open
+                                      (ctor Open))))))))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (let
+                          (tuple
+                            (field_pat
+                              (name error)))
+                          (call
+                            (name last_os_error)))
+                        (expr
+                          (call
+                            (name close)
+                            (arg
+                              (name descriptor))))
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Error)
+                                (arg reason
+                                  (name error))))))))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (ctor Opened)
+                            (arg
+                              (name file))
+                            (arg open
+                              (ctor Open))))))))))))))))
+(def new_socket
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Opened))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name descriptor)))
+          (call
+            (name socket)
+            (arg domain
+              (name internet))
+            (arg kind
+              (name stream))
+            (arg protocol
+              (number 0))))
+        (tail
+          (match
+            (binary <
+              (name descriptor)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (call
+                    (name quiet)
+                    (arg
+                      (name descriptor))))))))))))
+(def fail_closing
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file)))))
+    (result
+      (tuple_type
+        (given host)
+        (binder error
+          (type
+            (name Error)))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name error)))
+          (call
+            (name last_os_error)))
+        (expr
+          (call
+            (name close_descriptor)
+            (arg
+              (name file))))
+        (tail
+          (tuple
+            (arg
+              (name error))))))))
+(def (pub) connect_tcp
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder to
+      (type
+        (name Endpoint)))
+    (result
+      (tuple_type
+        (given host)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Opened))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (ctor Opened
+                  (fields
+                    (field_pat
+                      (name file)))))))
+          (path
+            (call
+              (name new_socket))
+            result)
+          (else
+            (branch
+              (ctor Error
+                (fields
+                  (field_pat
+                    (name reason))))
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg
+                          (name reason))))))))))
+        (let
+          (name address)
+          (type
+            (name InternetAddress))
+          (call
+            (name address_of)
+            (arg endpoint
+              (name to))))
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (call
+            (name connect)
+            (arg descriptor
+              (path
+                (name file)
+                number))
+            (arg address
+              (address_of
+                (name address)))
+            (arg length
+              (name address_size))))
+        (tail
+          (match
+            (binary ==
+              (name status)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (ctor Opened)
+                            (arg
+                              (name file))))))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name fail_closing)
+                    (arg
+                      (name file))))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))))))))
+(def (pub) listen_tcp
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder at
+      (type
+        (name Endpoint)))
+    (binder backlog
+      (type
+        (name i32)))
+    (result
+      (tuple_type
+        (given host)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Opened))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (ctor Opened
+                  (fields
+                    (field_pat
+                      (name file)))))))
+          (path
+            (call
+              (name new_socket))
+            result)
+          (else
+            (branch
+              (ctor Error
+                (fields
+                  (field_pat
+                    (name reason))))
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg
+                          (name reason))))))))))
+        (let
+          (tuple
+            (field_pat status
+              (name reused)))
+          (call
+            (name set_option)
+            (arg descriptor
+              (path
+                (name file)
+                number))
+            (arg option
+              (name reuse_address))))
+        (let
+          (ctor Yes)
+          (binary ==
+            (name reused)
+            (number 0))
+          (else
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name fail_closing)
+                    (arg
+                      (name file))))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))))
+        (let
+          (name address)
+          (type
+            (name InternetAddress))
+          (call
+            (name address_of)
+            (arg endpoint
+              (name at))))
+        (let
+          (tuple
+            (field_pat status
+              (name bound)))
+          (call
+            (name bind)
+            (arg descriptor
+              (path
+                (name file)
+                number))
+            (arg address
+              (address_of
+                (name address)))
+            (arg length
+              (name address_size))))
+        (let
+          (ctor Yes)
+          (binary ==
+            (name bound)
+            (number 0))
+          (else
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name fail_closing)
+                    (arg
+                      (name file))))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))))
+        (let
+          (tuple
+            (field_pat status
+              (name listening)))
+          (call
+            (name listen)
+            (arg descriptor
+              (path
+                (name file)
+                number))
+            (arg
+              (name backlog))))
+        (tail
+          (match
+            (binary ==
+              (name listening)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (ctor Opened)
+                            (arg
+                              (name file))))))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name fail_closing)
+                    (arg
+                      (name file))))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))))))))
+(def (pub) local_endpoint
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder socket
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name socket)))))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Endpoint))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (name address)
+          (type
+            (name InternetAddress))
+          (name blank_address))
+        (let
+          (name length)
+          (type
+            (name u32))
+          (name address_size))
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (call
+            (name getsockname)
+            (arg descriptor
+              (path
+                (name socket)
+                number))
+            (arg address
+              (address_of
+                (name address)))
+            (arg length
+              (address_of
+                (name length)))))
+        (tail
+          (match
+            (binary ==
+              (name status)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (name endpoint_of)
+                            (arg
+                              (name address))))))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))))))))
+(def (pub) Accepted
+  (type_def
+    (ctor_decl (pub) Accepted
+      (fields
+        (binder file
+          (type
+            (name Descriptor)))
+        (binder open
+          (type
+            (call
+              (name Open)
+              (arg
+                (name file)))))
+        (binder peer
+          (type
+            (name Endpoint)))))))
+(def (pub) accept_connection
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder listener
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name listener)))))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Accepted))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (name address)
+          (type
+            (name InternetAddress))
+          (name blank_address))
+        (let
+          (name length)
+          (type
+            (name u32))
+          (name address_size))
+        (let
+          (tuple
+            (field_pat
+              (name descriptor)))
+          (call
+            (name accept)
+            (arg descriptor
+              (path
+                (name listener)
+                number))
+            (arg address
+              (address_of
+                (name address)))
+            (arg length
+              (address_of
+                (name length)))))
+        (tail
+          (match
+            (binary <
+              (name descriptor)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (name peer)
+                  (call
+                    (name endpoint_of)
+                    (arg
+                      (name address))))
+                (tail
+                  (match
+                    (path
+                      (call
+                        (name quiet)
+                        (arg
+                          (name descriptor)))
+                      result)
+                    (branch
+                      (ctor Ok
+                        (fields
+                          (field_pat value
+                            (ctor Opened
+                              (fields
+                                (field_pat
+                                  (name file)))))))
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (call
+                                    (ctor Accepted)
+                                    (arg
+                                      (name file))
+                                    (arg
+                                      (name peer))))))))))
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat
+                            (name reason))))
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Error)
+                                (arg
+                                  (name reason))))))))))))))))))
+(def (pub) receive_bytes
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file)))))
+    (binder n
+      (type
+        (name Nat)))
+    (binder buffer
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (name n)))))))
+    (binder before
+      (type
+        (mark 0
+          (call
+            (name Array)
+            (arg
+              (name u8))
+            (arg
+              (name n))))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name buffer))
+          (arg
+            (name before)))))
+    (binder size
+      (type
+        (name usize)))
+    (binder whole
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name size))))
+          (arg
+            (name n)))))
+    (binder full
+      (type
+        (call
+          (name Filled)
+          (arg
+            (name before)))))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (binder fresh
+          (type
+            (call
+              (name List)
+              (arg
+                (name u8)))))
+        (binder within
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name length)
+                  (arg
+                    (name fresh))))
+              (arg
+                (name n)))))
+        (binder after
+          (type
+            (mark 0
+              (call
+                (name Array)
+                (arg
+                  (name u8))
+                (arg
+                  (name n))))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name buffer))
+              (arg
+                (name after)))))
+        (binder still
+          (type
+            (call
+              (name Filled)
+              (arg
+                (name after)))))
+        (binder prefix
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name take)
+                  (arg
+                    (call
+                      (name length)
+                      (arg
+                        (name fresh))))
+                  (arg
+                    (name after))))
+              (arg
+                (call
+                  (name contents)
+                  (arg
+                    (name fresh)))))))
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name Came)
+                  (arg
+                    (name fresh))))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name got))
+            (field_pat fresh
+              (name fresh))
+            (field_pat told
+              (name told)))
+          (call
+            (name recv)
+            (arg descriptor
+              (path
+                (name file)
+                number))
+            (arg at
+              (name buffer))
+            (arg
+              (name size))
+            (arg flags
+              (number 0))))
+        (let
+          (name prefix)
+          (call
+            (name came_first)
+            (arg
+              (name fresh))
+            (arg
+              (call
+                (name drop)
+                (arg
+                  (call
+                    (name length)
+                    (arg
+                      (name fresh))))
+                (arg
+                  (name before))))))
+        (tail
+          (match
+            (call
+              (name convert_checked)
+              (arg x
+                (name got))
+              (arg sign
+                (ctor Unsigned))
+              (arg width
+                (ctor W64)))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (tuple
+                      (field_pat
+                        (name to))
+                      (field_pat same
+                        (name same))))))
+              (block
+                (let
+                  (name came)
+                  (type
+                    (call
+                      (name Came)
+                      (arg
+                        (name fresh))))
+                  (call
+                    (ctor Came)
+                    (arg count
+                      (name to))
+                    (arg long
+                      (call
+                        (name told)
+                        (arg
+                          (name to))
+                        (arg
+                          (name same))))))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (name came))))
+                    (arg fresh
+                      (name fresh))
+                    (arg prefix
+                      (name prefix))))))
+            (branch
+              (ctor None)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))
+                    (arg fresh
+                      (name fresh))
+                    (arg prefix
+                      (name prefix))))))))))))
+(def (pub) send_bytes
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file)))))
+    (binder n
+      (type
+        (name Nat)))
+    (binder buffer
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (name n)))))))
+    (binder cells
+      (type
+        (mark 0
+          (call
+            (name Array)
+            (arg
+              (name u8))
+            (arg
+              (name n))))))
+    (binder part
+      (type
+        (name Part)))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name buffer))
+          (arg
+            (name cells))
+          (arg
+            (name part)))))
+    (binder count
+      (type
+        (name usize)))
+    (binder within
+      (type
+        (call
+          (name Le)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name count))))
+          (arg
+            (name n)))))
+    (binder full
+      (type
+        (call
+          (name Filled)
+          (arg
+            (name cells)))))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (given access)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name Wrote)
+                  (arg
+                    (name count))))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name got))
+            (field_pat told
+              (name told)))
+          (call
+            (name send)
+            (arg descriptor
+              (path
+                (name file)
+                number))
+            (arg at
+              (name buffer))
+            (arg
+              (name count))
+            (arg flags
+              (name send_flags))
+            (arg full
+              (name full))))
+        (tail
+          (match
+            (call
+              (name convert_checked)
+              (arg x
+                (name got))
+              (arg sign
+                (ctor Unsigned))
+              (arg width
+                (ctor W64)))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (tuple
+                      (field_pat
+                        (name to))
+                      (field_pat same
+                        (name same))))))
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (call
+                            (ctor Wrote)
+                            (arg written
+                              (name to))
+                            (arg below
+                              (call
+                                (name told)
+                                (arg
+                                  (name to))
+                                (arg
+                                  (name same))))))))))))
+            (branch
+              (ctor None)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))))))))
+(def Watched
+  (type_def
+    (ctor_decl Watched
+      (fields
+        (binder descriptor
+          (type
+            (name i32)))
+        (binder events
+          (type
+            (name i16)))
+        (binder returned
+          (type
+            (name i16)))))))
+(def WatchedCountOn
+  (function
+    (binder machine
+      (type
+        (name Target)))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (match
+            (name machine)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (name u32))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (name u64))))))))))
+(def WatchedCount
+  (call
+    (name WatchedCountOn)
+    (arg
+      (name target))))
+(extern poll
+  (type
+    (function
+      (binder host
+        (type
+          (name Host)))
+      (binder watched
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name Watched)))))
+      (binder before
+        (type
+          (mark 0
+            (name Watched))))
+      (binder access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name watched))
+            (arg
+              (name before)))))
+      (binder count
+        (type
+          (name WatchedCount)))
+      (binder timeout
+        (type
+          (name i32)))
+      (result
+        (tuple_type
+          (given host)
+          (binder after
+            (type
+              (mark 0
+                (name Watched))))
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name watched))
+                (arg
+                  (name after)))))
+          (binder ready
+            (type
+              (name i32))))))))
+(def (pub) Readiness
+  (mark *
+    (type_def
+      (ctor_decl (pub) Ready)
+      (ctor_decl (pub) TimedOut))))
+(def wait_for
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file)))))
+    (binder events
+      (type
+        (name i16)))
+    (binder milliseconds
+      (type
+        (name i32)))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Readiness))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (name cell)
+          (type
+            (name Watched))
+          (call
+            (ctor Watched)
+            (arg descriptor
+              (path
+                (name file)
+                number))
+            (arg
+              (name events))
+            (arg returned
+              (number 0))))
+        (let
+          (tuple
+            (field_pat
+              (name ready)))
+          (call
+            (name poll)
+            (arg watched
+              (address_of
+                (name cell)))
+            (arg count
+              (number 1))
+            (arg timeout
+              (name milliseconds))))
+        (tail
+          (match
+            (binary <
+              (name ready)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (match
+                    (binary ==
+                      (name ready)
+                      (number 0))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (ctor TimedOut))))))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (ctor Ready))))))))))))))))))
+(def (pub) wait_readable
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file)))))
+    (binder milliseconds
+      (type
+        (name i32)))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Readiness))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (tail
+          (call
+            (name wait_for)
+            (arg
+              (name file))
+            (arg events
+              (number 1))
+            (arg
+              (name milliseconds))))))))
+(def (pub) wait_writable
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file)))))
+    (binder milliseconds
+      (type
+        (name i32)))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Readiness))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (tail
+          (call
+            (name wait_for)
+            (arg
+              (name file))
+            (arg events
+              (number 4))
+            (arg
+              (name milliseconds))))))))

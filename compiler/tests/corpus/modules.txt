@@ -1414,6 +1414,117 @@ module std.prophecy
   item pub new extern after 3
   item pub resolve extern after 4
   item pub end extern after 5
+module std.target
+  path std/target.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  item pub Target def after 0
+  item pub target def after 1
+module std.system
+  path std/system.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.effects
+  reaches std.memory
+  reaches std.target
+  bound Host = effects.Host
+  bound Str = effects.Str
+  bound Ref = memory.Ref
+  bound Access = memory.Access
+  bound Part = memory.Part
+  bound Frozen = memory.Frozen
+  bound Target = target.Target
+  bound target = target.target
+  item pub Error def after 3
+  item pub number_of def after 4
+  item pub error_of def after 5
+  item error_cell_of_macos extern after 6
+  item error_cell_of_linux extern after 7
+  item error_cell_done extern after 8
+  item pub last_os_error def after 9
+  item pub Descriptor def after 10
+  item pub Open def after 11
+  item pub Opened def after 12
+  item close extern after 13
+  item pub close_descriptor def after 14
+  item pub Purpose def after 15
+  item pub Creation def after 16
+  item purpose_flags def after 17
+  item creation_flags def after 18
+  item open extern after 19
+  item pub open_file def after 20
+  item read extern after 21
+  item write extern after 22
+  item pub Came def after 23
+  item pub Wrote def after 24
+  item came_first def after 25
+  item pub read_bytes def after 26
+  item pub write_bytes def after 27
+  item StatusOn def after 28
+  item Status def after 29
+  item blank_status def after 30
+  item fstat extern after 31
+  item pub Kind def after 32
+  item pub FileStatus def after 33
+  item pub file_status def after 34
+  item Time def after 35
+  item pub Instant def after 36
+  item pub Duration def after 37
+  item pub Clock def after 38
+  item clock_number def after 39
+  item clock_gettime extern after 40
+  item pub now def after 41
+  item pub elapsed def after 42
+  item nanosleep extern after 43
+  item pub Woken def after 44
+  item pub sleep def after 45
+  item pub Variable def after 46
+  item getenv extern after 47
+  item pub environment_variable def after 48
+  item InternetAddressOn def after 49
+  item InternetAddress def after 50
+  item internet def after 51
+  item stream def after 52
+  item address_size def after 53
+  item socket_level def after 54
+  item reuse_address def after 55
+  item no_signal_option def after 56
+  item send_flags def after 57
+  item pub Endpoint def after 58
+  item pub loopback def after 59
+  item address_of def after 60
+  item endpoint_of def after 61
+  item socket extern after 62
+  item setsockopt extern after 63
+  item connect extern after 64
+  item bind extern after 65
+  item listen extern after 66
+  item accept extern after 67
+  item getsockname extern after 68
+  item recv extern after 69
+  item send extern after 70
+  item blank_address def after 71
+  item set_option def after 72
+  item quiet def after 73
+  item new_socket def after 74
+  item fail_closing def after 75
+  item pub connect_tcp def after 76
+  item pub listen_tcp def after 77
+  item pub local_endpoint def after 78
+  item pub Accepted def after 79
+  item pub accept_connection def after 80
+  item pub receive_bytes def after 81
+  item pub send_bytes def after 82
+  item Watched def after 83
+  item WatchedCountOn def after 84
+  item WatchedCount def after 85
+  item poll extern after 86
+  item pub Readiness def after 87
+  item wait_for def after 88
+  item pub wait_readable def after 89
+  item pub wait_writable def after 90
 module std.threads
   path std/threads.lus
   state ok

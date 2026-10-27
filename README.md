@@ -32,6 +32,7 @@ is reached by a path, `std.vec`.
 | `std/bytes.lus` | raw memory: a value in a cell is its bytes |
 | `std/device.lus` | the registers of the hardware |
 | `std/effects.lus` | the host, and what opens from it |
+| `std/system.lus` | the operating system: errors, files, time, the environment and TCP sockets, over its C functions |
 | `std/ord.lus` | a total order, as a trait |
 | `std/vec.lus` | a growable array |
 | `std/chain.lus` | a linked stack of `u64` |

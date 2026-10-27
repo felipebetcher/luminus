@@ -1,0 +1,1119 @@
+// system.lus
+// The operating system: errors, files, time, the environment and sockets.
+//
+// The C functions of the system are declared here and are not `pub`: each
+// keeps its C name, and a function of this file over it is the API, typed
+// with tokens and named in full words. A name is private to its file (lang.md
+// 2.9), so the declarations and every function over them are one file.
+//
+// A call of the system takes the Host and gives it back, so the order of the
+// calls is in their types (lang.md 4.2). A call that fails gives a Result
+// whose `.Error` is the `errno` it left, read right after it with the Host it
+// gave back: nothing runs between the two (lang.md 6).
+//
+// What differs between the machines, a constant, a size, the layout of a
+// struct, is a `match` on `target` (lang.md 6), and a run checks its machine's
+// branch. Both machines are little endian, so a number in the order of the
+// network is the number with its bytes swapped.
+
+(Host, Str) = std.effects;
+(Ref, Access, Part, Frozen) = std.memory;
+(Target, target) = std.target;
+
+// ---- Errors ----------------------------------------------------------------
+// What a failing call of the system says, by its `errno`. Each name is one
+// code of C, given beside it; `.Other` holds a number with no name here. The
+// numbers differ between the machines, the names do not.
+
+pub Error = type {
+    pub NotPermitted,          // EPERM
+    pub NotFound,              // ENOENT
+    pub Interrupted,           // EINTR
+    pub InputOutput,           // EIO
+    pub BadDescriptor,         // EBADF
+    pub WouldBlock,            // EAGAIN
+    pub OutOfMemory,           // ENOMEM
+    pub PermissionDenied,      // EACCES
+    pub AlreadyExists,         // EEXIST
+    pub NotADirectory,         // ENOTDIR
+    pub IsADirectory,          // EISDIR
+    pub InvalidArgument,       // EINVAL
+    pub TooManyFilesInSystem,  // ENFILE
+    pub TooManyOpenFiles,      // EMFILE
+    pub NoSpaceLeft,           // ENOSPC
+    pub ReadOnlyFileSystem,    // EROFS
+    pub BrokenPipe,            // EPIPE
+    pub NameTooLong,           // ENAMETOOLONG
+    pub SymbolicLinkLoop,      // ELOOP
+    pub InProgress,            // EINPROGRESS
+    pub AddressInUse,          // EADDRINUSE
+    pub AddressNotAvailable,   // EADDRNOTAVAIL
+    pub NetworkUnreachable,    // ENETUNREACH
+    pub ConnectionAborted,     // ECONNABORTED
+    pub ConnectionReset,       // ECONNRESET
+    pub NotConnected,          // ENOTCONN
+    pub TimedOut,              // ETIMEDOUT
+    pub ConnectionRefused,     // ECONNREFUSED
+    pub HostUnreachable,       // EHOSTUNREACH
+    pub Other(number: i32),
+};
+
+// The `errno` of each name on this machine, and the number of `.Other`.
+pub number_of = function (error: Error) -> i32 {
+    match error {
+        .NotPermitted { 1 }
+        .NotFound { 2 }
+        .Interrupted { 4 }
+        .InputOutput { 5 }
+        .BadDescriptor { 9 }
+        .WouldBlock { const match target { .Arm64Apple { 35 } .X86_64Linux { 11 } } }
+        .OutOfMemory { 12 }
+        .PermissionDenied { 13 }
+        .AlreadyExists { 17 }
+        .NotADirectory { 20 }
+        .IsADirectory { 21 }
+        .InvalidArgument { 22 }
+        .TooManyFilesInSystem { 23 }
+        .TooManyOpenFiles { 24 }
+        .NoSpaceLeft { 28 }
+        .ReadOnlyFileSystem { 30 }
+        .BrokenPipe { 32 }
+        .NameTooLong { const match target { .Arm64Apple { 63 } .X86_64Linux { 36 } } }
+        .SymbolicLinkLoop { const match target { .Arm64Apple { 62 } .X86_64Linux { 40 } } }
+        .InProgress { const match target { .Arm64Apple { 36 } .X86_64Linux { 115 } } }
+        .AddressInUse { const match target { .Arm64Apple { 48 } .X86_64Linux { 98 } } }
+        .AddressNotAvailable { const match target { .Arm64Apple { 49 } .X86_64Linux { 99 } } }
+        .NetworkUnreachable { const match target { .Arm64Apple { 51 } .X86_64Linux { 101 } } }
+        .ConnectionAborted { const match target { .Arm64Apple { 53 } .X86_64Linux { 103 } } }
+        .ConnectionReset { const match target { .Arm64Apple { 54 } .X86_64Linux { 104 } } }
+        .NotConnected { const match target { .Arm64Apple { 57 } .X86_64Linux { 107 } } }
+        .TimedOut { const match target { .Arm64Apple { 60 } .X86_64Linux { 110 } } }
+        .ConnectionRefused { const match target { .Arm64Apple { 61 } .X86_64Linux { 111 } } }
+        .HostUnreachable { const match target { .Arm64Apple { 65 } .X86_64Linux { 113 } } }
+        .Other(number) { number }
+    }
+};
+
+// The name of an `errno` on this machine, or `.Other` of it.
+pub error_of = function (number: i32) -> Error {
+    .No = number == const number_of(error = .NotPermitted) else { .Yes { .NotPermitted } };
+    .No = number == const number_of(error = .NotFound) else { .Yes { .NotFound } };
+    .No = number == const number_of(error = .Interrupted) else { .Yes { .Interrupted } };
+    .No = number == const number_of(error = .InputOutput) else { .Yes { .InputOutput } };
+    .No = number == const number_of(error = .BadDescriptor) else { .Yes { .BadDescriptor } };
+    .No = number == const number_of(error = .WouldBlock) else { .Yes { .WouldBlock } };
+    .No = number == const number_of(error = .OutOfMemory) else { .Yes { .OutOfMemory } };
+    .No = number == const number_of(error = .PermissionDenied) else { .Yes { .PermissionDenied } };
+    .No = number == const number_of(error = .AlreadyExists) else { .Yes { .AlreadyExists } };
+    .No = number == const number_of(error = .NotADirectory) else { .Yes { .NotADirectory } };
+    .No = number == const number_of(error = .IsADirectory) else { .Yes { .IsADirectory } };
+    .No = number == const number_of(error = .InvalidArgument) else { .Yes { .InvalidArgument } };
+    .No = number == const number_of(error = .TooManyFilesInSystem) else {
+        .Yes { .TooManyFilesInSystem }
+    };
+    .No = number == const number_of(error = .TooManyOpenFiles) else { .Yes { .TooManyOpenFiles } };
+    .No = number == const number_of(error = .NoSpaceLeft) else { .Yes { .NoSpaceLeft } };
+    .No = number == const number_of(error = .ReadOnlyFileSystem) else {
+        .Yes { .ReadOnlyFileSystem }
+    };
+    .No = number == const number_of(error = .BrokenPipe) else { .Yes { .BrokenPipe } };
+    .No = number == const number_of(error = .NameTooLong) else { .Yes { .NameTooLong } };
+    .No = number == const number_of(error = .SymbolicLinkLoop) else { .Yes { .SymbolicLinkLoop } };
+    .No = number == const number_of(error = .InProgress) else { .Yes { .InProgress } };
+    .No = number == const number_of(error = .AddressInUse) else { .Yes { .AddressInUse } };
+    .No = number == const number_of(error = .AddressNotAvailable) else {
+        .Yes { .AddressNotAvailable }
+    };
+    .No = number == const number_of(error = .NetworkUnreachable) else {
+        .Yes { .NetworkUnreachable }
+    };
+    .No = number == const number_of(error = .ConnectionAborted) else {
+        .Yes { .ConnectionAborted }
+    };
+    .No = number == const number_of(error = .ConnectionReset) else { .Yes { .ConnectionReset } };
+    .No = number == const number_of(error = .NotConnected) else { .Yes { .NotConnected } };
+    .No = number == const number_of(error = .TimedOut) else { .Yes { .TimedOut } };
+    .No = number == const number_of(error = .ConnectionRefused) else {
+        .Yes { .ConnectionRefused }
+    };
+    .No = number == const number_of(error = .HostUnreachable) else { .Yes { .HostUnreachable } };
+    .Other(number)
+};
+
+// `errno` is a cell of the thread, whose address a function of the system
+// gives. The cell, its value as C left it, and the right to read it once.
+extern error_cell_of_macos: function (host: Host)
+    -> (host, at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) = "__error";
+extern error_cell_of_linux: function (host: Host)
+    -> (host, at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) =
+    "__errno_location";
+
+// The read is done: the cell stays the thread's.
+extern error_cell_done: tracked function (
+    at: Ref(i32),
+    number: 0 i32,
+    access: Access(at, .Init(number)),
+);
+
+// The error the last failing call of this thread left. Called with the Host
+// that call gave back, it reads that call's `errno` (lang.md 6).
+pub last_os_error = function (host: Host) -> (host, error: Error) {
+    (at) = match target {
+        .Arm64Apple { error_cell_of_macos() }
+        .X86_64Linux { error_cell_of_linux() }
+    };
+    got = at.deref;
+    error_cell_done(at);
+    (error = error_of(number = got))
+};
+
+// ---- Descriptors -----------------------------------------------------------
+// A file and a socket are each a descriptor of the system, a number. A
+// Descriptor is copied as the number is; its constructor is private, so one
+// comes from a call that opened it. Open(file) is the right to use it and to
+// close it, once: `close_descriptor` takes it, and a descriptor left open is
+// the usage error of a token (lang.md 1.1). A read or a write takes it and
+// gives it back.
+
+pub Descriptor = type { Descriptor(number: i32) };
+
+pub Open = tracked type (file: Descriptor) { Open };
+
+// What `open_file` gives: the descriptor and the right to it.
+pub Opened = type { pub Opened(file: Descriptor, open: Open(file)) };
+
+extern close: function (host: Host, descriptor: i32) -> (host, status: i32);
+
+// Gives up the right, whatever `close` says. On Linux the descriptor is
+// closed even where `close` fails, and POSIX leaves it unspecified, so it is
+// never closed again: the number may be another file's by then.
+pub close_descriptor = function (host: Host, file: Descriptor, open: Open(file))
+    -> (host, result: Result(Unit, Error)) {
+    .Open = open;
+    (status) = close(descriptor = file.number);
+    match status == 0 {
+        .Yes { (result = .Ok(value = .Unit)) }
+        .No {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+    }
+};
+
+// ---- Files -----------------------------------------------------------------
+// What a file is opened for, and what `open_file` does where the file is or
+// is not there. Each is a set of `O_*` flags of C.
+
+pub Purpose = * type {
+    pub Reading,             // O_RDONLY
+    pub Writing,             // O_WRONLY
+    pub ReadingAndWriting,   // O_RDWR
+};
+
+pub Creation = * type {
+    pub Existing,            // the file is there, or `.NotFound`
+    pub CreateOrOpen,        // O_CREAT: made where it is not there
+    pub CreateOrTruncate,    // O_CREAT | O_TRUNC: made, or emptied
+    pub CreateNew,           // O_CREAT | O_EXCL: made, or `.AlreadyExists`
+    pub CreateOrAppend,      // O_CREAT | O_APPEND: every write at the end
+};
+
+purpose_flags = function (purpose: Purpose) -> i32 {
+    match purpose {
+        .Reading { 0 }
+        .Writing { 1 }
+        .ReadingAndWriting { 2 }
+    }
+};
+
+// `O_CREAT`, `O_TRUNC`, `O_EXCL` and `O_APPEND` differ between the machines.
+creation_flags = function (creation: Creation) -> i32 {
+    match creation {
+        .Existing { 0 }
+        .CreateOrOpen { const match target { .Arm64Apple { 512 } .X86_64Linux { 64 } } }
+        .CreateOrTruncate { const match target { .Arm64Apple { 1536 } .X86_64Linux { 576 } } }
+        .CreateNew { const match target { .Arm64Apple { 2560 } .X86_64Linux { 192 } } }
+        .CreateOrAppend { const match target { .Arm64Apple { 520 } .X86_64Linux { 1088 } } }
+    }
+};
+
+// `open` is variadic, and the mode is passed by the variadic ABI after the
+// flags (lang.md 5). C reads it only where the flags create.
+extern open: function (
+    host: Host,
+    path: Ref(Str),
+    bytes: 0 Str,
+    part: Part,
+    path_read: Access(path, bytes, part),
+    flags: i32,
+    ...,
+    mode: u32,
+) -> (host, path_read, descriptor: i32);
+
+// Opens the file at `path`, read through any part of its access, which comes
+// back. `permissions` are the bits a file that is made gets, as C's mode:
+// 420 is read and write for the owner and read for the others.
+pub open_file = function (
+    host: Host,
+    path: Ref(Str),
+    bytes: 0 Str,
+    part: Part,
+    path_read: Access(path, bytes, part),
+    purpose: Purpose,
+    creation: Creation,
+    permissions: u32,
+) -> (host, path_read, opened: Result(Opened, Error)) {
+    flags = purpose_flags(purpose) | creation_flags(creation);
+    (descriptor) = open(path, flags, mode = permissions);
+    match descriptor < 0 {
+        .Yes {
+            (error) = last_os_error();
+            (opened = .Error(reason = error))
+        }
+        .No {
+            file: Descriptor = .Descriptor(number = descriptor);
+            (opened = .Ok(value = .Opened(file, open = .Open)))
+        }
+    }
+};
+
+// ---- Reading and writing ---------------------------------------------------
+// A buffer is an `Array(u8, n)` behind an address, and `size` is its length,
+// which C is given. A read takes the whole access to it and gives it back; a
+// write reads it through any part of its access, which comes back as it was.
+//
+// C writes the bytes that came into the first cells, `fresh`, and none past
+// them: that is the statement of `read`. On a failure it may have written
+// some first cells all the same. A buffer is full when it goes into a read,
+// as Rust asks of its `read`, so it is full when it comes back, `still`, and
+// any cell of it may be read; `prefix` says what its first cells hold. A
+// write owes that the buffer is full: C sends what the cells hold.
+
+extern read: function (
+    host: Host,
+    descriptor: i32,
+    n: Nat,
+    at: Ref(Array(u8, n)),
+    before: 0 Array(u8, n),
+    access: Access(at, before),
+    size: usize,
+    whole: Eq(nat(size), n),
+) -> (
+    host,
+    got: i64,
+    fresh: List(u8),
+    within: Le(length(fresh), n),
+    access: Access(at, append(contents(fresh), drop(length(fresh), before))),
+    told: function (taken: u64, same: Eq(int(taken), int(got))) -> Eq(length(fresh), nat(taken)),
+);
+
+extern write: function (
+    host: Host,
+    descriptor: i32,
+    n: Nat,
+    at: Ref(Array(u8, n)),
+    cells: 0 Array(u8, n),
+    part: Part,
+    access: Access(at, cells, part),
+    count: usize,
+    within: Le(nat(count), n),
+    full: Filled(cells),
+) -> (
+    host,
+    access,
+    got: i64,
+    told: function (taken: u64, same: Eq(int(taken), int(got))) -> Le(nat(taken), nat(count)),
+);
+
+// What a read gives where it does not fail: how many bytes came, the length
+// of `fresh`.
+pub Came = type (fresh: List(u8)) {
+    pub Came(count: usize, long: Eq(length(fresh), nat(count))),
+};
+
+// What a write gives where it does not fail: how many of the `count` bytes
+// went.
+pub Wrote = type (count: usize) {
+    pub Wrote(written: usize, below: Le(nat(written), nat(count))),
+};
+
+// The cells a read wrote are the first ones.
+came_first = function (fresh: List(u8), rest: List(Content(u8)))
+    -> Eq(take(length(fresh), append(contents(fresh), rest)), contents(fresh)) {
+    cast(
+        value = take_append(rest, left = contents(fresh)),
+        Family = function (k: Nat) -> 0 Type {
+            Eq(take(k, append(contents(fresh), rest)), contents(fresh))
+        },
+        eq = length_contents(fresh),
+    )
+};
+
+// Reads from a file or a socket into the buffer at `buffer`. A count of 0 is
+// the end of a file, or a socket its peer closed.
+pub read_bytes = function (
+    host: Host,
+    file: Descriptor,
+    open: Open(file),
+    n: Nat,
+    buffer: Ref(Array(u8, n)),
+    before: 0 Array(u8, n),
+    access: Access(buffer, before),
+    size: usize,
+    whole: Eq(nat(size), n),
+    full: Filled(before),
+) -> (
+    host,
+    open,
+    fresh: List(u8),
+    within: Le(length(fresh), n),
+    after: 0 Array(u8, n),
+    access: Access(buffer, after),
+    still: Filled(after),
+    prefix: Eq(take(length(fresh), after), contents(fresh)),
+    result: Result(Came(fresh), Error),
+) {
+    (got, fresh = fresh, told = told) = read(descriptor = file.number, at = buffer, size);
+    prefix = came_first(fresh, drop(length(fresh), before));
+    match convert_checked(x = got, sign = .Unsigned, width = .W64) {
+        .Some(value = (to, same = same)) {
+            came: Came(fresh) = .Came(count = to, long = told(to, same));
+            (result = .Ok(value = came), fresh = fresh, prefix = prefix)
+        }
+        .None {
+            (error) = last_os_error();
+            (result = .Error(reason = error), fresh = fresh, prefix = prefix)
+        }
+    }
+};
+
+// Writes the first `count` cells of the buffer at `buffer` to a file or a
+// socket. C may write fewer: `written` says how many.
+pub write_bytes = function (
+    host: Host,
+    file: Descriptor,
+    open: Open(file),
+    n: Nat,
+    buffer: Ref(Array(u8, n)),
+    cells: 0 Array(u8, n),
+    part: Part,
+    access: Access(buffer, cells, part),
+    count: usize,
+    within: Le(nat(count), n),
+    full: Filled(cells),
+) -> (host, open, access, result: Result(Wrote(count), Error)) {
+    (got, told = told) = write(descriptor = file.number, at = buffer, count, full = full);
+    match convert_checked(x = got, sign = .Unsigned, width = .W64) {
+        .Some(value = (to, same = same)) {
+            (result = .Ok(value = .Wrote(written = to, below = told(to, same))))
+        }
+        .None {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+    }
+};
+
+// ---- The status of a file --------------------------------------------------
+// `struct stat`, as each machine's headers lay it out; the program reads its
+// size and its kind. A function of the machine, so that a `match` on `target`
+// checks each branch at the type of its own machine (lang.md 6).
+
+StatusOn = function (machine: Target) -> Type {
+    match machine {
+        .Arm64Apple {
+            type {
+                Status(
+                    device: i32,
+                    mode: u16,
+                    links: u16,
+                    inode: u64,
+                    user: u32,
+                    group: u32,
+                    special: i32,
+                    padding: u32,
+                    accessed_seconds: i64,
+                    accessed_nanoseconds: i64,
+                    modified_seconds: i64,
+                    modified_nanoseconds: i64,
+                    changed_seconds: i64,
+                    changed_nanoseconds: i64,
+                    born_seconds: i64,
+                    born_nanoseconds: i64,
+                    size: i64,
+                    blocks: i64,
+                    block_size: i32,
+                    flags: u32,
+                    generation: u32,
+                    spare: i32,
+                    more_spare: i64,
+                    last_spare: i64,
+                )
+            }
+        }
+        .X86_64Linux {
+            type {
+                Status(
+                    device: u64,
+                    inode: u64,
+                    links: u64,
+                    mode: u32,
+                    user: u32,
+                    group: u32,
+                    padding: u32,
+                    special: u64,
+                    size: i64,
+                    block_size: i64,
+                    blocks: i64,
+                    accessed_seconds: i64,
+                    accessed_nanoseconds: i64,
+                    modified_seconds: i64,
+                    modified_nanoseconds: i64,
+                    changed_seconds: i64,
+                    changed_nanoseconds: i64,
+                    spare: i64,
+                    more_spare: i64,
+                    last_spare: i64,
+                )
+            }
+        }
+    }
+};
+Status = StatusOn(target);
+
+// A Status to give C, which it writes over. Every cell is a number, so what C
+// leaves there is a Status whether it writes it all or not.
+blank_status: StatusOn(target) = const match target {
+    .Arm64Apple {
+        .Status(
+            device = 0, mode = 0, links = 0, inode = 0, user = 0, group = 0, special = 0,
+            padding = 0, accessed_seconds = 0, accessed_nanoseconds = 0, modified_seconds = 0,
+            modified_nanoseconds = 0, changed_seconds = 0, changed_nanoseconds = 0,
+            born_seconds = 0, born_nanoseconds = 0, size = 0, blocks = 0, block_size = 0,
+            flags = 0, generation = 0, spare = 0, more_spare = 0, last_spare = 0,
+        )
+    }
+    .X86_64Linux {
+        .Status(
+            device = 0, inode = 0, links = 0, mode = 0, user = 0, group = 0, padding = 0,
+            special = 0, size = 0, block_size = 0, blocks = 0, accessed_seconds = 0,
+            accessed_nanoseconds = 0, modified_seconds = 0, modified_nanoseconds = 0,
+            changed_seconds = 0, changed_nanoseconds = 0, spare = 0, more_spare = 0,
+            last_spare = 0,
+        )
+    }
+};
+
+extern fstat: function (
+    host: Host,
+    descriptor: i32,
+    at: Ref(Status),
+    before: 0 Status,
+    access: Access(at, before),
+) -> (host, after: 0 Status, access: Access(at, after), status: i32);
+
+// What a file is, by the bits of `S_IFMT` in its mode, alike on both machines.
+pub Kind = * type {
+    pub Regular,     // S_IFREG
+    pub Directory,   // S_IFDIR
+    pub Special,     // a device, a pipe, a socket or a link
+};
+
+pub FileStatus = type { pub FileStatus(size: u64, kind: Kind) };
+
+// The size of a file in bytes, and its kind.
+pub file_status = function (host: Host, file: Descriptor, open: Open(file))
+    -> (host, open, result: Result(FileStatus, Error)) {
+    status: Status = blank_status;
+    (status = code) = fstat(descriptor = file.number, at = status.ref);
+    match code == 0 {
+        .No {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+        .Yes {
+            type_bits = status.mode & 61440;
+            kind: Kind = match type_bits == 32768 {
+                .Yes { .Regular }
+                .No {
+                    match type_bits == 16384 {
+                        .Yes { .Directory }
+                        .No { .Special }
+                    }
+                }
+            };
+            // A size is never below zero; one that is reads as zero.
+            size: u64 = match convert_checked(x = status.size, sign = .Unsigned, width = .W64) {
+                .Some(value = (to)) { to }
+                .None { 0 }
+            };
+            (result = .Ok(value = .FileStatus(size, kind)))
+        }
+    }
+};
+
+// ---- Time ------------------------------------------------------------------
+// `struct timespec`, alike on both machines: `time_t` and `long` are 64 bits.
+// Seconds and nanoseconds, each an integer.
+Time = type { Time(seconds: i64, nanoseconds: i64) };
+
+// A moment on a clock, and a length of time. `nanoseconds` is below one
+// second in each that the system gives; `sleep` refuses one that is not,
+// `.InvalidArgument`.
+pub Instant = type { pub Instant(seconds: i64, nanoseconds: i64) };
+pub Duration = type { pub Duration(seconds: i64, nanoseconds: i64) };
+
+// A clock that only goes forward, from some moment of its own, and the clock
+// of the calendar, from 1970, which the system may set back.
+pub Clock = * type {
+    pub Monotonic,   // CLOCK_MONOTONIC
+    pub Calendar,    // CLOCK_REALTIME
+};
+
+clock_number = function (clock: Clock) -> i32 {
+    match clock {
+        .Monotonic { const match target { .Arm64Apple { 6 } .X86_64Linux { 1 } } }
+        .Calendar { 0 }
+    }
+};
+
+extern clock_gettime: function (
+    host: Host,
+    clock: i32,
+    at: Ref(Time),
+    before: 0 Time,
+    access: Access(at, before),
+) -> (host, after: 0 Time, access: Access(at, after), status: i32);
+
+// The time on a clock now.
+pub now = function (host: Host, clock: Clock) -> (host, result: Result(Instant, Error)) {
+    cell: Time = .Time(seconds = 0, nanoseconds = 0);
+    (status) = clock_gettime(clock = clock_number(clock), at = cell.ref);
+    match status == 0 {
+        .Yes {
+            (result = .Ok(value = .Instant(seconds = cell.seconds, nanoseconds = cell.nanoseconds)))
+        }
+        .No {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+    }
+};
+
+// The time from `earlier` to `later`, or `.None` where it does not fit an
+// i64 of seconds. Each instant is of the one clock.
+pub elapsed = function (earlier: Instant, later: Instant) -> Option(Duration) {
+    .Ok(value = (diff = seconds)) = sub_checked(a = later.seconds, b = earlier.seconds) else {
+        .Error { .None }
+    };
+    .Ok(value = (diff = nanoseconds)) =
+        sub_checked(a = later.nanoseconds, b = earlier.nanoseconds) else {
+        .Error { .None }
+    };
+    match nanoseconds < 0 {
+        .No { .Some(value = .Duration(seconds, nanoseconds)) }
+        .Yes {
+            // A second is borrowed.
+            .Ok(value = (diff = fewer)) = sub_checked(a = seconds, b = 1) else { .Error { .None } };
+            .Ok(value = (sum = rest)) = add_checked(a = nanoseconds, b = 1000000000) else {
+                .Error { .None }
+            };
+            .Some(value = .Duration(seconds = fewer, nanoseconds = rest))
+        }
+    }
+};
+
+extern nanosleep: function (
+    host: Host,
+    asked: Ref(Time),
+    asked_value: 0 Time,
+    part: Part,
+    asked_read: Access(asked, asked_value, part),
+    left: Ref(Time),
+    before: 0 Time,
+    left_access: Access(left, before),
+) -> (host, asked_read, after: 0 Time, left_access: Access(left, after), status: i32);
+
+// What stopped a sleep early: the error, `.Interrupted` for a signal, and the
+// time that was left.
+pub Woken = type { pub Woken(error: Error, left: Duration) };
+
+// Waits for `duration`, on the monotonic clock.
+pub sleep = function (host: Host, duration: Duration) -> (host, result: Result(Unit, Woken)) {
+    asked: Time = .Time(seconds = duration.seconds, nanoseconds = duration.nanoseconds);
+    left: Time = .Time(seconds = 0, nanoseconds = 0);
+    (status) = nanosleep(asked = asked.ref, left = left.ref);
+    match status == 0 {
+        .Yes { (result = .Ok(value = .Unit)) }
+        .No {
+            (error) = last_os_error();
+            rest: Duration = .Duration(seconds = left.seconds, nanoseconds = left.nanoseconds);
+            (result = .Error(reason = .Woken(error, left = rest)))
+        }
+    }
+};
+
+// ---- The environment -------------------------------------------------------
+// A variable of the environment, as `getenv` finds it: the address of its
+// value, a string that the environment holds. Nothing in the language writes
+// the environment: this file declares no `setenv`, `putenv` or `unsetenv`,
+// so the bytes stay as they are while the program runs, and the value comes
+// Frozen, read as a literal is (lang.md 4.6). A program that declares one of
+// those itself breaks that, as C says.
+
+pub Variable = type { pub Variable(value: Ref(Str), bytes: 0 Str, frozen: Frozen(value, bytes)) };
+
+extern getenv: function (
+    host: Host,
+    name: Ref(Str),
+    bytes: 0 Str,
+    part: Part,
+    name_read: Access(name, bytes, part),
+) -> (host, name_read, found: Option(Variable));
+
+// The variable called `name`, or `.None` where the environment has none.
+pub environment_variable = function (
+    host: Host,
+    name: Ref(Str),
+    bytes: 0 Str,
+    part: Part,
+    name_read: Access(name, bytes, part),
+) -> (host, name_read, found: Option(Variable)) {
+    getenv(name)
+};
+
+// ---- Sockets ---------------------------------------------------------------
+// A TCP socket over IPv4 is a descriptor, as a file is: `close_descriptor`
+// closes it, and `read_bytes` reads from it. `send_bytes` and `receive_bytes`
+// have the shapes of `write_bytes` and `read_bytes`.
+//
+// A write to a socket whose peer is gone stops the program with SIGPIPE,
+// unless the socket says not to: on macOS each socket is set SO_NOSIGPIPE
+// when it is made, and on Linux each send passes MSG_NOSIGNAL. Such a write
+// is then `.BrokenPipe`.
+
+// `struct sockaddr_in`: macOS has its length first, and one byte of family.
+// The port and the address are in the order of the network.
+InternetAddressOn = function (machine: Target) -> Type {
+    match machine {
+        .Arm64Apple {
+            type { InternetAddress(length: u8, family: u8, port: u16, address: u32, zero: u64) }
+        }
+        .X86_64Linux { type { InternetAddress(family: u16, port: u16, address: u32, zero: u64) } }
+    }
+};
+InternetAddress = InternetAddressOn(target);
+
+// `AF_INET`, `SOCK_STREAM`, and the size of a `sockaddr_in`, alike on both.
+internet: i32 = 2;
+stream: i32 = 1;
+address_size: u32 = 16;
+
+// `SOL_SOCKET`, `SO_REUSEADDR` and `SO_NOSIGPIPE`, and the flags of a send,
+// `MSG_NOSIGNAL`, which macOS does not have.
+socket_level: i32 = const match target { .Arm64Apple { 65535 } .X86_64Linux { 1 } };
+reuse_address: i32 = const match target { .Arm64Apple { 4 } .X86_64Linux { 2 } };
+no_signal_option: i32 = 4130;
+send_flags: i32 = const match target { .Arm64Apple { 0 } .X86_64Linux { 16384 } };
+
+// An IPv4 address and a port, each in the order a number is written:
+// 127.0.0.1 is 2130706433, `loopback`.
+pub Endpoint = type { pub Endpoint(address: u32, port: u16) };
+
+pub loopback: u32 = 2130706433;
+
+// The `sockaddr_in` of an endpoint. Both machines are little endian, so the
+// order of the network is the bytes swapped.
+address_of = function (endpoint: Endpoint) -> InternetAddressOn(target) {
+    (result = port) = bswap(a = endpoint.port);
+    (result = address) = bswap(a = endpoint.address);
+    match target {
+        .Arm64Apple { .InternetAddress(length = 16, family = 2, port, address, zero = 0) }
+        .X86_64Linux { .InternetAddress(family = 2, port, address, zero = 0) }
+    }
+};
+
+endpoint_of = function (address: InternetAddress) -> Endpoint {
+    (result = port) = bswap(a = address.port);
+    (result = number) = bswap(a = address.address);
+    .Endpoint(address = number, port)
+};
+
+extern socket: function (host: Host, domain: i32, kind: i32, protocol: i32)
+    -> (host, descriptor: i32);
+
+extern setsockopt: function (
+    host: Host,
+    descriptor: i32,
+    level: i32,
+    option: i32,
+    value: Ref(i32),
+    held: 0 i32,
+    part: Part,
+    value_read: Access(value, held, part),
+    length: u32,
+) -> (host, value_read, status: i32);
+
+extern connect: function (
+    host: Host,
+    descriptor: i32,
+    address: Ref(InternetAddress),
+    held: 0 InternetAddress,
+    part: Part,
+    address_read: Access(address, held, part),
+    length: u32,
+) -> (host, address_read, status: i32);
+
+extern bind: function (
+    host: Host,
+    descriptor: i32,
+    address: Ref(InternetAddress),
+    held: 0 InternetAddress,
+    part: Part,
+    address_read: Access(address, held, part),
+    length: u32,
+) -> (host, address_read, status: i32);
+
+extern listen: function (host: Host, descriptor: i32, backlog: i32) -> (host, status: i32);
+
+// `accept` and `getsockname` write the address they give, and its length.
+extern accept: function (
+    host: Host,
+    descriptor: i32,
+    address: Ref(InternetAddress),
+    before: 0 InternetAddress,
+    address_access: Access(address, before),
+    length: Ref(u32),
+    length_before: 0 u32,
+    length_access: Access(length, length_before),
+) -> (
+    host,
+    after: 0 InternetAddress,
+    address_access: Access(address, after),
+    length_after: 0 u32,
+    length_access: Access(length, length_after),
+    descriptor: i32,
+);
+
+extern getsockname: function (
+    host: Host,
+    descriptor: i32,
+    address: Ref(InternetAddress),
+    before: 0 InternetAddress,
+    address_access: Access(address, before),
+    length: Ref(u32),
+    length_before: 0 u32,
+    length_access: Access(length, length_before),
+) -> (
+    host,
+    after: 0 InternetAddress,
+    address_access: Access(address, after),
+    length_after: 0 u32,
+    length_access: Access(length, length_after),
+    status: i32,
+);
+
+// `recv` and `send` say what `read` and `write` say, with flags.
+extern recv: function (
+    host: Host,
+    descriptor: i32,
+    n: Nat,
+    at: Ref(Array(u8, n)),
+    before: 0 Array(u8, n),
+    access: Access(at, before),
+    size: usize,
+    whole: Eq(nat(size), n),
+    flags: i32,
+) -> (
+    host,
+    got: i64,
+    fresh: List(u8),
+    within: Le(length(fresh), n),
+    access: Access(at, append(contents(fresh), drop(length(fresh), before))),
+    told: function (taken: u64, same: Eq(int(taken), int(got))) -> Eq(length(fresh), nat(taken)),
+);
+
+extern send: function (
+    host: Host,
+    descriptor: i32,
+    n: Nat,
+    at: Ref(Array(u8, n)),
+    cells: 0 Array(u8, n),
+    part: Part,
+    access: Access(at, cells, part),
+    count: usize,
+    within: Le(nat(count), n),
+    full: Filled(cells),
+    flags: i32,
+) -> (
+    host,
+    access,
+    got: i64,
+    told: function (taken: u64, same: Eq(int(taken), int(got))) -> Le(nat(taken), nat(count)),
+);
+
+// A `sockaddr_in` to give C, which it writes over.
+blank_address: InternetAddressOn(target) = const match target {
+    .Arm64Apple { .InternetAddress(length = 0, family = 0, port = 0, address = 0, zero = 0) }
+    .X86_64Linux { .InternetAddress(family = 0, port = 0, address = 0, zero = 0) }
+};
+
+// Sets an option of the socket to 1.
+set_option = function (host: Host, descriptor: i32, option: i32) -> (host, status: i32) {
+    one: i32 = 1;
+    (status) = setsockopt(descriptor, level = socket_level, option, value = one.ref, length = 4);
+    (status)
+};
+
+// SO_NOSIGPIPE on macOS; nothing on Linux, whose sends say it.
+quiet = function (host: Host, descriptor: i32) -> (host, result: Result(Opened, Error)) {
+    file: Descriptor = .Descriptor(number = descriptor);
+    match target {
+        .Arm64Apple {
+            (status) = set_option(descriptor, option = no_signal_option);
+            match status == 0 {
+                .Yes { (result = .Ok(value = .Opened(file, open = .Open))) }
+                .No {
+                    (error) = last_os_error();
+                    close(descriptor);
+                    (result = .Error(reason = error))
+                }
+            }
+        }
+        .X86_64Linux { (result = .Ok(value = .Opened(file, open = .Open))) }
+    }
+};
+
+// A new TCP socket, set so that a send to a peer that is gone does not stop
+// the program.
+new_socket = function (host: Host) -> (host, result: Result(Opened, Error)) {
+    (descriptor) = socket(domain = internet, kind = stream, protocol = 0);
+    match descriptor < 0 {
+        .Yes {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+        .No { quiet(descriptor) }
+    }
+};
+
+// The error of the call that just failed, and the socket closed. The error is
+// read first: `close` may set `errno` again.
+fail_closing = function (host: Host, file: Descriptor, open: Open(file))
+    -> (host, error: Error) {
+    (error) = last_os_error();
+    close_descriptor(file);
+    (error)
+};
+
+// A TCP connection to `to`.
+pub connect_tcp = function (host: Host, to: Endpoint) -> (host, result: Result(Opened, Error)) {
+    .Ok(value = .Opened(file)) = new_socket().result else {
+        .Error(reason) { (result = .Error(reason)) }
+    };
+    address: InternetAddress = address_of(endpoint = to);
+    (status) = connect(descriptor = file.number, address = address.ref, length = address_size);
+    match status == 0 {
+        .Yes { (result = .Ok(value = .Opened(file))) }
+        .No {
+            (error) = fail_closing(file);
+            (result = .Error(reason = error))
+        }
+    }
+};
+
+// A TCP socket that listens at `at`, with at most `backlog` connections
+// waiting; port 0 asks the system for a free one, which `local_endpoint`
+// gives. SO_REUSEADDR is set, so a port that a closed socket held is taken
+// again at once.
+pub listen_tcp = function (host: Host, at: Endpoint, backlog: i32)
+    -> (host, result: Result(Opened, Error)) {
+    .Ok(value = .Opened(file)) = new_socket().result else {
+        .Error(reason) { (result = .Error(reason)) }
+    };
+    (status = reused) = set_option(descriptor = file.number, option = reuse_address);
+    .Yes = reused == 0 else {
+        .No {
+            (error) = fail_closing(file);
+            (result = .Error(reason = error))
+        }
+    };
+    address: InternetAddress = address_of(endpoint = at);
+    (status = bound) = bind(descriptor = file.number, address = address.ref, length = address_size);
+    .Yes = bound == 0 else {
+        .No {
+            (error) = fail_closing(file);
+            (result = .Error(reason = error))
+        }
+    };
+    (status = listening) = listen(descriptor = file.number, backlog);
+    match listening == 0 {
+        .Yes { (result = .Ok(value = .Opened(file))) }
+        .No {
+            (error) = fail_closing(file);
+            (result = .Error(reason = error))
+        }
+    }
+};
+
+// The endpoint a socket is bound to.
+pub local_endpoint = function (host: Host, socket: Descriptor, open: Open(socket))
+    -> (host, open, result: Result(Endpoint, Error)) {
+    address: InternetAddress = blank_address;
+    length: u32 = address_size;
+    (status) = getsockname(descriptor = socket.number, address = address.ref, length = length.ref);
+    match status == 0 {
+        .Yes { (result = .Ok(value = endpoint_of(address))) }
+        .No {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+    }
+};
+
+// A connection that a listening socket took, and the endpoint of its peer.
+pub Accepted = type { pub Accepted(file: Descriptor, open: Open(file), peer: Endpoint) };
+
+// Waits for a connection to `listener`, and takes it.
+pub accept_connection = function (host: Host, listener: Descriptor, open: Open(listener))
+    -> (host, open, result: Result(Accepted, Error)) {
+    address: InternetAddress = blank_address;
+    length: u32 = address_size;
+    (descriptor) = accept(descriptor = listener.number, address = address.ref, length = length.ref);
+    match descriptor < 0 {
+        .Yes {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+        .No {
+            peer = endpoint_of(address);
+            match quiet(descriptor).result {
+                .Ok(value = .Opened(file)) { (result = .Ok(value = .Accepted(file, peer))) }
+                .Error(reason) { (result = .Error(reason)) }
+            }
+        }
+    }
+};
+
+// `receive_bytes` reads as `read_bytes` does, with `recv`.
+pub receive_bytes = function (
+    host: Host,
+    file: Descriptor,
+    open: Open(file),
+    n: Nat,
+    buffer: Ref(Array(u8, n)),
+    before: 0 Array(u8, n),
+    access: Access(buffer, before),
+    size: usize,
+    whole: Eq(nat(size), n),
+    full: Filled(before),
+) -> (
+    host,
+    open,
+    fresh: List(u8),
+    within: Le(length(fresh), n),
+    after: 0 Array(u8, n),
+    access: Access(buffer, after),
+    still: Filled(after),
+    prefix: Eq(take(length(fresh), after), contents(fresh)),
+    result: Result(Came(fresh), Error),
+) {
+    (got, fresh = fresh, told = told) =
+        recv(descriptor = file.number, at = buffer, size, flags = 0);
+    prefix = came_first(fresh, drop(length(fresh), before));
+    match convert_checked(x = got, sign = .Unsigned, width = .W64) {
+        .Some(value = (to, same = same)) {
+            came: Came(fresh) = .Came(count = to, long = told(to, same));
+            (result = .Ok(value = came), fresh = fresh, prefix = prefix)
+        }
+        .None {
+            (error) = last_os_error();
+            (result = .Error(reason = error), fresh = fresh, prefix = prefix)
+        }
+    }
+};
+
+// `send_bytes` writes as `write_bytes` does, with `send`.
+pub send_bytes = function (
+    host: Host,
+    file: Descriptor,
+    open: Open(file),
+    n: Nat,
+    buffer: Ref(Array(u8, n)),
+    cells: 0 Array(u8, n),
+    part: Part,
+    access: Access(buffer, cells, part),
+    count: usize,
+    within: Le(nat(count), n),
+    full: Filled(cells),
+) -> (host, open, access, result: Result(Wrote(count), Error)) {
+    (got, told = told) =
+        send(descriptor = file.number, at = buffer, count, flags = send_flags, full = full);
+    match convert_checked(x = got, sign = .Unsigned, width = .W64) {
+        .Some(value = (to, same = same)) {
+            (result = .Ok(value = .Wrote(written = to, below = told(to, same))))
+        }
+        .None {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+    }
+};
+
+// ---- Waiting ---------------------------------------------------------------
+// `struct pollfd`, alike on both machines, and `nfds_t`, which is not.
+Watched = type { Watched(descriptor: i32, events: i16, returned: i16) };
+
+WatchedCountOn = function (machine: Target) -> Type {
+    match machine {
+        .Arm64Apple { u32 }
+        .X86_64Linux { u64 }
+    }
+};
+WatchedCount = WatchedCountOn(target);
+
+extern poll: function (
+    host: Host,
+    watched: Ref(Watched),
+    before: 0 Watched,
+    access: Access(watched, before),
+    count: WatchedCount,
+    timeout: i32,
+) -> (host, after: 0 Watched, access: Access(watched, after), ready: i32);
+
+// What a wait found: the descriptor is ready, or the time ran out. A socket
+// whose peer closed, or that failed, is ready: the read or the write says
+// what happened.
+pub Readiness = * type { pub Ready, pub TimedOut };
+
+// `POLLIN` and `POLLOUT`, alike on both.
+wait_for = function (host: Host, file: Descriptor, open: Open(file), events: i16, milliseconds: i32)
+    -> (host, open, result: Result(Readiness, Error)) {
+    cell: Watched = .Watched(descriptor = file.number, events, returned = 0);
+    (ready) = poll(watched = cell.ref, count = 1, timeout = milliseconds);
+    match ready < 0 {
+        .Yes {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+        .No {
+            match ready == 0 {
+                .Yes { (result = .Ok(value = .TimedOut)) }
+                .No { (result = .Ok(value = .Ready)) }
+            }
+        }
+    }
+};
+
+// Waits until a read of `file` would not block, for at most `milliseconds`;
+// -1 waits for as long as it takes.
+pub wait_readable = function (host: Host, file: Descriptor, open: Open(file), milliseconds: i32)
+    -> (host, open, result: Result(Readiness, Error)) {
+    wait_for(file, events = 1, milliseconds)
+};
+
+// Waits until a write to `file` would not block, as `wait_readable` does.
+pub wait_writable = function (host: Host, file: Descriptor, open: Open(file), milliseconds: i32)
+    -> (host, open, result: Result(Readiness, Error)) {
+    wait_for(file, events = 4, milliseconds)
+};

@@ -81,7 +81,8 @@ read again against its extern and the file is written again with
 | `machine.lus` | 32 | 3 | | 29 | 29 | | |
 | `floats.lus` | 18 | 2 | | 16 | 16 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| all | 223 | 48 | 1 | 174 | 174 | | |
+| `system.lus` | 21 | | | 21 | | | 21 |
+| all | 244 | 48 | 1 | 195 | 174 | | 21 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -608,6 +609,32 @@ so `values` is in the logic only, and the program gives the unit. Every
 cell holds a byte, an empty one too (`cell_byte`), so `FreezeOp` has a
 step on each.
 
+
+### `system.lus`
+
+The functions of the operating system, each a call to C, and one move.
+None has its lemma yet: the model has no descriptor, no clock, no
+environment and no thread's `errno` cell, and the machine takes no step
+the system takes. What each owes is what its extern says it does to
+memory: `read` and `recv` store the bytes that came into the first cells
+of the buffer and none past them; `write` and `send` load the cells they
+send; `fstat`, `clock_gettime`, `nanosleep`, `accept`, `getsockname` and
+`poll` store some value of the type of the cell they are given and load
+nothing else; `open`, `getenv`, `connect`, `bind` and `setsockopt` load
+the string or the record they are given; `getenv` gives a string that is
+`str_frozen`, as a literal is; `__error` and `__errno_location` give an
+access to a cell of the thread that holds a value, and `error_cell_done`
+ends it; `close`, `socket` and `listen` touch no cell.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `error_cell_of_macos`, `error_cell_of_linux` | call to C | | | none |
+| `error_cell_done` | move | | | none |
+| `system.close`, `socket`, `listen` | call to C | | | none |
+| `system.open`, `getenv`, `connect`, `bind`, `setsockopt` | call to C | | | none |
+| `system.read`, `recv` | call to C | | | none |
+| `system.write`, `send` | call to C | | | none |
+| `fstat`, `clock_gettime`, `nanosleep`, `accept`, `getsockname`, `poll` | call to C | | | none |
 
 ### `machine.lus`, `prelude.lus`
 
