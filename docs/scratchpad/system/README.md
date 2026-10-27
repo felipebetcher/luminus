@@ -320,13 +320,51 @@ against c0b76d51: the compiler alone +0.02% on the old library; the new
 library adds 25.87 G to 28.37 G instructions, +9.7%, and 187 to 213 MB of
 its own checked work.
 
-Not done: the error lemmas over `Rat` in the language (the relative error,
-monotony, a representable is itself, Sterbenz, exact integer results, the
-one rounding of `fma`, the midpoint characterization of `sqrt`). The model
-holds each outcome to Flocq, where all of them are theorems, but the
-language states none yet: each needs `length_of`, `floor_log2` and the
-scale invariance of `round_fraction` proved in Luminus, over powers of two
-that 3.1 reads as atoms.
+Not done there: the error lemmas over `Rat` in the language.
+
+**Float error lemmas**, on `feat/float-lemmas`. `std/rounding.lus`, reached
+by `std.rounding`, proves them in Luminus with no `extern`: `length_of`,
+`floor_log2` (its bounds, that they determine it, that it reads only the
+ratio), the bounds of the digits `round_magnitude` keeps and the value of
+its bits, `round_fraction` reading only the ratio (`round_fraction_round`);
+then `round_error` (`|x| u + 2^-point`), `round_error_normal` (`|x| u`),
+`round_exact`, `round_value` (a float but -0.0 rounds to itself),
+`round_integer`; of `sum`, `difference`, `product`, `quotient` and `fused`
+the lemmas `_rounded` (rounded once), `_error`, `_error_normal`;
+`sum_error_relative` and `difference_error_relative` (relative alone in
+every range); `sum_integer` and the like; `sterbenz`; `square_root_midpoint`
+(the exact root strictly between the midpoints around the result, the one
+below from the float below). New laws of `Rat`
+(sign, magnitude, inverse, integers, order) are in `rationals.lus`, and
+`mul_swap` in the prelude. `length_of` recurses by a fuel of `n`, as the
+model's does, so a proof unfolds it; the model is unchanged.
+`examples/error.lus` uses three of them on floats it reads. The file costs
+about 9 s of checking on its own (the library with examples, about 6 s before,
+about 15 s with it), the most of the library: each `_` reads
+every hypothesis in scope, and the proofs are long. Not done: monotony of
+the rounding.
+
+Found while building:
+
+1. LUS7001 again, in a recursive lemma whose branches hold many decided
+   holes (`length_below_spec` written in one body); the same proof split
+   into one lemma per branch passes both checkers. Reproduction kept as
+   `lus7001_length_below.lus` in the session's scratchpad, not in git.
+2. LUS7001, "a class written on a type does not fit": a local `0
+   function` lambda bound to a name and passed to `cong` (finding 13
+   above); inline it.
+3. A function recursing by an inferred measure (through `Acc`) cannot be
+   unfolded on a variable: `length_of` was rewritten with a fuel.
+4. Inside `match precision`, a term `mul(LITERAL, x)`, `add(LITERAL, x)` or
+   `sub(x, LITERAL)` unfolds the literal in unary when a type is compared:
+   minutes, then LUS9002. Products are written with the closed factor
+   second.
+5. A conversion that computes the spelling of `rat_fraction(.NonNeg(.Succ(p)),
+   d)` costs about 0.25 s; three of them tripled the check of one lemma.
+6. 3.1 does not take congruence at depth (`Eq(x, y)` gives nothing of
+   `mul(n, x)`), does not see `pow2(sub(a, b))` as 1 from `Eq(sub(a, b), 0)`,
+   and reads `int_mul(.NonNeg(a), .NonNeg(b))` as an atom, not as
+   `.NonNeg(mul(a, b))`.
 
 Found while building:
 

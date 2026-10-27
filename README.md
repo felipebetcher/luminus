@@ -29,6 +29,7 @@ is reached by a path, `std.vec`.
 | `std/machine.lus` | machine integers: one type for each sign and width, and their operations |
 | `std/rationals.lus` | the rationals of either sign, with their laws proved: what a proof reads a float as |
 | `std/floats.lus` | `f32` and `f64` as data: their bits, the sign, the classes, the order, and the conversions to and from integers |
+| `std/rounding.lus` | the error of a rounding, proved: the relative error of each operation, the exact cases (a float rounds to itself, small integers, Sterbenz), that a fused multiply-add rounds once, and that a square root is the float nearest the exact root |
 | `std/memory.lus` | memory: an address is a `Ref(T)`, and the right to use it is a token |
 | `std/bytes.lus` | raw memory: a value in a cell is its bytes |
 | `std/device.lus` | the registers of the hardware |
@@ -59,6 +60,7 @@ is reached by a path, `std.vec`.
 | `examples/widths.lus` | one use of each integer type and of each operator |
 | `examples/bits.lus` | one use of each operation on integers called by name, with a proof that rests on what it gives |
 | `examples/floating.lus` | one use of each operation on floats, with proofs that rest on what they give |
+| `examples/error.lus` | the error of a sum, an exact difference and a fused multiply-add, proved of floats the program reads |
 | `examples/words.lus` | a `u64` read as eight `u8`, and read as a `u64` again |
 | `examples/exposed.lus` | an address that goes through a number and comes back |
 | `examples/tagged.lus` | a tag in the low bit of an address |
