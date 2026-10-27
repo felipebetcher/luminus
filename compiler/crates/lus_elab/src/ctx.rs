@@ -24,7 +24,7 @@ use lus_core::quote::{QuoteMode, quote, quote_onto};
 use lus_core::signature::{GlobalDecl, GlobalKind, SignatureMark};
 use lus_core::store::StoreMark;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
-use lus_core::value::{Args, Closure, Elim, Env, Spine, Value};
+use lus_core::value::{Args, Closure, Elim, Env, Lazy, Spine, UnfoldHead, Value};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData, FunctionId};
 use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId, TypeDefId};
@@ -2698,7 +2698,14 @@ impl<'s> Ctx<'s> {
             // The environment keeps the type of a variable: a call through
             // it is read by that type (rule 6 of `lang.md` 1.3).
             self.env = match &local.kind {
-                LocalKind::Defined(value) => self.env.push(value.clone()),
+                // A binding is glued to its value, so that a branch that
+                // defines its level makes it the constructor in every value
+                // that read it (`lang.md` 2.6, 2.7).
+                LocalKind::Defined(value) => self.env.push(Value::Unfold(
+                    UnfoldHead::Local(local.level),
+                    Spine::new(),
+                    Lazy::ready(value.clone()),
+                )),
                 _ => self
                     .env
                     .push_typed(Value::var(local.level), local.ty.clone()),
@@ -2861,6 +2868,28 @@ impl<'s> Ctx<'s> {
         origin: Origin,
         asked_by: Option<AskedBy>,
     ) -> Elab<(TermId, Value)> {
+        self.bindings_as_values(|ctx| ctx.hole_here(ty, origin, asked_by))
+    }
+
+    /// Runs `run` with every binding a branch refined read as its value:
+    /// a hole reads it so, with the hypothesis of the branch that says which
+    /// constructor it is (`lang.md` 2.6, 3.1).
+    pub(crate) fn bindings_as_values<T>(&mut self, run: impl FnOnce(&mut Ctx) -> T) -> T {
+        if !self.cx.has_bound_values() {
+            return run(self);
+        }
+        let held = self.cx.swap_defs(self.cx.defs_as_values());
+        let made = run(self);
+        self.cx.swap_defs(held);
+        made
+    }
+
+    fn hole_here(
+        &mut self,
+        ty: &Value,
+        origin: Origin,
+        asked_by: Option<AskedBy>,
+    ) -> Elab<(TermId, Value)> {
         let decides = self.proves_a_proposition(ty);
         if decides {
             // A problem that names two tokens reads the fact of the pair
@@ -2890,12 +2919,14 @@ impl<'s> Ctx<'s> {
     /// checker, once the other entries told that its type is a goal form
     /// (`lang.md` 2.3). The scope is the one the unknown was made in.
     pub fn hole_for_left_out(&mut self, value: &Value, ty: &Value, origin: Origin) -> Elab<()> {
-        crate::facts::pairs_read(self, ty, origin, None)?;
-        if let Some((_, made)) = self.hole_under_parameters(ty, origin, None)? {
-            return self.unify(origin, value, &made);
-        }
-        self.note_hole_site(value, Some(ty), origin, None, true);
-        Ok(())
+        self.bindings_as_values(|ctx| {
+            crate::facts::pairs_read(ctx, ty, origin, None)?;
+            if let Some((_, made)) = ctx.hole_under_parameters(ty, origin, None)? {
+                return ctx.unify(origin, value, &made);
+            }
+            ctx.note_hole_site(value, Some(ty), origin, None, true);
+            Ok(())
+        })
     }
 
     /// A hole whose type is a function type to a proposition, and no goal
@@ -3150,6 +3181,10 @@ impl<'s> Ctx<'s> {
     /// caller that shows the error never reads one; a quiet caller reads
     /// the full answer where there is one.
     fn ask_as(&mut self, goal: &Value, origin: Origin, quiet: bool) -> Elab<Asked> {
+        self.bindings_as_values(|ctx| ctx.ask_here(goal, origin, quiet))
+    }
+
+    fn ask_here(&mut self, goal: &Value, origin: Origin, quiet: bool) -> Elab<Asked> {
         let full = format!(
             "{}|{:?}|{}|{}|{:?}|{:?}|{:?}",
             self.locals.len(),

@@ -1802,6 +1802,15 @@ unrefined. The types in scope keep `e`: the hypothesis below covers them.
 Inside the branch the binding is not unfolded: its value there is the
 constructor.
 
+A name bound to a value is that value (section 2.7), so in a branch on the
+name the value it was bound to is the constructor too. After `B = n;` the
+branch `.Succ(b1)` of `match B` has `B` and `n` as `.Succ(b1)`, and after `B
+= pair(n).bottom;` it has `B` and `pair(n).bottom` so. This holds in the
+whole context: a type that named `B` before the `match` reads the
+constructor in the branch, and `P(B)` and `P(pair(n).bottom)` are one type
+there. The binding with no name of any other expression is no such name:
+the types in scope keep `e`, as above.
+
 **A pattern on a value that is known.** A binding is its value (section
 2.7). Where the scrutinee is a binding, a name bound to a value or the
 binding with no name above, and that value computes to the constructor of

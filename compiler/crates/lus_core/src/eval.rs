@@ -39,6 +39,9 @@ struct Def {
     /// The number this definition was pushed with. No two pushes of a run
     /// share one, so it tells this definition from another at the same place.
     number: u64,
+    /// For a binding a branch defines as its constructor, the value it was
+    /// bound to, which computes to no constructor, in weak head normal form.
+    bound: Option<Value>,
 }
 
 /// What a cached value rests on: one local definition, by its place on the
@@ -320,7 +323,52 @@ impl Cx {
             level,
             value,
             number,
+            bound: None,
         });
+    }
+
+    /// Gives a binding the constructor `value` while a branch on it is
+    /// elaborated, where the value it was bound to, `bound`, computes to no
+    /// constructor. A binding is its value, so that value is the constructor
+    /// there too, and conversion reads it so (`lang.md` 2.6, 2.7).
+    pub fn push_binding_def(&mut self, level: Lvl, value: Value, bound: Value) {
+        self.push_def(level, value);
+        if let Some(def) = self.defs.last_mut() {
+            def.bound = Some(bound);
+        }
+    }
+
+    /// The level of each binding a branch defined, the value it was bound to
+    /// and the constructor the branch takes it to be, the innermost first.
+    pub fn bound_values(&self) -> impl Iterator<Item = (Lvl, &Value, &Value)> {
+        self.defs.iter().rev().filter_map(|def| {
+            def.bound
+                .as_ref()
+                .map(|bound| (def.level, bound, &def.value))
+        })
+    }
+
+    /// The local definitions in force, less those a branch gave a binding
+    /// whose value computes to no constructor: what reads that binding as
+    /// its value puts these in force. Each one kept has the number it was
+    /// pushed with, so a cached value is read under these only where every
+    /// definition below it is the same.
+    pub fn defs_as_values(&self) -> SavedDefs {
+        self.ask_defs();
+        SavedDefs {
+            defs: self
+                .defs
+                .iter()
+                .filter(|def| def.bound.is_none())
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// Whether a branch defined a binding whose value computes to no
+    /// constructor.
+    pub fn has_bound_values(&self) -> bool {
+        self.defs.iter().any(|def| def.bound.is_some())
     }
 
     /// Takes the innermost local definition back off.
