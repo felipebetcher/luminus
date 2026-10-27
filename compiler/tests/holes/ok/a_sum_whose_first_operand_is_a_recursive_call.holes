@@ -1,0 +1,6 @@
+hole compiler/tests/holes/ok/a_sum_whose_first_operand_is_a_recursive_call/main.lus:22:5
+  goal Eq(sum(24, x), mul(25, x))
+  decided
+hole compiler/tests/holes/ok/a_sum_whose_first_operand_is_a_recursive_call/main.lus:26:5
+  goal Le(x, sum(24, x))
+  decided

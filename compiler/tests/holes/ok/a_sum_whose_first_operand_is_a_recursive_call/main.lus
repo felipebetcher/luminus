@@ -1,0 +1,27 @@
+// `sum(n, x)` is `x` added to itself `n` times, and each turn puts the call
+// on one less as the first operand of `add`. On a closed `n` and an `x`
+// that is not closed, no rule of lang.md 2.11 computes the `add`, so it
+// unfolds through its body, which takes that operand apart. The operand
+// is computed once at each turn, as the rule computed it, so the work
+// grows with `n` and not as `2^n`, and both holes stay far from the limit
+// of LUS9002 (lang.md section 8).
+//
+// The hole of `times` reads `sum(24, x)` through the definition of `sum`
+// as `25x` (lang.md 3.1), and so does the hole of `above`.
+
+(Nat, Eq, Le) = std.prelude;
+
+sum = function (n: Nat, x: Nat) -> Nat {
+    match n {
+        .Zero { x }
+        .Succ(m) { add(self(m, x), x) }
+    }
+};
+
+times = function (x: Nat) -> Eq(sum(24, x), mul(25, x)) {
+    _
+};
+
+above = function (x: Nat) -> Le(x, sum(24, x)) {
+    _
+};
