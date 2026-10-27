@@ -29,7 +29,7 @@ use lus_backend::rir::interp::{Steps, Strict, run_with};
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::{RirErrorKind, verify};
-use lus_backend::rir::{Program, ReduceOp, VectorTy};
+use lus_backend::rir::{Program, ReduceOp, Ty, VectorTy};
 
 // ---- running a program both ways ------------------------------------------------------
 
@@ -759,6 +759,108 @@ fn a_vector_moves_through_calls_jumps_variants_and_memory_whole() {
     passes(checks, "moves");
 }
 
+/// The text of the lanes of a vector constant: `[1, 2, 3, 4]`.
+fn lanes_text(lanes: &[u64]) -> String {
+    let lanes: Vec<String> = lanes.iter().map(u64::to_string).collect();
+    format!("[{}]", lanes.join(", "))
+}
+
+#[test]
+fn a_vector_constant_is_its_lanes_in_registers_and_in_static_data() {
+    let mut checks = Checks::new();
+    let mut data = 0usize;
+    for ty in VectorTy::all() {
+        checks.section();
+        let text = ty.text();
+        let lane = lane_text(ty);
+        let tag = text.replace('x', "_");
+        let (a, b, _) = operands(ty, 2);
+        // An operand of the function.
+        let made = checks.value(&format!("const {text} {}", lanes_text(&a)));
+        checks.expect_lanes(&format!("const {text}"), ty, &made, &a);
+        // The whole of a constant in static data, read by one load.
+        checks.head.push(format!(
+            "data d{data}: {text} = {{ {text} {} }}",
+            lanes_text(&b)
+        ));
+        let whole = checks.value(&format!("data d{data}"));
+        data += 1;
+        let read = checks.value(&format!("load {whole} : {text}"));
+        checks.expect_lanes(&format!("data {text}"), ty, &read, &b);
+        // A field of a constant, after a byte, at the alignment of the
+        // vector: each lane at its own address, lane 0 the lowest.
+        checks
+            .head
+            .push(format!("layout Padded_{tag} = struct {{ i8, {text} }}"));
+        checks.head.push(format!(
+            "data d{data}: Padded_{tag} = {{ i8 7, {text} {} }}",
+            lanes_text(&a)
+        ));
+        let padded = checks.value(&format!("data d{data}"));
+        data += 1;
+        let first = checks.value(&format!("fieldaddr {padded}, Padded_{tag}, 0"));
+        let byte = checks.value(&format!("load {first} : i8"));
+        checks.expect(format!("data before {text}"), "i8", &byte, 7);
+        let field = checks.value(&format!("fieldaddr {padded}, Padded_{tag}, 1"));
+        for (at, bits) in a.iter().enumerate() {
+            let index = checks.index(at as u32);
+            let address = checks.value(&format!("elemaddr inbounds {field}, {lane}, {index}"));
+            let found = checks.value(&format!("load {address} : {lane}"));
+            checks.expect(format!("data field {text} lane {at}"), &lane, &found, *bits);
+        }
+    }
+    passes(checks, "constants");
+}
+
+/// The LLVM IR of a program of one function, `run`, that returns a vector
+/// constant, beside a constant in static data that holds one.
+fn constant_ir(target: Target) -> String {
+    let text = "data d0: i8x16 = { i8x16 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 255] }\n\
+                layout Pair = struct { i8, i32x4 }\n\
+                data d1: Pair = { i8 1, i32x4 [10, 20, 30, 4294967295] }\n\n\
+                function run() -> (i32x4, ptr, ptr) {\nb0():\n\
+                \x20   v0 = const i32x4 [10, 20, 30, 40]\n\
+                \x20   v1 = data d0\n\
+                \x20   v2 = data d1\n\
+                \x20   return v0, v1, v2\n}\n\n\
+                function main() -> () {\nb0():\n    v0, v1, v2 = call run()\n    return\n}\n\n\
+                main = main\n";
+    let program = read(text);
+    match emit(&program, target, EmitOptions { facts: true }) {
+        Ok(ir) => ir,
+        Err(error) => panic!("no LLVM IR: {error:?}"),
+    }
+}
+
+#[test]
+fn a_vector_constant_is_one_constant_of_llvm() {
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        let ir = constant_ir(target);
+        // The operand is one constant vector, and nothing builds it.
+        assert!(
+            ir.contains("<4 x i32> <i32 10, i32 20, i32 30, i32 40>"),
+            "{ir}"
+        );
+        assert!(!ir.contains("insertelement"), "{ir}");
+        assert!(!ir.contains("shufflevector"), "{ir}");
+        // Static data holds each vector as one constant vector, at the
+        // alignment of the place: the vector's own, its size up to 16.
+        let lanes: Vec<String> = (0..15)
+            .map(|lane| format!("i8 {lane}"))
+            .chain(["i8 255".to_string()])
+            .collect();
+        let whole = format!(
+            "@d.0 = private constant <{{ <16 x i8> }}> <{{ <16 x i8> <{}> }}>, align 16",
+            lanes.join(", ")
+        );
+        assert!(ir.contains(&whole), "{ir}");
+        let padded = "@d.1 = private constant <{ i8, [15 x i8], <4 x i32> }> \
+                      <{ i8 1, [15 x i8] zeroinitializer, \
+                      <4 x i32> <i32 10, i32 20, i32 30, i32 4294967295> }>, align 16";
+        assert!(ir.contains(padded), "{ir}");
+    }
+}
+
 // ---- what the verifier and the reader refuse ------------------------------------------
 
 /// The errors of a program of one function, `run`, of these lines.
@@ -828,6 +930,65 @@ fn no_lane_divides_and_no_lane_is_said_not_to_wrap() {
             "{op}: {found:?}"
         );
     }
+}
+
+#[test]
+fn a_vector_constant_has_one_value_of_its_width_for_each_lane() {
+    assert_eq!(refused("", "    v0 = const i8x2 [0, 255]\n"), Vec::new());
+    let ty = |lane, count| VectorTy::new(lane, count).unwrap_or_else(|| panic!("a vector"));
+    assert_eq!(
+        refused("", "    v0 = const i32x4 [1, 2, 3]\n"),
+        vec![RirErrorKind::VectorLanes {
+            ty: ty(Ty::I32, 4),
+            got: 3
+        }]
+    );
+    assert_eq!(
+        refused("", "    v0 = const i8x2 [1, 256]\n"),
+        vec![RirErrorKind::ConstTooWide {
+            ty: Ty::I8,
+            bits: 256
+        }]
+    );
+    // In static data, a vector stands at a leaf of its own type alone.
+    let data = |line: &str| {
+        let text = format!("{line}\n\nfunction run() -> () {{\nb0():\n    return\n}}\n");
+        let program = match parse_program(&text) {
+            Ok(program) => program,
+            Err(errors) => panic!("{errors:?}"),
+        };
+        match verify(&program) {
+            Ok(()) => Vec::new(),
+            Err(errors) => errors.iter().map(|error| error.kind).collect(),
+        }
+    };
+    assert_eq!(data("data d0: i16x2 = { i16x2 [1, 65535] }"), Vec::new());
+    assert!(matches!(
+        data("data d0: i16x2 = { i32x2 [1, 2] }").as_slice(),
+        [RirErrorKind::DataLeaf { .. }]
+    ));
+    assert!(matches!(
+        data("data d0: i32 = { i32x2 [1, 2] }").as_slice(),
+        [RirErrorKind::DataLeaf { .. }]
+    ));
+    assert_eq!(
+        data("data d0: i16x2 = { i16x2 [1, 2, 3, 4] }"),
+        vec![RirErrorKind::VectorLanes {
+            ty: ty(Ty::I16, 2),
+            got: 4
+        }]
+    );
+    // The reader takes the lanes in brackets, and a count of its own.
+    assert!(
+        parse_program(
+            "function run() -> () {\nb0():\n    v0 = const i32x3 [1, 2, 3]\n    return\n}\n"
+        )
+        .is_err()
+    );
+    assert!(
+        parse_program("function run() -> () {\nb0():\n    v0 = const i32x2 1\n    return\n}\n")
+            .is_err()
+    );
 }
 
 #[test]

@@ -249,6 +249,9 @@ fn datum_text(program: &Program, datum: &Datum) -> String {
             Datum::Int { ty, bits } => {
                 let _ = write!(out, "{} {bits}", ty_text(program, *ty));
             }
+            Datum::Vector { ty, lanes } => {
+                let _ = write!(out, "{} {}", ty.text(), lanes_text(lanes));
+            }
             Datum::Null => out.push_str("null"),
             Datum::String(id) => {
                 let _ = write!(out, "string s{}", id.index());
@@ -403,6 +406,12 @@ fn print_inst(program: &Program, inst: &Inst, out: &mut String) {
     out.push('\n');
 }
 
+/// The lanes of a vector constant, lane 0 first, in brackets.
+fn lanes_text(lanes: &[u64]) -> String {
+    let lanes: Vec<String> = lanes.iter().map(u64::to_string).collect();
+    format!("[{}]", lanes.join(", "))
+}
+
 /// The op of an instruction, without its results.
 fn print_op(program: &Program, op: &Op, out: &mut String) {
     match op {
@@ -411,6 +420,9 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
         }
         Op::Const { ty, bits } => {
             let _ = write!(out, "const {} {bits}", ty_text(program, *ty));
+        }
+        Op::ConstVector { ty, lanes } => {
+            let _ = write!(out, "const {} {}", ty.text(), lanes_text(lanes));
         }
         Op::Int { op, ty, a, b } => {
             let _ = write!(

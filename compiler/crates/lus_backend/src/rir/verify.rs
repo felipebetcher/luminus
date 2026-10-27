@@ -132,7 +132,7 @@ use std::fmt;
 use super::{
     BlockId, CArg, CType, DataId, Datum, DeclaredId, End, FuncId, Function, IntOp, Lay, LayoutId,
     LeavesError, Op, Order, Program, SignOp, StringId, SymbolId, Ty, ValueId, VariantDef,
-    VariantId,
+    VariantId, VectorTy,
 };
 
 /// How deep one variant may nest inside another: the one limit of nesting
@@ -372,6 +372,13 @@ pub enum RirErrorKind {
         ty: Ty,
         /// The bits written.
         bits: u64,
+    },
+    /// A vector constant does not have one value for each lane of its type.
+    VectorLanes {
+        /// The vector type.
+        ty: VectorTy,
+        /// How many values it has.
+        got: u64,
     },
     /// A checked operation at an integer type names a variant that is no
     /// option of that type.
@@ -836,6 +843,13 @@ fn check_datum(
                 } else if !fits_width(*ty, *bits) {
                     let (ty, bits) = (*ty, *bits);
                     report(errors, at, RirErrorKind::ConstTooWide { ty, bits });
+                }
+            }
+            Datum::Vector { ty, lanes } => {
+                if want != Ty::Vector(*ty) {
+                    report(errors, at, wrong);
+                } else {
+                    check_lanes(*ty, lanes, at, errors);
                 }
             }
             Datum::Null => {
@@ -1773,6 +1787,7 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             check_integer(*ty, at, errors);
             body.read(*a, Some(Want::Is(*ty)), site, errors);
         }
+        Op::ConstVector { ty, lanes } => check_lanes(*ty, lanes, at, errors),
         Op::Splat { ty, a } => {
             body.read(*a, Some(Want::Is(ty.lane())), site, errors);
         }
@@ -2117,6 +2132,19 @@ fn fits_width(ty: Ty, bits: u64) -> bool {
     match ty.bits() {
         Some(width) if width < 64 => bits >> width == 0,
         _ => true,
+    }
+}
+
+/// Reports a vector constant that does not have one value for each lane, or
+/// a lane with a bit set above its width.
+fn check_lanes(ty: VectorTy, lanes: &[u64], at: Place, errors: &mut Vec<RirError>) {
+    if lanes.len() as u64 != u64::from(ty.count()) {
+        let got = lanes.len() as u64;
+        report(errors, at, RirErrorKind::VectorLanes { ty, got });
+    }
+    if let Some(&bits) = lanes.iter().find(|bits| !fits_width(ty.lane(), **bits)) {
+        let ty = ty.lane();
+        report(errors, at, RirErrorKind::ConstTooWide { ty, bits });
     }
 }
 
@@ -2854,6 +2882,12 @@ fn write_kind(
             out,
             "the constant {bits} does not fit {}",
             ty_text(names, *ty)
+        ),
+        RirErrorKind::VectorLanes { ty, got } => write!(
+            out,
+            "the vector constant has {got} lanes and {} has {}",
+            ty.text(),
+            ty.count()
         ),
         RirErrorKind::NotAnOptionOf { variant, ty } => write!(
             out,

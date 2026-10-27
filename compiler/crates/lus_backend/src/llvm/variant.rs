@@ -83,6 +83,19 @@ pub fn vector_kind(ty: VectorTy) -> &'static str {
         .unwrap_or(WORD)
 }
 
+/// A vector constant of LLVM, `<i32 10, i32 20, i32 30, i32 40>`: one
+/// constant, which needs no instruction to build. Each lane is the unsigned
+/// number of its bits, which LLVM reads at any width.
+pub fn vector_constant(ty: VectorTy, lanes: &[u64]) -> String {
+    let lane = ty.lane();
+    let kind = lane.integer_text().unwrap_or(WORD);
+    let lanes: Vec<String> = lanes
+        .iter()
+        .map(|bits| format!("{kind} {}", crate::rir::int::number(lane, false, *bits)))
+        .collect();
+    format!("<{}>", lanes.join(", "))
+}
+
 /// The vector type of an LLVM type, or `None` for a type that is no vector.
 pub fn vector_of_kind(kind: &str) -> Option<VectorTy> {
     VectorTy::all()

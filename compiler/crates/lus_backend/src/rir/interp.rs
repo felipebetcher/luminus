@@ -866,8 +866,23 @@ fn place_data(
             .data_scalars(program, def)
             .ok_or_else(|| broken("a constant whose values are not its layout's"))?;
         for (offset, scalar) in scalars {
-            let word = match scalar {
-                Scalar::Word(word) | Scalar::Int(_, word) => word,
+            let word = match &scalar {
+                // A vector is its lanes side by side, lane 0 at the lowest
+                // address, each its bytes from the lowest (`lang.md` 5).
+                Scalar::Vector(ty, lanes) => {
+                    let width = (ty.lane_bits() / 8) as usize;
+                    let bytes: Vec<u8> = lanes
+                        .iter()
+                        .flat_map(|lane| lane.to_le_bytes().into_iter().take(width))
+                        .collect();
+                    let range = memory.range(address.wrapping_add(offset), ty.size(), false)?;
+                    match memory.bytes.get_mut(range) {
+                        Some(place) if place.len() == bytes.len() => place.copy_from_slice(&bytes),
+                        _ => return Err(broken("a vector constant of the wrong count of lanes")),
+                    }
+                    continue;
+                }
+                Scalar::Word(word) | Scalar::Int(_, word) => *word,
                 Scalar::Null => 0,
                 Scalar::String(id) => strings
                     .get(id.index() as usize)
@@ -880,7 +895,7 @@ fn place_data(
                 Scalar::Code(func) => u64::from(func.index()) + 1,
                 Scalar::DataAt(id, by) => data
                     .get(id.index() as usize)
-                    .map(|start| start.wrapping_add(by))
+                    .map(|start| start.wrapping_add(*by))
                     .ok_or_else(|| broken("no constant has this id"))?,
                 Scalar::Declared(id) => declared
                     .get(id.index() as usize)
@@ -888,7 +903,7 @@ fn place_data(
                     .ok_or_else(|| broken("no declared value has this id"))?,
                 Scalar::DeclaredAt(id, by) => declared
                     .get(id.index() as usize)
-                    .map(|start| start.wrapping_add(by))
+                    .map(|start| start.wrapping_add(*by))
                     .ok_or_else(|| broken("no declared value has this id"))?,
             };
             let size = layouts
@@ -1480,6 +1495,7 @@ impl<'a> Machine<'a> {
         let value = match &inst.op {
             Op::ConstI64(word) => Value::I64(*word),
             Op::Const { ty, bits } => Self::made(*ty, *bits)?,
+            Op::ConstVector { ty, lanes } => Self::vector(*ty, lanes.clone())?,
             Op::Int { op, ty, a, b } => {
                 let (x, y) = (self.integer(base, *a, *ty)?, self.integer(base, *b, *ty)?);
                 if self.strict == Strict::Yes && int::wraps(*op, *ty, x, y) {

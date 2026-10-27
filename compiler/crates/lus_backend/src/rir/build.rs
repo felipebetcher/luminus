@@ -419,7 +419,7 @@ impl Builder {
         let mut todo: Vec<&Datum> = leaves.iter().collect();
         while let Some(datum) = todo.pop() {
             match datum {
-                Datum::I64(_) | Datum::Int { .. } | Datum::Null => {}
+                Datum::I64(_) | Datum::Int { .. } | Datum::Vector { .. } | Datum::Null => {}
                 Datum::String(id) => {
                     if self.program.string(*id).is_none() {
                         return Err(unknown("string", id.index()));
@@ -1008,6 +1008,7 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
         },
         Op::SizeOf(lay) | Op::Slot(lay) | Op::Alloca { of: lay, .. } => check_lay(program, lay),
         Op::Const { .. }
+        | Op::ConstVector { .. }
         | Op::Int { .. }
         | Op::IntUnary { .. }
         | Op::IntWide { .. }

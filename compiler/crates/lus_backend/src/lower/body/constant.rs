@@ -351,6 +351,10 @@ fn folded(blocks: &[Block], results: &[Ty], origin: Origin) -> Result<Vec<Datum>
                 ty: *ty,
                 bits: *bits,
             },
+            Op::ConstVector { ty, lanes } => Datum::Vector {
+                ty: *ty,
+                lanes: lanes.clone(),
+            },
             Op::ConstNull => Datum::Null,
             Op::ConstString(id) => Datum::String(*id),
             Op::ConstData(id) => Datum::Data(*id),

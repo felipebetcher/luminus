@@ -48,7 +48,8 @@ use crate::llvm::ty::{
     symbol_crossings, ty_text, variant_def, variant_kind,
 };
 use crate::llvm::variant::{
-    BYTE, WORD, defined, fields_of, integer_kind, make_operands, slots_of, vector_kind,
+    BYTE, WORD, defined, fields_of, integer_kind, make_operands, slots_of, vector_constant,
+    vector_kind,
 };
 use crate::llvm::{Dialect, EmitError, EmitOptions};
 use crate::rir::build::is_name;
@@ -588,6 +589,7 @@ impl<'a> Func<'a> {
             // its text, so there is nothing to write.
             Op::ConstI64(_)
             | Op::Const { .. }
+            | Op::ConstVector { .. }
             | Op::ConstNull
             | Op::ConstString(_)
             | Op::ConstData(_)
@@ -3302,6 +3304,18 @@ fn constants(
                 // they are, which LLVM reads at any width.
                 Op::Const { ty, bits } => {
                     Constant::Fixed(vec![number(*ty, false, *bits).to_string()])
+                }
+                // A vector constant is one constant of LLVM, and no chain of
+                // `insertelement` (`lang.md` 2.15).
+                Op::ConstVector { ty, lanes } => {
+                    if lanes.len() != ty.count() as usize {
+                        return Err(broken(format!(
+                            "a vector constant of {} lanes is of the type {}",
+                            lanes.len(),
+                            ty.text()
+                        )));
+                    }
+                    Constant::Fixed(vec![vector_constant(*ty, lanes)])
                 }
                 Op::ConstNull => Constant::Fixed(vec!["null".to_string()]),
                 Op::ConstString(id) => {

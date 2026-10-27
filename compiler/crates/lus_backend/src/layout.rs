@@ -9,7 +9,7 @@
 
 use crate::rir::{
     CtorDef, DataDef, DataId, Datum, DeclaredId, FuncId, Lay, LayoutId, Program, StringId, Ty,
-    VariantId,
+    VariantId, VectorTy,
 };
 
 /// How deep the leaves of one constructor are looked for inside the structs
@@ -375,12 +375,14 @@ pub fn lay_alone(program: &Program, target: Target, lay: &Lay) -> Result<SizeAli
 }
 
 /// One scalar of a constant as it sits in read-only static data.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Scalar {
     /// A machine word: a number, or the tag of a variant.
     Word(u64),
     /// An integer of another width, as its bits.
     Int(Ty, u64),
+    /// A vector, as the bits of each lane, lane 0 first.
+    Vector(VectorTy, Vec<u64>),
     /// The null address.
     Null,
     /// The address of a string constant.
@@ -400,10 +402,11 @@ pub enum Scalar {
 
 impl Scalar {
     /// The runtime type the scalar is held at.
-    pub fn ty(self) -> Ty {
+    pub fn ty(&self) -> Ty {
         match self {
             Scalar::Word(_) => Ty::I64,
-            Scalar::Int(ty, _) => ty,
+            Scalar::Int(ty, _) => *ty,
+            Scalar::Vector(ty, _) => Ty::Vector(*ty),
             Scalar::Null
             | Scalar::String(_)
             | Scalar::Data(_)
@@ -523,6 +526,10 @@ impl Layouts {
                     }
                     Datum::Int { ty, bits } => {
                         out.push((at, Scalar::Int(*ty, *bits)));
+                        continue;
+                    }
+                    Datum::Vector { ty, lanes } => {
+                        out.push((at, Scalar::Vector(*ty, lanes.clone())));
                         continue;
                     }
                     Datum::Null => {

@@ -1014,6 +1014,14 @@ pub enum Datum {
         /// The bits.
         bits: u64,
     },
+    /// A vector, as the bits of each lane, lane 0 first: nothing is set
+    /// above the width of a lane.
+    Vector {
+        /// The vector type.
+        ty: VectorTy,
+        /// The bits of each lane, one for each lane of `ty`.
+        lanes: Vec<u64>,
+    },
     /// The null address.
     Null,
     /// The address of a string constant.
@@ -1256,6 +1264,14 @@ pub enum Op {
         ty: Ty,
         /// The bits.
         bits: u64,
+    },
+    /// A vector constant: the bits of each lane, lane 0 first, nothing set
+    /// above the width of a lane (`lang.md` 2.15).
+    ConstVector {
+        /// The vector type.
+        ty: VectorTy,
+        /// The bits of each lane, one for each lane of `ty`.
+        lanes: Vec<u64>,
     },
     /// The null address.
     ConstNull,
@@ -2244,7 +2260,8 @@ impl Program {
                 one(*to)
             }
             Op::FloatSign { ty, .. } => one(*ty),
-            Op::Splat { ty, .. }
+            Op::ConstVector { ty, .. }
+            | Op::Splat { ty, .. }
             | Op::Insert { ty, .. }
             | Op::VectorInt { ty, .. }
             | Op::VectorUnary { ty, .. }

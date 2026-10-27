@@ -51,6 +51,7 @@
 //! row      ::= datum {"," datum} [ "," ]
 //! datum    ::= NUM                                    a 64 bit word
 //!            | int NUM                                an integer of that width
+//!            | vec lanes                              a vector
 //!            | "null"
 //!            | "string" STRINGID                      the address of a string
 //!            | "data" DATAID                          of another constant
@@ -86,6 +87,8 @@
 //!            | "unaligned" lay                        the same at alignment 1;
 //!                                                     the two nest at most
 //!                                                     `MOST_ARRAY_DEPTH` deep
+//! lanes    ::= "[" NUM {"," NUM} "]"                  the bits of each lane,
+//!                                                     lane 0 first
 //! cty      ::= ty | "int" | "const" "ptr" | NAME      a leaf, C's `int`, a
 //!            | "signed" int                           `const` pointer, a
 //!                                                     struct by value, or a
@@ -103,6 +106,7 @@
 //!
 //! op       ::= "const" NUM                            a 64 bit word
 //!            | "const" int NUM                        an integer of that width
+//!            | "const" vec lanes                      a vector
 //!            | "int" intop int VALUE "," VALUE        two integers of one width
 //!            | "int" intop vec VALUE "," VALUE        each pair of lanes
 //!            | "unary" unop int VALUE                 one integer
@@ -831,6 +835,7 @@ struct RawData {
 enum RawDatum {
     I64(u64),
     Int(Ty, u64),
+    Vector(VectorTy, Vec<u64>),
     Null,
     String(Tagged),
     Data(Tagged),
@@ -887,6 +892,7 @@ struct RawInst {
 enum RawOp {
     ConstI64(u64),
     Const(Ty, u64),
+    ConstVector(VectorTy, Vec<u64>),
     Splat {
         ty: VectorTy,
         a: Tagged,
@@ -1512,6 +1518,10 @@ fn read_datum(line: &mut Line, depth: u32) -> Result<RawDatum, TextError> {
     if let Some(ty) = Ty::of_integer_text(&word) {
         return Ok(RawDatum::Int(ty, line.u64()?));
     }
+    if let Some(ty) = VectorTy::of_text(&word) {
+        let ty = ty.map_err(|why| error(pos, why))?;
+        return Ok(RawDatum::Vector(ty, read_lane_bits(line)?));
+    }
     match word.as_str() {
         "null" => Ok(RawDatum::Null),
         "string" => Ok(RawDatum::String(line.tagged('s', "the name of a string")?)),
@@ -1893,10 +1903,10 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         .map_err(|_| error(pos, "an instruction was expected here"))?;
     match word.as_str() {
         "const" => match line.peek() {
-            Some(Tok::Word(_)) => {
-                let ty = read_int_ty(line)?;
-                Ok(RawOp::Const(ty, line.u64()?))
-            }
+            Some(Tok::Word(_)) => match read_lanes(line)? {
+                Lanes::One(ty) => Ok(RawOp::Const(ty, line.u64()?)),
+                Lanes::Vector(ty) => Ok(RawOp::ConstVector(ty, read_lane_bits(line)?)),
+            },
             _ => Ok(RawOp::ConstI64(line.u64()?)),
         },
         "int" => {
@@ -2348,6 +2358,11 @@ fn read_int_ty(line: &mut Line) -> Result<Ty, TextError> {
         .word()
         .map_err(|_| error(pos, "an integer type was expected here"))?;
     Ty::of_integer_text(&word).ok_or_else(|| error(pos, format!("`{word}` is no integer type")))
+}
+
+/// The bits of each lane of a vector constant, in brackets.
+fn read_lane_bits(line: &mut Line) -> Result<Vec<u64>, TextError> {
+    line.list("[", "]", Line::u64)
 }
 
 /// What an instruction on integers or on their vectors works at.
@@ -3025,6 +3040,10 @@ fn resolve_datum(
 ) -> Datum {
     match datum {
         RawDatum::I64(value) => Datum::I64(*value),
+        RawDatum::Vector(ty, lanes) => Datum::Vector {
+            ty: *ty,
+            lanes: lanes.clone(),
+        },
         RawDatum::Int(ty, bits) => Datum::Int {
             ty: *ty,
             bits: *bits,
@@ -3359,6 +3378,10 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
         RawOp::Const(ty, bits) => Op::Const {
             ty: *ty,
             bits: *bits,
+        },
+        RawOp::ConstVector(ty, lanes) => Op::ConstVector {
+            ty: *ty,
+            lanes: lanes.clone(),
         },
         RawOp::Int { op, ty, a, b } => Op::Int {
             op: *op,

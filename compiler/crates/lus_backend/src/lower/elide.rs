@@ -325,6 +325,7 @@ fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
     match op {
         Op::ConstI64(_)
         | Op::Const { .. }
+        | Op::ConstVector { .. }
         | Op::ConstNull
         | Op::ConstString(_)
         | Op::ConstCode(_)
