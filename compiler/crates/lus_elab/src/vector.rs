@@ -3,8 +3,9 @@
 //!
 //! It is the calls a program would write: `splat` of item 0, then `insert`
 //! of item `i` at lane `i` for each item after it, each `inside` a decided
-//! hole. So the backend sees the operations it has, and `lane` of it
-//! computes in the checker by the statements of those two calls.
+//! hole. So `lane` of it computes in the checker by the statements of those
+//! two calls. A literal of integer literals is a value form, the chain of
+//! those calls read as it is written (`lang.md` 2.15).
 
 use lus_core::ids::TermId;
 use lus_core::integer::{IntegerType, Sign, Width};
@@ -141,21 +142,22 @@ pub(crate) fn check_literal(
             }
         };
         let called = call::apply_named(ctx, global, &entries, origin, name)?;
-        // The call is bound with no name and its first field read, as a
-        // path on a call that a program writes is (`lang.md` 2.10).
         let field = Field {
             number: 0,
             name: ctx.made_name(field),
             ty: forced.clone(),
             written: Written::None,
         };
-        vector = Some(path::projection(
-            ctx,
-            origin,
-            called.term,
-            &called.result,
-            &field,
-        )?);
+        // Up to an item that is no integer literal, the literal is a value
+        // form, the field of the call read as it is written (`lang.md`
+        // 2.15). From there each call is bound with no name and its first
+        // field read, as a path on a call that a program writes is (2.10).
+        let read = ctx.add(Term::Proj(called.term, field.number, field.name), origin);
+        vector = Some(if lus_core::simd::is_literal_term(ctx.cx(), read) {
+            read
+        } else {
+            path::projection(ctx, origin, called.term, &called.result, &field)?
+        });
     }
     let Some(vector) = vector else {
         return Err(ElabError::never_reached(loc, "a vector of no lanes"));
