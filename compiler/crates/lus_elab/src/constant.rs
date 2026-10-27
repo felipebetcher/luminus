@@ -713,7 +713,10 @@ pub fn check_keys(ctx: &mut Ctx) -> Elab<()> {
 fn check_key(ctx: &mut Ctx, table: &mut Table, site: &KeySite) -> Elab<()> {
     // The value as written: every call glued as it was made, and every
     // binding read through, since a binding is transparent (`lang.md` 2.7).
-    let written = ctx.quote(&site.value)?;
+    // The types read an array in it as the list of its full cells; the key
+    // is given the array's values (`lang.md` 2.10, 2.15).
+    let value = crate::content::as_written(ctx, &site.ty, site.value.clone())?;
+    let written = ctx.quote(&value)?;
     if let Some(level) = runtime_variable(ctx, written)? {
         return Err(not_closed(ctx, site, level));
     }

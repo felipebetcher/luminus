@@ -545,6 +545,23 @@ pub struct DeferredCast {
     /// The equation that waits on the two types, when unification left one.
     /// A cast takes it back, and the two are one answer and not two.
     pub waiting: Option<u32>,
+    /// The metavariables of the binders the value was given to, made equal
+    /// to it once it is in, as the types after each binder name it.
+    pub named: Vec<NamedBy>,
+}
+
+/// The metavariable of a binder given an array whose cast is put off
+/// (`lang.md` 3.4). The types after the binder read the array as the list
+/// of the contents of its cells (2.10), and the term holds the array as it
+/// is written, so the two are made equal only once the value is in.
+#[derive(Clone)]
+pub struct NamedBy {
+    /// The metavariable of the binder.
+    pub meta: Value,
+    /// The type of the binder at the call.
+    pub ty: Value,
+    /// Where the argument is written.
+    pub origin: Origin,
 }
 
 /// A decimal literal whose integer type is an unknown where it stands: an
@@ -3565,13 +3582,37 @@ impl<'s> Ctx<'s> {
     /// is left with it: the two stand for one and the same value of the
     /// source, and the error of the definition is not this one.
     pub fn solve_for(&mut self, origin: Origin, stands_for: &Value, term: TermId) -> Elab<()> {
-        let env =
-            (0..self.depth.0).fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))));
-        let value = self.eval_in(&env, term)?;
+        // A constant is its value as it is written: no cell holds it, and a
+        // type reads an array in it as the list of its full cells, where
+        // the term holds its values (`lang.md` 2.10, 2.15). The unknown
+        // stands under none of the bindings of the scope, so the name of
+        // the constant would be out of its reach.
+        let value = match self.constant_of(term) {
+            Some(written) => written,
+            None => {
+                let env = (0..self.depth.0)
+                    .fold(Env::empty(), |env, level| env.push(Value::var(Lvl(level))));
+                self.eval_in(&env, term)?
+            }
+        };
         match self.unify(origin, &value, stands_for) {
             Ok(()) | Err(ElabError::Mismatch(_)) => Ok(()),
             Err(other) => Err(other),
         }
+    }
+
+    /// The value as written of the local constant `term` names, when it
+    /// names one (`lang.md` 2.15).
+    fn constant_of(&self, term: TermId) -> Option<Value> {
+        let Some(Term::Var(ix)) = self.cx.store().term(term) else {
+            return None;
+        };
+        let level = Lvl::of_index(self.depth, ix)?;
+        self.locals
+            .iter()
+            .rev()
+            .find(|local| local.level == level && local.kind.binds())
+            .and_then(|local| local.constant.clone())
     }
 
     /// Puts off a literal whose integer type is not fixed yet.
@@ -3603,6 +3644,30 @@ impl<'s> Ctx<'s> {
     /// arguments so that it drains only its own.
     pub fn deferred_casts(&self) -> usize {
         self.deferred.len()
+    }
+
+    /// Hands `named` to the cast put off whose unknown is `value`, to be
+    /// made equal to it once the cast is in. False when `value` stands for
+    /// no cast that waits.
+    pub fn name_by_cast(&mut self, value: &Value, named: NamedBy) -> Elab<bool> {
+        let Value::Flex(meta, _) = self.force(value)? else {
+            return Ok(false);
+        };
+        let mut found = None;
+        for (at, cast) in self.deferred.iter().enumerate() {
+            if let Value::Flex(stands, _) = self.force(&cast.stands_for)?
+                && stands == meta
+            {
+                found = Some(at);
+            }
+        }
+        match found.and_then(|at| self.deferred.get_mut(at)) {
+            Some(cast) => {
+                cast.named.push(named);
+                Ok(true)
+            }
+            None => Ok(false),
+        }
     }
 
     /// The casts that waited from `from` on, taken off the list.

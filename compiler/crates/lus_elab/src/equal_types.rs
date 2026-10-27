@@ -116,14 +116,41 @@ pub enum Settled {
 /// A cast that still cannot be made leaves what it found: an equation that
 /// waits is the unifier's and reports itself, and anything else is the
 /// ordinary type mismatch.
-pub fn settle(ctx: &mut Ctx, cast: DeferredCast, when: Settle) -> Elab<Settled> {
+pub fn settle(ctx: &mut Ctx, mut cast: DeferredCast, when: Settle) -> Elab<Settled> {
     // The term a cast wraps, the family it builds and the equation it owes all
     // stand where the value was written, so the scope goes back on first: at
     // the end of a definition it is gone.
     let was = ctx.enter_scope(cast.scope.clone());
-    let made = settle_in_scope(ctx, cast, when);
+    let named = std::mem::take(&mut cast.named);
+    let stands_for = cast.stands_for.clone();
+    let made = match settle_in_scope(ctx, cast, when) {
+        Ok(Settled::Waits(mut cast)) => {
+            cast.named = named;
+            Ok(Settled::Waits(cast))
+        }
+        Ok(Settled::Done) => name_settled(ctx, &stands_for, named).map(|()| Settled::Done),
+        Err(error) => Err(error),
+    };
     ctx.enter_scope(was);
     made
+}
+
+/// Makes each binder given the value equal to it, now that the value is in,
+/// as the types after the binder name it: an array written out is the list
+/// of the contents of its cells there (`lang.md` 2.10). The value is read
+/// with every binding in scope read through, since a binding is
+/// transparent (2.7) and the unknown of the binder stands under none.
+fn name_settled(ctx: &mut Ctx, value: &Value, named: Vec<crate::ctx::NamedBy>) -> Elab<()> {
+    if named.is_empty() {
+        return Ok(());
+    }
+    let term = ctx.quote(value)?;
+    let value = ctx.eval(term)?;
+    for one in named {
+        let value = crate::content::as_named(ctx, &one.ty, value.clone())?;
+        ctx.unify(one.origin, &value, &one.meta)?;
+    }
+    Ok(())
 }
 
 /// The same, with the scope of the value already in force.

@@ -563,6 +563,19 @@ fn quote_in<V: Vars, S: Sink>(
             let base = sink.term(cx, Term::TypeCon(*id));
             quote_call(cx, sink, vars, depth, base, args, mode, next)
         }
+        // A list of values built to its end is the literal `[a, b]` it is
+        // written as (`lang.md` 2.10, 2.15): the literal is the value form
+        // of an array and fits `Array(T, n)` where its length is `n`, and the
+        // list its constructors build is typed as a `List` and fits no
+        // array. The literal fits `List(T)` all the same, and computes to
+        // the same list. A list of contents is no array the program writes,
+        // and is built as it is.
+        Value::Ctor(..) if let Some((elem, items)) = literal_items(cx, value, rec)? => {
+            let elem = quote_in(cx, sink, vars, depth, &elem, mode, next)?;
+            let items = quote_list(cx, sink, vars, depth, &items, mode, next)?;
+            let range = sink.terms(cx, &items);
+            Ok(sink.term(cx, Term::List(elem, range)))
+        }
         Value::Ctor(id, args) => {
             let base = sink.term(cx, Term::Ctor(*id));
             quote_call(cx, sink, vars, depth, base, args, mode, next)
@@ -960,6 +973,55 @@ fn quote_terms<V: Vars, S: Sink>(
         *term = quote_in(cx, sink, vars, depth, value, mode, rec)?;
     }
     Ok(sink.terms(cx, terms))
+}
+
+/// The element type and the items of a list of values built by `.Cons` to
+/// a `.Nil`, or `None` for any other value: a list whose end is not built,
+/// and a list of contents.
+fn literal_items(
+    cx: &Cx,
+    value: &Value,
+    rec: u32,
+) -> Result<Option<(Value, Vec<Value>)>, CoreError> {
+    let builtins = cx.signature().builtins();
+    let (Some(nil), Some(cons), Some(content)) = (
+        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeListCtorCons),
+        builtins.type_con(Known::PreludeContent),
+    ) else {
+        return Ok(None);
+    };
+    let Value::Ctor(id, args) = value else {
+        return Ok(None);
+    };
+    if *id != nil && *id != cons {
+        return Ok(None);
+    }
+    let Some(elem) = args.first() else {
+        return Ok(None);
+    };
+    if matches!(force_at(cx, elem.clone(), rec)?, Value::TypeCon(of, _) if of == content) {
+        return Ok(None);
+    }
+    let mut items = Vec::new();
+    let mut rest = value;
+    loop {
+        if items.len() >= MAX_DEPTH as usize {
+            return Ok(None);
+        }
+        match rest {
+            Value::Ctor(id, args) if *id == nil && args.len() == 1 => break,
+            Value::Ctor(id, args) if *id == cons => {
+                let [_, head, tail] = args.as_ref() else {
+                    return Ok(None);
+                };
+                items.push(head.clone());
+                rest = tail;
+            }
+            _ => return Ok(None),
+        }
+    }
+    Ok(Some((elem.clone(), items)))
 }
 
 /// A head applied to what it holds, or the head alone when it holds nothing.

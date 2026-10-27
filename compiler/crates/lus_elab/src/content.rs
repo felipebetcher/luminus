@@ -82,7 +82,7 @@ pub fn as_named(ctx: &mut Ctx, ty: &Value, value: Value) -> Elab<Value> {
     {
         return Ok(value);
     }
-    Ok(named(ctx, ty, &value, 0)?.unwrap_or(value))
+    Ok(named(ctx, Way::Named, ty, &value, 0)?.unwrap_or(value))
 }
 
 /// [`as_named`] of a value whose type holds an array, or `None` when it
@@ -97,11 +97,88 @@ pub fn named_cells_of(ctx: &mut Ctx, ty: &Value, value: &Value) -> Elab<Option<V
     {
         return Ok(None);
     }
-    named(ctx, ty, value, 0)
+    named(ctx, Way::Named, ty, value, 0)
+}
+
+/// Which way a value is read: as the types name it, or as the program
+/// has it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// As a type names it: an array of values is the list of its full
+    /// cells.
+    Named,
+    /// As the program has it, the inverse: the list of the full cells of
+    /// an array is the array of their values.
+    Written,
+}
+
+/// A value as the program has it, where [`as_named`] gave it as the types
+/// name it (`lang.md` 2.10, 2.15). At an `Array(T, n)`, `contents(items)` is
+/// `items` and `[.Init(e); n]` is `[e; n]`, at any depth of a record, a
+/// tuple or a literal written out: what the checker computes for a key is
+/// the array's values, the value form the code receives, and never the
+/// list of contents a type reads, which no program holds.
+pub fn as_written(ctx: &mut Ctx, ty: &Value, value: Value) -> Elab<Value> {
+    if ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeContents)
+        .is_none()
+    {
+        return Ok(value);
+    }
+    Ok(named(ctx, Way::Written, ty, &value, 0)?.unwrap_or(value))
+}
+
+/// A value of `Array(elem, n)` as the program has it, or `None` when it is
+/// no list of full cells and stands as it is.
+fn written_cells(ctx: &mut Ctx, elem: &Value, value: &Value, depth: u32) -> Elab<Option<Value>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let contents = builtin(builtins.global(Known::PreludeContents))?;
+    let replicate = builtin(builtins.global(Known::PreludeReplicate))?;
+    let init = builtin(builtins.ctor(Known::PreludeContentCtorInit))?;
+    // A list that carries its length is the list.
+    let mut seen = lus_core::eval::force_at_with(ctx.cx(), value.clone(), 0, Unfolding::No)?;
+    if let Value::Rigid(Head::Form(form), spine) = &seen
+        && spine.is_empty()
+        && let lus_core::value::FormValue::Sized(list, _) = &**form
+    {
+        let list = list.clone();
+        seen = lus_core::eval::force_at_with(ctx.cx(), list, 0, Unfolding::No)?;
+    }
+    let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
+        &seen
+    else {
+        return Ok(None);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    if *id == contents
+        && let [_, items] = args.as_ref()
+    {
+        let items = match may_hold_literals(ctx, elem)? {
+            true => named_items(ctx, Way::Written, elem, items, depth)?,
+            false => items.clone(),
+        };
+        return Ok(Some(items));
+    }
+    if *id == replicate
+        && let [_, count, cell] = args.as_ref()
+        && let Value::Ctor(made, fields) = ctx.force(cell)?
+        && made == init
+        && let [_, item] = fields.as_ref()
+    {
+        let item = named(ctx, Way::Written, elem, item, depth)?.unwrap_or_else(|| item.clone());
+        let args = [elem.clone(), count.clone(), item];
+        return Ok(Some(apply(ctx, replicate, &args)?));
+    }
+    Ok(None)
 }
 
 /// [`as_named`], or `None` when the value stands as it is.
-fn named(ctx: &mut Ctx, ty: &Value, value: &Value, depth: u32) -> Elab<Option<Value>> {
+fn named(ctx: &mut Ctx, way: Way, ty: &Value, value: &Value, depth: u32) -> Elab<Option<Value>> {
     if depth >= lus_core::error::MAX_DEPTH {
         return Err(ElabError::Core(CoreError::TooDeep));
     }
@@ -116,7 +193,7 @@ fn named(ctx: &mut Ctx, ty: &Value, value: &Value, depth: u32) -> Elab<Option<Va
     if record && crate::roles::class_here(ctx, &forced)? == lus_core::class::Class4::Zero {
         return Ok(None);
     }
-    if let Some(cast) = named_cast(ctx, value, deeper)? {
+    if let Some(cast) = named_cast(ctx, way, value, deeper)? {
         return Ok(Some(cast));
     }
     // Only a value written out has fields to name.
@@ -124,8 +201,11 @@ fn named(ctx: &mut Ctx, ty: &Value, value: &Value, depth: u32) -> Elab<Option<Va
         return Ok(None);
     }
     match forced {
-        Value::Array(parts) => named_cells(ctx, &parts.0, value, deeper),
-        Value::TypeCon(former, args) => named_record(ctx, former, &args, value, deeper),
+        Value::Array(parts) => match way {
+            Way::Named => named_cells(ctx, &parts.0, value, deeper),
+            Way::Written => written_cells(ctx, &parts.0, value, deeper),
+        },
+        Value::TypeCon(former, args) => named_record(ctx, way, former, &args, value, deeper),
         Value::TupleTy(closure, _) => {
             let Value::Tuple(stated, fields) = written(ctx, value)? else {
                 return Ok(None);
@@ -135,7 +215,7 @@ fn named(ctx: &mut Ctx, ty: &Value, value: &Value, depth: u32) -> Elab<Option<Va
             if binders.len() != fields.len() {
                 return Ok(None);
             }
-            let fields = named_fields(ctx, &binders, closure.env.clone(), &fields, deeper)?;
+            let fields = named_fields(ctx, way, &binders, closure.env.clone(), &fields, deeper)?;
             Ok(fields.map(|fields| Value::Tuple(stated, Rc::from(fields))))
         }
         _ => Ok(None),
@@ -149,7 +229,7 @@ fn named(ctx: &mut Ctx, ty: &Value, value: &Value, depth: u32) -> Elab<Option<Va
 /// so it is named at that type, as an argument of any other call is
 /// (`lang.md` 2.10): `[a, b]` cast to `Array(T, n)` is the cast of
 /// `contents([a, b])`.
-fn named_cast(ctx: &mut Ctx, value: &Value, depth: u32) -> Elab<Option<Value>> {
+fn named_cast(ctx: &mut Ctx, way: Way, value: &Value, depth: u32) -> Elab<Option<Value>> {
     let builtins = *ctx.cx().signature().builtins();
     let seen = lus_core::eval::force_at_with(ctx.cx(), value.clone(), 0, Unfolding::No)?;
     let (Value::Rigid(Head::Global(id), spine) | Value::Unfold(UnfoldHead::Global(id), spine, _)) =
@@ -177,7 +257,7 @@ fn named_cast(ctx: &mut Ctx, value: &Value, depth: u32) -> Elab<Option<Value>> {
     let Some(wrapped) = args.get(at) else {
         return Ok(None);
     };
-    let Some(wrapped) = named(ctx, &ty, wrapped, depth)? else {
+    let Some(wrapped) = named(ctx, way, &ty, wrapped, depth)? else {
         return Ok(None);
     };
     let mut args = args.to_vec();
@@ -210,7 +290,7 @@ fn named_cells(ctx: &mut Ctx, elem: &Value, value: &Value, depth: u32) -> Elab<O
         let content = builtin(builtins.type_con(Known::PreludeContent))?;
         let init = builtin(builtins.ctor(Known::PreludeContentCtorInit))?;
         let replicate = builtin(builtins.global(Known::PreludeReplicate))?;
-        let item = named(ctx, elem, item, depth)?.unwrap_or_else(|| item.clone());
+        let item = named(ctx, Way::Named, elem, item, depth)?.unwrap_or_else(|| item.clone());
         let cell = Value::TypeCon(content, Rc::from(vec![elem.clone()]));
         let full = Value::Ctor(init, Rc::from(vec![elem.clone(), item]));
         let args = [cell, count.clone(), full];
@@ -245,7 +325,7 @@ fn named_cells(ctx: &mut Ctx, elem: &Value, value: &Value, depth: u32) -> Elab<O
         return Ok(None);
     }
     let items = match may_hold_literals(ctx, elem)? {
-        true => named_items(ctx, elem, &list, depth)?,
+        true => named_items(ctx, Way::Named, elem, &list, depth)?,
         false => list,
     };
     Ok(Some(contents(ctx, elem.clone(), items)?))
@@ -267,7 +347,7 @@ fn may_hold_literals(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
 }
 
 /// The list of values `list`, each named at `elem`.
-fn named_items(ctx: &mut Ctx, elem: &Value, list: &Value, depth: u32) -> Elab<Value> {
+fn named_items(ctx: &mut Ctx, way: Way, elem: &Value, list: &Value, depth: u32) -> Elab<Value> {
     let builtins = *ctx.cx().signature().builtins();
     let mut heads = Vec::new();
     let mut rest = list.clone();
@@ -277,7 +357,7 @@ fn named_items(ctx: &mut Ctx, elem: &Value, list: &Value, depth: u32) -> Elab<Va
                 let [of, head, tail] = args.as_ref() else {
                     return Ok(list.clone());
                 };
-                let head = named(ctx, elem, head, depth)?.unwrap_or_else(|| head.clone());
+                let head = named(ctx, way, elem, head, depth)?.unwrap_or_else(|| head.clone());
                 heads.push((of.clone(), head));
                 rest = tail.clone();
             }
@@ -300,6 +380,7 @@ const MAX_ITEMS: usize = 1 << 16;
 /// constructor applied to its fields, each named at its type.
 fn named_record(
     ctx: &mut Ctx,
+    way: Way,
     former: lus_core::ids::TypeConId,
     args: &[Value],
     value: &Value,
@@ -330,7 +411,7 @@ fn named_record(
         return Ok(None);
     }
     let env = Env::empty().extend(given.iter().cloned());
-    let Some(named) = named_fields(ctx, &fields, env, written, depth)? else {
+    let Some(named) = named_fields(ctx, way, &fields, env, written, depth)? else {
         return Ok(None);
     };
     let mut all = head.to_vec();
@@ -343,6 +424,7 @@ fn named_record(
 /// as named.
 fn named_fields(
     ctx: &mut Ctx,
+    way: Way,
     binders: &[Binder],
     mut env: Env,
     values: &[Value],
@@ -352,7 +434,7 @@ fn named_fields(
     let mut fields = Vec::with_capacity(values.len());
     for (binder, value) in binders.iter().zip(values) {
         let ty = ctx.eval_in(&env, binder.ty)?;
-        let field = match named(ctx, &ty, value, depth)? {
+        let field = match named(ctx, way, &ty, value, depth)? {
             Some(field) => {
                 changed = true;
                 field
