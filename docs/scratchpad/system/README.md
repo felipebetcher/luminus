@@ -307,7 +307,11 @@ functions of `machine.lus`. Laid out as one scalar of `count * bytes`, at
 the lesser of its size and 16. Each is one LLVM instruction or intrinsic,
 and splat, compare and select are two. `simd.v` proves every statement,
 and `examples/lanes.lus` uses each. What waits on a decision, a vector
-literal above all, is in `simd.md`.
+literal above all, is in `simd.md`. On `feat/simd-ops`, five more:
+`shuffle` with a key array of indices, one `shufflevector`, and
+`load_lanes`, `store_lanes` and their aligned forms at an index into an
+array of integers, one vector load or store each; `simd.md` 3 and 4 say
+how, and what is left.
 
 ## Under discussion
 

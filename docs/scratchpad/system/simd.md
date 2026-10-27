@@ -84,51 +84,32 @@ lane-wise `+` owes is `function (i, below) -> Fits(...)`, and a hole of 3.1
 does not decide a statement over every `i`. So c waits for a way to decide
 such holes, or for the program to write the lambda.
 
-### 3. A shuffle with constant indices (rule, no syntax)
+### 3. A shuffle with constant indices — built
 
-Decided as in, not built. It needs no new syntax: the indices are a key.
+Built on `feat/simd-ops` as recommended: `shuffle(a, b, indices)`, the
+indices a key `const Array(u32, count(out))` into `a` and `b` joined, `out`
+a key that defaults to the count of the operands, `inside` a computation
+`indices_below` on the closed key, and lane `i` stated as
+`shuffled(a, b, content_at(indices, i))`. One `shufflevector`. No grammar.
+The checker and the kernel had to learn to read a key array inside a type:
+see "Found while building" below.
 
-```
-pub extern shuffle: function (
-    sign: const Sign, width: const Width, lanes: const Lanes, out: const Lanes,
-    a: Vector(sign, width, lanes), b: Vector(sign, width, lanes),
-    indices: const Array(u32, count(out)),
-    inside: <every index below 2 * count(lanes)>,
-) -> (result: Vector(sign, width, out), same: <lane i is lane j of a, or j - n of b>);
-```
+### 4. Reading a vector out of an array — built
 
-The indices go into the two vectors joined, as LLVM's `shufflevector` and
-GCC's `__builtin_shufflevector` take them. Zig writes `~j` for lane `j` of
-`b`. Rust's `simd_swizzle!` takes a constant array. What is open is not
-syntax. The statement must read item `i` of a key array inside a type, and
-the backend must read the key's value form to build the constant mask. Both
-are new to this piece.
+Built as **a**, with the plain names unaligned: `load_lanes`,
+`store_lanes`, `load_lanes_aligned`, `store_lanes_aligned`. A load owes
+`Filled` of the cells it reads, the goal form 3.1 decides; a store gives
+the new content written out, `append(take(i, cells), append(written,
+drop(i + c, cells)))`, with `written` erased and its facts. A first try
+that gave the stored content as an unknown list with `take`/`drop`
+equations could not check a load of a window the store overlaps.
 
-**Recommendation:** the key array of `u32` above, into `a` and `b` joined,
-built next. With 1a, `indices` is a vector literal written as in Zig and
-Rust.
-
-### 4. Reading a vector out of an array (rule, no syntax)
-
-Built: a `Ref(Vector(...))` cell is read and written as any value of class
-`*`, one aligned load or store. Not built: the common case, a
-`Ref(Array(u32, n))` read four lanes at a time. Two ways to get there with
-no new syntax:
-
-- **a.** Two externs `load_lanes` and `store_lanes` at an index `i`, owing
-  `Le(add(nat(i), count(lanes)), n)`, the cells full, and, as decided,
-  that the address of cell `i` is aligned to the vector's size. `load`
-  gives `same: function (j, below) -> <lane j is the pattern of cell i + j>`.
-  `store` gives back the access with the content updated at those cells.
-- **b.** `retype` the address of cell `i` to `Ref(Vector(...))` and cross
-  the content through the bytes (`bytes.lus`), as `examples/words.lus` reads
-  a `u64` as eight `u8`. This works with what exists once the view of a
-  vector is its bytes, but every load is then a proof of bytes.
-
-**Recommendation: a**, with an unaligned pair beside the aligned one.
-`movdqu` and `ldr q` of an unaligned address cost what an aligned load
-costs on current x86-64 and arm64, and Rust's `Simd::from_slice` is
-unaligned. The aligned pair stays for the targets where it matters.
+Left for the user: nothing states that the heap gives 16 bytes. The
+aligned forms owe `Aligned(Vector(...), at)` of the array, and today a
+program proves it by testing `address(at) % 16`, as `examples/lanes.lus`
+does. A fact on `Alloc(at, heap)` (or a field of `alloc_array`) would need
+the model's allocator to allocate at 16 (`alloc_cells (ty_align T)` in
+`heap.v` today), and the same of `resize_array`.
 
 ### 5. Surface choices made here, for review
 
