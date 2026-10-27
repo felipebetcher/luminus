@@ -1489,7 +1489,8 @@ pub(crate) fn whnf_to<S: Terms>(
 /// True when `whnf` could change the head of `value`: a call of a transparent
 /// global with a body, a call of a builtin that a literal rule computes or of
 /// a machine extern that has an equation, a call of `length`, `content_at`
-/// or `contents`, which compute on a list kept as calls, or a
+/// or `contents`, which compute on a list kept as calls, a call of `lane`,
+/// which computes on what `splat` and `insert` give, or a
 /// transparent `Fix` that is called or is a loop with no binder. Conversion
 /// never calls two such values different without unfolding them.
 pub fn reducible<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
@@ -1501,6 +1502,7 @@ pub fn reducible<S: Terms>(kernel: &Kernel<'_, S>, value: &Value) -> bool {
                 || (layout_primitive(kernel, *id) && matches!(spine.first(), Some(Elim::App(_))))
                 || (reads_kept(kernel, *id).is_some()
                     && matches!(spine.first(), Some(Elim::App(_))))
+                || (is_lane(kernel, *id) && matches!(spine.first(), Some(Elim::App(_))))
         }
         ValueKind::Fix(id, _, spine) => {
             kernel
@@ -1587,9 +1589,9 @@ fn unfold_head<S: Terms>(
 }
 
 /// The head of `value` unfolded once: a call of a transparent global or
-/// `Fix` to its body, or a call a literal, machine or layout rule computes
-/// to what it computes. `None` when the head does not change: `value` is in
-/// weak head normal form.
+/// `Fix` to its body, or a call a literal, machine, layout or lane rule
+/// computes to what it computes. `None` when the head does not change:
+/// `value` is in weak head normal form.
 pub(crate) fn unfold_once<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -1603,6 +1605,8 @@ pub(crate) fn unfold_once<S: Terms>(
             } else if let Some(computed) = layout_rule(kernel, *id, spine)? {
                 computed
             } else if let Some(computed) = repeat_rule(kernel, *id, spine)? {
+                computed
+            } else if let Some(computed) = lane_rule(kernel, *id, spine)? {
                 computed
             } else {
                 match unfold_global(kernel, *id, spine)? {
@@ -2073,6 +2077,142 @@ fn layout_primitive<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     let builtins = kernel.signature.builtins();
     builtins.global(Known::PreludeLayoutOf) == Some(id)
         || builtins.global(Known::PreludeRep) == Some(id)
+}
+
+/// True for `lane` of `simd.lus`, which has no body and computes by the
+/// rule of `lang.md` 2.10.
+fn is_lane<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
+    kernel.signature.builtins().global(Known::SimdLane) == Some(id)
+}
+
+/// A vector `splat` or `insert` gave: `splat(sign, width, lanes, x).v` or
+/// `insert(sign, width, lanes, v, k, x, inside).result`, read by its parts.
+struct VectorCall<'a> {
+    sign: &'a Value,
+    width: &'a Value,
+    lanes: &'a Value,
+    x: &'a Value,
+    /// The `v` and the `k` of an `insert`.
+    over: Option<(&'a Value, &'a Value)>,
+}
+
+impl<'a> VectorCall<'a> {
+    fn read(value: &'a Value, splat: GlobalId, insert: GlobalId) -> Option<Self> {
+        let ValueKind::Global(head, spine) = value.kind() else {
+            return None;
+        };
+        let [Elim::App(args), Elim::Proj(0)] = spine.as_slice() else {
+            return None;
+        };
+        let (sign, width, lanes, x, over) = match args.as_slice() {
+            [sign, width, lanes, x] if *head == splat => (sign, width, lanes, x, None),
+            [sign, width, lanes, v, k, x, _] if *head == insert => {
+                (sign, width, lanes, x, Some((v, k)))
+            }
+            _ => return None,
+        };
+        Some(VectorCall {
+            sign,
+            width,
+            lanes,
+            x,
+            over,
+        })
+    }
+}
+
+/// A call `lane(sign, width, lanes, v, i)` at a closed `i`, computed on what
+/// `splat` and `insert` give, by their statements (`lang.md` 2.10):
+///
+/// - `lane(splat(x).v, i)` is `pattern(x)`;
+/// - `lane(insert(v, k, x, inside).result, i)` is `pattern(x)` where `i` is
+///   `nat(k)`, and `lane(v, i)` where it is not, with `nat(k)` closed.
+///
+/// Each holds only below `count(lanes)` of the call it reads, a closed
+/// constructor of `Lanes`. A vector literal is a chain of `insert`s over a
+/// `splat`, 63 deep at 64 lanes, so the chain is walked in a loop, one step
+/// for each call passed. Where the walk stops at a vector that is no such
+/// call, or at one the rule does not read, the result is `lane` of that
+/// vector, if an `insert` was passed. `pattern(sign, width, x)` is built
+/// with the keys of the call that gave `x`, and unfolds through its body as
+/// any call does. `None` when the global is not `lane`, `i` is not closed,
+/// or nothing was passed: `lane` is stuck.
+fn lane_rule<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: GlobalId,
+    spine: &[Elim],
+) -> Result<Option<Value>, Refusal> {
+    if !is_lane(kernel, id) {
+        return Ok(None);
+    }
+    let builtins = *kernel.signature.builtins();
+    let (Some(splat), Some(insert), Some(pattern)) = (
+        builtins.global(Known::SimdSplat),
+        builtins.global(Known::SimdInsert),
+        builtins.global(Known::MachinePattern),
+    ) else {
+        return Ok(None);
+    };
+    let Some((Elim::App(args), rest)) = spine.split_first() else {
+        return Ok(None);
+    };
+    let [sign, width, lanes, vector, index] = args.as_slice() else {
+        return Ok(None);
+    };
+    let Some(number) = closed_number(kernel, index)? else {
+        return Ok(None);
+    };
+    // `lane` of a vector the walk reached, at the same keys and index.
+    let lane_of = |vector: &Value| {
+        let args = few![
+            sign.clone(),
+            width.clone(),
+            lanes.clone(),
+            vector.clone(),
+            index.clone()
+        ];
+        Value::new(ValueKind::Global(id, few![Elim::App(args)]))
+    };
+    let mut at = vector.clone();
+    let mut passed = false;
+    let computed = loop {
+        let read = whnf(kernel, &at)?;
+        let Some(given) = VectorCall::read(&read, splat, insert) else {
+            break passed.then(|| lane_of(&read));
+        };
+        let below = match crate::size::lane_count(kernel, given.lanes)? {
+            Some(count) => number < BigUint::from(count),
+            None => false,
+        };
+        if !below {
+            break passed.then(|| lane_of(&read));
+        }
+        let over = match given.over {
+            None => None,
+            // `nat` computes on a literal of an unsigned type only.
+            Some((inner, k)) => match integers::literal(kernel, k)? {
+                Some((ty, bits)) if ty.sign == Sign::Unsigned => {
+                    (number != BigUint::from(bits)).then_some(inner)
+                }
+                _ => break passed.then(|| lane_of(&read)),
+            },
+        };
+        step(kernel, Origin::CHECKER)?;
+        if let Some(inner) = over {
+            at = inner.clone();
+            passed = true;
+            continue;
+        }
+        let args = few![given.sign.clone(), given.width.clone(), given.x.clone()];
+        break Some(Value::new(ValueKind::Global(
+            pattern,
+            few![Elim::App(args)],
+        )));
+    };
+    match computed {
+        Some(computed) => replay(kernel, computed, rest, Origin::CHECKER).map(Some),
+        None => Ok(None),
+    }
 }
 
 /// Which literal rule computes a call of this global, if one does.

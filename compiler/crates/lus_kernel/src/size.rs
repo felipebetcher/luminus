@@ -567,7 +567,10 @@ fn vector_rep<S: Terms>(
 /// `count(lanes)` of `simd.lus` where `lanes` computes to one of the
 /// constructors of `Lanes`, `.X2` to `.X64`: 2 to 64, each twice the one
 /// before.
-fn lane_count<S: Terms>(kernel: &mut Kernel<'_, S>, lanes: &Value) -> Result<Option<u32>, Refusal> {
+pub(crate) fn lane_count<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    lanes: &Value,
+) -> Result<Option<u32>, Refusal> {
     let lanes = whnf(kernel, lanes)?;
     let ValueKind::Ctor(ctor, _) = lanes.kind() else {
         return Ok(None);
