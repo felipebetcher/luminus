@@ -200,6 +200,453 @@ pub PartLt = function (p: Part, q: Part) -> 0 Type {
     Lt(mul(part_top(p), part_bottom(q)), mul(part_top(q), part_bottom(p)))
 };
 
+// ---- The laws of parts -----------------------------------------------------
+// The spelling of a part is that of the ratio of its top and its bottom: two
+// fractions of one ratio give one part, and the top and the bottom of a part
+// give it back. A hole decides equations and orders between parts (lang.md
+// 3.1); these say what the functions above compute, for a proof that takes a
+// part apart.
+
+// A rational above 1 has its top above its bottom, and its bottom above zero.
+above_fraction_pos = function (a: Above) -> (
+    bottom: Lt(0, above_fraction(a).bottom),
+    top: Lt(above_fraction(a).bottom, above_fraction(a).top),
+) {
+    match a {
+        .Last(n) { (_, _) }
+        .More(n, rest) {
+            inner = self(rest);
+            (_, _)
+        }
+    }
+};
+
+pub part_top_pos = function (p: Part) -> Lt(0, part_top(p)) {
+    match p {
+        .Whole(n) { _ }
+        .Frac(whole, rest) {
+            inner = above_fraction_pos(rest);
+            _
+        }
+    }
+};
+
+pub part_bottom_pos = function (p: Part) -> Lt(0, part_bottom(p)) {
+    match p {
+        .Whole(n) { _ }
+        .Frac(whole, rest) {
+            inner = above_fraction_pos(rest);
+            _
+        }
+    }
+};
+
+// One step of `above_of` and of `part_fraction`, where the remainder is zero
+// and where it is not.
+above_of_last = function (less: Nat, top: Nat, bottom: Nat, none: Eq(rem(top, bottom), 0))
+    -> Eq(above_of(.Succ(less), top, bottom), Above.Last(sub(div(top, bottom), 2))) {
+    cong(
+        0 function (left: Nat) -> Above {
+            match left {
+                .Zero { Above.Last(sub(div(top, bottom), 2)) }
+                .Succ(r) { Above.More(sub(div(top, bottom), 1), above_of(less, bottom, left)) }
+            }
+        },
+        none,
+    )
+};
+
+above_of_more = function (less: Nat, top: Nat, bottom: Nat, r: Nat, some: Eq(rem(top, bottom), .Succ(r)))
+    -> Eq(above_of(.Succ(less), top, bottom), Above.More(sub(div(top, bottom), 1), above_of(less, bottom, .Succ(r)))) {
+    cong(
+        0 function (left: Nat) -> Above {
+            match left {
+                .Zero { Above.Last(sub(div(top, bottom), 2)) }
+                .Succ(r) { Above.More(sub(div(top, bottom), 1), above_of(less, bottom, left)) }
+            }
+        },
+        some,
+    )
+};
+
+fraction_whole = function (top: Nat, bottom: Nat, none: Eq(rem(top, bottom), 0))
+    -> Eq(part_fraction(top, bottom), Part.Whole(sub(div(top, bottom), 1))) {
+    cong(
+        0 function (left: Nat) -> Part {
+            match left {
+                .Zero { Part.Whole(sub(div(top, bottom), 1)) }
+                .Succ(r) { Part.Frac(div(top, bottom), above_of(bottom, bottom, left)) }
+            }
+        },
+        none,
+    )
+};
+
+fraction_frac = function (top: Nat, bottom: Nat, r: Nat, some: Eq(rem(top, bottom), .Succ(r)))
+    -> Eq(part_fraction(top, bottom), Part.Frac(div(top, bottom), above_of(bottom, bottom, .Succ(r)))) {
+    cong(
+        0 function (left: Nat) -> Part {
+            match left {
+                .Zero { Part.Whole(sub(div(top, bottom), 1)) }
+                .Succ(r) { Part.Frac(div(top, bottom), above_of(bottom, bottom, left)) }
+            }
+        },
+        some,
+    )
+};
+
+// What `above_of` gives is top / bottom: the cross products are equal. Each
+// step takes the remainder below `bottom` as the next bottom, so a fuel at
+// least `bottom` never runs out.
+above_of_cross = function (fuel: Nat, t: Nat, b: Nat, pos: Lt(0, b), above: Lt(b, t), enough: Le(b, fuel))
+    -> Eq(mul(above_fraction(above_of(fuel, t, b)).top, b), mul(t, above_fraction(above_of(fuel, t, b)).bottom)) {
+    match fuel {
+        .Zero { absurd() }
+        .Succ(less) {
+            known = div_rem(b, pos, a = t);
+            match rem(t, b) {
+                .Zero {
+                    step = above_of_last(less, t, b, _);
+                    match sub(2, div(t, b)) {
+                        .Zero {
+                            back: Eq(add(sub(div(t, b), 2), 2), div(t, b)) = _;
+                            product = cong(function (n) { mul(n, b) }, back);
+                            there: Eq(mul(add(sub(div(t, b), 2), 2), b), mul(t, 1)) = _;
+                            cast(
+                                value = there,
+                                Family = function (a) { Eq(mul(above_fraction(a).top, b), mul(t, above_fraction(a).bottom)) },
+                                eq = sym(step),
+                            )
+                        }
+                        .Succ(k) {
+                            small: Le(div(t, b), 1) = _;
+                            bound = mul_le_left(b, small);
+                            absurd()
+                        }
+                    }
+                }
+                .Succ(r) {
+                    step = above_of_more(less, t, b, _, r = r);
+                    inner = self(b, _, known.below, _, fuel = less, b = .Succ(r));
+                    rest = above_of(less, b, .Succ(r));
+                    T = above_fraction(rest).top;
+                    B = above_fraction(rest).bottom;
+                    match div(t, b) {
+                        .Zero { absurd() }
+                        .Succ(w) {
+                            // (w + 1) T + B times b is t T, with t = (w + 1) b + r + 1 and
+                            // T (r + 1) = b B.
+                            spread = mul_add_left(mul(.Succ(w), T), B, b);
+                            one = mul_assoc(.Succ(w), T, b);
+                            two = mul_comm(T, b);
+                            three = cong(function (n) { mul(.Succ(w), n) }, two);
+                            four = mul_assoc(.Succ(w), b, T);
+                            five = mul_add_left(mul(.Succ(w), b), .Succ(r), T);
+                            six = mul_comm(B, b);
+                            seven = mul_comm(.Succ(r), T);
+                            quotient: Eq(div(t, b), .Succ(w)) = _;
+                            times = cong(function (n) { mul(n, b) }, quotient);
+                            split: Eq(add(mul(.Succ(w), b), .Succ(r)), t) = _;
+                            whole = cong(function (n) { mul(n, T) }, split);
+                            there: Eq(mul(add(mul(.Succ(w), T), B), b), mul(t, T)) = _;
+                            less_one: Eq(sub(div(t, b), 1), w) = _;
+                            named = trans(step, cong(function (n) { Above.More(n, rest) }, less_one));
+                            cast(
+                                value = there,
+                                Family = function (a) { Eq(mul(above_fraction(a).top, b), mul(t, above_fraction(a).bottom)) },
+                                eq = sym(named),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+pub part_fraction_cross = function (t: Nat, b: Nat, above: Lt(0, t), pos: Lt(0, b))
+    -> Eq(mul(part_top(part_fraction(t, b)), b), mul(t, part_bottom(part_fraction(t, b)))) {
+    known = div_rem(b, pos, a = t);
+    match rem(t, b) {
+        .Zero {
+            step = fraction_whole(t, b, _);
+            match div(t, b) {
+                .Zero {
+                    quotient: Eq(div(t, b), 0) = _;
+                    times = cong(function (n) { mul(n, b) }, quotient);
+                    absurd()
+                }
+                .Succ(w) {
+                    quotient: Eq(div(t, b), .Succ(w)) = _;
+                    times = cong(function (n) { mul(n, b) }, quotient);
+                    less_one: Eq(sub(div(t, b), 1), w) = _;
+                    named = trans(step, cong(function (n) { Part.Whole(n) }, less_one));
+                    there: Eq(mul(.Succ(w), b), mul(t, 1)) = _;
+                    cast(
+                        value = there,
+                        Family = function (p) { Eq(mul(part_top(p), b), mul(t, part_bottom(p))) },
+                        eq = sym(named),
+                    )
+                }
+            }
+        }
+        .Succ(r) {
+            step = fraction_frac(t, b, _, r = r);
+            rest = above_of(b, b, .Succ(r));
+            T = above_fraction(rest).top;
+            B = above_fraction(rest).bottom;
+            inner = above_of_cross(b, _, known.below, _, fuel = b, b = .Succ(r));
+            q = div(t, b);
+            spread = mul_add_left(mul(q, T), B, b);
+            one = mul_assoc(q, T, b);
+            two = mul_comm(T, b);
+            three = cong(function (n) { mul(q, n) }, two);
+            four = mul_assoc(q, b, T);
+            split: Eq(add(mul(q, b), .Succ(r)), t) = _;
+            whole = cong(function (n) { mul(n, T) }, split);
+            five = mul_add_left(mul(q, b), .Succ(r), T);
+            six = mul_comm(B, b);
+            seven = mul_comm(.Succ(r), T);
+            there: Eq(mul(add(mul(q, T), B), b), mul(t, T)) = _;
+            cast(
+                value = there,
+                Family = function (p) { Eq(mul(part_top(p), b), mul(t, part_bottom(p))) },
+                eq = sym(step),
+            )
+        }
+    }
+};
+
+// Past `bottom`, more fuel changes nothing.
+above_of_fuel = function (f: Nat, g: Nat, t: Nat, b: Nat, pos: Lt(0, b), on_f: Le(b, f), on_g: Le(b, g))
+    -> Eq(above_of(f, t, b), above_of(g, t, b)) {
+    match f {
+        .Zero { absurd() }
+        .Succ(f1) {
+            match g {
+                .Zero { absurd() }
+                .Succ(g1) {
+                    known = div_rem(b, pos, a = t);
+                    match rem(t, b) {
+                        .Zero { trans(above_of_last(f1, t, b, _), sym(above_of_last(g1, t, b, _))) }
+                        .Succ(r) {
+                            inner = self(b, _, _, _, f = f1, g = g1, b = .Succ(r));
+                            trans(
+                                above_of_more(f1, t, b, _, r = r),
+                                trans(
+                                    cong(function (a) { Above.More(sub(div(t, b), 1), a) }, inner),
+                                    sym(above_of_more(g1, t, b, _, r = r)),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Where k times the remainder of t by b is above zero, it is the successor
+// of a number, as `above_of` and `part_fraction` take it apart.
+scaled_left = function (k: Nat, t: Nat, b: Nat, r: Nat, factor: Lt(0, k), some: Eq(rem(t, b), .Succ(r)))
+    -> Lt(0, mul(k, .Succ(r))) {
+    mul_pos(k, .Succ(r), factor, _)
+};
+
+// `above_of` reads only the ratio of its two numbers.
+above_of_scale = function (f: Nat, k: Nat, t: Nat, b: Nat, factor: Lt(0, k), pos: Lt(0, b))
+    -> Eq(above_of(f, mul(k, t), mul(k, b)), above_of(f, t, b)) {
+    match f {
+        .Zero { .Refl }
+        .Succ(f1) {
+            scaled = div_scale(k, t, b, factor, pos);
+            known = div_rem(b, pos, a = t);
+            match rem(t, b) {
+                .Zero {
+                    none: Eq(rem(t, b), 0) = _;
+                    times = cong(function (n) { mul(k, n) }, none);
+                    trans(
+                        above_of_last(f1, mul(k, t), mul(k, b), _),
+                        trans(
+                            cong(function (n) { Above.Last(sub(n, 2)) }, scaled.quotient),
+                            sym(above_of_last(f1, t, b, _)),
+                        ),
+                    )
+                }
+                .Succ(r) {
+                    some: Eq(rem(t, b), .Succ(r)) = _;
+                    times = cong(function (n) { mul(k, n) }, some);
+                    big = scaled_left(k, t, b, factor, some);
+                    match mul(k, .Succ(r)) {
+                        .Zero { absurd() }
+                        .Succ(m) {
+                            named: Eq(Nat.Succ(m), mul(k, .Succ(r))) = _;
+                            inner = self(f1, k, b, .Succ(r), factor, _);
+                            trans(
+                                above_of_more(f1, mul(k, t), mul(k, b), _, r = m),
+                                trans(
+                                    cong(function (a) { Above.More(sub(div(mul(k, t), mul(k, b)), 1), a) }, trans(
+                                        cong(function (n) { above_of(f1, mul(k, b), n) }, named),
+                                        inner,
+                                    )),
+                                    trans(
+                                        cong(function (n) { Above.More(sub(n, 1), above_of(f1, b, .Succ(r))) }, scaled.quotient),
+                                        sym(above_of_more(f1, t, b, _, r = r)),
+                                    ),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// A part reads only the ratio of its top and its bottom.
+pub part_fraction_scale = function (k: Nat, t: Nat, b: Nat, factor: Lt(0, k), pos: Lt(0, b))
+    -> Eq(part_fraction(mul(k, t), mul(k, b)), part_fraction(t, b)) {
+    scaled = div_scale(k, t, b, factor, pos);
+    known = div_rem(b, pos, a = t);
+    match rem(t, b) {
+        .Zero {
+            none: Eq(rem(t, b), 0) = _;
+            times = cong(function (n) { mul(k, n) }, none);
+            trans(
+                fraction_whole(mul(k, t), mul(k, b), _),
+                trans(cong(function (n) { Part.Whole(sub(n, 1)) }, scaled.quotient), sym(fraction_whole(t, b, _))),
+            )
+        }
+        .Succ(r) {
+            some: Eq(rem(t, b), .Succ(r)) = _;
+            times = cong(function (n) { mul(k, n) }, some);
+            big = scaled_left(k, t, b, factor, some);
+            one_le: Le(1, k) = _;
+            at_least = mul_le_left(b, one_le);
+            match mul(k, .Succ(r)) {
+                .Zero { absurd() }
+                .Succ(m) {
+                    named: Eq(Nat.Succ(m), mul(k, .Succ(r))) = _;
+                    rest = trans(
+                        cong(function (n) { above_of(mul(k, b), mul(k, b), n) }, named),
+                        trans(
+                            above_of_scale(mul(k, b), k, b, .Succ(r), factor, _),
+                            above_of_fuel(b, _, _, _, f = mul(k, b), g = b, b = .Succ(r)),
+                        ),
+                    );
+                    trans(
+                        fraction_frac(mul(k, t), mul(k, b), _, r = m),
+                        trans(
+                            cong(function (a) { Part.Frac(div(mul(k, t), mul(k, b)), a) }, rest),
+                            trans(
+                                cong(function (n) { Part.Frac(n, above_of(b, b, .Succ(r))) }, scaled.quotient),
+                                sym(fraction_frac(t, b, _, r = r)),
+                            ),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+};
+
+// `above_of` gives back the rational above 1 whose fraction it is given:
+// each step finds the term it was built from.
+above_of_above_fraction = function (a: Above, f: Nat, enough: Le(above_fraction(a).bottom, f))
+    -> Eq(above_of(f, above_fraction(a).top, above_fraction(a).bottom), a) {
+    match f {
+        .Zero { inner = above_fraction_pos(a); absurd() }
+        .Succ(f1) {
+            match a {
+                .Last(n) {
+                    whole: Eq(sub(div(add(n, 2), 1), 2), n) = _;
+                    trans(above_of_last(f1, add(n, 2), 1, _), cong(function (m) { Above.Last(m) }, whole))
+                }
+                .More(n, rest) {
+                    inner = above_fraction_pos(rest);
+                    found = div_unique(above_fraction(rest).top, inner.top, .Refl, a = add(mul(.Succ(n), above_fraction(rest).top), above_fraction(rest).bottom), q = .Succ(n), r = above_fraction(rest).bottom);
+                    match above_fraction(rest).bottom {
+                        .Zero { absurd() }
+                        .Succ(b1) {
+                            named: Eq(above_fraction(rest).bottom, .Succ(b1)) = _;
+                            left: Eq(rem(add(mul(.Succ(n), above_fraction(rest).top), above_fraction(rest).bottom), above_fraction(rest).top), .Succ(b1)) = _;
+                            whole: Eq(sub(div(add(mul(.Succ(n), above_fraction(rest).top), above_fraction(rest).bottom), above_fraction(rest).top), 1), n) = _;
+                            back = self(_, a = rest, f = f1);
+                            trans(
+                                above_of_more(f1, add(mul(.Succ(n), above_fraction(rest).top), above_fraction(rest).bottom), above_fraction(rest).top, left, r = b1),
+                                trans(
+                                    cong(function (m) { Above.More(m, above_of(f1, above_fraction(rest).top, .Succ(b1))) }, whole),
+                                    cong(function (c) { Above.More(n, c) }, trans(
+                                        cong(function (x) { above_of(f1, above_fraction(rest).top, x) }, sym(named)),
+                                        back,
+                                    )),
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The top and the bottom of a part give it back.
+pub part_fraction_top_bottom = function (p: Part) -> Eq(part_fraction(part_top(p), part_bottom(p)), p) {
+    match p {
+        .Whole(n) {
+            whole: Eq(sub(div(.Succ(n), 1), 1), n) = _;
+            trans(fraction_whole(.Succ(n), 1, _), cong(function (m) { Part.Whole(m) }, whole))
+        }
+        .Frac(w, rest) {
+            inner = above_fraction_pos(rest);
+            found = div_unique(above_fraction(rest).top, inner.top, .Refl, a = add(mul(w, above_fraction(rest).top), above_fraction(rest).bottom), q = w, r = above_fraction(rest).bottom);
+            match above_fraction(rest).bottom {
+                .Zero { absurd() }
+                .Succ(b1) {
+                    named: Eq(above_fraction(rest).bottom, .Succ(b1)) = _;
+                    left: Eq(rem(add(mul(w, above_fraction(rest).top), above_fraction(rest).bottom), above_fraction(rest).top), .Succ(b1)) = _;
+                    back = above_of_above_fraction(_, a = rest, f = above_fraction(rest).top);
+                    trans(
+                        fraction_frac(add(mul(w, above_fraction(rest).top), above_fraction(rest).bottom), above_fraction(rest).top, left, r = b1),
+                        trans(
+                            cong(function (m) { Part.Frac(m, above_of(above_fraction(rest).top, above_fraction(rest).top, .Succ(b1))) }, found.quotient),
+                            cong(function (c) { Part.Frac(w, c) }, trans(
+                                cong(function (x) { above_of(above_fraction(rest).top, above_fraction(rest).top, x) }, sym(named)),
+                                back,
+                            )),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+};
+
+// Two fractions of one ratio are one part.
+pub part_fraction_eq = function (
+    t1: Nat,
+    b1: Nat,
+    t2: Nat,
+    b2: Nat,
+    pos1: Lt(0, b1),
+    pos2: Lt(0, b2),
+    cross: Eq(mul(t1, b2), mul(t2, b1)),
+) -> Eq(part_fraction(t1, b1), part_fraction(t2, b2)) {
+    first = part_fraction_scale(b2, t1, b1, pos2, pos1);
+    second = part_fraction_scale(b1, t2, b2, pos1, pos2);
+    one = mul_comm(b2, t1);
+    two = mul_comm(b1, t2);
+    tops: Eq(mul(b2, t1), mul(b1, t2)) = _;
+    bottoms = mul_comm(b2, b1);
+    trans(
+        sym(first),
+        trans(
+            cong(function (n) { part_fraction(n, mul(b2, b1)) }, tops),
+            trans(cong(function (m) { part_fraction(mul(b1, t2), m) }, bottoms), second),
+        ),
+    )
+};
+
 // ---- The access to a cell --------------------------------------------------
 // Access(at, content, part) is a token: it is used once, and it has no bytes.
 // `content` is what the cell holds, .Uninit or a value, and for an array the
