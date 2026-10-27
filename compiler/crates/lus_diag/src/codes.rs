@@ -265,14 +265,14 @@ codes! {
     /// An `extern` symbol whose argument or result holds a code address,
     /// which C would call with its own convention.
     CODE_TO_C = 6011, "a code address crosses to C";
+    /// An `extern` symbol whose argument or result holds a float, which no
+    /// C prototype carries yet.
+    FLOAT_TO_C = 6012, "a float crosses to C";
     /// A declared C function written with `...` that takes after it what C
     /// promotes or passes in a way of its own, or nothing before it.
     VARIADIC_TAKES_WHAT_C_DOES_NOT_PASS = 6013, "a C function with `...` takes what C does not pass there";
     /// A declared C function named where a function value is asked.
     C_FUNCTION_AS_A_VALUE = 6014, "a declared C function is used as a function value";
-    /// An `extern` symbol whose argument or result holds a float, which no
-    /// C prototype carries yet.
-    FLOAT_TO_C = 6012, "a float crosses to C";
     /// A definition the checker accepted and the kernel, the second checker
     /// over the core, refused. It is a bug in the compiler.
     KERNEL_REFUSES_A_DEFINITION = 7001, "the kernel refuses a definition the checker accepted";

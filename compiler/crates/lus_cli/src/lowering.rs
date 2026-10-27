@@ -302,6 +302,10 @@ pub(crate) fn diagnostic(
             format!(
                 "`{}` is a C function: call it, or wrap the call in a function of the \
                  program, whose value has the program's convention",
+                global_name(*declared)
+            ),
+        )
+        .with_data("declared", Data::str(global_name(*declared))),
         LowerError::FloatToC { origin, declared } => Diagnostic::new(
             code,
             at(*origin),
@@ -930,6 +934,8 @@ pub flip = function (b: Bit) -> Bit {
                     declared: GlobalId::new(0),
                 },
                 codes::C_FUNCTION_AS_A_VALUE,
+            ),
+            (
                 LowerError::FloatToC {
                     origin: at,
                     declared: GlobalId::new(0),

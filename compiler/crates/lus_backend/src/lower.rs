@@ -285,6 +285,13 @@ pub enum LowerError {
     /// LUS6013: a declared C function written with `...` takes something C
     /// does not pass where it stands (`lang.md` 5).
     Variadic {
+        /// The call.
+        origin: Origin,
+        /// The extern.
+        declared: GlobalId,
+        /// What is wrong.
+        wrong: VariadicWrong,
+    },
     /// LUS6012: an argument or the result of an `extern` symbol holds a
     /// float. The C prototype of a float, in a register of its own or in a
     /// struct, is not in the table of `lang.md` 5.
@@ -293,8 +300,6 @@ pub enum LowerError {
         origin: Origin,
         /// The extern.
         declared: GlobalId,
-        /// What is wrong.
-        wrong: VariadicWrong,
     },
     /// LUS6014: a declared C function named where a function value is
     /// asked: its address has C's convention, and a function value has the
