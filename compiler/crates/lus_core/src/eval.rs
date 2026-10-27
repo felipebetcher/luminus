@@ -898,18 +898,88 @@ fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, C
             glued @ Value::Unfold(UnfoldHead::Global(_), _, _) if glued_constant(&glued) => {
                 current = force_at(cx, glued, step)?;
             }
-            Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            Value::Unfold(UnfoldHead::Global(id), spine, glued) => {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(None);
                 };
-                return Ok(match builtin_call(cx, id, args, step)? {
-                    Some(Value::Nat(number)) => Some(nat::add(&number, &layers)),
-                    _ => None,
-                });
+                match builtin_call(cx, id, args, step)? {
+                    Some(Value::Nat(number)) => return Ok(Some(nat::add(&number, &layers))),
+                    Some(_) => return Ok(None),
+                    // A function the checker knows by name is not run: the
+                    // body of `add` counts in unary.
+                    None if cx.known_of(id).is_some() => return Ok(None),
+                    None if !args_closed(cx, args, step)? => return Ok(None),
+                    None => {}
+                }
+                // Any other call is read by what it computes to, a function
+                // of the program on closed arguments (`lang.md` 3.1): its
+                // body runs, and what it gives is read again. A call stuck
+                // on what is not closed is no number.
+                let unfolded = force_at(
+                    cx,
+                    Value::Unfold(UnfoldHead::Global(id), spine, glued),
+                    step,
+                )?;
+                if matches!(unfolded, Value::Unfold(UnfoldHead::Global(_), _, _)) {
+                    return Ok(None);
+                }
+                current = unfolded;
+            }
+            // `self` of a definition, a loop or a local function, on closed
+            // arguments, is read the same way.
+            fix @ Value::Unfold(UnfoldHead::Fix(..), _, _) => {
+                let Value::Unfold(_, spine, _) = &fix else {
+                    return Ok(None);
+                };
+                let closed = match spine.as_slice() {
+                    [Elim::App(args)] => args_closed(cx, args, step)?,
+                    _ => false,
+                };
+                if !closed {
+                    return Ok(None);
+                }
+                let unfolded = force_at(cx, fix, step)?;
+                if matches!(unfolded, Value::Unfold(UnfoldHead::Fix(..), _, _)) {
+                    return Ok(None);
+                }
+                current = unfolded;
             }
             _ => return Ok(None),
         }
     }
+}
+
+/// True when every argument is closed: a number, a literal, a constructor
+/// of closed values, or a call on closed values. A call on an argument that
+/// is not closed is not run: its body would count in unary on it.
+fn args_closed(cx: &Cx, args: &[Value], depth: u32) -> Result<bool, CoreError> {
+    for arg in args {
+        if !is_closed(cx, arg, depth)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn is_closed(cx: &Cx, value: &Value, depth: u32) -> Result<bool, CoreError> {
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let step = depth.saturating_add(1);
+    Ok(
+        match force_at_with(cx, value.clone(), step, Unfolding::No)? {
+            Value::Nat(_) | Value::Integer(..) => true,
+            Value::Ctor(_, args) => args_closed(cx, &args, step)?,
+            Value::Unfold(UnfoldHead::Global(_) | UnfoldHead::Fix(..), spine, _) => {
+                match spine.as_slice() {
+                    [] => true,
+                    [Elim::App(args)] => args_closed(cx, args, step)?,
+                    _ => false,
+                }
+            }
+            _ => false,
+        },
+    )
 }
 
 /// True for a glued global with nothing applied to it.
@@ -1581,6 +1651,26 @@ fn builtin_call(
     }
     if known == Some(Known::PreludeRem) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::rem(&left, &right))));
+    }
+    // `int_diff` of two closed numbers is the integer it spells, in binary
+    // too (`lang.md` 2.11): its body peels one unit of each at a time.
+    if known == Some(Known::PreludeIntDiff) {
+        let (Some(non_neg), Some(neg)) = (
+            builtins.ctor(Known::PreludeIntCtorNonNeg),
+            builtins.ctor(Known::PreludeIntCtorNeg),
+        ) else {
+            return Ok(None);
+        };
+        return Ok(two(cx)?.map(|(left, right)| {
+            let (ctor, field) = match left >= right {
+                true => (non_neg, nat::sub(&left, &right)),
+                false => (
+                    neg,
+                    nat::sub(&nat::sub(&right, &left), &BigUint::from(1u32)),
+                ),
+            };
+            Value::Ctor(ctor, Args::from([Value::Nat(field)]))
+        }));
     }
     if known == Some(Known::PreludeHalf) {
         let [only] = args else {
