@@ -175,7 +175,7 @@ use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout, VariadicWrong, no_layout};
 use crate::layout::Target;
 use crate::rir::build::{Body, BuildError, Builder, is_name};
-use crate::rir::verify::{crosses, holds_code, holds_float};
+use crate::rir::verify::{crosses, holds_code, holds_float, holds_vector};
 use crate::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FloatCompare, FloatTest,
     FuncId, IntOp, Lay, LayoutId, Op, Order, Program, SignOp, SymbolId, Ty, UnaryOp, ValueId,
@@ -1555,6 +1555,16 @@ impl Externs {
                 declared: ask.call.extern_id,
             });
         }
+        if ctypes
+            .iter()
+            .chain(result.iter())
+            .any(|ctype| holds_vector(program, *ctype))
+        {
+            return Err(LowerError::VectorToC {
+                origin: ask.call.origin,
+                declared: ask.call.extern_id,
+            });
+        }
         // The symbol is declared with what stands before `...`; each call
         // passes its own after it (`lang.md` 5).
         if let Some(fixed) = fixed_count {
@@ -2510,7 +2520,11 @@ impl Ask<'_, '_> {
         // A struct that crosses through a block is never taken apart into
         // its leaves, so it may have more than a struct lists.
         let fits = match held {
-            Some(_) => !holds_code(program, ctype) && !holds_float(program, ctype),
+            Some(_) => {
+                !holds_code(program, ctype)
+                    && !holds_float(program, ctype)
+                    && !holds_vector(program, ctype)
+            }
             None => crosses(program, ctype),
         };
         Ok(fits.then_some(Some((ctype, held))))

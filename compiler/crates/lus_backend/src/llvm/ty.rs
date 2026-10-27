@@ -10,6 +10,7 @@ use crate::layout::Layouts;
 use crate::llvm::EmitError;
 use crate::llvm::variant::{
     ADDRESS, BIT, BYTE, DOUBLE, FLOAT, HALF, OCTET, SHORT, WORD, integer_kind, slots_of,
+    vector_kind,
 };
 use crate::rir::verify::holds_code;
 use crate::rir::{CType, Function, Program, Symbol, Ty, VariantDef, VariantId};
@@ -84,6 +85,7 @@ pub fn scalar_types(program: &Program, ty: Ty) -> Result<Vec<&'static str>, Emit
         Ty::I8 => Ok(vec![OCTET]),
         Ty::F32 => Ok(vec![FLOAT]),
         Ty::F64 => Ok(vec![DOUBLE]),
+        Ty::Vector(vector) => Ok(vec![vector_kind(vector)]),
         Ty::Byte => Ok(vec![BYTE]),
         Ty::Ptr | Ty::Code => Ok(vec![ADDRESS]),
         Ty::Variant(id) => Ok(slots_of(program, id)?.scalar_types()),

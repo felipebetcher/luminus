@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
 use crate::llvm::text::Names;
+use crate::rir::ReduceOp;
 
 /// One LLVM intrinsic. The order is the order the declarations come out in.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
@@ -18,6 +19,12 @@ pub enum Intrinsic {
     /// `llvm.ctpop.i64` and its like: an intrinsic of one integer type that
     /// gives one of that type, at one of the four widths.
     Integer(OnBits, Width),
+    /// `llvm.ctpop.v4i32` and its like: the same intrinsic on each lane of
+    /// a vector of that many lanes of the width.
+    Lanes(OnBits, Width, u32),
+    /// `llvm.vector.reduce.add.v4i32` and its like: the lanes of a vector
+    /// of that many lanes of the width folded into one integer.
+    Reduce(ReduceOp, Width, u32),
     /// `llvm.fabs.f64` and `llvm.copysign.f64`, and the same of `f32`: a
     /// float with its sign bit cleared, or with that of a second float.
     Sign(FloatSign, Precision),
@@ -141,6 +148,12 @@ impl Intrinsic {
                 format!("llvm.{sign}{}.with.overflow.{}", which.text(), width.text())
             }
             Intrinsic::Integer(which, width) => format!("llvm.{}.{}", which.text(), width.text()),
+            Intrinsic::Lanes(which, width, count) => {
+                format!("llvm.{}.v{count}{}", which.text(), width.text())
+            }
+            Intrinsic::Reduce(op, width, count) => {
+                format!("llvm.vector.reduce.{}.v{count}{}", op.text(), width.text())
+            }
             Intrinsic::Sign(which, precision) => {
                 let which = match which {
                     FloatSign::Fabs => "fabs",
@@ -185,6 +198,20 @@ impl Intrinsic {
                 }
                 format!("declare {kind} @{}({})", self.name(), params.join(", "))
             }
+            Intrinsic::Lanes(which, width, count) => {
+                let kind = format!("<{count} x {}>", width.text());
+                let mut params = vec![kind.as_str(); which.operands()];
+                if which.asks_zero() {
+                    params.push("i1");
+                }
+                format!("declare {kind} @{}({})", self.name(), params.join(", "))
+            }
+            Intrinsic::Reduce(_, width, count) => format!(
+                "declare {} @{}(<{count} x {}>)",
+                width.text(),
+                self.name(),
+                width.text()
+            ),
             Intrinsic::Sign(which, precision) => {
                 let kind = precision.text();
                 let params = match which {
@@ -375,6 +402,34 @@ pub fn on_bits(
     );
 }
 
+/// Writes an intrinsic of one integer type on each lane of a vector of
+/// `count` lanes and binds the vector it gives to `into`. A count of zeros
+/// is asked with `false`, as [`on_bits`] asks it.
+pub fn on_lanes(
+    out: &mut String,
+    used: &mut Used,
+    (which, width, count): (OnBits, Width, u32),
+    operands: &[&str],
+    into: &str,
+) {
+    let kind = format!("<{count} x {}>", width.text());
+    let mut args: Vec<String> = operands
+        .iter()
+        .map(|operand| format!("{kind} {operand}"))
+        .collect();
+    if which.asks_zero() {
+        args.push("i1 false".to_string());
+    }
+    let intrinsic = Intrinsic::Lanes(which, width, count);
+    used.add(intrinsic);
+    let _ = writeln!(
+        out,
+        "  {into} = call {kind} @{}({})",
+        intrinsic.name(),
+        args.join(", ")
+    );
+}
+
 /// Writes an overflow intrinsic and binds its two halves. `operands` are
 /// the two integers the op is on, and `into` the names the result and the
 /// bit that says it does not fit are bound to: they are the slot and the tag
@@ -469,6 +524,22 @@ mod tests {
             ("%v2.1", "%v2.0"),
         );
         assert!(out.contains("@llvm.umul.with.overflow.i64(i64 7, i64 %v1)"));
+    }
+
+    #[test]
+    fn an_intrinsic_on_lanes_names_its_vector_type() {
+        let count = Intrinsic::Lanes(OnBits::Ctlz, Width::W16, 8);
+        assert_eq!(count.name(), "llvm.ctlz.v8i16");
+        assert_eq!(
+            count.declaration(),
+            "declare <8 x i16> @llvm.ctlz.v8i16(<8 x i16>, i1)"
+        );
+        let fold = Intrinsic::Reduce(ReduceOp::MinSigned, Width::W8, 64);
+        assert_eq!(fold.name(), "llvm.vector.reduce.smin.v64i8");
+        assert_eq!(
+            fold.declaration(),
+            "declare i8 @llvm.vector.reduce.smin.v64i8(<64 x i8>)"
+        );
     }
 
     #[test]

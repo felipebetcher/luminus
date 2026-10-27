@@ -25,6 +25,14 @@
 //! | `fcompare` | a float type, and two values of it; the same variant as `compare` |
 //! | `fptoint` | a float type and an integer type, and a value of the first |
 //! | `inttofp` | an integer type and a float type, and a value of the first |
+//! | `int` of a vector type | an op that is no division, no remainder and no `add`, `sub` or `mul` marked not to wrap, and two values of the type |
+//! | `unary` of a vector type | a value of the type |
+//! | `compare` of a vector type | two values of the type; the mask it gives is of the type too |
+//! | `splat` | a value of the lane type |
+//! | `extract` | a value of the vector type, and an `i64` lane |
+//! | `insert` | a value of the vector type, an `i64` lane, and a value of the lane type |
+//! | `select` | three values of the vector type: the mask, then what each lane picks |
+//! | `reduce` | a value of the vector type |
 //! | `equal` | two `ptr`; the same variant as `compare` |
 //! | `make` | one value for each field of the constructor, of its type; the constructor of a niche that holds the address is not made from `null`, which reads back as the other one |
 //! | `fieldaddr` | a `ptr` base, a `Struct` layout, a field it has |
@@ -79,7 +87,7 @@
 //! constructor holds in memory, when it names it, holds its fields in order;
 //! and no C
 //! type of a
-//! symbol holds a code address, straight, in the struct it names, or in a
+//! symbol holds a code address or a vector, straight, in the struct it names, or in a
 //! field of a constructor of a variant it holds, however deep. A variant
 //! crosses as its tag and the leaves of its largest constructor, so a `Code` in
 //! any constructor reaches C just as a field of a struct does. A signed
@@ -122,7 +130,7 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::{
-    BlockId, CArg, CType, DataId, Datum, DeclaredId, End, FuncId, Function, Lay, LayoutId,
+    BlockId, CArg, CType, DataId, Datum, DeclaredId, End, FuncId, Function, IntOp, Lay, LayoutId,
     LeavesError, Op, Order, Program, SignOp, StringId, SymbolId, Ty, ValueId, VariantDef,
     VariantId,
 };
@@ -216,6 +224,13 @@ pub enum RirErrorKind {
         /// Which of its C types holds it.
         place: CPlace,
     },
+    /// A C type of a symbol holds a vector, straight or inside a struct.
+    VectorCrossesToC {
+        /// The symbol that takes it or gives it back.
+        symbol: SymbolId,
+        /// Which of its C types holds it.
+        place: CPlace,
+    },
     /// A symbol written with `...` with nothing before it, or a C type it
     /// may not take.
     VariadicShape {
@@ -228,6 +243,13 @@ pub enum RirErrorKind {
     /// A C type of an export holds a code address, straight or inside a
     /// struct.
     CodeCrossesFromC {
+        /// The export, counted from zero.
+        export: u32,
+        /// Which of its C types holds it.
+        place: CPlace,
+    },
+    /// A C type of an export holds a vector, straight or inside a struct.
+    VectorCrossesFromC {
         /// The export, counted from zero.
         export: u32,
         /// Which of its C types holds it.
@@ -331,6 +353,8 @@ pub enum RirErrorKind {
     NotAnInteger(Ty),
     /// An instruction on floats names a type that is no float.
     NotAFloat(Ty),
+    /// An `int` of vectors names an op that does not act on lanes.
+    NotOnVectors(IntOp),
     /// A change of the sign does not take its count of floats: one, and two
     /// for `copysign`.
     SignOperands(SignOp),
@@ -958,6 +982,10 @@ fn check_ctype(
         let at = Place::program();
         report(errors, at, RirErrorKind::CodeCrossesToC { symbol, place });
     }
+    if holds_vector(program, ctype) {
+        let at = Place::program();
+        report(errors, at, RirErrorKind::VectorCrossesToC { symbol, place });
+    }
 }
 
 /// What a C type names is there. A struct of a symbol may hold any number
@@ -1011,11 +1039,26 @@ fn check_exports(program: &Program, errors: &mut Vec<RirError>) {
                 };
                 report(errors, at, kind);
             }
+            if holds_vector(program, *ctype) {
+                let place = CPlace::Param(as_index(param));
+                let kind = RirErrorKind::VectorCrossesFromC {
+                    export: number,
+                    place,
+                };
+                report(errors, at, kind);
+            }
         }
         if let Some(result) = export.result {
             check_export_ctype(program, result, export.into, errors);
             if holds(program, result, |ty| ty == Ty::Code) {
                 let kind = RirErrorKind::CodeCrossesFromC {
+                    export: number,
+                    place: CPlace::Result,
+                };
+                report(errors, at, kind);
+            }
+            if holds_vector(program, result) {
+                let kind = RirErrorKind::VectorCrossesFromC {
                     export: number,
                     place: CPlace::Result,
                 };
@@ -1089,15 +1132,21 @@ pub(crate) fn holds_float(program: &Program, ctype: CType) -> bool {
     holds(program, ctype, Ty::is_float)
 }
 
-/// True when a C type may cross: it holds no code address and no float, and
-/// a struct it names has no more leaves than cross.
+/// True when a C type holds a vector, as its own leaf, in a struct it names
+/// or in a variant it holds, however deep.
+pub(crate) fn holds_vector(program: &Program, ctype: CType) -> bool {
+    holds(program, ctype, |ty| ty.vector().is_some())
+}
+
+/// True when a C type may cross: it holds no code address, no float and no
+/// vector, and a struct it names has no more leaves than cross.
 pub(crate) fn crosses(program: &Program, ctype: CType) -> bool {
     if let CType::Struct(id) = ctype
         && program.layout_leaves(id).is_err()
     {
         return false;
     }
-    !holds_code(program, ctype) && !holds_float(program, ctype)
+    !holds_code(program, ctype) && !holds_float(program, ctype) && !holds_vector(program, ctype)
 }
 
 /// One thing the walk for a code address still has to look into.
@@ -1723,6 +1772,37 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
         Op::IntUnary { ty, a, .. } => {
             check_integer(*ty, at, errors);
             body.read(*a, Some(Want::Is(*ty)), site, errors);
+        }
+        Op::Splat { ty, a } => {
+            body.read(*a, Some(Want::Is(ty.lane())), site, errors);
+        }
+        Op::Extract { ty, v, index } => {
+            body.read(*v, Some(Want::Is(Ty::Vector(*ty))), site, errors);
+            body.read(*index, Some(Want::Is(Ty::I64)), site, errors);
+        }
+        Op::Insert { ty, v, index, a } => {
+            body.read(*v, Some(Want::Is(Ty::Vector(*ty))), site, errors);
+            body.read(*index, Some(Want::Is(Ty::I64)), site, errors);
+            body.read(*a, Some(Want::Is(ty.lane())), site, errors);
+        }
+        Op::VectorInt { op, ty, a, b } => {
+            if !op.on_vectors() {
+                report(errors, at, RirErrorKind::NotOnVectors(*op));
+            }
+            body.read(*a, Some(Want::Is(Ty::Vector(*ty))), site, errors);
+            body.read(*b, Some(Want::Is(Ty::Vector(*ty))), site, errors);
+        }
+        Op::VectorUnary { ty, a, .. } | Op::VectorReduce { ty, a, .. } => {
+            body.read(*a, Some(Want::Is(Ty::Vector(*ty))), site, errors);
+        }
+        Op::VectorCompare { ty, a, b, .. } => {
+            body.read(*a, Some(Want::Is(Ty::Vector(*ty))), site, errors);
+            body.read(*b, Some(Want::Is(Ty::Vector(*ty))), site, errors);
+        }
+        Op::VectorSelect { ty, mask, a, b } => {
+            for value in [mask, a, b] {
+                body.read(*value, Some(Want::Is(Ty::Vector(*ty))), site, errors);
+            }
         }
         Op::IntWide {
             ty, a, b, carry, ..
@@ -2614,6 +2694,16 @@ fn write_kind(
             "{place} of the symbol {} holds a code address, and a code address may not cross to C",
             symbol_text(names, *symbol)
         ),
+        RirErrorKind::VectorCrossesToC { symbol, place } => write!(
+            out,
+            "{place} of the symbol {} holds a vector, and a vector may not cross to C",
+            symbol_text(names, *symbol)
+        ),
+        RirErrorKind::VectorCrossesFromC { export, place } => write!(
+            out,
+            "{place} of the export {} holds a vector, and a vector may not cross to C",
+            export_text(names, *export)
+        ),
         RirErrorKind::VariadicShape {
             symbol,
             place: None,
@@ -2743,6 +2833,11 @@ fn write_kind(
             "this instruction is on floats, and {} is none",
             ty_text(names, *ty)
         ),
+        RirErrorKind::NotOnVectors(op) => write!(
+            out,
+            "`int {}` does not act on the lanes of a vector: a lane wraps and does not divide",
+            op.text()
+        ),
         RirErrorKind::SignOperands(op) => write!(
             out,
             "`{}` takes {} float",
@@ -2853,6 +2948,7 @@ fn ty_text(names: Option<&Program>, ty: Ty) -> String {
         Ty::I8 => "an i8".to_string(),
         Ty::F32 => "an f32".to_string(),
         Ty::F64 => "an f64".to_string(),
+        Ty::Vector(vector) => format!("an {}", vector.text()),
         Ty::Byte => "a byte".to_string(),
         Ty::Ptr => "a ptr".to_string(),
         Ty::Code => "a code address".to_string(),
