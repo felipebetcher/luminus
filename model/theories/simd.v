@@ -13,7 +13,10 @@
     operation of [machine.lus] on the words of that lane, the one [widths.v]
     proves: LLVM states each instruction on a vector lane by lane. A
     reduction is the scalar operation folded over the lanes, lane 0 first,
-    each step named before the next reads it.
+    each step named before the next reads it. A shuffle is the words of the
+    lanes its key names. A load of lanes from the cells of an array is the
+    load of each cell, lane 0 first, and a store the store of each, as
+    [read_integer] and [write_integer] of [instructions.v] make them.
 
     The functions of [simd.lus] that its statements name are written again
     over [nat], and [Int] is read as [Z], line against line. *)
@@ -335,6 +338,118 @@ Proof.
   by apply take_bytes_digits.
 Qed.
 
+(** ** Shuffles *)
+
+(** A [Content(T)] that a function of [simd.lus] reads is an [option], as
+    [layout.v] reads a content: [.Uninit] is [None] and [.Init(x)] is
+    [Some x]. [content_at] of the prelude, line against line. *)
+Fixpoint content_at {A} (c : list (option A)) (i : nat) : option A :=
+  match c with
+  | [] => None
+  | head :: tail => match i with O => head | S i1 => content_at tail i1 end
+  end.
+
+Lemma content_at_lookup {A} (c : list (option A)) i :
+  content_at c i = default None (c !! i).
+Proof. revert i. induction c as [|x c IH]; intros [|i]; simpl; auto. Qed.
+
+(** [shuffled(a, b, cell)] and [indices_below(cells, bound)]. *)
+Definition shuffled {s w l} (a b : vector s w l) (cell : option (integer Unsigned W32)) :
+    nat :=
+  match cell with
+  | None => O
+  | Some p =>
+      match (count l - nat_of p)%nat with
+      | O => lane b (nat_of p - count l)%nat
+      | S _ => lane a (nat_of p)
+      end
+  end.
+
+Fixpoint indices_below (cells : list (option (integer Unsigned W32))) (bound : nat) :
+    bool :=
+  match cells with
+  | [] => true
+  | cell :: rest =>
+      match cell with
+      | None => false
+      | Some p =>
+          match (bound - nat_of p)%nat with
+          | O => false
+          | S _ => indices_below rest bound
+          end
+      end
+  end.
+
+(** Each cell of a key that [indices_below] passes holds an index below the
+    bound. *)
+Lemma indices_below_lookup cells bound i cell :
+  indices_below cells bound = true → cells !! i = Some cell →
+  ∃ p, cell = Some p ∧ (nat_of p < bound)%nat.
+Proof.
+  revert i. induction cells as [|c cells IH]; intros i Hb Hi; [done|].
+  simpl in Hb. destruct c as [p|]; [|done].
+  destruct (bound - nat_of p)%nat eqn:E; [done|].
+  destruct i as [|i]; simplify_eq/=.
+  - exists p. split; [done|]. lia.
+  - by eapply IH.
+Qed.
+
+(** ** Lanes in memory *)
+
+(** [cell_bits(sign, width, cell)]. An integer in a cell is its word, a [Z]
+    of its range, as [types.v] reads [Integer(sign, width)]: [pattern] of it
+    is the word modulo [pow2_bits]. *)
+Definition cell_bits (s : sign) (w : width) (cell : option Z) : nat :=
+  match cell with
+  | None => O
+  | Some x => Z.to_nat (x `mod` pow2_bits w)
+  end.
+
+(** [Aligned(Vector(sign, width, lanes), at)]. The model has no type of a
+    vector, so this is [aligned] of [types.v] at the alignment of a vector:
+    the lesser of its size and 16 bytes ([lang.md] 5). *)
+Definition vector_align (w : width) (l : lanes) : nat :=
+  Nat.min (count l * width_bytes_of w) 16.
+
+Definition vector_aligned (w : width) (l : lanes) (a : loc) : Prop :=
+  (addr a `mod` Z.of_nat (vector_align w l) = 0)%Z.
+
+(** The integer of [types.v] of a sign and a width: [bytes(width)] bytes,
+    signed or not. *)
+Definition signed_of (s : sign) : bool :=
+  match s with Unsigned => false | Signed => true end.
+
+Lemma width_align w : is_align (width_bytes_of w).
+Proof.
+  destruct w; [exists 0%nat|exists 1%nat|exists 2%nat|exists 3%nat];
+    split; (lia || reflexivity).
+Qed.
+
+Lemma width_bytes_pow w : 256 ^ Z.of_nat (width_bytes_of w) = pow2_bits w.
+Proof. apply width_bytes. Qed.
+
+(** A word of the range of a sign and a width is a value of that integer of
+    [types.v]. *)
+Lemma in_width_range s w z :
+  in_range s w z → in_width (signed_of s) (width_bytes_of w) z.
+Proof.
+  pose proof (width_bytes_pow w) as Hb. pose proof (pow2_bits_high w).
+  rewrite /in_width Hb. destruct s; rewrite /in_range /=; [lia|rewrite /int_low; lia].
+Qed.
+
+(** The bytes of a word are those of any word of the same pattern: a byte
+    below the width reads the bits below it. *)
+Lemma num_bytes_pattern {s w} (x : integer s w) z :
+  pattern x = z `mod` pow2_bits w →
+  integer_bytes x = num_bytes z (width_bytes_of w).
+Proof.
+  intros Hp. rewrite integer_bytes_num_bytes /num_bytes.
+  apply list_fmap_ext. intros i j Hj. apply lookup_seq in Hj as [-> Hj].
+  f_equal. rewrite -(byte_of_mod_pow (int_of x) (width_bytes_of w)) //.
+  rewrite -(byte_of_mod_pow z (width_bytes_of w)) //.
+  rewrite width_bytes_pow -Hp. done.
+Qed.
+
 (** ** The programs *)
 
 (** The words of the lanes, lane 0 first. *)
@@ -413,6 +528,54 @@ Definition vector_reduce_add s w := fold_lanes (add_wrap s w) #0.
 Definition vector_reduce_bits s w op := fold_lanes (bits_exact op) #(bits_start s w op).
 Definition vector_reduce_min (es : list expr) := fold_lanes min (default (#0)%E (head es)) es.
 Definition vector_reduce_max (es : list expr) := fold_lanes max (default (#0)%E (head es)) es.
+
+(** A shuffle: for each cell of the key, in order, the word of the lane it
+    names among those of [a] and then [b]. The key is a constant of the
+    program, so the program is made of it. An empty cell, which no key that
+    [indices_below] passes has, gives zero. *)
+Definition shuffle_lane (es : list expr) (cell : option (integer Unsigned W32)) : expr :=
+  match cell with
+  | Some p => default (#0)%E (es !! nat_of p)
+  | None => #0
+  end.
+Definition vector_shuffle (indices : list (option (integer Unsigned W32)))
+    (a b : list expr) (ok : val) : expr :=
+  App (of_val ok) (shuffle_lane (a ++ b) <$> indices).
+
+(** A lane read from its cell: the load of its bytes, which gives their
+    pattern ([read_integer]), and on a signed type the word of the range of
+    that pattern, as [wrap] makes it. *)
+Definition load_lane (s : sign) (w : width) (a : loc) : expr :=
+  match s with
+  | Unsigned => load_int [ #a; #(width_bytes_of w); #0]%E
+  | Signed => wrap Signed w (load_int [ #a; #(width_bytes_of w); #0]%E)
+  end.
+
+(** [load_lanes]: [ok] with the [n] lanes read from the address [a] of cell
+    [i], lane [j] from the cell [j] cells on, lane 0 first. *)
+Definition vector_load_lanes (s : sign) (w : width) (n : nat) (a : loc) (ok : val) :
+    expr :=
+  App (of_val ok) ((λ j, load_lane s w (a >> (j * width_bytes_of w)%nat)) <$> seq 0 n).
+
+(** [store_lanes]: the store of each word, lane [j] into the cell [j] cells
+    on from [a], in order, then the unit. *)
+Fixpoint stores_from (k : nat) (a : loc) (j : nat) (es : list expr) : expr :=
+  match es with
+  | [] => #☠
+  | e :: es => (store_word [ #(a >> (j * k)%nat); #k; e];; stores_from k a (S j) es)%E
+  end.
+Definition vector_store_lanes (w : width) (a : loc) (es : list expr) : expr :=
+  stores_from (width_bytes_of w) a 0 es.
+
+Lemma stores_from_closed k a j (es : list expr) :
+  Forall (Closed []) es → Closed [] (stores_from k a j es).
+Proof.
+  revert j. induction es as [|e es IH]; intros j Hes; [done|].
+  apply Forall_cons in Hes as [He Hes].
+  rewrite /Closed /= !andb_True. split_and!; try done.
+  - by apply IH.
+  - apply is_closed_of_val.
+Qed.
 
 (** ** Facts of the words *)
 
@@ -1304,4 +1467,393 @@ Section simd.
       rewrite (Max_int _ _ _ Hr) Hacc /= (value_of_lane _ _ _ Hx). done.
     - iIntros (r Hr). iApply "H". iPureIntro. by rewrite vlanes_length in Hr.
   Qed.
+
+  (** *** Shuffles *)
+
+  Lemma vector_shuffle_spec {s w l} out (a b : vector s w l)
+      (indices : list (option (integer Unsigned W32))) ok tid E Φ :
+    length indices = count out →
+    indices_below indices (count l + count l) = true →
+    (∀ result : vector s w out,
+      ⌜∀ i, (i < count out)%nat → lane result i = shuffled a b (content_at indices i)⌝ -∗
+      vlwp tid E (App (of_val ok) (words result)) Φ) ⊢
+    vlwp tid E (vector_shuffle indices (words a) (words b) ok) Φ.
+  Proof.
+    iIntros (Hlen Hin) "H". rewrite /vector_shuffle.
+    iApply (lanes_spec (l := out) ok _ (λ i r, ∀ p, indices !! i = Some (Some p) →
+      (vlanes a ++ vlanes b) !! nat_of p = Some r) with "[H]").
+    - by rewrite length_fmap.
+    - intros i e Ψ He. apply list_lookup_fmap_Some in He as (c & -> & Hc).
+      destruct (indices_below_lookup _ _ _ _ Hin Hc) as (p & -> & Hp).
+      destruct (lookup_lt_is_Some_2 (vlanes a ++ vlanes b) (nat_of p)) as [x Hx].
+      { rewrite length_app !vlanes_length. lia. }
+      cbn [shuffle_lane]. rewrite /words -fmap_app list_lookup_fmap Hx /=.
+      iIntros "H". iApply (vlwp_value _ _ _ (LitV _)). iApply "H". iPureIntro.
+      intros p' Hp'. rewrite Hc in Hp'. by simplify_eq.
+    - iIntros (r Hr). iApply "H". iPureIntro. intros i Hi.
+      destruct (lane_below r i Hi) as [z Hz].
+      destruct (lookup_lt_is_Some_2 indices i) as [c Hc]; [lia|].
+      destruct (indices_below_lookup _ _ _ _ Hin Hc) as (p & -> & Hp).
+      pose proof (Hr i z Hz p Hc) as Hab.
+      assert (content_at indices i = Some p) as -> by (by rewrite content_at_lookup Hc).
+      rewrite (lane_some _ _ _ Hz) /shuffled.
+      destruct (count l - nat_of p)%nat eqn:Ec.
+      + rewrite lookup_app_r in Hab; [|rewrite vlanes_length; lia].
+        rewrite vlanes_length in Hab. by rewrite (lane_some _ _ _ Hab).
+      + rewrite lookup_app_l in Hab; [|rewrite vlanes_length; lia].
+        by rewrite (lane_some _ _ _ Hab).
+  Qed.
+
+  (** *** Lanes in memory *)
+
+  (** [Integer(sign, width)] in memory. *)
+  Definition integer_ty (s : sign) (w : width) : type Σ :=
+    types.integer (signed_of s) (width_bytes_of w) (width_align w).
+
+  (** The content of each cell, as the functions of [simd.lus] read it. *)
+  Definition contents_of {s w} (cells : list (content (integer_ty s w))) :
+      list (option Z) :=
+    content_option (T := integer_ty s w) <$> cells.
+
+  (** The address of cell [i + j] is [j] cells past that of cell [i]. *)
+  Local Lemma lane_address {s w} a i j :
+    at_cell (integer_ty s w) a i >> (j * width_bytes_of w)%nat =
+    at_cell (integer_ty s w) a (i + j).
+  Proof.
+    rewrite /at_cell shift_lblock_assoc.
+    assert (ty_size (integer_ty s w) = width_bytes_of w) as -> by done.
+    f_equal. nia.
+  Qed.
+
+  (** A cell of the range a load reads is full. *)
+  Local Lemma filled_cell {s w} l (cells : list (content (integer_ty s w))) i j :
+    (i + count l ≤ length cells)%nat → (j < count l)%nat →
+    ty_filled (array (integer_ty s w) (count l)) (take (count l) (drop i cells)) →
+    ∃ z, cells !! (i + j)%nat = Some (Init z).
+  Proof.
+    intros Hlen Hj Hf.
+    assert (take (count l) (drop i cells) !! j = cells !! (i + j)%nat) as Hl.
+    { rewrite lookup_take_lt; [|lia]. by rewrite lookup_drop. }
+    destruct (lookup_lt_is_Some_2 cells (i + j)) as [c Hc]; [lia|].
+    rewrite Hc in Hl. destruct (Forall_lookup_1 _ _ _ _ Hf Hl) as (z & -> & _).
+    by exists z.
+  Qed.
+
+  (** The arguments of a call, run in order, each with [P], which it gives
+      back. *)
+  Local Lemma lanes_args_frame {s w} (P : vProp) (k : val) (vl : list val)
+      (es : list expr) (R : nat → integer s w → Prop) tid E Φ :
+    (∀ i e Ψ, es !! i = Some e →
+      P ⊢ (∀ r : integer s w, ⌜R i r⌝ -∗ P -∗ Ψ #(int_of r)) -∗ vlwp tid E e Ψ) →
+    P -∗
+    (∀ rs : list (integer s w),
+      ⌜length rs = length es ∧ ∀ i r, rs !! i = Some r → R i r⌝ -∗ P -∗
+      vlwp tid E (App (of_val k) ((of_val <$> vl) ++
+        ((λ x : integer s w, #(int_of x))%E <$> rs))) Φ) -∗
+    vlwp tid E (App (of_val k) ((of_val <$> vl) ++ es)) Φ.
+  Proof.
+    revert vl R Φ. induction es as [|e es IH]; intros vl R Φ He.
+    { iIntros "HP H". iApply ("H" $! [] with "[%] HP"). split; [done|].
+      intros ??; rewrite lookup_nil; done. }
+    iIntros "HP H". iApply (vlwp_bind [AppRCtx k vl es] tid E e).
+    iApply (He 0%nat with "HP"); [done|]. iIntros (r Hr) "HP". simpl.
+    assert ((of_val <$> vl) ++ Lit (LitInt (int_of r)) :: es =
+            (of_val <$> (vl ++ [LitV (LitInt (int_of r))])) ++ es) as ->.
+    { by rewrite fmap_app -app_assoc. }
+    iApply (IH _ (λ i, R (S i)) with "HP [H]").
+    { intros i e' Ψ Hi. by apply He. }
+    iIntros (rs [Hl Hrs]) "HP". rewrite fmap_app -app_assoc /=.
+    iApply ("H" $! (r :: rs) with "[%] HP").
+    split; [simpl; lia|]. intros [|i] x Hx; simplify_eq/=; [done|]. by apply Hrs.
+  Qed.
+
+  Local Lemma lanes_spec_frame {s w l} (P : vProp) (k : val) (es : list expr)
+      (R : nat → integer s w → Prop) tid E Φ :
+    length es = count l →
+    (∀ i e Ψ, es !! i = Some e →
+      P ⊢ (∀ r : integer s w, ⌜R i r⌝ -∗ P -∗ Ψ #(int_of r)) -∗ vlwp tid E e Ψ) →
+    P -∗
+    (∀ v : vector s w l, ⌜∀ i x, vlanes v !! i = Some x → R i x⌝ -∗ P -∗
+      vlwp tid E (App (of_val k) (words v)) Φ) -∗
+    vlwp tid E (App (of_val k) es) Φ.
+  Proof.
+    iIntros (Hl He) "HP H".
+    iApply (lanes_args_frame P k [] es R with "HP [H]"); [done|].
+    iIntros (rs [Hrs HR]) "HP".
+    iApply ("H" $! (vector_of (l := l) rs ltac:(lia)) with "[%] HP"). done.
+  Qed.
+
+  (** One lane: the cell [m] of the array, read at any part. *)
+  Local Lemma load_lane_spec {s w} n a (cells : list (content (integer_ty s w))) q m z
+      tid E Ψ :
+    ↑histN ⊆ E → cells !! m = Some (Init z) →
+    access (array (integer_ty s w) n) a (Init cells) q ⊢
+    (∀ r : integer s w, ⌜pattern r = z `mod` pow2_bits w⌝ -∗
+      access (array (integer_ty s w) n) a (Init cells) q -∗ Ψ #(int_of r)) -∗
+    vlwp tid E (load_lane s w (at_cell (integer_ty s w) a m)) Ψ.
+  Proof.
+    iIntros (? Hm) "H Post".
+    iDestruct (array_acc _ _ _ _ _ m (Init z) Hm with "H") as "[Hi Hclose]".
+    pose proof (width_bytes_pow w) as Hb.
+    pose proof (pow2_bits_high w). pose proof (int_high_pos w).
+    destruct s; cbn [load_lane wrap].
+    - iApply vlwp_base; [done|].
+      iApply (read_integer false (width_bytes_of w) (width_align w) with "Hi"); [done|].
+      iIntros "!> Hi". iSpecialize ("Hclose" with "Hi"). rewrite list_insert_id //.
+      assert (in_range Unsigned w (z `mod` 256 ^ Z.of_nat (width_bytes_of w))) as Hr.
+      { rewrite /in_range Hb /=. apply Z.mod_pos_bound. lia. }
+      iApply ("Post" $! (integer_of _ Hr) with "[%] Hclose").
+      rewrite /pattern. cbn [int_of integer_of]. rewrite Hb. apply Zmod_mod.
+    - vlwp_bind (load_int _). iApply vlwp_base; [done|].
+      iApply (read_integer true (width_bytes_of w) (width_align w) with "Hi"); [done|].
+      iIntros "!> Hi". iSpecialize ("Hclose" with "Hi"). rewrite list_insert_id //.
+      vlwp_op. vlwp_op. vlwp_op. iApply (vlwp_value _ _ _ (LitV _)).
+      iApply ("Post" $! (integer_of _ (wrap_z_range Signed w
+        (z `mod` 256 ^ Z.of_nat (width_bytes_of w)))) with "[%] Hclose").
+      rewrite /pattern. cbn [int_of integer_of]. rewrite wrap_z_mod Hb. apply Zmod_mod.
+  Qed.
+
+  Lemma vector_load_lanes_spec {s w} l n (a : loc)
+      (cells : list (content (integer_ty s w))) (q : Qp) (i : integer Unsigned W64)
+      ok tid E Φ :
+    ↑histN ⊆ E →
+    (nat_of i + count l ≤ n)%nat →
+    ty_filled (array (integer_ty s w) (count l)) (take (count l) (drop (nat_of i) cells)) →
+    access (array (integer_ty s w) n) a (Init cells) q -∗
+    (∀ v : vector s w l,
+      ⌜∀ j, (j < count l)%nat →
+        lane v j = cell_bits s w (content_at (contents_of cells) (nat_of i + j))⌝ -∗
+      access (array (integer_ty s w) n) a (Init cells) q -∗
+      vlwp tid E (App (of_val ok) (words v)) Φ) -∗
+    vlwp tid E (vector_load_lanes s w (count l) (at_cell (integer_ty s w) a (nat_of i)) ok) Φ.
+  Proof.
+    iIntros (? Hfit Hfull) "H Post".
+    iDestruct (access_array_len with "H") as %Hn.
+    rewrite /vector_load_lanes.
+    iApply (lanes_spec_frame (l := l) (access (array (integer_ty s w) n) a (Init cells) q)
+      ok _ (λ j (r : integer s w), ∀ z : Z,
+        cells !! (nat_of i + j)%nat = Some (Init z : content (integer_ty s w)) →
+        pattern r = z `mod` pow2_bits w)
+      with "H [Post]").
+    - by rewrite length_fmap length_seq.
+    - intros j e Ψ He. apply list_lookup_fmap_Some in He as (j' & -> & Hj).
+      apply lookup_seq in Hj as [-> Hj]. rewrite Nat.add_0_l.
+      destruct (filled_cell l cells (nat_of i) j) as [z Hz]; [lia|done|done|].
+      rewrite lane_address. iIntros "H Post".
+      iApply (load_lane_spec n a cells q (nat_of i + j) z with "H"); [done..|].
+      iIntros (r Hr) "H". iApply ("Post" with "[%] H").
+      intros z' Hz'. rewrite Hz in Hz'. by simplify_eq.
+    - iIntros (v Hv) "H". iApply ("Post" with "[%] H"). intros j Hj.
+      destruct (lane_below v j Hj) as [x Hx].
+      destruct (filled_cell l cells (nat_of i) j) as [z Hz]; [lia|done|done|].
+      assert (content_at (contents_of cells) (nat_of i + j) =
+        Some z) as ->.
+      { by rewrite content_at_lookup /contents_of list_lookup_fmap Hz. }
+      rewrite (lane_some _ _ _ Hx) /cell_bits. by rewrite (Hv _ _ Hx z Hz).
+  Qed.
+
+  (** The aligned form is the same program: the machine has no alignment.
+      [multiple] and [aligned] are not used. *)
+  Lemma vector_load_lanes_aligned_spec {s w} l n (a : loc)
+      (cells : list (content (integer_ty s w))) (q : Qp) (i : integer Unsigned W64)
+      ok tid E Φ :
+    ↑histN ⊆ E →
+    (nat_of i + count l ≤ n)%nat →
+    (nat_of i `mod` count l = 0)%nat →
+    vector_aligned w l a →
+    ty_filled (array (integer_ty s w) (count l)) (take (count l) (drop (nat_of i) cells)) →
+    access (array (integer_ty s w) n) a (Init cells) q -∗
+    (∀ v : vector s w l,
+      ⌜∀ j, (j < count l)%nat →
+        lane v j = cell_bits s w (content_at (contents_of cells) (nat_of i + j))⌝ -∗
+      access (array (integer_ty s w) n) a (Init cells) q -∗
+      vlwp tid E (App (of_val ok) (words v)) Φ) -∗
+    vlwp tid E (vector_load_lanes s w (count l) (at_cell (integer_ty s w) a (nat_of i)) ok) Φ.
+  Proof. intros ?? _ _ ?. by apply vector_load_lanes_spec. Qed.
+
+  (** The content a store leaves in a cell: the word of the lane. *)
+  Definition lane_cell {s w} (x : integer s w) : content (integer_ty s w) := Init (int_of x).
+
+  (** The cells from [m] on, of the words of [ys]. *)
+  Local Lemma insert_range {A} (cs : list A) m y (ys : list A) :
+    (m < length cs)%nat →
+    take (S m) (<[m := y]> cs) ++ ys ++ drop (S m + length ys) (<[m := y]> cs) =
+    take m cs ++ (y :: ys) ++ drop (m + S (length ys)) cs.
+  Proof.
+    intros Hm. destruct (lookup_lt_is_Some_2 cs m Hm) as [c Hc].
+    rewrite take_insert_lt; [|lia]. rewrite (take_S_r _ _ _ Hc).
+    rewrite insert_app_r_alt; [|rewrite length_take; lia].
+    rewrite length_take Nat.min_l; [|lia]. rewrite Nat.sub_diag /=.
+    rewrite drop_insert_lt; [|lia]. rewrite -app_assoc /=.
+    by rewrite Nat.add_succ_r.
+  Qed.
+
+  Local Lemma stores_from_spec {s w} n (a : loc) (cells : list (content (integer_ty s w)))
+      (i j : nat) (xs : list (integer s w)) tid E Φ :
+    ↑histN ⊆ E → (i + j + length xs ≤ n)%nat →
+    access (array (integer_ty s w) n) a (Init cells) 1 -∗
+    (access (array (integer_ty s w) n) a
+      (Init (take (i + j) cells ++ (lane_cell <$> xs) ++ drop (i + j + length xs) cells)) 1 -∗
+      Φ #☠) -∗
+    vlwp tid E (stores_from (width_bytes_of w) (at_cell (integer_ty s w) a i) j
+      ((λ x : integer s w, #(int_of x))%E <$> xs)) Φ.
+  Proof.
+    iIntros (? Hfit) "H Post".
+    iInduction xs as [|x xs IH] forall (j cells Hfit).
+    { iApply (vlwp_value _ _ _ (LitV _)). iApply "Post".
+      rewrite /= Nat.add_0_r take_drop. iExact "H". }
+    iDestruct (access_array_len with "H") as %Hn. simpl in Hfit.
+    destruct (lookup_lt_is_Some_2 cells (i + j)) as [c Hc]; [lia|].
+    set (rest := stores_from (width_bytes_of w) (at_cell (integer_ty s w) a i) (S j)
+      ((λ x : integer s w, #(int_of x))%E <$> xs)).
+    assert (Closed [] rest) as Hrest.
+    { apply stores_from_closed. apply Forall_fmap, Forall_true. intros y. done. }
+    rewrite fmap_cons. cbn [stores_from]. fold rest.
+    iApply (vlwp_bind [AppRCtx (@RecV BAnon [BAnon] rest Hrest) [] []]).
+    iDestruct (array_acc _ _ _ _ _ (i + j)%nat c Hc with "H") as "[Hi Hclose]".
+    rewrite lane_address. iApply vlwp_base; [done|].
+    iApply (write_integer (signed_of s) (width_bytes_of w) (width_align w) with "Hi");
+      [done|by apply in_width_range, int_range|].
+    iIntros "!> Hi". iSpecialize ("Hclose" with "Hi"). simpl. vlwp_seq.
+    iApply ("IH" $! (S j) (<[(i + j)%nat := lane_cell x]> cells) with "[%] Hclose");
+      [lia|].
+    iIntros "H". iApply "Post".
+    assert (take (i + S j) (<[(i + j)%nat := lane_cell x]> cells) ++ (lane_cell <$> xs) ++
+      drop (i + S j + length xs) (<[(i + j)%nat := lane_cell x]> cells) =
+      take (i + j) cells ++ (lane_cell <$> x :: xs) ++
+      drop (i + j + length (x :: xs)) cells) as Heq.
+    { rewrite fmap_cons. cbn [length].
+      replace (i + S j)%nat with (S (i + j)) by lia.
+      replace (S (i + j) + length xs)%nat with (S (i + j) + length (lane_cell <$> xs))%nat
+        by (rewrite length_fmap; lia).
+      rewrite insert_range; [|lia]. by rewrite length_fmap. }
+    rewrite -Heq. iExact "H".
+  Qed.
+
+  Lemma vector_store_lanes_spec {s w l} n (a : loc)
+      (cells : list (content (integer_ty s w))) (i : integer Unsigned W64)
+      (v : vector s w l) tid E Φ :
+    ↑histN ⊆ E →
+    (nat_of i + count l ≤ n)%nat →
+    access (array (integer_ty s w) n) a (Init cells) 1 -∗
+    (∀ written : list (content (integer_ty s w)),
+      ⌜ty_wf (array (integer_ty s w) (count l)) written ∧
+       ty_filled (array (integer_ty s w) (count l)) written ∧
+       ∀ j, (j < count l)%nat →
+         cell_bits s w (content_at (contents_of written) j) = lane v j⌝ -∗
+      access (array (integer_ty s w) n) a
+        (Init (take (nat_of i) cells ++ written ++ drop (nat_of i + count l) cells)) 1 -∗
+      Φ #☠) -∗
+    vlwp tid E (vector_store_lanes w (at_cell (integer_ty s w) a (nat_of i)) (words v)) Φ.
+  Proof.
+    iIntros (? Hfit) "H Post". rewrite /vector_store_lanes /words.
+    iApply (stores_from_spec n a cells (nat_of i) 0 (vlanes v) with "H");
+      [done|rewrite vlanes_length; lia|].
+    rewrite Nat.add_0_r vlanes_length. iIntros "H".
+    iApply ("Post" $! (lane_cell <$> vlanes v) with "[%] H").
+    split; [|split].
+    - split; [by rewrite length_fmap vlanes_length|].
+      apply Forall_fmap, Forall_forall. intros x _.
+      apply in_width_range, int_range.
+    - apply Forall_fmap, Forall_forall. intros x _. exists (int_of x). by split.
+    - intros j Hj. destruct (lane_below v j Hj) as [x Hx].
+      assert (content_at (contents_of (lane_cell <$> vlanes v)) j =
+        Some (int_of x)) as ->.
+      { by rewrite content_at_lookup /contents_of !list_lookup_fmap Hx. }
+      by rewrite (lane_some _ _ _ Hx).
+  Qed.
+
+  (** The aligned form is the same program. [multiple] and [aligned] are not
+      used. *)
+  Lemma vector_store_lanes_aligned_spec {s w l} n (a : loc)
+      (cells : list (content (integer_ty s w))) (i : integer Unsigned W64)
+      (v : vector s w l) tid E Φ :
+    ↑histN ⊆ E →
+    (nat_of i + count l ≤ n)%nat →
+    (nat_of i `mod` count l = 0)%nat →
+    vector_aligned w l a →
+    access (array (integer_ty s w) n) a (Init cells) 1 -∗
+    (∀ written : list (content (integer_ty s w)),
+      ⌜ty_wf (array (integer_ty s w) (count l)) written ∧
+       ty_filled (array (integer_ty s w) (count l)) written ∧
+       ∀ j, (j < count l)%nat →
+         cell_bits s w (content_at (contents_of written) j) = lane v j⌝ -∗
+      access (array (integer_ty s w) n) a
+        (Init (take (nat_of i) cells ++ written ++ drop (nat_of i + count l) cells)) 1 -∗
+      Φ #☠) -∗
+    vlwp tid E (vector_store_lanes w (at_cell (integer_ty s w) a (nat_of i)) (words v)) Φ.
+  Proof. intros ?? _ _. by apply vector_store_lanes_spec. Qed.
+
+  (** *** The bytes of the cells *)
+
+  (** Cells that hold the lanes of a vector, lane 0 first, have the bytes of
+      the vector: a store gives such cells, and a load reads them. *)
+  Lemma vector_bytes_cells {s w l} (v : vector s w l)
+      (cells : list (content (integer_ty s w))) :
+    length cells = count l →
+    ty_filled (array (integer_ty s w) (count l)) cells →
+    (∀ j, (j < count l)%nat →
+      cell_bits s w (content_at (contents_of cells) j) = lane v j) →
+    ty_bytes (array (integer_ty s w) (count l)) cells = Some <$> vector_bytes v.
+  Proof.
+    intros Hlen Hf Hs.
+    assert (∀ j c x, cells !! j = Some c → vlanes v !! j = Some x →
+      content_bytes (integer_ty s w) c = Some <$> integer_bytes x) as Hc.
+    { intros j c x Hc Hx.
+      assert (j < count l)%nat as Hj by (rewrite -Hlen; by eapply lookup_lt_Some).
+      destruct (Forall_lookup_1 _ _ _ _ Hf Hc) as (z & -> & _).
+      specialize (Hs j Hj).
+      assert (content_at (contents_of cells) j = Some z) as Hz.
+      { by rewrite content_at_lookup /contents_of list_lookup_fmap Hc. }
+      rewrite Hz (lane_some _ _ _ Hx) /cell_bits in Hs.
+      rewrite (num_bytes_pattern x z); [done|].
+      pose proof (pow2_bits_high w). pose proof (int_high_pos w).
+      pose proof (pattern_bound x). pose proof (Z.mod_pos_bound z (pow2_bits w) ltac:(lia)).
+      lia. }
+    change (ty_bytes (array (integer_ty s w) (count l)) cells)
+      with (array_bytes (integer_ty s w) cells).
+    rewrite /vector_bytes. pose proof (vlanes_length v) as Hv. rewrite -Hv in Hlen.
+    clear Hs Hf Hv. revert Hc Hlen. generalize (vlanes v) as xs.
+    induction cells as [|c cells IH]; intros [|x xs] Hc Hlen; simpl in Hlen;
+      try done; try lia.
+    rewrite fmap_cons. cbn [array_bytes concat].
+    rewrite fmap_app (Hc 0%nat c x) //. f_equal.
+    apply IH; [|lia]. intros j. apply (Hc (S j)).
+  Qed.
+
+  (** So their bytes are the digits of [vector_bits]. *)
+  Lemma vector_bytes_cells_digits {s w l} (v : vector s w l)
+      (cells : list (content (integer_ty s w))) :
+    length cells = count l →
+    ty_filled (array (integer_ty s w) (count l)) cells →
+    (∀ j, (j < count l)%nat →
+      cell_bits s w (content_at (contents_of cells) j) = lane v j) →
+    ty_bytes (array (integer_ty s w) (count l)) cells =
+    Some <$> digits (vector_bits v (count l)) (count l * width_bytes_of w).
+  Proof. intros. rewrite -vector_bytes_digits. by apply vector_bytes_cells. Qed.
+
+  (** The cells a load reads, lane 0 at cell [i]. *)
+  Lemma load_lanes_bytes {s w l} (v : vector s w l)
+      (cells : list (content (integer_ty s w))) (i : nat) :
+    (i + count l ≤ length cells)%nat →
+    ty_filled (array (integer_ty s w) (count l)) (take (count l) (drop i cells)) →
+    (∀ j, (j < count l)%nat →
+      lane v j = cell_bits s w (content_at (contents_of cells) (i + j))) →
+    ty_bytes (array (integer_ty s w) (count l)) (take (count l) (drop i cells)) =
+    Some <$> vector_bytes v.
+  Proof.
+    intros Hlen Hf Hs. apply vector_bytes_cells; [rewrite length_take length_drop; lia|done|].
+    intros j Hj. rewrite Hs // !content_at_lookup /contents_of !list_lookup_fmap.
+    rewrite lookup_take_lt; [|lia]. by rewrite lookup_drop.
+  Qed.
+
+  (** The cells a store writes. *)
+  Lemma store_lanes_bytes {s w l} (v : vector s w l)
+      (written : list (content (integer_ty s w))) :
+    ty_wf (array (integer_ty s w) (count l)) written →
+    ty_filled (array (integer_ty s w) (count l)) written →
+    (∀ j, (j < count l)%nat →
+      cell_bits s w (content_at (contents_of written) j) = lane v j) →
+    ty_bytes (array (integer_ty s w) (count l)) written = Some <$> vector_bytes v.
+  Proof. intros [Hlen _] ??. by apply vector_bytes_cells. Qed.
 End simd.

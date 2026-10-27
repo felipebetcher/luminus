@@ -364,12 +364,23 @@ Print Assumptions simd.vector_reduce_or_spec.
 Print Assumptions simd.vector_reduce_xor_spec.
 Print Assumptions simd.vector_reduce_min_spec.
 Print Assumptions simd.vector_reduce_max_spec.
+Print Assumptions simd.vector_shuffle_spec.
+Print Assumptions simd.vector_load_lanes_spec.
+Print Assumptions simd.vector_load_lanes_aligned_spec.
+Print Assumptions simd.vector_store_lanes_spec.
+Print Assumptions simd.vector_store_lanes_aligned_spec.
 Print Assumptions simd.value_of_pattern.
 Print Assumptions simd.pattern_inj.
 Print Assumptions simd.int_floor_div.
 Print Assumptions simd.top_set_high.
 Print Assumptions simd.vector_bytes_length.
 Print Assumptions simd.vector_bytes_digits.
+Print Assumptions simd.indices_below_lookup.
+Print Assumptions simd.num_bytes_pattern.
+Print Assumptions simd.vector_bytes_cells.
+Print Assumptions simd.vector_bytes_cells_digits.
+Print Assumptions simd.load_lanes_bytes.
+Print Assumptions simd.store_lanes_bytes.
 
 (** The bytes of an integer, of [std/bytes.lus]. *)
 Print Assumptions widths.nat_low_byte.
