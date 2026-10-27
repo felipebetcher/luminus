@@ -43,6 +43,7 @@ pub mod statics;
 pub mod strict;
 pub mod typing;
 pub mod value;
+pub mod vectors;
 
 use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};

@@ -1086,8 +1086,12 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 }
                 self.count(scope, form, scale)
             }
-            // A float literal uses nothing (`lang.md` 2.11).
-            Term::Proj(..) if crate::floats::is_literal_term(self.kernel, term) => {
+            // A float literal uses nothing (`lang.md` 2.11), and neither does
+            // a vector constant (`lang.md` 2.15).
+            Term::Proj(..)
+                if crate::floats::is_literal_term(self.kernel, term)
+                    || crate::vectors::is_value_term(self.kernel, term) =>
+            {
                 Ok(Flow::empty())
             }
             Term::Var(_) | Term::Proj(..) => match self.root(scope, term, at)? {

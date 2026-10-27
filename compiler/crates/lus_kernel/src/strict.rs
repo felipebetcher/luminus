@@ -370,8 +370,19 @@ fn same_form<S: Terms>(
         let floats = waits(&other)
             && crate::floats::is_literal(kernel, &one)?
             && crate::floats::is_literal(kernel, &other)?;
+        // A vector constant is the calls of `splat` and `insert` it is
+        // written as, and is a value form all the same (`lang.md` 2.15): two
+        // are one vector when their keys, lanes and items are, whatever proof
+        // each `inside` holds.
+        let vector = match waits(&other) {
+            true => apart(kernel, |kernel| crate::vectors::constant(kernel, &other))?,
+            false => None,
+        };
         let equal = match (one.kind(), other.kind()) {
             _ if addresses || floats => converts(kernel, cx, &one, &other)?,
+            _ if vector.is_some() => {
+                apart(kernel, |kernel| crate::vectors::constant(kernel, &one))? == vector
+            }
             (ValueKind::Integer(s, a), ValueKind::Integer(t, b)) => s == t && a == b,
             (ValueKind::Nat(a), ValueKind::Nat(b)) => a == b,
             (ValueKind::Str(a), ValueKind::Str(b)) => a == b,
@@ -1296,10 +1307,13 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                     _ => false,
                 };
                 // The field `x` of a float literal call is the float literal
-                // (`lang.md` 2.11).
+                // (`lang.md` 2.11), and the field of a call of `splat` or
+                // `insert` of value form is a vector constant (`lang.md`
+                // 2.15).
                 let literal = !full
                     && apart(self.kernel, |kernel| {
-                        crate::floats::is_literal_call(kernel, &value)
+                        Ok(crate::floats::is_literal_call(kernel, &value)?
+                            || crate::vectors::is_value_call(kernel, &value)?)
                     })?;
                 if !full && !literal && symbol(&value).is_none() {
                     return Ok(Next::Stuck(self.head(&value)));
@@ -1471,6 +1485,23 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             ));
             if apart(self.kernel, |kernel| {
                 crate::floats::is_literal_call(kernel, &call)
+            })? {
+                self.tick()?;
+                return Ok(Next::Go(Control::Return(call)));
+            }
+        }
+        // `splat` and `insert` on closed operands of value form give a vector
+        // constant: the call is its own value, and one step (`lang.md`
+        // 2.15). On any other operands each is an extern with no equation.
+        if Some(id) == builtins.global(Known::SimdSplat)
+            || Some(id) == builtins.global(Known::SimdInsert)
+        {
+            let call = Value::new(ValueKind::Global(
+                id,
+                few![Elim::App(args.iter().cloned().collect())],
+            ));
+            if apart(self.kernel, |kernel| {
+                crate::vectors::is_value_call(kernel, &call)
             })? {
                 self.tick()?;
                 return Ok(Next::Go(Control::Return(call)));
@@ -1813,6 +1844,11 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 // field `x` of it (`lang.md` 2.11).
                 _ if apart(self.kernel, |kernel| {
                     crate::floats::is_literal(kernel, &value)
+                })? => {}
+                // A vector constant: a call of `splat` or `insert` of value
+                // form, or its field (`lang.md` 2.15).
+                _ if apart(self.kernel, |kernel| {
+                    crate::vectors::is_value(kernel, &value)
                 })? => {}
                 // A local function, which captures no runtime variable.
                 ValueKind::Fix(id, _, spine)

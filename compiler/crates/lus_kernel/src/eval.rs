@@ -2085,42 +2085,6 @@ fn is_lane<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     kernel.signature.builtins().global(Known::SimdLane) == Some(id)
 }
 
-/// A vector `splat` or `insert` gave: `splat(sign, width, lanes, x).v` or
-/// `insert(sign, width, lanes, v, k, x, inside).result`, read by its parts.
-struct VectorCall<'a> {
-    sign: &'a Value,
-    width: &'a Value,
-    lanes: &'a Value,
-    x: &'a Value,
-    /// The `v` and the `k` of an `insert`.
-    over: Option<(&'a Value, &'a Value)>,
-}
-
-impl<'a> VectorCall<'a> {
-    fn read(value: &'a Value, splat: GlobalId, insert: GlobalId) -> Option<Self> {
-        let ValueKind::Global(head, spine) = value.kind() else {
-            return None;
-        };
-        let [Elim::App(args), Elim::Proj(0)] = spine.as_slice() else {
-            return None;
-        };
-        let (sign, width, lanes, x, over) = match args.as_slice() {
-            [sign, width, lanes, x] if *head == splat => (sign, width, lanes, x, None),
-            [sign, width, lanes, v, k, x, _] if *head == insert => {
-                (sign, width, lanes, x, Some((v, k)))
-            }
-            _ => return None,
-        };
-        Some(VectorCall {
-            sign,
-            width,
-            lanes,
-            x,
-            over,
-        })
-    }
-}
-
 /// A call `lane(sign, width, lanes, v, i)` at a closed `i`, computed on what
 /// `splat` and `insert` give, by their statements (`lang.md` 2.10):
 ///
@@ -2177,7 +2141,7 @@ fn lane_rule<S: Terms>(
     let mut passed = false;
     let computed = loop {
         let read = whnf(kernel, &at)?;
-        let Some(given) = VectorCall::read(&read, splat, insert) else {
+        let Some(given) = crate::vectors::VectorCall::read(&read, splat, insert) else {
             break passed.then(|| lane_of(&read));
         };
         let below = match crate::size::lane_count(kernel, given.lanes)? {
