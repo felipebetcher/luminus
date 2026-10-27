@@ -234,3 +234,27 @@ fn a_call_through_a_function_value_held_at_zero_is_no_mention_of_an_action() {
         "{wrong:?}"
     );
 }
+
+#[test]
+fn a_field_of_an_instance_that_gives_a_type_stands_in_a_type_beside_an_action() {
+    // `lang.md` 1.3, rule 6: an instance is a value form, and its projection
+    // is the one field. `kinds.Held(n)` is `Tok(n)` in the type of `spend`,
+    // though `kinds` also holds `take_tok`, an action.
+    let text = "Tok = tracked type (n: u64) { Tok };\n\
+                Ops = * type {\n\
+                \x20   Ops(\n\
+                \x20       Held: function (n: u64) -> tracked Type,\n\
+                \x20       take: function (n: u64, tok: Held(n)) -> u64,\n\
+                \x20   ),\n\
+                };\n\
+                take_tok = function (n: u64, tok: Tok(n)) -> u64 {\n\
+                \x20   .Tok = tok;\n\
+                \x20   n\n\
+                };\n\
+                kinds: Ops = .Ops(take = take_tok);\n\
+                spend = function (n: u64, tok: kinds.Held(n)) -> u64 {\n\
+                \x20   kinds.take(n)\n\
+                };\n";
+    let refused = kernel_says("projection", text, &["kinds", "spend"], &|_, _, _| {});
+    assert_eq!(refused, Vec::new());
+}

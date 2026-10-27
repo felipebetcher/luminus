@@ -292,6 +292,16 @@ fn holds_action<S: Terms>(
                 }
                 continue;
             }
+            // A field read off a global that is a constructor written out is
+            // that field: an instance of a trait is a value form, and its
+            // projection reduces to the one field (rule 6 of `lang.md` 1.3).
+            // `of_file.Open(file)` names no `read` of `of_file`.
+            Term::Proj(base, field, _) => {
+                if let Some(picked) = field_of_global(kernel, base, field) {
+                    todo.push((picked, Lvl(0), 0));
+                    continue;
+                }
+            }
             // The checker runs the term of a `const`: the body holds its value
             // form only (`lang.md` 2.15).
             Term::Const(_, form) => {
@@ -311,6 +321,29 @@ fn holds_action<S: Terms>(
         }
     }
     Ok(false)
+}
+
+/// The term of field `field` of the global `base` names, where the body of
+/// that global is a constructor applied to every field; `None` for any other
+/// base.
+fn field_of_global<S: Terms>(kernel: &Kernel<'_, S>, base: TermId, field: u32) -> Option<TermId> {
+    let store = kernel.store;
+    let Some(Term::Global(id)) = store.term(base) else {
+        return None;
+    };
+    let body = kernel.signature.global(id)?.body?;
+    let Some(Term::App(head, args)) = store.term(body) else {
+        return None;
+    };
+    let Some(Term::Ctor(ctor)) = store.term(head) else {
+        return None;
+    };
+    let (params, fields) = crate::eval::ctor_shape(kernel, ctor)?;
+    let args = store.terms(args);
+    if args.len() != params + fields {
+        return None;
+    }
+    args.get(params + field as usize).copied()
 }
 
 /// True when the value of a closed argument holds an action as it
