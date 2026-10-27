@@ -750,4 +750,342 @@ Proof.
   rewrite E. apply bits_of_binary_float_of_bits. exact R.
 Qed.
 
+(** * The outcomes of the arithmetic, as [floats.lus] writes them *)
+
+Inductive Class := CNan | CInfinite | CZero | CSubnormal | CNormal.
+
+Definition class_of (b : Z) : Class :=
+  if Z.eqb (exponent_field b) 0 then
+    (if Z.eqb (fraction_field b) 0 then CZero else CSubnormal)
+  else if Z.leb exponent_top (exponent_field b) then
+    (if Z.eqb (fraction_field b) 0 then CInfinite else CNan)
+  else CNormal.
+
+Inductive Outcome := Bits (n : Z) | Nan.
+
+(** [Gives]: the bits an outcome says, or any NaN. *)
+Definition Gives (o : Outcome) (b : Z) : Prop :=
+  match o with
+  | Bits n => b = n
+  | Nan => class_of b = CNan
+  end.
+
+Definition sign_xor (a b : Z) : Z := (sign_bit a + sign_bit b) mod 2.
+Definition zero_of (sign : Z) : Z := sign * sign_place.
+Definition infinity_of (sign : Z) : Z := sign * sign_place + exponent_top * 2 ^ mw.
+
+Definition nearest (sign n d : Z) : Outcome :=
+  if Z.eqb n 0 then Bits (zero_of sign) else Bits (round_fraction Nearest n d).
+
+Definition finite_class (c : Class) : bool :=
+  match c with CNan | CInfinite => false | _ => true end.
+
+Definition sum_outcome (a b : Z) : Outcome :=
+  match class_of a with
+  | CNan => Nan
+  | CInfinite =>
+      match class_of b with
+      | CNan => Nan
+      | CInfinite => if Z.eqb (sign_xor a b) 0 then Bits a else Nan
+      | _ => Bits a
+      end
+  | _ =>
+      match class_of b with
+      | CNan => Nan
+      | CInfinite => Bits b
+      | _ =>
+          nearest (sign_bit a * sign_bit b)
+            (value_top a * value_bottom b + value_top b * value_bottom a)
+            (value_bottom a * value_bottom b)
+      end
+  end.
+
+Definition difference_outcome (a b : Z) : Outcome :=
+  sum_outcome a ((b + sign_place) mod 2 ^ (mw + ew + 1)).
+
+(** ** The classes of the bits are the shapes of Flocq's float *)
+
+Lemma range_split b :
+  0 <= b < 2 ^ (mw + ew + 1) -> sign_bit b = 0 \/ sign_bit b = 1.
+Proof.
+  intros Hb. unfold sign_bit. rewrite sign_place_split.
+  replace (2 ^ (mw + ew + 1)) with (2 * (2 ^ ew * 2 ^ mw)) in Hb
+    by (rewrite !Z.pow_add_r by lia; lia).
+  assert (b / (2 ^ ew * 2 ^ mw) < 2) by (apply Z.div_lt_upper_bound; lia).
+  pose proof (Z.div_pos b (2 ^ ew * 2 ^ mw) ltac:(lia) ltac:(lia)). lia.
+Qed.
+
+Lemma fields_bound b :
+  0 <= b -> exponent_field b < 2 ^ ew /\ 0 <= fraction_field b < 2 ^ mw.
+Proof.
+  intros Hb. rewrite exponent_field_split by lia. split.
+  - apply Z.mod_pos_bound; lia.
+  - apply Z.mod_pos_bound; lia.
+Qed.
+
+Lemma class_finite b :
+  0 <= b -> finite_class (class_of b) = true -> Finite b.
+Proof.
+  intros Hb. unfold class_of, Finite.
+  destruct (fields_bound b Hb) as [E _].
+  assert (2 <= 2 ^ ew) by (apply (Z.pow_le_mono_r 2 1 ew); lia).
+  destruct (Z.eqb_spec (exponent_field b) 0); [intros _; unfold exponent_top; lia|].
+  destruct (Z.leb_spec exponent_top (exponent_field b));
+    [intros C; destruct (Z.eqb (fraction_field b) 0); discriminate|intros _; lia].
+Qed.
+
+Lemma of_bits_nan b :
+  0 <= b < 2 ^ (mw + ew + 1) -> class_of b = CNan ->
+  is_nan prec emax (of_bits b) = true.
+Proof.
+  intros Hb C. unfold class_of in C.
+  destruct (fields_bound b ltac:(lia)) as [E Fr].
+  destruct (Z.eqb_spec (exponent_field b) 0) as [E0|E0]; [destruct (Z.eqb _ 0); discriminate|].
+  destruct (Z.leb_spec exponent_top (exponent_field b)) as [T|T]; [|discriminate].
+  destruct (Z.eqb_spec (fraction_field b) 0) as [F0|F0]; [discriminate|].
+  unfold binary_float_of_bits. rewrite is_nan_FF2B.
+  unfold binary_float_of_bits_aux, split_bits.
+  rewrite <- (exponent_field_split b) by lia. fold (fraction_field b).
+  assert (Etop : exponent_field b = 2 ^ ew - 1) by (unfold exponent_top in T; lia).
+  rewrite (proj2 (Z.eqb_neq (exponent_field b) 0)) by lia.
+  rewrite Etop, Z.eqb_refl.
+  destruct (fraction_field b) as [|pl|pl] eqn:P; [lia|reflexivity|lia].
+Qed.
+
+Lemma of_bits_infinity b :
+  0 <= b < 2 ^ (mw + ew + 1) -> class_of b = CInfinite ->
+  of_bits b = @B754_infinity prec emax (negb (Z.eqb (sign_bit b) 0)).
+Proof.
+  intros Hb C. unfold class_of in C.
+  destruct (fields_bound b ltac:(lia)) as [E Fr].
+  destruct (Z.eqb_spec (exponent_field b) 0) as [E0|E0]; [destruct (Z.eqb _ 0); discriminate|].
+  destruct (Z.leb_spec exponent_top (exponent_field b)) as [T|T]; [|discriminate].
+  destruct (Z.eqb_spec (fraction_field b) 0) as [F0|F0]; [|discriminate].
+  apply B2FF_inj. unfold binary_float_of_bits. rewrite B2FF_FF2B.
+  unfold binary_float_of_bits_aux, split_bits.
+  rewrite sign_bit_split by exact Hb. rewrite <- (exponent_field_split b) by lia.
+  fold (fraction_field b).
+  assert (Etop : exponent_field b = 2 ^ ew - 1) by (unfold exponent_top in T; lia).
+  rewrite (proj2 (Z.eqb_neq (exponent_field b) 0)) by lia.
+  rewrite Etop, Z.eqb_refl, F0. reflexivity.
+Qed.
+
+(** The bits of a NaN of Flocq are of the class of a NaN. *)
+Lemma nan_class f :
+  is_nan prec emax f = true -> class_of (bits_of_binary_float mw ew f) = CNan.
+Proof.
+  destruct f as [s|s|s pl Hpl|s m e H]; try discriminate. intros _.
+  pose proof (bits_of_binary_float_range mw ew Hmw Hew (@B754_nan prec emax s pl Hpl)) as R.
+  assert (Pl : 0 < Z.pos pl < 2 ^ mw).
+  { split; [lia|]. pose proof Hpl as Hq. unfold nan_pl in Hq.
+    rewrite Zpos_digits2_pos in Hq. rewrite Z.ltb_lt in Hq.
+    apply Z.lt_le_trans with (2 ^ Zdigits radix2 (Z.pos pl)).
+    - apply (Zdigits_correct radix2 (Z.pos pl)).
+    - apply Z.pow_le_mono_r; unfold prec in Hq; lia. }
+  simpl bits_of_binary_float. unfold join_bits.
+  rewrite Z.shiftl_mul_pow2 by lia.
+  set (sg := if s then 2 ^ ew else 0).
+  assert (Sg : sg = (if s then 1 else 0) * 2 ^ ew) by (unfold sg; destruct s; lia).
+  replace ((sg + (2 ^ ew - 1)) * 2 ^ mw + Z.pos pl)
+    with ((if s then 1 else 0) * sign_place + ((2 ^ ew - 1) * 2 ^ mw + Z.pos pl))
+    by (rewrite Sg, sign_place_split; lia).
+  destruct (fields_of (if s then 1 else 0) ((2 ^ ew - 1) * 2 ^ mw + Z.pos pl)
+    ltac:(destruct s; lia) ltac:(rewrite sign_place_split; split; nia)) as [_ [Ex Fr]].
+  unfold class_of. rewrite Ex, Fr.
+  assert (Q : ((2 ^ ew - 1) * 2 ^ mw + Z.pos pl) / 2 ^ mw = 2 ^ ew - 1).
+  { symmetry. apply Z.div_unique with (Z.pos pl); lia. }
+  assert (M : ((2 ^ ew - 1) * 2 ^ mw + Z.pos pl) mod 2 ^ mw = Z.pos pl).
+  { symmetry. apply Z.mod_unique with (2 ^ ew - 1); lia. }
+  rewrite Q, M. unfold exponent_top.
+  assert (2 <= 2 ^ ew) by (apply (Z.pow_le_mono_r 2 1 ew); lia).
+  rewrite (proj2 (Z.eqb_neq (2 ^ ew - 1) 0)) by lia.
+  rewrite Z.leb_refl. rewrite (proj2 (Z.eqb_neq (Z.pos pl) 0)) by lia. reflexivity.
+Qed.
+
+(** ** The sum *)
+
+Lemma B2BSN_nan f : is_nan prec emax f = true -> B2BSN prec emax f = BinarySingleNaN.B754_nan.
+Proof. destruct f; easy. Qed.
+
+Lemma bits_of_of_bits b : 0 <= b < 2 ^ (mw + ew + 1) -> bits_of_binary_float mw ew (of_bits b) = b.
+Proof. apply bits_of_binary_float_of_bits. Qed.
+
+Lemma sign_of_bool b :
+  0 <= b < 2 ^ (mw + ew + 1) -> sign_bit b = if negb (Z.eqb (sign_bit b) 0) then 1 else 0.
+Proof. intros Hb. destruct (range_split b Hb) as [E|E]; rewrite E; reflexivity. Qed.
+
+(** A finite float of Flocq of the sign [true] is at or below zero, and one
+    of the sign [false] at or above. *)
+Lemma sign_B2R f :
+  is_finite prec emax f = true ->
+  if Bsign prec emax f then (B2R f <= 0)%R else (0 <= B2R f)%R.
+Proof.
+  destruct f as [s|s|s pl H|s m e H]; try discriminate; intros _; simpl.
+  - destruct s; lra.
+  - destruct s; unfold F2R; simpl.
+    + rewrite <- (Rmult_0_l (bpow radix2 e)). apply Rmult_le_compat_r; [apply Rlt_le, bpow_pos|].
+      apply IZR_le. lia.
+    + apply Rmult_le_pos; [apply IZR_le; lia|apply Rlt_le, bpow_pos].
+Qed.
+
+(** A finite float of Flocq of value zero is a zero. *)
+Lemma zero_bits f :
+  is_finite prec emax f = true -> B2R f = 0%R ->
+  bits_of_binary_float mw ew f = (if Bsign prec emax f then 1 else 0) * sign_place.
+Proof.
+  destruct f as [s|s|s pl H|s m e H]; try discriminate; intros _ Z0.
+  - simpl. unfold join_bits. rewrite Z.shiftl_mul_pow2 by lia. rewrite sign_place_split.
+    destruct s; lia.
+  - exfalso. simpl in Z0. unfold F2R in Z0. simpl in Z0.
+    apply Rmult_integral in Z0 as [Z0|Z0].
+    + apply eq_IZR in Z0. destruct s; simpl in Z0; lia.
+    + pose proof (bpow_pos e). lra.
+Qed.
+
+Lemma infinity_bits s :
+  bits_of_binary_float mw ew (@B754_infinity prec emax s) = infinity_of (if s then 1 else 0).
+Proof.
+  simpl. unfold join_bits, infinity_of, exponent_top. rewrite Z.shiftl_mul_pow2 by lia.
+  rewrite sign_place_split. destruct s; lia.
+Qed.
+
+(** The sum of the values of two finite floats is the fraction
+    [sum_outcome] rounds. *)
+Lemma sum_fraction a b :
+  0 <= a < 2 ^ (mw + ew + 1) -> 0 <= b < 2 ^ (mw + ew + 1) -> Finite a -> Finite b ->
+  (B2R (of_bits a) + B2R (of_bits b) =
+    IZR (value_top a * value_bottom b + value_top b * value_bottom a) / IZR (value_bottom a * value_bottom b))%R.
+Proof.
+  intros Ha Hb Fa Fb. rewrite !value_B2R by assumption.
+  assert (0 < value_bottom a) by (apply Z.pow_pos_nonneg; lia).
+  assert (0 < value_bottom b) by (apply Z.pow_pos_nonneg; lia).
+  rewrite plus_IZR, !mult_IZR. field. split; apply not_0_IZR; lia.
+Qed.
+
+(** Of two finite operands, the bits of Flocq's sum are [nearest] of the
+    exact sum. *)
+Lemma sum_finite_spec nan a b :
+  0 <= a < 2 ^ (mw + ew + 1) -> 0 <= b < 2 ^ (mw + ew + 1) -> Finite a -> Finite b ->
+  Gives (nearest (sign_bit a * sign_bit b)
+           (value_top a * value_bottom b + value_top b * value_bottom a)
+           (value_bottom a * value_bottom b))
+    (bits_of_binary_float mw ew (Bplus prec emax Hprec Hmax nan BinarySingleNaN.mode_NE (of_bits a) (of_bits b))).
+Proof.
+  intros Ha Hb Fa Fb.
+  destruct (of_bits_finite a Ha Fa) as [Ia Sa]. destruct (of_bits_finite b Hb Fb) as [Ib Sb].
+  set (N := value_top a * value_bottom b + value_top b * value_bottom a).
+  set (D := value_bottom a * value_bottom b).
+  assert (HD : 0 < D) by (unfold D; apply Z.mul_pos_pos; apply Z.pow_pos_nonneg; lia).
+  pose proof (sum_fraction a b Ha Hb Fa Fb) as Sum. fold N D in Sum.
+  pose proof (Bplus_correct prec emax Hprec Hmax nan BinarySingleNaN.mode_NE (of_bits a) (of_bits b) Ia Ib) as C.
+  set (z := Bplus prec emax Hprec Hmax nan BinarySingleNaN.mode_NE (of_bits a) (of_bits b)) in *.
+  change (BinarySingleNaN.round_mode BinarySingleNaN.mode_NE) with ZnearestE in C.
+  rewrite Sum in C.
+  assert (Pd : (0 < IZR D)%R) by (apply IZR_lt; lia).
+  assert (SgN : Rcompare (IZR N / IZR D) 0 = Z.compare N 0).
+  { rewrite <- (Rcompare_mult_r (IZR D)) by exact Pd.
+    replace (IZR N / IZR D * IZR D)%R with (IZR N) by (field; lra). rewrite Rmult_0_l.
+    apply Rcompare_IZR. }
+  unfold nearest. simpl.
+  destruct (Z.eqb_spec N 0) as [N0|N0].
+  - (* An exact zero: of the sign of two -0.0, else +0.0. *)
+    rewrite N0 in C, SgN. replace (IZR 0 / IZR D)%R with 0%R in C by (simpl; field; lra).
+    rewrite round_0 in C by apply valid_rnd_N. rewrite Rabs_R0, Rlt_bool_true in C by apply bpow_pos.
+    destruct C as [Bz [Fz Sz]].
+    rewrite Rcompare_Eq in Sz by reflexivity.
+    rewrite (zero_bits z Fz Bz), Sz, Sa, Sb. unfold zero_of.
+    destruct (range_split a Ha) as [A|A], (range_split b Hb) as [B|B]; rewrite A, B; reflexivity.
+  - destruct (Rlt_bool_spec (Rabs (round radix2 fexp ZnearestE (IZR N / IZR D))) (bpow radix2 emax)) as [Lt|Ge].
+    + rewrite Rlt_bool_true in C by exact Lt. destruct C as [Bz [Fz Sz]]. rewrite SgN in Sz.
+      apply round_fraction_bits; [exact HD|exact N0|exact Fz|exact Bz|].
+      rewrite Sz. destruct (Z.compare_spec N 0); [lia| |]; symmetry; [apply Z.ltb_lt|apply Z.ltb_ge]; lia.
+    + rewrite Rlt_bool_false in C by exact Ge. destruct C as [Bz Seq].
+      pose proof (round_fraction_nearest N D HD N0) as T. simpl in T.
+      rewrite Rlt_bool_false in T by exact Ge. rewrite T.
+      (* An overflow is an infinity of the sign of both operands. *)
+      assert (Zinf : z = @B754_infinity prec emax (Bsign prec emax (of_bits a))).
+      { apply B2FF_inj. rewrite Bz. simpl. reflexivity. }
+      rewrite Zinf, infinity_bits. unfold infinity_of.
+      assert (Neg : Bsign prec emax (of_bits a) = Z.ltb N 0).
+      { pose proof (sign_B2R _ Ia) as Ra. pose proof (sign_B2R _ Ib) as Rb. rewrite <- Seq in Rb.
+        destruct (Bsign prec emax (of_bits a)).
+        - assert ((IZR N / IZR D <= 0)%R) by (rewrite <- Sum; lra).
+          symmetry. apply Z.ltb_lt.
+          destruct (Z.compare_spec N 0) as [E|E|E]; [lia|lia|].
+          exfalso. assert ((0 < IZR N / IZR D)%R) by (apply Rdiv_lt_0_compat; [apply IZR_lt; lia|exact Pd]). lra.
+        - assert ((0 <= IZR N / IZR D)%R) by (rewrite <- Sum; lra).
+          symmetry. apply Z.ltb_ge.
+          destruct (Z.compare_spec N 0) as [E|E|E]; [lia| |lia].
+          exfalso. assert ((IZR N / IZR D < 0)%R).
+          { apply Rmult_lt_reg_r with (IZR D); [lra|]. replace (IZR N / IZR D * IZR D)%R with (IZR N) by (field; lra).
+            rewrite Rmult_0_l. apply IZR_lt. lia. }
+          lra. }
+      rewrite Neg. destruct (Z.ltb N 0); unfold Gives; lia.
+Qed.
+
+Ltac inf_finite :=
+  match goal with
+  | [ FinOf : forall c, _ -> _ -> is_finite _ _ (of_bits c) = true, Cb : class_of ?b = _,
+      Hb : 0 <= ?b < _, Ha : 0 <= ?a < _, Ia : of_bits ?a = _ |- _ ] =>
+      let Fb := fresh "Fb" in
+      assert (Fb := FinOf b Hb ltac:(rewrite Cb; reflexivity));
+      transitivity (bits_of_binary_float mw ew (of_bits a)); [|apply bits_of_of_bits; exact Ha];
+      f_equal; unfold Bplus; rewrite Ia; destruct (of_bits b); try discriminate; reflexivity
+  end.
+
+Ltac finite_left :=
+  match goal with
+  | [ FinOf : forall c, _ -> _ -> is_finite _ _ (of_bits c) = true, Ca : class_of ?a = _,
+      Ha : 0 <= ?a < _, Hb : 0 <= ?b < _,
+      NaN : is_nan _ _ _ = true -> _ |- Gives (match class_of ?b with _ => _ end) _ ] =>
+      let Fa := fresh "Fa" in
+      let Cb := fresh "Cb" in
+      assert (Fa := FinOf a Ha ltac:(rewrite Ca; reflexivity));
+      destruct (class_of b) eqn:Cb;
+      [ apply NaN; unfold Bplus; rewrite (B2BSN_nan _ (of_bits_nan b Hb Cb));
+        destruct (of_bits a); try discriminate; reflexivity
+      | let Ib := fresh "Ib" in
+        assert (Ib := of_bits_infinity b Hb Cb);
+        transitivity (bits_of_binary_float mw ew (of_bits b)); [|apply bits_of_of_bits; exact Hb];
+        f_equal; unfold Bplus; rewrite Ib; destruct (of_bits a); try discriminate; reflexivity
+      | .. ];
+      apply sum_finite_spec; try assumption; apply class_finite; try lia; rewrite ?Ca, ?Cb; reflexivity
+  end.
+
+Theorem sum_outcome_spec nan a b :
+  0 <= a < 2 ^ (mw + ew + 1) -> 0 <= b < 2 ^ (mw + ew + 1) ->
+  Gives (sum_outcome a b)
+    (bits_of_binary_float mw ew (Bplus prec emax Hprec Hmax nan BinarySingleNaN.mode_NE (of_bits a) (of_bits b))).
+Proof.
+  intros Ha Hb.
+  assert (NaN : is_nan prec emax (Bplus prec emax Hprec Hmax nan BinarySingleNaN.mode_NE (of_bits a) (of_bits b)) = true ->
+                class_of (bits_of_binary_float mw ew (Bplus prec emax Hprec Hmax nan BinarySingleNaN.mode_NE (of_bits a) (of_bits b))) = CNan)
+    by apply nan_class.
+  assert (FinOf : forall c, 0 <= c < 2 ^ (mw + ew + 1) -> finite_class (class_of c) = true ->
+                  is_finite prec emax (of_bits c) = true)
+    by (intros c Hc Cc; exact (proj1 (of_bits_finite c Hc (class_finite c ltac:(lia) Cc)))).
+  unfold sum_outcome.
+  destruct (class_of a) eqn:Ca.
+  - apply NaN. unfold Bplus. rewrite (B2BSN_nan _ (of_bits_nan a Ha Ca)). reflexivity.
+  - assert (Ia := of_bits_infinity a Ha Ca).
+    destruct (class_of b) eqn:Cb.
+    + apply NaN. unfold Bplus. rewrite (B2BSN_nan _ (of_bits_nan b Hb Cb)), Ia. reflexivity.
+    + assert (Ib := of_bits_infinity b Hb Cb).
+      unfold sign_xor.
+      destruct (range_split a Ha) as [Sa|Sa], (range_split b Hb) as [Sb|Sb];
+        rewrite Sa, Sb; rewrite Sa in Ia; rewrite Sb in Ib.
+      * transitivity (bits_of_binary_float mw ew (of_bits a)); [|apply bits_of_of_bits; exact Ha].
+        f_equal. unfold Bplus. rewrite Ia, Ib. reflexivity.
+      * apply NaN. unfold Bplus. rewrite Ia, Ib. reflexivity.
+      * apply NaN. unfold Bplus. rewrite Ia, Ib. reflexivity.
+      * transitivity (bits_of_binary_float mw ew (of_bits a)); [|apply bits_of_of_bits; exact Ha].
+        f_equal. unfold Bplus. rewrite Ia, Ib. reflexivity.
+    + inf_finite.
+    + inf_finite.
+    + inf_finite.
+  - finite_left.
+  - finite_left.
+  - finite_left.
+Qed.
+
 End Format.
