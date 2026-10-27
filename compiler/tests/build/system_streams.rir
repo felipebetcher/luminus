@@ -1,0 +1,1645 @@
+variant Purpose { Reading; Writing; ReadingAndWriting; }
+variant Creation { Existing; CreateOrOpen; CreateOrTruncate; CreateNew; CreateOrAppend; }
+variant Error_i32 { NotPermitted; NotFound; Interrupted; InputOutput; BadDescriptor; WouldBlock; OutOfMemory; PermissionDenied; AlreadyExists; NotADirectory; IsADirectory; InvalidArgument; TooManyFilesInSystem; TooManyOpenFiles; NoSpaceLeft; ReadOnlyFileSystem; BrokenPipe; NameTooLong; SymbolicLinkLoop; InProgress; AddressInUse; AddressNotAvailable; NetworkUnreachable; ConnectionAborted; ConnectionReset; NotConnected; TimedOut; ConnectionRefused; HostUnreachable; Other(i32); }
+variant Result_i32_Error_i32 { Ok(i32); Error(Error_i32); }
+variant Result_Error_i32 { Ok; Error(Error_i32); }
+variant Result_i32_i16_Error_i32 { Ok(Endpoint); Error(Error_i32); }
+variant Result_i32_i32_i16_Error_i32 { Ok(Accepted); Error(Error_i32); }
+variant Dec { Yes; No; }
+variant Failure_Error_i32_Error_i32 { ReadFailed(Error_i32); WriteFailed(Error_i32); }
+variant Result_Failure_Error_i32_Error_i32 { Ok; Error(Failure_Error_i32_Error_i32); }
+variant ptr_test { equal; differ; }
+variant Result_i64_Error_i32 { Ok(i64); Error(Error_i32); }
+variant Option_i64 { None; Some(i64); }
+variant u64_checked { value(i64); overflow; }
+layout Endpoint = struct { i32, i16 }
+layout Accepted = struct { i32, Endpoint }
+layout Span = struct { i64, i64 }
+layout __ = struct { i8, i8, i16, i32, i64 }
+symbol puts(const ptr) -> int
+symbol open(ptr, signed i32, ...) -> i32
+symbol close(signed i32) -> i32
+symbol memset(ptr, int, i64) -> ptr
+symbol bind(signed i32, ptr, i32) -> i32
+symbol listen(signed i32, signed i32) -> i32
+symbol getsockname(signed i32, ptr, ptr) -> i32
+symbol connect(signed i32, ptr, i32) -> i32
+symbol accept(signed i32, ptr, ptr) -> i32
+symbol __error() -> ptr
+symbol socket(signed i32, signed i32, signed i32) -> i32
+symbol setsockopt(signed i32, signed i32, signed i32, ptr, i32) -> i32
+symbol read(signed i32, ptr, i64) -> i64
+symbol recv(signed i32, ptr, i64, signed i32) -> i64
+symbol write(signed i32, ptr, i64) -> i64
+symbol send(signed i32, ptr, i64, signed i32) -> i64
+string s0 = "streamed.txt"
+string s1 = "streamed.txt"
+string s2 = "cannot accept"
+string s3 = "cannot connect"
+string s4 = "no endpoint"
+string s5 = "cannot listen"
+string s6 = "cannot open the file"
+string s7 = "cannot make the file"
+string s8 = "the array holds fourteen bytes"
+string s9 = "the array holds another count"
+string s10 = "they are the greeting"
+string s11 = "the last byte is wrong"
+string s12 = "the first byte is wrong"
+string s13 = "the limit stopped the copy at five bytes"
+string s14 = "the limit did not hold"
+string s15 = "the other nine came once the sender closed"
+string s16 = "another count came"
+string s17 = "the sixth byte is the comma"
+string s18 = "the sixth byte is wrong"
+string s19 = "fourteen bytes fit in eight"
+string s20 = "eight bytes went, then no space was left"
+string s21 = "another count went"
+string s22 = "another error"
+string s23 = "copied fourteen bytes"
+string s24 = "copied another count"
+string s25 = "a read failed"
+string s26 = "a write failed"
+
+function main_dmain() -> () {
+b0():
+    v0 = string s0
+    v1 = make Purpose.Writing()
+    v2 = make Creation.CreateOrTruncate()
+    v3 = const i32 420
+    v4 = call std_dsystem_dopen__file(v0, v1, v2, v3)
+    switch v4 { Ok => b1, Error => b2 }
+b1(v5: i32):
+    call main_dto__file(v5)
+    v7 = call std_dsystem_dclose__descriptor(v5)
+    v8 = string s1
+    v9 = make Purpose.Reading()
+    v10 = make Creation.Existing()
+    v11 = const i32 0
+    v12 = call std_dsystem_dopen__file(v8, v9, v10, v11)
+    switch v12 { Ok => b3, Error => b4 }
+b2(v6: Error_i32):
+    v50 = string s7
+    v51 = callsymbol puts(v50)
+    return
+b3(v13: i32):
+    call main_dfrom__file(v13)
+    v15 = call std_dsystem_dclose__descriptor(v13)
+    v16 = const i32 2130706433
+    v17 = const i16 0
+    v18 = const i32 1
+    v19 = call std_dsystem_dlisten__tcp(v16, v17, v18)
+    switch v19 { Ok => b5, Error => b6 }
+b4(v14: Error_i32):
+    v48 = string s6
+    v49 = callsymbol puts(v48)
+    return
+b5(v20: i32):
+    v22 = call std_dsystem_dlocal__endpoint(v20)
+    switch v22 { Ok => b7, Error => b8 }
+b6(v21: Error_i32):
+    v46 = string s5
+    v47 = callsymbol puts(v46)
+    return
+b7(v23: i32, v24: i16):
+    v26 = call std_dsystem_dconnect__tcp(v23, v24)
+    switch v26 { Ok => b9, Error => b10 }
+b8(v25: Error_i32):
+    v43 = string s4
+    v44 = callsymbol puts(v43)
+    v45 = call std_dsystem_dclose__descriptor(v20)
+    return
+b9(v27: i32):
+    v29 = call std_dsystem_daccept__connection(v20)
+    switch v29 { Ok => b11, Error => b12 }
+b10(v28: Error_i32):
+    v40 = string s3
+    v41 = callsymbol puts(v40)
+    v42 = call std_dsystem_dclose__descriptor(v20)
+    return
+b11(v30: i32, v31: i32, v32: i16):
+    call main_dsend__greeting(v27)
+    call main_dreceive__greeting(v30, v27)
+    v34 = call std_dsystem_dclose__descriptor(v30)
+    v35 = call std_dsystem_dclose__descriptor(v20)
+    call main_doverflow()
+    return
+b12(v33: Error_i32):
+    v36 = string s2
+    v37 = callsymbol puts(v36)
+    v38 = call std_dsystem_dclose__descriptor(v27)
+    v39 = call std_dsystem_dclose__descriptor(v20)
+    return
+}
+
+function std_dsystem_dopen__file(v0: ptr nonnull, v1: Purpose, v2: Creation, v3: i32) -> (Result_i32_Error_i32) {
+b0(v0: ptr, v1: Purpose, v2: Creation, v3: i32):
+    v4 = call std_dsystem_dpurpose__flags(v1)
+    v5 = call std_dsystem_dcreation__flags(v2)
+    v6 = int or i32 v4, v5
+    v7 = callsymbol open(v0, v6, v3)
+    v8 = const i32 0
+    v9 = compare slt i32 v7, v8 : Dec
+    switch v9 { Yes => b1, No => b2 }
+b1():
+    v10 = call std_dsystem_dlast__os__error()
+    v11 = make Result_i32_Error_i32.Error(v10)
+    return v11
+b2():
+    v12 = make Result_i32_Error_i32.Ok(v7)
+    return v12
+}
+
+function main_dto__file(v0: i32) -> () {
+b0(v0: i32):
+    v1 = const i8 104
+    v2 = const i8 101
+    v3 = const i8 108
+    v4 = const i8 108
+    v5 = const i8 111
+    v6 = const i8 44
+    v7 = const i8 32
+    v8 = const i8 115
+    v9 = const i8 116
+    v10 = const i8 114
+    v11 = const i8 101
+    v12 = const i8 97
+    v13 = const i8 109
+    v14 = const i8 10
+    v15 = slot [i8; 14]
+    v16 = const 0
+    v17 = elemaddr inbounds v15, i8, v16
+    store v17, v1
+    v18 = const 1
+    v19 = elemaddr inbounds v15, i8, v18
+    store v19, v2
+    v20 = const 2
+    v21 = elemaddr inbounds v15, i8, v20
+    store v21, v3
+    v22 = const 3
+    v23 = elemaddr inbounds v15, i8, v22
+    store v23, v4
+    v24 = const 4
+    v25 = elemaddr inbounds v15, i8, v24
+    store v25, v5
+    v26 = const 5
+    v27 = elemaddr inbounds v15, i8, v26
+    store v27, v6
+    v28 = const 6
+    v29 = elemaddr inbounds v15, i8, v28
+    store v29, v7
+    v30 = const 7
+    v31 = elemaddr inbounds v15, i8, v30
+    store v31, v8
+    v32 = const 8
+    v33 = elemaddr inbounds v15, i8, v32
+    store v33, v9
+    v34 = const 9
+    v35 = elemaddr inbounds v15, i8, v34
+    store v35, v10
+    v36 = const 10
+    v37 = elemaddr inbounds v15, i8, v36
+    store v37, v11
+    v38 = const 11
+    v39 = elemaddr inbounds v15, i8, v38
+    store v39, v12
+    v40 = const 12
+    v41 = elemaddr inbounds v15, i8, v40
+    store v41, v13
+    v42 = const 13
+    v43 = elemaddr inbounds v15, i8, v42
+    store v43, v14
+    v44 = const 0
+    v45 = const 14
+    v46 = slot Span
+    v47 = fieldaddr v46, Span, 0
+    store v47, v44
+    v48 = fieldaddr v46, Span, 1
+    store v48, v45
+    v49 = const 14
+    v50 = const i8 0
+    v51 = slot [i8; 4]
+    v52 = const 0
+    v53 = elemaddr inbounds v51, i8, v52
+    store v53, v50
+    v54 = const 1
+    v55 = elemaddr inbounds v51, i8, v54
+    store v55, v50
+    v56 = const 2
+    v57 = elemaddr inbounds v51, i8, v56
+    store v57, v50
+    v58 = const 3
+    v59 = elemaddr inbounds v51, i8, v58
+    store v59, v50
+    v60 = const 4
+    v61 = const 1000
+    v62, v63 = call std_dstream_dcopy_d15(v49, v15, v46, v0, v51, v60, v61)
+    call main_dreport(v62, v63)
+    return
+}
+
+function std_dsystem_dclose__descriptor(v0: i32) -> (Result_Error_i32) {
+b0(v0: i32):
+    v1 = callsymbol close(v0)
+    v2 = const i32 0
+    v3 = compare eq i32 v1, v2 : Dec
+    switch v3 { Yes => b1, No => b2 }
+b1():
+    v4 = make Result_Error_i32.Ok()
+    return v4
+b2():
+    v5 = call std_dsystem_dlast__os__error()
+    v6 = make Result_Error_i32.Error(v5)
+    return v6
+}
+
+function main_dfrom__file(v0: i32) -> () {
+b0(v0: i32):
+    v1 = const i8 0
+    v2 = slot [i8; 32]
+    v3 = sizeof [i8; 32]
+    v4 = const 0
+    v5 = callsymbol memset(v2, v4, v3)
+    v6 = const 0
+    v7 = const 0
+    v8 = slot Span
+    v9 = fieldaddr v8, Span, 0
+    store v9, v6
+    v10 = fieldaddr v8, Span, 1
+    store v10, v7
+    v11 = const 32
+    v12 = const i8 0
+    v13 = slot [i8; 4]
+    v14 = const 0
+    v15 = elemaddr inbounds v13, i8, v14
+    store v15, v12
+    v16 = const 1
+    v17 = elemaddr inbounds v13, i8, v16
+    store v17, v12
+    v18 = const 2
+    v19 = elemaddr inbounds v13, i8, v18
+    store v19, v12
+    v20 = const 3
+    v21 = elemaddr inbounds v13, i8, v20
+    store v21, v12
+    v22 = const 4
+    v23 = const 1000
+    v24, v25 = call std_dstream_dcopy_d17(v0, v11, v2, v8, v13, v22, v23)
+    call main_dreport(v24, v25)
+    v26 = fieldaddr v8, Span, 1
+    v27 = load v26 : i64
+    v28 = const 14
+    v29 = compare eq i64 v27, v28 : Dec
+    switch v29 { Yes => b1, No => b2 }
+b1():
+    v30 = string s8
+    v31 = callsymbol puts(v30)
+    jump b3()
+b2():
+    v32 = string s9
+    v33 = callsymbol puts(v32)
+    jump b3()
+b3():
+    v34 = fieldaddr v8, Span, 0
+    v35 = load v34 : i64
+    v36 = fieldaddr v8, Span, 1
+    v37 = load v36 : i64
+    v38 = const 0
+    v39 = elemaddr inbounds v2, i8, v38
+    v40 = load v39 : i8
+    v41 = const i8 104
+    v42 = compare eq i8 v40, v41 : Dec
+    switch v42 { Yes => b4, No => b5 }
+b4():
+    v43 = const 13
+    v44 = elemaddr inbounds v2, i8, v43
+    v45 = load v44 : i8
+    v46 = const i8 10
+    v47 = compare eq i8 v45, v46 : Dec
+    switch v47 { Yes => b6, No => b7 }
+b5():
+    v52 = string s12
+    v53 = callsymbol puts(v52)
+    jump b9()
+b6():
+    v48 = string s10
+    v49 = callsymbol puts(v48)
+    jump b8()
+b7():
+    v50 = string s11
+    v51 = callsymbol puts(v50)
+    jump b8()
+b8():
+    jump b9()
+b9():
+    return
+}
+
+function std_dsystem_dlisten__tcp(v0: i32, v1: i16, v2: i32) -> (Result_i32_Error_i32) {
+b0(v0: i32, v1: i16, v2: i32):
+    v3 = call std_dsystem_dnew__socket()
+    switch v3 { Ok => b1, Error => b2 }
+b1(v4: i32):
+    v6 = const i32 4
+    v7 = call std_dsystem_dset__option(v4, v6)
+    v8 = const i32 0
+    v9 = compare eq i32 v7, v8 : Dec
+    switch v9 { Yes => b3, No => b4 }
+b2(v5: Error_i32):
+    v35 = make Result_i32_Error_i32.Error(v5)
+    return v35
+b3():
+    v10, v11, v12, v13, v14 = call std_dsystem_daddress__of(v0, v1)
+    v15 = slot __
+    v16 = fieldaddr v15, __, 0
+    store v16, v10
+    v17 = fieldaddr v15, __, 1
+    store v17, v11
+    v18 = fieldaddr v15, __, 2
+    store v18, v12
+    v19 = fieldaddr v15, __, 3
+    store v19, v13
+    v20 = fieldaddr v15, __, 4
+    store v20, v14
+    v21 = const i32 16
+    v22 = callsymbol bind(v4, v15, v21)
+    v23 = const i32 0
+    v24 = compare eq i32 v22, v23 : Dec
+    switch v24 { Yes => b5, No => b6 }
+b4():
+    v33 = call std_dsystem_dfail__closing(v4)
+    v34 = make Result_i32_Error_i32.Error(v33)
+    return v34
+b5():
+    v25 = callsymbol listen(v4, v2)
+    v26 = const i32 0
+    v27 = compare eq i32 v25, v26 : Dec
+    switch v27 { Yes => b7, No => b8 }
+b6():
+    v31 = call std_dsystem_dfail__closing(v4)
+    v32 = make Result_i32_Error_i32.Error(v31)
+    return v32
+b7():
+    v28 = make Result_i32_Error_i32.Ok(v4)
+    return v28
+b8():
+    v29 = call std_dsystem_dfail__closing(v4)
+    v30 = make Result_i32_Error_i32.Error(v29)
+    return v30
+}
+
+function std_dsystem_dlocal__endpoint(v0: i32) -> (Result_i32_i16_Error_i32) {
+b0(v0: i32):
+    v1 = const i8 0
+    v2 = const i8 0
+    v3 = const i16 0
+    v4 = const i32 0
+    v5 = const 0
+    v6 = slot __
+    v7 = fieldaddr v6, __, 0
+    store v7, v1
+    v8 = fieldaddr v6, __, 1
+    store v8, v2
+    v9 = fieldaddr v6, __, 2
+    store v9, v3
+    v10 = fieldaddr v6, __, 3
+    store v10, v4
+    v11 = fieldaddr v6, __, 4
+    store v11, v5
+    v12 = const i32 16
+    v13 = slot i32
+    store v13, v12
+    v14 = callsymbol getsockname(v0, v6, v13)
+    v15 = const i32 0
+    v16 = compare eq i32 v14, v15 : Dec
+    switch v16 { Yes => b1, No => b2 }
+b1():
+    v17 = fieldaddr v6, __, 0
+    v18 = load v17 : i8
+    v19 = fieldaddr v6, __, 1
+    v20 = load v19 : i8
+    v21 = fieldaddr v6, __, 2
+    v22 = load v21 : i16
+    v23 = fieldaddr v6, __, 3
+    v24 = load v23 : i32
+    v25 = fieldaddr v6, __, 4
+    v26 = load v25 : i64
+    v27, v28 = call std_dsystem_dendpoint__of(v18, v20, v22, v24, v26)
+    v29 = make Result_i32_i16_Error_i32.Ok(v27, v28)
+    return v29
+b2():
+    v30 = call std_dsystem_dlast__os__error()
+    v31 = make Result_i32_i16_Error_i32.Error(v30)
+    return v31
+}
+
+function std_dsystem_dconnect__tcp(v0: i32, v1: i16) -> (Result_i32_Error_i32) {
+b0(v0: i32, v1: i16):
+    v2 = call std_dsystem_dnew__socket()
+    switch v2 { Ok => b1, Error => b2 }
+b1(v3: i32):
+    v5, v6, v7, v8, v9 = call std_dsystem_daddress__of(v0, v1)
+    v10 = slot __
+    v11 = fieldaddr v10, __, 0
+    store v11, v5
+    v12 = fieldaddr v10, __, 1
+    store v12, v6
+    v13 = fieldaddr v10, __, 2
+    store v13, v7
+    v14 = fieldaddr v10, __, 3
+    store v14, v8
+    v15 = fieldaddr v10, __, 4
+    store v15, v9
+    v16 = const i32 16
+    v17 = callsymbol connect(v3, v10, v16)
+    v18 = const i32 0
+    v19 = compare eq i32 v17, v18 : Dec
+    switch v19 { Yes => b3, No => b4 }
+b2(v4: Error_i32):
+    v23 = make Result_i32_Error_i32.Error(v4)
+    return v23
+b3():
+    v20 = make Result_i32_Error_i32.Ok(v3)
+    return v20
+b4():
+    v21 = call std_dsystem_dfail__closing(v3)
+    v22 = make Result_i32_Error_i32.Error(v21)
+    return v22
+}
+
+function std_dsystem_daccept__connection(v0: i32) -> (Result_i32_i32_i16_Error_i32) {
+b0(v0: i32):
+    v1 = const i8 0
+    v2 = const i8 0
+    v3 = const i16 0
+    v4 = const i32 0
+    v5 = const 0
+    v6 = slot __
+    v7 = fieldaddr v6, __, 0
+    store v7, v1
+    v8 = fieldaddr v6, __, 1
+    store v8, v2
+    v9 = fieldaddr v6, __, 2
+    store v9, v3
+    v10 = fieldaddr v6, __, 3
+    store v10, v4
+    v11 = fieldaddr v6, __, 4
+    store v11, v5
+    v12 = const i32 16
+    v13 = slot i32
+    store v13, v12
+    v14 = callsymbol accept(v0, v6, v13)
+    v15 = const i32 0
+    v16 = compare slt i32 v14, v15 : Dec
+    switch v16 { Yes => b1, No => b2 }
+b1():
+    v17 = call std_dsystem_dlast__os__error()
+    v18 = make Result_i32_i32_i16_Error_i32.Error(v17)
+    return v18
+b2():
+    v19 = fieldaddr v6, __, 0
+    v20 = load v19 : i8
+    v21 = fieldaddr v6, __, 1
+    v22 = load v21 : i8
+    v23 = fieldaddr v6, __, 2
+    v24 = load v23 : i16
+    v25 = fieldaddr v6, __, 3
+    v26 = load v25 : i32
+    v27 = fieldaddr v6, __, 4
+    v28 = load v27 : i64
+    v29, v30 = call std_dsystem_dendpoint__of(v20, v22, v24, v26, v28)
+    v31 = call std_dsystem_dquiet(v14)
+    switch v31 { Ok => b3, Error => b4 }
+b3(v32: i32):
+    v34 = make Result_i32_i32_i16_Error_i32.Ok(v32, v29, v30)
+    return v34
+b4(v33: Error_i32):
+    v35 = make Result_i32_i32_i16_Error_i32.Error(v33)
+    return v35
+}
+
+function main_dsend__greeting(v0: i32) -> () {
+b0(v0: i32):
+    v1 = const i8 104
+    v2 = const i8 101
+    v3 = const i8 108
+    v4 = const i8 108
+    v5 = const i8 111
+    v6 = const i8 44
+    v7 = const i8 32
+    v8 = const i8 115
+    v9 = const i8 116
+    v10 = const i8 114
+    v11 = const i8 101
+    v12 = const i8 97
+    v13 = const i8 109
+    v14 = const i8 10
+    v15 = slot [i8; 14]
+    v16 = const 0
+    v17 = elemaddr inbounds v15, i8, v16
+    store v17, v1
+    v18 = const 1
+    v19 = elemaddr inbounds v15, i8, v18
+    store v19, v2
+    v20 = const 2
+    v21 = elemaddr inbounds v15, i8, v20
+    store v21, v3
+    v22 = const 3
+    v23 = elemaddr inbounds v15, i8, v22
+    store v23, v4
+    v24 = const 4
+    v25 = elemaddr inbounds v15, i8, v24
+    store v25, v5
+    v26 = const 5
+    v27 = elemaddr inbounds v15, i8, v26
+    store v27, v6
+    v28 = const 6
+    v29 = elemaddr inbounds v15, i8, v28
+    store v29, v7
+    v30 = const 7
+    v31 = elemaddr inbounds v15, i8, v30
+    store v31, v8
+    v32 = const 8
+    v33 = elemaddr inbounds v15, i8, v32
+    store v33, v9
+    v34 = const 9
+    v35 = elemaddr inbounds v15, i8, v34
+    store v35, v10
+    v36 = const 10
+    v37 = elemaddr inbounds v15, i8, v36
+    store v37, v11
+    v38 = const 11
+    v39 = elemaddr inbounds v15, i8, v38
+    store v39, v12
+    v40 = const 12
+    v41 = elemaddr inbounds v15, i8, v40
+    store v41, v13
+    v42 = const 13
+    v43 = elemaddr inbounds v15, i8, v42
+    store v43, v14
+    v44 = const 0
+    v45 = const 14
+    v46 = slot Span
+    v47 = fieldaddr v46, Span, 0
+    store v47, v44
+    v48 = fieldaddr v46, Span, 1
+    store v48, v45
+    v49 = const 14
+    v50 = const i8 0
+    v51 = slot [i8; 4]
+    v52 = const 0
+    v53 = elemaddr inbounds v51, i8, v52
+    store v53, v50
+    v54 = const 1
+    v55 = elemaddr inbounds v51, i8, v54
+    store v55, v50
+    v56 = const 2
+    v57 = elemaddr inbounds v51, i8, v56
+    store v57, v50
+    v58 = const 3
+    v59 = elemaddr inbounds v51, i8, v58
+    store v59, v50
+    v60 = const 4
+    v61 = const 1000
+    v62, v63 = call std_dstream_dcopy_d24(v49, v15, v46, v0, v51, v60, v61)
+    call main_dreport(v62, v63)
+    return
+}
+
+function main_dreceive__greeting(v0: i32, v1: i32) -> () {
+b0(v0: i32, v1: i32):
+    v2 = const i8 0
+    v3 = slot [i8; 32]
+    v4 = sizeof [i8; 32]
+    v5 = const 0
+    v6 = callsymbol memset(v3, v5, v4)
+    v7 = const 0
+    v8 = const 0
+    v9 = slot Span
+    v10 = fieldaddr v9, Span, 0
+    store v10, v7
+    v11 = fieldaddr v9, Span, 1
+    store v11, v8
+    v12 = const 32
+    v13 = const i8 0
+    v14 = slot [i8; 4]
+    v15 = const 0
+    v16 = elemaddr inbounds v14, i8, v15
+    store v16, v13
+    v17 = const 1
+    v18 = elemaddr inbounds v14, i8, v17
+    store v18, v13
+    v19 = const 2
+    v20 = elemaddr inbounds v14, i8, v19
+    store v20, v13
+    v21 = const 3
+    v22 = elemaddr inbounds v14, i8, v21
+    store v22, v13
+    v23 = const 4
+    v24 = const 5
+    v25, v26 = call std_dstream_dcopy_d25(v0, v12, v3, v9, v14, v23, v24)
+    v27 = const 5
+    v28 = compare eq i64 v25, v27 : Dec
+    switch v28 { Yes => b1, No => b2 }
+b1():
+    v29 = string s13
+    v30 = callsymbol puts(v29)
+    jump b3()
+b2():
+    v31 = string s14
+    v32 = callsymbol puts(v31)
+    jump b3()
+b3():
+    v33 = call std_dsystem_dclose__descriptor(v1)
+    v34 = const 4
+    v35 = const 1000
+    v36, v37 = call std_dstream_dcopy_d25(v0, v12, v3, v9, v14, v34, v35)
+    v38 = const 9
+    v39 = compare eq i64 v36, v38 : Dec
+    switch v39 { Yes => b4, No => b5 }
+b4():
+    v40 = string s15
+    v41 = callsymbol puts(v40)
+    jump b6()
+b5():
+    v42 = string s16
+    v43 = callsymbol puts(v42)
+    jump b6()
+b6():
+    v44 = const 5
+    v45 = elemaddr inbounds v3, i8, v44
+    v46 = load v45 : i8
+    v47 = const i8 44
+    v48 = compare eq i8 v46, v47 : Dec
+    switch v48 { Yes => b7, No => b8 }
+b7():
+    v49 = string s17
+    v50 = callsymbol puts(v49)
+    jump b9()
+b8():
+    v51 = string s18
+    v52 = callsymbol puts(v51)
+    jump b9()
+b9():
+    return
+}
+
+function main_doverflow() -> () total {
+b0():
+    v0 = const i8 104
+    v1 = const i8 101
+    v2 = const i8 108
+    v3 = const i8 108
+    v4 = const i8 111
+    v5 = const i8 44
+    v6 = const i8 32
+    v7 = const i8 115
+    v8 = const i8 116
+    v9 = const i8 114
+    v10 = const i8 101
+    v11 = const i8 97
+    v12 = const i8 109
+    v13 = const i8 10
+    v14 = slot [i8; 14]
+    v15 = const 0
+    v16 = elemaddr inbounds v14, i8, v15
+    store v16, v0
+    v17 = const 1
+    v18 = elemaddr inbounds v14, i8, v17
+    store v18, v1
+    v19 = const 2
+    v20 = elemaddr inbounds v14, i8, v19
+    store v20, v2
+    v21 = const 3
+    v22 = elemaddr inbounds v14, i8, v21
+    store v22, v3
+    v23 = const 4
+    v24 = elemaddr inbounds v14, i8, v23
+    store v24, v4
+    v25 = const 5
+    v26 = elemaddr inbounds v14, i8, v25
+    store v26, v5
+    v27 = const 6
+    v28 = elemaddr inbounds v14, i8, v27
+    store v28, v6
+    v29 = const 7
+    v30 = elemaddr inbounds v14, i8, v29
+    store v30, v7
+    v31 = const 8
+    v32 = elemaddr inbounds v14, i8, v31
+    store v32, v8
+    v33 = const 9
+    v34 = elemaddr inbounds v14, i8, v33
+    store v34, v9
+    v35 = const 10
+    v36 = elemaddr inbounds v14, i8, v35
+    store v36, v10
+    v37 = const 11
+    v38 = elemaddr inbounds v14, i8, v37
+    store v38, v11
+    v39 = const 12
+    v40 = elemaddr inbounds v14, i8, v39
+    store v40, v12
+    v41 = const 13
+    v42 = elemaddr inbounds v14, i8, v41
+    store v42, v13
+    v43 = const i8 0
+    v44 = slot [i8; 8]
+    v45 = const 0
+    v46 = elemaddr inbounds v44, i8, v45
+    store v46, v43
+    v47 = const 1
+    v48 = elemaddr inbounds v44, i8, v47
+    store v48, v43
+    v49 = const 2
+    v50 = elemaddr inbounds v44, i8, v49
+    store v50, v43
+    v51 = const 3
+    v52 = elemaddr inbounds v44, i8, v51
+    store v52, v43
+    v53 = const 4
+    v54 = elemaddr inbounds v44, i8, v53
+    store v54, v43
+    v55 = const 5
+    v56 = elemaddr inbounds v44, i8, v55
+    store v56, v43
+    v57 = const 6
+    v58 = elemaddr inbounds v44, i8, v57
+    store v58, v43
+    v59 = const 7
+    v60 = elemaddr inbounds v44, i8, v59
+    store v60, v43
+    v61 = const 0
+    v62 = const 0
+    v63 = slot Span
+    v64 = fieldaddr v63, Span, 0
+    store v64, v61
+    v65 = fieldaddr v63, Span, 1
+    store v65, v62
+    v66 = const 8
+    v67 = const 14
+    v68, v69 = call std_dstream_dwrite__all_d26(v66, v44, v63, v14, v67)
+    switch v69 { Ok => b1, Error => b2 }
+b1():
+    v71 = string s19
+    v72 = callsymbol puts(v71)
+    jump b3()
+b2(v70: Error_i32):
+    switch v70 { NotPermitted => b6, NotFound => b7, Interrupted => b8, InputOutput => b9, BadDescriptor => b10, WouldBlock => b11, OutOfMemory => b12, PermissionDenied => b13, AlreadyExists => b14, NotADirectory => b15, IsADirectory => b16, InvalidArgument => b17, TooManyFilesInSystem => b18, TooManyOpenFiles => b19, NoSpaceLeft => b4, ReadOnlyFileSystem => b20, BrokenPipe => b21, NameTooLong => b22, SymbolicLinkLoop => b23, InProgress => b24, AddressInUse => b25, AddressNotAvailable => b26, NetworkUnreachable => b27, ConnectionAborted => b28, ConnectionReset => b29, NotConnected => b30, TimedOut => b31, ConnectionRefused => b32, HostUnreachable => b33, Other => b34 }
+b3():
+    return
+b4():
+    v74 = const 8
+    v75 = compare eq i64 v68, v74 : Dec
+    switch v75 { Yes => b35, No => b36 }
+b5():
+    v80 = string s22
+    v81 = callsymbol puts(v80)
+    jump b38()
+b6():
+    jump b5()
+b7():
+    jump b5()
+b8():
+    jump b5()
+b9():
+    jump b5()
+b10():
+    jump b5()
+b11():
+    jump b5()
+b12():
+    jump b5()
+b13():
+    jump b5()
+b14():
+    jump b5()
+b15():
+    jump b5()
+b16():
+    jump b5()
+b17():
+    jump b5()
+b18():
+    jump b5()
+b19():
+    jump b5()
+b20():
+    jump b5()
+b21():
+    jump b5()
+b22():
+    jump b5()
+b23():
+    jump b5()
+b24():
+    jump b5()
+b25():
+    jump b5()
+b26():
+    jump b5()
+b27():
+    jump b5()
+b28():
+    jump b5()
+b29():
+    jump b5()
+b30():
+    jump b5()
+b31():
+    jump b5()
+b32():
+    jump b5()
+b33():
+    jump b5()
+b34(v73: i32):
+    jump b5()
+b35():
+    v76 = string s20
+    v77 = callsymbol puts(v76)
+    jump b37()
+b36():
+    v78 = string s21
+    v79 = callsymbol puts(v78)
+    jump b37()
+b37():
+    jump b38()
+b38():
+    jump b3()
+}
+
+function std_dsystem_dpurpose__flags(v0: Purpose) -> (i32) total {
+b0(v0: Purpose):
+    switch v0 { Reading => b1, Writing => b2, ReadingAndWriting => b3 }
+b1():
+    v1 = const i32 0
+    return v1
+b2():
+    v2 = const i32 1
+    return v2
+b3():
+    v3 = const i32 2
+    return v3
+}
+
+function std_dsystem_dcreation__flags(v0: Creation) -> (i32) total {
+b0(v0: Creation):
+    switch v0 { Existing => b1, CreateOrOpen => b2, CreateOrTruncate => b3, CreateNew => b4, CreateOrAppend => b5 }
+b1():
+    v1 = const i32 0
+    return v1
+b2():
+    v2 = const i32 512
+    return v2
+b3():
+    v3 = const i32 1536
+    return v3
+b4():
+    v4 = const i32 2560
+    return v4
+b5():
+    v5 = const i32 520
+    return v5
+}
+
+function std_dsystem_dlast__os__error() -> (Error_i32) {
+b0():
+    v0 = callsymbol __error()
+    v1 = load v0 : i32
+    v2 = call std_dsystem_derror__of(v1)
+    return v2
+}
+
+function std_dstream_dcopy_d15(v0: i64, v1: ptr nonnull, v2: ptr nonnull, v3: i32, v4: ptr nonnull, v5: i64, v6: i64) -> (i64, Result_Failure_Error_i32_Error_i32) {
+b0(v0: i64, v1: ptr, v2: ptr, v3: i32, v4: ptr, v5: i64, v6: i64):
+    v7 = const 0
+    jump b1(v7)
+b1(v8: i64):
+    v9 = compare ult i64 v8, v6 : Dec
+    switch v9 { Yes => b2, No => b3 }
+b2():
+    v10 = int subnuw i64 v6, v8
+    v11 = int umin i64 v10, v5
+    v12 = const 0
+    v13 = elemaddr inbounds v4, i8, v12
+    v14 = call std_dstream_dread__memory(v0, v1, v2, v13, v11)
+    switch v14 { Ok => b4, Error => b5 }
+b3():
+    v28 = make Result_Failure_Error_i32_Error_i32.Ok()
+    return v8, v28
+b4(v15: i64):
+    v17 = const 0
+    v18 = compare eq i64 v15, v17 : Dec
+    switch v18 { Yes => b6, No => b7 }
+b5(v16: Error_i32):
+    v26 = make Failure_Error_i32_Error_i32.ReadFailed(v16)
+    v27 = make Result_Failure_Error_i32_Error_i32.Error(v26)
+    return v8, v27
+b6():
+    v19 = make Result_Failure_Error_i32_Error_i32.Ok()
+    return v8, v19
+b7():
+    v20, v21 = call std_dstream_dwrite__all_d29(v3, v4, v15)
+    switch v21 { Ok => b8, Error => b9 }
+b8():
+    v23 = int addnuw i64 v8, v15
+    jump b1(v23)
+b9(v22: Error_i32):
+    v24 = make Failure_Error_i32_Error_i32.WriteFailed(v22)
+    v25 = make Result_Failure_Error_i32_Error_i32.Error(v24)
+    return v8, v25
+}
+
+function main_dreport(v0: i64, v1: Result_Failure_Error_i32_Error_i32) -> () total {
+b0(v0: i64, v1: Result_Failure_Error_i32_Error_i32):
+    switch v1 { Ok => b1, Error => b2 }
+b1():
+    v3 = const 14
+    v4 = compare eq i64 v0, v3 : Dec
+    switch v4 { Yes => b3, No => b4 }
+b2(v2: Failure_Error_i32_Error_i32):
+    switch v2 { ReadFailed => b7, WriteFailed => b8 }
+b3():
+    v5 = string s23
+    v6 = callsymbol puts(v5)
+    jump b5()
+b4():
+    v7 = string s24
+    v8 = callsymbol puts(v7)
+    jump b5()
+b5():
+    jump b6()
+b6():
+    return
+b7(v9: Error_i32):
+    v11 = string s25
+    v12 = callsymbol puts(v11)
+    jump b9()
+b8(v10: Error_i32):
+    v13 = string s26
+    v14 = callsymbol puts(v13)
+    jump b9()
+b9():
+    jump b6()
+}
+
+function std_dstream_dcopy_d17(v0: i32, v1: i64, v2: ptr nonnull, v3: ptr nonnull, v4: ptr nonnull, v5: i64, v6: i64) -> (i64, Result_Failure_Error_i32_Error_i32) {
+b0(v0: i32, v1: i64, v2: ptr, v3: ptr, v4: ptr, v5: i64, v6: i64):
+    v7 = const 0
+    jump b1(v7)
+b1(v8: i64):
+    v9 = compare ult i64 v8, v6 : Dec
+    switch v9 { Yes => b2, No => b3 }
+b2():
+    v10 = int subnuw i64 v6, v8
+    v11 = int umin i64 v10, v5
+    v12 = const 0
+    v13 = elemaddr inbounds v4, i8, v12
+    v14 = call std_dsystem_dread__bytes(v0, v13, v11)
+    switch v14 { Ok => b4, Error => b5 }
+b3():
+    v28 = make Result_Failure_Error_i32_Error_i32.Ok()
+    return v8, v28
+b4(v15: i64):
+    v17 = const 0
+    v18 = compare eq i64 v15, v17 : Dec
+    switch v18 { Yes => b6, No => b7 }
+b5(v16: Error_i32):
+    v26 = make Failure_Error_i32_Error_i32.ReadFailed(v16)
+    v27 = make Result_Failure_Error_i32_Error_i32.Error(v26)
+    return v8, v27
+b6():
+    v19 = make Result_Failure_Error_i32_Error_i32.Ok()
+    return v8, v19
+b7():
+    v20, v21 = call std_dstream_dwrite__all_d26(v1, v2, v3, v4, v15)
+    switch v21 { Ok => b8, Error => b9 }
+b8():
+    v23 = int addnuw i64 v8, v15
+    jump b1(v23)
+b9(v22: Error_i32):
+    v24 = make Failure_Error_i32_Error_i32.WriteFailed(v22)
+    v25 = make Result_Failure_Error_i32_Error_i32.Error(v24)
+    return v8, v25
+}
+
+function std_dsystem_dnew__socket() -> (Result_i32_Error_i32) {
+b0():
+    v0 = const i32 2
+    v1 = const i32 1
+    v2 = const i32 0
+    v3 = callsymbol socket(v0, v1, v2)
+    v4 = const i32 0
+    v5 = compare slt i32 v3, v4 : Dec
+    switch v5 { Yes => b1, No => b2 }
+b1():
+    v6 = call std_dsystem_dlast__os__error()
+    v7 = make Result_i32_Error_i32.Error(v6)
+    return v7
+b2():
+    v8 = call std_dsystem_dquiet(v3)
+    return v8
+}
+
+function std_dsystem_dset__option(v0: i32, v1: i32) -> (i32) {
+b0(v0: i32, v1: i32):
+    v2 = const i32 1
+    v3 = slot i32
+    store v3, v2
+    v4 = const i32 65535
+    v5 = const i32 4
+    v6 = callsymbol setsockopt(v0, v4, v1, v3, v5)
+    return v6
+}
+
+function std_dsystem_daddress__of(v0: i32, v1: i16) -> (i8, i8, i16, i32, i64) total {
+b0(v0: i32, v1: i16):
+    v2 = unary bswap i16 v1
+    v3 = unary bswap i32 v0
+    v4 = const i8 16
+    v5 = const i8 2
+    v6 = const 0
+    return v4, v5, v2, v3, v6
+}
+
+function std_dsystem_dfail__closing(v0: i32) -> (Error_i32) {
+b0(v0: i32):
+    v1 = call std_dsystem_dlast__os__error()
+    v2 = call std_dsystem_dclose__descriptor(v0)
+    return v1
+}
+
+function std_dsystem_dendpoint__of(v0: i8, v1: i8, v2: i16, v3: i32, v4: i64) -> (i32, i16) total {
+b0(v0: i8, v1: i8, v2: i16, v3: i32, v4: i64):
+    v5 = unary bswap i16 v2
+    v6 = unary bswap i32 v3
+    return v6, v5
+}
+
+function std_dsystem_dquiet(v0: i32) -> (Result_i32_Error_i32) {
+b0(v0: i32):
+    v1 = const i32 4130
+    v2 = call std_dsystem_dset__option(v0, v1)
+    v3 = const i32 0
+    v4 = compare eq i32 v2, v3 : Dec
+    switch v4 { Yes => b1, No => b2 }
+b1():
+    v5 = make Result_i32_Error_i32.Ok(v0)
+    return v5
+b2():
+    v6 = call std_dsystem_dlast__os__error()
+    v7 = callsymbol close(v0)
+    v8 = make Result_i32_Error_i32.Error(v6)
+    return v8
+}
+
+function std_dstream_dcopy_d24(v0: i64, v1: ptr nonnull, v2: ptr nonnull, v3: i32, v4: ptr nonnull, v5: i64, v6: i64) -> (i64, Result_Failure_Error_i32_Error_i32) {
+b0(v0: i64, v1: ptr, v2: ptr, v3: i32, v4: ptr, v5: i64, v6: i64):
+    v7 = const 0
+    jump b1(v7)
+b1(v8: i64):
+    v9 = compare ult i64 v8, v6 : Dec
+    switch v9 { Yes => b2, No => b3 }
+b2():
+    v10 = int subnuw i64 v6, v8
+    v11 = int umin i64 v10, v5
+    v12 = const 0
+    v13 = elemaddr inbounds v4, i8, v12
+    v14 = call std_dstream_dread__memory(v0, v1, v2, v13, v11)
+    switch v14 { Ok => b4, Error => b5 }
+b3():
+    v28 = make Result_Failure_Error_i32_Error_i32.Ok()
+    return v8, v28
+b4(v15: i64):
+    v17 = const 0
+    v18 = compare eq i64 v15, v17 : Dec
+    switch v18 { Yes => b6, No => b7 }
+b5(v16: Error_i32):
+    v26 = make Failure_Error_i32_Error_i32.ReadFailed(v16)
+    v27 = make Result_Failure_Error_i32_Error_i32.Error(v26)
+    return v8, v27
+b6():
+    v19 = make Result_Failure_Error_i32_Error_i32.Ok()
+    return v8, v19
+b7():
+    v20, v21 = call std_dstream_dwrite__all_d31(v3, v4, v15)
+    switch v21 { Ok => b8, Error => b9 }
+b8():
+    v23 = int addnuw i64 v8, v15
+    jump b1(v23)
+b9(v22: Error_i32):
+    v24 = make Failure_Error_i32_Error_i32.WriteFailed(v22)
+    v25 = make Result_Failure_Error_i32_Error_i32.Error(v24)
+    return v8, v25
+}
+
+function std_dstream_dcopy_d25(v0: i32, v1: i64, v2: ptr nonnull, v3: ptr nonnull, v4: ptr nonnull, v5: i64, v6: i64) -> (i64, Result_Failure_Error_i32_Error_i32) {
+b0(v0: i32, v1: i64, v2: ptr, v3: ptr, v4: ptr, v5: i64, v6: i64):
+    v7 = const 0
+    jump b1(v7)
+b1(v8: i64):
+    v9 = compare ult i64 v8, v6 : Dec
+    switch v9 { Yes => b2, No => b3 }
+b2():
+    v10 = int subnuw i64 v6, v8
+    v11 = int umin i64 v10, v5
+    v12 = const 0
+    v13 = elemaddr inbounds v4, i8, v12
+    v14 = call std_dsystem_dreceive__bytes(v0, v13, v11)
+    switch v14 { Ok => b4, Error => b5 }
+b3():
+    v28 = make Result_Failure_Error_i32_Error_i32.Ok()
+    return v8, v28
+b4(v15: i64):
+    v17 = const 0
+    v18 = compare eq i64 v15, v17 : Dec
+    switch v18 { Yes => b6, No => b7 }
+b5(v16: Error_i32):
+    v26 = make Failure_Error_i32_Error_i32.ReadFailed(v16)
+    v27 = make Result_Failure_Error_i32_Error_i32.Error(v26)
+    return v8, v27
+b6():
+    v19 = make Result_Failure_Error_i32_Error_i32.Ok()
+    return v8, v19
+b7():
+    v20, v21 = call std_dstream_dwrite__all_d26(v1, v2, v3, v4, v15)
+    switch v21 { Ok => b8, Error => b9 }
+b8():
+    v23 = int addnuw i64 v8, v15
+    jump b1(v23)
+b9(v22: Error_i32):
+    v24 = make Failure_Error_i32_Error_i32.WriteFailed(v22)
+    v25 = make Result_Failure_Error_i32_Error_i32.Error(v24)
+    return v8, v25
+}
+
+function std_dstream_dwrite__all_d26(v0: i64, v1: ptr nonnull, v2: ptr nonnull, v3: ptr nonnull, v4: i64) -> (i64, Result_Error_i32) total {
+b0(v0: i64, v1: ptr, v2: ptr, v3: ptr, v4: i64):
+    v5 = const 0
+    jump b1(v5)
+b1(v6: i64):
+    v7 = compare ult i64 v6, v4 : Dec
+    switch v7 { Yes => b2, No => b3 }
+b2():
+    v8 = int subnuw i64 v4, v6
+    v9 = elemaddr inbounds v3, i8, v6
+    v10 = call std_dstream_dwrite__memory(v0, v1, v2, v9, v8)
+    switch v10 { Ok => b4, Error => b5 }
+b3():
+    v19 = make Result_Error_i32.Ok()
+    return v6, v19
+b4(v11: i64):
+    v13 = const 0
+    v14 = compare eq i64 v11, v13 : Dec
+    switch v14 { Yes => b6, No => b7 }
+b5(v12: Error_i32):
+    v18 = make Result_Error_i32.Error(v12)
+    return v6, v18
+b6():
+    v15 = make Error_i32.NoSpaceLeft()
+    v16 = make Result_Error_i32.Error(v15)
+    return v6, v16
+b7():
+    v17 = int addnuw i64 v6, v11
+    jump b1(v17)
+}
+
+function std_dsystem_derror__of(v0: i32) -> (Error_i32) total {
+b0(v0: i32):
+    v1 = const i32 1
+    v2 = compare eq i32 v0, v1 : Dec
+    switch v2 { Yes => b1, No => b2 }
+b1():
+    v3 = make Error_i32.NotPermitted()
+    return v3
+b2():
+    v4 = const i32 2
+    v5 = compare eq i32 v0, v4 : Dec
+    switch v5 { Yes => b3, No => b4 }
+b3():
+    v6 = make Error_i32.NotFound()
+    return v6
+b4():
+    v7 = const i32 4
+    v8 = compare eq i32 v0, v7 : Dec
+    switch v8 { Yes => b5, No => b6 }
+b5():
+    v9 = make Error_i32.Interrupted()
+    return v9
+b6():
+    v10 = const i32 5
+    v11 = compare eq i32 v0, v10 : Dec
+    switch v11 { Yes => b7, No => b8 }
+b7():
+    v12 = make Error_i32.InputOutput()
+    return v12
+b8():
+    v13 = const i32 9
+    v14 = compare eq i32 v0, v13 : Dec
+    switch v14 { Yes => b9, No => b10 }
+b9():
+    v15 = make Error_i32.BadDescriptor()
+    return v15
+b10():
+    v16 = const i32 35
+    v17 = compare eq i32 v0, v16 : Dec
+    switch v17 { Yes => b11, No => b12 }
+b11():
+    v18 = make Error_i32.WouldBlock()
+    return v18
+b12():
+    v19 = const i32 12
+    v20 = compare eq i32 v0, v19 : Dec
+    switch v20 { Yes => b13, No => b14 }
+b13():
+    v21 = make Error_i32.OutOfMemory()
+    return v21
+b14():
+    v22 = const i32 13
+    v23 = compare eq i32 v0, v22 : Dec
+    switch v23 { Yes => b15, No => b16 }
+b15():
+    v24 = make Error_i32.PermissionDenied()
+    return v24
+b16():
+    v25 = const i32 17
+    v26 = compare eq i32 v0, v25 : Dec
+    switch v26 { Yes => b17, No => b18 }
+b17():
+    v27 = make Error_i32.AlreadyExists()
+    return v27
+b18():
+    v28 = const i32 20
+    v29 = compare eq i32 v0, v28 : Dec
+    switch v29 { Yes => b19, No => b20 }
+b19():
+    v30 = make Error_i32.NotADirectory()
+    return v30
+b20():
+    v31 = const i32 21
+    v32 = compare eq i32 v0, v31 : Dec
+    switch v32 { Yes => b21, No => b22 }
+b21():
+    v33 = make Error_i32.IsADirectory()
+    return v33
+b22():
+    v34 = const i32 22
+    v35 = compare eq i32 v0, v34 : Dec
+    switch v35 { Yes => b23, No => b24 }
+b23():
+    v36 = make Error_i32.InvalidArgument()
+    return v36
+b24():
+    v37 = const i32 23
+    v38 = compare eq i32 v0, v37 : Dec
+    switch v38 { Yes => b25, No => b26 }
+b25():
+    v39 = make Error_i32.TooManyFilesInSystem()
+    return v39
+b26():
+    v40 = const i32 24
+    v41 = compare eq i32 v0, v40 : Dec
+    switch v41 { Yes => b27, No => b28 }
+b27():
+    v42 = make Error_i32.TooManyOpenFiles()
+    return v42
+b28():
+    v43 = const i32 28
+    v44 = compare eq i32 v0, v43 : Dec
+    switch v44 { Yes => b29, No => b30 }
+b29():
+    v45 = make Error_i32.NoSpaceLeft()
+    return v45
+b30():
+    v46 = const i32 30
+    v47 = compare eq i32 v0, v46 : Dec
+    switch v47 { Yes => b31, No => b32 }
+b31():
+    v48 = make Error_i32.ReadOnlyFileSystem()
+    return v48
+b32():
+    v49 = const i32 32
+    v50 = compare eq i32 v0, v49 : Dec
+    switch v50 { Yes => b33, No => b34 }
+b33():
+    v51 = make Error_i32.BrokenPipe()
+    return v51
+b34():
+    v52 = const i32 63
+    v53 = compare eq i32 v0, v52 : Dec
+    switch v53 { Yes => b35, No => b36 }
+b35():
+    v54 = make Error_i32.NameTooLong()
+    return v54
+b36():
+    v55 = const i32 62
+    v56 = compare eq i32 v0, v55 : Dec
+    switch v56 { Yes => b37, No => b38 }
+b37():
+    v57 = make Error_i32.SymbolicLinkLoop()
+    return v57
+b38():
+    v58 = const i32 36
+    v59 = compare eq i32 v0, v58 : Dec
+    switch v59 { Yes => b39, No => b40 }
+b39():
+    v60 = make Error_i32.InProgress()
+    return v60
+b40():
+    v61 = const i32 48
+    v62 = compare eq i32 v0, v61 : Dec
+    switch v62 { Yes => b41, No => b42 }
+b41():
+    v63 = make Error_i32.AddressInUse()
+    return v63
+b42():
+    v64 = const i32 49
+    v65 = compare eq i32 v0, v64 : Dec
+    switch v65 { Yes => b43, No => b44 }
+b43():
+    v66 = make Error_i32.AddressNotAvailable()
+    return v66
+b44():
+    v67 = const i32 51
+    v68 = compare eq i32 v0, v67 : Dec
+    switch v68 { Yes => b45, No => b46 }
+b45():
+    v69 = make Error_i32.NetworkUnreachable()
+    return v69
+b46():
+    v70 = const i32 53
+    v71 = compare eq i32 v0, v70 : Dec
+    switch v71 { Yes => b47, No => b48 }
+b47():
+    v72 = make Error_i32.ConnectionAborted()
+    return v72
+b48():
+    v73 = const i32 54
+    v74 = compare eq i32 v0, v73 : Dec
+    switch v74 { Yes => b49, No => b50 }
+b49():
+    v75 = make Error_i32.ConnectionReset()
+    return v75
+b50():
+    v76 = const i32 57
+    v77 = compare eq i32 v0, v76 : Dec
+    switch v77 { Yes => b51, No => b52 }
+b51():
+    v78 = make Error_i32.NotConnected()
+    return v78
+b52():
+    v79 = const i32 60
+    v80 = compare eq i32 v0, v79 : Dec
+    switch v80 { Yes => b53, No => b54 }
+b53():
+    v81 = make Error_i32.TimedOut()
+    return v81
+b54():
+    v82 = const i32 61
+    v83 = compare eq i32 v0, v82 : Dec
+    switch v83 { Yes => b55, No => b56 }
+b55():
+    v84 = make Error_i32.ConnectionRefused()
+    return v84
+b56():
+    v85 = const i32 65
+    v86 = compare eq i32 v0, v85 : Dec
+    switch v86 { Yes => b57, No => b58 }
+b57():
+    v87 = make Error_i32.HostUnreachable()
+    return v87
+b58():
+    v88 = make Error_i32.Other(v0)
+    return v88
+}
+
+function std_dstream_dread__memory(v0: i64, v1: ptr nonnull, v2: ptr nonnull, v3: ptr noalias nonnull, v4: i64) -> (Result_i64_Error_i32) total {
+b0(v0: i64, v1: ptr, v2: ptr, v3: ptr, v4: i64):
+    v5 = fieldaddr v2, Span, 0
+    v6 = load v5 : i64
+    v7 = fieldaddr v2, Span, 1
+    v8 = load v7 : i64
+    v9 = int subnuw i64 v8, v6
+    v10 = int umin i64 v9, v4
+    v11 = const 0
+    jump b1(v11)
+b1(v12: i64):
+    v13 = compare ult i64 v12, v10 : Dec
+    switch v13 { Yes => b2, No => b3 }
+b2():
+    v14 = int addnuw i64 v6, v12
+    v15 = elemaddr inbounds v1, i8, v14
+    v16 = load v15 : i8
+    v17 = elemaddr inbounds v3, i8, v12
+    store v17, v16
+    v18 = const 1
+    v19 = int addnuw i64 v12, v18
+    jump b1(v19)
+b3():
+    jump b4()
+b4():
+    v20 = int addnuw i64 v6, v10
+    v21 = fieldaddr v2, Span, 0
+    store v21, v20
+    v22 = make Result_i64_Error_i32.Ok(v10)
+    return v22
+}
+
+function std_dstream_dwrite__all_d29(v0: i32, v1: ptr nonnull, v2: i64) -> (i64, Result_Error_i32) {
+b0(v0: i32, v1: ptr, v2: i64):
+    v3 = const 0
+    jump b1(v3)
+b1(v4: i64):
+    v5 = compare ult i64 v4, v2 : Dec
+    switch v5 { Yes => b2, No => b3 }
+b2():
+    v6 = int subnuw i64 v2, v4
+    v7 = elemaddr inbounds v1, i8, v4
+    v8 = call std_dsystem_dwrite__bytes(v0, v7, v6)
+    switch v8 { Ok => b4, Error => b5 }
+b3():
+    v17 = make Result_Error_i32.Ok()
+    return v4, v17
+b4(v9: i64):
+    v11 = const 0
+    v12 = compare eq i64 v9, v11 : Dec
+    switch v12 { Yes => b6, No => b7 }
+b5(v10: Error_i32):
+    v16 = make Result_Error_i32.Error(v10)
+    return v4, v16
+b6():
+    v13 = make Error_i32.NoSpaceLeft()
+    v14 = make Result_Error_i32.Error(v13)
+    return v4, v14
+b7():
+    v15 = int addnuw i64 v4, v9
+    jump b1(v15)
+}
+
+function std_dsystem_dread__bytes(v0: i32, v1: ptr nonnull, v2: i64) -> (Result_i64_Error_i32) {
+b0(v0: i32, v1: ptr, v2: i64):
+    v3 = callsymbol read(v0, v1, v2)
+    v4 = convert checked signed i64 to i64 v3 : u64_checked
+    switch v4 { value => b1, overflow => b2 }
+b1(v5: i64):
+    v7 = make Option_i64.Some(v5)
+    jump b3(v7)
+b2():
+    v8 = make Option_i64.None()
+    jump b3(v8)
+b3(v6: Option_i64):
+    switch v6 { None => b4, Some => b5 }
+b4():
+    v10 = call std_dsystem_dlast__os__error()
+    v11 = make Result_i64_Error_i32.Error(v10)
+    return v11
+b5(v9: i64):
+    v12 = make Result_i64_Error_i32.Ok(v9)
+    return v12
+}
+
+function std_dstream_dwrite__all_d31(v0: i32, v1: ptr nonnull, v2: i64) -> (i64, Result_Error_i32) {
+b0(v0: i32, v1: ptr, v2: i64):
+    v3 = const 0
+    jump b1(v3)
+b1(v4: i64):
+    v5 = compare ult i64 v4, v2 : Dec
+    switch v5 { Yes => b2, No => b3 }
+b2():
+    v6 = int subnuw i64 v2, v4
+    v7 = elemaddr inbounds v1, i8, v4
+    v8 = call std_dsystem_dsend__bytes(v0, v7, v6)
+    switch v8 { Ok => b4, Error => b5 }
+b3():
+    v17 = make Result_Error_i32.Ok()
+    return v4, v17
+b4(v9: i64):
+    v11 = const 0
+    v12 = compare eq i64 v9, v11 : Dec
+    switch v12 { Yes => b6, No => b7 }
+b5(v10: Error_i32):
+    v16 = make Result_Error_i32.Error(v10)
+    return v4, v16
+b6():
+    v13 = make Error_i32.NoSpaceLeft()
+    v14 = make Result_Error_i32.Error(v13)
+    return v4, v14
+b7():
+    v15 = int addnuw i64 v4, v9
+    jump b1(v15)
+}
+
+function std_dsystem_dreceive__bytes(v0: i32, v1: ptr nonnull, v2: i64) -> (Result_i64_Error_i32) {
+b0(v0: i32, v1: ptr, v2: i64):
+    v3 = const i32 0
+    v4 = callsymbol recv(v0, v1, v2, v3)
+    v5 = convert checked signed i64 to i64 v4 : u64_checked
+    switch v5 { value => b1, overflow => b2 }
+b1(v6: i64):
+    v8 = make Option_i64.Some(v6)
+    jump b3(v8)
+b2():
+    v9 = make Option_i64.None()
+    jump b3(v9)
+b3(v7: Option_i64):
+    switch v7 { None => b4, Some => b5 }
+b4():
+    v11 = call std_dsystem_dlast__os__error()
+    v12 = make Result_i64_Error_i32.Error(v11)
+    return v12
+b5(v10: i64):
+    v13 = make Result_i64_Error_i32.Ok(v10)
+    return v13
+}
+
+function std_dstream_dwrite__memory(v0: i64, v1: ptr nonnull, v2: ptr nonnull, v3: ptr noalias readonly nonnull, v4: i64) -> (Result_i64_Error_i32) total {
+b0(v0: i64, v1: ptr, v2: ptr, v3: ptr, v4: i64):
+    v5 = fieldaddr v2, Span, 1
+    v6 = load v5 : i64
+    v7 = int subnuw i64 v0, v6
+    v8 = int umin i64 v7, v4
+    v9 = const 0
+    v10 = compare eq i64 v8, v9 : Dec
+    switch v10 { Yes => b1, No => b2 }
+b1():
+    v11 = const 0
+    v12 = compare eq i64 v4, v11 : Dec
+    switch v12 { Yes => b3, No => b4 }
+b2():
+    v17 = const 0
+    jump b5(v17)
+b3():
+    v13 = const 0
+    v14 = make Result_i64_Error_i32.Ok(v13)
+    return v14
+b4():
+    v15 = make Error_i32.NoSpaceLeft()
+    v16 = make Result_i64_Error_i32.Error(v15)
+    return v16
+b5(v18: i64):
+    v19 = compare ult i64 v18, v8 : Dec
+    switch v19 { Yes => b6, No => b7 }
+b6():
+    v20 = elemaddr inbounds v3, i8, v18
+    v21 = load v20 : i8
+    v22 = int addnuw i64 v6, v18
+    v23 = elemaddr inbounds v1, i8, v22
+    store v23, v21
+    v24 = const 1
+    v25 = int addnuw i64 v18, v24
+    jump b5(v25)
+b7():
+    jump b8()
+b8():
+    v26 = int addnuw i64 v6, v8
+    v27 = fieldaddr v2, Span, 1
+    store v27, v26
+    v28 = make Result_i64_Error_i32.Ok(v8)
+    return v28
+}
+
+function std_dsystem_dwrite__bytes(v0: i32, v1: ptr nonnull, v2: i64) -> (Result_i64_Error_i32) {
+b0(v0: i32, v1: ptr, v2: i64):
+    v3 = callsymbol write(v0, v1, v2)
+    v4 = convert checked signed i64 to i64 v3 : u64_checked
+    switch v4 { value => b1, overflow => b2 }
+b1(v5: i64):
+    v7 = make Option_i64.Some(v5)
+    jump b3(v7)
+b2():
+    v8 = make Option_i64.None()
+    jump b3(v8)
+b3(v6: Option_i64):
+    switch v6 { None => b4, Some => b5 }
+b4():
+    v10 = call std_dsystem_dlast__os__error()
+    v11 = make Result_i64_Error_i32.Error(v10)
+    return v11
+b5(v9: i64):
+    v12 = make Result_i64_Error_i32.Ok(v9)
+    return v12
+}
+
+function std_dsystem_dsend__bytes(v0: i32, v1: ptr nonnull, v2: i64) -> (Result_i64_Error_i32) {
+b0(v0: i32, v1: ptr, v2: i64):
+    v3 = const i32 0
+    v4 = callsymbol send(v0, v1, v2, v3)
+    v5 = convert checked signed i64 to i64 v4 : u64_checked
+    switch v5 { value => b1, overflow => b2 }
+b1(v6: i64):
+    v8 = make Option_i64.Some(v6)
+    jump b3(v8)
+b2():
+    v9 = make Option_i64.None()
+    jump b3(v9)
+b3(v7: Option_i64):
+    switch v7 { None => b4, Some => b5 }
+b4():
+    v11 = call std_dsystem_dlast__os__error()
+    v12 = make Result_i64_Error_i32.Error(v11)
+    return v12
+b5(v10: i64):
+    v13 = make Result_i64_Error_i32.Ok(v10)
+    return v13
+}
+
+main = main_dmain

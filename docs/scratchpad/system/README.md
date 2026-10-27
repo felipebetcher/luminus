@@ -481,6 +481,27 @@ Found while building:
    writes a NaN by its bits.
 6. A recursion of `length_of` digit by digit is past the depth of the
    checker at 2,000 digits; it halves the width instead, 16 steps.
+**Stream**, on `feat/stream`. `std/stream.lus`: the trait `Stream(T)`
+with `Open: function (stream: T) -> tracked Type`, `read`, `write` and
+`flush`; `of_file` and `of_socket` are the functions of `system.lus` as
+they are; `of_memory` over an array with a `Span` of two places in a
+cell; `write_all` and `copy`, each proved, `copy` total by its `limit`.
+No new syntax. The build test `system_streams` runs all three, and every
+call through the trait is direct. Written in lang.md 1.3, 4.7, 6 and 7,
+and rationale.md 4.7 and 6.
+
+Found while building it:
+
+1. LUS7001: the kernel refused `of_file.Open(file)` in a type, since
+   `holds_action` read the whole instance and found `read_bytes`. Fixed
+   in the kernel: a projection of a global that is a constructor reads
+   that one field (rule 6 of 1.3), with a test in `action_calls.rs`.
+2. LUS4001, near 8 above: a loop that writes through one access while it
+   reads through another captured one gives a value whose token, found
+   implicitly by a constructor after the loop, reads as used twice. The
+   same token named, `.Held(data = done.stored)`, passes. Thirty lines
+   reproduce it: a `tracked type` holding an array's access, a loop
+   copying `from[i]` into `at[i]`, then `(held = .Holds)`.
 
 ## Under discussion
 

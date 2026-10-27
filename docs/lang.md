@@ -497,7 +497,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
    value form (section 2.15), and no action: `malloc` of `memory.lus` is
    the constructor `.Allocator` applied to the names of five functions. It
    unfolds, and a projection of it reduces: `Eq(memory.malloc.State,
-   memory.Heap)` stands in a type. A former applied to the name of an
+   memory.Heap)` stands in a type. The projection is that one field, and
+   the others are not read: `stream.of_file.Open(file)` is
+   `system.Open(file)`, and stands in a type, though `of_file` holds
+   `read_bytes`. A former applied to the name of an
    action, `Kept(odd)`, stands in a type too: the binders of a former are
    erased, so the function is only mentioned.
 
@@ -8111,6 +8114,43 @@ pub new = function (
 
 `A.State` does not determine `A`, so `A` is the default or is given by name.
 
+**A trait with a token for each value.** Where each value of the type has
+a right of its own, a field gives the type of that right, and each
+operation takes the right of its value and gives it back. `Stream` of
+`stream.lus` is one:
+
+```
+pub Stream = * type (T: * Type) {
+    pub Stream(
+        Open: function (stream: T) -> tracked Type,
+        read: function (host: Host, stream: T, open: Open(stream), ...) -> (host, open, ...),
+        write: function (host: Host, stream: T, open: Open(stream), ...) -> (host, open, ...),
+        flush: function (host: Host, stream: T, open: Open(stream))
+            -> (host, open, result: Result(Unit, Error)),
+    ),
+};
+
+pub of_file: Stream(Descriptor) = .Stream(
+    read = system.read_bytes,
+    write = system.write_bytes,
+    flush = flush_descriptor,
+);
+```
+
+`Open` is erased, and found from the type of `read`: for `of_file` it is
+`system.Open`, by unification of `Open(stream)` with the `Open(file)` of
+`read_bytes`. Two function types are the same up to the names of their
+binders, so `read_bytes` is the field as it is. A value of `T` is copied,
+as a `Descriptor` is, and its token is found at a call by that value:
+`S.read(stream = input, buffer = cells.ref, size = 64)`, with `S: const
+Stream(A)` and `input: A`, finds the `S.Open(input)` in scope. `S.Open` is
+a field of the key, and a call of it stands in a type, as `A.State` does
+(rule 6 of 1.3). A token for each value tells two values of one type
+apart, two open files, which one `State` for the type would not.
+
+Where one type has two instances, each is named for what it is over:
+`of_file` and `of_socket` are both a `Stream(Descriptor)`.
+
 **Fix or constrain.** Bodies that differ only in the operations take the
 trait: one body, and the instance at the call. Bodies that differ are two
 definitions, `sum_u64` and `sum_str`, with nothing at the call.
@@ -10320,6 +10360,7 @@ the compiler's.
 | `effects.lus` | `Host`, `Str`, `puts`, `Exited`, `exit`, `open_heap`, `close_heap` |
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `Clock`, `now`, `elapsed`, `Woken`, `sleep`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`; `Readiness`, `wait_readable`, `wait_writable` (below) |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
+| `stream.lus` | the trait `Stream`, with `Open`, `read`, `write` and `flush` (section 4.7); `of_file`, `of_socket`; `Span`, `Memory`, `Held`, `hold`, `release`, `of_memory`; `write_all`, `Failure`, `copy` (below) |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and whose constructor each function writes; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
@@ -10460,6 +10501,41 @@ have one shape.
 a literal is (section 4.6). A send to a socket whose peer is gone is
 `.BrokenPipe`: the program does not stop on `SIGPIPE`.
 
+**Streams.** `stream.lus` is the trait `Stream(T)` of section 4.7, with
+three instances: `of_file`, whose `read` and `write` are `read_bytes` and
+`write_bytes`; `of_socket`, whose are `receive_bytes` and `send_bytes`;
+and `of_memory`, over an array the program owns. The types of `read` and
+`write` are those of `read_bytes` and `write_bytes`, with the handle and
+its token in the place of `file` and `open`, so what they give is stated
+once, in the trait. `flush` sends the bytes a stream keeps; none of the
+three keeps any, and theirs gives `.Ok`. A stream is not closed through
+the trait: a file is closed by `close_descriptor`, and an array is given
+back by `release`.
+
+A `Memory` is the size of an array, its address, and the address of a
+`Span`, a cell of two places in the array: `start`, where a read takes
+bytes, and `end`, where a write puts them. `hold` makes its `Held`, the
+right to use it, of the access to the `Span`, with `start` at most `end`
+and `end` at most the size, and of the whole access to the array, every
+cell full; `release` gives them back. A read takes the bytes from `start`
+on, up to `end` and as many as the buffer holds, and none where `start` is
+`end`: the end of the stream. A write puts what fits from `end` on, and
+where nothing fits it is `.NoSpaceLeft`. Nothing moves the bytes back to
+the front.
+
+`write_all` writes the first `count` cells of a buffer in as many writes
+as the stream takes, and gives `written`, at most `count`, and a `Result`
+whose `.Ok` holds `Eq(nat(written), nat(count))`. A write that takes no
+byte of what is left is `.NoSpaceLeft`. `copy` moves bytes from one stream
+to another through a buffer the program gives, at most `limit` of them:
+each turn reads into the front of the buffer, by `slice`, at most what the
+limit leaves, and gives what came to `write_all`. So the bytes left under
+the limit go down at every turn, and the copy ends. It gives `moved`, with
+`Le(nat(moved), nat(limit))`, where it fails too, and `.ReadFailed` or
+`.WriteFailed` of the `Error` that stopped it. It does not flush. Each is
+compiled once per instance, or pair of instances, and every call in it is
+direct.
+
 ## 7. References
 
 Theory the core follows:
@@ -10489,6 +10565,18 @@ Theory the core follows:
   TYPES 2006. An untrusted search and a checked certificate, as in 3.1.
 - Bursuc et al., *A benchmark for vericoding: formally verified program
   synthesis*, arXiv 2509.22908, 2025. The numbers in `rationale.md` 3.2.
+
+Libraries the streams of section 6 follow:
+
+- Rust, `std::io::Read` and `std::io::Write`:
+  https://doc.rust-lang.org/std/io/trait.Read.html and
+  https://doc.rust-lang.org/std/io/trait.Write.html; `std::io::copy`:
+  https://doc.rust-lang.org/std/io/fn.copy.html; `Cursor`:
+  https://github.com/rust-lang/rust/blob/1.90.0/library/std/src/io/cursor.rs.
+- Zig 0.15, `std.Io.Reader` and `std.Io.Writer`:
+  https://ziglang.org/download/0.15.1/release-notes.html, and
+  https://github.com/ziglang/zig/blob/0.15.1/lib/std/Io/Reader.zig and
+  https://github.com/ziglang/zig/blob/0.15.1/lib/std/Io/Writer.zig.
 
 Systems the tokens come from:
 

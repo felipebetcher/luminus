@@ -1,0 +1,232 @@
+// One copy, written once over Stream, run between three kinds of stream: an
+// array in memory to a file, the file back to another array, and an array to
+// a TCP socket and from its peer to a third array, five bytes first by the
+// limit and the rest once the sender has closed. A buffer of four bytes makes
+// each copy take several turns. Last, a write to an array that is full
+// (lang.md 6).
+
+(Host, puts) = std.effects;
+system = std.system;
+stream = std.stream;
+(Descriptor, Open) = std.system;
+
+// "hello, stream\n".
+greeting: Array(u8, 14) = [104, 101, 108, 108, 111, 44, 32, 115, 116, 114, 101, 97, 109, 10];
+
+// Says whether a copy moved the fourteen bytes and ended well.
+report = function (host: Host, moved: u64, result: Result(Unit, stream.Failure)) -> (host) {
+    match result {
+        .Ok {
+            match moved == 14 {
+                .Yes { puts(text = "copied fourteen bytes"); }
+                .No { puts(text = "copied another count"); }
+            };
+        }
+        .Error(reason) {
+            match reason {
+                .ReadFailed { puts(text = "a read failed"); }
+                .WriteFailed { puts(text = "a write failed"); }
+            };
+        }
+    };
+};
+
+// The greeting, copied into the file `file`.
+to_file = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+    text = greeting;
+    places: stream.Span = .Span(start = 0, end = 14);
+    source: stream.Memory = .Memory(size = 14, data = text.ref, span = places.ref);
+    stream.hold(stream = source);
+    buffer: Array(u8, 4) = [0; 4];
+    (moved, result) = stream.copy(
+        reader = source,
+        writer = file,
+        buffer = buffer.ref,
+        size = 4,
+        limit = 1000,
+        R = stream.of_memory,
+        W = stream.of_file,
+    );
+    report(moved, result);
+    stream.release(stream = source);
+};
+
+// What the file holds, copied into an array, and its first and last bytes.
+from_file = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+    cells: Array(u8, 32) = [0; 32];
+    places: stream.Span = .Span(start = 0, end = 0);
+    sink: stream.Memory = .Memory(size = 32, data = cells.ref, span = places.ref);
+    stream.hold(stream = sink);
+    buffer: Array(u8, 4) = [0; 4];
+    (moved, result) = stream.copy(
+        reader = file,
+        writer = sink,
+        buffer = buffer.ref,
+        size = 4,
+        limit = 1000,
+        R = stream.of_file,
+        W = stream.of_memory,
+    );
+    report(moved, result);
+    stream.release(stream = sink);
+    match places.end == 14 {
+        .Yes { puts(text = "the array holds fourteen bytes"); }
+        .No { puts(text = "the array holds another count"); }
+    };
+    match cells[0] == 104 {
+        .Yes {
+            match cells[13] == 10 {
+                .Yes { puts(text = "they are the greeting"); }
+                .No { puts(text = "the last byte is wrong"); }
+            };
+        }
+        .No { puts(text = "the first byte is wrong"); }
+    };
+};
+
+// The greeting, sent through `client`.
+send_greeting = function (host: Host, client: Descriptor, open: Open(client)) -> (host, open) {
+    text = greeting;
+    places: stream.Span = .Span(start = 0, end = 14);
+    source: stream.Memory = .Memory(size = 14, data = text.ref, span = places.ref);
+    stream.hold(stream = source);
+    buffer: Array(u8, 4) = [0; 4];
+    (moved, result) = stream.copy(
+        reader = source,
+        writer = client,
+        buffer = buffer.ref,
+        size = 4,
+        limit = 1000,
+        R = stream.of_memory,
+        W = stream.of_socket,
+    );
+    report(moved, result);
+    stream.release(stream = source);
+};
+
+// What comes to `server`: five bytes, then the rest, once `client` has
+// closed.
+receive_greeting = function (
+    host: Host,
+    server: Descriptor,
+    server_open: Open(server),
+    client: Descriptor,
+    client_open: Open(client),
+) -> (host, server_open) {
+    cells: Array(u8, 32) = [0; 32];
+    places: stream.Span = .Span(start = 0, end = 0);
+    sink: stream.Memory = .Memory(size = 32, data = cells.ref, span = places.ref);
+    stream.hold(stream = sink);
+    buffer: Array(u8, 4) = [0; 4];
+    (moved = first) = stream.copy(
+        reader = server,
+        writer = sink,
+        buffer = buffer.ref,
+        size = 4,
+        limit = 5,
+        R = stream.of_socket,
+        W = stream.of_memory,
+    );
+    match first == 5 {
+        .Yes { puts(text = "the limit stopped the copy at five bytes"); }
+        .No { puts(text = "the limit did not hold"); }
+    };
+    system.close_descriptor(file = client);
+    (moved = rest, result) = stream.copy(
+        reader = server,
+        writer = sink,
+        buffer = buffer.ref,
+        size = 4,
+        limit = 1000,
+        R = stream.of_socket,
+        W = stream.of_memory,
+    );
+    match rest == 9 {
+        .Yes { puts(text = "the other nine came once the sender closed"); }
+        .No { puts(text = "another count came"); }
+    };
+    stream.release(stream = sink);
+    match cells[5] == 44 {
+        .Yes { puts(text = "the sixth byte is the comma"); }
+        .No { puts(text = "the sixth byte is wrong"); }
+    };
+};
+
+// Fourteen bytes into eight cells: eight go, and the rest is `.NoSpaceLeft`.
+overflow = function (host: Host) -> (host) {
+    text = greeting;
+    cells: Array(u8, 8) = [0; 8];
+    places: stream.Span = .Span(start = 0, end = 0);
+    sink: stream.Memory = .Memory(size = 8, data = cells.ref, span = places.ref);
+    stream.hold(stream = sink);
+    (written, result) =
+        stream.write_all(stream = sink, buffer = text.ref, count = 14, S = stream.of_memory);
+    stream.release(stream = sink);
+    match result {
+        .Ok { puts(text = "fourteen bytes fit in eight"); }
+        .Error(reason) {
+            match reason {
+                .NoSpaceLeft {
+                    match written == 8 {
+                        .Yes { puts(text = "eight bytes went, then no space was left"); }
+                        .No { puts(text = "another count went"); }
+                    };
+                }
+                _ { puts(text = "another error"); }
+            };
+        }
+    };
+};
+
+main = function (host: Host) -> (host) {
+    made = system.open_file(
+        path = "streamed.txt",
+        purpose = .Writing,
+        creation = .CreateOrTruncate,
+        permissions = 420,
+    ).opened;
+    .Ok(value = .Opened(file = out)) = made else {
+        .Error { puts(text = "cannot make the file"); }
+    };
+    to_file(file = out);
+    system.close_descriptor(file = out);
+    again = system.open_file(
+        path = "streamed.txt",
+        purpose = .Reading,
+        creation = .Existing,
+        permissions = 0,
+    ).opened;
+    .Ok(value = .Opened(file = back)) = again else {
+        .Error { puts(text = "cannot open the file"); }
+    };
+    from_file(file = back);
+    system.close_descriptor(file = back);
+    at: system.Endpoint = .Endpoint(address = system.loopback, port = 0);
+    .Ok(value = .Opened(file = listener)) = system.listen_tcp(at, backlog = 1).result else {
+        .Error { puts(text = "cannot listen"); }
+    };
+    .Ok(value = bound) = system.local_endpoint(socket = listener).result else {
+        .Error {
+            puts(text = "no endpoint");
+            system.close_descriptor(file = listener);
+        }
+    };
+    .Ok(value = .Opened(file = client)) = system.connect_tcp(to = bound).result else {
+        .Error {
+            puts(text = "cannot connect");
+            system.close_descriptor(file = listener);
+        }
+    };
+    .Ok(value = .Accepted(file = server)) = system.accept_connection(listener).result else {
+        .Error {
+            puts(text = "cannot accept");
+            system.close_descriptor(file = client);
+            system.close_descriptor(file = listener);
+        }
+    };
+    send_greeting(client);
+    receive_greeting(server, client);
+    system.close_descriptor(file = server);
+    system.close_descriptor(file = listener);
+    overflow();
+};

@@ -1525,6 +1525,41 @@ module std.system
   item wait_for def after 88
   item pub wait_readable def after 89
   item pub wait_writable def after 90
+module std.stream
+  path std/stream.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.effects
+  reaches std.memory
+  reaches std.system
+  bound Host = effects.Host
+  bound Ref = memory.Ref
+  bound Access = memory.Access
+  bound Part = memory.Part
+  bound slice = memory.slice
+  bound Error = system.Error
+  bound Came = system.Came
+  bound Wrote = system.Wrote
+  bound Descriptor = system.Descriptor
+  bound system = std.system
+  item pub Stream def after 4
+  item flush_descriptor def after 5
+  item pub of_file def after 6
+  item pub of_socket def after 7
+  item pub Span def after 8
+  item pub Memory def after 9
+  item pub Held def after 10
+  item pub hold def after 11
+  item pub release def after 12
+  item came_one def after 13
+  item read_memory def after 14
+  item write_memory def after 15
+  item flush_memory def after 16
+  item pub of_memory def after 17
+  item pub write_all def after 18
+  item pub Failure def after 19
+  item pub copy def after 20
 module std.threads
   path std/threads.lus
   state ok
