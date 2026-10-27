@@ -17,6 +17,7 @@
 pub mod action;
 pub mod arith;
 pub mod atomic;
+mod bound;
 pub mod cells;
 pub mod class;
 pub mod conv;

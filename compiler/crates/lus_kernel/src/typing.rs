@@ -2139,14 +2139,19 @@ fn app_type<S: Terms>(
     });
     let fun_ty = match (hole, at_site) {
         (Some(_), Some((goal, _))) => eval(kernel, &Env::new(), goal)?,
-        (Some(id), None) => decided_goal(kernel, id, place(kernel, fun))?,
+        (Some(id), None) => {
+            let at = place(kernel, fun);
+            crate::bound::as_they_are(kernel, |kernel| decided_goal(kernel, id, at))?
+        }
         (None, _) => type_of(kernel, cx, fun)?,
     };
     // A goal that is a type over its own binders is one at any arguments,
     // and is found so once. One that is a type only with what the site
     // refined is read at the site.
     let typed_once = match (hole, at_site) {
-        (Some(id), Some(_)) => goal_typed_once(kernel, id),
+        (Some(id), Some(_)) => {
+            crate::bound::as_they_are(kernel, |kernel| goal_typed_once(kernel, id))
+        }
         _ => false,
     };
     let mut site = match typed_once {
@@ -2253,12 +2258,15 @@ fn app_type<S: Terms>(
         // A certificate is checked once over the binders of its goal; one
         // that holds only with what the site refined is read there. What
         // `readings_of` collects is the reading at the site.
-        let once = kernel.readings.is_none()
-            && arith::is_certificate(kernel, id)
-            && arith::check_once(kernel, id, at).is_ok();
-        if !once {
-            arith::check_evidence_at(kernel, cx, id, &values, at)?;
-        }
+        crate::bound::as_they_are(kernel, |kernel| {
+            let once = kernel.readings.is_none()
+                && arith::is_certificate(kernel, id)
+                && arith::check_once(kernel, id, at).is_ok();
+            match once {
+                true => Ok(()),
+                false => arith::check_evidence_at(kernel, cx, id, &values, at),
+            }
+        })?;
     }
     // `held` of the prelude proves `Filled` of a value the program has in
     // hand, and `held_bounded` of `bytes.lus` that its addresses are
@@ -3228,9 +3236,11 @@ fn decided_type<S: Terms>(
     if eval::equation_hole(kernel, id).is_some() {
         return Err(kernel.refuse(at, Why::Evidence));
     }
-    let goal = decided_goal(kernel, id, at)?;
-    arith::check_once(kernel, id, at)?;
-    Ok(goal)
+    crate::bound::as_they_are(kernel, |kernel| {
+        let goal = decided_goal(kernel, id, at)?;
+        arith::check_once(kernel, id, at)?;
+        Ok(goal)
+    })
 }
 
 /// The goal of a decided hole that stands applied to nothing, once it is a

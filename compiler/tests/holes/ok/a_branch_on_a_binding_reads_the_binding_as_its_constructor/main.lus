@@ -1,0 +1,40 @@
+// A name bound to a value is that value (lang.md 2.7), and in a branch of a
+// `match` on the name it is the constructor of the branch (2.6). A type that
+// names the binding, written before the `match` or inside the branch, and a
+// term that names it in the branch, agree on what it is there.
+
+pair = function (n: Nat) -> (top: Nat, bottom: Nat) {
+    match n {
+        .Zero { (1, 0) }
+        .Succ(m) { (m, n) }
+    }
+};
+
+two_up = function (a: Nat, r: Nat, some: Eq(add(a, 1), .Succ(.Succ(r)))) -> Nat { r };
+
+below_next = function (a: Nat, fact: Lt(a, add(a, 1))) -> Nat { a };
+
+// The binding is a call stuck on a parameter.
+stuck = function (n: Nat) -> Nat {
+    B = pair(n).bottom;
+    before: Lt(B, add(B, 1)) = _;
+    match B {
+        .Zero { 0 }
+        .Succ(b1) {
+            some: Eq(add(B, 1), .Succ(.Succ(b1))) = _;
+            add(two_up(B, some, r = b1), below_next(B, before))
+        }
+    }
+};
+
+// The binding is a parameter.
+named = function (n: Nat) -> Nat {
+    B = n;
+    match B {
+        .Zero { 0 }
+        .Succ(b1) {
+            some: Eq(add(B, 1), .Succ(.Succ(b1))) = _;
+            two_up(B, some, r = b1)
+        }
+    }
+};

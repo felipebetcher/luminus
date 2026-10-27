@@ -21,6 +21,7 @@ use lus_core::library::Known;
 use lus_core::term::{Binder, BranchData, MatchData, SortClass, Term, Written};
 use num_bigint::BigUint;
 
+use crate::bound::Bound;
 use crate::eval::{self, binders, ctor_shape, enter, eval, fresh, leave, whnf};
 use crate::fx::FxSet;
 use crate::typing::{self, Closedness, Context, Local, Position};
@@ -385,8 +386,14 @@ fn ctor_branch<S: Terms>(
         scope_fields,
         taken,
         open,
+        bound,
     } = part(kernel, cx, data, scrutinee, piece, list, at)?;
     let stuck = !open.is_empty();
+    let bound = bound.map(|forms| Bound {
+        forms,
+        taken: taken.clone(),
+        depth,
+    });
     learned(kernel, branch.body, depth, &map);
     let scrutinee_now = eval::substitute(kernel, scrutinee, &map)?;
     let at_motive = if stuck {
@@ -429,7 +436,26 @@ fn ctor_branch<S: Terms>(
     };
     let inner = hypotheses(kernel, &scope, &inner, branch.hypotheses, owed, at)?;
     let expected = asked_sort(kernel, asked, expected)?;
-    typing::check(kernel, &inner, branch.body, &expected)
+    check_body(kernel, &inner, branch.body, &expected, bound)
+}
+
+/// Checks the body of a branch against `expected`, with the value of the
+/// binding it defines, if any, read as its constructor while it does
+/// (`lang.md` 2.6, 2.7).
+fn check_body<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    inner: &Context,
+    body: TermId,
+    expected: &Value,
+    bound: Option<Bound>,
+) -> Result<(), Refusal> {
+    let Some(bound) = bound else {
+        return typing::check(kernel, inner, body, expected);
+    };
+    kernel.cache.bound_values.push(bound);
+    let checked = typing::check(kernel, inner, body, expected);
+    kernel.cache.bound_values.pop();
+    checked
 }
 
 /// One hypothesis a branch owes: `Eq(ty, left, right)`. An index equation
@@ -650,8 +676,14 @@ fn tuple_match<S: Terms>(
         before,
         scope_fields,
         taken: tuple,
+        bound,
         ..
     } = part(kernel, cx, data, scrutinee, piece, list, at)?;
+    let bound = bound.map(|forms| Bound {
+        forms,
+        taken: tuple.clone(),
+        depth,
+    });
     learned(kernel, branch.body, depth, &map);
     let expected = eval(kernel, &outer.env().push(tuple.clone()), data.motive)?;
     // The hypothesis is read before the branch refines the scrutinee
@@ -666,7 +698,7 @@ fn tuple_match<S: Terms>(
     let inner = bind_fields(kernel, cx, data, scrutinee, outer, &list, fields)?;
     let inner = hypotheses(kernel, &scope, &inner, branch.hypotheses, owed, at)?;
     let expected = asked_sort(kernel, asked, expected)?;
-    typing::check(kernel, &inner, branch.body, &expected)
+    check_body(kernel, &inner, branch.body, &expected, bound)
 }
 
 /// What a branch takes the scrutinee apart into.
@@ -705,6 +737,10 @@ struct TakenApart {
     /// The equations the unification of the indices left open, in order.
     /// Where one is, the scrutinee is not refined.
     open: Vec<Equation>,
+    /// The value of a binding the branch defines as its constructor, where
+    /// that value computes to no constructor: as evaluated, and in weak head
+    /// normal form.
+    bound: Option<[Value; 2]>,
 }
 
 /// What a branch that takes the scrutinee apart into `piece`, of `length`
@@ -761,8 +797,11 @@ fn take_apart<S: Terms>(
     // (`lang.md` 2.6). Where the pattern is another constructor the branch
     // cannot run, and the scrutinee is defined as below.
     let mut known = false;
-    if !stuck && is_binding(kernel, cx, data) {
+    let binding = !stuck && is_binding(kernel, cx, data);
+    let mut bound = None;
+    if binding {
         let value = whnf(kernel, scrutinee)?;
+        bound = Some([scrutinee.clone(), value.clone()]);
         if tuple {
             if let ValueKind::Tuple(elements) = value.kind()
                 && elements.len() == length
@@ -805,6 +844,7 @@ fn take_apart<S: Terms>(
         before,
         taken,
         open,
+        bound: bound.filter(|_| !known),
     })
 }
 
@@ -851,6 +891,8 @@ struct Parted {
     taken: Value,
     /// The equations the unification of the indices left open, in order.
     open: Vec<Equation>,
+    /// The value of a binding the branch defines, as [`TakenApart`] says.
+    bound: Option<[Value; 2]>,
 }
 
 /// What a branch that takes the scrutinee apart into `piece`, whose fields
@@ -873,6 +915,7 @@ fn part<S: Terms>(
         before,
         taken,
         open,
+        bound,
     } = take_apart(kernel, cx, data, scrutinee, piece, list.len(), at)?;
     let outer = refine(kernel, cx, &map)?;
     let depth = cx.depth();
@@ -902,6 +945,7 @@ fn part<S: Terms>(
         scope_fields,
         taken,
         open,
+        bound,
     })
 }
 

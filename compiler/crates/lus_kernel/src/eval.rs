@@ -121,6 +121,14 @@ pub struct Cache {
     /// The place that asked for the conversion running, which the level
     /// constraints it finds name.
     pub(crate) place: Origin,
+    /// For each branch being typed that refines a binding whose value
+    /// computes to no constructor, innermost last: that value, and the
+    /// constructor the branch takes the binding to be (`lang.md` 2.6, 2.7).
+    pub(crate) bound_values: Vec<crate::bound::Bound>,
+    /// True while conversion reads every value as it is: while it asks
+    /// whether a value is one of `bound_values`, and while a decided hole is
+    /// checked.
+    pub(crate) reading_bound: bool,
 }
 
 impl Cache {
@@ -142,6 +150,8 @@ impl Cache {
         self.conv_nesting = 0;
         self.arguments_differ = false;
         self.place = Origin::CHECKER;
+        self.bound_values.clear();
+        self.reading_bound = false;
     }
 
     /// How much work the kernel did since it was made: one for each time
@@ -529,7 +539,7 @@ fn eval_form<S: Terms>(
 
 /// A constructor applied to `args`, with `zero` read as `Nat(0)` and `succ`
 /// of a literal as the next literal (`lang.md` 2.11). Each of those is a step.
-fn make_ctor<S: Terms>(
+pub(crate) fn make_ctor<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: CtorId,
     args: Few<Value>,
