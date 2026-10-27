@@ -1482,6 +1482,63 @@ module std.simd
   item pub reduce_xor extern after 60
   item pub reduce_min extern after 61
   item pub reduce_max extern after 62
+module examples.lanes
+  path examples/lanes.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.effects
+  reaches std.simd
+  reaches std.memory silent
+  bound Host = effects.Host
+  bound puts = effects.puts
+  bound u32x4 = simd.u32x4
+  bound u32x8 = simd.u32x8
+  bound i32x4 = simd.i32x4
+  bound count = simd.count
+  bound lane = simd.lane
+  bound vector_inj = simd.vector_inj
+  bound value_of = simd.value_of
+  bound int_before = simd.int_before
+  bound mask_lane = simd.mask_lane
+  bound splat = simd.splat
+  bound extract = simd.extract
+  bound insert = simd.insert
+  bound add_wrap = simd.add_wrap
+  bound sub_wrap = simd.sub_wrap
+  bound mul_wrap = simd.mul_wrap
+  bound min = simd.min
+  bound max = simd.max
+  bound and = simd.and
+  bound or = simd.or
+  bound xor = simd.xor
+  bound not = simd.not
+  bound shl = simd.shl
+  bound shr = simd.shr
+  bound rotate_left = simd.rotate_left
+  bound rotate_right = simd.rotate_right
+  bound popcount = simd.popcount
+  bound clz = simd.clz
+  bound ctz = simd.ctz
+  bound bswap = simd.bswap
+  bound bitreverse = simd.bitreverse
+  bound lt = simd.lt
+  bound eq = simd.eq
+  bound select = simd.select
+  bound reduce_add = simd.reduce_add
+  bound reduce_and = simd.reduce_and
+  bound reduce_or = simd.reduce_or
+  bound reduce_xor = simd.reduce_xor
+  bound reduce_min = simd.reduce_min
+  bound reduce_max = simd.reduce_max
+  item spread def after 2
+  item commutes def after 3
+  item doubled def after 4
+  item masked def after 5
+  item first def after 6
+  item first_signed def after 7
+  item wrong def after 8
+  item main def after 9
 module std.target
   path std/target.lus
   state ok
