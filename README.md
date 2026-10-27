@@ -34,6 +34,7 @@ is reached by a path, `std.vec`.
 | `std/effects.lus` | the host, and what opens from it |
 | `std/system.lus` | the operating system: errors, files, time, the environment and TCP sockets, over its C functions |
 | `std/ord.lus` | a total order, as a trait |
+| `std/stream.lus` | a stream of bytes, as a trait, over a file, a TCP socket or an array in memory, and a copy between any two |
 | `std/vec.lus` | a growable array |
 | `std/chain.lus` | a linked stack of `u64` |
 | `std/dlist.lus` | a doubly linked list of `u64` |

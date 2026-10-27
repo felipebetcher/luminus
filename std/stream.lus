@@ -1,0 +1,411 @@
+// stream.lus
+// A stream of bytes, as a trait: one read, one write and one flush, over a
+// file, a TCP socket or an array in memory.
+//
+// A trait is a record over the type it constrains, and an instance is a value
+// of it (lang.md 4.7). A function over streams takes one as a key, `R: const
+// Stream(A)`, and is compiled once per instance, so every call through a field
+// is direct (lang.md 2.15).
+//
+// A stream is a handle that is copied, as a Descriptor is, and a token that is
+// the right to use it, as Open(file) is: `Open` is a field, and each
+// instance fixes it. An operation takes the token and gives it back, so the
+// token is found at a call and never written. A stream is not closed through
+// the trait: each kind ends in its own way, a file by `close_descriptor` and
+// an array by `release`, which gives its access back.
+//
+// The types of `read` and `write` are those of `read_bytes` and `write_bytes`
+// of system.lus, with the handle and its token in the place of `file` and
+// `open`: what a read and a write give is stated once, in the trait, so a
+// program over Stream is verified once for every instance.
+
+(Host) = std.effects;
+(Ref, Access, Part, slice) = std.memory;
+(Error, Came, Wrote, Descriptor) = std.system;
+system = std.system;
+
+pub Stream = * type (T: * Type) {
+    pub Stream(
+        Open: function (stream: T) -> tracked Type,
+        read: function (
+            host: Host,
+            stream: T,
+            open: Open(stream),
+            n: Nat,
+            buffer: Ref(Array(u8, n)),
+            before: 0 Array(u8, n),
+            access: Access(buffer, before),
+            size: usize,
+            whole: Eq(nat(size), n),
+            full: Filled(before),
+        ) -> (
+            host,
+            open,
+            fresh: List(u8),
+            within: Le(length(fresh), n),
+            after: 0 Array(u8, n),
+            access: Access(buffer, after),
+            still: Filled(after),
+            prefix: Eq(take(length(fresh), after), contents(fresh)),
+            result: Result(Came(fresh), Error),
+        ),
+        write: function (
+            host: Host,
+            stream: T,
+            open: Open(stream),
+            n: Nat,
+            buffer: Ref(Array(u8, n)),
+            cells: 0 Array(u8, n),
+            part: Part,
+            access: Access(buffer, cells, part),
+            count: usize,
+            within: Le(nat(count), n),
+            full: Filled(cells),
+        ) -> (host, open, access, result: Result(Wrote(count), Error)),
+        flush: function (host: Host, stream: T, open: Open(stream))
+            -> (host, open, result: Result(Unit, Error)),
+    ),
+};
+
+// ---- Files and sockets -----------------------------------------------------
+// A file and a socket are each a Descriptor, so their two instances are of
+// one type, and each is named for what it is over. A socket is written by
+// `send_bytes`, which says that a peer that is gone is `.BrokenPipe`; a
+// `write` to it would stop the program on Linux. Neither keeps bytes of its
+// own, so a flush has nothing to do.
+
+flush_descriptor = function (host: Host, stream: Descriptor, open: system.Open(stream))
+    -> (host, open, result: Result(Unit, Error)) {
+    (result = .Ok(value = .Unit))
+};
+
+pub of_file: Stream(Descriptor) = .Stream(
+    read = system.read_bytes,
+    write = system.write_bytes,
+    flush = flush_descriptor,
+);
+
+pub of_socket: Stream(Descriptor) = .Stream(
+    read = system.receive_bytes,
+    write = system.send_bytes,
+    flush = flush_descriptor,
+);
+
+// ---- Memory ----------------------------------------------------------------
+// A stream over an array of `size` bytes at `data`, which the program owns.
+// A write puts bytes at `end` and moves it on; a read takes them from `start`
+// and moves it on, up to `end`. So the bytes written are read back in order,
+// and a read where `start` is `end` gives none, the end of the stream. A
+// write past the last cell writes what fits, and where nothing fits it is
+// `.NoSpaceLeft`, as a write to a full disk is. Nothing moves the bytes back
+// to the front: the array is used once, from its first cell to its last.
+//
+// The two places are in a cell of their own, `span`, so that the handle is
+// copied and the token says what the cell holds. Each operation is one loop
+// of one load and one store per byte.
+
+pub Span = type { pub Span(start: usize, end: usize) };
+
+pub Memory = type { pub Memory(size: usize, data: Ref(Array(u8, nat(size))), span: Ref(Span)) };
+
+// The right to use a memory stream: the access to its two places, which are
+// in order and inside the array, and the whole access to the array, every
+// cell of which holds a byte.
+pub Held = tracked type (stream: Memory) {
+    Held(
+        places: 0 Span,
+        record: Access(stream.span, places),
+        ordered: Le(nat(places.start), nat(places.end)),
+        inside: Le(nat(places.end), nat(stream.size)),
+        cells: 0 Array(u8, nat(stream.size)),
+        full: Filled(cells),
+        data: Access(stream.data, cells),
+    ),
+};
+
+// Makes a stream of a Memory, from the accesses to its cell of places and to
+// its array, and gives them back. Neither is code.
+pub hold = tracked function (
+    stream: Memory,
+    places: 0 Span,
+    record: Access(stream.span, places),
+    ordered: Le(nat(places.start), nat(places.end)),
+    inside: Le(nat(places.end), nat(stream.size)),
+    cells: 0 Array(u8, nat(stream.size)),
+    full: Filled(cells),
+    data: Access(stream.data, cells),
+) -> (open: Held(stream)) {
+    (open = .Held)
+};
+
+pub release = tracked function (stream: Memory, open: Held(stream)) -> (
+    places: 0 Span,
+    record: Access(stream.span, places),
+    cells: 0 Array(u8, nat(stream.size)),
+    full: Filled(cells),
+    data: Access(stream.data, cells),
+) {
+    .Held(places = places, cells = cells, full = full) = open;
+    (places = places, cells = cells, full = full)
+};
+
+// A store past the bytes that came, at the first of the cells left, adds
+// one byte to them: what the content of the buffer of a read is at each turn.
+came_one = function (
+    got: List(u8),
+    byte: u8,
+    cells: List(Content(u8)),
+    inside: Lt(length(got), length(cells)),
+) -> Eq(
+    update(append(contents(got), drop(length(got), cells)), length(got), .Init(byte)),
+    append(contents(snoc(got, byte)), drop(length(snoc(got, byte)), cells)),
+) {
+    match cells {
+        .Nil { match inside { } }
+        .Cons(_, rest) {
+            match got {
+                .Nil { .Refl }
+                .Cons(head, tail) {
+                    cons_same(self(tail, byte, rest, lt_pred(_, _, inside)), head = .Init(head))
+                }
+            }
+        }
+    }
+};
+
+read_memory = function (
+    host: Host,
+    stream: Memory,
+    open: Held(stream),
+    n: Nat,
+    buffer: Ref(Array(u8, n)),
+    before: 0 Array(u8, n),
+    access: Access(buffer, before),
+    size: usize,
+    whole: Eq(nat(size), n),
+    full: Filled(before),
+) -> (
+    host,
+    open,
+    fresh: List(u8),
+    within: Le(length(fresh), n),
+    after: 0 Array(u8, n),
+    access: Access(buffer, after),
+    still: Filled(after),
+    prefix: Eq(take(length(fresh), after), contents(fresh)),
+    result: Result(Came(fresh), Error),
+) {
+    .Held = open;
+    at = stream.span;
+    start = at.start;
+    end = at.end;
+    data = stream.data;
+    (result = count) = min(a = end - start, b = size);
+    done: (
+        got: List(u8),
+        long: Eq(length(got), nat(count)),
+        access: Access(buffer, append(contents(got), drop(length(got), before))),
+    ) = loop (
+        i: usize = 0,
+        below: Le(nat(i), nat(count)),
+        got: List(u8) = .Nil,
+        long: Eq(length(got), nat(i)),
+        access: Access(buffer, append(contents(got), drop(length(got), before))),
+    ) {
+        .Yes = i < count else {
+            .No { (got) }
+        };
+        byte = data[start + i];
+        mut buffer[i] = byte;
+        step = came_one(got, byte, before, _);
+        grown = length_append_one(got, byte);
+        self(i = i + 1, got = snoc(got, byte))
+    };
+    fresh = done.got;
+    long = done.long;
+    mut at.start = start + count;
+    first = take_append(drop(length(fresh), before), left = contents(fresh));
+    same = length_contents(fresh);
+    came: Came(fresh) = .Came(count, long = long);
+    (result = .Ok(value = came), open = .Held, fresh = fresh, access = done.access)
+};
+
+write_memory = function (
+    host: Host,
+    stream: Memory,
+    open: Held(stream),
+    n: Nat,
+    buffer: Ref(Array(u8, n)),
+    cells: 0 Array(u8, n),
+    part: Part,
+    access: Access(buffer, cells, part),
+    count: usize,
+    within: Le(nat(count), n),
+    full: Filled(cells),
+) -> (host, open, access, result: Result(Wrote(count), Error)) {
+    .Held = open;
+    at = stream.span;
+    end = at.end;
+    data = stream.data;
+    (result = taken) = min(a = stream.size - end, b = count);
+    .No = taken == 0 else {
+        .Yes {
+            match count == 0 {
+                .Yes { (result = .Ok(value = .Wrote(written = 0)), open = .Held) }
+                .No { (result = .Error(reason = .NoSpaceLeft), open = .Held) }
+            }
+        }
+    };
+    done: (
+        now: 0 Array(u8, nat(stream.size)),
+        filled: Filled(now),
+        stored: Access(data, now),
+    ) = loop (
+        i: usize = 0,
+        below: Le(nat(i), nat(taken)),
+        now: 0 Array(u8, nat(stream.size)),
+        filled: Filled(now) = _,
+        stored: Access(data, now),
+    ) {
+        .Yes = i < taken else {
+            .No { }
+        };
+        byte = buffer[i];
+        mut data[end + i] = byte;
+        self(i = i + 1)
+    };
+    mut at.end = end + taken;
+    (result = .Ok(value = .Wrote(written = taken)), open = .Held(data = done.stored))
+};
+
+flush_memory = function (host: Host, stream: Memory, open: Held(stream))
+    -> (host, open, result: Result(Unit, Error)) {
+    (result = .Ok(value = .Unit))
+};
+
+pub of_memory: Stream(Memory) = .Stream(
+    read = read_memory,
+    write = write_memory,
+    flush = flush_memory,
+);
+
+// ---- Over every stream -----------------------------------------------------
+// Each is written once and compiled once per instance.
+
+// Writes the first `count` cells of the buffer, in as many writes as the
+// stream takes. On `.Ok` every byte went; on `.Error`, `written` went before
+// the error. A write that takes no byte of what is left is `.NoSpaceLeft`, as
+// a full memory stream says: Rust's `write_all` makes `WriteZero` of it.
+pub write_all = function (
+    host: Host,
+    T: * Type,
+    S: const Stream(T),
+    stream: T,
+    open: S.Open(stream),
+    n: Nat,
+    buffer: Ref(Array(u8, n)),
+    cells: 0 Array(u8, n),
+    part: Part,
+    access: Access(buffer, cells, part),
+    count: usize,
+    within: Le(nat(count), n),
+    full: Filled(cells),
+) -> (
+    host,
+    open,
+    access,
+    written: usize,
+    below: Le(nat(written), nat(count)),
+    result: Result(Eq(nat(written), nat(count)), Error),
+) {
+    loop (done: usize = 0, below: Le(nat(done), nat(count))) {
+        .Yes = done < count else {
+            .No { (written = done, result = .Ok(value = _)) }
+        };
+        rest = count - done;
+        (piece) = slice(at = buffer, from = done, count = rest);
+        (result = wrote) = S.write(stream, buffer = piece, count = rest);
+        match wrote {
+            .Error(reason) { (written = done, result = .Error(reason)) }
+            .Ok(value = .Wrote(written)) {
+                match written == 0 {
+                    .Yes { (written = done, result = .Error(reason = .NoSpaceLeft)) }
+                    .No { self(done = done + written) }
+                }
+            }
+        }
+    }
+};
+
+// Why a copy stopped before the end: a read failed, or a write did.
+pub Failure = type {
+    pub ReadFailed(error: Error),
+    pub WriteFailed(error: Error),
+};
+
+// Copies from `reader` to `writer` through the buffer, until the reader gives
+// no byte or `limit` bytes went. `moved` bytes went, also where it fails. Each
+// turn reads at most what the limit leaves and writes all of it, so the copy
+// ends: the bytes left under the limit go down at every turn. It does not
+// flush the writer.
+pub copy = function (
+    host: Host,
+    A: * Type,
+    R: const Stream(A),
+    reader: A,
+    reader_open: R.Open(reader),
+    B: * Type,
+    W: const Stream(B),
+    writer: B,
+    writer_open: W.Open(writer),
+    n: Nat,
+    buffer: Ref(Array(u8, n)),
+    before: 0 Array(u8, n),
+    access: Access(buffer, before),
+    size: usize,
+    whole: Eq(nat(size), n),
+    full: Filled(before),
+    limit: u64,
+) -> (
+    host,
+    reader_open,
+    writer_open,
+    after: 0 Array(u8, n),
+    access: Access(buffer, after),
+    still: Filled(after),
+    moved: u64,
+    below: Le(nat(moved), nat(limit)),
+    result: Result(Unit, Failure),
+) {
+    loop (
+        moved: u64 = 0,
+        below: Le(nat(moved), nat(limit)),
+        now: 0 Array(u8, n) = before,
+        filled: Filled(now) = full,
+        access: Access(buffer, now),
+    ) {
+        .Yes = moved < limit else {
+            .No { (moved, result = .Ok(value = .Unit)) }
+        };
+        (result = asked) = min(a = limit - moved, b = size);
+        (piece) = slice(at = buffer, from = 0, count = asked);
+        (result = got) = R.read(stream = reader, buffer = piece, size = asked);
+        match got {
+            .Error(reason) {
+                (moved, result = .Error(reason = .ReadFailed(error = reason)))
+            }
+            .Ok(value = .Came(count)) {
+                .No = count == 0 else {
+                    .Yes { (moved, result = .Ok(value = .Unit)) }
+                };
+                (result = sent) = write_all(stream = writer, buffer, count, S = W);
+                match sent {
+                    .Error(reason) {
+                        (moved, result = .Error(reason = .WriteFailed(error = reason)))
+                    }
+                    .Ok { self(moved = moved + count) }
+                }
+            }
+        }
+    }
+};
