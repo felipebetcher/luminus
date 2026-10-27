@@ -274,6 +274,37 @@ fn a_token_is_found_among_the_fields_of_a_local_record() {
     assert!(out.dump.contains("take(kept.token)"), "{}", out.dump);
 }
 
+/// A binding moves its value into its name, also where the value is a path
+/// (`lang.md` 2.7): the token is found under the new name, and the old one
+/// holds it no longer (`lang.md` 4.6).
+#[test]
+fn a_token_bound_to_a_new_name_is_found_under_it() {
+    let out = accepted(
+        "a_token_bound_to_a_new_name_is_found_under_it",
+        "rename = function (x: u64, token: Token) -> u64 {\n\
+         \x20   mine = token;\n\
+         \x20   spend(x)\n\
+         };\n",
+    );
+    assert!(out.dump.contains("spend(mine, x)"), "{}", out.dump);
+}
+
+/// The same for a record bound to a new name: its token is a field of the
+/// new name.
+#[test]
+fn a_record_bound_to_a_new_name_gives_its_token_under_it() {
+    let out = accepted(
+        "a_record_bound_to_a_new_name_gives_its_token_under_it",
+        "held = function (x: u64, token: Token) -> u64 {\n\
+         \x20   kept = keep(x);\n\
+         \x20   moved = kept;\n\
+         \x20   take();\n\
+         \x20   moved.got\n\
+         };\n",
+    );
+    assert!(out.dump.contains("take(moved.token)"), "{}", out.dump);
+}
+
 /// A result of class `tracked` names no field, so the body has no value and
 /// the result is found where it ends (`lang.md` 2.5): the token `make` left
 /// is the one given back.

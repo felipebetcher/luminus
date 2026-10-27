@@ -973,7 +973,7 @@ fn mentions_an_unknown(ctx: &mut Ctx, request: &Request, asked: &Value) -> Elab<
 // ---- the candidates ------------------------------------------------------------
 
 /// The path a term is: the local it starts at and the fields it goes
-/// through. A name bound to a path is that path.
+/// through. A name the checker bound to a path is that path.
 pub fn path_of(ctx: &Ctx, term: TermId) -> Option<(Lvl, Vec<u32>)> {
     let (root, fields) = chain_of(ctx, term, 0)?;
     Some(through_aliases(ctx, root, fields))
@@ -996,8 +996,9 @@ fn chain_of(ctx: &Ctx, term: TermId, rec: u32) -> Option<(Lvl, Vec<u32>)> {
     }
 }
 
-/// A path read through the names that are bound to a path: `y.f` with
-/// `y = x.g;` is `x.g.f`.
+/// A path read through the names the checker bound to a path, with no
+/// binding of the core: `y.f`, with `y` such a name for `x.g`, is `x.g.f`.
+/// A binding `y = x.g;` of the source moves `x.g` into `y`, so `y.f` stays.
 fn through_aliases(ctx: &Ctx, root: Lvl, fields: Vec<u32>) -> (Lvl, Vec<u32>) {
     let mut root = root;
     let mut fields = fields;
@@ -1009,6 +1010,11 @@ fn through_aliases(ctx: &Ctx, root: Lvl, fields: Vec<u32>) -> (Lvl, Vec<u32>) {
         let LocalKind::Defined(value) = &local.kind else {
             break;
         };
+        // A binding the core makes too took the value: a use of it is its
+        // own (`lang.md` 4.6).
+        if local.moved_in {
+            break;
+        }
         let Some((inner, mut before)) = path_of_value(value) else {
             break;
         };

@@ -1,0 +1,3 @@
+rename : function (x: u64, token: Token) -> u64
+roles rename(x named, token found)
+rename = function (x: u64, token: Token) { { mine: Token = token; spend(mine, x); }; }

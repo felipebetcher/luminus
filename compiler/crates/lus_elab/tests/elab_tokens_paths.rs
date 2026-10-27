@@ -550,6 +550,31 @@ fn a_loop_bound_to_a_name_gives_its_captured_token_back() {
     );
 }
 
+/// A loop that captures a token and has a token in its value gives the two
+/// in a hidden tuple, and its binding takes the value out of it
+/// (`lang.md` 2.7 and 2.14). A token of the value is then found as a field
+/// of the binding, and only there (`lang.md` 4.6): `.Kept` finds
+/// `done.stake`, and `say` the captured token.
+#[test]
+fn a_token_in_the_value_of_a_loop_that_captures_is_found_under_its_binding() {
+    let out = accepted(
+        "a_token_in_the_value_of_a_loop_that_captures_is_found_under_its_binding",
+        "Kept = tracked type { Kept(stake: Stake(.Zero)) };\n\
+         hold = function (n: Count, x: u64, token: Token, kept: Kept) -> (token, kept) {\n\
+         \x20   .Kept = kept;\n\
+         \x20   done: (stake: Stake(.Zero)) = loop (n, stake: Stake(.Zero)) {\n\
+         \x20       match n {\n\
+         \x20           .Done { }\n\
+         \x20           .More(rest) { say(x); self(n = rest) }\n\
+         \x20       }\n\
+         \x20   };\n\
+         \x20   say(x);\n\
+         \x20   (kept = .Kept)\n\
+         };\n",
+    );
+    assert!(out.dump.contains("Kept(done.stake)"), "{}", out.dump);
+}
+
 /// A loop in the body of a loop captures the token the outer one captured:
 /// the inner loop gives it back, and the outer `self` finds it.
 #[test]
