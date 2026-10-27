@@ -1664,11 +1664,12 @@ impl<'c, 's> Run<'c, 's> {
                     Some(value) => current = eval::apply_spine(self.cx, value, spine, 0)?,
                     None => return Ok(Value::Rigid(Head::Var(level), spine)),
                 },
-                // A vector literal is a value form, made already: it is not
-                // called again, so its steps are counted once (`lang.md`
-                // 2.15).
+                // A float literal and a vector literal are value forms, made
+                // already: neither is called again, so its steps are counted
+                // once (`lang.md` 2.11 and 2.15).
                 Value::Rigid(Head::Global(_), _)
-                    if crate::simd::literal_call(self.cx, &current, 0)? =>
+                    if crate::float::literal_call(self.cx, &current, 0)?
+                        || crate::simd::literal_call(self.cx, &current, 0)? =>
                 {
                     return Ok(current);
                 }

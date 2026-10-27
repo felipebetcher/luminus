@@ -358,3 +358,25 @@ wide: u8x16 = const [b, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, b + 1];
     assert_eq!(kernel, vec![9, 15, 36]);
     assert_eq!(kernel, checker);
 }
+
+#[test]
+fn a_float_const_takes_as_many_steps_in_the_kernel_as_in_the_checker() {
+    // `lang.md` 2.11 and 2.15: a float literal is a value form, made once
+    // where it is written, so a step of the checker reads it as it stands.
+    let text = "(f64) = std.floats;
+
+x: f64 = 1.5;
+summed: f64 = const { 0.1 + 0.2 };
+chained: f64 = const { x * 2.0 + x };
+nested: f64 = const {
+    a = x + 0.25;
+    b = x - 0.25;
+    a * b / 2.0
+};
+";
+    let names = ["summed", "chained", "nested"];
+    let checker = checker_steps("float-checker", text, &names);
+    let kernel = kernel_steps("float-kernel", text, &names);
+    assert_eq!(kernel, vec![6, 10, 18]);
+    assert_eq!(kernel, checker);
+}
