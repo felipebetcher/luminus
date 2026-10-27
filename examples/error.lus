@@ -1,0 +1,96 @@
+// error.lus
+// What a program proves of the floats it computes, with the lemmas of
+// std.rounding, about results no checker knows:
+//   bounded    a + b    its error is at most |a + b| 2^-53
+//   cancelled  a - b    exact where b / 2 <= a <= 2 b, as Sterbenz says
+//   once       a b + c  a fused multiply-add is a b + c rounded once
+
+(Host, puts) = std.effects;
+(f64, bits_of, value, Finite, from_bits, sum, difference, fused_multiply_add, is_nan, is_infinite, round, Mode) = std.floats;
+(Rat, RatLe, rat_abs, rat_sub, rat_add, rat_mul, rat_fraction, int_rat) = std.rationals;
+(unit_roundoff, class_finite, finite_of_class, sum_error_relative, sterbenz, fused_rounded) = std.rounding;
+
+// The sum, and where it is finite, its error bound.
+bounded = function (a: f64, b: f64, finite_a: Finite(.Double, bits_of(a)), finite_b: Finite(.Double, bits_of(b))) -> f64 {
+    (result = r, same = same) = sum(a, b);
+    match is_nan(x = r) {
+        .Yes { r }
+        .No(refutation = nan) {
+            match is_infinite(x = r) {
+                .Yes { r }
+                .No(refutation = infinite) {
+                    finite = finite_of_class(.Double, bits_of(r), nan, infinite);
+                    exact = rat_add(value(.Double, bits_of(a)), value(.Double, bits_of(b)));
+                    error: RatLe(rat_abs(rat_sub(value(.Double, bits_of(r)), exact)), rat_mul(rat_abs(exact), unit_roundoff(.Double))) =
+                        sum_error_relative(a, b, r, same, finite_a, finite_b, finite);
+                    r
+                }
+            }
+        }
+    }
+};
+
+// The difference of two floats within a factor of two of each other is
+// exact.
+cancelled = function (
+    a: f64,
+    b: f64,
+    finite_a: Finite(.Double, bits_of(a)),
+    finite_b: Finite(.Double, bits_of(b)),
+    low: RatLe(rat_mul(value(.Double, bits_of(b)), rat_fraction(1, 2)), value(.Double, bits_of(a))),
+    high: RatLe(value(.Double, bits_of(a)), rat_mul(value(.Double, bits_of(b)), int_rat(2))),
+) -> (r: f64, exact: Eq(value(.Double, bits_of(r)), rat_sub(value(.Double, bits_of(a)), value(.Double, bits_of(b))))) {
+    (result = r, same = same) = difference(a, b);
+    (r, exact = sterbenz(a, b, r, same, finite_a, finite_b, low, high).value)
+};
+
+// A fused multiply-add of finite floats is the exact a b + c rounded once.
+once = function (a: f64, b: f64, c: f64, finite_a: Finite(.Double, bits_of(a)), finite_b: Finite(.Double, bits_of(b)), finite_c: Finite(.Double, bits_of(c)))
+    -> (
+    r: f64,
+    rounded: Eq(
+        value(.Double, bits_of(r)),
+        value(.Double, round(.Double, .Nearest, rat_add(rat_mul(value(.Double, bits_of(a)), value(.Double, bits_of(b))), value(.Double, bits_of(c))))),
+    ),
+) {
+    (result = r, same = same) = fused_multiply_add(a, b, c);
+    (r, rounded = fused_rounded(a, b, c, r, same, finite_a, finite_b, finite_c))
+};
+
+// Whether a float is finite, from the tests of its class.
+finite = function (x: f64) -> Dec(Finite(.Double, bits_of(x))) {
+    match is_nan(x) {
+        .Yes(proof = nan) { .No(refutation = function (own) { class_finite(.Double, bits_of(x), own).nan(nan) }) }
+        .No(refutation = nan) {
+            match is_infinite(x) {
+                .Yes(proof = infinite) { .No(refutation = function (own) { class_finite(.Double, bits_of(x), own).infinite(infinite) }) }
+                .No(refutation = infinite) { .Yes(proof = finite_of_class(.Double, bits_of(x), nan, infinite)) }
+            }
+        }
+    }
+};
+
+main = function (host: Host) -> (host) {
+    words: Array(u64, 3) = [4613937818241073152, 4611686018427387904, 4591870180066957722];
+    (x = a) = from_bits(bits = words[0], precision = .Double);
+    (x = b) = from_bits(bits = words[1], precision = .Double);
+    (x = c) = from_bits(bits = words[2], precision = .Double);
+    match finite(x = a) {
+        .Yes(proof = finite_a) {
+            match finite(x = b) {
+                .Yes(proof = finite_b) {
+                    match finite(x = c) {
+                        .Yes(proof = finite_c) {
+                            total = bounded(a, b);
+                            (r = fused) = once(a, b, c);
+                            puts(text = "computed with their proofs");
+                        }
+                        .No { puts(text = "not finite"); }
+                    }
+                }
+                .No { puts(text = "not finite"); }
+            }
+        }
+        .No { puts(text = "not finite"); }
+    };
+};
