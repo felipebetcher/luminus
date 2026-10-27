@@ -635,6 +635,106 @@ fn select_picks_by_the_top_bit_of_each_lane_of_the_mask() {
 }
 
 #[test]
+fn a_shuffle_picks_each_lane_from_either_operand() {
+    let mut checks = Checks::new();
+    for ty in VectorTy::all() {
+        checks.section();
+        let count = ty.count();
+        let (a, b, _) = operands(ty, 0);
+        let x = checks.vector(ty, &a);
+        let y = checks.vector(ty, &b);
+        // An interleave of the low lanes, the lanes of both reversed, a
+        // broadcast of the last lane of `b`, and, where the counts allow,
+        // the two joined and the low half of `b`.
+        let mut masks: Vec<Vec<u32>> = vec![
+            (0..count).map(|at| at / 2 + (at % 2) * count).collect(),
+            (0..count).map(|at| 2 * count - 1 - at).collect(),
+            vec![2 * count - 1; count as usize],
+        ];
+        if count < 64 {
+            masks.push((0..2 * count).collect());
+        }
+        if count > 2 {
+            masks.push((count..count + count / 2).collect());
+        }
+        let joined: Vec<u64> = a.iter().chain(&b).copied().collect();
+        for (number, mask) in masks.iter().enumerate() {
+            let out = VectorTy::new(ty.lane(), mask.len() as u32)
+                .unwrap_or_else(|| panic!("a shuffle of {} to {} lanes", ty.text(), mask.len()));
+            let indices: Vec<String> = mask.iter().map(u32::to_string).collect();
+            let found = checks.value(&format!(
+                "shuffle {} {x}, {y} to {} [{}]",
+                ty.text(),
+                out.text(),
+                indices.join(", ")
+            ));
+            let want: Vec<u64> = mask.iter().map(|at| joined[*at as usize]).collect();
+            let name = format!("shuffle {} mask {number}", ty.text());
+            checks.expect_lanes(&name, out, &found, &want);
+        }
+    }
+    passes(checks, "shuffle");
+}
+
+#[test]
+fn a_shuffle_index_past_both_operands_is_refused() {
+    let text = "function main() -> () {\nb0():\n    v0 = const i32 1\n    v1 = splat i32x4 v0\n    v2 = shuffle i32x4 v1, v1 to i32x2 [0, 8]\n    return\n}\n\nmain = main\n";
+    let program = parse_program(text).unwrap_or_else(|_| panic!("the program reads"));
+    let errors = verify(&program).err().unwrap_or_default();
+    assert!(
+        errors
+            .iter()
+            .any(|error| matches!(error.kind, RirErrorKind::ShuffleMask { .. })),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn lanes_are_loaded_and_stored_at_any_cell_of_an_array() {
+    let mut checks = Checks::new();
+    for ty in VectorTy::all() {
+        checks.section();
+        let text = ty.text();
+        let lane = lane_text(ty);
+        let count = ty.count() as usize;
+        let (a, b, _) = operands(ty, 0);
+        let x = checks.vector(ty, &a);
+        let y = checks.vector(ty, &b);
+        // Two vectors of cells, so cell 0 and cell `count` are aligned for
+        // the vector and cell 1 is not.
+        let block = checks.value(&format!("slot [{text}; 2]"));
+        let first = checks.index(0);
+        let middle = checks.index(count as u32);
+        let second = checks.index(1);
+        let at_first = checks.value(&format!("elemaddr inbounds {block}, {lane}, {first}"));
+        let at_middle = checks.value(&format!("elemaddr inbounds {block}, {lane}, {middle}"));
+        let at_second = checks.value(&format!("elemaddr inbounds {block}, {lane}, {second}"));
+        checks.lines.push(format!("    store {at_first}, {x}"));
+        checks.lines.push(format!("    store {at_middle}, {y}"));
+        // Cells 1 to `count`: the lanes of `a` after the first, then lane 0
+        // of `b`.
+        let across = checks.value(&format!("load unaligned {at_second} : {text}"));
+        let mut want: Vec<u64> = a[1..].to_vec();
+        want.push(b[0]);
+        checks.expect_lanes(&format!("load unaligned {text}"), ty, &across, &want);
+        // `b` written over cells 1 to `count`, and the two halves read at
+        // their alignment.
+        checks
+            .lines
+            .push(format!("    store unaligned {at_second}, {y}"));
+        let low = checks.value(&format!("load {at_first} : {text}"));
+        let mut want = vec![a[0]];
+        want.extend_from_slice(&b[..count - 1]);
+        checks.expect_lanes(&format!("load of the low half {text}"), ty, &low, &want);
+        let high = checks.value(&format!("load {at_middle} : {text}"));
+        let mut want = vec![b[count - 1]];
+        want.extend_from_slice(&b[1..]);
+        checks.expect_lanes(&format!("load of the high half {text}"), ty, &high, &want);
+    }
+    passes(checks, "lanes in memory");
+}
+
+#[test]
 fn a_reduction_folds_every_lane() {
     let mut checks = Checks::new();
     for ty in VectorTy::all() {

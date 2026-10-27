@@ -1023,6 +1023,7 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
         | Op::VectorUnary { .. }
         | Op::VectorCompare { .. }
         | Op::VectorSelect { .. }
+        | Op::Shuffle { .. }
         | Op::VectorReduce { .. } => Ok(()),
         Op::FloatTest { dec, .. } | Op::FloatCompare { dec, .. } => check_variant(program, *dec),
         Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {

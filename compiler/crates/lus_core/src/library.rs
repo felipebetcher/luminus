@@ -626,6 +626,7 @@ table! {
     SimdSplat: "simd" "splat" Global;
     SimdExtract: "simd" "extract" Global;
     SimdInsert: "simd" "insert" Global;
+    SimdShuffle: "simd" "shuffle" Global;
     SimdAddWrap: "simd" "add_wrap" Global;
     SimdSubWrap: "simd" "sub_wrap" Global;
     SimdMulWrap: "simd" "mul_wrap" Global;
@@ -653,6 +654,10 @@ table! {
     SimdReduceXor: "simd" "reduce_xor" Global;
     SimdReduceMin: "simd" "reduce_min" Global;
     SimdReduceMax: "simd" "reduce_max" Global;
+    SimdLoadLanes: "simd" "load_lanes" Global;
+    SimdLoadLanesAligned: "simd" "load_lanes_aligned" Global;
+    SimdStoreLanes: "simd" "store_lanes" Global;
+    SimdStoreLanesAligned: "simd" "store_lanes_aligned" Global;
     // `memory.lus`
     ///
     /// `static` of `memory.lus`, which makes a cell of static memory as the
@@ -1262,10 +1267,11 @@ impl Known {
 
     /// The operations of `simd.lus` that run, each one instruction or
     /// intrinsic of LLVM on a vector type.
-    pub const SIMD: [Known; 30] = [
+    pub const SIMD: [Known; 35] = [
         Known::SimdSplat,
         Known::SimdExtract,
         Known::SimdInsert,
+        Known::SimdShuffle,
         Known::SimdAddWrap,
         Known::SimdSubWrap,
         Known::SimdMulWrap,
@@ -1293,6 +1299,10 @@ impl Known {
         Known::SimdReduceXor,
         Known::SimdReduceMin,
         Known::SimdReduceMax,
+        Known::SimdLoadLanes,
+        Known::SimdLoadLanesAligned,
+        Known::SimdStoreLanes,
+        Known::SimdStoreLanesAligned,
     ];
 
     /// The checked externs of `lang.md` 2.11, `add_checked` to

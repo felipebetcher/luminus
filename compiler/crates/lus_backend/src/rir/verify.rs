@@ -132,7 +132,7 @@ use std::fmt;
 use super::{
     BlockId, CArg, CType, DataId, Datum, DeclaredId, End, FuncId, Function, IntOp, Lay, LayoutId,
     LeavesError, Op, Order, Program, SignOp, StringId, SymbolId, Ty, ValueId, VariantDef,
-    VariantId,
+    VariantId, VectorTy,
 };
 
 /// How deep one variant may nest inside another: the one limit of nesting
@@ -355,6 +355,15 @@ pub enum RirErrorKind {
     NotAFloat(Ty),
     /// An `int` of vectors names an op that does not act on lanes.
     NotOnVectors(IntOp),
+    /// A `shuffle` whose mask does not fit its types: not one index for
+    /// each lane of the result, an index past the lanes of both operands,
+    /// or a result of another lane.
+    ShuffleMask {
+        /// The vector type of the operands.
+        ty: VectorTy,
+        /// The vector type of the result.
+        out: VectorTy,
+    },
     /// A change of the sign does not take its count of floats: one, and two
     /// for `copysign`.
     SignOperands(SignOp),
@@ -1792,6 +1801,23 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             body.read(*a, Some(Want::Is(Ty::Vector(*ty))), site, errors);
             body.read(*b, Some(Want::Is(Ty::Vector(*ty))), site, errors);
         }
+        Op::Shuffle {
+            ty,
+            out,
+            a,
+            b,
+            mask,
+        } => {
+            let lanes = 2 * ty.count();
+            let fits = out.lane() == ty.lane()
+                && mask.len() == out.count() as usize
+                && mask.iter().all(|index| *index < lanes);
+            if !fits {
+                report(errors, at, RirErrorKind::ShuffleMask { ty: *ty, out: *out });
+            }
+            body.read(*a, Some(Want::Is(Ty::Vector(*ty))), site, errors);
+            body.read(*b, Some(Want::Is(Ty::Vector(*ty))), site, errors);
+        }
         Op::VectorUnary { ty, a, .. } | Op::VectorReduce { ty, a, .. } => {
             body.read(*a, Some(Want::Is(Ty::Vector(*ty))), site, errors);
         }
@@ -2832,6 +2858,13 @@ fn write_kind(
             out,
             "this instruction is on floats, and {} is none",
             ty_text(names, *ty)
+        ),
+        RirErrorKind::ShuffleMask { ty, out: result } => write!(
+            out,
+            "a `shuffle` of `{}` to `{}` takes one index for each lane of the result, each below {}, and keeps the lane",
+            ty.text(),
+            result.text(),
+            2 * ty.count()
         ),
         RirErrorKind::NotOnVectors(op) => write!(
             out,

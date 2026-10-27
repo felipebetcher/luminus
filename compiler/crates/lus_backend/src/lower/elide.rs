@@ -339,7 +339,8 @@ fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
         | Op::IntCompare { a, b, .. }
         | Op::FloatCompare { a, b, .. }
         | Op::VectorInt { a, b, .. }
-        | Op::VectorCompare { a, b, .. } => vec![a, b],
+        | Op::VectorCompare { a, b, .. }
+        | Op::Shuffle { a, b, .. } => vec![a, b],
         Op::Splat { a, .. } | Op::VectorUnary { a, .. } | Op::VectorReduce { a, .. } => vec![a],
         Op::Extract { v, index, .. } => vec![v, index],
         Op::Insert { v, index, a, .. } => vec![v, index, a],

@@ -645,6 +645,7 @@ impl<'a> Func<'a> {
             | Op::VectorUnary { .. }
             | Op::VectorCompare { .. }
             | Op::VectorSelect { .. }
+            | Op::Shuffle { .. }
             | Op::VectorReduce { .. } => self.vector_op(out, inst),
             Op::Convert {
                 from,
@@ -1220,7 +1221,8 @@ impl<'a> Func<'a> {
 
     /// One instruction on vectors (`lang.md` 5). Each is one instruction or
     /// intrinsic of LLVM on the vector type `<n x iW>`, with no flag:
-    /// `extractelement` and `insertelement`; `add`, `sub`, `mul`, `and`,
+    /// `extractelement` and `insertelement`; `shufflevector` of two operands
+    /// at the constant mask of the indices of a key; `add`, `sub`, `mul`, `and`,
     /// `or`, `xor`, `shl`, `lshr` and `ashr`, whose counts a proof keeps
     /// below the width, so none is poison; `llvm.umin` and its like, and a
     /// rotation as `llvm.fshl` or `llvm.fshr` of the operand with itself;
@@ -1252,6 +1254,7 @@ impl<'a> Func<'a> {
             | Op::VectorUnary { ty, .. }
             | Op::VectorCompare { ty, .. }
             | Op::VectorSelect { ty, .. }
+            | Op::Shuffle { ty, .. }
             | Op::VectorReduce { ty, .. } => *ty,
             _ => return Err(self.broken("an instruction on vectors that is none")),
         };
@@ -1389,6 +1392,25 @@ impl<'a> Func<'a> {
                 let _ = writeln!(
                     out,
                     "  {into} = select <{count} x i1> {top}, {kind} {left}, {kind} {right}"
+                );
+            }
+            Op::Shuffle {
+                out: to,
+                a,
+                b,
+                mask,
+                ..
+            } => {
+                self.wants(*a, whole, "shuffle")?;
+                self.wants(*b, whole, "shuffle")?;
+                let (left, right) = (self.operand(*a)?, self.operand(*b)?);
+                let indices: Vec<String> =
+                    mask.iter().map(|index| format!("i32 {index}")).collect();
+                let _ = writeln!(
+                    out,
+                    "  {into} = shufflevector {kind} {left}, {kind} {right}, <{} x i32> <{}>",
+                    to.count(),
+                    indices.join(", ")
                 );
             }
             Op::VectorReduce { op, a, .. } => {

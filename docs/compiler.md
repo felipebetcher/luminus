@@ -701,7 +701,8 @@ up to 16 bytes, which `malloc` gives.
 no division, no remainder and no `nuw` or `nsw`, and `compare` gives a mask
 of the same type, each lane all ones or zero. `splat` makes every lane one
 integer, `extract` and `insert` read and write one lane at an `i64` index,
-`select` picks each lane by the top bit of the lane of a mask, and `reduce`
+`shuffle` picks each lane of its result from two vectors by a constant
+mask, the lanes of the second numbered after those of the first, `select` picks each lane by the top bit of the lane of a mask, and `reduce`
 folds the lanes with `add`, `and`, `or`, `xor`, `umin`, `smin`, `umax` or
 `smax`. Each is one instruction or intrinsic of LLVM on `<n x iW>`, and a
 splat, a comparison and a `select` are two written together. How many
@@ -746,6 +747,8 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 | `machine` | `mul_wide`, `add_carry`, `sub_borrow` | `wide`: one instruction on unsigned integers that gives two, the low word and the high word. The width is the one key |
 | `floats` | `to_bits`, `from_bits`; `negate`, `abs`, `copysign`; `is_negative`, `is_nan`, `is_infinite`, `is_zero`, `is_subnormal`; `less`, `less_equal`, `equal`; `to_integer`, `from_integer` | `bitcast`, `sign`, `ftest`, `fcompare`, `fptoint` or `inttofp`: one instruction on floats. The precision is a key, and so are the sign and the width of a conversion |
 | `simd` | `splat`, `extract`, `insert` | `splat`, `extract` or `insert`: the lane is the `u64` the call gives, an `i64` |
+| `simd` | `shuffle` | `shuffle`: its mask is the value form of the key `indices`, and its two counts are the keys `lanes` and `out` |
+| `simd` | `load_lanes`, `store_lanes`, and their `_aligned` forms | `elemaddr` of cell `i`, then a `load` or a `store` of the vector type, `unaligned` for the plain forms |
 | `simd` | `add_wrap`, `sub_wrap`, `mul_wrap`, `min`, `max`, `and`, `or`, `xor`, `shl`, `shr`, `rotate_left`, `rotate_right` | `int` at a vector type. The sign is a key, which chooses `min`, `max` and `shr`; the width and the count are keys, read off the vector type |
 | `simd` | `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | `unary` at a vector type |
 | `simd` | `lt`, `eq`, `select` | `compare` at a vector type, which gives a mask of it, and `select`, which reads neither of its two signs |

@@ -46,6 +46,14 @@ pub fn select(ty: VectorTy, mask: &[u64], a: &[u64], b: &[u64]) -> Vec<u64> {
         .collect()
 }
 
+/// The lanes `mask` picks from `a` and `b` joined, `a` first, or `None`
+/// where an index is past both.
+pub fn shuffle(mask: &[u32], a: &[u64], b: &[u64]) -> Option<Vec<u64>> {
+    mask.iter()
+        .map(|index| a.iter().chain(b).nth(*index as usize).copied())
+        .collect()
+}
+
 /// The lanes folded by a [`ReduceOp`], from lane 0. Every fold is the
 /// operation on two integers it names, which never fails.
 pub fn reduce(op: ReduceOp, ty: VectorTy, a: &[u64]) -> u64 {
@@ -64,6 +72,13 @@ mod tests {
 
     fn of(lane: Ty, count: u32) -> VectorTy {
         VectorTy::new(lane, count).unwrap_or_else(|| panic!("{lane:?} x {count} is a vector"))
+    }
+
+    #[test]
+    fn a_shuffle_numbers_the_lanes_of_b_after_those_of_a() {
+        let picked = shuffle(&[0, 4, 1, 5, 7, 7], &[10, 11, 12, 13], &[20, 21, 22, 23]);
+        assert_eq!(picked, Some(vec![10, 20, 11, 21, 23, 23]));
+        assert_eq!(shuffle(&[8], &[10, 11, 12, 13], &[20, 21, 22, 23]), None);
     }
 
     #[test]
