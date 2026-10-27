@@ -3348,6 +3348,42 @@ ends the cell. What a request takes of the parts in scope, how parts are split
 and joined, and what the checker knows of the parts it holds are in section
 4.6.
 
+**Rationals.** `Rat` is the rationals of either sign, a type of class `0` of
+`rationals.lus`, which a program reaches by a path, `std.rationals`. It is
+data, as `Part` is: zero, or a part with a sign.
+
+```
+pub Rat = 0 type { pub Zero, pub Pos(part: Part), pub Neg(part: Part) };
+```
+
+So each rational has one spelling, and two equal rationals are one value:
+`Eq(x, y)` between two rationals is an equation of terms, with no relation of
+equivalence beside it. `Nat`, `Int` and `Rat` are a tower: `.NonNeg(n)` is the
+integer of a natural number, and `int_rat(n)` the rational of an integer. The
+functions read a rational as a fraction in lowest terms, the numerator
+`rat_top(x)`, an `Int` that carries the sign, over the denominator
+`rat_bottom(x)`, a `Nat` above zero, and give their result in its spelling by
+`rat_fraction(top, bottom)`:
+
+| | |
+|---|---|
+| `rat_add(x, y)`, `rat_sub(x, y)`, `rat_mul(x, y)` | the sum, the difference and the product |
+| `rat_neg(x)`, `rat_abs(x)` | the negation and the magnitude |
+| `rat_inverse(x)`, `rat_div(x, y)` | `1 / x` and `x / y`; both are `0` where the divisor is zero, as `div` is |
+| `RatLe(x, y)`, `RatLt(x, y)` | the orders, of class `0`, by cross products over `Int` |
+
+A hole does not decide an equation or an order between rationals: 3.1 has no
+sort for them. A proof names the laws of `rationals.lus`: `rat_fraction` reads
+only the ratio of its two numbers (`rat_fraction_eq`, `rat_fraction_scale`),
+each function and order reads a fraction as the rational it is
+(`rat_add_fraction`, `rat_mul_fraction`, `rat_le_fraction` and its converse),
+the sum and the product are commutative and associative with `0` and `1`, a
+rational and its negation sum to `0`, the product distributes over the sum, a
+nonzero rational times its inverse is `1`, and the order is total
+(`rat_le_dec`, `rat_not_le`), transitive and antisymmetric, and kept by a sum
+and by a product with a rational at or above zero. Each is proved in the file,
+from the laws of `Nat` and `Int` of the prelude.
+
 **One address at another type.** An address is one word, whatever it points
 to (section 5). `retype` of `memory.lus` says so: the same address at another
 type. It takes no token, so it is a term, and it is no instruction. It owes

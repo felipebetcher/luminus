@@ -27,6 +27,7 @@ is reached by a path, `std.vec`.
 |---|---|
 | `std/prelude.lus` | base types and lemmas that every other file assumes |
 | `std/machine.lus` | machine integers: one type for each sign and width, and their operations |
+| `std/rationals.lus` | the rationals of either sign, with their laws proved: what a proof reads a float as |
 | `std/floats.lus` | `f32` and `f64` as data: their bits, the sign, the classes, the order, and the conversions to and from integers |
 | `std/memory.lus` | memory: an address is a `Ref(T)`, and the right to use it is a token |
 | `std/bytes.lus` | raw memory: a value in a cell is its bytes |

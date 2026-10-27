@@ -1222,6 +1222,36 @@ pub int_mul_assoc = function (x: Int, y: Int, z: Int) -> Eq(int_mul(int_mul(x, y
     _
 };
 
+pub int_mul_add_left = function (x: Int, y: Int, z: Int)
+    -> Eq(int_mul(int_add(x, y), z), int_add(int_mul(x, z), int_mul(y, z))) {
+    one = int_mul_comm(int_add(x, y), z);
+    two = int_mul_add(z, x, y);
+    three = int_mul_comm(z, x);
+    four = int_mul_comm(z, y);
+    _
+};
+
+// (ab)(cd) = (ac)(bd).
+pub int_mul_swap = function (a: Int, b: Int, c: Int, d: Int)
+    -> Eq(int_mul(int_mul(a, b), int_mul(c, d)), int_mul(int_mul(a, c), int_mul(b, d))) {
+    one = int_mul_assoc(a, b, int_mul(c, d));
+    two = int_mul_assoc(b, c, d);
+    three = int_mul_comm(b, c);
+    four = cong(function (u) { int_mul(u, d) }, three);
+    five = int_mul_assoc(c, b, d);
+    six = int_mul_assoc(a, c, int_mul(b, d));
+    seven = cong(function (v) { int_mul(a, v) }, trans(sym(two), trans(four, five)));
+    trans(one, trans(seven, sym(six)))
+};
+
+// (ab)c = (ac)b.
+pub int_mul_right_comm = function (a: Int, b: Int, c: Int) -> Eq(int_mul(int_mul(a, b), c), int_mul(int_mul(a, c), b)) {
+    one = int_mul_assoc(a, b, c);
+    two = cong(function (v) { int_mul(a, v) }, int_mul_comm(b, c));
+    three = int_mul_assoc(a, c, b);
+    trans(one, trans(two, sym(three)))
+};
+
 // A product by a natural number keeps the order, and a product by one above
 // zero keeps it both ways.
 pub int_mul_le = function (x: Int, y: Int, k: Nat, le: IntLe(x, y)) -> IntLe(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))) {
@@ -1255,6 +1285,35 @@ pub int_mul_le_cancel = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), le: Int
     scaled: Le(mul(add(px, ny), k), mul(add(py, nx), k)) = _;
     sums = mul_le_cancel(k, scaled, pos);
     _
+};
+
+pub int_mul_lt = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), lt: IntLt(x, y))
+    -> IntLt(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))) {
+    step: IntLe(int_add(x, 1), y) = lt;
+    scaled = int_mul_le(int_add(x, 1), y, k, step);
+    spread = int_mul_add_left(x, 1, .NonNeg(k));
+    _
+};
+
+pub int_mul_lt_cancel = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), lt: IntLt(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))))
+    -> IntLt(x, y) {
+    match int_sub(y, x) {
+        .NonNeg(d) {
+            match d {
+                .Zero {
+                    same: Eq(y, x) = _;
+                    times = cong(function (u) { int_mul(u, .NonNeg(k)) }, same);
+                    absurd()
+                }
+                .Succ(e) { _ }
+            }
+        }
+        .Neg(d) {
+            le: IntLe(y, x) = _;
+            scaled = int_mul_le(y, x, k, le);
+            absurd()
+        }
+    }
 };
 
 // Whether one integer is at most another.
