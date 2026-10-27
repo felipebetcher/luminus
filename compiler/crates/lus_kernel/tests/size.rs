@@ -679,10 +679,11 @@ fn an_integer_has_the_bytes_of_its_width_whatever_its_sign() {
 }
 
 #[test]
-fn a_vector_is_its_lanes_side_by_side_at_the_alignment_of_its_size() {
+fn a_vector_is_its_lanes_side_by_side_at_the_alignment_of_its_size_up_to_16() {
     // `Vector(sign, width, lanes)` of `simd.lus` is one number of
     // `count(lanes)` lanes of the width, whatever its sign, aligned to its
-    // size (`lang.md` section 5): up to 64 lanes of 8 bytes.
+    // size up to the 16 bytes `malloc` gives (`lang.md` section 5): up to 64
+    // lanes of 8 bytes.
     let mut m = Machine::new();
     let known = *m.fx.b.signature.builtins();
     let missing = "the fixture declares the integer types";
@@ -719,7 +720,11 @@ fn a_vector_is_its_lanes_side_by_side_at_the_alignment_of_its_size() {
                 let lanes_key = m.fx.ctor(count);
                 let ty = m.fx.call(vector, &[sign_key, width_key, lanes_key]);
                 let size = (2u64 << at) * bytes;
-                assert_eq!(m.laid(ty), Some((size, size)), "{sign} {width} {at}");
+                assert_eq!(
+                    m.laid(ty),
+                    Some((size, size.min(16))),
+                    "{sign} {width} {at}"
+                );
             }
         }
     }

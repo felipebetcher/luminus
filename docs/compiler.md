@@ -695,7 +695,8 @@ types before it, `symbol open(ptr, i32, ...) -> i32`, and a `callsymbol` of
 it passes one or more `i32`, `i64` or `ptr` operands after those.
 
 A vector type, `i32x4` and its like, is 2, 4, 8, 16, 32 or 64 lanes of one
-integer width, lane 0 at the lowest address, at an alignment of its size.
+integer width, lane 0 at the lowest address, at an alignment of its size
+up to 16 bytes, which `malloc` gives.
 `int`, `unary` and `compare` at a vector type act on each lane: `int` takes
 no division, no remainder and no `nuw` or `nsw`, and `compare` gives a mask
 of the same type, each lane all ones or zero. `splat` makes every lane one
@@ -703,8 +704,10 @@ integer, `extract` and `insert` read and write one lane at an `i64` index,
 `select` picks each lane by the top bit of the lane of a mask, and `reduce`
 folds the lanes with `add`, `and`, `or`, `xor`, `umin`, `smin`, `umax` or
 `smax`. Each is one instruction or intrinsic of LLVM on `<n x iW>`, and a
-splat, a comparison and a `select` are two that the code generator folds
-together. A vector crosses to C in no way (LUS6015).
+splat, a comparison and a `select` are two written together. How many
+instructions of the target come of one is the target's: a rotation is
+several everywhere, and a shift, a multiply or an unsigned comparison is
+several on x86-64 without AVX2. A vector crosses to C in no way (LUS6015).
 
 - `rir/print` and `rir/parse` are a text form that reads back as itself, so
   a test writes a program with no checker. `lus dump rir` prints it.

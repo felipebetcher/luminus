@@ -895,7 +895,8 @@ fn lay<S: Terms>(
                 }
                 // A vector is one number of `count(lanes)` lanes of the
                 // width, unsigned whatever the sign, at the alignment of its
-                // size (`lang.md` section 5).
+                // size but never past 16 bytes, which `malloc` gives on both
+                // targets (`lang.md` section 5).
                 (Some(Declared::Vector), [_, width, lanes]) => {
                     let width = whnf(kernel, width)?;
                     let ValueKind::Ctor(ctor, _) = width.kind() else {
@@ -911,7 +912,7 @@ fn lay<S: Terms>(
                     };
                     Ok(lane_count(kernel, lanes)?.map(|count| {
                         let size = count * bytes;
-                        Laid::Scalar(Scalar::Number(false), Layout::of(size, size))
+                        Laid::Scalar(Scalar::Number(false), Layout::of(size, size.min(16)))
                     }))
                 }
                 (Some(Declared::Ref), [_]) => Ok(Some(word)),

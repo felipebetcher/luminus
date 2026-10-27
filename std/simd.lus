@@ -15,15 +15,17 @@
 // Each operation is declared once, for every vector type: the sign, the
 // width and the count of lanes are keys (lang.md 2.15), found from the type
 // of a vector operand. Each is one instruction or intrinsic of LLVM on its
-// vector type (lang.md section 5).
+// vector type, and `splat`, a comparison and `select` are two (lang.md
+// section 5). What a target makes of it is that target's: many are one
+// instruction on arm64 and with AVX2, and several on x86-64 without them.
 //
 // Lane 0 is the one at the lowest address in memory and the lowest bits of
 // `vector_bits`.
 
 // ---- The types -------------------------------------------------------------
 
-// The counts of lanes: powers of two from 2 to 64, so that a vector is aligned
-// to its size and every target lays it out the same way.
+// The counts of lanes: powers of two from 2 to 64, so that the size of a
+// vector is a power of two and every target lays it out the same way.
 pub Lanes = 0 type { pub X2, pub X4, pub X8, pub X16, pub X32, pub X64 };
 
 pub count = function (lanes: Lanes) -> Nat {
@@ -39,7 +41,8 @@ pub count = function (lanes: Lanes) -> Nat {
 
 // The type of a vector: a layout of the backend's table, of `count(lanes)`
 // lanes of the integer of the sign and the width, with no space between them
-// and at an alignment of its size (lang.md section 5). It is one declared
+// and at an alignment of its size up to 16 bytes, which `malloc` gives
+// (lang.md section 5). It is one declared
 // former, so unification finds the three from the type of a value.
 pub extern Vector: function (sign: Sign, width: Width, lanes: Lanes) -> * Type;
 
@@ -439,8 +442,9 @@ pub extern bitreverse: function (
 // ---- Masks -----------------------------------------------------------------
 // A comparison gives a mask: a vector of the type of its operands, each lane
 // all ones where the comparison holds and zero where it does not. `select`
-// reads the top bit of each lane of a mask, which is what the targets' blends
-// read, so a mask of a comparison picks as it says.
+// reads the top bit of each lane of a mask, so a mask of a comparison picks as
+// it says. The blends of x86-64 from SSE4.1 read that bit; arm64 tests it and
+// selects bitwise.
 
 pub extern lt: function (
     sign: const Sign,

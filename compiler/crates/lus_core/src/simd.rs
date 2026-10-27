@@ -3,7 +3,7 @@
 //!
 //! A vector is one scalar of the backend's table (section 5): a number of
 //! `count(lanes)` times the bytes of its width, unsigned, aligned to its
-//! size. Its bytes are the digits of `vector_bits` of it, which unfolds to
+//! size up to 16 bytes, what `malloc` gives. Its bytes are the digits of `vector_bits` of it, which unfolds to
 //! its lanes. No extern of `simd.lus` computes in the checker.
 
 use crate::error::CoreError;
@@ -76,8 +76,8 @@ pub struct VectorShape {
 }
 
 impl VectorShape {
-    /// Its size in bytes, and its alignment: `count(lanes)` times the bytes
-    /// of the width, at most 512.
+    /// Its size in bytes: `count(lanes)` times the bytes of the width, at
+    /// most 512. Its alignment is that size up to 16.
     pub fn bytes(self) -> u32 {
         self.lanes.count() * self.width.bytes()
     }
@@ -141,13 +141,16 @@ mod tests {
     use super::*;
 
     /// The widest vector is 64 lanes of 8 bytes, and each count is a power
-    /// of two, so every size is one and the alignment is the size.
+    /// of two, so every size is one, and the alignment is the size up to 16.
     #[test]
     fn a_vector_is_a_power_of_two_of_at_most_512_bytes() {
         for lanes in Lanes::ALL {
             for width in Width::ALL {
                 let bytes = VectorShape { width, lanes }.bytes();
                 assert!(bytes.is_power_of_two() && (2..=512).contains(&bytes));
+                let align = crate::layout::scalar_align(bytes);
+                assert_eq!(align, bytes.min(16));
+                assert!(align.is_power_of_two() && bytes.is_multiple_of(align));
             }
         }
         assert_eq!(Lanes::ALL.len(), Known::LANES.len());

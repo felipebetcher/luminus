@@ -396,7 +396,7 @@ mod tests {
                         | (Of::Code, Scalar::Code)
                 ) || matches!((kind, other), (Of::Number(a), Scalar::Number(b)) if a == b);
                 let bytes = BigUint::from(*bytes);
-                kinds && numbers(&bytes, &bytes, of)
+                kinds && numbers(&bytes, &core.align(), of)
             }
             (C::Array(element, count), Laid::Array(other, number)) => {
                 count == number && same(element, other)

@@ -47,8 +47,8 @@ pub enum Scalar {
 /// The layout of a type with every number of it known.
 #[derive(Clone, Debug)]
 pub enum Laid {
-    /// A scalar of this size, at an alignment that is its size, and its
-    /// type.
+    /// A scalar of this size and its type, at an alignment that is its
+    /// size up to 16 bytes, [`scalar_align`].
     Scalar(Scalar, u32),
     /// `n` elements side by side.
     Array(Box<Laid>, BigUint),
@@ -75,6 +75,17 @@ pub enum Laid {
 /// One word, in bytes.
 const WORD: u32 = 8;
 
+/// The most a scalar is aligned to: what `malloc` gives on both targets, so
+/// a block `alloc` gives holds any scalar at its alignment (`lang.md`
+/// section 5). Only a vector is larger.
+pub const MOST_SCALAR_ALIGN: u32 = 16;
+
+/// The alignment of a scalar of this size: the size, up to
+/// [`MOST_SCALAR_ALIGN`].
+pub fn scalar_align(bytes: u32) -> u32 {
+    bytes.min(MOST_SCALAR_ALIGN)
+}
+
 impl Laid {
     /// Its size in bytes, padding included.
     pub fn size(&self) -> BigUint {
@@ -92,7 +103,7 @@ impl Laid {
     /// Its alignment in bytes.
     pub fn align(&self) -> BigUint {
         match self {
-            Laid::Scalar(_, bytes) => BigUint::from(*bytes),
+            Laid::Scalar(_, bytes) => BigUint::from(scalar_align(*bytes)),
             Laid::Array(element, _) => element.align(),
             Laid::Unaligned(_) => BigUint::from(1u32),
             Laid::Record(_, _, align)
@@ -769,8 +780,8 @@ impl Walk<'_> {
             Float::Other => {}
         }
         // A vector is one number of all its lanes, unsigned, the lowest
-        // lane in the lowest bytes, at the alignment of its size (`lang.md`
-        // section 5).
+        // lane in the lowest bytes, at the alignment of its size up to 16
+        // (`lang.md` section 5).
         match vector_at(cx, &forced, next)? {
             Vector::Closed(shape) => {
                 return Ok(Some(Laid::Scalar(Scalar::Number(false), shape.bytes())));
@@ -1170,8 +1181,9 @@ impl Writer {
                     Scalar::Address | Scalar::Handle => self.ctor(self.scalars[2], Vec::new()),
                     Scalar::Code => self.ctor(self.scalars[3], Vec::new()),
                 };
+                let align = self.number(&BigUint::from(scalar_align(*bytes)));
                 let bytes = self.number(&BigUint::from(*bytes));
-                self.ctor(self.layouts[0], vec![kind, bytes.clone(), bytes])
+                self.ctor(self.layouts[0], vec![kind, bytes, align])
             }
             Laid::Array(element, count) => self.array(self.write(element), self.number(count)),
             Laid::Unaligned(inner) => self.unaligned(self.write(inner)),

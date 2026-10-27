@@ -173,8 +173,9 @@ impl Ty {
 
 /// The type of a vector: `count` lanes, each an integer of the width of
 /// `lane`, with no space between them, lane 0 at the lowest address, and at
-/// an alignment of its size (`lang.md` 5). The count is a power of two from 2
-/// to 64, so the size is one too and every target lays it out the same way.
+/// an alignment of its size up to 16 bytes (`lang.md` 5). The count is a
+/// power of two from 2 to 64, so the size is one too and every target lays
+/// it out the same way.
 /// Nothing else can be made: [`VectorTy::new`] refuses it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct VectorTy {
@@ -225,9 +226,16 @@ impl VectorTy {
         u32::from(self.count)
     }
 
-    /// The size in bytes, which is also the alignment.
+    /// The size in bytes.
     pub fn size(self) -> u64 {
         u64::from(self.count) * u64::from(self.lane / 8)
+    }
+
+    /// The alignment in bytes: the size, up to the 16 bytes `malloc` gives
+    /// on both targets, so a block of the heap holds any vector at its
+    /// alignment (`lang.md` 5).
+    pub fn align(self) -> u64 {
+        self.size().min(16)
     }
 
     /// How the text form writes it: the lane, `x` and the count, as `i32x4`.

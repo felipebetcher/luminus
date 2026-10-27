@@ -864,3 +864,19 @@ fn a_vector_crosses_to_c_in_no_way() {
         .count();
     assert_eq!(crossing, 2, "{found:?}");
 }
+
+#[test]
+fn a_vector_is_aligned_to_its_size_up_to_what_malloc_gives() {
+    for target in [Target::Arm64Apple, Target::X8664Linux] {
+        for ty in VectorTy::all() {
+            let size = ty.count() as u64 * u64::from(ty.lane_bits() / 8);
+            let found = target.scalar(lus_backend::rir::Ty::Vector(ty));
+            assert_eq!(
+                found.map(|laid| (laid.size, laid.align)),
+                Some((size, size.min(16))),
+                "{}",
+                ty.text()
+            );
+        }
+    }
+}
