@@ -220,6 +220,50 @@ compiled), and a use in `examples/bits.lus`. `usize` is a name of `u64`.
 signed `min`/`max` give holes nothing unless the operands are literals.
 
 
+**Floats as data**, on `feat/floats`. `f32` and `f64` are one former
+`Float(precision)` of `std/floats.lus`, reached by `std.floats`, laid out
+as the unsigned integer of their width. Every statement is over the bits
+through `bits_of`: `to_bits`/`from_bits` with `bits_inj` a bijection;
+`negate`, `abs`, `copysign`, `is_negative` on the sign bit; `is_nan`,
+`is_infinite`, `is_zero`, `is_subnormal` by `class_of`; `less`,
+`less_equal`, `equal` over `order_key`, false at a NaN; `to_integer`
+saturating (`llvm.fptosi.sat`) and `from_integer` rounding to even, each
+statement the whole function in `Nat`. Each is one LLVM instruction with
+no flag. A float literal is `from_bits(lit).x`, a value form, and the
+operations that give a float or an integer reduce on literals in the
+checker and in the kernel, each computed apart. `floats.v` proves all
+sixteen statements over the words of the machine, with no theory of the
+reals. A float crossing to C is LUS6012 for now. `bench.sh` against
+005bdf0c: instructions 25.44 G to 25.83 G, +1.54%, peak 189 to 191 MB.
+The new compiler on the old files gives 25.42 G, -0.08%: the whole
+difference is the checked work of `floats.lus` and `floating.lus`, not a
+regression. The example is `examples/floating.lus`: two files of one name
+under `std/` and `examples/` share a snapshot.
+
+Not done, by decision: the arithmetic, `+ - * / sqrt fma`. Flocq 4.2.2
+installs into `luminus-model` with three packages (`coq-flocq`,
+`coq-core` 9.2.0, `conf-clang`) and no rebuild: `opam install
+--switch=luminus-model coq-flocq coq-core.9.2.0 rocq-core.9.2.0
+rocq-runtime.9.2.0 rocq-stdlib.9.1.0 conf-clang`. What it does not give is
+the statement in the language: the exact result as a rational, and for
+`sqrt` not even that, with the rounding as a function the language names,
+and a proof that joins it to Flocq's rounding over the reals. A piece of
+its own.
+
+Found while building floats:
+
+1. An operator gave its keys as written in the type of its operand, so
+   `back == k` with `back: Integer(.Unsigned, width_of(.Double))` handed
+   the key `width_of(.Double)` to `eq`, and the kernel refused it
+   (LUS7001). Fixed: the key is the value form it computes to.
+2. A projection of a call that is not a path had no reading at runtime in
+   the usage counts of both checkers; a float literal is one, and is read
+   as a literal.
+3. The C ABI of floats: a float in a register of its own kind on both
+   targets, homogeneous aggregates on arm64, the SSE class on x86-64. Not
+   in the C mechanics piece; LUS6012 stands until it is. A variadic `f32`
+   is promoted by C and is to be refused then, as Rust's E0617 does.
+
 **Facts to LLVM**, landed at c64b9ec5. `buckets` now matches C, 320 ms
 to 70 ms: a word a proof says is a power of two becomes
 `llvm.assume(ctpop(x) == 1)` at the entry (compiler.md 3.7, LLVM reads it
