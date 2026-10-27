@@ -37,14 +37,14 @@ use crate::llvm::facts::{
     result_attributes,
 };
 use crate::llvm::intrinsic::{
-    Checked, Intrinsic, OnBits, Sign, Used, Width, checked_overflow, on_bits,
+    Checked, FloatSign, Intrinsic, OnBits, Precision, Sign, Used, Width, checked_overflow, on_bits,
 };
 use crate::llvm::memory::{At, Mem, Step, align_of, elem_addr, field_addr, splits};
 use crate::llvm::text::Names;
 use crate::llvm::ty::{
     RESULT_ADDRESS, VariantKind, ctype_extension, ctype_is_a_bit, ctype_text, direct_parameter,
     no_code_across_c, result_types, results_text, returns_through_memory, scalar_types, scalars_of,
-    symbol_crossings, variant_def, variant_kind,
+    symbol_crossings, ty_text, variant_def, variant_kind,
 };
 use crate::llvm::variant::{BYTE, WORD, defined, fields_of, integer_kind, make_operands, slots_of};
 use crate::llvm::{Dialect, EmitError, EmitOptions};
@@ -52,8 +52,8 @@ use crate::rir::build::is_name;
 use crate::rir::int::{number, range};
 use crate::rir::verify::{Dominators, successors};
 use crate::rir::{
-    Block, BlockId, CArg, CType, CheckedOp, End, FuncId, Function, Inst, IntOp, Lay, Op, Order,
-    Program, Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap,
+    Block, BlockId, CArg, CType, CheckedOp, End, FloatCompare, FuncId, Function, Inst, IntOp, Lay,
+    Op, Order, Program, SignOp, Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap,
 };
 
 /// What the module gathers while its functions are written: everything that is
@@ -628,6 +628,12 @@ impl<'a> Func<'a> {
                 );
                 Ok(())
             }
+            Op::Bitcast { .. }
+            | Op::FloatSign { .. }
+            | Op::FloatTest { .. }
+            | Op::FloatCompare { .. }
+            | Op::FloatToInt { .. }
+            | Op::IntToFloat { .. } => self.float_op(out, inst),
             Op::Convert {
                 from,
                 signed,
@@ -1042,6 +1048,162 @@ impl<'a> Func<'a> {
         ty.bits()
             .and_then(Width::of_bits)
             .ok_or_else(|| self.broken(format!("`{what}` is on integers, and {ty:?} is none")))
+    }
+
+    /// The precision of a float type, for the name of an intrinsic.
+    fn precision(&self, ty: Ty, what: &str) -> Result<Precision, EmitError> {
+        match ty {
+            Ty::F32 => Ok(Precision::Single),
+            Ty::F64 => Ok(Precision::Double),
+            _ => Err(self.broken(format!("`{what}` is on floats, and {ty:?} is none"))),
+        }
+    }
+
+    /// One instruction on floats (`lang.md` 5). Each is one instruction or
+    /// intrinsic of LLVM with no flag, so none reads or changes the
+    /// floating-point environment: `bitcast`; `fneg`, `llvm.fabs` and
+    /// `llvm.copysign`, which change the sign bit alone; `llvm.is.fpclass`
+    /// and `fcmp`; `llvm.fptosi.sat` and `llvm.fptoui.sat`, which saturate
+    /// and give zero for a NaN where a plain `fptosi` gives poison; and
+    /// `sitofp` and `uitofp`, which round to the nearest, ties to even.
+    ///
+    /// Constructor 0 of a decision is the one the test holds for and its tag
+    /// is 0, so a test asks the classes its mask does not name, and a
+    /// comparison is turned around into its unordered other side.
+    fn float_op(&mut self, out: &mut String, inst: &Inst) -> Result<(), EmitError> {
+        let result = self.one_result(inst)?;
+        match &inst.op {
+            Op::Bitcast { from, to, a } => {
+                self.wants(*a, *from, "bitcast")?;
+                let (source, target) = (ty_text(self.program, *from)?, ty_text(self.program, *to)?);
+                let operand = self.operand(*a)?;
+                let _ = writeln!(out, "  %v{result} = bitcast {source} {operand} to {target}");
+            }
+            Op::FloatSign { op, ty, a, b } => {
+                let precision = self.precision(*ty, "sign")?;
+                let kind = precision.text();
+                self.wants(*a, *ty, "sign")?;
+                let left = self.operand(*a)?;
+                let which = match (op, b) {
+                    (SignOp::Negate, None) => {
+                        let _ = writeln!(out, "  %v{result} = fneg {kind} {left}");
+                        return Ok(());
+                    }
+                    (SignOp::Abs, None) => (FloatSign::Fabs, format!("{kind} {left}")),
+                    (SignOp::CopySign, Some(b)) => {
+                        self.wants(*b, *ty, "sign")?;
+                        let right = self.operand(*b)?;
+                        (
+                            FloatSign::Copysign,
+                            format!("{kind} {left}, {kind} {right}"),
+                        )
+                    }
+                    _ => {
+                        return Err(
+                            self.broken("a change of the sign of the wrong count of floats")
+                        );
+                    }
+                };
+                let intrinsic = Intrinsic::Sign(which.0, precision);
+                self.collected.intrinsics.add(intrinsic);
+                let _ = writeln!(
+                    out,
+                    "  %v{result} = call {kind} @{}({})",
+                    intrinsic.name(),
+                    which.1
+                );
+            }
+            Op::FloatTest { test, ty, a, dec } => {
+                let precision = self.precision(*ty, "ftest")?;
+                let kind = precision.text();
+                self.decision(*dec)?;
+                self.wants(*a, *ty, "ftest")?;
+                let operand = self.operand(*a)?;
+                match test.class_mask() {
+                    Some(mask) => {
+                        // Every class but those of the mask: the ten bits of
+                        // `llvm.is.fpclass`.
+                        let others = !mask & 0x3ff;
+                        let intrinsic = Intrinsic::IsFpclass(precision);
+                        self.collected.intrinsics.add(intrinsic);
+                        let _ = writeln!(
+                            out,
+                            "  %v{result} = call i1 @{}({kind} {operand}, i32 {others})",
+                            intrinsic.name()
+                        );
+                    }
+                    None => {
+                        // The sign bit is the top bit of the integer of the
+                        // same bits: it is clear where that is not below zero.
+                        let bits = ty
+                            .float_bits()
+                            .and_then(integer_kind)
+                            .ok_or_else(|| self.broken("a float with no integer of its bits"))?;
+                        let cast = self.names.take();
+                        let _ = writeln!(out, "  {cast} = bitcast {kind} {operand} to {bits}");
+                        let _ = writeln!(out, "  %v{result} = icmp sge {bits} {cast}, 0");
+                    }
+                }
+            }
+            Op::FloatCompare { op, ty, a, b, dec } => {
+                let kind = self.precision(*ty, "fcompare")?.text();
+                self.decision(*dec)?;
+                self.wants(*a, *ty, "fcompare")?;
+                self.wants(*b, *ty, "fcompare")?;
+                let (left, right) = (self.operand(*a)?, self.operand(*b)?);
+                let condition = match op {
+                    FloatCompare::Less => "uge",
+                    FloatCompare::LessEqual => "ugt",
+                    FloatCompare::Equal => "une",
+                };
+                let _ = writeln!(
+                    out,
+                    "  %v{result} = fcmp {condition} {kind} {left}, {right}"
+                );
+            }
+            Op::FloatToInt {
+                from,
+                to,
+                signed,
+                a,
+            } => {
+                let precision = self.precision(*from, "fptoint")?;
+                let width = self.width_of(*to, "fptoint")?;
+                self.wants(*a, *from, "fptoint")?;
+                let operand = self.operand(*a)?;
+                let sign = match signed {
+                    true => Sign::Signed,
+                    false => Sign::Unsigned,
+                };
+                let intrinsic = Intrinsic::FpToIntSat(sign, width, precision);
+                self.collected.intrinsics.add(intrinsic);
+                let _ = writeln!(
+                    out,
+                    "  %v{result} = call {} @{}({} {operand})",
+                    width.text(),
+                    intrinsic.name(),
+                    precision.text()
+                );
+            }
+            Op::IntToFloat {
+                from,
+                signed,
+                to,
+                a,
+            } => {
+                let source = self.integer(*from, "inttofp")?;
+                let target = self.precision(*to, "inttofp")?.text();
+                self.wants(*a, *from, "inttofp")?;
+                let operand = self.operand(*a)?;
+                let cast = match signed {
+                    true => "sitofp",
+                    false => "uitofp",
+                };
+                let _ = writeln!(out, "  %v{result} = {cast} {source} {operand} to {target}");
+            }
+            _ => return Err(self.broken("an instruction on floats that is none")),
+        }
+        Ok(())
     }
 
     /// One operation on one integer. Flipping every bit is an `xor` with

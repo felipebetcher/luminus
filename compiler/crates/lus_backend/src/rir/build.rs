@@ -163,6 +163,8 @@ pub fn is_name(name: &str) -> bool {
             | "i32"
             | "i16"
             | "i8"
+            | "f32"
+            | "f64"
             | "byte"
             | "ptr"
             | "code"
@@ -1002,7 +1004,12 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
         | Op::Int { .. }
         | Op::IntUnary { .. }
         | Op::IntWide { .. }
-        | Op::Convert { .. } => Ok(()),
+        | Op::Convert { .. }
+        | Op::Bitcast { .. }
+        | Op::FloatSign { .. }
+        | Op::FloatToInt { .. }
+        | Op::IntToFloat { .. } => Ok(()),
+        Op::FloatTest { dec, .. } | Op::FloatCompare { dec, .. } => check_variant(program, *dec),
         Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
             check_variant(program, *option)
         }

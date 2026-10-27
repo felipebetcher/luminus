@@ -159,6 +159,7 @@
 use std::collections::BTreeMap;
 
 use lus_core::eval::{Cx, close_body, force};
+use lus_core::float::FloatOp;
 use lus_core::ids::{GlobalId, Lvl, Name, Origin};
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
@@ -174,11 +175,11 @@ use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout, VariadicWrong, no_layout};
 use crate::layout::Target;
 use crate::rir::build::{Body, BuildError, Builder, is_name};
-use crate::rir::verify::{crosses, holds_code};
+use crate::rir::verify::{crosses, holds_code, holds_float};
 use crate::rir::{
-    BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FuncId, IntOp, Lay, LayoutId,
-    Op, Order, Program, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap, is_c_scalar,
-    passes_unpromoted,
+    BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FloatCompare, FloatTest,
+    FuncId, IntOp, Lay, LayoutId, Op, Order, Program, SignOp, SymbolId, Ty, UnaryOp, ValueId,
+    VariantId, WideOp, Wrap, is_c_scalar, passes_unpromoted,
 };
 
 /// What an extern of the table lowers to: an instruction of `lang.md` 5, or
@@ -287,6 +288,8 @@ pub enum Row {
     ThreadJoin,
     /// An operation of `machine.lus` on integers of any sign and width.
     Integer(IntegerRow),
+    /// An operation of `floats.lus` on floats of either precision.
+    Float(FloatOp),
 }
 
 /// The operations of `machine.lus` that are generic in the sign and the
@@ -585,11 +588,18 @@ impl Row {
     /// Every extern of the table and its row, in order: the fixed ones, then
     /// those of the integers.
     pub fn table() -> impl Iterator<Item = (Known, Row)> {
-        FIXED.into_iter().chain(
-            IntegerRow::ALL
-                .into_iter()
-                .map(|row| (row.known(), Row::Integer(row))),
-        )
+        FIXED
+            .into_iter()
+            .chain(
+                IntegerRow::ALL
+                    .into_iter()
+                    .map(|row| (row.known(), Row::Integer(row))),
+            )
+            .chain(
+                FloatOp::ALL
+                    .into_iter()
+                    .map(|op| (op.known(), Row::Float(op))),
+            )
     }
 }
 
@@ -1026,6 +1036,7 @@ impl Externs {
                 test: self.test(ask)?,
             },
             Row::Integer(row) => self.plan_integer(ask, row)?,
+            Row::Float(op) => Kind::Float(self.plan_float(ask, op)?),
             Row::ThreadSpawn => Kind::Spawn(self.plan_spawn(ask)?),
             Row::ThreadJoin => {
                 let result = ask.element()?;
@@ -1156,6 +1167,118 @@ impl Externs {
             | IntegerShape::Wide(_) => {
                 return Err(ask.internal("an operation that was not planned as one"));
             }
+        })
+    }
+
+    /// The plan of a row of the floats: the instruction its operation and the
+    /// types of its operands choose. A float type is its precision, which
+    /// is a key, and the integer type of a conversion is named by its sign
+    /// and its width, which are keys too (`lang.md` 2.15).
+    fn plan_float(&mut self, ask: &mut Ask<'_, '_>, op: FloatOp) -> Result<FloatPlan, LowerError> {
+        let mut operands = Vec::new();
+        for (_, arg) in in_program(ask.call.args) {
+            let ty = arg.ty.clone();
+            match ask.leaves_of(&ty)?.as_slice() {
+                [one] => operands.push(*one),
+                _ => {
+                    return Err(
+                        ask.internal("an operand of an operation on floats is not one leaf")
+                    );
+                }
+            }
+        }
+        let result = ask.call.result.clone();
+        let results = ask.leaves_of(&result)?;
+        let (signs, widths) = ask.integer_keys()?;
+        let float = |ty: &Ty| ty.is_float();
+        let wrong = |ask: &Ask<'_, '_>| ask.internal("an operation on floats of other operands");
+        Ok(match (op, operands.as_slice(), results.as_slice()) {
+            (FloatOp::ToBits, [from], [to]) if from.float_bits() == Some(*to) => {
+                FloatPlan::Bitcast {
+                    from: *from,
+                    to: *to,
+                }
+            }
+            (FloatOp::FromBits, [from], [to]) if to.float_bits() == Some(*from) => {
+                FloatPlan::Bitcast {
+                    from: *from,
+                    to: *to,
+                }
+            }
+            (FloatOp::Negate | FloatOp::Abs, [ty], [out]) if float(ty) && out == ty => {
+                let op = match op {
+                    FloatOp::Negate => SignOp::Negate,
+                    _ => SignOp::Abs,
+                };
+                FloatPlan::Sign { op, ty: *ty }
+            }
+            (FloatOp::Copysign, [ty, other], [out]) if float(ty) && other == ty && out == ty => {
+                FloatPlan::Sign {
+                    op: SignOp::CopySign,
+                    ty: *ty,
+                }
+            }
+            (
+                FloatOp::IsNegative
+                | FloatOp::IsNan
+                | FloatOp::IsInfinite
+                | FloatOp::IsZero
+                | FloatOp::IsSubnormal,
+                [ty],
+                _,
+            ) if float(ty) => {
+                let test = match op {
+                    FloatOp::IsNegative => FloatTest::Negative,
+                    FloatOp::IsNan => FloatTest::Nan,
+                    FloatOp::IsInfinite => FloatTest::Infinite,
+                    FloatOp::IsZero => FloatTest::Zero,
+                    _ => FloatTest::Subnormal,
+                };
+                FloatPlan::Test {
+                    test,
+                    ty: *ty,
+                    dec: ask.decision()?,
+                }
+            }
+            (FloatOp::Less | FloatOp::LessEqual | FloatOp::Equal, [ty, other], _)
+                if float(ty) && other == ty =>
+            {
+                let op = match op {
+                    FloatOp::Less => FloatCompare::Less,
+                    FloatOp::LessEqual => FloatCompare::LessEqual,
+                    _ => FloatCompare::Equal,
+                };
+                FloatPlan::Compare {
+                    op,
+                    ty: *ty,
+                    dec: ask.decision()?,
+                }
+            }
+            (FloatOp::ToInteger, [from], [to])
+                if float(from) && to.is_integer() && widths.as_slice() == [*to] =>
+            {
+                let &[signed] = signs.as_slice() else {
+                    return Err(wrong(ask));
+                };
+                FloatPlan::ToInt {
+                    from: *from,
+                    to: *to,
+                    signed,
+                }
+            }
+            (FloatOp::FromInteger, [from], [to])
+                if from.is_integer() && float(to) && widths.as_slice() == [*from] =>
+            {
+                let &[signed] = signs.as_slice() else {
+                    return Err(wrong(ask));
+                };
+                FloatPlan::ToFloat {
+                    from: *from,
+                    signed,
+                    to: *to,
+                }
+            }
+            _ => return Err(wrong(ask)),
         })
     }
 
@@ -1313,7 +1436,8 @@ impl Externs {
     /// The plan of an extern that is not in the table: a C symbol named as
     /// the extern is declared, taking one C type for each argument that
     /// holds a leaf and giving back the C type of the result (`lang.md` 5).
-    /// One that holds a code address is LUS6011.
+    /// One that holds a code address is LUS6011, and one that holds a float
+    /// LUS6012.
     /// An erased argument and a token cross as nothing. A struct that holds
     /// a value held in memory crosses as its bytes in a block, and comes
     /// back into a new slot of the frame.
@@ -1417,6 +1541,16 @@ impl Externs {
             .any(|ctype| holds_code(program, *ctype))
         {
             return Err(LowerError::CodeToC {
+                origin: ask.call.origin,
+                declared: ask.call.extern_id,
+            });
+        }
+        if ctypes
+            .iter()
+            .chain(result.iter())
+            .any(|ctype| holds_float(program, *ctype))
+        {
+            return Err(LowerError::FloatToC {
                 origin: ask.call.origin,
                 declared: ask.call.extern_id,
             });
@@ -2376,7 +2510,7 @@ impl Ask<'_, '_> {
         // A struct that crosses through a block is never taken apart into
         // its leaves, so it may have more than a struct lists.
         let fits = match held {
-            Some(_) => !holds_code(program, ctype),
+            Some(_) => !holds_code(program, ctype) && !holds_float(program, ctype),
             None => crosses(program, ctype),
         };
         Ok(fits.then_some(Some((ctype, held))))
@@ -2504,10 +2638,38 @@ pub struct Plan {
     operands: Vec<usize>,
 }
 
+/// The instruction an operation on floats lowers to, with every type it
+/// names.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum FloatPlan {
+    /// `to_bits` and `from_bits`: the same bits at the other type.
+    Bitcast { from: Ty, to: Ty },
+    /// `negate`, `abs` and `copysign`.
+    Sign { op: SignOp, ty: Ty },
+    /// A test of the class or of the sign.
+    Test {
+        test: FloatTest,
+        ty: Ty,
+        dec: VariantId,
+    },
+    /// A comparison of two floats.
+    Compare {
+        op: FloatCompare,
+        ty: Ty,
+        dec: VariantId,
+    },
+    /// `to_integer`.
+    ToInt { from: Ty, to: Ty, signed: bool },
+    /// `from_integer`.
+    ToFloat { from: Ty, signed: bool, to: Ty },
+}
+
 /// The shapes of the plans. Each takes the binders in the program as its
 /// operands, in order, as its row says.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Kind {
+    /// One instruction on floats.
+    Float(FloatPlan),
     /// Whether two addresses are one.
     Equal {
         dec: VariantId,
@@ -2704,6 +2866,54 @@ impl Plan {
             Kind::Equal { dec } => {
                 let [a, b] = out.ones()?;
                 value(out.op(Op::Equal { a, b, dec: *dec })?)
+            }
+            Kind::Float(plan) => {
+                let op = match *plan {
+                    FloatPlan::Bitcast { from, to } => {
+                        let [a] = out.ones()?;
+                        Op::Bitcast { from, to, a }
+                    }
+                    FloatPlan::Sign { op, ty } if op.binary() => {
+                        let [a, b] = out.ones()?;
+                        Op::FloatSign {
+                            op,
+                            ty,
+                            a,
+                            b: Some(b),
+                        }
+                    }
+                    FloatPlan::Sign { op, ty } => {
+                        let [a] = out.ones()?;
+                        Op::FloatSign { op, ty, a, b: None }
+                    }
+                    FloatPlan::Test { test, ty, dec } => {
+                        let [a] = out.ones()?;
+                        Op::FloatTest { test, ty, a, dec }
+                    }
+                    FloatPlan::Compare { op, ty, dec } => {
+                        let [a, b] = out.ones()?;
+                        Op::FloatCompare { op, ty, a, b, dec }
+                    }
+                    FloatPlan::ToInt { from, to, signed } => {
+                        let [a] = out.ones()?;
+                        Op::FloatToInt {
+                            from,
+                            to,
+                            signed,
+                            a,
+                        }
+                    }
+                    FloatPlan::ToFloat { from, signed, to } => {
+                        let [a] = out.ones()?;
+                        Op::IntToFloat {
+                            from,
+                            signed,
+                            to,
+                            a,
+                        }
+                    }
+                };
+                value(out.op(op)?)
             }
             Kind::Int { op, ty } => {
                 let [a, b] = out.ones()?;

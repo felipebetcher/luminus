@@ -660,6 +660,7 @@ What the lowering refuses is one code each:
 | LUS6011 | A code address passed to C, on its own or in a field: C would call it with its own convention |
 | LUS6013 | A C function written with `...` given, after it, an integer under 32 bits, a byte, a variant, a struct, a token or nothing to pass; or nothing that crosses before it; or a struct before it or as its result |
 | LUS6014 | A declared C function named as a function value |
+| LUS6012 | A float passed to C, on its own or in a field: the C ABI of a float is not in the backend yet |
 | LUS9002 | Types nested more than 256 deep by value, or a term deeper than 10,000 |
 | LUS9003 | The lowering found its own data wrong |
 
@@ -678,6 +679,7 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
 | `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011), under the symbol its declaration names after `=`; one written with `...` as a symbol of the C types before it, the binders after it what each call passes there (LUS6013); the entries of threads |
+| `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011, LUS6012); the entries of threads |
 | `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Ref` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
 
@@ -726,6 +728,7 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 | `machine` | `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`; `add_wrap`, `sub_wrap`, `mul_wrap`; the `_checked` forms of `add`, `sub`, `mul`, `div`, `rem`, `shl`, `shr`; `and`, `or`, `xor`, `shl`, `shr`, `lt`, `eq`; `min`, `max`, `rotate_left`, `rotate_right`; `convert`, `convert_wrap`, `convert_checked` | One instruction on integers, `int`, `checked`, `compare` or `convert`. The sign and the width are keys, closed at every instance |
 | `machine` | `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | `unary`: one instruction on one integer |
 | `machine` | `mul_wide`, `add_carry`, `sub_borrow` | `wide`: one instruction on unsigned integers that gives two, the low word and the high word. The width is the one key |
+| `floats` | `to_bits`, `from_bits`; `negate`, `abs`, `copysign`; `is_negative`, `is_nan`, `is_infinite`, `is_zero`, `is_subnormal`; `less`, `less_equal`, `equal`; `to_integer`, `from_integer` | `bitcast`, `sign`, `ftest`, `fcompare`, `fptoint` or `inttofp`: one instruction on floats. The precision is a key, and so are the sign and the width of a conversion |
 | `memory` | `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, `free_libc` | `malloc`, `realloc`, `free` |
 | `memory` | `read`, `move_out`, `write`, and their `_at` forms | A load or a store of each leaf |
 | `memory` | `index`, `slice`, `move_array`, `alloca`, `retype` | An address, `memmove`, an array on the stack, the same address |
@@ -737,7 +740,7 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 | `prophecy` | `resolve` | Nothing |
 | `effects` | `puts`, `exit` | The C functions |
 
-The table has 73 rows, 25 of them of `machine`. An extern of `std/` that is
+The table has 88 rows, 25 of them of `machine` and 15 of `floats`. An extern of `std/` that is
 no row is a proof, a token, of class `0` or a type former, and nothing of it
 runs; `memory.static` is lowered by the walk as a cell of static memory.
 

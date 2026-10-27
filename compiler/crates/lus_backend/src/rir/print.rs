@@ -514,6 +514,78 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
                 ty_text(program, Ty::Variant(*option))
             );
         }
+        Op::Bitcast { from, to, a } => {
+            let _ = write!(
+                out,
+                "bitcast {} to {} {}",
+                ty_text(program, *from),
+                ty_text(program, *to),
+                value_text(*a)
+            );
+        }
+        Op::FloatSign { op, ty, a, b } => {
+            let _ = write!(
+                out,
+                "sign {} {} {}",
+                op.text(),
+                ty_text(program, *ty),
+                value_text(*a)
+            );
+            if let Some(b) = b {
+                let _ = write!(out, ", {}", value_text(*b));
+            }
+        }
+        Op::FloatTest { test, ty, a, dec } => {
+            let _ = write!(
+                out,
+                "ftest {} {} {} : {}",
+                test.text(),
+                ty_text(program, *ty),
+                value_text(*a),
+                ty_text(program, Ty::Variant(*dec))
+            );
+        }
+        Op::FloatCompare { op, ty, a, b, dec } => {
+            let _ = write!(
+                out,
+                "fcompare {} {} {}, {} : {}",
+                op.text(),
+                ty_text(program, *ty),
+                value_text(*a),
+                value_text(*b),
+                ty_text(program, Ty::Variant(*dec))
+            );
+        }
+        Op::FloatToInt {
+            from,
+            to,
+            signed,
+            a,
+        } => {
+            let _ = write!(
+                out,
+                "fptoint{} {} to {} {}",
+                signed_text(*signed),
+                ty_text(program, *from),
+                ty_text(program, *to),
+                value_text(*a)
+            );
+        }
+        Op::IntToFloat {
+            from,
+            signed,
+            to,
+            a,
+        } => {
+            let _ = write!(
+                out,
+                "inttofp{} {} to {} {}",
+                signed_text(*signed),
+                ty_text(program, *from),
+                ty_text(program, *to),
+                value_text(*a)
+            );
+        }
         Op::ConstNull => out.push_str("null"),
         Op::ConstString(id) => {
             let _ = write!(out, "string s{}", id.index());
@@ -854,6 +926,8 @@ fn ty_text(program: &Program, ty: Ty) -> String {
         Ty::I32 => "i32".to_string(),
         Ty::I16 => "i16".to_string(),
         Ty::I8 => "i8".to_string(),
+        Ty::F32 => "f32".to_string(),
+        Ty::F64 => "f64".to_string(),
         Ty::Byte => "byte".to_string(),
         Ty::Ptr => "ptr".to_string(),
         Ty::Code => "code".to_string(),

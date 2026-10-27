@@ -78,11 +78,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
-use super::int;
 use super::verify::{RirError, verify};
 use super::{
     BlockId, CArg, CType, End, FuncId, Function, Inst, Op, Program, Ty, ValueId, VariantId,
 };
+use super::{float, int};
 use crate::layout::{LayoutError, Layouts, Scalar, Target};
 
 /// A bound on the instructions a run may take, block ends counted. It is there
@@ -559,6 +559,10 @@ pub enum Value {
     I16(u16),
     /// An `i8`, as its 8 bits.
     I8(u8),
+    /// An `f32`, as its 32 bits.
+    F32(u32),
+    /// An `f64`, as its 64 bits.
+    F64(u64),
     /// A `byte`, as the 8 bits memory holds for it.
     Byte(u8),
     /// A `ptr`, as its address in the flat memory.
@@ -585,7 +589,7 @@ impl Value {
             Ty::I32 => Some(Value::I32(bits as u32)),
             Ty::I16 => Some(Value::I16(bits as u16)),
             Ty::I8 => Some(Value::I8(bits as u8)),
-            Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+            Ty::F32 | Ty::F64 | Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
         }
     }
 
@@ -596,6 +600,8 @@ impl Value {
             Value::I32(_) => Ty::I32,
             Value::I16(_) => Ty::I16,
             Value::I8(_) => Ty::I8,
+            Value::F32(_) => Ty::F32,
+            Value::F64(_) => Ty::F64,
             Value::Byte(_) => Ty::Byte,
             Value::Ptr(_) => Ty::Ptr,
             Value::Code(_) => Ty::Code,
@@ -611,7 +617,12 @@ impl Value {
             Value::I32(bits) => Some((Ty::I32, u64::from(*bits))),
             Value::I16(bits) => Some((Ty::I16, u64::from(*bits))),
             Value::I8(bits) => Some((Ty::I8, u64::from(*bits))),
-            Value::Byte(_) | Value::Ptr(_) | Value::Code(_) | Value::Variant { .. } => None,
+            Value::F32(_)
+            | Value::F64(_)
+            | Value::Byte(_)
+            | Value::Ptr(_)
+            | Value::Code(_)
+            | Value::Variant { .. } => None,
         }
     }
 }
@@ -1341,6 +1352,25 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The bits of a value of an integer type or of a float type.
+    fn bits(&self, base: usize, id: ValueId, ty: Ty) -> Result<u64, InterpError> {
+        match (self.get(base, id)?, ty) {
+            (Value::F32(bits), Ty::F32) => Ok(u64::from(*bits)),
+            (Value::F64(bits), Ty::F64) => Ok(*bits),
+            (_, ty) if ty.is_integer() => self.integer(base, id, ty),
+            _ => Err(broken("a float of another type was expected")),
+        }
+    }
+
+    /// The value of an integer type or of a float type of these bits.
+    fn of_bits(ty: Ty, bits: u64) -> Result<Value, InterpError> {
+        match ty {
+            Ty::F32 => Ok(Value::F32(bits as u32)),
+            Ty::F64 => Ok(Value::F64(bits)),
+            _ => Self::made(ty, bits),
+        }
+    }
+
     /// The value of an integer type an instruction gives.
     fn made(ty: Ty, bits: u64) -> Result<Value, InterpError> {
         Value::integer(ty, bits)
@@ -1470,6 +1500,44 @@ impl<'a> Machine<'a> {
                 let x = self.integer(base, *a, *from)?;
                 let found = int::convert_checked(*from, *from_signed, *to, *to_signed, x);
                 option(*variant, *to, found)?
+            }
+            Op::Bitcast { from, to, a } => {
+                let bits = self.bits(base, *a, *from)?;
+                Self::of_bits(*to, bits)?
+            }
+            Op::FloatSign { op, ty, a, b } => {
+                let x = self.bits(base, *a, *ty)?;
+                let y = match b {
+                    Some(b) => self.bits(base, *b, *ty)?,
+                    None => 0,
+                };
+                Self::of_bits(*ty, float::sign(*op, *ty, x, y))?
+            }
+            Op::FloatTest { test, ty, a, dec } => {
+                let x = self.bits(base, *a, *ty)?;
+                decision(*dec, float::test(*test, *ty, x))
+            }
+            Op::FloatCompare { op, ty, a, b, dec } => {
+                let (x, y) = (self.bits(base, *a, *ty)?, self.bits(base, *b, *ty)?);
+                decision(*dec, float::compare(*op, *ty, x, y))
+            }
+            Op::FloatToInt {
+                from,
+                to,
+                signed,
+                a,
+            } => {
+                let x = self.bits(base, *a, *from)?;
+                Self::made(*to, float::to_int(*from, *to, *signed, x))?
+            }
+            Op::IntToFloat {
+                from,
+                signed,
+                to,
+                a,
+            } => {
+                let x = self.integer(base, *a, *from)?;
+                Self::of_bits(*to, float::to_float(*from, *signed, *to, x))?
             }
             Op::ConstNull => Value::Ptr(0),
             Op::ConstString(id) => Value::Ptr(
@@ -1911,6 +1979,14 @@ impl<'a> Machine<'a> {
     fn load(&self, address: u64, ty: Ty) -> Result<Value, InterpError> {
         match ty {
             Ty::I64 => Ok(Value::I64(self.memory.read_word(address)?)),
+            Ty::F64 => Ok(Value::F64(self.memory.read_word(address)?)),
+            Ty::F32 => {
+                let mut word = [0u8; 4];
+                for (into, from) in word.iter_mut().zip(self.memory.read(address, 4)?) {
+                    *into = *from;
+                }
+                Ok(Value::F32(u32::from_le_bytes(word)))
+            }
             Ty::I8 => Ok(Value::I8(self.memory.read_byte(address)?)),
             Ty::I16 | Ty::I32 => {
                 let size = u64::from(int::width(ty) / 8);
@@ -2002,10 +2078,12 @@ impl<'a> Machine<'a> {
     /// other bytes as they were.
     fn store(&mut self, address: u64, value: &Value) -> Result<(), InterpError> {
         match value {
-            Value::I64(word) | Value::Ptr(word) => self.memory.write_word(address, *word),
+            Value::I64(word) | Value::Ptr(word) | Value::F64(word) => {
+                self.memory.write_word(address, *word)
+            }
             Value::I8(bits) | Value::Byte(bits) => self.memory.write(address, &[*bits]),
             Value::I16(bits) => self.memory.write(address, &bits.to_le_bytes()),
-            Value::I32(bits) => self.memory.write(address, &bits.to_le_bytes()),
+            Value::I32(bits) | Value::F32(bits) => self.memory.write(address, &bits.to_le_bytes()),
             Value::Code(func) => self.memory.write_word(address, u64::from(func.index()) + 1),
             Value::Variant {
                 variant,

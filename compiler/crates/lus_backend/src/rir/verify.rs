@@ -19,6 +19,12 @@
 //! | `compare` | an integer type, and two values of it; a variant with exactly two constructors, neither with fields |
 //! | `convert` | two integer types, and a value of the first |
 //! | `convert checked` | two integer types, and a value of the first; a variant of exactly two constructors, the first with one field of the second type and the second with none |
+//! | `bitcast` | a float type and the integer type of its width, either way, and a value of the first |
+//! | `sign` | a float type, and one value of it, or two for `copysign` |
+//! | `ftest` | a float type, and a value of it; the same variant as `compare` |
+//! | `fcompare` | a float type, and two values of it; the same variant as `compare` |
+//! | `fptoint` | a float type and an integer type, and a value of the first |
+//! | `inttofp` | an integer type and a float type, and a value of the first |
 //! | `equal` | two `ptr`; the same variant as `compare` |
 //! | `make` | one value for each field of the constructor, of its type; the constructor of a niche that holds the address is not made from `null`, which reads back as the other one |
 //! | `fieldaddr` | a `ptr` base, a `Struct` layout, a field it has |
@@ -117,7 +123,8 @@ use std::fmt;
 
 use super::{
     BlockId, CArg, CType, DataId, Datum, DeclaredId, End, FuncId, Function, Lay, LayoutId,
-    LeavesError, Op, Order, Program, StringId, SymbolId, Ty, ValueId, VariantDef, VariantId,
+    LeavesError, Op, Order, Program, SignOp, StringId, SymbolId, Ty, ValueId, VariantDef,
+    VariantId,
 };
 
 /// How deep one variant may nest inside another: the one limit of nesting
@@ -322,6 +329,18 @@ pub enum RirErrorKind {
     NotADecision(VariantId),
     /// An instruction on integers names a type that is no integer.
     NotAnInteger(Ty),
+    /// An instruction on floats names a type that is no float.
+    NotAFloat(Ty),
+    /// A change of the sign does not take its count of floats: one, and two
+    /// for `copysign`.
+    SignOperands(SignOp),
+    /// A `bitcast` is not between a float and the integer of its width.
+    BitcastWidth {
+        /// The type of the operand.
+        from: Ty,
+        /// The type of the result.
+        to: Ty,
+    },
     /// A constant of an integer type has a bit set above the width of the
     /// type.
     ConstTooWide {
@@ -1064,15 +1083,21 @@ pub(crate) fn holds_code(program: &Program, ctype: CType) -> bool {
     holds(program, ctype, |ty| ty == Ty::Code)
 }
 
-/// True when a C type may cross: it holds no code address, and a struct it
-/// names has no more leaves than cross.
+/// True when a C type holds a float, as its own leaf, in a struct it names
+/// or in a variant it holds, however deep.
+pub(crate) fn holds_float(program: &Program, ctype: CType) -> bool {
+    holds(program, ctype, Ty::is_float)
+}
+
+/// True when a C type may cross: it holds no code address and no float, and
+/// a struct it names has no more leaves than cross.
 pub(crate) fn crosses(program: &Program, ctype: CType) -> bool {
     if let CType::Struct(id) = ctype
         && program.layout_leaves(id).is_err()
     {
         return false;
     }
-    !holds_code(program, ctype)
+    !holds_code(program, ctype) && !holds_float(program, ctype)
 }
 
 /// One thing the walk for a code address still has to look into.
@@ -1740,6 +1765,46 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
             body.read(*a, Some(Want::Is(*from)), site, errors);
             check_option_of(body, *option, *to, site, errors);
         }
+        Op::Bitcast { from, to, a } => {
+            let paired = from.float_bits() == Some(*to) || to.float_bits() == Some(*from);
+            if !paired {
+                let (from, to) = (*from, *to);
+                report(errors, at, RirErrorKind::BitcastWidth { from, to });
+            }
+            body.read(*a, Some(Want::Is(*from)), site, errors);
+        }
+        Op::FloatSign { op, ty, a, b } => {
+            check_float(*ty, at, errors);
+            body.read(*a, Some(Want::Is(*ty)), site, errors);
+            match (op.binary(), b) {
+                (true, Some(b)) => {
+                    body.read(*b, Some(Want::Is(*ty)), site, errors);
+                }
+                (false, None) => {}
+                _ => report(errors, at, RirErrorKind::SignOperands(*op)),
+            }
+        }
+        Op::FloatTest { ty, a, dec, .. } => {
+            check_float(*ty, at, errors);
+            body.read(*a, Some(Want::Is(*ty)), site, errors);
+            check_decision(body, *dec, site, errors);
+        }
+        Op::FloatCompare { ty, a, b, dec, .. } => {
+            check_float(*ty, at, errors);
+            body.read(*a, Some(Want::Is(*ty)), site, errors);
+            body.read(*b, Some(Want::Is(*ty)), site, errors);
+            check_decision(body, *dec, site, errors);
+        }
+        Op::FloatToInt { from, to, a, .. } => {
+            check_float(*from, at, errors);
+            check_integer(*to, at, errors);
+            body.read(*a, Some(Want::Is(*from)), site, errors);
+        }
+        Op::IntToFloat { from, to, a, .. } => {
+            check_integer(*from, at, errors);
+            check_float(*to, at, errors);
+            body.read(*a, Some(Want::Is(*from)), site, errors);
+        }
         Op::ConstString(id) => {
             if body.program.string(*id).is_none() {
                 report(errors, at, RirErrorKind::UnknownString(*id));
@@ -1957,6 +2022,14 @@ fn check_integer(ty: Ty, at: Place, errors: &mut Vec<RirError>) -> bool {
         report(errors, at, RirErrorKind::NotAnInteger(ty));
     }
     ty.is_integer()
+}
+
+/// Reports a type that is no float where an instruction on floats names one.
+fn check_float(ty: Ty, at: Place, errors: &mut Vec<RirError>) -> bool {
+    if !ty.is_float() {
+        report(errors, at, RirErrorKind::NotAFloat(ty));
+    }
+    ty.is_float()
 }
 
 /// True when no bit of `bits` is set above the width of an integer type.
@@ -2665,6 +2738,23 @@ fn write_kind(
             "this instruction is on integers, and {} is none",
             ty_text(names, *ty)
         ),
+        RirErrorKind::NotAFloat(ty) => write!(
+            out,
+            "this instruction is on floats, and {} is none",
+            ty_text(names, *ty)
+        ),
+        RirErrorKind::SignOperands(op) => write!(
+            out,
+            "`{}` takes {} float",
+            op.text(),
+            if op.binary() { "a second" } else { "no second" }
+        ),
+        RirErrorKind::BitcastWidth { from, to } => write!(
+            out,
+            "a bitcast is between a float and the integer of its width, and {} to {} is not",
+            ty_text(names, *from),
+            ty_text(names, *to)
+        ),
         RirErrorKind::ConstTooWide { ty, bits } => write!(
             out,
             "the constant {bits} does not fit {}",
@@ -2761,6 +2851,8 @@ fn ty_text(names: Option<&Program>, ty: Ty) -> String {
         Ty::I32 => "an i32".to_string(),
         Ty::I16 => "an i16".to_string(),
         Ty::I8 => "an i8".to_string(),
+        Ty::F32 => "an f32".to_string(),
+        Ty::F64 => "an f64".to_string(),
         Ty::Byte => "a byte".to_string(),
         Ty::Ptr => "a ptr".to_string(),
         Ty::Code => "a code address".to_string(),

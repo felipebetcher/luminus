@@ -1,0 +1,229 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "every operation was used"
+string s1 = "an operation is wrong"
+
+function examples_dfloating_dmain() -> () total {
+b0():
+    v0 = const i32 1266679810
+    v1 = bitcast i32 to f32 v0
+    v2 = const i8 0
+    v3 = const 4607182418800017408
+    v4 = const 9221120237041090561
+    v5 = slot [i64; 2]
+    v6 = const 0
+    v7 = elemaddr inbounds v5, i64, v6
+    store v7, v3
+    v8 = const 1
+    v9 = elemaddr inbounds v5, i64, v8
+    store v9, v4
+    v10 = const i32 1
+    v11 = slot [i32; 1]
+    v12 = const 0
+    v13 = elemaddr inbounds v11, i32, v12
+    store v13, v10
+    v14 = const 16777219
+    v15 = slot [i64; 1]
+    v16 = const 0
+    v17 = elemaddr inbounds v15, i64, v16
+    store v17, v14
+    v18 = const 0
+    v19 = elemaddr inbounds v5, i64, v18
+    v20 = load v19 : i64
+    v21 = const 1
+    v22 = elemaddr inbounds v5, i64, v21
+    v23 = load v22 : i64
+    v24 = const 0
+    v25 = elemaddr inbounds v11, i32, v24
+    v26 = load v25 : i32
+    v27 = const 0
+    v28 = elemaddr inbounds v15, i64, v27
+    v29 = load v28 : i64
+    v30 = call examples_dfloating_dwrong(v20, v23, v26, v29)
+    v31 = const 0
+    v32 = compare eq i64 v30, v31 : Dec
+    switch v32 { Yes => b1, No => b2 }
+b1():
+    v33 = string s0
+    v34 = callsymbol puts(v33)
+    jump b3()
+b2():
+    v35 = string s1
+    v36 = callsymbol puts(v35)
+    jump b3()
+b3():
+    return
+}
+
+function examples_dfloating_dwrong(v0: i64, v1: i64, v2: i32, v3: i64) -> (i64) total {
+b0(v0: i64, v1: i64, v2: i32, v3: i64):
+    v4 = bitcast i64 to f64 v0
+    v5 = bitcast i64 to f64 v1
+    v6 = bitcast i32 to f32 v2
+    v7 = call examples_dfloating_dround__trip(v4)
+    v8 = sign fneg f64 v4
+    v9 = call examples_dfloating_dmagnitude(v8)
+    v10 = call examples_dfloating_dsigned(v6, v6)
+    v11 = bitcast f64 to i64 v7
+    v12 = bitcast f64 to i64 v9
+    v13 = bitcast f32 to i32 v10
+    v14 = fptoint signed f64 to i64 v8
+    v15 = inttofp signed i64 to f32 v3
+    v16 = bitcast f32 to i32 v15
+    v17 = const 4607182418800017408
+    v18 = compare eq i64 v11, v17 : Dec
+    v19 = const 4607182418800017408
+    v20 = compare eq i64 v12, v19 : Dec
+    switch v18 { Yes => b1, No => b2 }
+b1():
+    v21 = const 0
+    jump b3(v21)
+b2():
+    v23 = const 1
+    jump b3(v23)
+b3(v22: i64):
+    switch v20 { Yes => b4, No => b5 }
+b4():
+    v24 = const 0
+    jump b6(v24)
+b5():
+    v26 = const 2
+    jump b6(v26)
+b6(v25: i64):
+    v27 = int or i64 v22, v25
+    v28 = const i32 1
+    v29 = compare eq i32 v13, v28 : Dec
+    switch v29 { Yes => b7, No => b8 }
+b7():
+    v30 = const 0
+    jump b9(v30)
+b8():
+    v32 = const 4
+    jump b9(v32)
+b9(v31: i64):
+    v33 = int or i64 v27, v31
+    v34 = const 18446744073709551615
+    v35 = compare eq i64 v14, v34 : Dec
+    switch v35 { Yes => b10, No => b11 }
+b10():
+    v36 = const 0
+    jump b12(v36)
+b11():
+    v38 = const 8
+    jump b12(v38)
+b12(v37: i64):
+    v39 = int or i64 v33, v37
+    v40 = const i32 1266679810
+    v41 = compare eq i32 v16, v40 : Dec
+    switch v41 { Yes => b13, No => b14 }
+b13():
+    v42 = const 0
+    jump b15(v42)
+b14():
+    v44 = const 16
+    jump b15(v44)
+b15(v43: i64):
+    v45 = int or i64 v39, v43
+    v46 = ftest negative f64 v8 : Dec
+    switch v46 { Yes => b16, No => b17 }
+b16():
+    v47 = const 0
+    jump b18(v47)
+b17():
+    v49 = const 32
+    jump b18(v49)
+b18(v48: i64):
+    v50 = int or i64 v45, v48
+    v51 = ftest nan f64 v5 : Dec
+    switch v51 { Yes => b19, No => b20 }
+b19():
+    v52 = const 0
+    jump b21(v52)
+b20():
+    v54 = const 64
+    jump b21(v54)
+b21(v53: i64):
+    v55 = int or i64 v50, v53
+    v56 = ftest infinite f64 v5 : Dec
+    switch v56 { Yes => b22, No => b23 }
+b22():
+    v57 = const 128
+    jump b24(v57)
+b23():
+    v59 = const 0
+    jump b24(v59)
+b24(v58: i64):
+    v60 = int or i64 v55, v58
+    v61 = ftest zero f64 v9 : Dec
+    switch v61 { Yes => b25, No => b26 }
+b25():
+    v62 = const 256
+    jump b27(v62)
+b26():
+    v64 = const 0
+    jump b27(v64)
+b27(v63: i64):
+    v65 = int or i64 v60, v63
+    v66 = ftest subnormal f32 v6 : Dec
+    switch v66 { Yes => b28, No => b29 }
+b28():
+    v67 = const 0
+    jump b30(v67)
+b29():
+    v69 = const 512
+    jump b30(v69)
+b30(v68: i64):
+    v70 = int or i64 v65, v68
+    v71 = fcompare olt f64 v8, v4 : Dec
+    switch v71 { Yes => b31, No => b32 }
+b31():
+    v72 = const 0
+    jump b33(v72)
+b32():
+    v74 = const 1024
+    jump b33(v74)
+b33(v73: i64):
+    v75 = int or i64 v70, v73
+    v76 = fcompare ole f64 v4, v5 : Dec
+    switch v76 { Yes => b34, No => b35 }
+b34():
+    v77 = const 2048
+    jump b36(v77)
+b35():
+    v79 = const 0
+    jump b36(v79)
+b36(v78: i64):
+    v80 = int or i64 v75, v78
+    v81 = fcompare oeq f64 v4, v4 : Dec
+    switch v81 { Yes => b37, No => b38 }
+b37():
+    v82 = const 0
+    jump b39(v82)
+b38():
+    v84 = const 4096
+    jump b39(v84)
+b39(v83: i64):
+    v85 = int or i64 v80, v83
+    return v85
+}
+
+function examples_dfloating_dround__trip(v0: f64) -> (f64) total {
+b0(v0: f64):
+    v1 = bitcast f64 to i64 v0
+    v2 = bitcast i64 to f64 v1
+    return v2
+}
+
+function examples_dfloating_dmagnitude(v0: f64) -> (f64) total {
+b0(v0: f64):
+    v1 = sign fabs f64 v0
+    return v1
+}
+
+function examples_dfloating_dsigned(v0: f32, v1: f32) -> (f32) total {
+b0(v0: f32, v1: f32):
+    v2 = sign copysign f32 v0, v1
+    return v2
+}
+
+main = examples_dfloating_dmain

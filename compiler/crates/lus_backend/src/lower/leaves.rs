@@ -192,6 +192,8 @@ pub enum Declared {
     /// `Integer(sign, width)` of `machine.lus`, the former of the eight
     /// integer types: its arguments say which.
     Integer,
+    /// `Float(precision)` of `floats.lus`, the former of `f32` and `f64`.
+    Float,
     /// `Byte` of `bytes.lus`: one byte of memory, a number or a piece of an
     /// address.
     Byte,
@@ -203,11 +205,12 @@ pub enum Declared {
 impl Declared {
     /// Every declared type of the table, each with the global the library
     /// declared it as, when it did.
-    pub fn all(cx: &Cx) -> [(Declared, Option<GlobalId>); 4] {
+    pub fn all(cx: &Cx) -> [(Declared, Option<GlobalId>); 5] {
         let builtins = cx.signature().builtins();
         [
             (Declared::Thread, builtins.global(Known::ThreadsThread)),
             (Declared::Integer, builtins.global(Known::MachineInteger)),
+            (Declared::Float, builtins.global(Known::FloatsFloat)),
             (Declared::Byte, builtins.global(Known::PreludeByte)),
             (Declared::Unaligned, builtins.global(Known::BytesUnaligned)),
         ]
@@ -832,6 +835,10 @@ impl Leaves {
                         let (_, ty) = integer_of_keys(ask, spine)?;
                         return Ok(Shape::Scalar(ty, LeafFact::None));
                     }
+                    Some(Declared::Float) => {
+                        let ty = float_of_key(ask, spine)?;
+                        return Ok(Shape::Scalar(ty, LeafFact::None));
+                    }
                     Some(Declared::Byte) => return Ok(Shape::Scalar(Ty::Byte, LeafFact::None)),
                     Some(Declared::Unaligned) => {
                         let of = match spine.as_slice() {
@@ -1180,6 +1187,8 @@ impl Leaves {
             Ty::I8 => "i8".to_string(),
             Ty::I16 => "i16".to_string(),
             Ty::I32 => "i32".to_string(),
+            Ty::F32 => "f32".to_string(),
+            Ty::F64 => "f64".to_string(),
             Ty::Byte => "byte".to_string(),
             Ty::Ptr => "ptr".to_string(),
             Ty::Code => "code".to_string(),
@@ -1811,6 +1820,29 @@ fn integer_of_keys(ask: &mut Ask<'_>, spine: &[Elim]) -> Result<(bool, Ty), Leaf
         (Some(signed), Some(ty), 2) => Ok((signed, ty)),
         _ => Err(LeafError::Internal(
             "an integer type whose sign and width are not closed at its instance",
+        )),
+    }
+}
+
+/// The runtime type of the precision `Float` of `floats.lus` is applied to,
+/// which is closed at its instance, since it is a key there (`lang.md` 2.15
+/// and 5).
+fn float_of_key(ask: &mut Ask<'_>, spine: &[Elim]) -> Result<Ty, LeafError> {
+    let [Elim::App(args)] = spine else {
+        return Err(LeafError::Internal(
+            "a float type is taken apart where a type stands",
+        ));
+    };
+    let [precision] = args.as_ref() else {
+        return Err(LeafError::Internal(
+            "a float type of other than one precision",
+        ));
+    };
+    match lus_core::float::precision_at(ask.cx, precision, 0)? {
+        Some(lus_core::float::Precision::Single) => Ok(Ty::F32),
+        Some(lus_core::float::Precision::Double) => Ok(Ty::F64),
+        None => Err(LeafError::Internal(
+            "a float type whose precision is not closed at its instance",
         )),
     }
 }

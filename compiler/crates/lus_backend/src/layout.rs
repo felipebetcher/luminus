@@ -48,12 +48,12 @@ impl Target {
     }
 
     /// The size and alignment of one scalar, or `None` for a variant, whose
-    /// layout needs the program. An integer has its width, and its alignment
-    /// is its size on both targets (`lang.md` 5).
+    /// layout needs the program. An integer and a float have their width,
+    /// and the alignment of each is its size on both targets (`lang.md` 5).
     pub fn scalar(self, ty: Ty) -> Option<SizeAlign> {
         let (arm64_apple, x86_64_linux) = match ty {
-            Ty::I64 => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
-            Ty::I32 => (SizeAlign::new(4, 4), SizeAlign::new(4, 4)),
+            Ty::I64 | Ty::F64 => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
+            Ty::I32 | Ty::F32 => (SizeAlign::new(4, 4), SizeAlign::new(4, 4)),
             Ty::I16 => (SizeAlign::new(2, 2), SizeAlign::new(2, 2)),
             Ty::I8 | Ty::Byte => (SizeAlign::new(1, 1), SizeAlign::new(1, 1)),
             Ty::Ptr => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),

@@ -40,6 +40,12 @@ pub const SHORT: &str = "i16";
 /// The LLVM type of a number of thirty-two bits.
 pub const HALF: &str = "i32";
 
+/// The LLVM type of a binary32 float.
+pub const FLOAT: &str = "float";
+
+/// The LLVM type of a binary64 float.
+pub const DOUBLE: &str = "double";
+
 /// The LLVM type of an integer of the runtime IR, or `None` for a type that
 /// is no integer.
 pub fn integer_kind(ty: Ty) -> Option<&'static str> {
@@ -48,7 +54,7 @@ pub fn integer_kind(ty: Ty) -> Option<&'static str> {
         Ty::I32 => Some(HALF),
         Ty::I16 => Some(SHORT),
         Ty::I8 => Some(OCTET),
-        Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+        Ty::F32 | Ty::F64 | Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
     }
 }
 
@@ -78,6 +84,7 @@ pub fn zero_of(kind: &str) -> &'static str {
     match kind {
         BIT => "false",
         ADDRESS => "null",
+        FLOAT | DOUBLE => "0.0",
         // The one zero LLVM writes the same for every type.
         BYTE => "zeroinitializer",
         _ => "0",
@@ -242,7 +249,7 @@ fn held_by(def: &VariantDef) -> Vec<VariantId> {
 }
 
 /// The LLVM types a scalar can have, as places in a small table.
-const KINDS: [&str; 7] = [BIT, WORD, ADDRESS, OCTET, BYTE, SHORT, HALF];
+const KINDS: [&str; 9] = [BIT, WORD, ADDRESS, OCTET, BYTE, SHORT, HALF, FLOAT, DOUBLE];
 
 /// Where one LLVM type sits in that table.
 fn kind_index(kind: &str) -> usize {
@@ -253,6 +260,8 @@ fn kind_index(kind: &str) -> usize {
         BYTE => 4,
         SHORT => 5,
         HALF => 6,
+        FLOAT => 7,
+        DOUBLE => 8,
         _ => 2,
     }
 }
@@ -330,6 +339,8 @@ fn scalars_of_field(ty: Ty, done: &BTreeMap<u32, Slots>) -> Result<Vec<&'static 
         Ty::I32 => Ok(vec![HALF]),
         Ty::I16 => Ok(vec![SHORT]),
         Ty::I8 => Ok(vec![OCTET]),
+        Ty::F32 => Ok(vec![FLOAT]),
+        Ty::F64 => Ok(vec![DOUBLE]),
         Ty::Byte => Ok(vec![BYTE]),
         Ty::Ptr | Ty::Code => Ok(vec![ADDRESS]),
         Ty::Variant(id) => match done.get(&id.index()) {

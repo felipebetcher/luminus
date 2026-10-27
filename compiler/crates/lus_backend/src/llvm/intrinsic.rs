@@ -18,6 +18,15 @@ pub enum Intrinsic {
     /// `llvm.ctpop.i64` and its like: an intrinsic of one integer type that
     /// gives one of that type, at one of the four widths.
     Integer(OnBits, Width),
+    /// `llvm.fabs.f64` and `llvm.copysign.f64`, and the same of `f32`: a
+    /// float with its sign bit cleared, or with that of a second float.
+    Sign(FloatSign, Precision),
+    /// `llvm.is.fpclass.f64` and of `f32`: whether a float is of the
+    /// classes its mask names.
+    IsFpclass(Precision),
+    /// `llvm.fptosi.sat.i64.f64` and its like: a float as an integer of the
+    /// sign and the width, saturated.
+    FpToIntSat(Sign, Width, Precision),
     /// `llvm.assume`: a condition a proof says holds.
     Assume,
     /// `llvm.stacksave.p0`: the stack pointer before a block that makes an
@@ -83,6 +92,42 @@ impl Width {
     }
 }
 
+/// The precision of the float of an intrinsic.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Precision {
+    /// `float`.
+    Single,
+    /// `double`.
+    Double,
+}
+
+impl Precision {
+    /// How the name of an intrinsic writes it.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            Precision::Single => "f32",
+            Precision::Double => "f64",
+        }
+    }
+
+    /// The LLVM type of a float of this precision.
+    pub fn text(self) -> &'static str {
+        match self {
+            Precision::Single => "float",
+            Precision::Double => "double",
+        }
+    }
+}
+
+/// An intrinsic on the sign bit of a float.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum FloatSign {
+    /// `llvm.fabs`.
+    Fabs,
+    /// `llvm.copysign`.
+    Copysign,
+}
+
 impl Intrinsic {
     /// Its name in LLVM.
     pub fn name(self) -> String {
@@ -96,6 +141,25 @@ impl Intrinsic {
                 format!("llvm.{sign}{}.with.overflow.{}", which.text(), width.text())
             }
             Intrinsic::Integer(which, width) => format!("llvm.{}.{}", which.text(), width.text()),
+            Intrinsic::Sign(which, precision) => {
+                let which = match which {
+                    FloatSign::Fabs => "fabs",
+                    FloatSign::Copysign => "copysign",
+                };
+                format!("llvm.{which}.{}", precision.suffix())
+            }
+            Intrinsic::IsFpclass(precision) => format!("llvm.is.fpclass.{}", precision.suffix()),
+            Intrinsic::FpToIntSat(sign, width, precision) => {
+                let sign = match sign {
+                    Sign::Unsigned => "u",
+                    Sign::Signed => "s",
+                };
+                format!(
+                    "llvm.fpto{sign}i.sat.{}.{}",
+                    width.text(),
+                    precision.suffix()
+                )
+            }
             Intrinsic::Assume => "llvm.assume".to_string(),
             Intrinsic::StackSave => "llvm.stacksave.p0".to_string(),
             Intrinsic::StackRestore => "llvm.stackrestore.p0".to_string(),
@@ -120,6 +184,29 @@ impl Intrinsic {
                     params.push("i1");
                 }
                 format!("declare {kind} @{}({})", self.name(), params.join(", "))
+            }
+            Intrinsic::Sign(which, precision) => {
+                let kind = precision.text();
+                let params = match which {
+                    FloatSign::Fabs => kind.to_string(),
+                    FloatSign::Copysign => format!("{kind}, {kind}"),
+                };
+                format!("declare {kind} @{}({params})", self.name())
+            }
+            Intrinsic::IsFpclass(precision) => {
+                format!(
+                    "declare i1 @{}({}, i32 immarg)",
+                    self.name(),
+                    precision.text()
+                )
+            }
+            Intrinsic::FpToIntSat(_, width, precision) => {
+                format!(
+                    "declare {} @{}({})",
+                    width.text(),
+                    self.name(),
+                    precision.text()
+                )
             }
             Intrinsic::Assume => "declare void @llvm.assume(i1 noundef)".to_string(),
             Intrinsic::StackSave => "declare ptr @llvm.stacksave.p0()".to_string(),

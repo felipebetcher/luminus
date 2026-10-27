@@ -51,6 +51,18 @@
 //! row      ::= datum {"," datum} [ "," ]
 //! datum    ::= NUM                                    a 64 bit word
 //!            | int NUM                                an integer of that width
+//!            | "bitcast" ty "to" ty VALUE              a float and the integer of
+//!                                                     its width, either way
+//!            | "sign" signop float VALUE [ "," VALUE ]
+//!                                                     the second value is the
+//!                                                     sign of `copysign`
+//!            | "ftest" ftest float VALUE ":" NAME
+//!            | "fcompare" fcmp float VALUE "," VALUE ":" NAME
+//!            | "fptoint" [ "signed" ] float "to" int VALUE
+//!                                                     saturated; `signed` is of
+//!                                                     the result
+//!            | "inttofp" [ "signed" ] int "to" float VALUE
+//!                                                     `signed` is of the source
 //!            | "null"
 //!            | "string" STRINGID                      the address of a string
 //!            | "data" DATAID                          of another constant
@@ -73,8 +85,10 @@
 //!                                                     the block that holds it
 //! main     ::= "main" "=" NAME
 //!
-//! ty       ::= int | "byte" | "ptr" | "code" | NAME   a variant
+//! ty       ::= int | float | "byte" | "ptr" | "code" | NAME
+//!                                                     a variant, by its name
 //! int      ::= "i8" | "i16" | "i32" | "i64"           an integer of that width
+//! float    ::= "f32" | "f64"                          a float of that width
 //! lay      ::= ty | NAME                              a leaf, or a struct layout
 //!            | "[" lay ";" NUM "]"                    an array
 //!            | "unaligned" lay                        the same at alignment 1;
@@ -156,6 +170,9 @@
 //! wideop   ::= "mulwide" | "addcarry" | "subborrow"
 //! chkop    ::= "add" | "sub" | "mul" | "div" | "rem" | "shl" | "shr"
 //! cmp      ::= "ult" | "slt" | "eq"
+//! signop   ::= "fneg" | "fabs" | "copysign"
+//! ftest    ::= "negative" | "nan" | "infinite" | "zero" | "subnormal"
+//! fcmp     ::= "olt" | "ole" | "oeq"
 //!
 //! end      ::= "jump" BLOCK "(" [ VALUE {"," VALUE} ] ")"
 //!            | "switch" VALUE "{" [ arm {"," arm} ] "}"
@@ -196,8 +213,8 @@
 //! struct, `fieldaddr` and a struct argument of a `callsymbol`, take the name
 //! of one. A variant and a struct layout share one namespace, because a name
 //! in a `lay` is one or the other, and neither may be called `i8`, `i16`,
-//! `i32`, `i64`, `byte`, `ptr`, `code`, `int`, `const`, `signed` or
-//! `unaligned`, which name types wherever they stand.
+//! `i32`, `i64`, `f32`, `f64`, `byte`, `ptr`, `code`, `int`, `const`,
+//! `signed` or `unaligned`, which name types wherever they stand.
 //!
 //! The reader checks what it needs to build the program: that a name is
 //! defined, that a value is defined once, that a block exists, that the number
@@ -217,9 +234,9 @@ use std::collections::BTreeMap;
 use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
     Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, Declared, DeclaredId,
-    End, Export, FuncId, Function, FunctionFacts, Inst, IntOp, Lay, LayoutId, LeavesError, Op,
-    Order, ParamFacts, Program, StringId, StructDef, Symbol, SymbolId, Ty, UnaryOp, ValueId,
-    VariantDef, VariantId, WideOp,
+    End, Export, FloatCompare, FloatTest, FuncId, Function, FunctionFacts, Inst, IntOp, Lay,
+    LayoutId, LeavesError, Op, Order, ParamFacts, Program, SignOp, StringId, StructDef, Symbol,
+    SymbolId, Ty, UnaryOp, ValueId, VariantDef, VariantId, WideOp,
 };
 
 /// What is wrong with one line of a text program, and where.
@@ -877,6 +894,42 @@ enum RawOp {
         a: Tagged,
         b: Tagged,
         option: Named,
+    },
+    Bitcast {
+        from: Ty,
+        to: Ty,
+        a: Tagged,
+    },
+    FloatSign {
+        op: SignOp,
+        ty: Ty,
+        a: Tagged,
+        b: Option<Tagged>,
+    },
+    FloatTest {
+        test: FloatTest,
+        ty: Ty,
+        a: Tagged,
+        dec: Named,
+    },
+    FloatCompare {
+        op: FloatCompare,
+        ty: Ty,
+        a: Tagged,
+        b: Tagged,
+        dec: Named,
+    },
+    FloatToInt {
+        from: Ty,
+        to: Ty,
+        signed: bool,
+        a: Tagged,
+    },
+    IntToFloat {
+        from: Ty,
+        signed: bool,
+        to: Ty,
+        a: Tagged,
     },
     IntCompare {
         op: Compare,
@@ -1538,6 +1591,8 @@ fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
         "i32" => RawTy::Scalar(Ty::I32),
         "i16" => RawTy::Scalar(Ty::I16),
         "i8" => RawTy::Scalar(Ty::I8),
+        "f32" => RawTy::Scalar(Ty::F32),
+        "f64" => RawTy::Scalar(Ty::F64),
         "byte" => RawTy::Scalar(Ty::Byte),
         "ptr" => RawTy::Scalar(Ty::Ptr),
         "code" => RawTy::Scalar(Ty::Code),
@@ -1896,6 +1951,94 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
                 option: line.named()?,
             })
         }
+        "bitcast" => {
+            let from = read_scalar_ty(line)?;
+            if !line.eat_word("to") {
+                return Err(line.error("`to` was expected here"));
+            }
+            let to = read_scalar_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            Ok(RawOp::Bitcast { from, to, a })
+        }
+        "sign" => {
+            let at = line.pos();
+            let name = line.word()?;
+            let op = SignOp::of_text(&name)
+                .ok_or_else(|| error(at, format!("`{name}` is no change of a sign")))?;
+            let ty = read_float_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            let b = match op.binary() {
+                true => {
+                    line.punct(",")?;
+                    Some(line.tagged('v', "a value")?)
+                }
+                false => None,
+            };
+            Ok(RawOp::FloatSign { op, ty, a, b })
+        }
+        "ftest" => {
+            let at = line.pos();
+            let name = line.word()?;
+            let test = FloatTest::of_text(&name)
+                .ok_or_else(|| error(at, format!("`{name}` is no test of a float")))?;
+            let ty = read_float_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            line.punct(":")?;
+            Ok(RawOp::FloatTest {
+                test,
+                ty,
+                a,
+                dec: line.named()?,
+            })
+        }
+        "fcompare" => {
+            let at = line.pos();
+            let name = line.word()?;
+            let op = FloatCompare::of_text(&name)
+                .ok_or_else(|| error(at, format!("`{name}` is no comparison of floats")))?;
+            let ty = read_float_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let b = line.tagged('v', "a value")?;
+            line.punct(":")?;
+            Ok(RawOp::FloatCompare {
+                op,
+                ty,
+                a,
+                b,
+                dec: line.named()?,
+            })
+        }
+        "fptoint" => {
+            let signed = line.eat_word("signed");
+            let from = read_float_ty(line)?;
+            if !line.eat_word("to") {
+                return Err(line.error("`to` was expected here"));
+            }
+            let to = read_int_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            Ok(RawOp::FloatToInt {
+                from,
+                to,
+                signed,
+                a,
+            })
+        }
+        "inttofp" => {
+            let signed = line.eat_word("signed");
+            let from = read_int_ty(line)?;
+            if !line.eat_word("to") {
+                return Err(line.error("`to` was expected here"));
+            }
+            let to = read_float_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            Ok(RawOp::IntToFloat {
+                from,
+                signed,
+                to,
+                a,
+            })
+        }
         "null" => Ok(RawOp::ConstNull),
         "string" => Ok(RawOp::ConstString(
             line.tagged('s', "the name of a string")?,
@@ -2086,6 +2229,33 @@ fn read_int_ty(line: &mut Line) -> Result<Ty, TextError> {
         .word()
         .map_err(|_| error(pos, "an integer type was expected here"))?;
     Ty::of_integer_text(&word).ok_or_else(|| error(pos, format!("`{word}` is no integer type")))
+}
+
+/// A float type, where an instruction names the width it works at.
+fn read_float_ty(line: &mut Line) -> Result<Ty, TextError> {
+    let pos = line.pos();
+    let word = line
+        .word()
+        .map_err(|_| error(pos, "a float type was expected here"))?;
+    match word.as_str() {
+        "f32" => Ok(Ty::F32),
+        "f64" => Ok(Ty::F64),
+        _ => Err(error(pos, format!("`{word}` is no float type"))),
+    }
+}
+
+/// An integer type or a float type: what a `bitcast` goes between.
+fn read_scalar_ty(line: &mut Line) -> Result<Ty, TextError> {
+    let pos = line.pos();
+    let word = line
+        .word()
+        .map_err(|_| error(pos, "an integer or a float type was expected here"))?;
+    match word.as_str() {
+        "f32" => Ok(Ty::F32),
+        "f64" => Ok(Ty::F64),
+        _ => Ty::of_integer_text(&word)
+            .ok_or_else(|| error(pos, format!("`{word}` is no integer or float type"))),
+    }
 }
 
 /// The memory order of an atomic instruction.
@@ -2282,6 +2452,8 @@ fn not_a_type_word(name: &Named, errors: &mut Errors) {
             | "i32"
             | "i16"
             | "i8"
+            | "f32"
+            | "f64"
             | "byte"
             | "ptr"
             | "code"
@@ -3086,6 +3258,55 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             a: body.value(*a, errors)?,
             b: body.value(*b, errors)?,
             option: find(&body.names.variants, option, "variant", errors)?,
+        },
+        RawOp::Bitcast { from, to, a } => Op::Bitcast {
+            from: *from,
+            to: *to,
+            a: body.value(*a, errors)?,
+        },
+        RawOp::FloatSign { op, ty, a, b } => Op::FloatSign {
+            op: *op,
+            ty: *ty,
+            a: body.value(*a, errors)?,
+            b: match b {
+                Some(b) => Some(body.value(*b, errors)?),
+                None => None,
+            },
+        },
+        RawOp::FloatTest { test, ty, a, dec } => Op::FloatTest {
+            test: *test,
+            ty: *ty,
+            a: body.value(*a, errors)?,
+            dec: find(&body.names.variants, dec, "variant", errors)?,
+        },
+        RawOp::FloatCompare { op, ty, a, b, dec } => Op::FloatCompare {
+            op: *op,
+            ty: *ty,
+            a: body.value(*a, errors)?,
+            b: body.value(*b, errors)?,
+            dec: find(&body.names.variants, dec, "variant", errors)?,
+        },
+        RawOp::FloatToInt {
+            from,
+            to,
+            signed,
+            a,
+        } => Op::FloatToInt {
+            from: *from,
+            to: *to,
+            signed: *signed,
+            a: body.value(*a, errors)?,
+        },
+        RawOp::IntToFloat {
+            from,
+            signed,
+            to,
+            a,
+        } => Op::IntToFloat {
+            from: *from,
+            signed: *signed,
+            to: *to,
+            a: body.value(*a, errors)?,
         },
         RawOp::IntCompare { op, ty, a, b, dec } => Op::IntCompare {
             op: *op,

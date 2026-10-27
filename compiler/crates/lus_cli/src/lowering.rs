@@ -302,6 +302,12 @@ pub(crate) fn diagnostic(
             format!(
                 "`{}` is a C function: call it, or wrap the call in a function of the \
                  program, whose value has the program's convention",
+        LowerError::FloatToC { origin, declared } => Diagnostic::new(
+            code,
+            at(*origin),
+            format!(
+                "`{}` takes or gives a float, and no float crosses to C yet: pass its bits, \
+                 `to_bits` of it, or the address of a cell that holds it",
                 global_name(*declared)
             ),
         )
@@ -425,6 +431,7 @@ pub(crate) fn code_of(error: &LowerError) -> Code {
         LowerError::CodeToC { .. } => codes::CODE_TO_C,
         LowerError::Variadic { .. } => codes::VARIADIC_TAKES_WHAT_C_DOES_NOT_PASS,
         LowerError::DeclaredAsValue { .. } => codes::C_FUNCTION_AS_A_VALUE,
+        LowerError::FloatToC { .. } => codes::FLOAT_TO_C,
         LowerError::TooDeep { .. } => codes::TERM_TOO_DEEP,
         // A generic body that reads a binder no argument of class `0` erases
         // is one the checker should have refused: a defect, not the
@@ -533,6 +540,8 @@ fn c_type(ctype: CType) -> String {
         CType::Leaf(Ty::I32) => "i32".to_string(),
         CType::Leaf(Ty::I16) => "i16".to_string(),
         CType::Leaf(Ty::I8) => "i8".to_string(),
+        CType::Leaf(Ty::F32) => "f32".to_string(),
+        CType::Leaf(Ty::F64) => "f64".to_string(),
         CType::Leaf(Ty::Byte) => "byte".to_string(),
         CType::Leaf(Ty::Ptr) => "ptr".to_string(),
         CType::Leaf(Ty::Code) => "code".to_string(),
@@ -921,6 +930,11 @@ pub flip = function (b: Bit) -> Bit {
                     declared: GlobalId::new(0),
                 },
                 codes::C_FUNCTION_AS_A_VALUE,
+                LowerError::FloatToC {
+                    origin: at,
+                    declared: GlobalId::new(0),
+                },
+                codes::FLOAT_TO_C,
             ),
             (LowerError::TooDeep { origin: at }, codes::TERM_TOO_DEEP),
             (

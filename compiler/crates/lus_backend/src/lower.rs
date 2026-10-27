@@ -285,6 +285,10 @@ pub enum LowerError {
     /// LUS6013: a declared C function written with `...` takes something C
     /// does not pass where it stands (`lang.md` 5).
     Variadic {
+    /// LUS6012: an argument or the result of an `extern` symbol holds a
+    /// float. The C prototype of a float, in a register of its own or in a
+    /// struct, is not in the table of `lang.md` 5.
+    FloatToC {
         /// The call.
         origin: Origin,
         /// The extern.

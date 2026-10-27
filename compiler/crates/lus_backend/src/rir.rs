@@ -8,6 +8,7 @@ use std::collections::BTreeMap;
 use std::num::NonZeroU32;
 
 pub mod build;
+pub mod float;
 pub mod int;
 pub mod interp;
 pub mod parse;
@@ -63,8 +64,8 @@ define_id! {
     DeclaredId,
 }
 
-/// A runtime type: a machine integer of one of four widths, a byte of
-/// memory, an address, a code address, or a variant. An integer has a width
+/// A runtime type: a machine integer of one of four widths, a float of one
+/// of two, a byte of memory, an address, a code address, or a variant. An integer has a width
 /// and no sign: the sign is in the instruction that reads it (`lang.md` 2.11
 /// and 5).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -77,6 +78,10 @@ pub enum Ty {
     I16,
     /// An 8 bit machine integer: a number, and never a piece of an address.
     I8,
+    /// A binary32 float of IEEE-754, `f32`: its bits are those of an `I32`.
+    F32,
+    /// A binary64 float of IEEE-754, `f64`: its bits are those of an `I64`.
+    F64,
     /// One byte of memory: a number, or one byte of an address (`lang.md`
     /// 2.10). Nothing computes with it; it is read, written, and turned into
     /// its number.
@@ -101,7 +106,7 @@ impl Ty {
             Ty::I16 => Some(16),
             Ty::I32 => Some(32),
             Ty::I64 => Some(64),
-            Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+            Ty::F32 | Ty::F64 | Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
         }
     }
 
@@ -123,8 +128,23 @@ impl Ty {
             Ty::I16 => Some("i16"),
             Ty::I32 => Some("i32"),
             Ty::I64 => Some("i64"),
-            Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+            Ty::F32 | Ty::F64 | Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
         }
+    }
+
+    /// The integer type of the same bits as a float type, or `None` for a
+    /// type that is no float.
+    pub fn float_bits(self) -> Option<Ty> {
+        match self {
+            Ty::F32 => Some(Ty::I32),
+            Ty::F64 => Some(Ty::I64),
+            _ => None,
+        }
+    }
+
+    /// True for one of the two float types.
+    pub fn is_float(self) -> bool {
+        self.float_bits().is_some()
     }
 
     /// The integer type the text form writes so, if it is one.
@@ -424,6 +444,132 @@ impl Compare {
     /// The comparison the text form writes so, if it is one.
     pub fn of_text(text: &str) -> Option<Compare> {
         Compare::ALL.into_iter().find(|op| op.text() == text)
+    }
+}
+
+/// What an [`Op::FloatSign`] does to the sign bit of a float. Each changes
+/// that bit alone, of a NaN too (`lang.md` 5).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum SignOp {
+    /// The sign bit flipped: `fneg`.
+    Negate,
+    /// The sign bit cleared: `llvm.fabs`.
+    Abs,
+    /// The sign bit of the second operand: `llvm.copysign`.
+    CopySign,
+}
+
+impl SignOp {
+    /// Every operation, in the order above.
+    pub const ALL: [SignOp; 3] = [SignOp::Negate, SignOp::Abs, SignOp::CopySign];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            SignOp::Negate => "fneg",
+            SignOp::Abs => "fabs",
+            SignOp::CopySign => "copysign",
+        }
+    }
+
+    /// The operation the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<SignOp> {
+        SignOp::ALL.into_iter().find(|op| op.text() == text)
+    }
+
+    /// True when it takes a second float, whose sign it reads.
+    pub fn binary(self) -> bool {
+        self == SignOp::CopySign
+    }
+}
+
+/// What an [`Op::FloatTest`] asks of the bits of one float.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum FloatTest {
+    /// The sign bit is set.
+    Negative,
+    /// A NaN, quiet or signaling.
+    Nan,
+    /// An infinity of either sign.
+    Infinite,
+    /// A zero of either sign.
+    Zero,
+    /// A subnormal number of either sign.
+    Subnormal,
+}
+
+impl FloatTest {
+    /// Every test, in the order above.
+    pub const ALL: [FloatTest; 5] = [
+        FloatTest::Negative,
+        FloatTest::Nan,
+        FloatTest::Infinite,
+        FloatTest::Zero,
+        FloatTest::Subnormal,
+    ];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            FloatTest::Negative => "negative",
+            FloatTest::Nan => "nan",
+            FloatTest::Infinite => "infinite",
+            FloatTest::Zero => "zero",
+            FloatTest::Subnormal => "subnormal",
+        }
+    }
+
+    /// The test the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<FloatTest> {
+        FloatTest::ALL.into_iter().find(|test| test.text() == text)
+    }
+
+    /// The classes of `llvm.is.fpclass` it asks for, or `None` for the sign,
+    /// which is no class: signaling and quiet NaN; the two infinities; the
+    /// two zeros; the two kinds of subnormal.
+    pub fn class_mask(self) -> Option<u32> {
+        match self {
+            FloatTest::Negative => None,
+            FloatTest::Nan => Some(0x3),
+            FloatTest::Infinite => Some(0x204),
+            FloatTest::Zero => Some(0x60),
+            FloatTest::Subnormal => Some(0x90),
+        }
+    }
+}
+
+/// What an [`Op::FloatCompare`] asks of two floats: each is false where
+/// either is a NaN, and holds of -0.0 and +0.0 as of two equal numbers.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum FloatCompare {
+    /// `a < b`: `fcmp olt`.
+    Less,
+    /// `a <= b`: `fcmp ole`.
+    LessEqual,
+    /// `a == b`: `fcmp oeq`.
+    Equal,
+}
+
+impl FloatCompare {
+    /// Every comparison, in the order above.
+    pub const ALL: [FloatCompare; 3] = [
+        FloatCompare::Less,
+        FloatCompare::LessEqual,
+        FloatCompare::Equal,
+    ];
+
+    /// How the text form writes it, which is how LLVM writes its predicate.
+    pub fn text(self) -> &'static str {
+        match self {
+            FloatCompare::Less => "olt",
+            FloatCompare::LessEqual => "ole",
+            FloatCompare::Equal => "oeq",
+        }
+    }
+
+    /// The comparison the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<FloatCompare> {
+        FloatCompare::ALL.into_iter().find(|op| op.text() == text)
     }
 }
 
@@ -1027,6 +1173,77 @@ pub enum Op {
         a: ValueId,
         /// The variant it gives back.
         option: VariantId,
+    },
+    /// The same bits at another type: a float and the integer of its width,
+    /// either way. No instruction of the target: the bits stay.
+    Bitcast {
+        /// The type of `a`.
+        from: Ty,
+        /// The type of the result.
+        to: Ty,
+        /// The value.
+        a: ValueId,
+    },
+    /// A change of the sign bit of a float of the type `ty`.
+    FloatSign {
+        /// What is done.
+        op: SignOp,
+        /// The float type of the operands and of the result.
+        ty: Ty,
+        /// The float whose bits below the sign are kept.
+        a: ValueId,
+        /// The float whose sign is taken, of `copysign`.
+        b: Option<ValueId>,
+    },
+    /// A test of the bits of a float of the type `ty`: constructor 0 when it
+    /// holds.
+    FloatTest {
+        /// What is asked.
+        test: FloatTest,
+        /// The float type of `a`.
+        ty: Ty,
+        /// The float.
+        a: ValueId,
+        /// The variant it gives back.
+        dec: VariantId,
+    },
+    /// A comparison of two floats of the type `ty`: constructor 0 when it
+    /// holds.
+    FloatCompare {
+        /// What is asked.
+        op: FloatCompare,
+        /// The float type of both operands.
+        ty: Ty,
+        /// The left operand.
+        a: ValueId,
+        /// The right operand.
+        b: ValueId,
+        /// The variant it gives back.
+        dec: VariantId,
+    },
+    /// A float as an integer: rounded towards zero, the nearest end of the
+    /// range of the integer type where it is past it, and zero for a NaN.
+    FloatToInt {
+        /// The float type of `a`.
+        from: Ty,
+        /// The integer type of the result.
+        to: Ty,
+        /// The result is a signed number.
+        signed: bool,
+        /// The float.
+        a: ValueId,
+    },
+    /// An integer as the float nearest it, a tie to the one whose last digit
+    /// is even.
+    IntToFloat {
+        /// The integer type of `a`.
+        from: Ty,
+        /// `a` is a signed number.
+        signed: bool,
+        /// The float type of the result.
+        to: Ty,
+        /// The integer.
+        a: ValueId,
     },
     /// Makes a variant value from the leaves of one constructor.
     Make {
@@ -1736,6 +1953,11 @@ impl Program {
                 one(Ty::Variant(*option))
             }
             Op::IntCompare { dec, .. } => one(Ty::Variant(*dec)),
+            Op::Bitcast { to, .. } | Op::FloatToInt { to, .. } | Op::IntToFloat { to, .. } => {
+                one(*to)
+            }
+            Op::FloatSign { ty, .. } => one(*ty),
+            Op::FloatTest { dec, .. } | Op::FloatCompare { dec, .. } => one(Ty::Variant(*dec)),
             Op::ConstNull | Op::ConstString(_) | Op::ConstData(_) | Op::ConstDeclared(_) => {
                 one(Ty::Ptr)
             }

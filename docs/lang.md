@@ -9930,7 +9930,20 @@ definition and every tracked function. After that:
     type that never crosses a call; `add_carry` and `sub_borrow` are two of
     `llvm.uadd.with.overflow` or `llvm.usub.with.overflow`, the second on
     the carry as a bit, and the carry out is the `or` of their two bits,
-    the shape the code generator makes one add with carry of. Of
+    the shape the code generator makes one add with carry of. It has the
+    operations of `floats.lus`, each an instruction or an intrinsic of LLVM
+    with no flag, so none reads or changes the floating-point environment:
+    `to_bits` and `from_bits` a `bitcast`, which changes no bit; `negate`
+    `fneg`, `abs` `llvm.fabs` and `copysign` `llvm.copysign`, which LLVM
+    states on the sign bit alone; `is_negative` an `icmp` of the bits with
+    zero; the tests of a class `llvm.is.fpclass`, which reads the bits
+    whatever the treatment of subnormal numbers; `less`, `less_equal` and
+    `equal` `fcmp olt`, `ole` and `oeq`, false where either is a NaN;
+    `to_integer` `llvm.fptosi.sat` or `llvm.fptoui.sat` by the sign of the
+    integer, which round towards zero, saturate, and give zero of a NaN
+    where a plain `fptosi` gives poison; and `from_integer` `sitofp` or
+    `uitofp` by the sign of the integer, which round to the nearest, ties
+    to even, in the default environment of LLVM. Of
     `memory.lus` it has the loads and stores above;
     `eq_ref`, a comparison of two words; `address`, which is `ptrtoaddr`
     where the LLVM in use has it and `ptrtoint` where it has not, the same
@@ -9978,7 +9991,10 @@ definition and every tracked function. After that:
     the function it names has the convention of the program, not C's, so
     C could not call it. A binder in the program or a result whose type
     holds a function that runs, on its own or in a field, is an error
-    (LUS6011). Tokens and erased
+    (LUS6011). A float crosses in no way yet: a binder in the program or a
+    result whose type holds a `Float`, on its own or in a field, is an
+    error (LUS6012), and a program passes its bits, `to_bits` of it, or the
+    address of a cell that holds it. Tokens and erased
     binders are absent. So `extern fill: function (n: u64, buffer:
     Ref(Array(u64, nat(n))), old: 0 Array(u64, nat(n)), access:
     Access(buffer, old), value: u64) -> (access: Access(buffer, [value;
@@ -10426,6 +10442,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6011 | a code address crosses to C | The call and the `extern`: "C calls with its own convention, and a function of the program has another". |
 | LUS6013 | a C function with `...` takes what C does not pass there | The call, the `extern` and the binder: one after `...` narrower than 32 bits, "C promotes it to `int` before the call: write `u32` or `i32`"; a struct, "pass its address"; a token or a value of no size, "put it before `...`"; nothing that crosses before `...`; a struct before it or as the result (section 5). |
 | LUS6014 | a declared C function is used as a function value | The mention and the `extern`: "call it, or wrap the call in a function of the program" (section 5). |
+| LUS6012 | a float crosses to C | The call and the `extern`: "no float crosses to C yet: pass its bits, `to_bits` of it, or the address of a cell that holds it". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |

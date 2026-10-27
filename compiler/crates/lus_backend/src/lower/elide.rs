@@ -336,8 +336,20 @@ fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
         Op::Equal { a, b, .. }
         | Op::Int { a, b, .. }
         | Op::IntChecked { a, b, .. }
-        | Op::IntCompare { a, b, .. } => vec![a, b],
-        Op::Convert { a, .. } | Op::ConvertChecked { a, .. } | Op::IntUnary { a, .. } => vec![a],
+        | Op::IntCompare { a, b, .. }
+        | Op::FloatCompare { a, b, .. } => vec![a, b],
+        Op::Convert { a, .. }
+        | Op::ConvertChecked { a, .. }
+        | Op::IntUnary { a, .. }
+        | Op::Bitcast { a, .. }
+        | Op::FloatTest { a, .. }
+        | Op::FloatToInt { a, .. }
+        | Op::IntToFloat { a, .. } => vec![a],
+        Op::FloatSign { a, b, .. } => {
+            let mut all = vec![a];
+            all.extend(b.as_mut());
+            all
+        }
         Op::IntWide { a, b, carry, .. } => {
             let mut all = vec![a, b];
             all.extend(carry.as_mut());
