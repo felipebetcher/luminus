@@ -329,14 +329,15 @@ fn walk(
     // (`lang.md` 2.6). A name an enclosing branch refined is no binding: it
     // is the constructor that branch took.
     let glued = match (ctx.cx().store().term(subject.term), &evaluated) {
-        (Some(Term::Var(ix)), Value::Unfold(UnfoldHead::Local(level), spine, _))
+        (Some(Term::Var(ix)), Value::Unfold(UnfoldHead::Local(level), spine, value))
             if spine.is_empty() && Lvl::of_index(ctx.depth(), ix) == Some(*level) =>
         {
-            Some(*level)
+            Some((*level, value.address()))
         }
         _ => None,
     };
-    let refined_before = glued.is_some_and(|level| ctx.cx().def(level).is_some());
+    let refined_before =
+        glued.is_some_and(|(level, glue)| ctx.cx().glued_def(level, glue).is_some());
     let mut outer_value = match refined_before {
         true => evaluated,
         false => see_through_local(ctx.cx(), evaluated, 0)?,
@@ -363,7 +364,7 @@ fn walk(
         };
     // A binding the checker made, of a scrutinee that is no name, is not
     // refined: the types in scope keep its value (`lang.md` 2.6).
-    let named = glued.filter(|level| {
+    let named = glued.filter(|(level, _)| {
         named_value
             && ctx
                 .local_at(*level)
@@ -1047,9 +1048,10 @@ struct Shape<'a> {
     learns: Option<Lvl>,
     /// The level of the binding the checker made, when it made one.
     bound: Option<Lvl>,
-    /// The level of a name a binding gave a value, which each branch defines
-    /// as its constructor while the value stays as it was.
-    named: Option<Lvl>,
+    /// The level of a name a binding gave a value, and the cell of the value
+    /// it is glued to, which each branch defines as its constructor while the
+    /// value stays as it was.
+    named: Option<(Lvl, usize)>,
     /// True when the scrutinee is a binding: a name bound to a value, or the
     /// binding the checker made. A pattern on it takes apart the value it
     /// was given (`lang.md` 2.7).
@@ -2331,8 +2333,8 @@ fn fields_of_the_value(
 /// the branch (`lang.md` 2.6): every value that read the name reads the
 /// constructor. The value it was bound to is not refined.
 fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Elab<Value> {
-    if let Some(level) = shape.named
-        && ctx.cx().def(level).is_none()
+    if let Some((level, glue)) = shape.named
+        && ctx.cx().glued_def(level, glue).is_none()
     {
         // A binding is its value, so a value stuck on a variable is the
         // constructor in the branch too, and conversion reads it so. A
@@ -2343,15 +2345,16 @@ fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Elab<Va
                     Value::Rigid(Head::Var(named), spine) if spine.is_empty() => Some(*named),
                     _ => None,
                 };
-                ctx.cx_mut().push_binding_def(level, applied.clone(), stuck);
+                ctx.cx_mut().push_glued_def(level, applied.clone(), glue);
+                ctx.cx_mut().bind_innermost(stuck);
                 if let Some(named) = named
                     && ctx.cx().def(named).is_none()
                 {
-                    ctx.cx_mut()
-                        .push_binding_def(named, applied.clone(), Value::var(named));
+                    ctx.cx_mut().push_def(named, applied.clone());
+                    ctx.cx_mut().bind_innermost(Value::var(named));
                 }
             }
-            _ => ctx.cx_mut().push_def(level, applied.clone()),
+            _ => ctx.cx_mut().push_glued_def(level, applied.clone(), glue),
         }
     }
     let Some(level) = shape.variable() else {

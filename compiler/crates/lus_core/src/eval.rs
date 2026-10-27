@@ -39,6 +39,10 @@ struct Def {
     /// The number this definition was pushed with. No two pushes of a run
     /// share one, so it tells this definition from another at the same place.
     number: u64,
+    /// For a binding glued to its value, the address of that value's cell:
+    /// the glue reads this definition and no other. A glued value can
+    /// outlive its binding, and its level then names another variable.
+    glue: Option<usize>,
     /// For a binding a branch defines as its constructor, the value it was
     /// bound to, which computes to no constructor, in weak head normal form.
     bound: Option<Value>,
@@ -323,19 +327,42 @@ impl Cx {
             level,
             value,
             number,
+            glue: None,
             bound: None,
         });
     }
 
-    /// Gives a binding the constructor `value` while a branch on it is
-    /// elaborated, where the value it was bound to, `bound`, computes to no
-    /// constructor. A binding is its value, so that value is the constructor
-    /// there too, and conversion reads it so (`lang.md` 2.6, 2.7).
-    pub fn push_binding_def(&mut self, level: Lvl, value: Value, bound: Value) {
+    /// Gives the binding glued to its value by `glue`, the cell of that
+    /// value, the constructor `value` while a branch on it is typed. A value
+    /// that read the binding reads the constructor there (`lang.md` 2.6).
+    pub fn push_glued_def(&mut self, level: Lvl, value: Value, glue: usize) {
         self.push_def(level, value);
+        if let Some(def) = self.defs.last_mut() {
+            def.glue = Some(glue);
+        }
+    }
+
+    /// Marks the innermost definition as one a branch gave a binding whose
+    /// value, `bound`, computes to no constructor. A binding is its value,
+    /// so that value is the constructor there too, and conversion reads it
+    /// so (`lang.md` 2.6, 2.7).
+    pub fn bind_innermost(&mut self, bound: Value) {
         if let Some(def) = self.defs.last_mut() {
             def.bound = Some(bound);
         }
+    }
+
+    /// What the binding at `level` glued by `glue` is defined as, the
+    /// innermost definition first.
+    pub fn glued_def(&self, level: Lvl, glue: usize) -> Option<&Value> {
+        self.ask_defs();
+        let found = self
+            .defs
+            .iter()
+            .rev()
+            .find(|def| def.level == level && def.glue == Some(glue))?;
+        self.count_def_read();
+        Some(&found.value)
     }
 
     /// The level of each binding a branch defined, the value it was bound to
@@ -2943,7 +2970,7 @@ pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
 /// constructor a branch gave its level, or the value it was bound to
 /// (`lang.md` 2.6, 2.7).
 pub fn local_value(cx: &Cx, level: Lvl, value: &Lazy, depth: u32) -> Result<Value, CoreError> {
-    match cx.def(level) {
+    match cx.glued_def(level, value.address()) {
         Some(defined) => Ok(defined.clone()),
         None => value.get(cx, depth),
     }
@@ -2951,15 +2978,20 @@ pub fn local_value(cx: &Cx, level: Lvl, value: &Lazy, depth: u32) -> Result<Valu
 
 /// The value with the glue of a binding taken off, read as
 /// [`local_value`] says; any other value as it is. An elimination reads a
-/// binding through it, so the glue stays on the binding alone.
+/// binding through it, so the glue stays on the binding alone. A binding
+/// bound to another is glued twice, and both come off.
 pub fn see_through_local(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
-    match value {
-        Value::Unfold(UnfoldHead::Local(level), spine, work) => {
-            let found = local_value(cx, level, &work, depth)?;
-            apply_spine(cx, found, spine, depth)
+    let mut current = value;
+    let mut step = depth;
+    while let Value::Unfold(UnfoldHead::Local(level), spine, work) = current {
+        if step >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
         }
-        other => Ok(other),
+        step = step.saturating_add(1);
+        let found = local_value(cx, level, &work, step)?;
+        current = apply_spine(cx, found, spine, step)?;
     }
+    Ok(current)
 }
 
 /// The same, saying whether glued calls may be unfolded.
