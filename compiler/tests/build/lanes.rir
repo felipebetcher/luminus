@@ -83,428 +83,443 @@ function examples_dlanes_dwrong(v0: i32, v1: i32, v2: i32, v3: i64, v4: i8) -> (
 b0(v0: i32, v1: i32, v2: i32, v3: i64, v4: i8):
     v5 = splat i32x4 v0
     v6 = splat i32x4 v1
-    v7 = const i32 3
-    v8 = splat i32x4 v7
-    v9 = const 1
-    v10 = insert i32x4 v5, v9, v1
-    v11 = int sub i32x4 v5, v6
-    v12 = int mul i32x4 v5, v6
-    v13 = int umin i32x4 v5, v6
-    v14 = int umax i32x4 v5, v6
-    v15 = int and i32x4 v5, v6
-    v16 = int or i32x4 v5, v6
-    v17 = int xor i32x4 v5, v6
-    v18 = unary not i32x4 v5
-    v19 = int shl i32x4 v5, v8
-    v20 = int rotl i32x4 v5, v8
-    v21 = int rotr i32x4 v5, v8
-    v22 = splat i32x4 v2
-    v23 = const i32 1
-    v24 = splat i32x4 v23
-    v25 = int ashr i32x4 v22, v24
-    v26 = unary ctpop i32x4 v5
-    v27 = unary ctlz i32x4 v5
-    v28 = unary cttz i32x4 v5
-    v29 = unary bswap i32x4 v5
-    v30 = unary bitreverse i32x4 v5
-    v31 = compare ult i32x4 v5, v6
-    v32 = compare eq i32x4 v5, v6
-    v33 = select i32x4 v31, v5, v6
-    v34 = select i32x4 v32, v5, v6
-    v35 = reduce add i32x4 v10
-    v36 = reduce and i32x4 v10
-    v37 = reduce or i32x4 v10
-    v38 = reduce xor i32x4 v10
-    v39 = reduce umin i32x4 v10
-    v40 = reduce umax i32x4 v10
-    v41 = splat i64x2 v3
-    v42 = reduce smax i64x2 v41
-    v43 = splat i8x16 v4
-    v44 = unary ctpop i8x16 v43
-    v45 = reduce add i8x16 v44
-    v46 = unary bswap i8x16 v43
-    v47 = const 5
-    v48 = extract i8x16 v46, v47
-    v49 = call examples_dlanes_dlisted(v0)
-    v50 = const 2
-    v51 = extract i32x4 v49, v50
-    v52 = call examples_dlanes_dfirst(v11)
-    v53 = const i32 4294967292
-    v54 = compare eq i32 v52, v53 : Dec
-    v55 = call examples_dlanes_dfirst(v12)
-    v56 = const i32 60
-    v57 = compare eq i32 v55, v56 : Dec
-    switch v54 { Yes => b1, No => b2 }
+    v7 = const i32x4 [3, 3, 3, 3]
+    v8 = const 1
+    v9 = insert i32x4 v5, v8, v1
+    v10 = int sub i32x4 v5, v6
+    v11 = int mul i32x4 v5, v6
+    v12 = int umin i32x4 v5, v6
+    v13 = int umax i32x4 v5, v6
+    v14 = int and i32x4 v5, v6
+    v15 = int or i32x4 v5, v6
+    v16 = int xor i32x4 v5, v6
+    v17 = unary not i32x4 v5
+    v18 = int shl i32x4 v5, v7
+    v19 = int rotl i32x4 v5, v7
+    v20 = int rotr i32x4 v5, v7
+    v21 = splat i32x4 v2
+    v22 = const i32x4 [1, 1, 1, 1]
+    v23 = int ashr i32x4 v21, v22
+    v24 = unary ctpop i32x4 v5
+    v25 = unary ctlz i32x4 v5
+    v26 = unary cttz i32x4 v5
+    v27 = unary bswap i32x4 v5
+    v28 = unary bitreverse i32x4 v5
+    v29 = compare ult i32x4 v5, v6
+    v30 = compare eq i32x4 v5, v6
+    v31 = select i32x4 v29, v5, v6
+    v32 = select i32x4 v30, v5, v6
+    v33 = reduce add i32x4 v9
+    v34 = reduce and i32x4 v9
+    v35 = reduce or i32x4 v9
+    v36 = reduce xor i32x4 v9
+    v37 = reduce umin i32x4 v9
+    v38 = reduce umax i32x4 v9
+    v39 = splat i64x2 v3
+    v40 = reduce smax i64x2 v39
+    v41 = splat i8x16 v4
+    v42 = unary ctpop i8x16 v41
+    v43 = reduce add i8x16 v42
+    v44 = unary bswap i8x16 v41
+    v45 = const 5
+    v46 = extract i8x16 v44, v45
+    v47 = call examples_dlanes_dlisted(v0)
+    v48 = const 2
+    v49 = extract i32x4 v47, v48
+    v50 = call examples_dlanes_dstepped(v0)
+    v51 = call examples_dlanes_dfirst(v10)
+    v52 = const i32 4294967292
+    v53 = compare eq i32 v51, v52 : Dec
+    v54 = call examples_dlanes_dfirst(v11)
+    v55 = const i32 60
+    v56 = compare eq i32 v54, v55 : Dec
+    switch v53 { Yes => b1, No => b2 }
 b1():
-    v58 = const 0
-    jump b3(v58)
+    v57 = const 0
+    jump b3(v57)
 b2():
-    v60 = const 1
-    jump b3(v60)
-b3(v59: i64):
-    switch v57 { Yes => b4, No => b5 }
+    v59 = const 1
+    jump b3(v59)
+b3(v58: i64):
+    switch v56 { Yes => b4, No => b5 }
 b4():
-    v61 = const 0
-    jump b6(v61)
+    v60 = const 0
+    jump b6(v60)
 b5():
-    v63 = const 2
-    jump b6(v63)
-b6(v62: i64):
-    v64 = int or i64 v59, v62
-    v65 = call examples_dlanes_dfirst(v13)
-    v66 = const i32 6
-    v67 = compare eq i32 v65, v66 : Dec
-    switch v67 { Yes => b7, No => b8 }
+    v62 = const 2
+    jump b6(v62)
+b6(v61: i64):
+    v63 = int or i64 v58, v61
+    v64 = call examples_dlanes_dfirst(v12)
+    v65 = const i32 6
+    v66 = compare eq i32 v64, v65 : Dec
+    switch v66 { Yes => b7, No => b8 }
 b7():
-    v68 = const 0
-    jump b9(v68)
+    v67 = const 0
+    jump b9(v67)
 b8():
-    v70 = const 4
-    jump b9(v70)
-b9(v69: i64):
-    v71 = int or i64 v64, v69
-    v72 = call examples_dlanes_dfirst(v14)
-    v73 = const i32 10
-    v74 = compare eq i32 v72, v73 : Dec
-    switch v74 { Yes => b10, No => b11 }
+    v69 = const 4
+    jump b9(v69)
+b9(v68: i64):
+    v70 = int or i64 v63, v68
+    v71 = call examples_dlanes_dfirst(v13)
+    v72 = const i32 10
+    v73 = compare eq i32 v71, v72 : Dec
+    switch v73 { Yes => b10, No => b11 }
 b10():
-    v75 = const 0
-    jump b12(v75)
+    v74 = const 0
+    jump b12(v74)
 b11():
-    v77 = const 8
-    jump b12(v77)
-b12(v76: i64):
-    v78 = int or i64 v71, v76
-    v79 = call examples_dlanes_dfirst(v15)
-    v80 = const i32 2
-    v81 = compare eq i32 v79, v80 : Dec
-    switch v81 { Yes => b13, No => b14 }
+    v76 = const 8
+    jump b12(v76)
+b12(v75: i64):
+    v77 = int or i64 v70, v75
+    v78 = call examples_dlanes_dfirst(v14)
+    v79 = const i32 2
+    v80 = compare eq i32 v78, v79 : Dec
+    switch v80 { Yes => b13, No => b14 }
 b13():
-    v82 = const 0
-    jump b15(v82)
+    v81 = const 0
+    jump b15(v81)
 b14():
-    v84 = const 16
-    jump b15(v84)
-b15(v83: i64):
-    v85 = int or i64 v78, v83
-    v86 = call examples_dlanes_dfirst(v16)
-    v87 = const i32 14
-    v88 = compare eq i32 v86, v87 : Dec
-    switch v88 { Yes => b16, No => b17 }
+    v83 = const 16
+    jump b15(v83)
+b15(v82: i64):
+    v84 = int or i64 v77, v82
+    v85 = call examples_dlanes_dfirst(v15)
+    v86 = const i32 14
+    v87 = compare eq i32 v85, v86 : Dec
+    switch v87 { Yes => b16, No => b17 }
 b16():
-    v89 = const 0
-    jump b18(v89)
+    v88 = const 0
+    jump b18(v88)
 b17():
-    v91 = const 32
-    jump b18(v91)
-b18(v90: i64):
-    v92 = int or i64 v85, v90
-    v93 = call examples_dlanes_dfirst(v17)
-    v94 = const i32 12
-    v95 = compare eq i32 v93, v94 : Dec
-    switch v95 { Yes => b19, No => b20 }
+    v90 = const 32
+    jump b18(v90)
+b18(v89: i64):
+    v91 = int or i64 v84, v89
+    v92 = call examples_dlanes_dfirst(v16)
+    v93 = const i32 12
+    v94 = compare eq i32 v92, v93 : Dec
+    switch v94 { Yes => b19, No => b20 }
 b19():
-    v96 = const 0
-    jump b21(v96)
+    v95 = const 0
+    jump b21(v95)
 b20():
-    v98 = const 64
-    jump b21(v98)
-b21(v97: i64):
-    v99 = int or i64 v92, v97
-    v100 = call examples_dlanes_dfirst(v18)
-    v101 = const i32 4294967289
-    v102 = compare eq i32 v100, v101 : Dec
-    switch v102 { Yes => b22, No => b23 }
+    v97 = const 64
+    jump b21(v97)
+b21(v96: i64):
+    v98 = int or i64 v91, v96
+    v99 = call examples_dlanes_dfirst(v17)
+    v100 = const i32 4294967289
+    v101 = compare eq i32 v99, v100 : Dec
+    switch v101 { Yes => b22, No => b23 }
 b22():
-    v103 = const 0
-    jump b24(v103)
+    v102 = const 0
+    jump b24(v102)
 b23():
-    v105 = const 128
-    jump b24(v105)
-b24(v104: i64):
-    v106 = int or i64 v99, v104
-    v107 = call examples_dlanes_dfirst(v19)
-    v108 = const i32 48
-    v109 = compare eq i32 v107, v108 : Dec
-    switch v109 { Yes => b25, No => b26 }
+    v104 = const 128
+    jump b24(v104)
+b24(v103: i64):
+    v105 = int or i64 v98, v103
+    v106 = call examples_dlanes_dfirst(v18)
+    v107 = const i32 48
+    v108 = compare eq i32 v106, v107 : Dec
+    switch v108 { Yes => b25, No => b26 }
 b25():
-    v110 = const 0
-    jump b27(v110)
+    v109 = const 0
+    jump b27(v109)
 b26():
-    v112 = const 256
-    jump b27(v112)
-b27(v111: i64):
-    v113 = int or i64 v106, v111
-    v114 = call examples_dlanes_dfirst(v20)
-    v115 = const i32 48
-    v116 = compare eq i32 v114, v115 : Dec
-    switch v116 { Yes => b28, No => b29 }
+    v111 = const 256
+    jump b27(v111)
+b27(v110: i64):
+    v112 = int or i64 v105, v110
+    v113 = call examples_dlanes_dfirst(v19)
+    v114 = const i32 48
+    v115 = compare eq i32 v113, v114 : Dec
+    switch v115 { Yes => b28, No => b29 }
 b28():
-    v117 = const 0
-    jump b30(v117)
+    v116 = const 0
+    jump b30(v116)
 b29():
-    v119 = const 512
-    jump b30(v119)
-b30(v118: i64):
-    v120 = int or i64 v113, v118
-    v121 = call examples_dlanes_dfirst(v21)
-    v122 = const i32 3221225472
-    v123 = compare eq i32 v121, v122 : Dec
-    switch v123 { Yes => b31, No => b32 }
+    v118 = const 512
+    jump b30(v118)
+b30(v117: i64):
+    v119 = int or i64 v112, v117
+    v120 = call examples_dlanes_dfirst(v20)
+    v121 = const i32 3221225472
+    v122 = compare eq i32 v120, v121 : Dec
+    switch v122 { Yes => b31, No => b32 }
 b31():
-    v124 = const 0
-    jump b33(v124)
+    v123 = const 0
+    jump b33(v123)
 b32():
-    v126 = const 1024
-    jump b33(v126)
-b33(v125: i64):
-    v127 = int or i64 v120, v125
-    v128 = call examples_dlanes_dfirst__signed(v25)
-    v129 = const i32 4294967292
-    v130 = compare eq i32 v128, v129 : Dec
-    switch v130 { Yes => b34, No => b35 }
+    v125 = const 1024
+    jump b33(v125)
+b33(v124: i64):
+    v126 = int or i64 v119, v124
+    v127 = call examples_dlanes_dfirst__signed(v23)
+    v128 = const i32 4294967292
+    v129 = compare eq i32 v127, v128 : Dec
+    switch v129 { Yes => b34, No => b35 }
 b34():
-    v131 = const 0
-    jump b36(v131)
+    v130 = const 0
+    jump b36(v130)
 b35():
-    v133 = const 2048
-    jump b36(v133)
-b36(v132: i64):
-    v134 = int or i64 v127, v132
-    v135 = call examples_dlanes_dfirst(v26)
-    v136 = const i32 2
-    v137 = compare eq i32 v135, v136 : Dec
-    switch v137 { Yes => b37, No => b38 }
+    v132 = const 2048
+    jump b36(v132)
+b36(v131: i64):
+    v133 = int or i64 v126, v131
+    v134 = call examples_dlanes_dfirst(v24)
+    v135 = const i32 2
+    v136 = compare eq i32 v134, v135 : Dec
+    switch v136 { Yes => b37, No => b38 }
 b37():
-    v138 = const 0
-    jump b39(v138)
+    v137 = const 0
+    jump b39(v137)
 b38():
-    v140 = const 4096
-    jump b39(v140)
-b39(v139: i64):
-    v141 = int or i64 v134, v139
-    v142 = call examples_dlanes_dfirst(v27)
-    v143 = const i32 29
-    v144 = compare eq i32 v142, v143 : Dec
-    switch v144 { Yes => b40, No => b41 }
+    v139 = const 4096
+    jump b39(v139)
+b39(v138: i64):
+    v140 = int or i64 v133, v138
+    v141 = call examples_dlanes_dfirst(v25)
+    v142 = const i32 29
+    v143 = compare eq i32 v141, v142 : Dec
+    switch v143 { Yes => b40, No => b41 }
 b40():
-    v145 = const 0
-    jump b42(v145)
+    v144 = const 0
+    jump b42(v144)
 b41():
-    v147 = const 8192
-    jump b42(v147)
-b42(v146: i64):
-    v148 = int or i64 v141, v146
-    v149 = call examples_dlanes_dfirst(v28)
-    v150 = const i32 1
-    v151 = compare eq i32 v149, v150 : Dec
-    switch v151 { Yes => b43, No => b44 }
+    v146 = const 8192
+    jump b42(v146)
+b42(v145: i64):
+    v147 = int or i64 v140, v145
+    v148 = call examples_dlanes_dfirst(v26)
+    v149 = const i32 1
+    v150 = compare eq i32 v148, v149 : Dec
+    switch v150 { Yes => b43, No => b44 }
 b43():
-    v152 = const 0
-    jump b45(v152)
+    v151 = const 0
+    jump b45(v151)
 b44():
-    v154 = const 16384
-    jump b45(v154)
-b45(v153: i64):
-    v155 = int or i64 v148, v153
-    v156 = call examples_dlanes_dfirst(v29)
-    v157 = const i32 100663296
-    v158 = compare eq i32 v156, v157 : Dec
-    switch v158 { Yes => b46, No => b47 }
+    v153 = const 16384
+    jump b45(v153)
+b45(v152: i64):
+    v154 = int or i64 v147, v152
+    v155 = call examples_dlanes_dfirst(v27)
+    v156 = const i32 100663296
+    v157 = compare eq i32 v155, v156 : Dec
+    switch v157 { Yes => b46, No => b47 }
 b46():
-    v159 = const 0
-    jump b48(v159)
+    v158 = const 0
+    jump b48(v158)
 b47():
-    v161 = const 32768
-    jump b48(v161)
-b48(v160: i64):
-    v162 = int or i64 v155, v160
-    v163 = call examples_dlanes_dfirst(v30)
-    v164 = const i32 1610612736
-    v165 = compare eq i32 v163, v164 : Dec
-    switch v165 { Yes => b49, No => b50 }
+    v160 = const 32768
+    jump b48(v160)
+b48(v159: i64):
+    v161 = int or i64 v154, v159
+    v162 = call examples_dlanes_dfirst(v28)
+    v163 = const i32 1610612736
+    v164 = compare eq i32 v162, v163 : Dec
+    switch v164 { Yes => b49, No => b50 }
 b49():
-    v166 = const 0
-    jump b51(v166)
+    v165 = const 0
+    jump b51(v165)
 b50():
-    v168 = const 65536
-    jump b51(v168)
-b51(v167: i64):
-    v169 = int or i64 v162, v167
-    v170 = call examples_dlanes_dfirst(v31)
-    v171 = const i32 4294967295
-    v172 = compare eq i32 v170, v171 : Dec
-    switch v172 { Yes => b52, No => b53 }
+    v167 = const 65536
+    jump b51(v167)
+b51(v166: i64):
+    v168 = int or i64 v161, v166
+    v169 = call examples_dlanes_dfirst(v29)
+    v170 = const i32 4294967295
+    v171 = compare eq i32 v169, v170 : Dec
+    switch v171 { Yes => b52, No => b53 }
 b52():
-    v173 = const 0
-    jump b54(v173)
+    v172 = const 0
+    jump b54(v172)
 b53():
-    v175 = const 131072
-    jump b54(v175)
-b54(v174: i64):
-    v176 = int or i64 v169, v174
-    v177 = call examples_dlanes_dfirst(v32)
-    v178 = const i32 0
-    v179 = compare eq i32 v177, v178 : Dec
-    switch v179 { Yes => b55, No => b56 }
+    v174 = const 131072
+    jump b54(v174)
+b54(v173: i64):
+    v175 = int or i64 v168, v173
+    v176 = call examples_dlanes_dfirst(v30)
+    v177 = const i32 0
+    v178 = compare eq i32 v176, v177 : Dec
+    switch v178 { Yes => b55, No => b56 }
 b55():
-    v180 = const 0
-    jump b57(v180)
+    v179 = const 0
+    jump b57(v179)
 b56():
-    v182 = const 262144
-    jump b57(v182)
-b57(v181: i64):
-    v183 = int or i64 v176, v181
-    v184 = call examples_dlanes_dfirst(v33)
-    v185 = const i32 6
-    v186 = compare eq i32 v184, v185 : Dec
-    switch v186 { Yes => b58, No => b59 }
+    v181 = const 262144
+    jump b57(v181)
+b57(v180: i64):
+    v182 = int or i64 v175, v180
+    v183 = call examples_dlanes_dfirst(v31)
+    v184 = const i32 6
+    v185 = compare eq i32 v183, v184 : Dec
+    switch v185 { Yes => b58, No => b59 }
 b58():
-    v187 = const 0
-    jump b60(v187)
+    v186 = const 0
+    jump b60(v186)
 b59():
-    v189 = const 524288
-    jump b60(v189)
-b60(v188: i64):
-    v190 = int or i64 v183, v188
-    v191 = call examples_dlanes_dfirst(v34)
-    v192 = const i32 10
-    v193 = compare eq i32 v191, v192 : Dec
-    switch v193 { Yes => b61, No => b62 }
+    v188 = const 524288
+    jump b60(v188)
+b60(v187: i64):
+    v189 = int or i64 v182, v187
+    v190 = call examples_dlanes_dfirst(v32)
+    v191 = const i32 10
+    v192 = compare eq i32 v190, v191 : Dec
+    switch v192 { Yes => b61, No => b62 }
 b61():
-    v194 = const 0
-    jump b63(v194)
+    v193 = const 0
+    jump b63(v193)
 b62():
-    v196 = const 1048576
-    jump b63(v196)
-b63(v195: i64):
-    v197 = int or i64 v190, v195
-    v198 = const i32 28
-    v199 = compare eq i32 v35, v198 : Dec
-    switch v199 { Yes => b64, No => b65 }
+    v195 = const 1048576
+    jump b63(v195)
+b63(v194: i64):
+    v196 = int or i64 v189, v194
+    v197 = const i32 28
+    v198 = compare eq i32 v33, v197 : Dec
+    switch v198 { Yes => b64, No => b65 }
 b64():
-    v200 = const 0
-    jump b66(v200)
+    v199 = const 0
+    jump b66(v199)
 b65():
-    v202 = const 2097152
-    jump b66(v202)
-b66(v201: i64):
-    v203 = int or i64 v197, v201
-    v204 = const i32 2
-    v205 = compare eq i32 v36, v204 : Dec
-    switch v205 { Yes => b67, No => b68 }
+    v201 = const 2097152
+    jump b66(v201)
+b66(v200: i64):
+    v202 = int or i64 v196, v200
+    v203 = const i32 2
+    v204 = compare eq i32 v34, v203 : Dec
+    switch v204 { Yes => b67, No => b68 }
 b67():
-    v206 = const 0
-    jump b69(v206)
+    v205 = const 0
+    jump b69(v205)
 b68():
-    v208 = const 4194304
-    jump b69(v208)
-b69(v207: i64):
-    v209 = int or i64 v203, v207
-    v210 = const i32 14
-    v211 = compare eq i32 v37, v210 : Dec
-    switch v211 { Yes => b70, No => b71 }
+    v207 = const 4194304
+    jump b69(v207)
+b69(v206: i64):
+    v208 = int or i64 v202, v206
+    v209 = const i32 14
+    v210 = compare eq i32 v35, v209 : Dec
+    switch v210 { Yes => b70, No => b71 }
 b70():
-    v212 = const 0
-    jump b72(v212)
+    v211 = const 0
+    jump b72(v211)
 b71():
-    v214 = const 8388608
-    jump b72(v214)
-b72(v213: i64):
-    v215 = int or i64 v209, v213
-    v216 = const i32 12
-    v217 = compare eq i32 v38, v216 : Dec
-    switch v217 { Yes => b73, No => b74 }
+    v213 = const 8388608
+    jump b72(v213)
+b72(v212: i64):
+    v214 = int or i64 v208, v212
+    v215 = const i32 12
+    v216 = compare eq i32 v36, v215 : Dec
+    switch v216 { Yes => b73, No => b74 }
 b73():
-    v218 = const 0
-    jump b75(v218)
+    v217 = const 0
+    jump b75(v217)
 b74():
-    v220 = const 16777216
-    jump b75(v220)
-b75(v219: i64):
-    v221 = int or i64 v215, v219
-    v222 = const i32 6
-    v223 = compare eq i32 v39, v222 : Dec
-    switch v223 { Yes => b76, No => b77 }
+    v219 = const 16777216
+    jump b75(v219)
+b75(v218: i64):
+    v220 = int or i64 v214, v218
+    v221 = const i32 6
+    v222 = compare eq i32 v37, v221 : Dec
+    switch v222 { Yes => b76, No => b77 }
 b76():
-    v224 = const 0
-    jump b78(v224)
+    v223 = const 0
+    jump b78(v223)
 b77():
-    v226 = const 33554432
-    jump b78(v226)
-b78(v225: i64):
-    v227 = int or i64 v221, v225
-    v228 = const i32 10
-    v229 = compare eq i32 v40, v228 : Dec
-    switch v229 { Yes => b79, No => b80 }
+    v225 = const 33554432
+    jump b78(v225)
+b78(v224: i64):
+    v226 = int or i64 v220, v224
+    v227 = const i32 10
+    v228 = compare eq i32 v38, v227 : Dec
+    switch v228 { Yes => b79, No => b80 }
 b79():
-    v230 = const 0
-    jump b81(v230)
+    v229 = const 0
+    jump b81(v229)
 b80():
-    v232 = const 67108864
-    jump b81(v232)
-b81(v231: i64):
-    v233 = int or i64 v227, v231
-    v234 = const 18446744073709551611
-    v235 = compare eq i64 v42, v234 : Dec
-    switch v235 { Yes => b82, No => b83 }
+    v231 = const 67108864
+    jump b81(v231)
+b81(v230: i64):
+    v232 = int or i64 v226, v230
+    v233 = const 18446744073709551611
+    v234 = compare eq i64 v40, v233 : Dec
+    switch v234 { Yes => b82, No => b83 }
 b82():
-    v236 = const 0
-    jump b84(v236)
+    v235 = const 0
+    jump b84(v235)
 b83():
-    v238 = const 134217728
-    jump b84(v238)
-b84(v237: i64):
-    v239 = int or i64 v233, v237
-    v240 = const i8 64
-    v241 = compare eq i8 v45, v240 : Dec
-    switch v241 { Yes => b85, No => b86 }
+    v237 = const 134217728
+    jump b84(v237)
+b84(v236: i64):
+    v238 = int or i64 v232, v236
+    v239 = const i8 64
+    v240 = compare eq i8 v43, v239 : Dec
+    switch v240 { Yes => b85, No => b86 }
 b85():
-    v242 = const 0
-    jump b87(v242)
+    v241 = const 0
+    jump b87(v241)
 b86():
-    v244 = const 268435456
-    jump b87(v244)
-b87(v243: i64):
-    v245 = int or i64 v239, v243
-    v246 = const i8 240
-    v247 = compare eq i8 v48, v246 : Dec
-    switch v247 { Yes => b88, No => b89 }
+    v243 = const 268435456
+    jump b87(v243)
+b87(v242: i64):
+    v244 = int or i64 v238, v242
+    v245 = const i8 240
+    v246 = compare eq i8 v46, v245 : Dec
+    switch v246 { Yes => b88, No => b89 }
 b88():
-    v248 = const 0
-    jump b90(v248)
+    v247 = const 0
+    jump b90(v247)
 b89():
-    v250 = const 536870912
-    jump b90(v250)
-b90(v249: i64):
-    v251 = int or i64 v245, v249
-    v252 = const i32 6
-    v253 = compare eq i32 v51, v252 : Dec
-    switch v253 { Yes => b91, No => b92 }
+    v249 = const 536870912
+    jump b90(v249)
+b90(v248: i64):
+    v250 = int or i64 v244, v248
+    v251 = const i32 6
+    v252 = compare eq i32 v49, v251 : Dec
+    switch v252 { Yes => b91, No => b92 }
 b91():
-    v254 = const 0
-    jump b93(v254)
+    v253 = const 0
+    jump b93(v253)
 b92():
-    v256 = const 1073741824
-    jump b93(v256)
-b93(v255: i64):
-    v257 = int or i64 v251, v255
-    return v257
+    v255 = const 1073741824
+    jump b93(v255)
+b93(v254: i64):
+    v256 = int or i64 v250, v254
+    v257 = call examples_dlanes_dfirst(v50)
+    v258 = const i32 7
+    v259 = compare eq i32 v257, v258 : Dec
+    switch v259 { Yes => b94, No => b95 }
+b94():
+    v260 = const 0
+    jump b96(v260)
+b95():
+    v262 = const 2147483648
+    jump b96(v262)
+b96(v261: i64):
+    v263 = int or i64 v256, v261
+    return v263
 }
 
 function examples_dlanes_dlisted(v0: i32) -> (i32x4) total {
 b0(v0: i32):
-    v1 = const i32 10
-    v2 = splat i32x4 v1
-    v3 = const 1
-    v4 = const i32 20
-    v5 = insert i32x4 v2, v3, v4
-    v6 = const 2
-    v7 = insert i32x4 v5, v6, v0
-    v8 = const 3
-    v9 = const i32 40
-    v10 = insert i32x4 v7, v8, v9
-    return v10
+    v1 = const i32x4 [10, 20, 10, 10]
+    v2 = const 2
+    v3 = insert i32x4 v1, v2, v0
+    v4 = const 3
+    v5 = const i32 40
+    v6 = insert i32x4 v3, v4, v5
+    return v6
+}
+
+function examples_dlanes_dstepped(v0: i32) -> (i32x4) total {
+b0(v0: i32):
+    v1 = splat i32x4 v0
+    v2 = const i32x4 [1, 2, 3, 4]
+    v3 = int add i32x4 v1, v2
+    return v3
 }
 
 function examples_dlanes_dfirst(v0: i32x4) -> (i32) total {

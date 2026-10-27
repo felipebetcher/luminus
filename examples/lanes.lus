@@ -6,6 +6,7 @@
 //   doubled    splat reduce_add    u16x8   the sum of a splat is a product
 //   masked     lt                  i32x4   a lane where a < b is all ones
 //   listed     a vector literal    u32x4   lane 2 of a literal is its item 2
+//   stepped    a vector constant   u32x4   lane 3 of x + steps is x + 4
 // `shl` and `shr` owe a fact of every lane, and `wrong` proves each with a
 // function of the lane.
 // Every other operation is used in `wrong`, on values no checker knows, and
@@ -76,6 +77,20 @@ listed = function (x: u32) -> (v: u32x4, third: Eq(lane(v, 2), nat(x))) {
     (v, third = .Refl)
 };
 
+// A vector literal of literals is a constant, emitted once into static data
+// (lang.md 2.15), and its lanes compute as a literal's do: lane 3 of the sum
+// is x + 4, modulo pow2 of the width.
+steps: u32x4 = [1, 2, 3, 4];
+
+stepped = function (x: u32)
+    -> (sum: u32x4, last: Eq(lane(sum, 3), rem(add(nat(x), 4), 4294967296))) {
+    (v, same = every) = splat(x, lanes = .X4);
+    (sum, same = each) = add_wrap(a = v, b = steps);
+    at = each(3, _);
+    l3 = every(3, _);
+    (sum)
+};
+
 // Lane 0, of the two types `wrong` reads.
 first = function (v: u32x4) -> u32 {
     (x = got) = extract(v, i = 0);
@@ -141,6 +156,7 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
     (x = byte) = extract(v = same_bytes, i = 5);
     (v = built) = listed(x);
     (x = third) = extract(v = built, i = 2);
+    (sum = moved) = stepped(x);
     match first(v = diff) == 4294967292 { .Yes { 0 } .No { 1 } }
         | match first(v = product) == 60 { .Yes { 0 } .No { 2 } }
         | match first(v = least) == 6 { .Yes { 0 } .No { 4 } }
@@ -172,6 +188,7 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
         | match bit_total == 64 { .Yes { 0 } .No { 268435456 } }
         | match byte == 240 { .Yes { 0 } .No { 536870912 } }
         | match third == 6 { .Yes { 0 } .No { 1073741824 } }
+        | match first(v = moved) == 7 { .Yes { 0 } .No { 2147483648 } }
 };
 
 main = function (host: Host) -> (host) {

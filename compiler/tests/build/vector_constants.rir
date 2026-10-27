@@ -1,0 +1,118 @@
+variant Dec { Yes; No; }
+symbol exit(int)
+data d0: i8x16 = { i8x16 [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] }
+
+function main_dmain() -> () {
+b0():
+    v0 = call main_dtop()
+    v1 = const i8 15
+    v2 = compare eq i8 v0, v1 : Dec
+    v3 = const 2
+    v4 = call main_dat_d2(v3)
+    v5 = const i32 3
+    v6 = compare eq i32 v4, v5 : Dec
+    switch v2 { Yes => b1, No => b2 }
+b1():
+    v7 = const 0
+    jump b3(v7)
+b2():
+    v9 = const 1
+    jump b3(v9)
+b3(v8: i64):
+    switch v6 { Yes => b4, No => b5 }
+b4():
+    v10 = const 0
+    jump b6(v10)
+b5():
+    v12 = const 2
+    jump b6(v12)
+b6(v11: i64):
+    v13 = int or i64 v8, v11
+    v14 = const 1
+    v15 = call main_dat_d2(v14)
+    v16 = const i32 8
+    v17 = compare eq i32 v15, v16 : Dec
+    switch v17 { Yes => b7, No => b8 }
+b7():
+    v18 = const 0
+    jump b9(v18)
+b8():
+    v20 = const 4
+    jump b9(v20)
+b9(v19: i64):
+    v21 = int or i64 v13, v19
+    v22 = const 2
+    v23 = call main_dat_d3(v22)
+    v24 = const i32 7
+    v25 = compare eq i32 v23, v24 : Dec
+    switch v25 { Yes => b10, No => b11 }
+b10():
+    v26 = const 0
+    jump b12(v26)
+b11():
+    v28 = const 8
+    jump b12(v28)
+b12(v27: i64):
+    v29 = int or i64 v21, v27
+    v30 = const i32 1
+    v31 = call main_dmixed(v30)
+    v32 = const i32 8
+    v33 = compare eq i32 v31, v32 : Dec
+    switch v33 { Yes => b13, No => b14 }
+b13():
+    v34 = const 0
+    jump b15(v34)
+b14():
+    v36 = const 16
+    jump b15(v36)
+b15(v35: i64):
+    v37 = int or i64 v29, v35
+    v38 = const 64
+    v39 = int or i64 v38, v37
+    callsymbol exit(v39)
+    unreachable
+}
+
+function main_dtop() -> (i8) total {
+b0():
+    v0 = data d0
+    v1 = load v0 : i8x16
+    v2 = const 15
+    v3 = extract i8x16 v1, v2
+    return v3
+}
+
+function main_dat_d2(v0: i64) -> (i32) total {
+b0(v0: i64):
+    v1 = const i32x4 [7, 8, 3, 4]
+    v2 = extract i32x4 v1, v0
+    return v2
+}
+
+function main_dat_d3(v0: i64) -> (i32) total {
+b0(v0: i64):
+    v1 = const i32x4 [5, 6, 7, 8]
+    v2 = extract i32x4 v1, v0
+    return v2
+}
+
+function main_dmixed(v0: i32) -> (i32) total {
+b0(v0: i32):
+    v1 = const i32x4 [7, 2, 3, 4]
+    v2 = splat i32x4 v0
+    v3 = const 1
+    v4 = const i32 0
+    v5 = insert i32x4 v2, v3, v4
+    v6 = const 2
+    v7 = const i32 0
+    v8 = insert i32x4 v5, v6, v7
+    v9 = const 3
+    v10 = const i32 0
+    v11 = insert i32x4 v8, v9, v10
+    v12 = int add i32x4 v11, v1
+    v13 = const 0
+    v14 = extract i32x4 v12, v13
+    return v14
+}
+
+main = main_dmain
