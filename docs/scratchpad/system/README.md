@@ -348,11 +348,102 @@ Found while building:
 
 1. LUS7001 again, in a recursive lemma whose branches hold many decided
    holes (`length_below_spec` written in one body); the same proof split
-   into one lemma per branch passes both checkers. Reproduction kept as
-   `lus7001_length_below.lus` in the session's scratchpad, not in git.
+   into one lemma per branch passes both checkers. The kernel says "the
+   type of this term is not the type its place asks for". This file shows
+   it against `std/` at fc659fc, checked with `lus check --root std=std`:
+
+   ```
+   (length_below) = std.floats;
+   (pow2_pos, pow2_add, mul_lt_cancel) = std.rounding;
+   pub length_below_spec = function (k: Nat, n: Nat, some: Lt(0, n), fits: Lt(n, pow2(pow2(k)))) -> (
+       below: Lt(n, pow2(length_below(k, n))),
+       above: Le(pow2(length_below(k, n)), mul(2, n)),
+   ) {
+       match k {
+           .Zero {
+               match n {
+                   .Zero { absurd() }
+                   .Succ(n1) {
+                       match n1 {
+                           .Zero { (_, _) }
+                           .Succ(n2) { absurd() }
+                       }
+                   }
+               }
+           }
+           .Succ(k1) {
+               H = pow2(pow2(k1));
+               split = div_rem(H, pow2_pos(pow2(k1)), a = n);
+               square = pow2_add(pow2(k1), pow2(k1));
+               match div(n, H) {
+                   .Zero {
+                       rest = self(k1, n, some, _);
+                       // length_below(k, n) is a match on div(n, H), which the
+                       // checker does not take apart where it is no constructor.
+                       none: Eq(div(n, H), 0) = _;
+                       step: Eq(length_below(.Succ(k1), n), length_below(k1, n)) = cong(
+                           0 function (h: Nat) -> Nat {
+                               match h {
+                                   .Zero { length_below(k1, n) }
+                                   .Succ(_) { add(pow2(k1), length_below(k1, h)) }
+                               }
+                           },
+                           none,
+                       );
+                       power = cong(function (m) { pow2(m) }, step);
+                       (_, _)
+                   }
+                   .Succ(h1) {
+                       high = div(n, H);
+                       small: Lt(mul(high, H), mul(H, H)) = _;
+                       turn = mul_comm(high, H);
+                       under = mul_lt_cancel(high, H, H, small);
+                       rest = self(k1, high, _, under);
+                       Lh = length_below(k1, high);
+                       known: Eq(div(n, H), .Succ(h1)) = _;
+                       step: Eq(length_below(.Succ(k1), n), add(pow2(k1), Lh)) = trans(
+                           cong(
+                           0 function (h: Nat) -> Nat {
+                               match h {
+                                   .Zero { length_below(k1, n) }
+                                   .Succ(_) { add(pow2(k1), length_below(k1, h)) }
+                               }
+                           },
+                           known,
+                       ),
+                           cong(function (h) { add(pow2(k1), length_below(k1, h)) }, sym(known)),
+                       );
+                       power = cong(function (m) { pow2(m) }, step);
+                       whole = pow2_add(pow2(k1), Lh);
+                       up = mul_le_left(H, rest.below);
+                       down = mul_le_left(H, rest.above);
+                       twice = mul_assoc(2, high, H);
+                       flip = mul_comm(pow2(Lh), H);
+                       (_, _)
+                   }
+               }
+           }
+       }
+   };
+   ```
+
 2. LUS7001, "a class written on a type does not fit": a local `0
    function` lambda bound to a name and passed to `cong` (finding 13
-   above); inline it.
+   above). The same lambda written inline as the argument passes both.
+   This file, with no import, shows it:
+
+   ```
+   pub step = function (n: Nat, k: Nat, at: Eq(n, 0)) -> Eq(match n { .Zero { k } .Succ(_) { 0 } }, k) {
+       pick = 0 function (h: Nat) -> Nat {
+           match h {
+               .Zero { k }
+               .Succ(_) { 0 }
+           }
+       };
+       cong(pick, at)
+   };
+   ```
+
 3. A function recursing by an inferred measure (through `Acc`) cannot be
    unfolded on a variable: `length_of` was rewritten with a fuel.
 4. Inside `match precision`, a term `mul(LITERAL, x)`, `add(LITERAL, x)` or
