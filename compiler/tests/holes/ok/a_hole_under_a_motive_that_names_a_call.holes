@@ -1,6 +1,6 @@
 hole compiler/tests/holes/ok/a_hole_under_a_motive_that_names_a_call/main.lus:13:20
-  goal Le(length(Nil), length(Nil))
-  hypothesis the hypothesis of the branch `.Nil` at line 13: Eq(drop(count, items), Nil)
+  goal Le(length([]), length([]))
+  hypothesis the hypothesis of the branch `.Nil` at line 13: Eq(drop(count, items), [])
   decided
 hole compiler/tests/holes/ok/a_hole_under_a_motive_that_names_a_call/main.lus:14:33
   goal Le(length(tail), length(Cons(head, tail)))

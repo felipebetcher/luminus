@@ -3224,6 +3224,180 @@
                       (name c))))
                 (tail
                   (hole))))))))))
+(def (pub) mul_swap
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder c
+      (type
+        (name Nat)))
+    (binder d
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name mul)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name a))
+                (arg
+                  (name b))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name c))
+                (arg
+                  (name d))))))
+        (arg
+          (call
+            (name mul)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name a))
+                (arg
+                  (name c))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name b))
+                (arg
+                  (name d))))))))
+    (body
+      (block
+        (let
+          (name one)
+          (call
+            (name mul_assoc)
+            (arg
+              (name a))
+            (arg
+              (name b))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name c))
+                (arg
+                  (name d))))))
+        (let
+          (name two)
+          (call
+            (name mul_assoc)
+            (arg
+              (name b))
+            (arg
+              (name c))
+            (arg
+              (name d))))
+        (let
+          (name three)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name k))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name mul)
+                        (arg
+                          (name k))
+                        (arg
+                          (name d))))))))
+            (arg
+              (call
+                (name mul_comm)
+                (arg
+                  (name b))
+                (arg
+                  (name c))))))
+        (let
+          (name four)
+          (call
+            (name mul_assoc)
+            (arg
+              (name c))
+            (arg
+              (name b))
+            (arg
+              (name d))))
+        (let
+          (name five)
+          (call
+            (name mul_assoc)
+            (arg
+              (name a))
+            (arg
+              (name c))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name b))
+                (arg
+                  (name d))))))
+        (let
+          (name six)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name k))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name mul)
+                        (arg
+                          (name a))
+                        (arg
+                          (name k))))))))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (call
+                    (name sym)
+                    (arg
+                      (name two))))
+                (arg
+                  (call
+                    (name trans)
+                    (arg
+                      (name three))
+                    (arg
+                      (name four))))))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (name one))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (name six))
+                (arg
+                  (call
+                    (name sym)
+                    (arg
+                      (name five))))))))))))
 (def (pub) mul_le_left
   (function
     (binder a

@@ -170,7 +170,7 @@ fn a_local_array_holds_its_cells_and_is_read_at_an_index() {
     );
     assert!(
         out.dump
-            .contains("Init(Array(u64, 2), contents(u64, Cons(u64, 3, Cons(u64, 4, Nil(u64)))))"),
+            .contains("Init(Array(u64, 2), contents(u64, [3, 4]))"),
         "{}",
         out.dump
     );

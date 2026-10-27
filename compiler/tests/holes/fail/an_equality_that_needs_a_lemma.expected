@@ -1,10 +1,10 @@
-error[LUS3002]: an equality hole fails: this hole has to prove `append(items, Nil)` equal to `items`
+error[LUS3002]: an equality hole fails: this hole has to prove `append(items, [])` equal to `items`
   --> compiler/tests/holes/fail/an_equality_that_needs_a_lemma/main.lus:11:5
    |
 11 |     _   //~ ERROR LUS3002
    |     ^
-   = left: append(items, Nil)
+   = left: append(items, [])
    = right: items
    = hypotheses: 
-   = difference: at = the whole type, left = match items { .Nil { Nil } .Cons(head, tail) { Cons(head, append(tail, Nil)) } }, right = items
+   = difference: at = the whole type, left = match items { .Nil { [] } .Cons(head, tail) { Cons(head, append(tail, [])) } }, right = items
 1 error

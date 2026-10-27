@@ -77,7 +77,7 @@ fn the_items_are_the_values_of_the_full_cells_of_a_local_array() {
     ));
     assert!(
         out.dump
-            .contains("first(2, Cons(u64, a, Cons(u64, b, Nil(u64))),"),
+            .contains("first(2, [a, b],"),
         "{}",
         out.dump
     );

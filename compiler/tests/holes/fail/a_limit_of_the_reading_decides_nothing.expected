@@ -22,6 +22,6 @@ error[LUS9002]: a term is too deep for the checker: a limit of the checker kept 
 48 |     _   //~ ERROR LUS9002
    |     ^
    = goal: Eq(deep(items), 20000)
-note: the value of `deep(Cons(1, Nil))` goes deeper than the checker goes, so it was not read as a number
+note: the value of `deep([1])` goes deeper than the checker goes, so it was not read as a number
   --> compiler/tests/holes/fail/a_limit_of_the_reading_decides_nothing/main.lus:48:5
 3 errors

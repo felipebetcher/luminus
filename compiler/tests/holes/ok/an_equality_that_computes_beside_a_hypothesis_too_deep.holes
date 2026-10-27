@@ -1,4 +1,4 @@
 hole compiler/tests/holes/ok/an_equality_that_computes_beside_a_hypothesis_too_deep/main.lus:17:5
-  goal Eq(append(Cons(x, Nil), r), Cons(x, r))
+  goal Eq(append([x], r), Cons(x, r))
   hypothesis big: Eq(other, replicate(16384, 0))
   decided

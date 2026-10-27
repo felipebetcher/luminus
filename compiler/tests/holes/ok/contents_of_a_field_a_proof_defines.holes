@@ -4,6 +4,6 @@ hole compiler/tests/holes/ok/contents_of_a_field_a_proof_defines/main.lus:17:40
   hypothesis the hypothesis of the branch `(count, items = items)` at line 15: Eq((7), (count))
   decided
 hole compiler/tests/holes/ok/contents_of_a_field_a_proof_defines/main.lus:25:40
-  goal Eq(Cons(1, Cons(2, Cons(3, Cons(4, Nil)))), Cons(1, Cons(2, Cons(3, Cons(4, Nil)))))
+  goal Eq([1, 2, 3, 4], Cons(1, Cons(2, Cons(3, Cons(4, Nil)))))
   hypothesis same: Eq((7), (7))
   decided

@@ -1,0 +1,845 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name f64))
+    (field_pat
+      (name bits_of))
+    (field_pat
+      (name value))
+    (field_pat
+      (name Finite))
+    (field_pat
+      (name from_bits))
+    (field_pat
+      (name sum))
+    (field_pat
+      (name difference))
+    (field_pat
+      (name fused_multiply_add))
+    (field_pat
+      (name is_nan))
+    (field_pat
+      (name is_infinite))
+    (field_pat
+      (name round))
+    (field_pat
+      (name Mode)))
+  (path
+    (name std)
+    floats))
+(let
+  (tuple
+    (field_pat
+      (name Rat))
+    (field_pat
+      (name RatLe))
+    (field_pat
+      (name rat_abs))
+    (field_pat
+      (name rat_sub))
+    (field_pat
+      (name rat_add))
+    (field_pat
+      (name rat_mul))
+    (field_pat
+      (name rat_fraction))
+    (field_pat
+      (name int_rat)))
+  (path
+    (name std)
+    rationals))
+(let
+  (tuple
+    (field_pat
+      (name unit_roundoff))
+    (field_pat
+      (name class_finite))
+    (field_pat
+      (name finite_of_class))
+    (field_pat
+      (name sum_error_relative))
+    (field_pat
+      (name sterbenz))
+    (field_pat
+      (name fused_rounded)))
+  (path
+    (name std)
+    rounding))
+(def bounded
+  (function
+    (binder a
+      (type
+        (name f64)))
+    (binder b
+      (type
+        (name f64)))
+    (binder finite_a
+      (type
+        (call
+          (name Finite)
+          (arg
+            (ctor Double))
+          (arg
+            (call
+              (name bits_of)
+              (arg
+                (name a)))))))
+    (binder finite_b
+      (type
+        (call
+          (name Finite)
+          (arg
+            (ctor Double))
+          (arg
+            (call
+              (name bits_of)
+              (arg
+                (name b)))))))
+    (result
+      (name f64))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat result
+              (name r))
+            (field_pat same
+              (name same)))
+          (call
+            (name sum)
+            (arg
+              (name a))
+            (arg
+              (name b))))
+        (tail
+          (match
+            (call
+              (name is_nan)
+              (arg x
+                (name r)))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (name r))))
+            (branch
+              (ctor No
+                (fields
+                  (field_pat refutation
+                    (name nan))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (name is_infinite)
+                      (arg x
+                        (name r)))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (name r))))
+                    (branch
+                      (ctor No
+                        (fields
+                          (field_pat refutation
+                            (name infinite))))
+                      (block
+                        (let
+                          (name finite)
+                          (call
+                            (name finite_of_class)
+                            (arg
+                              (ctor Double))
+                            (arg
+                              (call
+                                (name bits_of)
+                                (arg
+                                  (name r))))
+                            (arg
+                              (name nan))
+                            (arg
+                              (name infinite))))
+                        (let
+                          (name exact)
+                          (call
+                            (name rat_add)
+                            (arg
+                              (call
+                                (name value)
+                                (arg
+                                  (ctor Double))
+                                (arg
+                                  (call
+                                    (name bits_of)
+                                    (arg
+                                      (name a))))))
+                            (arg
+                              (call
+                                (name value)
+                                (arg
+                                  (ctor Double))
+                                (arg
+                                  (call
+                                    (name bits_of)
+                                    (arg
+                                      (name b))))))))
+                        (let
+                          (name error)
+                          (type
+                            (call
+                              (name RatLe)
+                              (arg
+                                (call
+                                  (name rat_abs)
+                                  (arg
+                                    (call
+                                      (name rat_sub)
+                                      (arg
+                                        (call
+                                          (name value)
+                                          (arg
+                                            (ctor Double))
+                                          (arg
+                                            (call
+                                              (name bits_of)
+                                              (arg
+                                                (name r))))))
+                                      (arg
+                                        (name exact))))))
+                              (arg
+                                (call
+                                  (name rat_mul)
+                                  (arg
+                                    (call
+                                      (name rat_abs)
+                                      (arg
+                                        (name exact))))
+                                  (arg
+                                    (call
+                                      (name unit_roundoff)
+                                      (arg
+                                        (ctor Double))))))))
+                          (call
+                            (name sum_error_relative)
+                            (arg
+                              (name a))
+                            (arg
+                              (name b))
+                            (arg
+                              (name r))
+                            (arg
+                              (name same))
+                            (arg
+                              (name finite_a))
+                            (arg
+                              (name finite_b))
+                            (arg
+                              (name finite))))
+                        (tail
+                          (name r))))))))))))))
+(def cancelled
+  (function
+    (binder a
+      (type
+        (name f64)))
+    (binder b
+      (type
+        (name f64)))
+    (binder finite_a
+      (type
+        (call
+          (name Finite)
+          (arg
+            (ctor Double))
+          (arg
+            (call
+              (name bits_of)
+              (arg
+                (name a)))))))
+    (binder finite_b
+      (type
+        (call
+          (name Finite)
+          (arg
+            (ctor Double))
+          (arg
+            (call
+              (name bits_of)
+              (arg
+                (name b)))))))
+    (binder low
+      (type
+        (call
+          (name RatLe)
+          (arg
+            (call
+              (name rat_mul)
+              (arg
+                (call
+                  (name value)
+                  (arg
+                    (ctor Double))
+                  (arg
+                    (call
+                      (name bits_of)
+                      (arg
+                        (name b))))))
+              (arg
+                (call
+                  (name rat_fraction)
+                  (arg
+                    (number 1))
+                  (arg
+                    (number 2))))))
+          (arg
+            (call
+              (name value)
+              (arg
+                (ctor Double))
+              (arg
+                (call
+                  (name bits_of)
+                  (arg
+                    (name a)))))))))
+    (binder high
+      (type
+        (call
+          (name RatLe)
+          (arg
+            (call
+              (name value)
+              (arg
+                (ctor Double))
+              (arg
+                (call
+                  (name bits_of)
+                  (arg
+                    (name a))))))
+          (arg
+            (call
+              (name rat_mul)
+              (arg
+                (call
+                  (name value)
+                  (arg
+                    (ctor Double))
+                  (arg
+                    (call
+                      (name bits_of)
+                      (arg
+                        (name b))))))
+              (arg
+                (call
+                  (name int_rat)
+                  (arg
+                    (number 2)))))))))
+    (result
+      (tuple_type
+        (binder r
+          (type
+            (name f64)))
+        (binder exact
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name value)
+                  (arg
+                    (ctor Double))
+                  (arg
+                    (call
+                      (name bits_of)
+                      (arg
+                        (name r))))))
+              (arg
+                (call
+                  (name rat_sub)
+                  (arg
+                    (call
+                      (name value)
+                      (arg
+                        (ctor Double))
+                      (arg
+                        (call
+                          (name bits_of)
+                          (arg
+                            (name a))))))
+                  (arg
+                    (call
+                      (name value)
+                      (arg
+                        (ctor Double))
+                      (arg
+                        (call
+                          (name bits_of)
+                          (arg
+                            (name b)))))))))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat result
+              (name r))
+            (field_pat same
+              (name same)))
+          (call
+            (name difference)
+            (arg
+              (name a))
+            (arg
+              (name b))))
+        (tail
+          (tuple
+            (arg
+              (name r))
+            (arg exact
+              (path
+                (call
+                  (name sterbenz)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b))
+                  (arg
+                    (name r))
+                  (arg
+                    (name same))
+                  (arg
+                    (name finite_a))
+                  (arg
+                    (name finite_b))
+                  (arg
+                    (name low))
+                  (arg
+                    (name high)))
+                value))))))))
+(def once
+  (function
+    (binder a
+      (type
+        (name f64)))
+    (binder b
+      (type
+        (name f64)))
+    (binder c
+      (type
+        (name f64)))
+    (binder finite_a
+      (type
+        (call
+          (name Finite)
+          (arg
+            (ctor Double))
+          (arg
+            (call
+              (name bits_of)
+              (arg
+                (name a)))))))
+    (binder finite_b
+      (type
+        (call
+          (name Finite)
+          (arg
+            (ctor Double))
+          (arg
+            (call
+              (name bits_of)
+              (arg
+                (name b)))))))
+    (binder finite_c
+      (type
+        (call
+          (name Finite)
+          (arg
+            (ctor Double))
+          (arg
+            (call
+              (name bits_of)
+              (arg
+                (name c)))))))
+    (result
+      (tuple_type
+        (binder r
+          (type
+            (name f64)))
+        (binder rounded
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name value)
+                  (arg
+                    (ctor Double))
+                  (arg
+                    (call
+                      (name bits_of)
+                      (arg
+                        (name r))))))
+              (arg
+                (call
+                  (name value)
+                  (arg
+                    (ctor Double))
+                  (arg
+                    (call
+                      (name round)
+                      (arg
+                        (ctor Double))
+                      (arg
+                        (ctor Nearest))
+                      (arg
+                        (call
+                          (name rat_add)
+                          (arg
+                            (call
+                              (name rat_mul)
+                              (arg
+                                (call
+                                  (name value)
+                                  (arg
+                                    (ctor Double))
+                                  (arg
+                                    (call
+                                      (name bits_of)
+                                      (arg
+                                        (name a))))))
+                              (arg
+                                (call
+                                  (name value)
+                                  (arg
+                                    (ctor Double))
+                                  (arg
+                                    (call
+                                      (name bits_of)
+                                      (arg
+                                        (name b))))))))
+                          (arg
+                            (call
+                              (name value)
+                              (arg
+                                (ctor Double))
+                              (arg
+                                (call
+                                  (name bits_of)
+                                  (arg
+                                    (name c)))))))))))))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat result
+              (name r))
+            (field_pat same
+              (name same)))
+          (call
+            (name fused_multiply_add)
+            (arg
+              (name a))
+            (arg
+              (name b))
+            (arg
+              (name c))))
+        (tail
+          (tuple
+            (arg
+              (name r))
+            (arg rounded
+              (call
+                (name fused_rounded)
+                (arg
+                  (name a))
+                (arg
+                  (name b))
+                (arg
+                  (name c))
+                (arg
+                  (name r))
+                (arg
+                  (name same))
+                (arg
+                  (name finite_a))
+                (arg
+                  (name finite_b))
+                (arg
+                  (name finite_c))))))))))
+(def finite
+  (function
+    (binder x
+      (type
+        (name f64)))
+    (result
+      (call
+        (name Dec)
+        (arg
+          (call
+            (name Finite)
+            (arg
+              (ctor Double))
+            (arg
+              (call
+                (name bits_of)
+                (arg
+                  (name x))))))))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name is_nan)
+              (arg
+                (name x)))
+            (branch
+              (ctor Yes
+                (fields
+                  (field_pat proof
+                    (name nan))))
+              (block
+                (tail
+                  (call
+                    (ctor No)
+                    (arg refutation
+                      (lambda
+                        (field_pat
+                          (name own))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (path
+                                  (call
+                                    (name class_finite)
+                                    (arg
+                                      (ctor Double))
+                                    (arg
+                                      (call
+                                        (name bits_of)
+                                        (arg
+                                          (name x))))
+                                    (arg
+                                      (name own)))
+                                  nan)
+                                (arg
+                                  (name nan))))))))))))
+            (branch
+              (ctor No
+                (fields
+                  (field_pat refutation
+                    (name nan))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (name is_infinite)
+                      (arg
+                        (name x)))
+                    (branch
+                      (ctor Yes
+                        (fields
+                          (field_pat proof
+                            (name infinite))))
+                      (block
+                        (tail
+                          (call
+                            (ctor No)
+                            (arg refutation
+                              (lambda
+                                (field_pat
+                                  (name own))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (path
+                                          (call
+                                            (name class_finite)
+                                            (arg
+                                              (ctor Double))
+                                            (arg
+                                              (call
+                                                (name bits_of)
+                                                (arg
+                                                  (name x))))
+                                            (arg
+                                              (name own)))
+                                          infinite)
+                                        (arg
+                                          (name infinite))))))))))))
+                    (branch
+                      (ctor No
+                        (fields
+                          (field_pat refutation
+                            (name infinite))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Yes)
+                            (arg proof
+                              (call
+                                (name finite_of_class)
+                                (arg
+                                  (ctor Double))
+                                (arg
+                                  (call
+                                    (name bits_of)
+                                    (arg
+                                      (name x))))
+                                (arg
+                                  (name nan))
+                                (arg
+                                  (name infinite))))))))))))))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (name words)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u64))
+              (arg
+                (number 3))))
+          (list
+            (number 4613937818241073152)
+            (number 4611686018427387904)
+            (number 4591870180066957722)))
+        (let
+          (tuple
+            (field_pat x
+              (name a)))
+          (call
+            (name from_bits)
+            (arg bits
+              (index
+                (name words)
+                (number 0)))
+            (arg precision
+              (ctor Double))))
+        (let
+          (tuple
+            (field_pat x
+              (name b)))
+          (call
+            (name from_bits)
+            (arg bits
+              (index
+                (name words)
+                (number 1)))
+            (arg precision
+              (ctor Double))))
+        (let
+          (tuple
+            (field_pat x
+              (name c)))
+          (call
+            (name from_bits)
+            (arg bits
+              (index
+                (name words)
+                (number 2)))
+            (arg precision
+              (ctor Double))))
+        (expr
+          (match
+            (call
+              (name finite)
+              (arg x
+                (name a)))
+            (branch
+              (ctor Yes
+                (fields
+                  (field_pat proof
+                    (name finite_a))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (name finite)
+                      (arg x
+                        (name b)))
+                    (branch
+                      (ctor Yes
+                        (fields
+                          (field_pat proof
+                            (name finite_b))))
+                      (block
+                        (tail
+                          (match
+                            (call
+                              (name finite)
+                              (arg x
+                                (name c)))
+                            (branch
+                              (ctor Yes
+                                (fields
+                                  (field_pat proof
+                                    (name finite_c))))
+                              (block
+                                (let
+                                  (name total)
+                                  (call
+                                    (name bounded)
+                                    (arg
+                                      (name a))
+                                    (arg
+                                      (name b))))
+                                (let
+                                  (tuple
+                                    (field_pat r
+                                      (name fused)))
+                                  (call
+                                    (name once)
+                                    (arg
+                                      (name a))
+                                    (arg
+                                      (name b))
+                                    (arg
+                                      (name c))))
+                                (expr
+                                  (call
+                                    (name puts)
+                                    (arg text
+                                      (str "computed with their proofs"))))))
+                            (branch
+                              (ctor No)
+                              (block
+                                (expr
+                                  (call
+                                    (name puts)
+                                    (arg text
+                                      (str "not finite"))))))))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (expr
+                          (call
+                            (name puts)
+                            (arg text
+                              (str "not finite"))))))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "not finite"))))))))))))

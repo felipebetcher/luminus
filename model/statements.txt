@@ -114,8 +114,10 @@ numbers.v with_address_spec f490e04051bb29dd
 numbers.v with_address_with_address 478a05251b98c6d9
 rounding.v difference_outcome_spec 4591b85e2af75d17
 rounding.v fused_outcome_spec 9c8d06d21258d256
+rounding.v isqrt_spec 8b4c758e283596fa
 rounding.v product_outcome_spec 691fac4b338389df
 rounding.v quotient_outcome_spec e98f47af7969847a
+rounding.v root_bits_spec 51fc82b86f70d10c
 rounding.v root_outcome_spec 58964ee06fae1824
 rounding.v sum_outcome_spec 928944d60843f4a5
 simd.v lane_bound 0b36b56da72bf767

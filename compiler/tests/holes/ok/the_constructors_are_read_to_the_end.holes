@@ -14,8 +14,8 @@ hole compiler/tests/holes/ok/the_constructors_are_read_to_the_end/main.lus:36:6
   hypothesis k3: Eq(z3, Cons(0, z4))
   hypothesis h4: Eq(y4, Cons(0, y5))
   hypothesis k4: Eq(z4, Cons(0, z5))
-  hypothesis h5: Eq(y5, Cons(a, Nil))
-  hypothesis k5: Eq(z5, Cons(b, Nil))
+  hypothesis h5: Eq(y5, [a])
+  hypothesis k5: Eq(z5, [b])
   decided
 hole compiler/tests/holes/ok/the_constructors_are_read_to_the_end/main.lus:36:9
   goal Le(nat(a), nat(b))
@@ -29,6 +29,6 @@ hole compiler/tests/holes/ok/the_constructors_are_read_to_the_end/main.lus:36:9
   hypothesis k3: Eq(z3, Cons(0, z4))
   hypothesis h4: Eq(y4, Cons(0, y5))
   hypothesis k4: Eq(z4, Cons(0, z5))
-  hypothesis h5: Eq(y5, Cons(a, Nil))
-  hypothesis k5: Eq(z5, Cons(b, Nil))
+  hypothesis h5: Eq(y5, [a])
+  hypothesis k5: Eq(z5, [b])
   decided

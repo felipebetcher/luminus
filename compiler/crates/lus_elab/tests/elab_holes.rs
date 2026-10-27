@@ -1020,7 +1020,7 @@ pub same = function (items: List(u64)) -> Eq(append(items, .Nil), items) {
 };
 ");
     assert_eq!(out.only().code.to_string(), "LUS3002");
-    assert_eq!(out.field("left"), "append(items, Nil)");
+    assert_eq!(out.field("left"), "append(items, [])");
     assert_eq!(out.field("right"), "items");
     let text = out.field("difference");
     assert!(text.contains("at = "), "{text}");

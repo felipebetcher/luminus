@@ -59,6 +59,7 @@ std/prelude.lus
   mul_add_left: erased
   mul_add_right: erased
   mul_assoc: erased
+  mul_swap: erased
   mul_le_left: erased
   mul_lt_left: erased
   mul_le_cancel: erased

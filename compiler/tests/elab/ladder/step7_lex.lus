@@ -711,6 +711,17 @@ pub mul_assoc = function (a: Nat, b: Nat, c: Nat) -> Eq(mul(mul(a, b), c), mul(a
     }
 };
 
+// (ab)(cd) = (ac)(bd).
+pub mul_swap = function (a: Nat, b: Nat, c: Nat, d: Nat) -> Eq(mul(mul(a, b), mul(c, d)), mul(mul(a, c), mul(b, d))) {
+    one = mul_assoc(a, b, mul(c, d));
+    two = mul_assoc(b, c, d);
+    three = cong(function (k) { mul(k, d) }, mul_comm(b, c));
+    four = mul_assoc(c, b, d);
+    five = mul_assoc(a, c, mul(b, d));
+    six = cong(function (k) { mul(a, k) }, trans(sym(two), trans(three, four)));
+    trans(one, trans(six, sym(five)))
+};
+
 // A product by more grows with it.
 pub mul_le_left = function (a: Nat, b: Nat, c: Nat, le: Le(a, b)) -> Le(mul(a, c), mul(b, c)) {
     match le {

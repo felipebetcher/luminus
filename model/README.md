@@ -28,6 +28,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
 | `widths.v` | The integers of every sign and width, the operations of `machine.lus` as programs over the pure operators of the machine, and the bytes of an integer. |
 | `floats.v` | The floats of both precisions as the words of their bits, the operations of `floats.lus` as programs over the pure operators of the machine, and the functions of `floats.lus` that their statements name. |
+| `rounding.v` | The value of a float and its rounding, as `floats.lus` writes them, and the outcome of each operation of arithmetic of `floats.lus`, held against Flocq. |
 | `simd.v` | The vectors of machine integers as their lanes, the operations of `simd.lus` as programs over the pure operators of the machine, lane by lane, the loads and the stores of lanes in the cells of an array, the functions of `simd.lus` that their statements name, and the bytes of a vector. |
 | `std/memory.v` | `retype`: the same address at another type, its three laws, and `at_cell` over it. |
 | `std/parts.v` | `Part` and its functions, as `memory.lus` writes them, and its reading as a `Qp`: a bijection that agrees with the functions and the orders. |
@@ -79,12 +80,12 @@ read again against its extern and the file is written again with
 | `device.lus` | 2 | | | 2 | 2 | | |
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
-| `machine.lus` | 32 | 3 | | 29 | 29 | | |
-| `floats.lus` | 18 | 2 | | 16 | 16 | | |
+| `machine.lus` | 45 | 3 | | 42 | 42 | | |
+| `floats.lus` | 24 | 2 | | 22 | 16 | 6 | |
 | `simd.lus` | 39 | 2 | | 37 | 37 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
 | `system.lus` | 21 | | | 21 | | | 21 |
-| all | 283 | 50 | 1 | 232 | 211 | | 21 |
+| all | 302 | 50 | 1 | 251 | 224 | 6 | 21 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -1977,6 +1978,28 @@ What each row says, where the name does not:
   `leading_zeros_ctlz`, and a word that is not zero is below 2 to that
   count (`ctlz_lt`), so the digits kept are at most `2 ^ (fraction_bits +
   1)` and the bits are below 2 to the width.
+
+`rounding.v` proves the arithmetic of `floats.lus` against Flocq. The
+machine has no float, and LLVM states `fadd`, `fsub`, `fmul`, `fdiv`,
+`llvm.sqrt` and `llvm.fma` with no flag as the operations of IEEE-754 in
+its default environment, to the nearest with ties to even. So the program
+of each extern is Flocq's operation on the floats the bits of its operands
+decode to, and its lemma says that the outcome the library writes is
+`Gives` of the bits of that float, for any NaN Flocq gives. Each is
+**less**: a lemma on the bits, not on a program of the machine, which
+stands on that reading of the instruction. `difference` is the sum with
+the sign bit of `b` flipped, as LLVM states `fsub`. The functions of
+`floats.lus` the outcomes name are written again over `Z`, line against
+line, for any format Flocq's `Bits` takes; `value` is `B2R` of the float
+the bits decode to. These lemmas rest on the axioms of the real numbers
+of Rocq's library, as Flocq does.
+
+| Extern | Lemma | File |
+|---|---|---|
+| `sum`, `difference` | `sum_outcome_spec`, `difference_outcome_spec` | `rounding.v` |
+| `product`, `quotient` | `product_outcome_spec`, `quotient_outcome_spec` | `rounding.v` |
+| `square_root` | `root_outcome_spec`, over `root_bits_spec` and `isqrt_spec` | `rounding.v` |
+| `fused_multiply_add` | `fused_outcome_spec` | `rounding.v` |
 
 ## The vectors of machine integers
 

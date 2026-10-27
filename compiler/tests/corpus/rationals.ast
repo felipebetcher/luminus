@@ -9671,3 +9671,3634 @@
                   (name pz))))
             (arg
               (name cross))))))))
+(def (pub) rat_top_neg
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_top)
+            (arg
+              (call
+                (name rat_neg)
+                (arg
+                  (name x))))))
+        (arg
+          (call
+            (name int_neg)
+            (arg
+              (call
+                (name rat_top)
+                (arg
+                  (name x))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Pos
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (hole))))))))))
+(def (pub) rat_bottom_neg
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_bottom)
+            (arg
+              (call
+                (name rat_neg)
+                (arg
+                  (name x))))))
+        (arg
+          (call
+            (name rat_bottom)
+            (arg
+              (name x))))))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Pos
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def (pub) rat_neg_neg
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_neg)
+            (arg
+              (call
+                (name rat_neg)
+                (arg
+                  (name x))))))
+        (arg
+          (name x))))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Pos
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def (pub) rat_fraction_neg
+  (function
+    (binder n
+      (type
+        (name Int)))
+    (binder d
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_neg)
+            (arg
+              (call
+                (name rat_fraction)
+                (arg
+                  (name n))
+                (arg
+                  (name d))))))
+        (arg
+          (call
+            (name rat_fraction)
+            (arg
+              (call
+                (name int_neg)
+                (arg
+                  (name n))))
+            (arg
+              (name d))))))
+    (body
+      (block
+        (tail
+          (match
+            (name n)
+            (branch
+              (ctor NonNeg
+                (fields
+                  (field_pat
+                    (name a))))
+              (block
+                (tail
+                  (match
+                    (name a)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name a1))))
+                      (block
+                        (tail
+                          (ctor Refl))))))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def (pub) rat_abs_neg
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_abs)
+            (arg
+              (call
+                (name rat_neg)
+                (arg
+                  (name x))))))
+        (arg
+          (call
+            (name rat_abs)
+            (arg
+              (name x))))))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Pos
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def (pub) rat_mul_neg
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (binder y
+      (type
+        (name Rat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_mul)
+            (arg
+              (call
+                (name rat_neg)
+                (arg
+                  (name x))))
+            (arg
+              (name y))))
+        (arg
+          (call
+            (name rat_neg)
+            (arg
+              (call
+                (name rat_mul)
+                (arg
+                  (name x))
+                (arg
+                  (name y))))))))
+    (body
+      (block
+        (let
+          (name tx)
+          (call
+            (name rat_top)
+            (arg
+              (name x))))
+        (let
+          (name ty)
+          (call
+            (name rat_top)
+            (arg
+              (name y))))
+        (let
+          (name bx)
+          (call
+            (name rat_bottom)
+            (arg
+              (name x))))
+        (let
+          (name by)
+          (call
+            (name rat_bottom)
+            (arg
+              (name y))))
+        (let
+          (name zero)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name int_add)
+                  (arg
+                    (name tx))
+                  (arg
+                    (call
+                      (name int_neg)
+                      (arg
+                        (name tx))))))
+              (arg
+                (number 0))))
+          (hole))
+        (let
+          (name spread)
+          (call
+            (name int_mul_add_left)
+            (arg
+              (name tx))
+            (arg
+              (call
+                (name int_neg)
+                (arg
+                  (name tx))))
+            (arg
+              (name ty))))
+        (let
+          (name gone)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name u))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name int_mul)
+                        (arg
+                          (name u))
+                        (arg
+                          (name ty))))))))
+            (arg
+              (name zero))))
+        (let
+          (name flip)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name int_mul)
+                  (arg
+                    (call
+                      (name int_neg)
+                      (arg
+                        (name tx))))
+                  (arg
+                    (name ty))))
+              (arg
+                (call
+                  (name int_neg)
+                  (arg
+                    (call
+                      (name int_mul)
+                      (arg
+                        (name tx))
+                      (arg
+                        (name ty))))))))
+          (hole))
+        (let
+          (name tops)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name u))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name int_mul)
+                        (arg
+                          (name u))
+                        (arg
+                          (name ty))))))))
+            (arg
+              (call
+                (name rat_top_neg)
+                (arg
+                  (name x))))))
+        (let
+          (name bottoms)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name m))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name mul)
+                        (arg
+                          (name m))
+                        (arg
+                          (name by))))))))
+            (arg
+              (call
+                (name rat_bottom_neg)
+                (arg
+                  (name x))))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (call
+                (name cong)
+                (arg
+                  (lambda
+                    (field_pat
+                      (name n))
+                    (body
+                      (block
+                        (tail
+                          (call
+                            (name rat_fraction)
+                            (arg
+                              (name n))
+                            (arg
+                              (call
+                                (name mul)
+                                (arg
+                                  (call
+                                    (name rat_bottom)
+                                    (arg
+                                      (call
+                                        (name rat_neg)
+                                        (arg
+                                          (name x))))))
+                                (arg
+                                  (name by))))))))))
+                (arg
+                  (call
+                    (name trans)
+                    (arg
+                      (name tops))
+                    (arg
+                      (name flip))))))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name m))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name rat_fraction)
+                                (arg
+                                  (call
+                                    (name int_neg)
+                                    (arg
+                                      (call
+                                        (name int_mul)
+                                        (arg
+                                          (name tx))
+                                        (arg
+                                          (name ty))))))
+                                (arg
+                                  (name m))))))))
+                    (arg
+                      (name bottoms))))
+                (arg
+                  (call
+                    (name sym)
+                    (arg
+                      (call
+                        (name rat_fraction_neg)
+                        (arg
+                          (call
+                            (name int_mul)
+                            (arg
+                              (name tx))
+                            (arg
+                              (name ty))))
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (name bx))
+                            (arg
+                              (name by))))))))))))))))
+(def (pub) rat_mul_minus_one
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_mul)
+            (arg
+              (name x))
+            (arg
+              (call
+                (name rat_neg)
+                (arg
+                  (call
+                    (name int_rat)
+                    (arg
+                      (number 1))))))))
+        (arg
+          (call
+            (name rat_neg)
+            (arg
+              (name x))))))
+    (body
+      (block
+        (tail
+          (call
+            (name trans)
+            (arg
+              (call
+                (name rat_mul_comm)
+                (arg
+                  (name x))
+                (arg
+                  (call
+                    (name rat_neg)
+                    (arg
+                      (call
+                        (name int_rat)
+                        (arg
+                          (number 1))))))))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (call
+                    (name rat_mul_neg)
+                    (arg
+                      (call
+                        (name int_rat)
+                        (arg
+                          (number 1))))
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name z))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name rat_neg)
+                                (arg
+                                  (name z))))))))
+                    (arg
+                      (call
+                        (name trans)
+                        (arg
+                          (call
+                            (name rat_mul_comm)
+                            (arg
+                              (call
+                                (name int_rat)
+                                (arg
+                                  (number 1))))
+                            (arg
+                              (name x))))
+                        (arg
+                          (call
+                            (name rat_mul_one)
+                            (arg x
+                              (name x))))))))))))))))
+(def (pub) rat_sub_mul
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (binder y
+      (type
+        (name Rat)))
+    (binder w
+      (type
+        (name Rat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_mul)
+            (arg
+              (call
+                (name rat_sub)
+                (arg
+                  (name x))
+                (arg
+                  (name y))))
+            (arg
+              (name w))))
+        (arg
+          (call
+            (name rat_sub)
+            (arg
+              (call
+                (name rat_mul)
+                (arg
+                  (name x))
+                (arg
+                  (name w))))
+            (arg
+              (call
+                (name rat_mul)
+                (arg
+                  (name y))
+                (arg
+                  (name w))))))))
+    (body
+      (block
+        (let
+          (name one)
+          (call
+            (name rat_mul_comm)
+            (arg
+              (call
+                (name rat_sub)
+                (arg
+                  (name x))
+                (arg
+                  (name y))))
+            (arg
+              (name w))))
+        (let
+          (name two)
+          (call
+            (name rat_mul_add)
+            (arg
+              (name w))
+            (arg
+              (name x))
+            (arg
+              (call
+                (name rat_neg)
+                (arg
+                  (name y))))))
+        (let
+          (name three)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name z))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name rat_add)
+                        (arg
+                          (name z))
+                        (arg
+                          (call
+                            (name rat_mul)
+                            (arg
+                              (name w))
+                            (arg
+                              (call
+                                (name rat_neg)
+                                (arg
+                                  (name y))))))))))))
+            (arg
+              (call
+                (name rat_mul_comm)
+                (arg
+                  (name w))
+                (arg
+                  (name x))))))
+        (let
+          (name four)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name z))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name rat_add)
+                        (arg
+                          (call
+                            (name rat_mul)
+                            (arg
+                              (name x))
+                            (arg
+                              (name w))))
+                        (arg
+                          (name z))))))))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (call
+                    (name rat_mul_comm)
+                    (arg
+                      (name w))
+                    (arg
+                      (call
+                        (name rat_neg)
+                        (arg
+                          (name y))))))
+                (arg
+                  (call
+                    (name rat_mul_neg)
+                    (arg
+                      (name y))
+                    (arg
+                      (name w))))))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (name one))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (name two))
+                (arg
+                  (call
+                    (name trans)
+                    (arg
+                      (name three))
+                    (arg
+                      (name four))))))))))))
+(def (pub) rat_sub_neg
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (binder y
+      (type
+        (name Rat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_sub)
+            (arg
+              (call
+                (name rat_neg)
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name rat_neg)
+                (arg
+                  (name y))))))
+        (arg
+          (call
+            (name rat_neg)
+            (arg
+              (call
+                (name rat_sub)
+                (arg
+                  (name x))
+                (arg
+                  (name y))))))))
+    (body
+      (block
+        (let
+          (name m)
+          (call
+            (name rat_neg)
+            (arg
+              (call
+                (name int_rat)
+                (arg
+                  (number 1))))))
+        (let
+          (name spread)
+          (call
+            (name rat_sub_mul)
+            (arg
+              (name x))
+            (arg
+              (name y))
+            (arg
+              (name m))))
+        (let
+          (name left)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name z))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name rat_sub)
+                        (arg
+                          (name z))
+                        (arg
+                          (call
+                            (name rat_mul)
+                            (arg
+                              (name y))
+                            (arg
+                              (name m))))))))))
+            (arg
+              (call
+                (name rat_mul_minus_one)
+                (arg
+                  (name x))))))
+        (let
+          (name right)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name z))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name rat_sub)
+                        (arg
+                          (call
+                            (name rat_neg)
+                            (arg
+                              (name x))))
+                        (arg
+                          (name z))))))))
+            (arg
+              (call
+                (name rat_mul_minus_one)
+                (arg
+                  (name y))))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (call
+                (name sym)
+                (arg
+                  (call
+                    (name trans)
+                    (arg
+                      (name spread))
+                    (arg
+                      (call
+                        (name trans)
+                        (arg
+                          (name left))
+                        (arg
+                          (name right))))))))
+            (arg
+              (call
+                (name rat_mul_minus_one)
+                (arg
+                  (call
+                    (name rat_sub)
+                    (arg
+                      (name x))
+                    (arg
+                      (name y))))))))))))
+(def (pub) rat_abs_nonneg
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (binder at_least
+      (type
+        (call
+          (name RatLe)
+          (arg
+            (ctor Zero))
+          (arg
+            (name x)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_abs)
+            (arg
+              (name x))))
+        (arg
+          (name x))))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Pos
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (let
+                  (name some)
+                  (call
+                    (name part_top_pos)
+                    (arg
+                      (name p))))
+                (tail
+                  (call
+                    (name absurd)))))))))))
+(def (pub) rat_abs_nonpos
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (binder at_most
+      (type
+        (call
+          (name RatLe)
+          (arg
+            (name x))
+          (arg
+            (ctor Zero)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_abs)
+            (arg
+              (name x))))
+        (arg
+          (call
+            (name rat_neg)
+            (arg
+              (name x))))))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Pos
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (let
+                  (name some)
+                  (call
+                    (name part_top_pos)
+                    (arg
+                      (name p))))
+                (tail
+                  (call
+                    (name absurd)))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def (pub) rat_abs_le
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (binder e
+      (type
+        (name Rat)))
+    (binder up
+      (type
+        (call
+          (name RatLe)
+          (arg
+            (name x))
+          (arg
+            (name e)))))
+    (binder down
+      (type
+        (call
+          (name RatLe)
+          (arg
+            (call
+              (name rat_neg)
+              (arg
+                (name x))))
+          (arg
+            (name e)))))
+    (result
+      (call
+        (name RatLe)
+        (arg
+          (call
+            (name rat_abs)
+            (arg
+              (name x))))
+        (arg
+          (name e))))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (name up))))
+            (branch
+              (ctor Pos
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (name up))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (name down))))))))))
+(def (pub) rat_mul_zero_left
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_mul)
+            (arg
+              (ctor Zero))
+            (arg
+              (name x))))
+        (arg
+          (ctor Zero))))
+    (body
+      (block
+        (tail
+          (call
+            (name trans)
+            (arg
+              (call
+                (name rat_mul_comm)
+                (arg
+                  (ctor Zero))
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name rat_mul_zero)
+                (arg
+                  (name x))))))))))
+(def (pub) rat_abs_mul
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (binder w
+      (type
+        (name Rat)))
+    (binder at_least
+      (type
+        (call
+          (name RatLe)
+          (arg
+            (ctor Zero))
+          (arg
+            (name w)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_abs)
+            (arg
+              (call
+                (name rat_mul)
+                (arg
+                  (name x))
+                (arg
+                  (name w))))))
+        (arg
+          (call
+            (name rat_mul)
+            (arg
+              (call
+                (name rat_abs)
+                (arg
+                  (name x))))
+            (arg
+              (name w))))))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor Zero)
+              (block
+                (let
+                  (name gone)
+                  (call
+                    (name rat_mul_zero_left)
+                    (arg
+                      (name w))))
+                (tail
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name cong)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name z))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (name rat_abs)
+                                    (arg
+                                      (name z))))))))
+                        (arg
+                          (name gone))))
+                    (arg
+                      (call
+                        (name sym)
+                        (arg
+                          (name gone))))))))
+            (branch
+              (ctor Pos
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (let
+                  (name above)
+                  (type
+                    (call
+                      (name RatLe)
+                      (arg
+                        (ctor Zero))
+                      (arg
+                        (call
+                          (path
+                            (name Rat)
+                            Pos)
+                          (arg
+                            (name p))))))
+                  (block
+                    (let
+                      (name some)
+                      (call
+                        (name part_top_pos)
+                        (arg
+                          (name p))))
+                    (tail
+                      (hole))))
+                (let
+                  (name low)
+                  (call
+                    (name rat_le_mul)
+                    (arg
+                      (ctor Zero))
+                    (arg
+                      (call
+                        (path
+                          (name Rat)
+                          Pos)
+                        (arg
+                          (name p))))
+                    (arg
+                      (name w))
+                    (arg
+                      (name above))
+                    (arg
+                      (name at_least))))
+                (let
+                  (name product)
+                  (type
+                    (call
+                      (name RatLe)
+                      (arg
+                        (ctor Zero))
+                      (arg
+                        (call
+                          (name rat_mul)
+                          (arg
+                            (call
+                              (path
+                                (name Rat)
+                                Pos)
+                              (arg
+                                (name p))))
+                          (arg
+                            (name w))))))
+                  (call
+                    (name cast)
+                    (arg value
+                      (name low))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name z))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name RatLe)
+                                (arg
+                                  (name z))
+                                (arg
+                                  (call
+                                    (name rat_mul)
+                                    (arg
+                                      (call
+                                        (path
+                                          (name Rat)
+                                          Pos)
+                                        (arg
+                                          (name p))))
+                                    (arg
+                                      (name w))))))))))
+                    (arg eq
+                      (call
+                        (name rat_mul_zero_left)
+                        (arg
+                          (name w))))))
+                (tail
+                  (call
+                    (name rat_abs_nonneg)
+                    (arg
+                      (name product))))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (let
+                  (name below)
+                  (type
+                    (call
+                      (name RatLe)
+                      (arg
+                        (call
+                          (path
+                            (name Rat)
+                            Neg)
+                          (arg
+                            (name p))))
+                      (arg
+                        (ctor Zero))))
+                  (block
+                    (let
+                      (name some)
+                      (call
+                        (name part_top_pos)
+                        (arg
+                          (name p))))
+                    (tail
+                      (hole))))
+                (let
+                  (name high)
+                  (call
+                    (name rat_le_mul)
+                    (arg
+                      (call
+                        (path
+                          (name Rat)
+                          Neg)
+                        (arg
+                          (name p))))
+                    (arg
+                      (ctor Zero))
+                    (arg
+                      (name w))
+                    (arg
+                      (name below))
+                    (arg
+                      (name at_least))))
+                (let
+                  (name product)
+                  (type
+                    (call
+                      (name RatLe)
+                      (arg
+                        (call
+                          (name rat_mul)
+                          (arg
+                            (call
+                              (path
+                                (name Rat)
+                                Neg)
+                              (arg
+                                (name p))))
+                          (arg
+                            (name w))))
+                      (arg
+                        (ctor Zero))))
+                  (call
+                    (name cast)
+                    (arg value
+                      (name high))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name z))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name RatLe)
+                                (arg
+                                  (call
+                                    (name rat_mul)
+                                    (arg
+                                      (call
+                                        (path
+                                          (name Rat)
+                                          Neg)
+                                        (arg
+                                          (name p))))
+                                    (arg
+                                      (name w))))
+                                (arg
+                                  (name z))))))))
+                    (arg eq
+                      (call
+                        (name rat_mul_zero_left)
+                        (arg
+                          (name w))))))
+                (tail
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name rat_abs_nonpos)
+                        (arg
+                          (call
+                            (name rat_mul)
+                            (arg
+                              (call
+                                (path
+                                  (name Rat)
+                                  Neg)
+                                (arg
+                                  (name p))))
+                            (arg
+                              (name w))))
+                        (arg
+                          (name product))))
+                    (arg
+                      (call
+                        (name sym)
+                        (arg
+                          (call
+                            (name rat_mul_neg)
+                            (arg
+                              (call
+                                (path
+                                  (name Rat)
+                                  Neg)
+                                (arg
+                                  (name p))))
+                            (arg
+                              (name w))))))))))))))))
+(def (pub) rat_le_add_nonneg
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (binder z
+      (type
+        (name Rat)))
+    (binder at_least
+      (type
+        (call
+          (name RatLe)
+          (arg
+            (ctor Zero))
+          (arg
+            (name z)))))
+    (result
+      (call
+        (name RatLe)
+        (arg
+          (name x))
+        (arg
+          (call
+            (name rat_add)
+            (arg
+              (name x))
+            (arg
+              (name z))))))
+    (body
+      (block
+        (let
+          (name step)
+          (call
+            (name rat_le_add)
+            (arg
+              (ctor Zero))
+            (arg
+              (name z))
+            (arg
+              (name x))
+            (arg
+              (name at_least))))
+        (let
+          (name left)
+          (call
+            (name trans)
+            (arg
+              (call
+                (name rat_add_comm)
+                (arg
+                  (ctor Zero))
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name rat_add_zero)
+                (arg x
+                  (name x))))))
+        (let
+          (name right)
+          (call
+            (name rat_add_comm)
+            (arg
+              (name z))
+            (arg
+              (name x))))
+        (tail
+          (call
+            (name cast)
+            (arg value
+              (call
+                (name cast)
+                (arg value
+                  (name step))
+                (arg Family
+                  (lambda
+                    (field_pat
+                      (name a))
+                    (body
+                      (block
+                        (tail
+                          (call
+                            (name RatLe)
+                            (arg
+                              (name a))
+                            (arg
+                              (call
+                                (name rat_add)
+                                (arg
+                                  (name z))
+                                (arg
+                                  (name x))))))))))
+                (arg eq
+                  (name left))))
+            (arg Family
+              (lambda
+                (field_pat
+                  (name b))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name RatLe)
+                        (arg
+                          (name x))
+                        (arg
+                          (name b))))))))
+            (arg eq
+              (name right))))))))
+(def (pub) rat_mul_nonneg
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (binder y
+      (type
+        (name Rat)))
+    (binder left
+      (type
+        (call
+          (name RatLe)
+          (arg
+            (ctor Zero))
+          (arg
+            (name x)))))
+    (binder right
+      (type
+        (call
+          (name RatLe)
+          (arg
+            (ctor Zero))
+          (arg
+            (name y)))))
+    (result
+      (call
+        (name RatLe)
+        (arg
+          (ctor Zero))
+        (arg
+          (call
+            (name rat_mul)
+            (arg
+              (name x))
+            (arg
+              (name y))))))
+    (body
+      (block
+        (let
+          (name step)
+          (call
+            (name rat_le_mul)
+            (arg
+              (ctor Zero))
+            (arg
+              (name x))
+            (arg
+              (name y))
+            (arg
+              (name left))
+            (arg
+              (name right))))
+        (tail
+          (call
+            (name cast)
+            (arg value
+              (name step))
+            (arg Family
+              (lambda
+                (field_pat
+                  (name a))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name RatLe)
+                        (arg
+                          (name a))
+                        (arg
+                          (call
+                            (name rat_mul)
+                            (arg
+                              (name x))
+                            (arg
+                              (name y))))))))))
+            (arg eq
+              (call
+                (name rat_mul_zero_left)
+                (arg
+                  (name y))))))))))
+(def (pub) rat_inverse_neg
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_inverse)
+            (arg
+              (call
+                (name rat_neg)
+                (arg
+                  (name x))))))
+        (arg
+          (call
+            (name rat_neg)
+            (arg
+              (call
+                (name rat_inverse)
+                (arg
+                  (name x))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Pos
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def (pub) rat_inverse_fraction
+  (function
+    (binder n
+      (type
+        (name Nat)))
+    (binder d
+      (type
+        (name Nat)))
+    (binder pos_n
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name n)))))
+    (binder pos_d
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name d)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_inverse)
+            (arg
+              (call
+                (name rat_fraction)
+                (arg
+                  (call
+                    (ctor NonNeg)
+                    (arg
+                      (name n))))
+                (arg
+                  (name d))))))
+        (arg
+          (call
+            (name rat_fraction)
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name d))))
+            (arg
+              (name n))))))
+    (body
+      (block
+        (let
+          (name p)
+          (call
+            (name part_fraction)
+            (arg
+              (name n))
+            (arg
+              (name d))))
+        (let
+          (name known)
+          (call
+            (name part_fraction_cross)
+            (arg
+              (name n))
+            (arg
+              (name d))
+            (arg
+              (name pos_n))
+            (arg
+              (name pos_d))))
+        (let
+          (name turn)
+          (call
+            (name mul_comm)
+            (arg
+              (call
+                (name part_bottom)
+                (arg
+                  (name p))))
+            (arg
+              (name n))))
+        (let
+          (name flip)
+          (call
+            (name mul_comm)
+            (arg
+              (name d))
+            (arg
+              (call
+                (name part_top)
+                (arg
+                  (name p))))))
+        (let
+          (name same)
+          (call
+            (name part_fraction_eq)
+            (arg
+              (call
+                (name part_bottom)
+                (arg
+                  (name p))))
+            (arg
+              (call
+                (name part_top)
+                (arg
+                  (name p))))
+            (arg
+              (name d))
+            (arg
+              (name n))
+            (arg
+              (call
+                (name part_top_pos)
+                (arg
+                  (name p))))
+            (arg
+              (name pos_n))
+            (arg
+              (hole))))
+        (let
+          (name first)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name x))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name rat_inverse)
+                        (arg
+                          (name x))))))))
+            (arg
+              (call
+                (name fraction_pos)
+                (arg
+                  (name n))
+                (arg
+                  (name d))
+                (arg
+                  (name pos_n))))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (name first))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name q))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (path
+                                  (name Rat)
+                                  Pos)
+                                (arg
+                                  (name q))))))))
+                    (arg
+                      (name same))))
+                (arg
+                  (call
+                    (name sym)
+                    (arg
+                      (call
+                        (name fraction_pos)
+                        (arg
+                          (name d))
+                        (arg
+                          (name n))
+                        (arg
+                          (name pos_d))))))))))))))
+(def (pub) rat_fraction_cross_eq
+  (function
+    (binder n1
+      (type
+        (name Int)))
+    (binder d1
+      (type
+        (name Nat)))
+    (binder n2
+      (type
+        (name Int)))
+    (binder d2
+      (type
+        (name Nat)))
+    (binder pos1
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name d1)))))
+    (binder pos2
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name d2)))))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name rat_fraction)
+              (arg
+                (name n1))
+              (arg
+                (name d1))))
+          (arg
+            (call
+              (name rat_fraction)
+              (arg
+                (name n2))
+              (arg
+                (name d2)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name n1))
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name d2))))))
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name n2))
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name d1))))))))
+    (body
+      (block
+        (let
+          (name x)
+          (call
+            (name rat_fraction)
+            (arg
+              (name n1))
+            (arg
+              (name d1))))
+        (let
+          (name up)
+          (type
+            (call
+              (name RatLe)
+              (arg
+                (name x))
+              (arg
+                (call
+                  (name rat_fraction)
+                  (arg
+                    (name n2))
+                  (arg
+                    (name d2))))))
+          (call
+            (name cast)
+            (arg value
+              (call
+                (name rat_le_refl)
+                (arg
+                  (name x))))
+            (arg Family
+              (lambda
+                (field_pat
+                  (name v))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name RatLe)
+                        (arg
+                          (name x))
+                        (arg
+                          (name v))))))))
+            (arg eq
+              (name same))))
+        (let
+          (name down)
+          (type
+            (call
+              (name RatLe)
+              (arg
+                (call
+                  (name rat_fraction)
+                  (arg
+                    (name n2))
+                  (arg
+                    (name d2))))
+              (arg
+                (name x))))
+          (call
+            (name cast)
+            (arg value
+              (call
+                (name rat_le_refl)
+                (arg
+                  (name x))))
+            (arg Family
+              (lambda
+                (field_pat
+                  (name v))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name RatLe)
+                        (arg
+                          (name v))
+                        (arg
+                          (name x))))))))
+            (arg eq
+              (name same))))
+        (let
+          (name one)
+          (call
+            (name rat_fraction_le)
+            (arg
+              (name n1))
+            (arg
+              (name d1))
+            (arg
+              (name n2))
+            (arg
+              (name d2))
+            (arg
+              (name pos1))
+            (arg
+              (name pos2))
+            (arg
+              (name up))))
+        (let
+          (name two)
+          (call
+            (name rat_fraction_le)
+            (arg
+              (name n2))
+            (arg
+              (name d2))
+            (arg
+              (name n1))
+            (arg
+              (name d1))
+            (arg
+              (name pos2))
+            (arg
+              (name pos1))
+            (arg
+              (name down))))
+        (tail
+          (hole))))))
+(def (pub) rat_abs_fraction
+  (function
+    (binder n
+      (type
+        (name Int)))
+    (binder d
+      (type
+        (name Nat)))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name d)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_abs)
+            (arg
+              (call
+                (name rat_fraction)
+                (arg
+                  (name n))
+                (arg
+                  (name d))))))
+        (arg
+          (call
+            (name rat_fraction)
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (call
+                    (name magnitude)
+                    (arg
+                      (name n))))))
+            (arg
+              (name d))))))
+    (body
+      (block
+        (tail
+          (match
+            (name n)
+            (branch
+              (ctor NonNeg
+                (fields
+                  (field_pat
+                    (name a))))
+              (block
+                (let
+                  (name cross)
+                  (type
+                    (call
+                      (name IntLe)
+                      (arg
+                        (call
+                          (name int_mul)
+                          (arg
+                            (number 0))
+                          (arg
+                            (call
+                              (ctor NonNeg)
+                              (arg
+                                (name d))))))
+                      (arg
+                        (call
+                          (name int_mul)
+                          (arg
+                            (call
+                              (ctor NonNeg)
+                              (arg
+                                (name a))))
+                          (arg
+                            (call
+                              (ctor NonNeg)
+                              (arg
+                                (number 1))))))))
+                  (hole))
+                (tail
+                  (call
+                    (name rat_abs_nonneg)
+                    (arg
+                      (call
+                        (name rat_le_fraction)
+                        (arg
+                          (number 0))
+                        (arg
+                          (number 1))
+                        (arg
+                          (call
+                            (ctor NonNeg)
+                            (arg
+                              (name a))))
+                        (arg
+                          (name d))
+                        (arg
+                          (hole))
+                        (arg
+                          (name pos))
+                        (arg
+                          (name cross))))))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (let
+                  (name X)
+                  (call
+                    (name rat_fraction)
+                    (arg
+                      (call
+                        (ctor NonNeg)
+                        (arg
+                          (call
+                            (ctor Succ)
+                            (arg
+                              (name p))))))
+                    (arg
+                      (name d))))
+                (let
+                  (name cross)
+                  (type
+                    (call
+                      (name IntLe)
+                      (arg
+                        (call
+                          (name int_mul)
+                          (arg
+                            (number 0))
+                          (arg
+                            (call
+                              (ctor NonNeg)
+                              (arg
+                                (name d))))))
+                      (arg
+                        (call
+                          (name int_mul)
+                          (arg
+                            (call
+                              (ctor NonNeg)
+                              (arg
+                                (call
+                                  (ctor Succ)
+                                  (arg
+                                    (name p))))))
+                          (arg
+                            (call
+                              (ctor NonNeg)
+                              (arg
+                                (number 1))))))))
+                  (hole))
+                (let
+                  (name turned)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name rat_fraction)
+                          (arg
+                            (call
+                              (ctor Neg)
+                              (arg
+                                (name p))))
+                          (arg
+                            (name d))))
+                      (arg
+                        (call
+                          (name rat_neg)
+                          (arg
+                            (name X))))))
+                  (call
+                    (name sym)
+                    (arg
+                      (call
+                        (name rat_fraction_neg)
+                        (arg
+                          (call
+                            (ctor NonNeg)
+                            (arg
+                              (call
+                                (ctor Succ)
+                                (arg
+                                  (name p))))))
+                        (arg
+                          (name d))))))
+                (tail
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name cong)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name v))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (name rat_abs)
+                                    (arg
+                                      (name v))))))))
+                        (arg
+                          (name turned))))
+                    (arg
+                      (call
+                        (name trans)
+                        (arg
+                          (call
+                            (name rat_abs_neg)
+                            (arg
+                              (name X))))
+                        (arg
+                          (call
+                            (name rat_abs_nonneg)
+                            (arg
+                              (call
+                                (name rat_le_fraction)
+                                (arg
+                                  (number 0))
+                                (arg
+                                  (number 1))
+                                (arg
+                                  (call
+                                    (ctor NonNeg)
+                                    (arg
+                                      (call
+                                        (ctor Succ)
+                                        (arg
+                                          (name p))))))
+                                (arg
+                                  (name d))
+                                (arg
+                                  (hole))
+                                (arg
+                                  (name pos))
+                                (arg
+                                  (name cross))))))))))))))))))
+(def (pub) rat_add_int
+  (function
+    (binder i
+      (type
+        (name Int)))
+    (binder j
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_add)
+            (arg
+              (call
+                (name int_rat)
+                (arg
+                  (name i))))
+            (arg
+              (call
+                (name int_rat)
+                (arg
+                  (name j))))))
+        (arg
+          (call
+            (name int_rat)
+            (arg
+              (call
+                (name int_add)
+                (arg
+                  (name i))
+                (arg
+                  (name j))))))))
+    (body
+      (block
+        (let
+          (name sum)
+          (call
+            (name rat_add_fraction)
+            (arg
+              (name i))
+            (arg
+              (number 1))
+            (arg
+              (name j))
+            (arg
+              (number 1))
+            (arg
+              (hole))
+            (arg
+              (hole))))
+        (let
+          (name tops)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name int_add)
+                  (arg
+                    (call
+                      (name int_mul)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (ctor NonNeg)
+                          (arg
+                            (number 1))))))
+                  (arg
+                    (call
+                      (name int_mul)
+                      (arg
+                        (name j))
+                      (arg
+                        (call
+                          (ctor NonNeg)
+                          (arg
+                            (number 1))))))))
+              (arg
+                (call
+                  (name int_add)
+                  (arg
+                    (name i))
+                  (arg
+                    (name j))))))
+          (hole))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (name sum))
+            (arg
+              (call
+                (name cong)
+                (arg
+                  (lambda
+                    (field_pat
+                      (name t))
+                    (body
+                      (block
+                        (tail
+                          (call
+                            (name rat_fraction)
+                            (arg
+                              (name t))
+                            (arg
+                              (number 1))))))))
+                (arg
+                  (name tops))))))))))
+(def (pub) rat_sub_int
+  (function
+    (binder i
+      (type
+        (name Int)))
+    (binder j
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_sub)
+            (arg
+              (call
+                (name int_rat)
+                (arg
+                  (name i))))
+            (arg
+              (call
+                (name int_rat)
+                (arg
+                  (name j))))))
+        (arg
+          (call
+            (name int_rat)
+            (arg
+              (call
+                (name int_sub)
+                (arg
+                  (name i))
+                (arg
+                  (name j))))))))
+    (body
+      (block
+        (let
+          (name negated)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name v))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name rat_add)
+                        (arg
+                          (call
+                            (name int_rat)
+                            (arg
+                              (name i))))
+                        (arg
+                          (name v))))))))
+            (arg
+              (call
+                (name rat_fraction_neg)
+                (arg
+                  (name j))
+                (arg
+                  (number 1))))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (name negated))
+            (arg
+              (call
+                (name rat_add_int)
+                (arg
+                  (name i))
+                (arg
+                  (call
+                    (name int_neg)
+                    (arg
+                      (name j))))))))))))
+(def (pub) rat_mul_int
+  (function
+    (binder i
+      (type
+        (name Int)))
+    (binder j
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name rat_mul)
+            (arg
+              (call
+                (name int_rat)
+                (arg
+                  (name i))))
+            (arg
+              (call
+                (name int_rat)
+                (arg
+                  (name j))))))
+        (arg
+          (call
+            (name int_rat)
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name i))
+                (arg
+                  (name j))))))))
+    (body
+      (block
+        (tail
+          (call
+            (name rat_mul_fraction)
+            (arg
+              (name i))
+            (arg
+              (number 1))
+            (arg
+              (name j))
+            (arg
+              (number 1))
+            (arg
+              (hole))
+            (arg
+              (hole))))))))
+(def (pub) int_mul_neg_left
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (call
+                (name int_neg)
+                (arg
+                  (name x))))
+            (arg
+              (name y))))
+        (arg
+          (call
+            (name int_neg)
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name x))
+                (arg
+                  (name y))))))))
+    (body
+      (block
+        (let
+          (name zero)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name int_add)
+                  (arg
+                    (name x))
+                  (arg
+                    (call
+                      (name int_neg)
+                      (arg
+                        (name x))))))
+              (arg
+                (number 0))))
+          (hole))
+        (let
+          (name spread)
+          (call
+            (name int_mul_add_left)
+            (arg
+              (name x))
+            (arg
+              (call
+                (name int_neg)
+                (arg
+                  (name x))))
+            (arg
+              (name y))))
+        (let
+          (name gone)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name u))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name int_mul)
+                        (arg
+                          (name u))
+                        (arg
+                          (name y))))))))
+            (arg
+              (name zero))))
+        (tail
+          (hole))))))
+(def (pub) rat_neg_le
+  (function
+    (binder x
+      (type
+        (name Rat)))
+    (binder y
+      (type
+        (name Rat)))
+    (binder le
+      (type
+        (call
+          (name RatLe)
+          (arg
+            (call
+              (name rat_neg)
+              (arg
+                (name x))))
+          (arg
+            (call
+              (name rat_neg)
+              (arg
+                (name y)))))))
+    (result
+      (call
+        (name RatLe)
+        (arg
+          (name y))
+        (arg
+          (name x))))
+    (body
+      (block
+        (let
+          (name Dx)
+          (call
+            (path
+              (name Int)
+              NonNeg)
+            (arg
+              (call
+                (name rat_bottom)
+                (arg
+                  (name x))))))
+        (let
+          (name Dy)
+          (call
+            (path
+              (name Int)
+              NonNeg)
+            (arg
+              (call
+                (name rat_bottom)
+                (arg
+                  (name y))))))
+        (let
+          (name tops)
+          (type
+            (call
+              (name IntLe)
+              (arg
+                (call
+                  (name int_mul)
+                  (arg
+                    (call
+                      (name rat_top)
+                      (arg
+                        (call
+                          (name rat_neg)
+                          (arg
+                            (name x))))))
+                  (arg
+                    (call
+                      (ctor NonNeg)
+                      (arg
+                        (call
+                          (name rat_bottom)
+                          (arg
+                            (call
+                              (name rat_neg)
+                              (arg
+                                (name y))))))))))
+              (arg
+                (call
+                  (name int_mul)
+                  (arg
+                    (call
+                      (name rat_top)
+                      (arg
+                        (call
+                          (name rat_neg)
+                          (arg
+                            (name y))))))
+                  (arg
+                    (call
+                      (ctor NonNeg)
+                      (arg
+                        (call
+                          (name rat_bottom)
+                          (arg
+                            (call
+                              (name rat_neg)
+                              (arg
+                                (name x))))))))))))
+          (name le))
+        (let
+          (name a)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name t))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name int_mul)
+                        (arg
+                          (name t))
+                        (arg
+                          (call
+                            (ctor NonNeg)
+                            (arg
+                              (call
+                                (name rat_bottom)
+                                (arg
+                                  (call
+                                    (name rat_neg)
+                                    (arg
+                                      (name y))))))))))))))
+            (arg
+              (call
+                (name rat_top_neg)
+                (arg
+                  (name x))))))
+        (let
+          (name b)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name m))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name int_mul)
+                        (arg
+                          (call
+                            (name int_neg)
+                            (arg
+                              (call
+                                (name rat_top)
+                                (arg
+                                  (name x))))))
+                        (arg
+                          (call
+                            (path
+                              (name Int)
+                              NonNeg)
+                            (arg
+                              (name m))))))))))
+            (arg
+              (call
+                (name rat_bottom_neg)
+                (arg
+                  (name y))))))
+        (let
+          (name c)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name t))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name int_mul)
+                        (arg
+                          (name t))
+                        (arg
+                          (call
+                            (ctor NonNeg)
+                            (arg
+                              (call
+                                (name rat_bottom)
+                                (arg
+                                  (call
+                                    (name rat_neg)
+                                    (arg
+                                      (name x))))))))))))))
+            (arg
+              (call
+                (name rat_top_neg)
+                (arg
+                  (name y))))))
+        (let
+          (name d)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name m))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name int_mul)
+                        (arg
+                          (call
+                            (name int_neg)
+                            (arg
+                              (call
+                                (name rat_top)
+                                (arg
+                                  (name y))))))
+                        (arg
+                          (call
+                            (path
+                              (name Int)
+                              NonNeg)
+                            (arg
+                              (name m))))))))))
+            (arg
+              (call
+                (name rat_bottom_neg)
+                (arg
+                  (name x))))))
+        (let
+          (name e)
+          (call
+            (name int_mul_neg_left)
+            (arg
+              (call
+                (name rat_top)
+                (arg
+                  (name x))))
+            (arg
+              (name Dy))))
+        (let
+          (name f)
+          (call
+            (name int_mul_neg_left)
+            (arg
+              (call
+                (name rat_top)
+                (arg
+                  (name y))))
+            (arg
+              (name Dx))))
+        (tail
+          (hole))))))
+(def (pub) rat_half_le_double
+  (function
+    (binder y
+      (type
+        (name Rat)))
+    (binder le
+      (type
+        (call
+          (name RatLe)
+          (arg
+            (call
+              (name rat_mul)
+              (arg
+                (name y))
+              (arg
+                (call
+                  (name rat_fraction)
+                  (arg
+                    (number 1))
+                  (arg
+                    (number 2))))))
+          (arg
+            (call
+              (name rat_mul)
+              (arg
+                (name y))
+              (arg
+                (call
+                  (name int_rat)
+                  (arg
+                    (number 2)))))))))
+    (result
+      (call
+        (name RatLe)
+        (arg
+          (ctor Zero))
+        (arg
+          (name y))))
+    (body
+      (block
+        (let
+          (name whole)
+          (call
+            (name rat_fraction_top_bottom)
+            (arg x
+              (name y))))
+        (let
+          (name pos)
+          (call
+            (name rat_bottom_pos)
+            (arg
+              (name y))))
+        (tail
+          (match
+            (call
+              (name rat_top)
+              (arg
+                (name y)))
+            (branch
+              (ctor NonNeg
+                (fields
+                  (field_pat
+                    (name a))))
+              (block
+                (let
+                  (name top)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name rat_top)
+                          (arg
+                            (name y))))
+                      (arg
+                        (call
+                          (ctor NonNeg)
+                          (arg
+                            (name a))))))
+                  (hole))
+                (let
+                  (name spelled)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name rat_fraction)
+                          (arg
+                            (call
+                              (ctor NonNeg)
+                              (arg
+                                (name a))))
+                          (arg
+                            (call
+                              (name rat_bottom)
+                              (arg
+                                (name y))))))
+                      (arg
+                        (name y))))
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name cong)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name t))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (name rat_fraction)
+                                    (arg
+                                      (name t))
+                                    (arg
+                                      (call
+                                        (name rat_bottom)
+                                        (arg
+                                          (name y))))))))))
+                        (arg
+                          (call
+                            (name sym)
+                            (arg
+                              (name top))))))
+                    (arg
+                      (name whole))))
+                (let
+                  (name cross)
+                  (type
+                    (call
+                      (name IntLe)
+                      (arg
+                        (call
+                          (name int_mul)
+                          (arg
+                            (number 0))
+                          (arg
+                            (call
+                              (ctor NonNeg)
+                              (arg
+                                (call
+                                  (name rat_bottom)
+                                  (arg
+                                    (name y))))))))
+                      (arg
+                        (call
+                          (name int_mul)
+                          (arg
+                            (call
+                              (ctor NonNeg)
+                              (arg
+                                (name a))))
+                          (arg
+                            (call
+                              (ctor NonNeg)
+                              (arg
+                                (number 1))))))))
+                  (hole))
+                (tail
+                  (call
+                    (name cast)
+                    (arg value
+                      (call
+                        (name rat_le_fraction)
+                        (arg
+                          (number 0))
+                        (arg
+                          (number 1))
+                        (arg
+                          (call
+                            (ctor NonNeg)
+                            (arg
+                              (name a))))
+                        (arg
+                          (call
+                            (name rat_bottom)
+                            (arg
+                              (name y))))
+                        (arg
+                          (hole))
+                        (arg
+                          (name pos))
+                        (arg
+                          (name cross))))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name v))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name RatLe)
+                                (arg
+                                  (ctor Zero))
+                                (arg
+                                  (name v))))))))
+                    (arg eq
+                      (name spelled))))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (let
+                  (name top)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name rat_top)
+                          (arg
+                            (name y))))
+                      (arg
+                        (call
+                          (ctor Neg)
+                          (arg
+                            (name p))))))
+                  (hole))
+                (let
+                  (name n)
+                  (call
+                    (path
+                      (name Nat)
+                      Succ)
+                    (arg
+                      (name p))))
+                (let
+                  (name d)
+                  (call
+                    (name rat_bottom)
+                    (arg
+                      (name y))))
+                (let
+                  (name z)
+                  (call
+                    (name rat_fraction)
+                    (arg
+                      (call
+                        (ctor NonNeg)
+                        (arg
+                          (name n))))
+                    (arg
+                      (name d))))
+                (let
+                  (name spelled)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name rat_fraction)
+                          (arg
+                            (call
+                              (ctor Neg)
+                              (arg
+                                (name p))))
+                          (arg
+                            (name d))))
+                      (arg
+                        (name y))))
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name cong)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name t))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (name rat_fraction)
+                                    (arg
+                                      (name t))
+                                    (arg
+                                      (name d))))))))
+                        (arg
+                          (call
+                            (name sym)
+                            (arg
+                              (name top))))))
+                    (arg
+                      (name whole))))
+                (let
+                  (name turned)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name rat_neg)
+                          (arg
+                            (name z))))
+                      (arg
+                        (name y))))
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name rat_fraction_neg)
+                        (arg
+                          (call
+                            (ctor NonNeg)
+                            (arg
+                              (name n))))
+                        (arg
+                          (name d))))
+                    (arg
+                      (name spelled))))
+                (let
+                  (name half)
+                  (call
+                    (name rat_fraction)
+                    (arg
+                      (number 1))
+                    (arg
+                      (number 2))))
+                (let
+                  (name two)
+                  (call
+                    (name int_rat)
+                    (arg
+                      (number 2))))
+                (let
+                  (name left)
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name cong)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name v))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (name rat_mul)
+                                    (arg
+                                      (name v))
+                                    (arg
+                                      (name half))))))))
+                        (arg
+                          (call
+                            (name sym)
+                            (arg
+                              (name turned))))))
+                    (arg
+                      (call
+                        (name rat_mul_neg)
+                        (arg
+                          (name z))
+                        (arg
+                          (name half))))))
+                (let
+                  (name right)
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name cong)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name v))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (name rat_mul)
+                                    (arg
+                                      (name v))
+                                    (arg
+                                      (name two))))))))
+                        (arg
+                          (call
+                            (name sym)
+                            (arg
+                              (name turned))))))
+                    (arg
+                      (call
+                        (name rat_mul_neg)
+                        (arg
+                          (name z))
+                        (arg
+                          (name two))))))
+                (let
+                  (name negated)
+                  (type
+                    (call
+                      (name RatLe)
+                      (arg
+                        (call
+                          (name rat_neg)
+                          (arg
+                            (call
+                              (name rat_mul)
+                              (arg
+                                (name z))
+                              (arg
+                                (name half))))))
+                      (arg
+                        (call
+                          (name rat_neg)
+                          (arg
+                            (call
+                              (name rat_mul)
+                              (arg
+                                (name z))
+                              (arg
+                                (name two))))))))
+                  (call
+                    (name cast)
+                    (arg value
+                      (call
+                        (name cast)
+                        (arg value
+                          (name le))
+                        (arg Family
+                          (lambda
+                            (field_pat
+                              (name v))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (name RatLe)
+                                    (arg
+                                      (name v))
+                                    (arg
+                                      (call
+                                        (name rat_mul)
+                                        (arg
+                                          (name y))
+                                        (arg
+                                          (name two))))))))))
+                        (arg eq
+                          (name left))))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name v))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name RatLe)
+                                (arg
+                                  (call
+                                    (name rat_neg)
+                                    (arg
+                                      (call
+                                        (name rat_mul)
+                                        (arg
+                                          (name z))
+                                        (arg
+                                          (name half))))))
+                                (arg
+                                  (name v))))))))
+                    (arg eq
+                      (name right))))
+                (let
+                  (name flipped)
+                  (call
+                    (name rat_neg_le)
+                    (arg
+                      (call
+                        (name rat_mul)
+                        (arg
+                          (name z))
+                        (arg
+                          (name half))))
+                    (arg
+                      (call
+                        (name rat_mul)
+                        (arg
+                          (name z))
+                        (arg
+                          (name two))))
+                    (arg
+                      (name negated))))
+                (let
+                  (name m1)
+                  (call
+                    (name rat_mul_fraction)
+                    (arg
+                      (call
+                        (ctor NonNeg)
+                        (arg
+                          (name n))))
+                    (arg
+                      (name d))
+                    (arg
+                      (number 1))
+                    (arg
+                      (number 2))
+                    (arg
+                      (name pos))
+                    (arg
+                      (hole))))
+                (let
+                  (name m2)
+                  (call
+                    (name rat_mul_fraction)
+                    (arg
+                      (call
+                        (ctor NonNeg)
+                        (arg
+                          (name n))))
+                    (arg
+                      (name d))
+                    (arg
+                      (number 2))
+                    (arg
+                      (number 1))
+                    (arg
+                      (name pos))
+                    (arg
+                      (hole))))
+                (let
+                  (name spelled_le)
+                  (type
+                    (call
+                      (name RatLe)
+                      (arg
+                        (call
+                          (name rat_fraction)
+                          (arg
+                            (call
+                              (name int_mul)
+                              (arg
+                                (call
+                                  (ctor NonNeg)
+                                  (arg
+                                    (name n))))
+                              (arg
+                                (number 2))))
+                          (arg
+                            (call
+                              (name mul)
+                              (arg
+                                (name d))
+                              (arg
+                                (number 1))))))
+                      (arg
+                        (call
+                          (name rat_fraction)
+                          (arg
+                            (call
+                              (name int_mul)
+                              (arg
+                                (call
+                                  (ctor NonNeg)
+                                  (arg
+                                    (name n))))
+                              (arg
+                                (number 1))))
+                          (arg
+                            (call
+                              (name mul)
+                              (arg
+                                (name d))
+                              (arg
+                                (number 2))))))))
+                  (call
+                    (name cast)
+                    (arg value
+                      (call
+                        (name cast)
+                        (arg value
+                          (name flipped))
+                        (arg Family
+                          (lambda
+                            (field_pat
+                              (name v))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (name RatLe)
+                                    (arg
+                                      (name v))
+                                    (arg
+                                      (call
+                                        (name rat_mul)
+                                        (arg
+                                          (name z))
+                                        (arg
+                                          (name half))))))))))
+                        (arg eq
+                          (name m2))))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name v))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name RatLe)
+                                (arg
+                                  (call
+                                    (name rat_fraction)
+                                    (arg
+                                      (call
+                                        (name int_mul)
+                                        (arg
+                                          (call
+                                            (ctor NonNeg)
+                                            (arg
+                                              (name n))))
+                                        (arg
+                                          (number 2))))
+                                    (arg
+                                      (call
+                                        (name mul)
+                                        (arg
+                                          (name d))
+                                        (arg
+                                          (number 1))))))
+                                (arg
+                                  (name v))))))))
+                    (arg eq
+                      (name m1))))
+                (let
+                  (name cross)
+                  (call
+                    (name rat_fraction_le)
+                    (arg
+                      (call
+                        (name int_mul)
+                        (arg
+                          (call
+                            (ctor NonNeg)
+                            (arg
+                              (name n))))
+                        (arg
+                          (number 2))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (name d))
+                        (arg
+                          (number 1))))
+                    (arg
+                      (call
+                        (name int_mul)
+                        (arg
+                          (call
+                            (ctor NonNeg)
+                            (arg
+                              (name n))))
+                        (arg
+                          (number 1))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (name d))
+                        (arg
+                          (number 2))))
+                    (arg
+                      (hole))
+                    (arg
+                      (hole))
+                    (arg
+                      (name spelled_le))))
+                (let
+                  (name X)
+                  (call
+                    (name mul)
+                    (arg
+                      (name n))
+                    (arg
+                      (name d))))
+                (let
+                  (name one)
+                  (call
+                    (name mul_swap)
+                    (arg
+                      (name n))
+                    (arg
+                      (number 2))
+                    (arg
+                      (name d))
+                    (arg
+                      (number 2))))
+                (let
+                  (name two_)
+                  (call
+                    (name mul_swap)
+                    (arg
+                      (name n))
+                    (arg
+                      (number 1))
+                    (arg
+                      (name d))
+                    (arg
+                      (number 1))))
+                (let
+                  (name some)
+                  (call
+                    (name mul_pos)
+                    (arg
+                      (name n))
+                    (arg
+                      (name d))
+                    (arg
+                      (hole))
+                    (arg
+                      (name pos))))
+                (let
+                  (name flat)
+                  (type
+                    (call
+                      (name Le)
+                      (arg
+                        (call
+                          (name mul)
+                          (arg
+                            (call
+                              (name mul)
+                              (arg
+                                (name n))
+                              (arg
+                                (number 2))))
+                          (arg
+                            (call
+                              (name mul)
+                              (arg
+                                (name d))
+                              (arg
+                                (number 2))))))
+                      (arg
+                        (call
+                          (name mul)
+                          (arg
+                            (call
+                              (name mul)
+                              (arg
+                                (name n))
+                              (arg
+                                (number 1))))
+                          (arg
+                            (call
+                              (name mul)
+                              (arg
+                                (name d))
+                              (arg
+                                (number 1))))))))
+                  (hole))
+                (tail
+                  (call
+                    (name absurd)))))))))))

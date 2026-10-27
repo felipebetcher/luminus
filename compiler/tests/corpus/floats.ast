@@ -2134,6 +2134,98 @@
                                   (name k1))
                                 (arg
                                   (name high))))))))))))))))))
+(def (pub) length_fuel
+  (function
+    (binder k
+      (type
+        (name Nat)))
+    (binder fuel
+      (type
+        (name Nat)))
+    (binder n
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name fuel)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (name length_below)
+                    (arg
+                      (name k))
+                    (arg
+                      (name n))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (name div)
+                      (arg
+                        (name n))
+                      (arg
+                        (call
+                          (name pow2)
+                          (arg
+                            (call
+                              (name pow2)
+                              (arg
+                                (name k)))))))
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (call
+                            (name length_below)
+                            (arg
+                              (name k))
+                            (arg
+                              (name n))))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (call
+                            (name add)
+                            (arg
+                              (call
+                                (name pow2)
+                                (arg
+                                  (name k))))
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name k))
+                                (arg
+                                  (name rest))
+                                (arg
+                                  (call
+                                    (name div)
+                                    (arg
+                                      (name n))
+                                    (arg
+                                      (call
+                                        (name pow2)
+                                        (arg
+                                          (call
+                                            (name pow2)
+                                            (arg
+                                              (name k))))))))))))))))))))))))
 (def (pub) length_of
   (function
     (binder n
@@ -2144,59 +2236,14 @@
     (body
       (block
         (tail
-          (match
-            (call
-              (name div)
-              (arg
-                (name n))
-              (arg
-                (call
-                  (name pow2)
-                  (arg
-                    (call
-                      (name pow2)
-                      (arg
-                        (number 16)))))))
-            (branch
-              (ctor Zero)
-              (block
-                (tail
-                  (call
-                    (name length_below)
-                    (arg
-                      (number 16))
-                    (arg
-                      (name n))))))
-            (branch
-              (ctor Succ
-                (fields
-                  (field_pat
-                    (wildcard))))
-              (block
-                (tail
-                  (call
-                    (name add)
-                    (arg
-                      (call
-                        (name pow2)
-                        (arg
-                          (number 16))))
-                    (arg
-                      (call
-                        (self_fn)
-                        (arg
-                          (call
-                            (name div)
-                            (arg
-                              (name n))
-                            (arg
-                              (call
-                                (name pow2)
-                                (arg
-                                  (call
-                                    (name pow2)
-                                    (arg
-                                      (number 16))))))))))))))))))))
+          (call
+            (name length_fuel)
+            (arg
+              (number 16))
+            (arg
+              (name n))
+            (arg
+              (name n))))))))
 (def below
   (function
     (binder a
