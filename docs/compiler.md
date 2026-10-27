@@ -745,6 +745,11 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 | `machine` | `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | `unary`: one instruction on one integer |
 | `machine` | `mul_wide`, `add_carry`, `sub_borrow` | `wide`: one instruction on unsigned integers that gives two, the low word and the high word. The width is the one key |
 | `floats` | `to_bits`, `from_bits`; `negate`, `abs`, `copysign`; `is_negative`, `is_nan`, `is_infinite`, `is_zero`, `is_subnormal`; `less`, `less_equal`, `equal`; `to_integer`, `from_integer` | `bitcast`, `sign`, `ftest`, `fcompare`, `fptoint` or `inttofp`: one instruction on floats. The precision is a key, and so are the sign and the width of a conversion |
+| `simd` | `splat`, `extract`, `insert` | `splat`, `extract` or `insert`: the lane is the `u64` the call gives, an `i64` |
+| `simd` | `add_wrap`, `sub_wrap`, `mul_wrap`, `min`, `max`, `and`, `or`, `xor`, `shl`, `shr`, `rotate_left`, `rotate_right` | `int` at a vector type. The sign is a key, which chooses `min`, `max` and `shr`; the width and the count are keys, read off the vector type |
+| `simd` | `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | `unary` at a vector type |
+| `simd` | `lt`, `eq`, `select` | `compare` at a vector type, which gives a mask of it, and `select`, which reads neither of its two signs |
+| `simd` | `reduce_add`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_min`, `reduce_max` | `reduce`: the lanes folded into one integer. The sign chooses `umin` or `smin`, and `umax` or `smax` |
 | `memory` | `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, `free_libc` | `malloc`, `realloc`, `free` |
 | `memory` | `read`, `move_out`, `write`, and their `_at` forms | A load or a store of each leaf |
 | `memory` | `index`, `slice`, `move_array`, `alloca`, `retype` | An address, `memmove`, an array on the stack, the same address |
@@ -756,7 +761,8 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 | `prophecy` | `resolve` | Nothing |
 | `effects` | `puts`, `exit` | The C functions |
 
-The table has 88 rows, 25 of them of `machine` and 15 of `floats`. An extern of `std/` that is
+The table has 118 rows, 25 of them of `machine`, 15 of `floats` and 30 of
+`simd`. An extern of `std/` that is
 no row is a proof, a token, of class `0` or a type former, and nothing of it
 runs; `memory.static` is lowered by the walk as a cell of static memory.
 
