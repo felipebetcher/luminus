@@ -1,0 +1,2224 @@
+(let
+  (tuple
+    (field_pat
+      (name Host)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Access))
+    (field_pat
+      (name Part))
+    (field_pat
+      (name slice)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Error))
+    (field_pat
+      (name Came))
+    (field_pat
+      (name Wrote))
+    (field_pat
+      (name Descriptor)))
+  (path
+    (name std)
+    system))
+(def system
+  (path
+    (name std)
+    system))
+(def (pub) Stream
+  (mark *
+    (type_def
+      (params
+        (binder T
+          (type
+            (mark *
+              (type)))))
+      (ctor_decl (pub) Stream
+        (fields
+          (binder Open
+            (type
+              (function
+                (binder stream
+                  (type
+                    (name T)))
+                (result
+                  (mark tracked
+                    (type))))))
+          (binder read
+            (type
+              (function
+                (binder host
+                  (type
+                    (name Host)))
+                (binder stream
+                  (type
+                    (name T)))
+                (binder open
+                  (type
+                    (call
+                      (name Open)
+                      (arg
+                        (name stream)))))
+                (binder n
+                  (type
+                    (name Nat)))
+                (binder buffer
+                  (type
+                    (call
+                      (name Ref)
+                      (arg
+                        (call
+                          (name Array)
+                          (arg
+                            (name u8))
+                          (arg
+                            (name n)))))))
+                (binder before
+                  (type
+                    (mark 0
+                      (call
+                        (name Array)
+                        (arg
+                          (name u8))
+                        (arg
+                          (name n))))))
+                (binder access
+                  (type
+                    (call
+                      (name Access)
+                      (arg
+                        (name buffer))
+                      (arg
+                        (name before)))))
+                (binder size
+                  (type
+                    (name usize)))
+                (binder whole
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name size))))
+                      (arg
+                        (name n)))))
+                (binder full
+                  (type
+                    (call
+                      (name Filled)
+                      (arg
+                        (name before)))))
+                (result
+                  (tuple_type
+                    (given host)
+                    (given open)
+                    (binder fresh
+                      (type
+                        (call
+                          (name List)
+                          (arg
+                            (name u8)))))
+                    (binder within
+                      (type
+                        (call
+                          (name Le)
+                          (arg
+                            (call
+                              (name length)
+                              (arg
+                                (name fresh))))
+                          (arg
+                            (name n)))))
+                    (binder after
+                      (type
+                        (mark 0
+                          (call
+                            (name Array)
+                            (arg
+                              (name u8))
+                            (arg
+                              (name n))))))
+                    (binder access
+                      (type
+                        (call
+                          (name Access)
+                          (arg
+                            (name buffer))
+                          (arg
+                            (name after)))))
+                    (binder still
+                      (type
+                        (call
+                          (name Filled)
+                          (arg
+                            (name after)))))
+                    (binder prefix
+                      (type
+                        (call
+                          (name Eq)
+                          (arg
+                            (call
+                              (name take)
+                              (arg
+                                (call
+                                  (name length)
+                                  (arg
+                                    (name fresh))))
+                              (arg
+                                (name after))))
+                          (arg
+                            (call
+                              (name contents)
+                              (arg
+                                (name fresh)))))))
+                    (binder result
+                      (type
+                        (call
+                          (name Result)
+                          (arg
+                            (call
+                              (name Came)
+                              (arg
+                                (name fresh))))
+                          (arg
+                            (name Error))))))))))
+          (binder write
+            (type
+              (function
+                (binder host
+                  (type
+                    (name Host)))
+                (binder stream
+                  (type
+                    (name T)))
+                (binder open
+                  (type
+                    (call
+                      (name Open)
+                      (arg
+                        (name stream)))))
+                (binder n
+                  (type
+                    (name Nat)))
+                (binder buffer
+                  (type
+                    (call
+                      (name Ref)
+                      (arg
+                        (call
+                          (name Array)
+                          (arg
+                            (name u8))
+                          (arg
+                            (name n)))))))
+                (binder cells
+                  (type
+                    (mark 0
+                      (call
+                        (name Array)
+                        (arg
+                          (name u8))
+                        (arg
+                          (name n))))))
+                (binder part
+                  (type
+                    (name Part)))
+                (binder access
+                  (type
+                    (call
+                      (name Access)
+                      (arg
+                        (name buffer))
+                      (arg
+                        (name cells))
+                      (arg
+                        (name part)))))
+                (binder count
+                  (type
+                    (name usize)))
+                (binder within
+                  (type
+                    (call
+                      (name Le)
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name count))))
+                      (arg
+                        (name n)))))
+                (binder full
+                  (type
+                    (call
+                      (name Filled)
+                      (arg
+                        (name cells)))))
+                (result
+                  (tuple_type
+                    (given host)
+                    (given open)
+                    (given access)
+                    (binder result
+                      (type
+                        (call
+                          (name Result)
+                          (arg
+                            (call
+                              (name Wrote)
+                              (arg
+                                (name count))))
+                          (arg
+                            (name Error))))))))))
+          (binder flush
+            (type
+              (function
+                (binder host
+                  (type
+                    (name Host)))
+                (binder stream
+                  (type
+                    (name T)))
+                (binder open
+                  (type
+                    (call
+                      (name Open)
+                      (arg
+                        (name stream)))))
+                (result
+                  (tuple_type
+                    (given host)
+                    (given open)
+                    (binder result
+                      (type
+                        (call
+                          (name Result)
+                          (arg
+                            (name Unit))
+                          (arg
+                            (name Error)))))))))))))))
+(def flush_descriptor
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder stream
+      (type
+        (name Descriptor)))
+    (binder open
+      (type
+        (call
+          (path
+            (name system)
+            Open)
+          (arg
+            (name stream)))))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg result
+              (call
+                (ctor Ok)
+                (arg value
+                  (ctor Unit))))))))))
+(def (pub) of_file
+  (type
+    (call
+      (name Stream)
+      (arg
+        (name Descriptor))))
+  (call
+    (ctor Stream)
+    (arg read
+      (path
+        (name system)
+        read_bytes))
+    (arg write
+      (path
+        (name system)
+        write_bytes))
+    (arg flush
+      (name flush_descriptor))))
+(def (pub) of_socket
+  (type
+    (call
+      (name Stream)
+      (arg
+        (name Descriptor))))
+  (call
+    (ctor Stream)
+    (arg read
+      (path
+        (name system)
+        receive_bytes))
+    (arg write
+      (path
+        (name system)
+        send_bytes))
+    (arg flush
+      (name flush_descriptor))))
+(def (pub) Span
+  (type_def
+    (ctor_decl (pub) Span
+      (fields
+        (binder start
+          (type
+            (name usize)))
+        (binder end
+          (type
+            (name usize)))))))
+(def (pub) Memory
+  (type_def
+    (ctor_decl (pub) Memory
+      (fields
+        (binder size
+          (type
+            (name usize)))
+        (binder data
+          (type
+            (call
+              (name Ref)
+              (arg
+                (call
+                  (name Array)
+                  (arg
+                    (name u8))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name size)))))))))
+        (binder span
+          (type
+            (call
+              (name Ref)
+              (arg
+                (name Span)))))))))
+(def (pub) Held
+  (mark tracked
+    (type_def
+      (params
+        (binder stream
+          (type
+            (name Memory))))
+      (ctor_decl Held
+        (fields
+          (binder places
+            (type
+              (mark 0
+                (name Span))))
+          (binder record
+            (type
+              (call
+                (name Access)
+                (arg
+                  (path
+                    (name stream)
+                    span))
+                (arg
+                  (name places)))))
+          (binder ordered
+            (type
+              (call
+                (name Le)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (path
+                        (name places)
+                        start))))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (path
+                        (name places)
+                        end)))))))
+          (binder inside
+            (type
+              (call
+                (name Le)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (path
+                        (name places)
+                        end))))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (path
+                        (name stream)
+                        size)))))))
+          (binder cells
+            (type
+              (mark 0
+                (call
+                  (name Array)
+                  (arg
+                    (name u8))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (path
+                          (name stream)
+                          size))))))))
+          (binder full
+            (type
+              (call
+                (name Filled)
+                (arg
+                  (name cells)))))
+          (binder data
+            (type
+              (call
+                (name Access)
+                (arg
+                  (path
+                    (name stream)
+                    data))
+                (arg
+                  (name cells))))))))))
+(def (pub) hold
+  (mark tracked
+    (function
+      (binder stream
+        (type
+          (name Memory)))
+      (binder places
+        (type
+          (mark 0
+            (name Span))))
+      (binder record
+        (type
+          (call
+            (name Access)
+            (arg
+              (path
+                (name stream)
+                span))
+            (arg
+              (name places)))))
+      (binder ordered
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (path
+                    (name places)
+                    start))))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (path
+                    (name places)
+                    end)))))))
+      (binder inside
+        (type
+          (call
+            (name Le)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (path
+                    (name places)
+                    end))))
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (path
+                    (name stream)
+                    size)))))))
+      (binder cells
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (path
+                      (name stream)
+                      size))))))))
+      (binder full
+        (type
+          (call
+            (name Filled)
+            (arg
+              (name cells)))))
+      (binder data
+        (type
+          (call
+            (name Access)
+            (arg
+              (path
+                (name stream)
+                data))
+            (arg
+              (name cells)))))
+      (result
+        (tuple_type
+          (binder open
+            (type
+              (call
+                (name Held)
+                (arg
+                  (name stream)))))))
+      (body
+        (block
+          (tail
+            (tuple
+              (arg open
+                (ctor Held)))))))))
+(def (pub) release
+  (mark tracked
+    (function
+      (binder stream
+        (type
+          (name Memory)))
+      (binder open
+        (type
+          (call
+            (name Held)
+            (arg
+              (name stream)))))
+      (result
+        (tuple_type
+          (binder places
+            (type
+              (mark 0
+                (name Span))))
+          (binder record
+            (type
+              (call
+                (name Access)
+                (arg
+                  (path
+                    (name stream)
+                    span))
+                (arg
+                  (name places)))))
+          (binder cells
+            (type
+              (mark 0
+                (call
+                  (name Array)
+                  (arg
+                    (name u8))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (path
+                          (name stream)
+                          size))))))))
+          (binder full
+            (type
+              (call
+                (name Filled)
+                (arg
+                  (name cells)))))
+          (binder data
+            (type
+              (call
+                (name Access)
+                (arg
+                  (path
+                    (name stream)
+                    data))
+                (arg
+                  (name cells)))))))
+      (body
+        (block
+          (let
+            (ctor Held
+              (fields
+                (field_pat places
+                  (name places))
+                (field_pat cells
+                  (name cells))
+                (field_pat full
+                  (name full))))
+            (name open))
+          (tail
+            (tuple
+              (arg places
+                (name places))
+              (arg cells
+                (name cells))
+              (arg full
+                (name full)))))))))
+(def came_one
+  (function
+    (binder got
+      (type
+        (call
+          (name List)
+          (arg
+            (name u8)))))
+    (binder byte
+      (type
+        (name u8)))
+    (binder cells
+      (type
+        (call
+          (name List)
+          (arg
+            (call
+              (name Content)
+              (arg
+                (name u8)))))))
+    (binder inside
+      (type
+        (call
+          (name Lt)
+          (arg
+            (call
+              (name length)
+              (arg
+                (name got))))
+          (arg
+            (call
+              (name length)
+              (arg
+                (name cells)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name update)
+            (arg
+              (call
+                (name append)
+                (arg
+                  (call
+                    (name contents)
+                    (arg
+                      (name got))))
+                (arg
+                  (call
+                    (name drop)
+                    (arg
+                      (call
+                        (name length)
+                        (arg
+                          (name got))))
+                    (arg
+                      (name cells))))))
+            (arg
+              (call
+                (name length)
+                (arg
+                  (name got))))
+            (arg
+              (call
+                (ctor Init)
+                (arg
+                  (name byte))))))
+        (arg
+          (call
+            (name append)
+            (arg
+              (call
+                (name contents)
+                (arg
+                  (call
+                    (name snoc)
+                    (arg
+                      (name got))
+                    (arg
+                      (name byte))))))
+            (arg
+              (call
+                (name drop)
+                (arg
+                  (call
+                    (name length)
+                    (arg
+                      (call
+                        (name snoc)
+                        (arg
+                          (name got))
+                        (arg
+                          (name byte))))))
+                (arg
+                  (name cells))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name cells)
+            (branch
+              (ctor Nil)
+              (block
+                (tail
+                  (match
+                    (name inside)))))
+            (branch
+              (ctor Cons
+                (fields
+                  (field_pat
+                    (wildcard))
+                  (field_pat
+                    (name rest))))
+              (block
+                (tail
+                  (match
+                    (name got)
+                    (branch
+                      (ctor Nil)
+                      (block
+                        (tail
+                          (ctor Refl))))
+                    (branch
+                      (ctor Cons
+                        (fields
+                          (field_pat
+                            (name head))
+                          (field_pat
+                            (name tail))))
+                      (block
+                        (tail
+                          (call
+                            (name cons_same)
+                            (arg
+                              (call
+                                (self_fn)
+                                (arg
+                                  (name tail))
+                                (arg
+                                  (name byte))
+                                (arg
+                                  (name rest))
+                                (arg
+                                  (call
+                                    (name lt_pred)
+                                    (arg
+                                      (hole))
+                                    (arg
+                                      (hole))
+                                    (arg
+                                      (name inside))))))
+                            (arg head
+                              (call
+                                (ctor Init)
+                                (arg
+                                  (name head))))))))))))))))))
+(def read_memory
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder stream
+      (type
+        (name Memory)))
+    (binder open
+      (type
+        (call
+          (name Held)
+          (arg
+            (name stream)))))
+    (binder n
+      (type
+        (name Nat)))
+    (binder buffer
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (name n)))))))
+    (binder before
+      (type
+        (mark 0
+          (call
+            (name Array)
+            (arg
+              (name u8))
+            (arg
+              (name n))))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name buffer))
+          (arg
+            (name before)))))
+    (binder size
+      (type
+        (name usize)))
+    (binder whole
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name size))))
+          (arg
+            (name n)))))
+    (binder full
+      (type
+        (call
+          (name Filled)
+          (arg
+            (name before)))))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (binder fresh
+          (type
+            (call
+              (name List)
+              (arg
+                (name u8)))))
+        (binder within
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name length)
+                  (arg
+                    (name fresh))))
+              (arg
+                (name n)))))
+        (binder after
+          (type
+            (mark 0
+              (call
+                (name Array)
+                (arg
+                  (name u8))
+                (arg
+                  (name n))))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name buffer))
+              (arg
+                (name after)))))
+        (binder still
+          (type
+            (call
+              (name Filled)
+              (arg
+                (name after)))))
+        (binder prefix
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name take)
+                  (arg
+                    (call
+                      (name length)
+                      (arg
+                        (name fresh))))
+                  (arg
+                    (name after))))
+              (arg
+                (call
+                  (name contents)
+                  (arg
+                    (name fresh)))))))
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name Came)
+                  (arg
+                    (name fresh))))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (ctor Held)
+          (name open))
+        (let
+          (name at)
+          (path
+            (name stream)
+            span))
+        (let
+          (name start)
+          (path
+            (name at)
+            start))
+        (let
+          (name end)
+          (path
+            (name at)
+            end))
+        (let
+          (name data)
+          (path
+            (name stream)
+            data))
+        (let
+          (tuple
+            (field_pat result
+              (name count)))
+          (call
+            (name min)
+            (arg a
+              (binary -
+                (name end)
+                (name start)))
+            (arg b
+              (name size))))
+        (let
+          (name done)
+          (type
+            (tuple_type
+              (binder got
+                (type
+                  (call
+                    (name List)
+                    (arg
+                      (name u8)))))
+              (binder long
+                (type
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name length)
+                        (arg
+                          (name got))))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name count)))))))
+              (binder access
+                (type
+                  (call
+                    (name Access)
+                    (arg
+                      (name buffer))
+                    (arg
+                      (call
+                        (name append)
+                        (arg
+                          (call
+                            (name contents)
+                            (arg
+                              (name got))))
+                        (arg
+                          (call
+                            (name drop)
+                            (arg
+                              (call
+                                (name length)
+                                (arg
+                                  (name got))))
+                            (arg
+                              (name before)))))))))))
+          (loop
+            (loop_state i
+              (type
+                (name usize))
+              (number 0))
+            (loop_state below
+              (type
+                (call
+                  (name Le)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name i))))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name count)))))))
+            (loop_state got
+              (type
+                (call
+                  (name List)
+                  (arg
+                    (name u8))))
+              (ctor Nil))
+            (loop_state long
+              (type
+                (call
+                  (name Eq)
+                  (arg
+                    (call
+                      (name length)
+                      (arg
+                        (name got))))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name i)))))))
+            (loop_state access
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (name buffer))
+                  (arg
+                    (call
+                      (name append)
+                      (arg
+                        (call
+                          (name contents)
+                          (arg
+                            (name got))))
+                      (arg
+                        (call
+                          (name drop)
+                          (arg
+                            (call
+                              (name length)
+                              (arg
+                                (name got))))
+                          (arg
+                            (name before)))))))))
+            (body
+              (block
+                (let
+                  (ctor Yes)
+                  (binary <
+                    (name i)
+                    (name count))
+                  (else
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (tuple
+                            (arg
+                              (name got))))))))
+                (let
+                  (name byte)
+                  (index
+                    (name data)
+                    (binary +
+                      (name start)
+                      (name i))))
+                (write
+                  (index
+                    (name buffer)
+                    (name i))
+                  (name byte))
+                (let
+                  (name step)
+                  (call
+                    (name came_one)
+                    (arg
+                      (name got))
+                    (arg
+                      (name byte))
+                    (arg
+                      (name before))
+                    (arg
+                      (hole))))
+                (let
+                  (name grown)
+                  (call
+                    (name length_append_one)
+                    (arg
+                      (name got))
+                    (arg
+                      (name byte))))
+                (tail
+                  (call
+                    (self_fn)
+                    (arg i
+                      (binary +
+                        (name i)
+                        (number 1)))
+                    (arg got
+                      (call
+                        (name snoc)
+                        (arg
+                          (name got))
+                        (arg
+                          (name byte))))))))))
+        (let
+          (name fresh)
+          (path
+            (name done)
+            got))
+        (let
+          (name long)
+          (path
+            (name done)
+            long))
+        (write
+          (path
+            (name at)
+            start)
+          (binary +
+            (name start)
+            (name count)))
+        (let
+          (name first)
+          (call
+            (name take_append)
+            (arg
+              (call
+                (name drop)
+                (arg
+                  (call
+                    (name length)
+                    (arg
+                      (name fresh))))
+                (arg
+                  (name before))))
+            (arg left
+              (call
+                (name contents)
+                (arg
+                  (name fresh))))))
+        (let
+          (name same)
+          (call
+            (name length_contents)
+            (arg
+              (name fresh))))
+        (let
+          (name came)
+          (type
+            (call
+              (name Came)
+              (arg
+                (name fresh))))
+          (call
+            (ctor Came)
+            (arg
+              (name count))
+            (arg long
+              (name long))))
+        (tail
+          (tuple
+            (arg result
+              (call
+                (ctor Ok)
+                (arg value
+                  (name came))))
+            (arg open
+              (ctor Held))
+            (arg fresh
+              (name fresh))
+            (arg access
+              (path
+                (name done)
+                access))))))))
+(def write_memory
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder stream
+      (type
+        (name Memory)))
+    (binder open
+      (type
+        (call
+          (name Held)
+          (arg
+            (name stream)))))
+    (binder n
+      (type
+        (name Nat)))
+    (binder buffer
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (name n)))))))
+    (binder cells
+      (type
+        (mark 0
+          (call
+            (name Array)
+            (arg
+              (name u8))
+            (arg
+              (name n))))))
+    (binder part
+      (type
+        (name Part)))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name buffer))
+          (arg
+            (name cells))
+          (arg
+            (name part)))))
+    (binder count
+      (type
+        (name usize)))
+    (binder within
+      (type
+        (call
+          (name Le)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name count))))
+          (arg
+            (name n)))))
+    (binder full
+      (type
+        (call
+          (name Filled)
+          (arg
+            (name cells)))))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (given access)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name Wrote)
+                  (arg
+                    (name count))))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (ctor Held)
+          (name open))
+        (let
+          (name at)
+          (path
+            (name stream)
+            span))
+        (let
+          (name end)
+          (path
+            (name at)
+            end))
+        (let
+          (name data)
+          (path
+            (name stream)
+            data))
+        (let
+          (tuple
+            (field_pat result
+              (name taken)))
+          (call
+            (name min)
+            (arg a
+              (binary -
+                (path
+                  (name stream)
+                  size)
+                (name end)))
+            (arg b
+              (name count))))
+        (let
+          (ctor No)
+          (binary ==
+            (name taken)
+            (number 0))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (match
+                    (binary ==
+                      (name count)
+                      (number 0))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (call
+                                    (ctor Wrote)
+                                    (arg written
+                                      (number 0))))))
+                            (arg open
+                              (ctor Held))))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Error)
+                                (arg reason
+                                  (ctor NoSpaceLeft))))
+                            (arg open
+                              (ctor Held))))))))))))
+        (let
+          (name done)
+          (type
+            (tuple_type
+              (binder now
+                (type
+                  (mark 0
+                    (call
+                      (name Array)
+                      (arg
+                        (name u8))
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (path
+                              (name stream)
+                              size))))))))
+              (binder filled
+                (type
+                  (call
+                    (name Filled)
+                    (arg
+                      (name now)))))
+              (binder stored
+                (type
+                  (call
+                    (name Access)
+                    (arg
+                      (name data))
+                    (arg
+                      (name now)))))))
+          (loop
+            (loop_state i
+              (type
+                (name usize))
+              (number 0))
+            (loop_state below
+              (type
+                (call
+                  (name Le)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name i))))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name taken)))))))
+            (loop_state now
+              (type
+                (mark 0
+                  (call
+                    (name Array)
+                    (arg
+                      (name u8))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (path
+                            (name stream)
+                            size))))))))
+            (loop_state filled
+              (type
+                (call
+                  (name Filled)
+                  (arg
+                    (name now))))
+              (hole))
+            (loop_state stored
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (name data))
+                  (arg
+                    (name now)))))
+            (body
+              (block
+                (let
+                  (ctor Yes)
+                  (binary <
+                    (name i)
+                    (name taken))
+                  (else
+                    (branch
+                      (ctor No)
+                      (block))))
+                (let
+                  (name byte)
+                  (index
+                    (name buffer)
+                    (name i)))
+                (write
+                  (index
+                    (name data)
+                    (binary +
+                      (name end)
+                      (name i)))
+                  (name byte))
+                (tail
+                  (call
+                    (self_fn)
+                    (arg i
+                      (binary +
+                        (name i)
+                        (number 1)))))))))
+        (write
+          (path
+            (name at)
+            end)
+          (binary +
+            (name end)
+            (name taken)))
+        (tail
+          (tuple
+            (arg result
+              (call
+                (ctor Ok)
+                (arg value
+                  (call
+                    (ctor Wrote)
+                    (arg written
+                      (name taken))))))
+            (arg open
+              (call
+                (ctor Held)
+                (arg data
+                  (path
+                    (name done)
+                    stored))))))))))
+(def flush_memory
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder stream
+      (type
+        (name Memory)))
+    (binder open
+      (type
+        (call
+          (name Held)
+          (arg
+            (name stream)))))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg result
+              (call
+                (ctor Ok)
+                (arg value
+                  (ctor Unit))))))))))
+(def (pub) of_memory
+  (type
+    (call
+      (name Stream)
+      (arg
+        (name Memory))))
+  (call
+    (ctor Stream)
+    (arg read
+      (name read_memory))
+    (arg write
+      (name write_memory))
+    (arg flush
+      (name flush_memory))))
+(def (pub) write_all
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder T
+      (type
+        (mark *
+          (type))))
+    (binder S
+      (type
+        (const
+          (call
+            (name Stream)
+            (arg
+              (name T))))))
+    (binder stream
+      (type
+        (name T)))
+    (binder open
+      (type
+        (call
+          (path
+            (name S)
+            Open)
+          (arg
+            (name stream)))))
+    (binder n
+      (type
+        (name Nat)))
+    (binder buffer
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (name n)))))))
+    (binder cells
+      (type
+        (mark 0
+          (call
+            (name Array)
+            (arg
+              (name u8))
+            (arg
+              (name n))))))
+    (binder part
+      (type
+        (name Part)))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name buffer))
+          (arg
+            (name cells))
+          (arg
+            (name part)))))
+    (binder count
+      (type
+        (name usize)))
+    (binder within
+      (type
+        (call
+          (name Le)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name count))))
+          (arg
+            (name n)))))
+    (binder full
+      (type
+        (call
+          (name Filled)
+          (arg
+            (name cells)))))
+    (result
+      (tuple_type
+        (given host)
+        (given open)
+        (given access)
+        (binder written
+          (type
+            (name usize)))
+        (binder below
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name written))))
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name count)))))))
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name Eq)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name written))))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name count))))))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (tail
+          (loop
+            (loop_state done
+              (type
+                (name usize))
+              (number 0))
+            (loop_state below
+              (type
+                (call
+                  (name Le)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name done))))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name count)))))))
+            (body
+              (block
+                (let
+                  (ctor Yes)
+                  (binary <
+                    (name done)
+                    (name count))
+                  (else
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (tuple
+                            (arg written
+                              (name done))
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (hole))))))))))
+                (let
+                  (name rest)
+                  (binary -
+                    (name count)
+                    (name done)))
+                (let
+                  (tuple
+                    (field_pat
+                      (name piece)))
+                  (call
+                    (name slice)
+                    (arg at
+                      (name buffer))
+                    (arg from
+                      (name done))
+                    (arg count
+                      (name rest))))
+                (let
+                  (tuple
+                    (field_pat result
+                      (name wrote)))
+                  (call
+                    (path
+                      (name S)
+                      write)
+                    (arg
+                      (name stream))
+                    (arg buffer
+                      (name piece))
+                    (arg count
+                      (name rest))))
+                (tail
+                  (match
+                    (name wrote)
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat
+                            (name reason))))
+                      (block
+                        (tail
+                          (tuple
+                            (arg written
+                              (name done))
+                            (arg result
+                              (call
+                                (ctor Error)
+                                (arg
+                                  (name reason))))))))
+                    (branch
+                      (ctor Ok
+                        (fields
+                          (field_pat value
+                            (ctor Wrote
+                              (fields
+                                (field_pat
+                                  (name written)))))))
+                      (block
+                        (tail
+                          (match
+                            (binary ==
+                              (name written)
+                              (number 0))
+                            (branch
+                              (ctor Yes)
+                              (block
+                                (tail
+                                  (tuple
+                                    (arg written
+                                      (name done))
+                                    (arg result
+                                      (call
+                                        (ctor Error)
+                                        (arg reason
+                                          (ctor NoSpaceLeft))))))))
+                            (branch
+                              (ctor No)
+                              (block
+                                (tail
+                                  (call
+                                    (self_fn)
+                                    (arg done
+                                      (binary +
+                                        (name done)
+                                        (name written)))))))))))))))))))))
+(def (pub) Failure
+  (type_def
+    (ctor_decl (pub) ReadFailed
+      (fields
+        (binder error
+          (type
+            (name Error)))))
+    (ctor_decl (pub) WriteFailed
+      (fields
+        (binder error
+          (type
+            (name Error)))))))
+(def (pub) copy
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (binder A
+      (type
+        (mark *
+          (type))))
+    (binder R
+      (type
+        (const
+          (call
+            (name Stream)
+            (arg
+              (name A))))))
+    (binder reader
+      (type
+        (name A)))
+    (binder reader_open
+      (type
+        (call
+          (path
+            (name R)
+            Open)
+          (arg
+            (name reader)))))
+    (binder B
+      (type
+        (mark *
+          (type))))
+    (binder W
+      (type
+        (const
+          (call
+            (name Stream)
+            (arg
+              (name B))))))
+    (binder writer
+      (type
+        (name B)))
+    (binder writer_open
+      (type
+        (call
+          (path
+            (name W)
+            Open)
+          (arg
+            (name writer)))))
+    (binder n
+      (type
+        (name Nat)))
+    (binder buffer
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (name n)))))))
+    (binder before
+      (type
+        (mark 0
+          (call
+            (name Array)
+            (arg
+              (name u8))
+            (arg
+              (name n))))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name buffer))
+          (arg
+            (name before)))))
+    (binder size
+      (type
+        (name usize)))
+    (binder whole
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name size))))
+          (arg
+            (name n)))))
+    (binder full
+      (type
+        (call
+          (name Filled)
+          (arg
+            (name before)))))
+    (binder limit
+      (type
+        (name u64)))
+    (result
+      (tuple_type
+        (given host)
+        (given reader_open)
+        (given writer_open)
+        (binder after
+          (type
+            (mark 0
+              (call
+                (name Array)
+                (arg
+                  (name u8))
+                (arg
+                  (name n))))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name buffer))
+              (arg
+                (name after)))))
+        (binder still
+          (type
+            (call
+              (name Filled)
+              (arg
+                (name after)))))
+        (binder moved
+          (type
+            (name u64)))
+        (binder below
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name moved))))
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name limit)))))))
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Failure)))))))
+    (body
+      (block
+        (tail
+          (loop
+            (loop_state moved
+              (type
+                (name u64))
+              (number 0))
+            (loop_state below
+              (type
+                (call
+                  (name Le)
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name moved))))
+                  (arg
+                    (call
+                      (name nat)
+                      (arg
+                        (name limit)))))))
+            (loop_state now
+              (type
+                (mark 0
+                  (call
+                    (name Array)
+                    (arg
+                      (name u8))
+                    (arg
+                      (name n)))))
+              (name before))
+            (loop_state filled
+              (type
+                (call
+                  (name Filled)
+                  (arg
+                    (name now))))
+              (name full))
+            (loop_state access
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (name buffer))
+                  (arg
+                    (name now)))))
+            (body
+              (block
+                (let
+                  (ctor Yes)
+                  (binary <
+                    (name moved)
+                    (name limit))
+                  (else
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (tuple
+                            (arg
+                              (name moved))
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (ctor Unit))))))))))
+                (let
+                  (tuple
+                    (field_pat result
+                      (name asked)))
+                  (call
+                    (name min)
+                    (arg a
+                      (binary -
+                        (name limit)
+                        (name moved)))
+                    (arg b
+                      (name size))))
+                (let
+                  (tuple
+                    (field_pat
+                      (name piece)))
+                  (call
+                    (name slice)
+                    (arg at
+                      (name buffer))
+                    (arg from
+                      (number 0))
+                    (arg count
+                      (name asked))))
+                (let
+                  (tuple
+                    (field_pat result
+                      (name got)))
+                  (call
+                    (path
+                      (name R)
+                      read)
+                    (arg stream
+                      (name reader))
+                    (arg buffer
+                      (name piece))
+                    (arg size
+                      (name asked))))
+                (tail
+                  (match
+                    (name got)
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat
+                            (name reason))))
+                      (block
+                        (tail
+                          (tuple
+                            (arg
+                              (name moved))
+                            (arg result
+                              (call
+                                (ctor Error)
+                                (arg reason
+                                  (call
+                                    (ctor ReadFailed)
+                                    (arg error
+                                      (name reason))))))))))
+                    (branch
+                      (ctor Ok
+                        (fields
+                          (field_pat value
+                            (ctor Came
+                              (fields
+                                (field_pat
+                                  (name count)))))))
+                      (block
+                        (let
+                          (ctor No)
+                          (binary ==
+                            (name count)
+                            (number 0))
+                          (else
+                            (branch
+                              (ctor Yes)
+                              (block
+                                (tail
+                                  (tuple
+                                    (arg
+                                      (name moved))
+                                    (arg result
+                                      (call
+                                        (ctor Ok)
+                                        (arg value
+                                          (ctor Unit))))))))))
+                        (let
+                          (tuple
+                            (field_pat result
+                              (name sent)))
+                          (call
+                            (name write_all)
+                            (arg stream
+                              (name writer))
+                            (arg
+                              (name buffer))
+                            (arg
+                              (name count))
+                            (arg S
+                              (name W))))
+                        (tail
+                          (match
+                            (name sent)
+                            (branch
+                              (ctor Error
+                                (fields
+                                  (field_pat
+                                    (name reason))))
+                              (block
+                                (tail
+                                  (tuple
+                                    (arg
+                                      (name moved))
+                                    (arg result
+                                      (call
+                                        (ctor Error)
+                                        (arg reason
+                                          (call
+                                            (ctor WriteFailed)
+                                            (arg error
+                                              (name reason))))))))))
+                            (branch
+                              (ctor Ok)
+                              (block
+                                (tail
+                                  (call
+                                    (self_fn)
+                                    (arg moved
+                                      (binary +
+                                        (name moved)
+                                        (name count)))))))))))))))))))))
