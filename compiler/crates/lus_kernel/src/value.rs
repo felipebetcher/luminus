@@ -19,13 +19,17 @@ use crate::level::Level;
 pub struct Value(Rc<Node>);
 
 /// The shape of a value, which variables it mentions once that was asked,
+/// what one step of computation at its head gives once a step was taken,
 /// and its weak head normal form once `whnf` found it. A value never
 /// changes, and neither do the signature and the tables `whnf` reads, so
-/// both answers are kept with it and die with it.
+/// these answers are kept with it and die with it.
 #[derive(Debug)]
 struct Node {
     kind: ValueKind,
     reach: Cell<Option<Reach>>,
+    /// What one step at the head gives: `None` inside when the head takes
+    /// no step.
+    step: OnceCell<Option<Value>>,
     /// The weak head normal form: `None` inside when the value is one
     /// already, so a node never holds itself.
     normal: OnceCell<Option<Value>>,
@@ -250,6 +254,7 @@ impl Value {
         Value(Rc::new(Node {
             kind,
             reach: Cell::new(None),
+            step: OnceCell::new(),
             normal: OnceCell::new(),
         }))
     }
@@ -260,6 +265,17 @@ impl Value {
             .normal
             .get()
             .map(|normal| normal.clone().unwrap_or_else(|| self.clone()))
+    }
+
+    /// What one step at the head of the value gives, when a step was
+    /// taken: `Some(None)` when the head takes none.
+    pub(crate) fn known_step(&self) -> Option<Option<Value>> {
+        self.0.step.get().cloned()
+    }
+
+    /// Keeps what one step at the head of the value gives.
+    pub(crate) fn keep_step(&self, step: Option<&Value>) {
+        let _ = self.0.step.set(step.cloned());
     }
 
     /// Keeps `normal` as the weak head normal form of the value, and says
@@ -1078,9 +1094,12 @@ impl Dismantle {
     }
 
     /// Takes the parts out of `kind`, which is left holding none.
-    /// Takes out the parts of a node: those of its shape, and the weak head
-    /// normal form kept with it.
+    /// Takes out the parts of a node: those of its shape, and the step and
+    /// the weak head normal form kept with it.
     fn node(&mut self, node: &mut Node) {
+        if let Some(Some(step)) = node.step.take() {
+            self.value(step);
+        }
         if let Some(Some(normal)) = node.normal.take() {
             self.value(normal);
         }
@@ -1153,10 +1172,12 @@ impl Dismantle {
 /// nothing to drop.
 const EMPTIED: ValueKind = ValueKind::Integer(IntegerType::U64, 0);
 
-/// False when a node holds no other value and no environment, in its shape
-/// or as its weak head normal form, so dropping it frees no part.
+/// False when a node holds no other value and no environment, in its shape,
+/// as its step or as its weak head normal form, so dropping it frees no part.
 fn node_holds_parts(node: &Node) -> bool {
-    holds_parts(&node.kind) || matches!(node.normal.get(), Some(Some(_)))
+    holds_parts(&node.kind)
+        || matches!(node.step.get(), Some(Some(_)))
+        || matches!(node.normal.get(), Some(Some(_)))
 }
 
 /// False when a value of this shape holds no other value and no
