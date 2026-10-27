@@ -67,7 +67,10 @@ pub i64x4 = Vector(.Signed, .W64, .X4);
 // ---- The lanes -------------------------------------------------------------
 // lane(v, i) is the number the bits of lane `i` spell, below pow2 of the
 // width: `pattern` of the integer in that lane. Past the last lane it is 0.
-// Two vectors of the same lanes are the same vector.
+// Two vectors of the same lanes are the same vector. On what `splat` and
+// `insert` give, at a closed lane below the count, the checker computes it
+// by their statements, so a lane of a vector literal is its item (lang.md
+// 2.10).
 
 pub extern lane: function (
     sign: Sign,
@@ -161,6 +164,8 @@ pub pick = function (holds: Bool, a: Nat, b: Nat) -> Nat {
 };
 
 // ---- Making a vector and taking it apart -----------------------------------
+// A list literal where a vector is expected is `splat` of its first item, then
+// `insert` of each other item at its lane (lang.md 2.10).
 
 // Every lane `x`.
 pub extern splat: function (

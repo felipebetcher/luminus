@@ -4,7 +4,8 @@
 //! A vector is one scalar of the backend's table (section 5): a number of
 //! `count(lanes)` times the bytes of its width, unsigned, aligned to its
 //! size up to 16 bytes, what `malloc` gives. Its bytes are the digits of `vector_bits` of it, which unfolds to
-//! its lanes. No extern of `simd.lus` computes in the checker.
+//! its lanes. Of the externs of `simd.lus`, only `lane` computes in the checker,
+//! on what `splat` and `insert` give (`lang.md` 2.10).
 
 use crate::error::CoreError;
 use crate::eval::{Cx, force_at};

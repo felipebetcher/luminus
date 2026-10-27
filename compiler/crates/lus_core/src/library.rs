@@ -507,6 +507,11 @@ table! {
     /// keys it takes the width first (`lang.md` 2.11).
     MachineNat: "machine" "nat" Global;
     ///
+    /// `pattern` of `machine.lus`, the bits of an integer as a `Nat`: what
+    /// `lane` of a vector that `splat` or `insert` gives is (`lang.md`
+    /// 2.10).
+    MachinePattern: "machine" "pattern" Global;
+    ///
     /// `nat_inj` of `machine.lus`, a lemma that reads an equality of two
     /// `u64` from the equality of their numbers: what `Not(Eq(u64, a, b))`
     /// means to decided arithmetic (`lang.md` 3.1).
@@ -623,6 +628,11 @@ table! {
     /// `vector_bits` of `simd.lus`, the number the lanes of a vector spell,
     /// lane 0 lowest: what `rep` gives the bytes of (`lang.md` 2.10).
     SimdVectorBits: "simd" "vector_bits" Global;
+    ///
+    /// `lane` of `simd.lus`, the bits of one lane as a `Nat`. It computes on
+    /// what `splat` and `insert` give, at a closed lane below the count
+    /// (`lang.md` 2.10).
+    SimdLane: "simd" "lane" Global;
     SimdSplat: "simd" "splat" Global;
     SimdExtract: "simd" "extract" Global;
     SimdInsert: "simd" "insert" Global;
