@@ -434,11 +434,22 @@ pub length_below = function (k: Nat, n: Nat) -> Nat {
     }
 };
 
-pub length_of = function (n: Nat) -> Nat {
-    match div(n, pow2(pow2(16))) {
-        .Zero { length_below(16, n) }
-        .Succ(_) { add(pow2(16), self(div(n, pow2(pow2(16))))) }
+// The recursion on `n` is by a fuel of `n`, which never runs out, so that a
+// proof unfolds it where `n` is not closed.
+pub length_fuel = function (k: Nat, fuel: Nat, n: Nat) -> Nat {
+    match fuel {
+        .Zero { length_below(k, n) }
+        .Succ(rest) {
+            match div(n, pow2(pow2(k))) {
+                .Zero { length_below(k, n) }
+                .Succ(_) { add(pow2(k), self(k, rest, div(n, pow2(pow2(k))))) }
+            }
+        }
     }
+};
+
+pub length_of = function (n: Nat) -> Nat {
+    length_fuel(16, n, n)
 };
 
 // Whether a is below b, as a number to match on: 1 or 0.
