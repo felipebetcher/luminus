@@ -3350,14 +3350,15 @@ It has exactly `count(lanes)` items, each a value of the lane type,
 that `splat` of item 0 builds, then `insert` of item `i` at lane `i` for each
 `i` from 1 up, in order: here `insert(v = insert(v = insert(v = splat(x =
 10).v, i = 1, x = 20).result, i = 2, x = 30).result, i = 3, x = 40).result`,
-each `inside` decided. So it runs as those calls run, and its items are
-values in the program, computed in order. The sign, the width and the count
+each `inside` decided. Where an item is not closed it runs as those calls
+run, and its items are values in the program, computed in order. Where every
+item is an integer literal it is a value form, a vector constant, and where
+every item is closed the checker computes it to one (section 2.15). The sign, the width and the count
 are those of the expected type, and each is closed there. A literal of
 another number of items is a type mismatch that names both counts (LUS2001),
 and so is `[e; n]`, which builds no vector: `splat(x = e)` gives every lane
 `e`. An item that is no value of the lane type is the mismatch of that item.
-A vector literal only builds a vector: no operator takes one (section 2.12),
-and it is no value form (section 2.15).
+A vector literal only builds a vector: no operator takes one (section 2.12).
 
 `lane` computes on what `splat` and `insert` give, at a closed index below
 the count, by their statements: `lane(splat(x).v, i)` is `pattern(x)`, and
@@ -4504,7 +4505,7 @@ that runs, and what the program computes never reaches the checker.
 
 **Value forms, and what is closed.** A **value form** is a literal, a float
 literal, `from_bits` of an integer literal or the field `x` of it (section
-2.11), a string, a
+2.11), a vector literal of integer literals (below), a string, a
 constructor or a tuple applied to value forms with its erased fields dropped,
 an array literal `[a, b]` or `[e; n]` of value forms, which is the value form
 of an `Array(T, n)` and its only one (section 2.10), a
@@ -4520,12 +4521,24 @@ index is a number the checker knows, inside the array, as `index` owes
 itself: no call of `index` is made, nothing is bound and nothing runs. Two
 mentions of one such address are one address by computation.
 
-A vector literal is no value form, of value forms or not, and a vector has
-none: the literal is calls of `splat` and `insert`, externs with no equation
-(section 2.10). Such a call runs where it is written and is no closed
-computation (below), so `v: u32x4 = [10, 20, 30, 40];` writes no `const`. A
-`const`, a key and a top-level definition of a vector type are stuck at
-`splat` (LUS2029).
+A vector literal whose items are all closed is a value form, a vector
+constant, as a float literal is one. Its value form is read as it is written:
+`splat(sign, width, lanes, x).v`, and `insert(sign, width, lanes, v, i, x,
+inside).result` with `v` a value form of the same keys, where the keys are
+constructors, each `x` is an integer literal of the lane type, `i` is a
+`usize` literal below the count and `inside` is any proof. A literal of
+integer literals is that term (section 2.10), and a call the program writes
+of that form is the same term. A literal whose items are closed but not all
+literals computes to it: `const`, a key and a top-level definition of a
+vector type take it, so `ones: u32x4 = [1, 1, 1, 1];` is a constant, and in
+code that runs `[n + 1, 2, 3, 4]`, with `n` a key, is a closed computation
+(below). On closed operands `splat` and `insert` are no externs with no
+equation: each gives a value form, as `from_bits` does. Code that runs
+receives a vector constant as one constant vector, and `.ref` of a constant
+of a vector type is the address of that vector in read-only static data. A
+literal with an item that is not closed is the calls of `splat` and
+`insert`, which run where they are written (section 2.10), so `v: u32x4 =
+[x, 20, 30, 40];` writes no `const`.
 
 A term is **closed** when it mentions no variable of the program: a parameter,
 a loop state, or a name bound by a binding or a pattern, held at `1` or `*`. A
@@ -4563,7 +4576,8 @@ again (LUS7001) count the same steps. One step is each of these:
 - a function or a loop called on its arguments, a global unfolded, a `match`
   that takes a branch, a projection;
 - a call of an `extern` that has an equation there: an operation of
-  `machine.lus` or of `floats.lus` on its literals, `checker_heap`,
+  `machine.lus` or of `floats.lus` on its literals, `splat` and `insert` of
+  `simd.lus` that give a value form, `checker_heap`,
   `close_checker_heap`, an
   allocator, `free`, `index`, `slice`, `move_array`, and a read or a write
   of a cell. An allocation of empty cells builds no value, so it is that one
@@ -10288,7 +10302,7 @@ Rosetta Code. The C file is what the compiled loop is measured against.
 |---|---|
 | `widths.lus` | one use of each integer type, of each operator and of each conversion (sections 2.11 and 2.12) |
 | `floating.lus` | one use of each operation on floats, with proofs that rest on what `to_bits`, `from_bits`, `abs`, `copysign` and `less` give, and several on literals (section 2.11) |
-| `lanes.lus` | one use of each operation on vectors, with proofs that rest on one lane: of a splat, of a sum in either order by `vector_inj`, of a reduction, of a mask, of a vector literal, and of the counts that `shl` and `shr` owe (section 2.10) |
+| `lanes.lus` | one use of each operation on vectors, with proofs that rest on one lane: of a splat, of a sum in either order by `vector_inj`, of a reduction, of a mask, of a vector literal, of a sum with a vector constant, and of the counts that `shl` and `shr` owe (section 2.10) |
 | `counter.lus` | a counter in a cell of static memory (section 2.2) |
 | `table.lus` | a table that the checker builds, read from two functions (section 2.15) |
 | `exposed.lus` | an address that goes through a number and comes back (section 2.10) |

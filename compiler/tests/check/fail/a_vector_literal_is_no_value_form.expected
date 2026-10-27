@@ -1,8 +1,0 @@
-error[LUS2029]: a `const` is stuck: the value of a top-level definition is computed by the checker, since nothing runs at the top level, and it is stuck at `splat`, an extern with no equation: call it from a function
- --> compiler/tests/check/fail/a_vector_literal_is_no_value_form/main.lus:7:15
-  |
-7 | ones: u32x4 = [1, 1, 1, 1];   //~ ERROR LUS2029
-  |               ^^^^^^^^^^^^
-  = head: splat
-  = what: an extern with no equation
-1 error
