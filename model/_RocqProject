@@ -88,6 +88,7 @@ theories/atomics/prophecy.v
 theories/numbers.v
 theories/widths.v
 theories/floats.v
+theories/simd.v
 theories/atomics/sequential.v
 theories/atomics/assumptions.v
 theories/threads/assumptions.v
