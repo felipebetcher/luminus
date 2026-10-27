@@ -2285,10 +2285,12 @@ fn read_closed<S: Terms>(
                 }
             }
             ValueKind::Global(id, spine) => {
-                if let Some(which) = builtin(kernel, *id) {
-                    let [Elim::App(args)] = spine.as_slice() else {
-                        return Ok(None);
-                    };
+                // A builtin with more waiting on it than its arguments, a
+                // `match` on what it computes among them, is read by `whnf`
+                // below, which computes it and runs the rest on the number.
+                if let Some(which) = builtin(kernel, *id)
+                    && let [Elim::App(args)] = spine.as_slice()
+                {
                     return Ok(match compute(kernel, which, args)? {
                         Some(computed) => match computed.kind() {
                             ValueKind::Nat(number) => Some(number + peeled),
