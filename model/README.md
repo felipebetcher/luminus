@@ -28,6 +28,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
 | `widths.v` | The integers of every sign and width, the operations of `machine.lus` as programs over the pure operators of the machine, and the bytes of an integer. |
 | `floats.v` | The floats of both precisions as the words of their bits, the operations of `floats.lus` as programs over the pure operators of the machine, and the functions of `floats.lus` that their statements name. |
+| `simd.v` | The vectors of machine integers as their lanes, the operations of `simd.lus` as programs over the pure operators of the machine, lane by lane, the functions of `simd.lus` that their statements name, and the bytes of a vector. |
 | `std/memory.v` | `retype`: the same address at another type, its three laws, and `at_cell` over it. |
 | `std/parts.v` | `Part` and its functions, as `memory.lus` writes them, and its reading as a `Qp`: a bijection that agrees with the functions and the orders. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
@@ -80,9 +81,10 @@ read again against its extern and the file is written again with
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 32 | 3 | | 29 | 29 | | |
 | `floats.lus` | 18 | 2 | | 16 | 16 | | |
+| `simd.lus` | 34 | 2 | | 32 | 32 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
 | `system.lus` | 21 | | | 21 | | | 21 |
-| all | 244 | 48 | 1 | 195 | 174 | | 21 |
+| all | 278 | 50 | 1 | 227 | 206 | | 21 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -1975,6 +1977,75 @@ What each row says, where the name does not:
   `leading_zeros_ctlz`, and a word that is not zero is below 2 to that
   count (`ctlz_lt`), so the digits kept are at most `2 ^ (fraction_bits +
   1)` and the bits are below 2 to the width.
+
+## The vectors of machine integers
+
+`simd.v` proves the externs of `simd.lus` over the machine as it is. The
+machine has no vector. A vector is its lanes: `count(lanes)` integers of
+its sign and width, lane 0 first (`vector`). `lane(v, i)` is the pattern
+of the integer of lane `i`, as a natural number, and 0 past the last lane.
+A value of the machine is one word, so an operation that gives a vector
+ends in a call of `ok` with the words of its lanes, lane 0 first, as
+`mul_wide` ends in a call with two words. Each argument of that call is the
+program of `widths.v` for the scalar operation on that lane: LLVM states
+each instruction on a vector lane by lane. A reduction folds the scalar
+operation over the lanes, lane 0 first, and names each step before the
+next reads it (`fold_lanes`). `Print Assumptions` says "Closed under the
+global context" of each lemma.
+
+Names of `simd.lus`: `Vector` (`vector`), `lane` (`lane`).
+
+| Extern | Lemma | The program |
+|---|---|---|
+| `lane_bound`, `vector_inj` | the same names | |
+| `splat` | `vector_splat_spec` | The word, once for each lane. |
+| `extract` | `vector_extract_spec` | The index compared with that of each lane. |
+| `insert` | `vector_insert_spec` | In each lane, the index compared with that of the lane. |
+| `add_wrap`, `sub_wrap`, `mul_wrap` | `vector_add_wrap_spec`, `vector_sub_wrap_spec`, `vector_mul_wrap_spec` | The program of `widths.v` on each lane. |
+| `min`, `max` | `vector_min_spec`, `vector_max_spec` | The same. |
+| `and`, `or`, `xor` | `vector_and_spec`, `vector_or_spec`, `vector_xor_spec` | The same. |
+| `not` | `vector_not_spec` | The same. |
+| `shl`, `shr` | `vector_shl_spec`, `vector_shr_spec` | The same. |
+| `rotate_left`, `rotate_right` | `vector_rotate_left_spec`, `vector_rotate_right_spec` | The same. |
+| `popcount`, `clz`, `ctz` | `vector_popcount_spec`, `vector_clz_spec`, `vector_ctz_spec` | The same. |
+| `bswap`, `bitreverse` | `vector_bswap_spec`, `vector_bitreverse_spec` | The same. |
+| `lt`, `eq` | `vector_lt_spec`, `vector_eq_spec` | In each lane, the comparison, then the word of all ones or zero. |
+| `select` | `vector_select_spec` | In each lane, the pattern of the mask against the place of its top bit. |
+| `reduce_add` | `vector_reduce_add_spec` | `add_wrap` folded from zero. |
+| `reduce_and`, `reduce_or`, `reduce_xor` | `vector_reduce_and_spec`, `vector_reduce_or_spec`, `vector_reduce_xor_spec` | The operator folded from all ones for `and` and from zero for the others. |
+| `reduce_min`, `reduce_max` | `vector_reduce_min_spec`, `vector_reduce_max_spec` | `min` or `max` folded from lane 0. |
+
+What each row says, where the name does not:
+
+- **The functions of `simd.lus`** that a statement names are written again
+  over `nat`, line against line: `count`, `value_of`, `vector_bits`,
+  `int_before`, `nat_same`, `mask_lane`, `top_set`, `pick`, `sum_lanes`,
+  `bits_lanes`, `least_lanes` and `greatest_lanes`. A `Bool` is a `bool`.
+  An `Int` is a `Z`: `int_diff(a, b)` is `a - b`, and `int_lesser` and
+  `int_greater` are `Z.min` and `Z.max`. `int_floor` of the prelude is
+  written again over `Z`, and is the quotient of `Z` by a number above zero
+  (`int_floor_div`). `pattern` is a `Z` in `widths.v`, so a statement that
+  sets a lane equal to a pattern reads the lane in `Z`.
+- **The value of a lane.** `value_of(sign, width, pattern(x))` is `int(x)`
+  at both signs (`value_of_pattern`). So `min`, `max`, `shr`, `lt` and the
+  reductions to the least and the greatest lane state, through `value_of`,
+  what the scalar operation gives on the words.
+- **Two vectors of the same lanes are one.** A pattern fixes the integer:
+  the range of the type is as wide as the patterns (`pattern_inj`). The
+  length of a vector is a boolean, so `vector_inj` needs no axiom.
+- **The shifts.** A lane of `b` below the width is not below zero on a
+  signed type: the pattern of a word below zero is at least half of
+  `2 ^ bits`, which is above the width (`shift_lane`). So each lane owes
+  what `shl` and `shr` of `widths.v` owe.
+- **A mask.** A comparison gives the word of all ones, `-1` on a signed
+  type and `2 ^ bits - 1` on an unsigned one, whose pattern is
+  `mask_lane(width, .Yes)`. `select` takes the mask modulo `2 ^ bits` and
+  compares it with `2 ^ (bits - 1)`, which is `top_set` (`top_set_high`).
+- **The bytes of a vector** are those of its lanes, lane 0 first
+  (`vector_bytes`): `count(lanes) * bytes(width)` of them
+  (`vector_bytes_length`), and the digits of `vector_bits(v, count(lanes))`
+  (`vector_bytes_digits`). The model has no reading of `Vector` as a type
+  of `types.v` yet, so no lemma ties these bytes to a cell.
 
 ## Soundness
 
