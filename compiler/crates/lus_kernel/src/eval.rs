@@ -480,14 +480,14 @@ fn eval_term<S: Terms>(
             Value::new(ValueKind::Tuple(values.into()))
         }
         Term::Proj(base, field, _) => {
-            let base = eval(kernel, env, base)?;
+            let base = eval_taken_apart(kernel, env, base)?;
             project(kernel, &base, field, at)?
         }
         Term::Match(id) => {
             let Some(data) = store.match_data(id) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
-            let scrutinee = eval(kernel, env, data.scrutinee)?;
+            let scrutinee = eval_taken_apart(kernel, env, data.scrutinee)?;
             take_apart(kernel, &scrutinee, id, env, at)?
         }
         Term::Fix(id) => Value::new(ValueKind::Fix(id, env.clone(), Few::new())),
@@ -501,6 +501,25 @@ fn eval_term<S: Terms>(
         Term::Str(id) => Value::new(ValueKind::Str(id)),
         Term::Decided(id) => Value::new(ValueKind::Decided(id, Few::new())),
     };
+    Ok(value)
+}
+
+/// The value of `term`, which a projection or a `match` takes apart. A
+/// local whose value is a call that computes is read in weak head normal
+/// form, which `whnf` keeps with the value of the local: the value of a
+/// binding runs once (`lang.md` 2.7), so each field read off it and each
+/// `match` on it share one computation of the call. Elsewhere a call stays
+/// as it is until something asks for its form, so that conversion can
+/// compare two calls by their arguments.
+fn eval_taken_apart<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    term: TermId,
+) -> Result<Value, Refusal> {
+    let value = eval(kernel, env, term)?;
+    if matches!(kernel.store.term(term), Some(Term::Var(_))) && reducible(kernel, &value) {
+        return whnf(kernel, &value);
+    }
     Ok(value)
 }
 
@@ -2268,6 +2287,11 @@ fn read_closed<S: Terms>(
     let mut peeled = BigUint::ZERO;
     let mut at = value.clone();
     loop {
+        // What was found of a value before is not found again: a value
+        // shared by many others is read once.
+        if let Some(known) = at.known_normal() {
+            at = known;
+        }
         let next = match at.kind() {
             ValueKind::Nat(number) => return Ok(Some(number + peeled)),
             ValueKind::Ctor(id, args)
@@ -2291,7 +2315,11 @@ fn read_closed<S: Terms>(
                 if let Some(which) = builtin(kernel, *id)
                     && let [Elim::App(args)] = spine.as_slice()
                 {
-                    return Ok(match compute(kernel, which, args)? {
+                    let computed = compute(kernel, which, args)?;
+                    if let Some(computed) = &computed {
+                        at.keep_normal(computed);
+                    }
+                    return Ok(match computed {
                         Some(computed) => match computed.kind() {
                             ValueKind::Nat(number) => Some(number + peeled),
                             _ => None,

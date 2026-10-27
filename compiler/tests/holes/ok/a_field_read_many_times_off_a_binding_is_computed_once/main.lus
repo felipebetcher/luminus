@@ -1,0 +1,17 @@
+// The value of a binding runs once (lang.md 2.7). `above_fraction` of the
+// library binds the fraction of the rest of a continued fraction and reads
+// its fields three times; computed again at each read, the rounding of a
+// fraction with many terms would cost three to the number of its terms.
+// 832040 / 514229, a ratio of Fibonacci numbers, has 28 terms.
+
+(round, Precision, Mode) = std.floats;
+(rat_fraction) = std.rationals;
+
+rounded = function (n: Int, d: Nat) -> Nat {
+    round(.Double, .Nearest, rat_fraction(n, d))
+};
+
+check = function (x: Nat) -> Nat {
+    same: Eq(rounded(.NonNeg(832040), 514229), 4609965796441446119) = _;
+    x
+};
