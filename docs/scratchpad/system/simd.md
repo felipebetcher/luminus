@@ -155,6 +155,44 @@ the model's allocator to allocate at 16 (`alloc_cells (ty_align T)` in
    alignment of its layout, which strict mode needed for vectors.
 4. In the checker, a decided hole `_` gives the bound `Lt(3, count(.X4))`
    of a lane, and `.Refl` does not: LUS2024.
+5. A key array read inside a type was refused three ways: the kernel saw
+   the value form `[a, b]`, a `List(T)`, where the type reads the contents
+   of an array (LUS7001); a `const` local array given to a key was stuck
+   at `contents` (LUS2029); and the call of `shuffle` was LUS9003. Fixed in
+   `lus_elab` (a key is carried as the array's values, and a type reads it
+   as the list of its full cells), `lus_core::quote` (a list of values
+   built to its end is the literal it is written as) and the strict
+   machine of `lus_kernel` (a constant array is read as its values where
+   code runs). The backend erases a key at the call of an extern.
+6. Open, not specific to vectors: an access whose content is a list
+   written out around an erased array, read inside a `match` that is not in
+   tail position, is accepted by the checker and refused by the kernel
+   (LUS7001). Where the paths meet, the checker writes the content one step
+   further, `Cons(.Init(1), append(take(5, contents([2, ..])), written))`,
+   without the proof of its length that `rationale.md` 2.10 asks of every
+   list it writes for an array, and the kernel cannot read the length of
+   `written`. In tail position, or with no read in the branch, it passes.
+   `examples/lanes.lus` keeps its reads out of that shape. Reproduction:
+
+   ```
+   (Ref, Access) = std.memory;
+   extern put: function (at: Ref(Array(u32, 8)), cells: 0 Array(u32, 8), access: Access(at, cells))
+       -> (written: 0 Array(u32, 2), filled: Filled(written),
+           access: Access(at, append(take(6, cells), written)));
+   both = function (x: u32) -> u32 {
+       numbers: Array(u32, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
+       put(at = numbers.ref);
+       more: u32 = match x == 0 {
+           .Yes(proof = zero) { numbers[0] }
+           .No { 0 }
+       };
+       x
+   };
+   ```
+
+   Wrapping the content in `Sized` where `meets.rs` takes a branch's token
+   (`end_of_probed_path`, `held_at_this_end`) was tried and did not reach
+   the type the tuple is written with.
 
 ## Not done, by decision
 

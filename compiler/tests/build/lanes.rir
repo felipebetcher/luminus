@@ -48,17 +48,25 @@ b0():
     v35 = const 0
     v36 = elemaddr inbounds v20, i8, v35
     v37 = load v36 : i8
-    v38 = call examples_dlanes_dwrong(v25, v28, v31, v34, v37)
-    v39 = const 0
-    v40 = compare eq i64 v38, v39 : Dec
-    switch v40 { Yes => b1, No => b2 }
+    v38 = const 1
+    v39 = elemaddr inbounds v6, i32, v38
+    v40 = load v39 : i32
+    v41 = const 0
+    v42 = elemaddr inbounds v6, i32, v41
+    v43 = load v42 : i32
+    v44 = call examples_dlanes_dmoved(v40, v43)
+    v45 = call examples_dlanes_dwrong(v25, v28, v31, v34, v37)
+    v46 = int or i64 v45, v44
+    v47 = const 0
+    v48 = compare eq i64 v46, v47 : Dec
+    switch v48 { Yes => b1, No => b2 }
 b1():
-    v41 = string s0
-    v42 = callsymbol puts(v41)
+    v49 = string s0
+    v50 = callsymbol puts(v49)
     jump b3()
 b2():
-    v43 = string s1
-    v44 = callsymbol puts(v43)
+    v51 = string s1
+    v52 = callsymbol puts(v51)
     jump b3()
 b3():
     return
@@ -77,6 +85,130 @@ b0(v0: i16):
     v1 = splat i16x8 v0
     v2 = reduce add i16x8 v1
     return v2
+}
+
+function examples_dlanes_dmoved(v0: i32, v1: i32) -> (i64) total {
+b0(v0: i32, v1: i32):
+    v2 = const i32 1
+    v3 = const i32 2
+    v4 = const i32 3
+    v5 = const i32 4
+    v6 = const i32 5
+    v7 = const i32 6
+    v8 = const i32 7
+    v9 = const i32 8
+    v10 = slot [i32; 8]
+    v11 = const 0
+    v12 = elemaddr inbounds v10, i32, v11
+    store v12, v2
+    v13 = const 1
+    v14 = elemaddr inbounds v10, i32, v13
+    store v14, v3
+    v15 = const 2
+    v16 = elemaddr inbounds v10, i32, v15
+    store v16, v4
+    v17 = const 3
+    v18 = elemaddr inbounds v10, i32, v17
+    store v18, v5
+    v19 = const 4
+    v20 = elemaddr inbounds v10, i32, v19
+    store v20, v6
+    v21 = const 5
+    v22 = elemaddr inbounds v10, i32, v21
+    store v22, v7
+    v23 = const 6
+    v24 = elemaddr inbounds v10, i32, v23
+    store v24, v8
+    v25 = const 7
+    v26 = elemaddr inbounds v10, i32, v25
+    store v26, v9
+    v27 = splat i32x4 v0
+    v28 = const 2
+    v29 = elemaddr inbounds v10, i32, v28
+    store unaligned v29, v27
+    v30 = const 0
+    v31 = elemaddr inbounds v10, i32, v30
+    v32 = load unaligned v31 : i32x4
+    v33 = reduce add i32x4 v32
+    v34 = splat i32x4 v1
+    v35 = shuffle i32x4 v27, v34 to i32x4 [3, 5, 0, 1]
+    v36 = const 1
+    v37 = extract i32x4 v35, v36
+    v38 = const 3
+    v39 = extract i32x4 v35, v38
+    v40 = compare eq i32 v37, v1 : Dec
+    v41 = compare eq i32 v39, v0 : Dec
+    switch v40 { Yes => b1, No => b2 }
+b1():
+    v42 = const 0
+    jump b3(v42)
+b2():
+    v44 = const 1
+    jump b3(v44)
+b3(v43: i64):
+    switch v41 { Yes => b4, No => b5 }
+b4():
+    v45 = const 0
+    jump b6(v45)
+b5():
+    v47 = const 2
+    jump b6(v47)
+b6(v46: i64):
+    v48 = int or i64 v43, v46
+    v49 = address v10
+    v50 = const 16
+    v51 = int urem i64 v49, v50
+    v52 = const 0
+    v53 = compare eq i64 v51, v52 : Dec
+    switch v53 { Yes => b7, No => b8 }
+b7():
+    v54 = const 4
+    v55 = elemaddr inbounds v10, i32, v54
+    v56 = load v55 : i32x4
+    v57 = const 0
+    v58 = elemaddr inbounds v10, i32, v57
+    store v58, v56
+    v59 = const 0
+    v60 = elemaddr inbounds v10, i32, v59
+    v61 = load unaligned v60 : i32x4
+    v62 = reduce add i32x4 v61
+    v63 = int xor i32 v33, v62
+    v64 = const i32 52
+    v65 = compare eq i32 v63, v64 : Dec
+    switch v65 { Yes => b9, No => b10 }
+b8():
+    v70 = const 4
+    v71 = elemaddr inbounds v10, i32, v70
+    v72 = load unaligned v71 : i32x4
+    v73 = const 0
+    v74 = elemaddr inbounds v10, i32, v73
+    store unaligned v74, v72
+    v75 = const 0
+    v76 = elemaddr inbounds v10, i32, v75
+    v77 = load unaligned v76 : i32x4
+    v78 = reduce add i32x4 v77
+    v79 = int xor i32 v33, v78
+    v80 = const i32 52
+    v81 = compare eq i32 v79, v80 : Dec
+    switch v81 { Yes => b12, No => b13 }
+b9():
+    v66 = const 0
+    jump b11(v66)
+b10():
+    v68 = const 4
+    jump b11(v68)
+b11(v67: i64):
+    v69 = int or i64 v48, v67
+    return v69
+b12():
+    v82 = const 0
+    jump b14(v82)
+b13():
+    v84 = const 4
+    jump b14(v84)
+b14(v83: i64):
+    v85 = int or i64 v48, v83
+    return v85
 }
 
 function examples_dlanes_dwrong(v0: i32, v1: i32, v2: i32, v3: i64, v4: i8) -> (i64) total {

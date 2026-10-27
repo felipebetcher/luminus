@@ -86,10 +86,24 @@
     (field_pat
       (name reduce_min))
     (field_pat
-      (name reduce_max)))
+      (name reduce_max))
+    (field_pat
+      (name shuffle))
+    (field_pat
+      (name load_lanes))
+    (field_pat
+      (name load_lanes_aligned))
+    (field_pat
+      (name store_lanes))
+    (field_pat
+      (name store_lanes_aligned)))
   (path
     (name std)
     simd))
+(def memory
+  (path
+    (name std)
+    memory))
 (def spread
   (function
     (binder x
@@ -517,6 +531,263 @@
                                   (name h))))))))
                     (arg
                       (name before))))))))))))
+(def woven
+  (function
+    (binder a
+      (type
+        (name u32x4)))
+    (binder b
+      (type
+        (name u32x4)))
+    (result
+      (tuple_type
+        (binder c
+          (type
+            (name u32x4)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name lane)
+                  (arg
+                    (name c))
+                  (arg
+                    (number 1))))
+              (arg
+                (call
+                  (name lane)
+                  (arg
+                    (name b))
+                  (arg
+                    (number 0)))))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat result
+              (name c))
+            (field_pat same
+              (name every)))
+          (call
+            (name shuffle)
+            (arg
+              (name a))
+            (arg
+              (name b))
+            (arg indices
+              (list
+                (number 0)
+                (number 4)
+                (number 1)
+                (number 5)))))
+        (tail
+          (tuple
+            (arg
+              (name c))
+            (arg same
+              (call
+                (name every)
+                (arg
+                  (number 1))
+                (arg
+                  (hole))))))))))
+(def read
+  (function
+    (result
+      (tuple_type
+        (binder v
+          (type
+            (name u32x4)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name lane)
+                  (arg
+                    (name v))
+                  (arg
+                    (number 2))))
+              (arg
+                (number 7)))))))
+    (body
+      (block
+        (let
+          (name numbers)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u32))
+              (arg
+                (number 8))))
+          (list
+            (number 1)
+            (number 2)
+            (number 3)
+            (number 4)
+            (number 5)
+            (number 6)
+            (number 7)
+            (number 8)))
+        (let
+          (tuple
+            (field_pat
+              (name v))
+            (field_pat same
+              (name got)))
+          (call
+            (name load_lanes)
+            (arg at
+              (address_of
+                (name numbers)))
+            (arg i
+              (number 4))
+            (arg lanes
+              (ctor X4))))
+        (tail
+          (tuple
+            (arg
+              (name v))
+            (arg same
+              (call
+                (name got)
+                (arg
+                  (number 2))
+                (arg
+                  (hole))))))))))
+(def kept
+  (function
+    (binder v
+      (type
+        (name u32x4)))
+    (result
+      (tuple_type
+        (binder w
+          (type
+            (name u32x4)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name w))
+              (arg
+                (name v)))))))
+    (body
+      (block
+        (let
+          (name numbers)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u32))
+              (arg
+                (number 8))))
+          (list
+            (number 1)
+            (number 2)
+            (number 3)
+            (number 4)
+            (number 5)
+            (number 6)
+            (number 7)
+            (number 8)))
+        (let
+          (tuple
+            (field_pat same
+              (name put)))
+          (call
+            (name store_lanes)
+            (arg at
+              (address_of
+                (name numbers)))
+            (arg i
+              (number 4))
+            (arg
+              (name v))))
+        (let
+          (tuple
+            (field_pat v
+              (name w))
+            (field_pat same
+              (name got)))
+          (call
+            (name load_lanes)
+            (arg at
+              (address_of
+                (name numbers)))
+            (arg i
+              (number 4))
+            (arg lanes
+              (ctor X4))))
+        (let
+          (name each)
+          (function
+            (binder j
+              (type
+                (name Nat)))
+            (binder below
+              (type
+                (call
+                  (name Lt)
+                  (arg
+                    (name j))
+                  (arg
+                    (call
+                      (name count)
+                      (arg
+                        (ctor X4)))))))
+            (result
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name lane)
+                    (arg
+                      (name w))
+                    (arg
+                      (name j))))
+                (arg
+                  (call
+                    (name lane)
+                    (arg
+                      (name v))
+                    (arg
+                      (name j))))))
+            (body
+              (block
+                (let
+                  (name read_lane)
+                  (call
+                    (name got)
+                    (arg
+                      (name j))
+                    (arg
+                      (name below))))
+                (let
+                  (name written_lane)
+                  (call
+                    (name put)
+                    (arg
+                      (name j))
+                    (arg
+                      (name below))))
+                (tail
+                  (hole))))))
+        (tail
+          (tuple
+            (arg
+              (name w))
+            (arg same
+              (call
+                (name vector_inj)
+                (arg
+                  (name each))))))))))
 (def first
   (function
     (binder v
@@ -1565,6 +1836,305 @@
                 (block
                   (tail
                     (number 536870912)))))))))))
+(def moved
+  (function
+    (binder x
+      (type
+        (name u32)))
+    (binder y
+      (type
+        (name u32)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (name numbers)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u32))
+              (arg
+                (number 8))))
+          (list
+            (number 1)
+            (number 2)
+            (number 3)
+            (number 4)
+            (number 5)
+            (number 6)
+            (number 7)
+            (number 8)))
+        (let
+          (tuple
+            (field_pat v
+              (name k)))
+          (call
+            (name splat)
+            (arg
+              (name x))
+            (arg lanes
+              (ctor X4))))
+        (expr
+          (call
+            (name store_lanes)
+            (arg at
+              (address_of
+                (name numbers)))
+            (arg i
+              (number 2))
+            (arg v
+              (name k))))
+        (let
+          (tuple
+            (field_pat v
+              (name head)))
+          (call
+            (name load_lanes)
+            (arg at
+              (address_of
+                (name numbers)))
+            (arg i
+              (number 0))
+            (arg lanes
+              (ctor X4))))
+        (let
+          (tuple
+            (field_pat sum
+              (name first_sum)))
+          (call
+            (name reduce_add)
+            (arg v
+              (name head))))
+        (let
+          (tuple
+            (field_pat v
+              (name a)))
+          (call
+            (name splat)
+            (arg x
+              (name y))
+            (arg lanes
+              (ctor X4))))
+        (let
+          (tuple
+            (field_pat result
+              (name mixed)))
+          (call
+            (name shuffle)
+            (arg a
+              (name k))
+            (arg b
+              (name a))
+            (arg indices
+              (list
+                (number 3)
+                (number 5)
+                (number 0)
+                (number 1)))))
+        (let
+          (tuple
+            (field_pat x
+              (name picked)))
+          (call
+            (name extract)
+            (arg v
+              (name mixed))
+            (arg i
+              (number 1))))
+        (let
+          (tuple
+            (field_pat x
+              (name kept_lane)))
+          (call
+            (name extract)
+            (arg v
+              (name mixed))
+            (arg i
+              (number 3))))
+        (let
+          (name shuffled_right)
+          (binary |
+            (match
+              (binary ==
+                (name picked)
+                (name y))
+              (branch
+                (ctor Yes)
+                (block
+                  (tail
+                    (number 0))))
+              (branch
+                (ctor No)
+                (block
+                  (tail
+                    (number 1)))))
+            (match
+              (binary ==
+                (name kept_lane)
+                (name x))
+              (branch
+                (ctor Yes)
+                (block
+                  (tail
+                    (number 0))))
+              (branch
+                (ctor No)
+                (block
+                  (tail
+                    (number 2)))))))
+        (let
+          (name low)
+          (binary %
+            (call
+              (path
+                (name memory)
+                address)
+              (arg at
+                (address_of
+                  (name numbers))))
+            (number 16)))
+        (tail
+          (match
+            (binary ==
+              (name low)
+              (number 0))
+            (branch
+              (ctor Yes
+                (fields
+                  (field_pat proof
+                    (name zero))))
+              (block
+                (let
+                  (tuple
+                    (field_pat v
+                      (name tail)))
+                  (call
+                    (name load_lanes_aligned)
+                    (arg at
+                      (address_of
+                        (name numbers)))
+                    (arg i
+                      (number 4))
+                    (arg lanes
+                      (ctor X4))))
+                (expr
+                  (call
+                    (name store_lanes_aligned)
+                    (arg at
+                      (address_of
+                        (name numbers)))
+                    (arg i
+                      (number 0))
+                    (arg v
+                      (name tail))))
+                (let
+                  (tuple
+                    (field_pat v
+                      (name again)))
+                  (call
+                    (name load_lanes)
+                    (arg at
+                      (address_of
+                        (name numbers)))
+                    (arg i
+                      (number 0))
+                    (arg lanes
+                      (ctor X4))))
+                (let
+                  (tuple
+                    (field_pat sum
+                      (name second_sum)))
+                  (call
+                    (name reduce_add)
+                    (arg v
+                      (name again))))
+                (tail
+                  (binary |
+                    (name shuffled_right)
+                    (match
+                      (binary ==
+                        (binary ^
+                          (name first_sum)
+                          (name second_sum))
+                        (number 52))
+                      (branch
+                        (ctor Yes)
+                        (block
+                          (tail
+                            (number 0))))
+                      (branch
+                        (ctor No)
+                        (block
+                          (tail
+                            (number 4)))))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (tuple
+                    (field_pat v
+                      (name tail)))
+                  (call
+                    (name load_lanes)
+                    (arg at
+                      (address_of
+                        (name numbers)))
+                    (arg i
+                      (number 4))
+                    (arg lanes
+                      (ctor X4))))
+                (expr
+                  (call
+                    (name store_lanes)
+                    (arg at
+                      (address_of
+                        (name numbers)))
+                    (arg i
+                      (number 0))
+                    (arg v
+                      (name tail))))
+                (let
+                  (tuple
+                    (field_pat v
+                      (name again)))
+                  (call
+                    (name load_lanes)
+                    (arg at
+                      (address_of
+                        (name numbers)))
+                    (arg i
+                      (number 0))
+                    (arg lanes
+                      (ctor X4))))
+                (let
+                  (tuple
+                    (field_pat sum
+                      (name second_sum)))
+                  (call
+                    (name reduce_add)
+                    (arg v
+                      (name again))))
+                (tail
+                  (binary |
+                    (name shuffled_right)
+                    (match
+                      (binary ==
+                        (binary ^
+                          (name first_sum)
+                          (name second_sum))
+                        (number 52))
+                      (branch
+                        (ctor Yes)
+                        (block
+                          (tail
+                            (number 0))))
+                      (branch
+                        (ctor No)
+                        (block
+                          (tail
+                            (number 4)))))))))))))))
 (def main
   (function
     (binder host
@@ -1638,28 +2208,39 @@
             (number 240)))
         (let
           (name found)
-          (call
-            (name wrong)
-            (arg x
-              (index
-                (name unsigned)
-                (number 0)))
-            (arg y
-              (index
-                (name unsigned)
-                (number 1)))
-            (arg s
-              (index
-                (name signed)
-                (number 0)))
-            (arg t
-              (index
-                (name wide)
-                (number 0)))
-            (arg b
-              (index
-                (name small)
-                (number 0)))))
+          (binary |
+            (call
+              (name wrong)
+              (arg x
+                (index
+                  (name unsigned)
+                  (number 0)))
+              (arg y
+                (index
+                  (name unsigned)
+                  (number 1)))
+              (arg s
+                (index
+                  (name signed)
+                  (number 0)))
+              (arg t
+                (index
+                  (name wide)
+                  (number 0)))
+              (arg b
+                (index
+                  (name small)
+                  (number 0))))
+            (call
+              (name moved)
+              (arg x
+                (index
+                  (name unsigned)
+                  (number 1)))
+              (arg y
+                (index
+                  (name unsigned)
+                  (number 0))))))
         (expr
           (match
             (binary ==
