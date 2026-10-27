@@ -9,6 +9,7 @@ mod fixture;
 use fixture::{Fx, HERE, shift};
 use lus_core::ids::{CtorId, GlobalId, Lvl, Origin, TermId, TypeConId};
 use lus_core::library::Known;
+use lus_core::term::{MatchData, Term};
 use lus_core::testing::Arm;
 use lus_kernel::matching::{Fit, fits};
 use lus_kernel::typing::{Context, Local, check_global};
@@ -822,6 +823,93 @@ fn a_binding_matched_twice_is_its_value_in_both_matches() {
     let (fx, global) = binding_matched_twice(false);
     accepted(&fx, global);
     let (fx, global) = binding_matched_twice(true);
+    refused(&fx, global, Why::Mismatch);
+}
+
+/// `function (x: Nat) -> Nat { s: Nat = stuck(x); match s { zero => zero,
+/// succ(p) => { w: Eq(Nat, stuck(x), succ(p)) = refl(Nat, succ(p)); zero } }
+/// }`, with `stuck = function (n: Nat) -> Nat { match n { zero => zero,
+/// succ(m) => n } }`. Where `s` is a name the program bound, the value it
+/// was bound to is the constructor in the branch, so `stuck(x)` is
+/// `succ(p)` there (`lang.md` 2.6, 2.7). Where `s` is the binding the checker
+/// makes of a scrutinee that is no name, the types keep `stuck(x)`, and the
+/// annotation of `w` is not the type of `refl(Nat, succ(p))`.
+fn a_value_read_in_a_branch_on_its_binding(named: bool) -> (Fx, GlobalId) {
+    let mut fx = Fx::new();
+    let Some(eq) = fx.b.signature.builtins().type_con(Known::PreludeEq) else {
+        panic!("the fixture has Eq");
+    };
+    let Some(refl) =
+        fx.b.signature
+            .type_con(eq)
+            .and_then(|decl| decl.ctors.first().copied())
+    else {
+        panic!("Eq has refl");
+    };
+    let nat = fx.nat_ty();
+    // `stuck`: its branches stand under [n] and [n, m], its motive under
+    // [n, t].
+    let n = fx.many("n", nat);
+    let stuck_ty = fx.b.pi(&[n], nat);
+    let zero = fx.ctor(fx.zero);
+    let n_in_succ = fx.var(1);
+    let n_scrutinee = fx.var(0);
+    let stuck_match = fx.b.match_on(
+        n_scrutinee,
+        fx.nat,
+        nat,
+        &[(fx.zero, zero), (fx.succ, n_in_succ)],
+    );
+    let stuck_match = fx.with_eq(stuck_match, nat);
+    let n = fx.many("n", nat);
+    let stuck_body = fx.b.lam(&[n], stuck_match);
+    let stuck = fx.define("stuck", stuck_ty, stuck_body, false);
+    let x = fx.many("x", nat);
+    let ty = fx.b.pi(&[x], nat);
+    // The body of the `succ` branch stands under [x, s, p], and that of the
+    // binding of `w` under [x, s, p, w].
+    let x_in_branch = fx.var(2);
+    let stuck_x = fx.call(stuck, &[x_in_branch]);
+    let p = fx.var(0);
+    let succ_p = fx.succ_of(p);
+    let annotation = fx.type_app(eq, &[nat, stuck_x, succ_p]);
+    let proof = fx.ctor_app(refl, &[nat, succ_p]);
+    let proof = fx.here(proof);
+    let succ_body = fx.b.let_in("w", annotation, proof, zero);
+    let s = fx.var(0);
+    let matched =
+        fx.b.match_on(s, fx.nat, nat, &[(fx.zero, zero), (fx.succ, succ_body)]);
+    let matched = fx.with_eq(matched, nat);
+    let matched = on_a_binding(&mut fx, matched, named);
+    // The binding stands under [x].
+    let x_in_value = fx.var(0);
+    let value = fx.call(stuck, &[x_in_value]);
+    let body = fx.b.let_in("s", nat, value, matched);
+    let lam = fx.b.lam(&[x], body);
+    let global = fx.define("read", ty, lam, false);
+    (fx, global)
+}
+
+/// The same `match`, marked as one on a name the program bound or not.
+fn on_a_binding(fx: &mut Fx, term: TermId, named: bool) -> TermId {
+    let Some(Term::Match(id)) = fx.b.store.term(term) else {
+        panic!("on_a_binding takes a match");
+    };
+    let Some(data) = fx.b.store.match_data(id) else {
+        panic!("the store does not hold that match");
+    };
+    let made = fx.b.store.add_match(MatchData {
+        on_a_binding: named,
+        ..data
+    });
+    fx.b.add(Term::Match(made))
+}
+
+#[test]
+fn a_branch_on_a_name_reads_its_value_as_the_constructor_and_no_other_binding_does() {
+    let (fx, global) = a_value_read_in_a_branch_on_its_binding(true);
+    accepted(&fx, global);
+    let (fx, global) = a_value_read_in_a_branch_on_its_binding(false);
     refused(&fx, global, Why::Mismatch);
 }
 
