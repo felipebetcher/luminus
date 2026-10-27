@@ -30,6 +30,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `floats.v` | The floats of both precisions as the words of their bits, the operations of `floats.lus` as programs over the pure operators of the machine, and the functions of `floats.lus` that their statements name. |
 | `std/memory.v` | `retype`: the same address at another type, its three laws, and `at_cell` over it. |
 | `std/parts.v` | `Part` and its functions, as `memory.lus` writes them, and its reading as a `Qp`: a bijection that agrees with the functions and the orders. |
+| `std/rationals.v` | `Rat` and its functions, as `rationals.lus` writes them, and its reading as a `Qc`: a bijection that agrees with the functions and the orders, and with the reading of a part as a `Qp`. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
 | `gpfsl/` | The language and the logic of gpfsl, copied, with the instructions the model adds. |
 

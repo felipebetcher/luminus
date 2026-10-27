@@ -101,4 +101,5 @@ theories/std/effects.v
 theories/std/memory.v
 theories/std/bytes.v
 theories/std/parts.v
+theories/std/rationals.v
 theories/std/assumptions.v
