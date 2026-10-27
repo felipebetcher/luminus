@@ -1419,69 +1419,82 @@ module std.simd
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  item pub Lanes def after 0
-  item pub count def after 1
-  item pub Vector extern after 2
-  item pub u8x16 def after 3
-  item pub u16x8 def after 4
-  item pub u32x4 def after 5
-  item pub u64x2 def after 6
-  item pub i8x16 def after 7
-  item pub i16x8 def after 8
-  item pub i32x4 def after 9
-  item pub i64x2 def after 10
-  item pub u8x32 def after 11
-  item pub u16x16 def after 12
-  item pub u32x8 def after 13
-  item pub u64x4 def after 14
-  item pub i8x32 def after 15
-  item pub i16x16 def after 16
-  item pub i32x8 def after 17
-  item pub i64x4 def after 18
-  item pub lane extern after 19
-  item pub lane_bound extern after 20
-  item pub vector_inj extern after 21
-  item pub value_of def after 22
-  item pub vector_bits def after 23
-  item pub int_before def after 24
-  item pub nat_same def after 25
-  item pub mask_lane def after 26
-  item pub top_set def after 27
-  item pub pick def after 28
-  item pub splat extern after 29
-  item pub extract extern after 30
-  item pub insert extern after 31
-  item pub add_wrap extern after 32
-  item pub sub_wrap extern after 33
-  item pub mul_wrap extern after 34
-  item pub min extern after 35
-  item pub max extern after 36
-  item pub and extern after 37
-  item pub or extern after 38
-  item pub xor extern after 39
-  item pub not extern after 40
-  item pub shl extern after 41
-  item pub shr extern after 42
-  item pub rotate_left extern after 43
-  item pub rotate_right extern after 44
-  item pub popcount extern after 45
-  item pub clz extern after 46
-  item pub ctz extern after 47
-  item pub bswap extern after 48
-  item pub bitreverse extern after 49
-  item pub lt extern after 50
-  item pub eq extern after 51
-  item pub select extern after 52
-  item pub sum_lanes def after 53
-  item pub bits_lanes def after 54
-  item pub least_lanes def after 55
-  item pub greatest_lanes def after 56
-  item pub reduce_add extern after 57
-  item pub reduce_and extern after 58
-  item pub reduce_or extern after 59
-  item pub reduce_xor extern after 60
-  item pub reduce_min extern after 61
-  item pub reduce_max extern after 62
+  reaches std.memory
+  bound Ref = memory.Ref
+  bound Part = memory.Part
+  bound Access = memory.Access
+  bound Aligned = memory.Aligned
+  item pub Lanes def after 1
+  item pub count def after 2
+  item pub Vector extern after 3
+  item pub u8x16 def after 4
+  item pub u16x8 def after 5
+  item pub u32x4 def after 6
+  item pub u64x2 def after 7
+  item pub i8x16 def after 8
+  item pub i16x8 def after 9
+  item pub i32x4 def after 10
+  item pub i64x2 def after 11
+  item pub u8x32 def after 12
+  item pub u16x16 def after 13
+  item pub u32x8 def after 14
+  item pub u64x4 def after 15
+  item pub i8x32 def after 16
+  item pub i16x16 def after 17
+  item pub i32x8 def after 18
+  item pub i64x4 def after 19
+  item pub lane extern after 20
+  item pub lane_bound extern after 21
+  item pub vector_inj extern after 22
+  item pub value_of def after 23
+  item pub vector_bits def after 24
+  item pub int_before def after 25
+  item pub nat_same def after 26
+  item pub mask_lane def after 27
+  item pub top_set def after 28
+  item pub pick def after 29
+  item pub splat extern after 30
+  item pub extract extern after 31
+  item pub insert extern after 32
+  item pub shuffled def after 33
+  item pub indices_below def after 34
+  item pub shuffle extern after 35
+  item pub add_wrap extern after 36
+  item pub sub_wrap extern after 37
+  item pub mul_wrap extern after 38
+  item pub min extern after 39
+  item pub max extern after 40
+  item pub and extern after 41
+  item pub or extern after 42
+  item pub xor extern after 43
+  item pub not extern after 44
+  item pub shl extern after 45
+  item pub shr extern after 46
+  item pub rotate_left extern after 47
+  item pub rotate_right extern after 48
+  item pub popcount extern after 49
+  item pub clz extern after 50
+  item pub ctz extern after 51
+  item pub bswap extern after 52
+  item pub bitreverse extern after 53
+  item pub lt extern after 54
+  item pub eq extern after 55
+  item pub select extern after 56
+  item pub sum_lanes def after 57
+  item pub bits_lanes def after 58
+  item pub least_lanes def after 59
+  item pub greatest_lanes def after 60
+  item pub reduce_add extern after 61
+  item pub reduce_and extern after 62
+  item pub reduce_or extern after 63
+  item pub reduce_xor extern after 64
+  item pub reduce_min extern after 65
+  item pub reduce_max extern after 66
+  item pub cell_bits def after 67
+  item pub load_lanes extern after 68
+  item pub load_lanes_aligned extern after 69
+  item pub store_lanes extern after 70
+  item pub store_lanes_aligned extern after 71
 module examples.lanes
   path examples/lanes.lus
   state ok
@@ -1489,7 +1502,7 @@ module examples.lanes
   reaches std.machine silent
   reaches std.effects
   reaches std.simd
-  reaches std.memory silent
+  reaches std.memory
   bound Host = effects.Host
   bound puts = effects.puts
   bound u32x4 = simd.u32x4
@@ -1531,14 +1544,24 @@ module examples.lanes
   bound reduce_xor = simd.reduce_xor
   bound reduce_min = simd.reduce_min
   bound reduce_max = simd.reduce_max
-  item spread def after 2
-  item commutes def after 3
-  item doubled def after 4
-  item masked def after 5
-  item first def after 6
-  item first_signed def after 7
-  item wrong def after 8
-  item main def after 9
+  bound shuffle = simd.shuffle
+  bound load_lanes = simd.load_lanes
+  bound load_lanes_aligned = simd.load_lanes_aligned
+  bound store_lanes = simd.store_lanes
+  bound store_lanes_aligned = simd.store_lanes_aligned
+  bound memory = std.memory
+  item spread def after 3
+  item commutes def after 4
+  item doubled def after 5
+  item masked def after 6
+  item woven def after 7
+  item read def after 8
+  item kept def after 9
+  item first def after 10
+  item first_signed def after 11
+  item wrong def after 12
+  item moved def after 13
+  item main def after 14
 module std.target
   path std/target.lus
   state ok

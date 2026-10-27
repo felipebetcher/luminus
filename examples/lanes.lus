@@ -7,18 +7,28 @@
 //   masked     lt                  i32x4   a lane where a < b is all ones
 //   listed     a vector literal    u32x4   lane 2 of a literal is its item 2
 //   stepped    a vector constant   u32x4   lane 3 of x + steps is x + 4
+//   woven      shuffle             u32x4   a lane of an interleave is a lane
+//                                          of the second vector
+//   read       load_lanes          u32x4   a lane read from an array is the
+//                                          cell it was read from
+//   kept       store_lanes         u32x4   a vector stored and loaded again
+//              load_lanes                  is the vector stored
 // `shl` and `shr` owe a fact of every lane, and `wrong` proves each with a
 // function of the lane.
-// Every other operation is used in `wrong`, on values no checker knows, and
-// `main` says whether each gave what it should.
+// Every other operation is used in `wrong` and `moved`, on values no checker
+// knows, and `main` says whether each gave what it should. `moved` reads and
+// writes at alignment 16 where the address of its array is a multiple of 16,
+// which it tests, and at alignment 1 where it is not.
 
 (Host, puts) = std.effects;
 (
     u32x4, u32x8, i32x4, count, lane, vector_inj, value_of, int_before, mask_lane, splat,
     extract, insert, add_wrap, sub_wrap, mul_wrap, min, max, and, or, xor, not, shl, shr,
     rotate_left, rotate_right, popcount, clz, ctz, bswap, bitreverse, lt, eq, select,
-    reduce_add, reduce_and, reduce_or, reduce_xor, reduce_min, reduce_max,
+    reduce_add, reduce_and, reduce_or, reduce_xor, reduce_min, reduce_max, shuffle, load_lanes,
+    load_lanes_aligned, store_lanes, store_lanes_aligned,
 ) = std.simd;
+memory = std.memory;
 
 // Lane 3 of a splat of `x` is `x`.
 spread = function (x: u32) -> (y: u32, same: Eq(nat(y), nat(x))) {
@@ -91,6 +101,34 @@ stepped = function (x: u32)
     (sum)
 };
 
+// Lane 1 of the interleave of the first two lanes of `a` and `b` is lane 0
+// of `b`: index 4 is past the four lanes of `a`.
+woven = function (a: u32x4, b: u32x4) -> (c: u32x4, same: Eq(lane(c, 1), lane(b, 0))) {
+    (result = c, same = every) = shuffle(a, b, indices = [0, 4, 1, 5]);
+    (c, same = every(1, _))
+};
+
+// Lane 2 of the four lanes read from cell 4 is the bits of cell 6.
+read = function () -> (v: u32x4, same: Eq(lane(v, 2), 7)) {
+    numbers: Array(u32, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
+    (v, same = got) = load_lanes(at = numbers.ref, i = 4, lanes = .X4);
+    (v, same = got(2, _))
+};
+
+// A vector stored at cell 4 and read from there is the vector stored: each
+// lane read is the bits of the cell written from that lane.
+kept = function (v: u32x4) -> (w: u32x4, same: Eq(w, v)) {
+    numbers: Array(u32, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
+    (same = put) = store_lanes(at = numbers.ref, i = 4, v);
+    (v = w, same = got) = load_lanes(at = numbers.ref, i = 4, lanes = .X4);
+    each = function (j: Nat, below: Lt(j, count(.X4))) -> Eq(lane(w, j), lane(v, j)) {
+        read_lane = got(j, below);
+        written_lane = put(j, below);
+        _
+    };
+    (w, same = vector_inj(each))
+};
+
 // Lane 0, of the two types `wrong` reads.
 first = function (v: u32x4) -> u32 {
     (x = got) = extract(v, i = 0);
@@ -156,7 +194,7 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
     (x = byte) = extract(v = same_bytes, i = 5);
     (v = built) = listed(x);
     (x = third) = extract(v = built, i = 2);
-    (sum = moved) = stepped(x);
+    (sum = raised) = stepped(x);
     match first(v = diff) == 4294967292 { .Yes { 0 } .No { 1 } }
         | match first(v = product) == 60 { .Yes { 0 } .No { 2 } }
         | match first(v = least) == 6 { .Yes { 0 } .No { 4 } }
@@ -188,7 +226,43 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
         | match bit_total == 64 { .Yes { 0 } .No { 268435456 } }
         | match byte == 240 { .Yes { 0 } .No { 536870912 } }
         | match third == 6 { .Yes { 0 } .No { 1073741824 } }
-        | match first(v = moved) == 7 { .Yes { 0 } .No { 2147483648 } }
+        | match first(v = raised) == 7 { .Yes { 0 } .No { 2147483648 } }
+};
+
+// With x = 10 the array is 1 2 10 10 10 10 7 8 after the first store, so
+// lanes 0 to 3 sum to 23 and lanes 4 to 7 to 35; lanes 4 to 7 are copied to
+// cell 0, and read there again. The two sums are 23 and 35, and their `^` is
+// 52. Lane 1 of the shuffle is index 5, lane 1 of the splat of `y`, and
+// lane 3 is index 1, lane 1 of the splat of `x`.
+moved = function (x: u32, y: u32) -> u64 {
+    numbers: Array(u32, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
+    (v = k) = splat(x, lanes = .X4);
+    store_lanes(at = numbers.ref, i = 2, v = k);
+    (v = head) = load_lanes(at = numbers.ref, i = 0, lanes = .X4);
+    (sum = first_sum) = reduce_add(v = head);
+    (v = a) = splat(x = y, lanes = .X4);
+    (result = mixed) = shuffle(a = k, b = a, indices = [3, 5, 0, 1]);
+    (x = picked) = extract(v = mixed, i = 1);
+    (x = kept_lane) = extract(v = mixed, i = 3);
+    shuffled_right = match picked == y { .Yes { 0 } .No { 1 } }
+        | match kept_lane == x { .Yes { 0 } .No { 2 } };
+    low = memory.address(at = numbers.ref) % 16;
+    match low == 0 {
+        .Yes(proof = zero) {
+            (v = tail) = load_lanes_aligned(at = numbers.ref, i = 4, lanes = .X4);
+            store_lanes_aligned(at = numbers.ref, i = 0, v = tail);
+            (v = again) = load_lanes(at = numbers.ref, i = 0, lanes = .X4);
+            (sum = second_sum) = reduce_add(v = again);
+            shuffled_right | match first_sum ^ second_sum == 52 { .Yes { 0 } .No { 4 } }
+        }
+        .No {
+            (v = tail) = load_lanes(at = numbers.ref, i = 4, lanes = .X4);
+            store_lanes(at = numbers.ref, i = 0, v = tail);
+            (v = again) = load_lanes(at = numbers.ref, i = 0, lanes = .X4);
+            (sum = second_sum) = reduce_add(v = again);
+            shuffled_right | match first_sum ^ second_sum == 52 { .Yes { 0 } .No { 4 } }
+        }
+    }
 };
 
 main = function (host: Host) -> (host) {
@@ -198,7 +272,8 @@ main = function (host: Host) -> (host) {
     signed: Array(i32, 1) = [-8];
     wide: Array(i64, 1) = [-5];
     small: Array(u8, 1) = [240];
-    found = wrong(x = unsigned[0], y = unsigned[1], s = signed[0], t = wide[0], b = small[0]);
+    found = wrong(x = unsigned[0], y = unsigned[1], s = signed[0], t = wide[0], b = small[0])
+        | moved(x = unsigned[1], y = unsigned[0]);
     match found == 0 {
         .Yes { puts(text = "every operation was used"); }
         .No { puts(text = "an operation is wrong"); }

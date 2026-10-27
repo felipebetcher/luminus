@@ -1668,6 +1668,18 @@ impl<'a> Machine<'a> {
                 let x = self.lanes(base, *a, *ty)?;
                 Self::made(ty.lane(), vector::reduce(*op, *ty, x))?
             }
+            Op::Shuffle {
+                ty,
+                out,
+                a,
+                b,
+                mask,
+            } => {
+                let (x, y) = (self.lanes(base, *a, *ty)?, self.lanes(base, *b, *ty)?);
+                let lanes = vector::shuffle(mask, x, y)
+                    .ok_or_else(|| broken("a shuffle index past the lanes"))?;
+                Self::vector(*out, lanes)?
+            }
             Op::ConstNull => Value::Ptr(0),
             Op::ConstString(id) => Value::Ptr(
                 self.strings

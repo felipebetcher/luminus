@@ -124,6 +124,10 @@
 //!            | "select" vec VALUE "," VALUE "," VALUE a mask, then what a lane
 //!                                                     whose top bit is set
 //!                                                     picks, then the other
+//!            | "shuffle" vec VALUE "," VALUE "to" vec "[" NUM { "," NUM } "]"
+//!                                                     the lanes the indices
+//!                                                     pick of both, the
+//!                                                     first then the second
 //!            | "reduce" redop vec VALUE               the lanes folded
 //!            | "convert" [ "signed" ] int "to" int VALUE
 //!                                                     the bits at another width;
@@ -935,6 +939,13 @@ enum RawOp {
         op: ReduceOp,
         ty: VectorTy,
         a: Tagged,
+    },
+    Shuffle {
+        ty: VectorTy,
+        out: VectorTy,
+        a: Tagged,
+        b: Tagged,
+        mask: Vec<u32>,
     },
     Int {
         op: IntOp,
@@ -2184,6 +2195,29 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             line.punct(",")?;
             let b = line.tagged('v', "a value")?;
             Ok(RawOp::VectorSelect { ty, mask, a, b })
+        }
+        "shuffle" => {
+            let ty = read_vector_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let b = line.tagged('v', "a value")?;
+            if !line.eat_word("to") {
+                return Err(line.error("`to` was expected here"));
+            }
+            let out = read_vector_ty(line)?;
+            let mask = line.list("[", "]", |line| {
+                let (digits, pos) = line.digits()?;
+                digits
+                    .parse::<u32>()
+                    .map_err(|_| error(pos, "this index does not fit in 32 bits"))
+            })?;
+            Ok(RawOp::Shuffle {
+                ty,
+                out,
+                a,
+                b,
+                mask,
+            })
         }
         "reduce" => {
             let at = line.pos();
@@ -3458,6 +3492,19 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             op: *op,
             ty: *ty,
             a: body.value(*a, errors)?,
+        },
+        RawOp::Shuffle {
+            ty,
+            out,
+            a,
+            b,
+            mask,
+        } => Op::Shuffle {
+            ty: *ty,
+            out: *out,
+            a: body.value(*a, errors)?,
+            b: body.value(*b, errors)?,
+            mask: mask.clone(),
         },
         RawOp::IntUnary { op, ty, a } => Op::IntUnary {
             op: *op,

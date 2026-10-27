@@ -446,6 +446,24 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
         Op::Splat { ty, a } => {
             let _ = write!(out, "splat {} {}", ty.text(), value_text(*a));
         }
+        Op::Shuffle {
+            ty,
+            out: to,
+            a,
+            b,
+            mask,
+        } => {
+            let indices: Vec<String> = mask.iter().map(u32::to_string).collect();
+            let _ = write!(
+                out,
+                "shuffle {} {}, {} to {} [{}]",
+                ty.text(),
+                value_text(*a),
+                value_text(*b),
+                to.text(),
+                indices.join(", ")
+            );
+        }
         Op::Extract { ty, v, index } => {
             let _ = write!(
                 out,

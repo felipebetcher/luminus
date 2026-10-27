@@ -161,12 +161,15 @@
 //! the order; `select` has two signs and reads neither. The operands are
 //! checked against that type, and the result is not read: what it states of
 //! each lane is erased, and costly to compare. A lane index is the `u64` the
-//! call gives.
+//! call gives. The indices of `shuffle` are its key of type `Array(u32, _)`,
+//! read off the value form the checker computed (`lang.md` 2.15), and the
+//! loads and stores of lanes reach cell `i` as `read_at` and `write_at` do.
 //!
 //! **Facts.** The product of `move_array` is not marked.
 
 use std::collections::BTreeMap;
 
+use lus_core::error::CoreError;
 use lus_core::eval::{Cx, close_body, force};
 use lus_core::float::FloatOp;
 use lus_core::ids::{GlobalId, Lvl, Name, Origin};
@@ -310,6 +313,7 @@ pub enum VectorRow {
     Splat,
     Extract,
     Insert,
+    Shuffle,
     AddWrap,
     SubWrap,
     MulWrap,
@@ -337,14 +341,19 @@ pub enum VectorRow {
     ReduceXor,
     ReduceMin,
     ReduceMax,
+    LoadLanes,
+    LoadLanesAligned,
+    StoreLanes,
+    StoreLanesAligned,
 }
 
 impl VectorRow {
     /// Every operation, in the order of [`Known::SIMD`].
-    pub const ALL: [VectorRow; 30] = [
+    pub const ALL: [VectorRow; 35] = [
         VectorRow::Splat,
         VectorRow::Extract,
         VectorRow::Insert,
+        VectorRow::Shuffle,
         VectorRow::AddWrap,
         VectorRow::SubWrap,
         VectorRow::MulWrap,
@@ -372,6 +381,10 @@ impl VectorRow {
         VectorRow::ReduceXor,
         VectorRow::ReduceMin,
         VectorRow::ReduceMax,
+        VectorRow::LoadLanes,
+        VectorRow::LoadLanesAligned,
+        VectorRow::StoreLanes,
+        VectorRow::StoreLanesAligned,
     ];
 
     /// The extern of `simd.lus` it is.
@@ -390,6 +403,7 @@ impl VectorRow {
             VectorRow::Splat => VectorShape::Splat,
             VectorRow::Extract => VectorShape::Extract,
             VectorRow::Insert => VectorShape::Insert,
+            VectorRow::Shuffle => VectorShape::Shuffle,
             VectorRow::AddWrap => VectorShape::Int(IntOp::Add(Wrap::May)),
             VectorRow::SubWrap => VectorShape::Int(IntOp::Sub(Wrap::May)),
             VectorRow::MulWrap => VectorShape::Int(IntOp::Mul(Wrap::May)),
@@ -427,6 +441,10 @@ impl VectorRow {
             VectorRow::ReduceMax => {
                 VectorShape::Reduce(pick(signed, ReduceOp::MaxUnsigned, ReduceOp::MaxSigned))
             }
+            VectorRow::LoadLanes => VectorShape::Load { unaligned: true },
+            VectorRow::LoadLanesAligned => VectorShape::Load { unaligned: false },
+            VectorRow::StoreLanes => VectorShape::Store { unaligned: true },
+            VectorRow::StoreLanesAligned => VectorShape::Store { unaligned: false },
         }
     }
 }
@@ -438,11 +456,20 @@ enum VectorShape {
     Splat,
     Extract,
     Insert,
+    Shuffle,
     Int(IntOp),
     Unary(UnaryOp),
     Compare(Compare),
     Select,
     Reduce(ReduceOp),
+    /// A load of the lanes from cell `i` of an array of integers.
+    Load {
+        unaligned: bool,
+    },
+    /// A store of the lanes into cell `i` of an array of integers.
+    Store {
+        unaligned: bool,
+    },
 }
 
 /// The operations of `machine.lus` that are generic in the sign and the
@@ -2867,25 +2894,44 @@ enum FloatPlan {
 /// among its keys and the types of its operands choose. The width and the
 /// count are in the vector type of an operand or of the result, and the sign
 /// is the key of type `Sign`; `select` has two, the mask's and its
-/// operands', and reads neither (`lang.md` 2.15).
+/// operands', and reads neither (`lang.md` 2.15). `shuffle` has two counts,
+/// of its operands and of its result, and its indices are a key.
 fn plan_vector(ask: &mut Ask<'_, '_>, row: VectorRow) -> Result<VectorShapePlan, LowerError> {
     let wrong = |ask: &Ask<'_, '_>| ask.internal("an operation on vectors of other operands");
     // The vector type is read off the keys and not off the result, whose
     // statement of each lane is costly to compare and says nothing of it.
     let (signs, widths) = ask.integer_keys()?;
     let mut counts = Vec::new();
+    let mut masks = Vec::new();
     for arg in ask.call.args {
-        if let Some(value) = &arg.value
-            && let Some(lanes) = lus_core::simd::lanes_at(ask.cx, value, 0)
-                .map_err(|_| ask.internal("a key of an operation on vectors is no value"))?
+        let Some(value) = &arg.value else {
+            continue;
+        };
+        if let Some(lanes) = lus_core::simd::lanes_at(ask.cx, value, 0)
+            .map_err(|_| ask.internal("a key of an operation on vectors is no value"))?
         {
             counts.push(lanes.count());
+        } else if row == VectorRow::Shuffle
+            && let Some(mask) = indices_of(ask.cx, value)
+                .map_err(|_| ask.internal("the indices of a shuffle are no value"))?
+        {
+            masks.push(mask);
         }
     }
-    let (&[lane], &[count]) = (widths.as_slice(), counts.as_slice()) else {
-        return Err(wrong(ask));
+    let lane = match widths.as_slice() {
+        [lane] => *lane,
+        _ => return Err(wrong(ask)),
     };
-    let Some(ty) = VectorTy::new(lane, count) else {
+    let (count, result_count, mask) = match (row, counts.as_slice(), masks.as_mut_slice()) {
+        (VectorRow::Shuffle, [count, out], [mask]) => (*count, *out, std::mem::take(mask)),
+        (VectorRow::Shuffle, _, _) => return Err(wrong(ask)),
+        (_, [count], []) => (*count, *count, Vec::new()),
+        _ => return Err(wrong(ask)),
+    };
+    let (Some(ty), Some(out)) = (
+        VectorTy::new(lane, count),
+        VectorTy::new(lane, result_count),
+    ) else {
         return Err(wrong(ask));
     };
     let signed = match (row, signs.as_slice()) {
@@ -2907,21 +2953,97 @@ fn plan_vector(ask: &mut Ask<'_, '_>, row: VectorRow) -> Result<VectorShapePlan,
         VectorShape::Splat => &[lane],
         VectorShape::Extract => &[whole, Ty::I64],
         VectorShape::Insert => &[whole, Ty::I64, lane],
-        VectorShape::Int(_) | VectorShape::Compare(_) => &[whole, whole],
+        VectorShape::Shuffle | VectorShape::Int(_) | VectorShape::Compare(_) => &[whole, whole],
         VectorShape::Unary(_) | VectorShape::Reduce(_) => &[whole],
         VectorShape::Select => &[whole, whole, whole],
+        VectorShape::Load { .. } => &[Ty::Ptr, Ty::I64],
+        VectorShape::Store { .. } => &[Ty::Ptr, Ty::I64, whole],
     };
     if operands != takes {
         return Err(wrong(ask));
     }
-    Ok(VectorShapePlan { shape, ty })
+    let fits = mask.len() == out.count() as usize && mask.iter().all(|at| *at < 2 * count);
+    if shape == VectorShape::Shuffle && !fits {
+        return Err(ask.internal("the indices of a shuffle do not fit its vectors"));
+    }
+    Ok(VectorShapePlan {
+        shape,
+        ty,
+        out,
+        mask,
+    })
 }
 
-/// The instruction an operation on vectors lowers to, and its vector type.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// The indices of a shuffle: the closed array of `u32` its key holds, as a
+/// list of literals or of full cells, or `[e; n]`; `None` for any other
+/// value.
+fn indices_of(cx: &Cx, value: &Value) -> Result<Option<Vec<u32>>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let (Some(cons), Some(nil), Some(init)) = (
+        builtins.ctor(Known::PreludeListCtorCons),
+        builtins.ctor(Known::PreludeListCtorNil),
+        builtins.ctor(Known::PreludeContentCtorInit),
+    ) else {
+        return Ok(None);
+    };
+    let index = |item: &Value| -> Result<Option<u32>, CoreError> {
+        let item = match force(cx, item.clone())? {
+            Value::Ctor(found, held) if found == init => match held.as_ref() {
+                [_, inner] | [inner] => force(cx, inner.clone())?,
+                _ => return Ok(None),
+            },
+            other => other,
+        };
+        Ok(match item {
+            Value::Integer(_, bits) => u32::try_from(bits).ok(),
+            _ => None,
+        })
+    };
+    let seen = force(cx, value.clone())?;
+    if let Some((id, args)) = seen.call()
+        && builtins.global(Known::PreludeReplicate) == Some(id)
+        && let [_, Value::Nat(count), item] = args
+    {
+        let (Ok(count), Some(item)) = (usize::try_from(count), index(item)?) else {
+            return Ok(None);
+        };
+        return Ok(Some(vec![item; count]));
+    }
+    let mut indices = Vec::new();
+    let mut at = seen;
+    // A key holds at most 64 indices, one for each lane of the result.
+    for _ in 0..=64 {
+        let (ctor, args) = match at {
+            Value::Ctor(ctor, args) => (ctor, args),
+            _ => return Ok(None),
+        };
+        if ctor == nil {
+            return Ok(Some(indices));
+        }
+        if ctor != cons {
+            return Ok(None);
+        }
+        let (item, rest) = match args.as_ref() {
+            [_, item, rest] | [item, rest] => (item.clone(), rest.clone()),
+            _ => return Ok(None),
+        };
+        match index(&item)? {
+            Some(found) => indices.push(found),
+            None => return Ok(None),
+        }
+        at = force(cx, rest)?;
+    }
+    Ok(None)
+}
+
+/// The instruction an operation on vectors lowers to, its vector type, and
+/// for a shuffle the type of its result and its mask.
+#[derive(Clone, PartialEq, Eq, Debug)]
 struct VectorShapePlan {
     shape: VectorShape,
     ty: VectorTy,
+    out: VectorTy,
+    mask: Vec<u32>,
 }
 
 /// The shapes of the plans. Each takes the binders in the program as its
@@ -3129,9 +3251,50 @@ impl Plan {
                 let [a, b] = out.ones()?;
                 value(out.op(Op::Equal { a, b, dec: *dec })?)
             }
-            Kind::Vector(VectorShapePlan { shape, ty }) => {
+            Kind::Vector(VectorShapePlan {
+                shape,
+                ty,
+                out: to,
+                mask,
+            }) => {
                 let ty = *ty;
+                let cell = Lay::Leaf(ty.lane());
                 let op = match *shape {
+                    VectorShape::Shuffle => {
+                        let [a, b] = out.ones()?;
+                        Op::Shuffle {
+                            ty,
+                            out: *to,
+                            a,
+                            b,
+                            mask: mask.clone(),
+                        }
+                    }
+                    VectorShape::Load { unaligned } => {
+                        let [base, index] = out.ones()?;
+                        let from = out.cell(base, index, Some(&cell))?;
+                        Op::Load {
+                            from,
+                            ty: Ty::Vector(ty),
+                            volatile: false,
+                            unaligned,
+                        }
+                    }
+                    VectorShape::Store { unaligned } => {
+                        let [base, index, value] = out.ones()?;
+                        let to = out.cell(base, index, Some(&cell))?;
+                        out.op(Op::Store {
+                            to,
+                            value,
+                            volatile: false,
+                            unaligned,
+                        })?;
+                        return Ok(Lowered {
+                            leaves: Vec::new(),
+                            block: at,
+                            ended: false,
+                        });
+                    }
                     VectorShape::Splat => {
                         let [a] = out.ones()?;
                         Op::Splat { ty, a }

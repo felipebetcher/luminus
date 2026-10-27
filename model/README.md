@@ -28,7 +28,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
 | `widths.v` | The integers of every sign and width, the operations of `machine.lus` as programs over the pure operators of the machine, and the bytes of an integer. |
 | `floats.v` | The floats of both precisions as the words of their bits, the operations of `floats.lus` as programs over the pure operators of the machine, and the functions of `floats.lus` that their statements name. |
-| `simd.v` | The vectors of machine integers as their lanes, the operations of `simd.lus` as programs over the pure operators of the machine, lane by lane, the functions of `simd.lus` that their statements name, and the bytes of a vector. |
+| `simd.v` | The vectors of machine integers as their lanes, the operations of `simd.lus` as programs over the pure operators of the machine, lane by lane, the loads and the stores of lanes in the cells of an array, the functions of `simd.lus` that their statements name, and the bytes of a vector. |
 | `std/memory.v` | `retype`: the same address at another type, its three laws, and `at_cell` over it. |
 | `std/parts.v` | `Part` and its functions, as `memory.lus` writes them, and its reading as a `Qp`: a bijection that agrees with the functions and the orders. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
@@ -81,10 +81,10 @@ read again against its extern and the file is written again with
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 32 | 3 | | 29 | 29 | | |
 | `floats.lus` | 18 | 2 | | 16 | 16 | | |
-| `simd.lus` | 34 | 2 | | 32 | 32 | | |
+| `simd.lus` | 39 | 2 | | 37 | 37 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
 | `system.lus` | 21 | | | 21 | | | 21 |
-| all | 278 | 50 | 1 | 227 | 206 | | 21 |
+| all | 283 | 50 | 1 | 232 | 211 | | 21 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -2001,6 +2001,7 @@ Names of `simd.lus`: `Vector` (`vector`), `lane` (`lane`).
 | `splat` | `vector_splat_spec` | The word, once for each lane. |
 | `extract` | `vector_extract_spec` | The index compared with that of each lane. |
 | `insert` | `vector_insert_spec` | In each lane, the index compared with that of the lane. |
+| `shuffle` | `vector_shuffle_spec` | For each cell of the key, in order, the word of the lane it names among those of `a` and then `b`. |
 | `add_wrap`, `sub_wrap`, `mul_wrap` | `vector_add_wrap_spec`, `vector_sub_wrap_spec`, `vector_mul_wrap_spec` | The program of `widths.v` on each lane. |
 | `min`, `max` | `vector_min_spec`, `vector_max_spec` | The same. |
 | `and`, `or`, `xor` | `vector_and_spec`, `vector_or_spec`, `vector_xor_spec` | The same. |
@@ -2014,13 +2015,18 @@ Names of `simd.lus`: `Vector` (`vector`), `lane` (`lane`).
 | `reduce_add` | `vector_reduce_add_spec` | `add_wrap` folded from zero. |
 | `reduce_and`, `reduce_or`, `reduce_xor` | `vector_reduce_and_spec`, `vector_reduce_or_spec`, `vector_reduce_xor_spec` | The operator folded from all ones for `and` and from zero for the others. |
 | `reduce_min`, `reduce_max` | `vector_reduce_min_spec`, `vector_reduce_max_spec` | `min` or `max` folded from lane 0. |
+| `load_lanes`, `load_lanes_aligned` | `vector_load_lanes_spec`, `vector_load_lanes_aligned_spec` | For each lane, the load of its cell, `j` cells past the address of cell `i`, then on a signed type `wrap`; then `ok` with the words. |
+| `store_lanes`, `store_lanes_aligned` | `vector_store_lanes_spec`, `vector_store_lanes_aligned_spec` | The store of the word of each lane into its cell, lane 0 first, then the unit. |
 
 What each row says, where the name does not:
 
 - **The functions of `simd.lus`** that a statement names are written again
   over `nat`, line against line: `count`, `value_of`, `vector_bits`,
-  `int_before`, `nat_same`, `mask_lane`, `top_set`, `pick`, `sum_lanes`,
-  `bits_lanes`, `least_lanes` and `greatest_lanes`. A `Bool` is a `bool`.
+  `int_before`, `nat_same`, `mask_lane`, `top_set`, `pick`, `shuffled`,
+  `indices_below`, `sum_lanes`, `bits_lanes`, `least_lanes`,
+  `greatest_lanes` and `cell_bits`, and `content_at` of the prelude. A
+  `Bool` is a `bool`. A `Content(T)` is an `option`, as `layout.v` reads
+  it: `.Uninit` is `None`.
   An `Int` is a `Z`: `int_diff(a, b)` is `a - b`, and `int_lesser` and
   `int_greater` are `Z.min` and `Z.max`. `int_floor` of the prelude is
   written again over `Z`, and is the quotient of `Z` by a number above zero
@@ -2041,11 +2047,46 @@ What each row says, where the name does not:
   type and `2 ^ bits - 1` on an unsigned one, whose pattern is
   `mask_lane(width, .Yes)`. `select` takes the mask modulo `2 ^ bits` and
   compares it with `2 ^ (bits - 1)`, which is `top_set` (`top_set_high`).
+- **A shuffle.** The key is a constant of the program, so the program is
+  made of it: for each cell, the word of the lane its index names in the
+  words of `a` and then `b`, which is a value, so the result is the call of
+  `ok` with them. A cell of the key is an `option` of a `u32`. The model
+  reads a value of a type as a well formed one, so the key has
+  `count(out)` cells: the lemma takes it, and it is no premise of the
+  extern. `inside` gives a full cell below twice the count at each index
+  (`indices_below_lookup`).
+- **Lanes in memory.** `Integer(sign, width)` in memory is `integer_ty`,
+  the integer of `types.v` of `bytes(width)` bytes, whose value is its
+  word, a `Z` of its range: so `cell_bits` of a full cell is that word
+  modulo `pow2_bits`. `content_at(cells, k)` reads `contents_of cells`,
+  the content of each cell as an `option`. `at` is the address of the
+  array, `cells` its content, `part` the part of the access, and the
+  program has the address of cell `i`, as `read_at` and `write_at` have
+  that of their cell. Each
+  lane of a load is `load_int` over the bytes of its cell
+  (`read_integer`), which gives their pattern, and on a signed type `wrap`
+  of it, the word of the range of that pattern. The access is taken at
+  `part` by the read of each lane and given back unchanged, and at the end
+  the lemma gives it back. A store is `store_word` of the word of each
+  lane over its cell (`write_integer`), whatever the cell held: an integer
+  has no token, so nothing is dropped. `written` is the content of a full
+  cell of the word of each lane (`lane_cell`), well formed and filled. The
+  aligned forms are the same programs, since the machine has no
+  alignment; they do not use `multiple` and `aligned`. The model has no
+  type of a vector, so `Aligned(Vector(sign, width, lanes), at)` is
+  `vector_aligned`: `aligned` of `types.v` at the alignment of a vector,
+  the lesser of its size and 16 bytes.
 - **The bytes of a vector** are those of its lanes, lane 0 first
   (`vector_bytes`): `count(lanes) * bytes(width)` of them
   (`vector_bytes_length`), and the digits of `vector_bits(v, count(lanes))`
-  (`vector_bytes_digits`). The model has no reading of `Vector` as a type
-  of `types.v` yet, so no lemma ties these bytes to a cell.
+  (`vector_bytes_digits`). Cells whose `cell_bits` are the lanes of a
+  vector, lane 0 first, have its bytes (`vector_bytes_cells`), so the
+  digits of `vector_bits` (`vector_bytes_cells_digits`): the bytes of a
+  word are those of any word of its pattern (`num_bytes_pattern`). So the
+  cells a load reads from cell `i` on have the bytes of the vector it
+  gives (`load_lanes_bytes`), and those a store writes the bytes of the
+  vector it stores (`store_lanes_bytes`): lane `j` at cell `i + j` is the
+  layout of section 5 of `lang.md`.
 
 ## Soundness
 

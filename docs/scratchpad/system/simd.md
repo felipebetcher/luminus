@@ -91,51 +91,32 @@ lane-wise `+` owes is `function (i, below) -> Fits(...)`, and a hole of 3.1
 does not decide a statement over every `i`. So c waits for a way to decide
 such holes, or for the program to write the lambda.
 
-### 3. A shuffle with constant indices (rule, no syntax)
+### 3. A shuffle with constant indices — built
 
-Decided as in, not built. It needs no new syntax: the indices are a key.
+Built on `feat/simd-ops` as recommended: `shuffle(a, b, indices)`, the
+indices a key `const Array(u32, count(out))` into `a` and `b` joined, `out`
+a key that defaults to the count of the operands, `inside` a computation
+`indices_below` on the closed key, and lane `i` stated as
+`shuffled(a, b, content_at(indices, i))`. One `shufflevector`. No grammar.
+The checker and the kernel had to learn to read a key array inside a type:
+see "Found while building" below.
 
-```
-pub extern shuffle: function (
-    sign: const Sign, width: const Width, lanes: const Lanes, out: const Lanes,
-    a: Vector(sign, width, lanes), b: Vector(sign, width, lanes),
-    indices: const Array(u32, count(out)),
-    inside: <every index below 2 * count(lanes)>,
-) -> (result: Vector(sign, width, out), same: <lane i is lane j of a, or j - n of b>);
-```
+### 4. Reading a vector out of an array — built
 
-The indices go into the two vectors joined, as LLVM's `shufflevector` and
-GCC's `__builtin_shufflevector` take them. Zig writes `~j` for lane `j` of
-`b`. Rust's `simd_swizzle!` takes a constant array. What is open is not
-syntax. The statement must read item `i` of a key array inside a type, and
-the backend must read the key's value form to build the constant mask. Both
-are new to this piece.
+Built as **a**, with the plain names unaligned: `load_lanes`,
+`store_lanes`, `load_lanes_aligned`, `store_lanes_aligned`. A load owes
+`Filled` of the cells it reads, the goal form 3.1 decides; a store gives
+the new content written out, `append(take(i, cells), append(written,
+drop(i + c, cells)))`, with `written` erased and its facts. A first try
+that gave the stored content as an unknown list with `take`/`drop`
+equations could not check a load of a window the store overlaps.
 
-**Recommendation:** the key array of `u32` above, into `a` and `b` joined,
-built next. With 1a, `indices` is a vector literal written as in Zig and
-Rust.
-
-### 4. Reading a vector out of an array (rule, no syntax)
-
-Built: a `Ref(Vector(...))` cell is read and written as any value of class
-`*`, one aligned load or store. Not built: the common case, a
-`Ref(Array(u32, n))` read four lanes at a time. Two ways to get there with
-no new syntax:
-
-- **a.** Two externs `load_lanes` and `store_lanes` at an index `i`, owing
-  `Le(add(nat(i), count(lanes)), n)`, the cells full, and, as decided,
-  that the address of cell `i` is aligned to the vector's size. `load`
-  gives `same: function (j, below) -> <lane j is the pattern of cell i + j>`.
-  `store` gives back the access with the content updated at those cells.
-- **b.** `retype` the address of cell `i` to `Ref(Vector(...))` and cross
-  the content through the bytes (`bytes.lus`), as `examples/words.lus` reads
-  a `u64` as eight `u8`. This works with what exists once the view of a
-  vector is its bytes, but every load is then a proof of bytes.
-
-**Recommendation: a**, with an unaligned pair beside the aligned one.
-`movdqu` and `ldr q` of an unaligned address cost what an aligned load
-costs on current x86-64 and arm64, and Rust's `Simd::from_slice` is
-unaligned. The aligned pair stays for the targets where it matters.
+Left for the user: nothing states that the heap gives 16 bytes. The
+aligned forms owe `Aligned(Vector(...), at)` of the array, and today a
+program proves it by testing `address(at) % 16`, as `examples/lanes.lus`
+does. A fact on `Alloc(at, heap)` (or a field of `alloc_array`) would need
+the model's allocator to allocate at 16 (`alloc_cells (ty_align T)` in
+`heap.v` today), and the same of `resize_array`.
 
 ### 5. Surface choices made here, for review
 
@@ -181,6 +162,44 @@ unaligned. The aligned pair stays for the targets where it matters.
    alignment of its layout, which strict mode needed for vectors.
 4. In the checker, a decided hole `_` gives the bound `Lt(3, count(.X4))`
    of a lane, and `.Refl` does not: LUS2024.
+5. A key array read inside a type was refused three ways: the kernel saw
+   the value form `[a, b]`, a `List(T)`, where the type reads the contents
+   of an array (LUS7001); a `const` local array given to a key was stuck
+   at `contents` (LUS2029); and the call of `shuffle` was LUS9003. Fixed in
+   `lus_elab` (a key is carried as the array's values, and a type reads it
+   as the list of its full cells), `lus_core::quote` (a list of values
+   built to its end is the literal it is written as) and the strict
+   machine of `lus_kernel` (a constant array is read as its values where
+   code runs). The backend erases a key at the call of an extern.
+6. Open, not specific to vectors: an access whose content is a list
+   written out around an erased array, read inside a `match` that is not in
+   tail position, is accepted by the checker and refused by the kernel
+   (LUS7001). Where the paths meet, the checker writes the content one step
+   further, `Cons(.Init(1), append(take(5, contents([2, ..])), written))`,
+   without the proof of its length that `rationale.md` 2.10 asks of every
+   list it writes for an array, and the kernel cannot read the length of
+   `written`. In tail position, or with no read in the branch, it passes.
+   `examples/lanes.lus` keeps its reads out of that shape. Reproduction:
+
+   ```
+   (Ref, Access) = std.memory;
+   extern put: function (at: Ref(Array(u32, 8)), cells: 0 Array(u32, 8), access: Access(at, cells))
+       -> (written: 0 Array(u32, 2), filled: Filled(written),
+           access: Access(at, append(take(6, cells), written)));
+   both = function (x: u32) -> u32 {
+       numbers: Array(u32, 8) = [1, 2, 3, 4, 5, 6, 7, 8];
+       put(at = numbers.ref);
+       more: u32 = match x == 0 {
+           .Yes(proof = zero) { numbers[0] }
+           .No { 0 }
+       };
+       x
+   };
+   ```
+
+   Wrapping the content in `Sized` where `meets.rs` takes a branch's token
+   (`end_of_probed_path`, `held_at_this_end`) was tried and did not reach
+   the type the tuple is written with.
 
 5. The strict evaluator's `whnf` (`lus_core/src/strict.rs`, `Run::whnf`,
    the arm on `Value::Rigid(Head::Global(_), _)` before the stuck call is

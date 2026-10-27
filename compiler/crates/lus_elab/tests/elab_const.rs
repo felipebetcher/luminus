@@ -845,3 +845,107 @@ k = f();
         "{errors:?}"
     );
 }
+
+// ---- a key of array type read in a type (lang.md 2.10, 2.15) ---------------
+
+/// A key of array type, read by the result type of its function.
+const FIRST: &str = "\
+pub first = function (indices: const Array(u32, 4))
+    -> (x: u32, same: Eq(.Init(x), content_at(indices, 0))) {
+    (x = indices[0])
+};
+";
+
+#[test]
+fn a_key_given_a_literal_is_the_list_of_its_full_cells_in_the_result() {
+    // The result of the call names the key as a type names a literal: the
+    // list of its full cells, and never the list of its values.
+    let text = format!(
+        "{FIRST}pub given = function () -> u32 {{\n    \
+         (x) = first(indices = [7, 8, 9, 10]);\n    x\n}};\n"
+    );
+    let (errors, dump) = own(&text);
+    assert_eq!(errors, Vec::<String>::new());
+    assert!(
+        dump.contains("content_at(u32, contents(u32, [7, 8, 9, 10]), 0)"),
+        "{dump}"
+    );
+}
+
+#[test]
+fn a_constant_bound_to_a_literal_is_given_to_a_key() {
+    // The key computes `k` to its literal, though the types read `k` as the
+    // list of its full cells.
+    let text = format!(
+        "{FIRST}pub bound = function () -> u32 {{\n    \
+         k: const Array(u32, 4) = [7, 8, 9, 10];\n    \
+         (x) = first(indices = k);\n    x\n}};\n"
+    );
+    let (errors, dump) = own(&text);
+    assert_eq!(errors, Vec::<String>::new());
+    assert!(
+        dump.contains("first(const k, [7, 8, 9, 10])") || dump.contains("[7, 8, 9, 10]"),
+        "{dump}"
+    );
+}
+
+/// Whether every cell holds a number below `bound`, which computes on a
+/// list written out.
+const BELOW: &str = "\
+pub below = function (cells: List(Content(u32)), bound: Nat) -> Bool {
+    match cells {
+        .Nil { .Yes }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { .No }
+                .Init(p) {
+                    match sub(bound, nat(p)) {
+                        .Zero { .No }
+                        .Succ(_) { self(rest, bound) }
+                    }
+                }
+            }
+        }
+    }
+};
+";
+
+#[test]
+fn a_proof_over_a_literal_given_to_an_array_is_decided_on_its_cells() {
+    // The proof left out reads the array given before it as the list of
+    // its full cells, for a key and for a binder that runs alike.
+    for key in ["const ", ""] {
+        let text = format!(
+            "{BELOW}pub f = function (xs: {key}Array(u32, 2), inside: Eq(below(xs, 8), .Yes)) \
+             -> u32 {{ xs[0] }};\npub use_it = function () -> u32 {{ f(xs = [1, 2]) }};\n"
+        );
+        assert_eq!(own_errors(&text), Vec::<String>::new(), "{key}");
+    }
+    // An index past the bound is refused by the same computation.
+    let text = format!(
+        "{BELOW}pub f = function (xs: const Array(u32, 2), inside: Eq(below(xs, 8), .Yes)) \
+         -> u32 {{ xs[0] }};\npub use_it = function () -> u32 {{ f(xs = [1, 9]) }};\n"
+    );
+    assert!(!own_errors(&text).is_empty());
+}
+
+#[test]
+fn a_constant_given_where_the_length_waits_for_a_default_is_its_value() {
+    // The length of the array is known once the default of `lanes` is in,
+    // so the cast of `k` waits for it, and `k` is a binding made after the
+    // binders that cast stands under (`lang.md` 2.7, 3.4).
+    let text = "\
+pub count = function (lanes: Bool) -> Nat {
+    match lanes {
+        .Yes { 4 }
+        .No { 2 }
+    }
+};
+pub g = function (lanes: const Bool = .Yes, xs: const Array(u32, count(lanes))) -> u32 { 7 };
+pub use_it = function () -> u32 {
+    k: const Array(u32, 4) = [1, 2, 3, 4];
+    g(xs = k)
+};
+";
+    assert_eq!(own_errors(text), Vec::<String>::new());
+}

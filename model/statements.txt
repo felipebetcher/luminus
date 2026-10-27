@@ -129,6 +129,8 @@ simd.v vector_eq_spec 277e48840dcc0a45
 simd.v vector_extract_spec 64d5439c7e619d66
 simd.v vector_inj 54f516d545ee6624
 simd.v vector_insert_spec 9c58a34892fe1250
+simd.v vector_load_lanes_aligned_spec 819e1f8dc454f5ee
+simd.v vector_load_lanes_spec 18aa234e54b2c0c8
 simd.v vector_lt_spec ccc7846f5060cf60
 simd.v vector_max_spec f4196530b5d7be45
 simd.v vector_min_spec 3e1b765bc30cc993
@@ -147,7 +149,10 @@ simd.v vector_rotate_right_spec 4a8f8177dfdf80f8
 simd.v vector_select_spec d3455819ed6c18bc
 simd.v vector_shl_spec e21a1384f9131762
 simd.v vector_shr_spec f2d395185eb7e30c
+simd.v vector_shuffle_spec 16527a54cf9fb8cd
 simd.v vector_splat_spec f890ab9660ccfe7d
+simd.v vector_store_lanes_aligned_spec 5cfa7cb4ae71cb70
+simd.v vector_store_lanes_spec fb69f7b354619abc
 simd.v vector_sub_wrap_spec 7458eeee54b4a6ac
 simd.v vector_xor_spec 3c7d49bc22474bed
 std/atomic.v acquires_join_thread ed517ff87464b25b

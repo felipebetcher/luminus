@@ -3606,10 +3606,17 @@ impl<'a> Lowering<'a> {
         let (presences, extern_args, result) = match &pi {
             Some(pi) => {
                 let locals = self.scope.locals();
-                let presences =
+                let mut presences =
                     call_presences(self.cx, self.levels, &Callee::Function { pi, locals })?;
                 let opened = lus_core::eval::open_telescope(self.cx, pi, &values, 0)
                     .map_err(|error| core_error(origin, error))?;
+                // A key is erased at the call: the extern reads its value
+                // form, and nothing is passed (`lang.md` 2.15).
+                for (binder, presence) in opened.iter().zip(presences.iter_mut()) {
+                    if binder.key {
+                        *presence = Presence::Erased;
+                    }
+                }
                 let extern_args: Vec<ExternArg> = opened
                     .into_iter()
                     .zip(presences.iter())

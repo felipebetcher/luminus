@@ -611,6 +611,7 @@ fn defer(
         expected: expected.clone(),
         mismatch,
         waiting,
+        named: Vec::new(),
     });
     Ok(stands_for)
 }

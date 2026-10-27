@@ -3448,8 +3448,9 @@ the width, by `lane_bound`, and 0 past the last lane. It exists only in erased
 positions, as `nat(x)` does. Two vectors of the same lanes below the count are
 one vector, by `vector_inj`. `vector_bits(v, count(lanes))` is the lanes as one
 number, lane `i` times `pow2(mul(bits(width), i))`, and its digits are the
-bytes of the vector (section 2.10). A vector is made by `splat` and `insert`,
-by a vector literal, or read from a cell.
+bytes of the vector (section 2.10). A vector is made by `splat`, `insert` and
+`shuffle`, by a vector literal, or read from a cell or from the cells of an
+array.
 
 **A vector literal.** Where a `Vector(sign, width, lanes)` is expected, a list
 literal builds a vector, one item per lane:
@@ -3497,6 +3498,7 @@ the value of the bits `p` at the sign: `p` on an unsigned type and `p` less
 | `splat(x)` | `pattern(x)`, in every lane |
 | `extract(v, i, inside)` | the integer `x` with `Eq(pattern(x), lane(v, nat(i)))`, given `Lt(nat(i), count(lanes))` |
 | `insert(v, i, x, inside)` | `pattern(x)` at `nat(i)`, `l(v)` at every other lane |
+| `shuffle(a, b, indices, inside)` | `shuffled(a, b, content_at(indices, i))`: lane `p` of `a` where the index `p` at `i` is below the count, and lane `p` less the count of `b` where it is not |
 | `add_wrap`, `sub_wrap`, `mul_wrap` | `rem(add(l(a), l(b)), pow2(w))`, and so of the difference and the product, as the scalar forms |
 | `min`, `max` | `val` of it is `int_lesser(val(l(a)), val(l(b)))`, or `int_greater` |
 | `and`, `or`, `xor` | `bitwise(.And, w, l(a), l(b))`, and so of `.Or` and `.Xor` |
@@ -3519,11 +3521,45 @@ gives one integer of the lanes, folded from lane 0:
 | `reduce_and(v)`, `reduce_or(v)`, `reduce_xor(v)` | `Eq(pattern(result), bits_lanes(.And, v, count(lanes)))`, and so of `.Or` and `.Xor` |
 | `reduce_min(v)`, `reduce_max(v)` | `Eq(int(least), least_lanes(v, count(lanes)))`, and `greatest_lanes` |
 
+The indices of `shuffle` are a key, `indices: const Array(u32, count(out))`:
+the checker knows each, and the backend makes the mask of the instruction of
+them (section 2.15). Lane `i` of the result is the lane that index `i` names
+in `a` and then `b`, numbered from lane 0 of `a` to the last lane of `b`.
+`inside` is `Eq(indices_below(indices, add(count(lanes), count(lanes))),
+.Yes)`, which computes on the closed array of the key, so `.Refl` or a hole
+proves it. `out` is a key too: the count of the result, as many lanes as
+indices, and the count of `a` and `b` where the call does not name it. An
+empty cell names no lane, and `shuffled` of it is 0, which no key has.
+
 A vector in a cell, a `Ref(Vector(sign, width, lanes))`, is read and written
 as any value of class `*` (section 4.6): one load or one store, at the
-alignment of the vector, which the type of the address says. There is no division
-of lanes, no shuffle, and no read of lanes at addresses that the program
-computes one by one. A vector never crosses to C (section 5).
+alignment of the vector, which the type of the address says. A vector is read
+from the cells of an array of integers of its sign and width, and written into
+them, at an index `i`: lane `j` is cell `i + j`. Each is one load or one store
+of the vector type at the address of cell `i`. `cell_bits(cell)` is `pattern`
+of the integer a cell holds, and 0 of an empty cell. With `cells` the content
+of the array, `n` its count and `c` the count of lanes:
+
+| Extern | What it owes and gives |
+|---|---|
+| `load_lanes(at, i)` | owes `Le(add(nat(i), c), n)` and that the cells read are filled, `Filled(take(c, drop(nat(i), cells)))` at `Array(Integer(sign, width), c)`; takes any part of the access and gives it back; lane `j` of `v` is `cell_bits(content_at(cells, add(nat(i), j)))` |
+| `store_lanes(at, i, v)` | owes `Le(add(nat(i), c), n)`; takes the whole access and gives `Access(at, append(take(nat(i), cells), append(written, drop(add(nat(i), c), cells))))`, with `written` the `c` cells written, erased: `Filled(written)`, and `cell_bits(content_at(written, j))` is lane `j` of `v` |
+| `load_lanes_aligned`, `store_lanes_aligned` | the same, and they owe `Eq(rem(nat(i), c), 0)` and `Aligned(Vector(sign, width, lanes), at)` |
+
+The aligned forms read and write at the alignment of the vector, which is
+then that of the address of cell `i`: the array is aligned for the vector,
+and the offset is a multiple of its size. The others read and write at
+alignment 1. `Filled` of the cells a load reads is a goal of 3.1, and the
+hole reads the content as it is written: after a store, the cells before
+and after `i` as they were, and `written` by its fact. So a vector stored
+and loaded at the same index is the vector stored, by `vector_inj`, and a
+load of cells a store overlaps owes nothing more. The cells a store writes
+held integers, of class `*`, so nothing is dropped and no cell owes to be
+empty.
+
+There is no division of lanes, no shuffle by an index that runs, and no
+read of lanes at addresses that the program computes one by one. A vector
+never crosses to C (section 5).
 
 **Parts.** `Part` is the positive rationals, a type of class `0` of
 `memory.lus` that is data: the continued fraction of the rational, so that each
@@ -10314,7 +10350,11 @@ definition and every tracked function. After that:
     `llvm.ctlz` and `llvm.cttz` with zero not poison, `llvm.bswap`, the
     operand itself on lanes of one byte, and `llvm.bitreverse`;
     `extractelement` and `insertelement`, at an index proved below the
-    count; and `llvm.vector.reduce.add`, `.and`, `.or`, `.xor`, and the
+    count; `shufflevector` of `a` and `b`, whose mask is the constant vector
+    of `i32` of the indices of the key; `load_lanes` and `store_lanes` a
+    `load` and a `store` of the vector type at `align 1`, and their aligned
+    forms at the alignment of the vector, each at the address of cell `i`,
+    as `read_at` and `write_at` reach it; and `llvm.vector.reduce.add`, `.and`, `.or`, `.xor`, and the
     `umin`, `smin`, `umax` and `smax` forms by the sign. Three are two
     instructions of LLVM, side by side, since LLVM writes them so: `splat`
     is `insertelement` into `poison` then a `shufflevector` of the mask of
@@ -10507,7 +10547,7 @@ the compiler's.
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `round_error`, `round_error_normal`, `round_exact`, `round_value`, `round_integer`, `round_fraction_round`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_relative` and `difference_error_relative`; `sum_integer`, `difference_integer`, `product_integer`, `fused_integer`; `sterbenz`; `half_ulp`, `root_midpoint` and `square_root_midpoint`, with `isqrt_spec`; and the lemmas they stand on, of `length_of`, `floor_log2`, the digits kept and their value. `std.rounding` |
-| `simd.lus` | `Lanes`, `count`, and `Vector`, the one former of the vector types, with its sixteen definitions of 128 and 256 bits, `u8x16` to `i64x2` and `u8x32` to `i64x4`; `lane`, with `lane_bound` and `vector_inj`; `value_of` and `vector_bits`; the values of a statement, `int_before`, `nat_same`, `mask_lane`, `top_set` and `pick`; `splat`, `extract` and `insert`; `add_wrap`, `sub_wrap`, `mul_wrap`, `min` and `max`; `and`, `or`, `xor`, `not`, `shl`, `shr`, `rotate_left`, `rotate_right`, `popcount`, `clz`, `ctz`, `bswap` and `bitreverse`; `lt`, `eq` and `select`; `sum_lanes`, `bits_lanes`, `least_lanes` and `greatest_lanes`, with `reduce_add`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_min` and `reduce_max` (section 2.10). `std.simd` |
+| `simd.lus` | `Lanes`, `count`, and `Vector`, the one former of the vector types, with its sixteen definitions of 128 and 256 bits, `u8x16` to `i64x2` and `u8x32` to `i64x4`; `lane`, with `lane_bound` and `vector_inj`; `value_of` and `vector_bits`; the values of a statement, `int_before`, `nat_same`, `mask_lane`, `top_set` and `pick`; `splat`, `extract` and `insert`; `shuffled`, `indices_below` and `shuffle`; `add_wrap`, `sub_wrap`, `mul_wrap`, `min` and `max`; `and`, `or`, `xor`, `not`, `shl`, `shr`, `rotate_left`, `rotate_right`, `popcount`, `clz`, `ctz`, `bswap` and `bitreverse`; `lt`, `eq` and `select`; `sum_lanes`, `bits_lanes`, `least_lanes` and `greatest_lanes`, with `reduce_add`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_min` and `reduce_max`; `cell_bits`, `load_lanes`, `load_lanes_aligned`, `store_lanes` and `store_lanes_aligned` (section 2.10). `std.simd` |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `Exited`, `exit`, `open_heap`, `close_heap` |
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `Clock`, `now`, `elapsed`, `Woken`, `sleep`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`; `Readiness`, `wait_readable`, `wait_writable` (below) |
@@ -10538,7 +10578,7 @@ Rosetta Code. The C file is what the compiled loop is measured against.
 | `widths.lus` | one use of each integer type, of each operator and of each conversion (sections 2.11 and 2.12) |
 | `floating.lus` | one use of each operation on floats, with proofs that rest on what `to_bits`, `from_bits`, `abs`, `copysign` and `less` give, and several on literals (section 2.11) |
 | `error.lus` | the error bound of a sum, Sterbenz's exact difference and the one rounding of a fused multiply-add, proved of floats the program reads, with the lemmas of `rounding.lus` (section 2.11) |
-| `lanes.lus` | one use of each operation on vectors, with proofs that rest on one lane: of a splat, of a sum in either order by `vector_inj`, of a reduction, of a mask, of a vector literal, of a sum with a vector constant, and of the counts that `shl` and `shr` owe (section 2.10) |
+| `lanes.lus` | one use of each operation on vectors, with proofs that rest on one lane: of a splat, of a sum in either order by `vector_inj`, of a reduction, of a mask, of a vector literal, of a sum with a vector constant, of a shuffle, of a load from an array, of a store loaded again by `vector_inj`, and of the counts that `shl` and `shr` owe; aligned loads and stores where a test of the address allows them (section 2.10) |
 | `counter.lus` | a counter in a cell of static memory (section 2.2) |
 | `table.lus` | a table that the checker builds, read from two functions (section 2.15) |
 | `exposed.lus` | an address that goes through a number and comes back (section 2.10) |

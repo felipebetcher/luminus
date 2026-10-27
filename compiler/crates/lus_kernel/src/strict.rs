@@ -727,6 +727,45 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         }
     }
 
+    /// A variable bound to an array written out, as the program holds it.
+    /// The context binds it as a type reads it, the list of its full cells
+    /// (`lang.md` 2.10): `contents(T, items)` for `[a, b]` and `[.Init(e);
+    /// n]` for `[e; n]`. What runs reads the values themselves: `items`, and
+    /// `[e; n]`. `None` for any other value, which is read as it is. Only an
+    /// erased value is a list of contents, and none is read where code runs.
+    fn held(&self, value: &Value) -> Option<Value> {
+        let builtins = *self.kernel.signature.builtins();
+        let ValueKind::Global(id, spine) = value.kind() else {
+            return None;
+        };
+        let [Elim::App(args)] = spine.as_slice() else {
+            return None;
+        };
+        if builtins.global(Known::PreludeContents) == Some(*id) {
+            let [_, items] = args.as_slice() else {
+                return None;
+            };
+            return Some(items.clone());
+        }
+        if builtins.global(Known::PreludeReplicate) != Some(*id) {
+            return None;
+        }
+        let [_, count, cell] = args.as_slice() else {
+            return None;
+        };
+        let ValueKind::Ctor(made, fields) = cell.kind() else {
+            return None;
+        };
+        let [elem, item] = fields.as_slice() else {
+            return None;
+        };
+        if builtins.ctor(Known::PreludeContentCtorInit) != Some(*made) {
+            return None;
+        }
+        let args = few![elem.clone(), count.clone(), item.clone()];
+        Some(Value::new(ValueKind::Global(*id, few![Elim::App(args)])))
+    }
+
     /// Takes up a term.
     fn eval(&mut self, term: TermId, env: Env) -> Result<Next, Refusal> {
         let store = self.kernel.store;
@@ -736,7 +775,10 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         };
         let control = match node {
             Term::Var(ix) => match env.get(ix) {
-                Some(value) => return self.forced(value.clone()),
+                Some(value) => {
+                    let value = self.held(value).unwrap_or_else(|| value.clone());
+                    return self.forced(value);
+                }
                 None => return Err(self.malformed(at)),
             },
             Term::Meta(_) => return Err(self.kernel.refuse(at, Why::Meta)),

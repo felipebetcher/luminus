@@ -1036,12 +1036,19 @@ fn match_with(
             && !is_written_value_form(ctx, term)
         {
             let at_term = ctx.cx().store().origin(term).unwrap_or(origin);
+            // Until the checker has run the argument, its value is the one
+            // the program holds: an array a type reads as the list of its
+            // full cells, a constant `k` bound to `[a, b]`, is `[a, b]` here
+            // (`lang.md` 2.10, 2.15), as the value form will be.
+            let value = ctx.eval(term)?;
+            let value = crate::content::as_written(ctx, &ty, value)?;
+            let meanwhile = ctx.quote(&value)?;
             // The checker writes the value over this node once it has run
             // the argument, so the node is shared with no other.
             let held = ctx
                 .cx_mut()
                 .store_mut()
-                .add_apart(Term::Const(term, term), at_term);
+                .add_apart(Term::Const(term, meanwhile), at_term);
             if let Some(slot) = terms.get_mut(at) {
                 *slot = Some(held);
             }
@@ -1071,9 +1078,12 @@ fn match_with(
     }
     // A type that was an unknown when the binder came is known now: an
     // array written out where the program runs is named in the result as
-    // the list of the contents of its cells (`lang.md` 2.10).
+    // the list of the contents of its cells (`lang.md` 2.10). A key is
+    // named so too: its value form is an array of values, held in the
+    // program, and a type reads it as the list of its full cells
+    // (`lang.md` 2.10, 2.15).
     for (at, binder) in list.iter().enumerate() {
-        if running_at.get(at) != Some(&true) {
+        if running_at.get(at) != Some(&true) && !binder.key {
             continue;
         }
         let env = binders.under(ctx, values.get(..at).unwrap_or(&[]))?;
@@ -2500,9 +2510,9 @@ fn given_by(
     terms: &mut [Option<TermId>],
     binder: Binder,
     call: &Call,
-) -> Elab<Value> {
+) -> Elab<()> {
     let used = ctx.token_uses_len();
-    let value = given(ctx, binders, metas, at, arg, terms, binder, call)?;
+    given(ctx, binders, metas, at, arg, terms, binder, call)?;
     if binder.role == Role::Found
         && let Some(name) = &call.name
     {
@@ -2514,12 +2524,18 @@ fn given_by(
         };
         ctx.token_uses_went_to(used, &by);
     }
-    Ok(value)
+    Ok(())
 }
 
 /// One argument, by name or by position: it is checked against the type of
 /// its binder, under the values of the binders before it, and made equal to
 /// the metavariable that stood for it.
+///
+/// What stood for it is read by the types of the binders after it, and of
+/// the result, which name an array written out as the list of its full
+/// cells: `[a, b]` is `contents([a, b])` there (`lang.md` 2.10). The term
+/// keeps the array as it is written. An array whose cast is put off
+/// (`lang.md` 3.4) is named so once the cast is in.
 #[allow(clippy::too_many_arguments)]
 fn given(
     ctx: &mut Ctx,
@@ -2530,24 +2546,34 @@ fn given(
     terms: &mut [Option<TermId>],
     binder: Binder,
     call: &Call,
-) -> Elab<Value> {
+) -> Elab<()> {
     let ty = binder_type(ctx, binders, metas, at, binder)?;
     let was = position_of(ctx, binder, &ty, call)?;
     let term = argument(ctx, arg, &ty, binder, was)?;
     let value = ctx.eval(term)?;
     ctx.set_position(was);
-
-    if let Some(meta) = metas.get(at) {
-        // The elaborator never solves a meta itself: the argument
-        // and what stood for it are one equation like any other, and the ones
-        // that wait are tried again after it.
-        let here = ctx.origin_of_expr(arg);
-        ctx.unify(here, &value, meta)?;
-    }
     if let Some(slot) = terms.get_mut(at) {
         *slot = Some(term);
     }
-    Ok(value)
+    let Some(meta) = metas.get(at) else {
+        return Ok(());
+    };
+    let origin = ctx.origin_of_expr(arg);
+    if matches!(ctx.force(&ty)?, Value::Array(_)) {
+        let named = crate::ctx::NamedBy {
+            meta: meta.clone(),
+            ty: ty.clone(),
+            origin,
+        };
+        if ctx.name_by_cast(&value, named)? {
+            return Ok(());
+        }
+    }
+    // The elaborator never solves a meta itself: the argument and what
+    // stood for it are one equation like any other, and the ones that wait
+    // are tried again after it.
+    let named = crate::content::as_named(ctx, &ty, value)?;
+    ctx.unify(origin, &named, meta)
 }
 
 /// One argument checked against the type of its binder, in the position

@@ -1609,6 +1609,22 @@ pub enum Op {
         /// What a clear lane picks.
         b: ValueId,
     },
+    /// Lanes of two vectors of the type `ty` chosen by a constant mask:
+    /// lane `i` of the result is lane `mask[i]` of `a` and `b` joined, `a`
+    /// first. The result has the lane of `ty` and one lane for each index,
+    /// and each index is below twice the count of `ty`.
+    Shuffle {
+        /// The vector type of both operands.
+        ty: VectorTy,
+        /// The vector type of the result.
+        out: VectorTy,
+        /// The first operand, lanes 0 to the count less one.
+        a: ValueId,
+        /// The second operand, the lanes after those of `a`.
+        b: ValueId,
+        /// The lane each lane of the result takes.
+        mask: Vec<u32>,
+    },
     /// The lanes of a vector of the type `ty` folded into one integer of
     /// its lane type.
     VectorReduce {
@@ -2338,6 +2354,7 @@ impl Program {
             | Op::VectorUnary { ty, .. }
             | Op::VectorCompare { ty, .. }
             | Op::VectorSelect { ty, .. } => one(Ty::Vector(*ty)),
+            Op::Shuffle { out, .. } => one(Ty::Vector(*out)),
             Op::Extract { ty, .. } | Op::VectorReduce { ty, .. } => one(ty.lane()),
             Op::FloatTest { dec, .. } | Op::FloatCompare { dec, .. } => one(Ty::Variant(*dec)),
             Op::ConstNull | Op::ConstString(_) | Op::ConstData(_) | Op::ConstDeclared(_) => {

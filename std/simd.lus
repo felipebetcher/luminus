@@ -22,6 +22,8 @@
 // Lane 0 is the one at the lowest address in memory and the lowest bits of
 // `vector_bits`.
 
+(Ref, Part, Access, Aligned) = std.memory;
+
 // ---- The types -------------------------------------------------------------
 
 // The counts of lanes: powers of two from 2 to 64, so that the size of a
@@ -202,6 +204,70 @@ pub extern insert: function (
     at: Eq(lane(result, nat(i)), pattern(x)),
     others: function (j: Nat, below: Lt(j, count(lanes)), other: Not(Eq(j, nat(i))))
         -> Eq(lane(result, j), lane(v, j)),
+);
+
+// ---- Shuffles --------------------------------------------------------------
+// The indices of a shuffle are a key: an array of `u32` the checker knows,
+// which is the constant mask of `shufflevector` (lang.md section 5). Index
+// `p` names lane `p` of `a` below the count, and lane `p` less the count of
+// `b` from it, as LLVM and `__builtin_shufflevector` of C number them.
+
+// The lane that the index in `cell` names among the lanes of `a` and then
+// those of `b`. An empty cell names no lane, and is 0.
+pub shuffled = function (
+    sign: Sign,
+    width: Width,
+    lanes: Lanes,
+    a: Vector(sign, width, lanes),
+    b: Vector(sign, width, lanes),
+    cell: Content(u32),
+) -> Nat {
+    match cell {
+        .Uninit { 0 }
+        .Init(p) {
+            match sub(count(lanes), nat(p)) {
+                .Zero { lane(b, sub(nat(p), count(lanes))) }
+                .Succ(_) { lane(a, nat(p)) }
+            }
+        }
+    }
+};
+
+// Whether every cell holds an index below `bound`. On the closed array of a
+// key it computes, so `.Refl` or a hole proves it.
+pub indices_below = function (cells: List(Content(u32)), bound: Nat) -> Bool {
+    match cells {
+        .Nil { .Yes }
+        .Cons(cell, rest) {
+            match cell {
+                .Uninit { .No }
+                .Init(p) {
+                    match sub(bound, nat(p)) {
+                        .Zero { .No }
+                        .Succ(_) { self(rest, bound) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Lane `i` of the result is the lane that index `i` names. The result has
+// `count(out)` lanes, as many as the indices, and the count of `a` and `b`
+// where the call does not name `out`.
+pub extern shuffle: function (
+    sign: const Sign,
+    width: const Width,
+    lanes: const Lanes,
+    out: const Lanes = lanes,
+    a: Vector(sign, width, lanes),
+    b: Vector(sign, width, lanes),
+    indices: const Array(u32, count(out)),
+    inside: Eq(indices_below(indices, add(count(lanes), count(lanes))), .Yes),
+) -> (
+    result: Vector(sign, width, out),
+    same: function (i: Nat, below: Lt(i, count(out)))
+        -> Eq(lane(result, i), shuffled(a, b, content_at(indices, i))),
 );
 
 // ---- Arithmetic ------------------------------------------------------------
@@ -594,3 +660,121 @@ pub extern reduce_max: function (
     lanes: const Lanes,
     v: Vector(sign, width, lanes),
 ) -> (greatest: Integer(sign, width), same: Eq(int(greatest), greatest_lanes(v, count(lanes))));
+
+// ---- Lanes in memory -------------------------------------------------------
+// A vector is read from `count(lanes)` cells of an array of integers of its
+// sign and width, from cell `i` on, and written into them: lane `j` is cell
+// `i + j`, since lane 0 is at the lowest address. Each is one load or one
+// store of the vector type at the address of cell `i` (lang.md section 5).
+// The aligned forms owe that this address is aligned for the vector: the
+// array is, and `i` is a multiple of the count, so that the offset is one of
+// the size. The others owe nothing of the address, and are a load or a store
+// at alignment 1, which costs what an aligned one does on current x86-64 and
+// arm64 where the address is aligned in fact.
+
+// The bits of the integer that a cell holds, and 0 where it is empty.
+pub cell_bits = function (sign: Sign, width: Width, cell: Content(Integer(sign, width))) -> Nat {
+    match cell {
+        .Uninit { 0 }
+        .Init(x) { pattern(x) }
+    }
+};
+
+// Lane `j` is the bits of cell `i + j`. The cells read are full, and any part
+// of the access reads them.
+pub extern load_lanes: function (
+    sign: const Sign,
+    width: const Width,
+    lanes: const Lanes,
+    n: Nat,
+    at: Ref(Array(Integer(sign, width), n)),
+    cells: 0 Array(Integer(sign, width), n),
+    part: Part,
+    i: usize,
+    fits: Le(add(nat(i), count(lanes)), n),
+    full: Filled(
+        take(count(lanes), drop(nat(i), cells)),
+        T = Array(Integer(sign, width), count(lanes)),
+    ),
+    access: Access(at, cells, part),
+) -> (
+    v: Vector(sign, width, lanes),
+    same: function (j: Nat, below: Lt(j, count(lanes)))
+        -> Eq(lane(v, j), cell_bits(content_at(cells, add(nat(i), j)))),
+    access,
+);
+
+pub extern load_lanes_aligned: function (
+    sign: const Sign,
+    width: const Width,
+    lanes: const Lanes,
+    n: Nat,
+    at: Ref(Array(Integer(sign, width), n)),
+    cells: 0 Array(Integer(sign, width), n),
+    part: Part,
+    i: usize,
+    fits: Le(add(nat(i), count(lanes)), n),
+    multiple: Eq(rem(nat(i), count(lanes)), 0),
+    aligned: Aligned(Vector(sign, width, lanes), at),
+    full: Filled(
+        take(count(lanes), drop(nat(i), cells)),
+        T = Array(Integer(sign, width), count(lanes)),
+    ),
+    access: Access(at, cells, part),
+) -> (
+    v: Vector(sign, width, lanes),
+    same: function (j: Nat, below: Lt(j, count(lanes)))
+        -> Eq(lane(v, j), cell_bits(content_at(cells, add(nat(i), j)))),
+    access,
+);
+
+// The cells from `i` on are `written`, which holds the lanes of `v`, and
+// every other cell is as it was. The cells written held integers, so nothing
+// is dropped. The content is written out, so a hole reads a later load of any
+// cells through it: those before `i` and after the lanes as they were, and
+// `written` by `filled` and `same`.
+pub extern store_lanes: function (
+    sign: const Sign,
+    width: const Width,
+    lanes: const Lanes,
+    n: Nat,
+    at: Ref(Array(Integer(sign, width), n)),
+    cells: 0 Array(Integer(sign, width), n),
+    i: usize,
+    fits: Le(add(nat(i), count(lanes)), n),
+    access: Access(at, cells),
+    v: Vector(sign, width, lanes),
+) -> (
+    written: 0 Array(Integer(sign, width), count(lanes)),
+    filled: Filled(written),
+    same: function (j: Nat, below: Lt(j, count(lanes)))
+        -> Eq(cell_bits(content_at(written, j)), lane(v, j)),
+    access: Access(
+        at,
+        append(take(nat(i), cells), append(written, drop(add(nat(i), count(lanes)), cells))),
+    ),
+);
+
+pub extern store_lanes_aligned: function (
+    sign: const Sign,
+    width: const Width,
+    lanes: const Lanes,
+    n: Nat,
+    at: Ref(Array(Integer(sign, width), n)),
+    cells: 0 Array(Integer(sign, width), n),
+    i: usize,
+    fits: Le(add(nat(i), count(lanes)), n),
+    multiple: Eq(rem(nat(i), count(lanes)), 0),
+    aligned: Aligned(Vector(sign, width, lanes), at),
+    access: Access(at, cells),
+    v: Vector(sign, width, lanes),
+) -> (
+    written: 0 Array(Integer(sign, width), count(lanes)),
+    filled: Filled(written),
+    same: function (j: Nat, below: Lt(j, count(lanes)))
+        -> Eq(cell_bits(content_at(written, j)), lane(v, j)),
+    access: Access(
+        at,
+        append(take(nat(i), cells), append(written, drop(add(nat(i), count(lanes)), cells))),
+    ),
+);
