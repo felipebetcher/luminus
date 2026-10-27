@@ -1,0 +1,37 @@
+// `sum(n, x)` is `x` added to itself `n` times, and `other` is the same
+// function written again. On a closed `n` and an `x` that is not closed,
+// each call computes to a `match` of `add` that waits on `x`, and each
+// such `match` holds the call on one less (lang.md 2.11).
+//
+// `same` is `.Refl`, so the two sides convert (lang.md 2.3). The two
+// calls on one less are met again under each `match` above them, and are
+// compared once, so the work grows with `n` and not as `2^n`.
+//
+// The hole of `times` reads `sum(256, x)` through the definition of `sum`
+// as `257x` (lang.md 3.1). Each call on one less is computed once and
+// tested once for a closed number, so the reading grows with `n` and stays
+// far from the limit of LUS9002 (lang.md section 8).
+
+(Nat, Eq) = std.prelude;
+
+sum = function (n: Nat, x: Nat) -> Nat {
+    match n {
+        .Zero { x }
+        .Succ(m) { add(self(m, x), x) }
+    }
+};
+
+other = function (n: Nat, x: Nat) -> Nat {
+    match n {
+        .Zero { x }
+        .Succ(m) { add(self(m, x), x) }
+    }
+};
+
+same = function (x: Nat) -> Eq(sum(64, x), other(64, x)) {
+    .Refl
+};
+
+times = function (x: Nat) -> Eq(sum(256, x), mul(257, x)) {
+    _
+};
