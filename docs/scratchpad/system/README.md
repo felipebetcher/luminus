@@ -320,13 +320,142 @@ against c0b76d51: the compiler alone +0.02% on the old library; the new
 library adds 25.87 G to 28.37 G instructions, +9.7%, and 187 to 213 MB of
 its own checked work.
 
-Not done: the error lemmas over `Rat` in the language (the relative error,
-monotony, a representable is itself, Sterbenz, exact integer results, the
-one rounding of `fma`, the midpoint characterization of `sqrt`). The model
-holds each outcome to Flocq, where all of them are theorems, but the
-language states none yet: each needs `length_of`, `floor_log2` and the
-scale invariance of `round_fraction` proved in Luminus, over powers of two
-that 3.1 reads as atoms.
+Not done there: the error lemmas over `Rat` in the language.
+
+**Float error lemmas**, on `feat/float-lemmas`. `std/rounding.lus`, reached
+by `std.rounding`, proves them in Luminus with no `extern`: `length_of`,
+`floor_log2` (its bounds, that they determine it, that it reads only the
+ratio), the bounds of the digits `round_magnitude` keeps and the value of
+its bits, `round_fraction` reading only the ratio (`round_fraction_round`);
+then `round_error` (`|x| u + 2^-point`), `round_error_normal` (`|x| u`),
+`round_exact`, `round_value` (a float but -0.0 rounds to itself),
+`round_integer`; of `sum`, `difference`, `product`, `quotient` and `fused`
+the lemmas `_rounded` (rounded once), `_error`, `_error_normal`;
+`sum_error_relative` and `difference_error_relative` (relative alone in
+every range); `sum_integer` and the like; `sterbenz`; `square_root_midpoint`
+(the exact root strictly between the midpoints around the result, the one
+below from the float below). New laws of `Rat`
+(sign, magnitude, inverse, integers, order) are in `rationals.lus`, and
+`mul_swap` in the prelude. `length_of` recurses by a fuel of `n`, as the
+model's does, so a proof unfolds it; the model is unchanged.
+`examples/error.lus` uses three of them on floats it reads. The file costs
+about 9 s of checking on its own (the library with examples, about 6 s before,
+about 15 s with it), the most of the library: each `_` reads
+every hypothesis in scope, and the proofs are long. Not done: monotony of
+the rounding.
+
+Found while building:
+
+1. LUS7001 again, in a recursive lemma whose branches hold many decided
+   holes (`length_below_spec` written in one body); the same proof split
+   into one lemma per branch passes both checkers. The kernel says "the
+   type of this term is not the type its place asks for". This file shows
+   it against `std/` at fc659fc, checked with `lus check --root std=std`:
+
+   ```
+   (length_below) = std.floats;
+   (pow2_pos, pow2_add, mul_lt_cancel) = std.rounding;
+   pub length_below_spec = function (k: Nat, n: Nat, some: Lt(0, n), fits: Lt(n, pow2(pow2(k)))) -> (
+       below: Lt(n, pow2(length_below(k, n))),
+       above: Le(pow2(length_below(k, n)), mul(2, n)),
+   ) {
+       match k {
+           .Zero {
+               match n {
+                   .Zero { absurd() }
+                   .Succ(n1) {
+                       match n1 {
+                           .Zero { (_, _) }
+                           .Succ(n2) { absurd() }
+                       }
+                   }
+               }
+           }
+           .Succ(k1) {
+               H = pow2(pow2(k1));
+               split = div_rem(H, pow2_pos(pow2(k1)), a = n);
+               square = pow2_add(pow2(k1), pow2(k1));
+               match div(n, H) {
+                   .Zero {
+                       rest = self(k1, n, some, _);
+                       // length_below(k, n) is a match on div(n, H), which the
+                       // checker does not take apart where it is no constructor.
+                       none: Eq(div(n, H), 0) = _;
+                       step: Eq(length_below(.Succ(k1), n), length_below(k1, n)) = cong(
+                           0 function (h: Nat) -> Nat {
+                               match h {
+                                   .Zero { length_below(k1, n) }
+                                   .Succ(_) { add(pow2(k1), length_below(k1, h)) }
+                               }
+                           },
+                           none,
+                       );
+                       power = cong(function (m) { pow2(m) }, step);
+                       (_, _)
+                   }
+                   .Succ(h1) {
+                       high = div(n, H);
+                       small: Lt(mul(high, H), mul(H, H)) = _;
+                       turn = mul_comm(high, H);
+                       under = mul_lt_cancel(high, H, H, small);
+                       rest = self(k1, high, _, under);
+                       Lh = length_below(k1, high);
+                       known: Eq(div(n, H), .Succ(h1)) = _;
+                       step: Eq(length_below(.Succ(k1), n), add(pow2(k1), Lh)) = trans(
+                           cong(
+                           0 function (h: Nat) -> Nat {
+                               match h {
+                                   .Zero { length_below(k1, n) }
+                                   .Succ(_) { add(pow2(k1), length_below(k1, h)) }
+                               }
+                           },
+                           known,
+                       ),
+                           cong(function (h) { add(pow2(k1), length_below(k1, h)) }, sym(known)),
+                       );
+                       power = cong(function (m) { pow2(m) }, step);
+                       whole = pow2_add(pow2(k1), Lh);
+                       up = mul_le_left(H, rest.below);
+                       down = mul_le_left(H, rest.above);
+                       twice = mul_assoc(2, high, H);
+                       flip = mul_comm(pow2(Lh), H);
+                       (_, _)
+                   }
+               }
+           }
+       }
+   };
+   ```
+
+2. LUS7001, "a class written on a type does not fit": a local `0
+   function` lambda bound to a name and passed to `cong` (finding 13
+   above). The same lambda written inline as the argument passes both.
+   This file, with no import, shows it:
+
+   ```
+   pub step = function (n: Nat, k: Nat, at: Eq(n, 0)) -> Eq(match n { .Zero { k } .Succ(_) { 0 } }, k) {
+       pick = 0 function (h: Nat) -> Nat {
+           match h {
+               .Zero { k }
+               .Succ(_) { 0 }
+           }
+       };
+       cong(pick, at)
+   };
+   ```
+
+3. A function recursing by an inferred measure (through `Acc`) cannot be
+   unfolded on a variable: `length_of` was rewritten with a fuel.
+4. Inside `match precision`, a term `mul(LITERAL, x)`, `add(LITERAL, x)` or
+   `sub(x, LITERAL)` unfolds the literal in unary when a type is compared:
+   minutes, then LUS9002. Products are written with the closed factor
+   second.
+5. A conversion that computes the spelling of `rat_fraction(.NonNeg(.Succ(p)),
+   d)` costs about 0.25 s; three of them tripled the check of one lemma.
+6. 3.1 does not take congruence at depth (`Eq(x, y)` gives nothing of
+   `mul(n, x)`), does not see `pow2(sub(a, b))` as 1 from `Eq(sub(a, b), 0)`,
+   and reads `int_mul(.NonNeg(a), .NonNeg(b))` as an atom, not as
+   `.NonNeg(mul(a, b))`.
 
 Found while building:
 

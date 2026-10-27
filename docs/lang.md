@@ -3384,6 +3384,44 @@ the literal of `n` with its equation (section 2.15). One whose outcome is
 target chooses, so a `const` of it is stuck (LUS2029), and a program that
 wants a NaN writes its bits, `from_bits`.
 
+**The error of a rounding.** `rounding.lus`, which a program reaches by a
+path, `std.rounding`, proves in the language what IEEE-754 says of a result,
+so that a program states it of a float it computed. Each is a lemma, proved
+from the definitions of `floats.lus` and `rationals.lus`, with no `extern`.
+Below, `p` is the precision, `point_of(p)` is `bias + fraction_bits`, the
+exponent field where the last digit of a significand weighs 1, `u` is
+`unit_roundoff(p)`, `2^-(fraction_bits + 1)`, `half_least(p)` is
+`2^-point_of(p)`, half the least subnormal number, `least_normal(p)` is
+`2^(1 - bias)`, and `v(b)` is `value(p, b)`:
+
+| Lemma | What it proves |
+|---|---|
+| `round_error(p, x, finite)` | where `round(p, .Nearest, x)` is finite, `|v(round(p, .Nearest, x)) - x| <= |x| u + half_least(p)` |
+| `round_error_normal(p, x, finite, normal)` | the same, `<= |x| u`, where `|x|` is at least `least_normal(p)` |
+| `round_exact(p, mode, m, rep, digits, one, range)` | a rational `x` with `|x| = m 2^(e - point_of(p))`, `m` below `2^(fraction_bits + 1)`, `e` at least 1 and `m 2^e` below `2^(exponent_top + fraction_bits)`: `round(p, mode, x)` is finite, of value `x`, in every mode |
+| `round_value(p, mode, x, finite, not_negative_zero)` | a finite float other than -0.0 is `round(p, mode, v(b(x)))`, in every mode |
+| `round_integer(p, mode, n, small)` | an `Int` below `2^(fraction_bits + 1)` in magnitude rounds to itself, finite |
+| `round_fraction_round(p, mode, n, d, pos)` | `round_fraction(p, mode, n, d)` is `round(p, mode, rat_fraction(n, d))`: it reads only the ratio of `n` and `d` |
+| `sum_rounded`, `difference_rounded`, `product_rounded`, `quotient_rounded`, `fused_rounded` | of finite operands, `v` of the result is `v` of the exact result rounded once to the nearest: of `fused_multiply_add`, of `x y + z` |
+| `sum_error`, `difference_error`, `product_error`, `quotient_error`, `fused_error` | where the result is finite, its error is that of `round_error` |
+| `sum_error_normal`, `difference_error_normal`, `product_error_normal`, `quotient_error_normal`, `fused_error_normal` | its error is that of `round_error_normal` |
+| `sum_error_relative`, `difference_error_relative` | of a sum and a difference, in every range, `<= |x| u` alone: below the least normal number a sum is exact |
+| `sum_integer`, `difference_integer`, `product_integer`, `fused_integer` | of floats whose values are the integers `i`, `j` (and `k`), a result below `2^(fraction_bits + 1)` in magnitude is exact and finite |
+| `sterbenz` | of finite floats with `y / 2 <= x <= 2 y`, the difference is exact and finite |
+| `square_root_midpoint`, `root_midpoint` | of a finite float `x` above zero, the result `r` of `square_root` is finite and the exact root of `v(x)` lies strictly between the two midpoints around it: `(v(r) - h(r - 1))^2 < v(x) < (v(r) + h(r))^2`, with `half_ulp(p, b)` = `h(b)` half the weight of the last digit of `b`. So `r` is the float nearest the root, and there is no tie |
+
+Each lemma on an operation takes the operands and the result as floats,
+with the `same` the operation gave and `Finite` of each operand; a quotient
+owes that the class of its divisor is not `.Zero`. A result past the largest
+finite float is no finite float, so a lemma of its error owes `Finite` of it,
+and a program has that by `is_infinite` or by a bound of its own. The lemmas
+on which they stand are in the file too: the length of a number
+(`length_of_spec`), the highest digit of a fraction and that it reads only
+the ratio (`floor_log2_spec`, `floor_log2_unique`, `floor_log2_ratio`), the
+bounds of the digits `round_magnitude` keeps (`scaled_high`, `scaled_low`),
+the value of the bits it gives (`magnitude_value`), and that one ratio is
+one rounding (`magnitude_ratio`, `round_fraction_ratio`).
+
 **Parts.** `Part` is the positive rationals, a type of class `0` of
 `memory.lus` that is data: the continued fraction of the rational, so that each
 rational has one spelling and two equal parts are one value.
@@ -3453,8 +3491,13 @@ the sum and the product are commutative and associative with `0` and `1`, a
 rational and its negation sum to `0`, the product distributes over the sum, a
 nonzero rational times its inverse is `1`, and the order is total
 (`rat_le_dec`, `rat_not_le`), transitive and antisymmetric, and kept by a sum
-and by a product with a rational at or above zero. Each is proved in the file,
-from the laws of `Nat` and `Int` of the prelude.
+and by a product with a rational at or above zero. The laws of the sign say
+how a negation goes through a fraction, a product and a difference, and the
+magnitude through a product by a rational at or above zero (`rat_abs_mul`);
+a bound of `x` and of `-x` bounds `|x|` (`rat_abs_le`); the inverse of
+`n / d` is `d / n`; and a sum, a difference and a product of integers are
+those of the `Int`s (`rat_add_int`, `rat_sub_int`, `rat_mul_int`). Each is
+proved in the file, from the laws of `Nat` and `Int` of the prelude.
 
 **One address at another type.** An address is one word, whatever it points
 to (section 5). `retype` of `memory.lus` says so: the same address at another
@@ -10272,6 +10315,7 @@ the compiler's.
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
+| `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `round_error`, `round_error_normal`, `round_exact`, `round_value`, `round_integer`, `round_fraction_round`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_relative` and `difference_error_relative`; `sum_integer`, `difference_integer`, `product_integer`, `fused_integer`; `sterbenz`; `half_ulp`, `root_midpoint` and `square_root_midpoint`, with `isqrt_spec`; and the lemmas they stand on, of `length_of`, `floor_log2`, the digits kept and their value. `std.rounding` |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `Exited`, `exit`, `open_heap`, `close_heap` |
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `Clock`, `now`, `elapsed`, `Woken`, `sleep`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`; `Readiness`, `wait_readable`, `wait_writable` (below) |
@@ -10300,6 +10344,7 @@ Rosetta Code. The C file is what the compiled loop is measured against.
 |---|---|
 | `widths.lus` | one use of each integer type, of each operator and of each conversion (sections 2.11 and 2.12) |
 | `floating.lus` | one use of each operation on floats, with proofs that rest on what `to_bits`, `from_bits`, `abs`, `copysign` and `less` give, and several on literals (section 2.11) |
+| `error.lus` | the error bound of a sum, Sterbenz's exact difference and the one rounding of a fused multiply-add, proved of floats the program reads, with the lemmas of `rounding.lus` (section 2.11) |
 | `counter.lus` | a counter in a cell of static memory (section 2.2) |
 | `table.lus` | a table that the checker builds, read from two functions (section 2.15) |
 | `exposed.lus` | an address that goes through a number and comes back (section 2.10) |

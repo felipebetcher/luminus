@@ -862,3 +862,328 @@ pub rat_le_mul = function (x: Rat, y: Rat, z: Rat, le: RatLe(x, y), at_least: Ra
     cross: IntLe(int_mul(int_mul(tx, tz), .NonNeg(mul(by, bz))), int_mul(int_mul(ty, tz), .NonNeg(mul(bx, bz)))) = _;
     rat_le_fraction(int_mul(tx, tz), mul(bx, bz), int_mul(ty, tz), mul(by, bz), mul_pos(bx, bz, px, pz), mul_pos(by, bz, py, pz), cross)
 };
+
+// ---- The laws of the sign --------------------------------------------------
+
+pub rat_top_neg = function (x: Rat) -> Eq(rat_top(rat_neg(x)), int_neg(rat_top(x))) {
+    match x {
+        .Zero { .Refl }
+        .Pos(p) { .Refl }
+        .Neg(p) { _ }
+    }
+};
+
+pub rat_bottom_neg = function (x: Rat) -> Eq(rat_bottom(rat_neg(x)), rat_bottom(x)) {
+    match x {
+        .Zero { .Refl }
+        .Pos(p) { .Refl }
+        .Neg(p) { .Refl }
+    }
+};
+
+pub rat_neg_neg = function (x: Rat) -> Eq(rat_neg(rat_neg(x)), x) {
+    match x {
+        .Zero { .Refl }
+        .Pos(p) { .Refl }
+        .Neg(p) { .Refl }
+    }
+};
+
+pub rat_fraction_neg = function (n: Int, d: Nat) -> Eq(rat_neg(rat_fraction(n, d)), rat_fraction(int_neg(n), d)) {
+    match n {
+        .NonNeg(a) {
+            match a {
+                .Zero { .Refl }
+                .Succ(a1) { .Refl }
+            }
+        }
+        .Neg(p) { .Refl }
+    }
+};
+
+pub rat_abs_neg = function (x: Rat) -> Eq(rat_abs(rat_neg(x)), rat_abs(x)) {
+    match x {
+        .Zero { .Refl }
+        .Pos(p) { .Refl }
+        .Neg(p) { .Refl }
+    }
+};
+
+// (-x) y = -(x y).
+pub rat_mul_neg = function (x: Rat, y: Rat) -> Eq(rat_mul(rat_neg(x), y), rat_neg(rat_mul(x, y))) {
+    tx = rat_top(x);
+    ty = rat_top(y);
+    bx = rat_bottom(x);
+    by = rat_bottom(y);
+    zero: Eq(int_add(tx, int_neg(tx)), 0) = _;
+    spread = int_mul_add_left(tx, int_neg(tx), ty);
+    gone = cong(function (u) { int_mul(u, ty) }, zero);
+    flip: Eq(int_mul(int_neg(tx), ty), int_neg(int_mul(tx, ty))) = _;
+    tops = cong(function (u) { int_mul(u, ty) }, rat_top_neg(x));
+    bottoms = cong(function (m) { mul(m, by) }, rat_bottom_neg(x));
+    trans(
+        cong(function (n) { rat_fraction(n, mul(rat_bottom(rat_neg(x)), by)) }, trans(tops, flip)),
+        trans(
+            cong(function (m) { rat_fraction(int_neg(int_mul(tx, ty)), m) }, bottoms),
+            sym(rat_fraction_neg(int_mul(tx, ty), mul(bx, by))),
+        ),
+    )
+};
+
+// x times -1 is -x.
+pub rat_mul_minus_one = function (x: Rat) -> Eq(rat_mul(x, rat_neg(int_rat(1))), rat_neg(x)) {
+    trans(
+        rat_mul_comm(x, rat_neg(int_rat(1))),
+        trans(
+            rat_mul_neg(int_rat(1), x),
+            cong(function (z) { rat_neg(z) }, trans(rat_mul_comm(int_rat(1), x), rat_mul_one(x = x))),
+        ),
+    )
+};
+
+// (x - y) w = x w - y w.
+pub rat_sub_mul = function (x: Rat, y: Rat, w: Rat) -> Eq(rat_mul(rat_sub(x, y), w), rat_sub(rat_mul(x, w), rat_mul(y, w))) {
+    one = rat_mul_comm(rat_sub(x, y), w);
+    two = rat_mul_add(w, x, rat_neg(y));
+    three = cong(function (z) { rat_add(z, rat_mul(w, rat_neg(y))) }, rat_mul_comm(w, x));
+    four = cong(function (z) { rat_add(rat_mul(x, w), z) }, trans(rat_mul_comm(w, rat_neg(y)), rat_mul_neg(y, w)));
+    trans(one, trans(two, trans(three, four)))
+};
+
+// (-x) - (-y) = -(x - y).
+pub rat_sub_neg = function (x: Rat, y: Rat) -> Eq(rat_sub(rat_neg(x), rat_neg(y)), rat_neg(rat_sub(x, y))) {
+    m = rat_neg(int_rat(1));
+    spread = rat_sub_mul(x, y, m);
+    left = cong(function (z) { rat_sub(z, rat_mul(y, m)) }, rat_mul_minus_one(x));
+    right = cong(function (z) { rat_sub(rat_neg(x), z) }, rat_mul_minus_one(y));
+    trans(sym(trans(spread, trans(left, right))), rat_mul_minus_one(rat_sub(x, y)))
+};
+
+// A rational at or above zero is its magnitude, and one at or below zero
+// the negation of it.
+pub rat_abs_nonneg = function (x: Rat, at_least: RatLe(.Zero, x)) -> Eq(rat_abs(x), x) {
+    match x {
+        .Zero { .Refl }
+        .Pos(p) { .Refl }
+        .Neg(p) {
+            some = part_top_pos(p);
+            absurd()
+        }
+    }
+};
+
+pub rat_abs_nonpos = function (x: Rat, at_most: RatLe(x, .Zero)) -> Eq(rat_abs(x), rat_neg(x)) {
+    match x {
+        .Zero { .Refl }
+        .Pos(p) {
+            some = part_top_pos(p);
+            absurd()
+        }
+        .Neg(p) { .Refl }
+    }
+};
+
+// A bound of x and of -x bounds the magnitude.
+pub rat_abs_le = function (x: Rat, e: Rat, up: RatLe(x, e), down: RatLe(rat_neg(x), e)) -> RatLe(rat_abs(x), e) {
+    match x {
+        .Zero { up }
+        .Pos(p) { up }
+        .Neg(p) { down }
+    }
+};
+
+pub rat_mul_zero_left = function (x: Rat) -> Eq(rat_mul(.Zero, x), .Zero) {
+    trans(rat_mul_comm(.Zero, x), rat_mul_zero(x))
+};
+
+// |x w| = |x| w for w at or above zero.
+pub rat_abs_mul = function (x: Rat, w: Rat, at_least: RatLe(.Zero, w)) -> Eq(rat_abs(rat_mul(x, w)), rat_mul(rat_abs(x), w)) {
+    match x {
+        .Zero {
+            gone = rat_mul_zero_left(w);
+            trans(cong(function (z) { rat_abs(z) }, gone), sym(gone))
+        }
+        .Pos(p) {
+            above: RatLe(.Zero, Rat.Pos(p)) = { some = part_top_pos(p); _ };
+            low = rat_le_mul(.Zero, Rat.Pos(p), w, above, at_least);
+            product: RatLe(.Zero, rat_mul(Rat.Pos(p), w)) = cast(
+                value = low,
+                Family = function (z) { RatLe(z, rat_mul(Rat.Pos(p), w)) },
+                eq = rat_mul_zero_left(w),
+            );
+            rat_abs_nonneg(product)
+        }
+        .Neg(p) {
+            below: RatLe(Rat.Neg(p), .Zero) = { some = part_top_pos(p); _ };
+            high = rat_le_mul(Rat.Neg(p), .Zero, w, below, at_least);
+            product: RatLe(rat_mul(Rat.Neg(p), w), .Zero) = cast(
+                value = high,
+                Family = function (z) { RatLe(rat_mul(Rat.Neg(p), w), z) },
+                eq = rat_mul_zero_left(w),
+            );
+            trans(rat_abs_nonpos(rat_mul(Rat.Neg(p), w), product), sym(rat_mul_neg(Rat.Neg(p), w)))
+        }
+    }
+};
+
+// A sum with a rational at or above zero is at least the other term, and a
+// product of two such rationals is at or above zero.
+pub rat_le_add_nonneg = function (x: Rat, z: Rat, at_least: RatLe(.Zero, z)) -> RatLe(x, rat_add(x, z)) {
+    step = rat_le_add(.Zero, z, x, at_least);
+    left = trans(rat_add_comm(.Zero, x), rat_add_zero(x = x));
+    right = rat_add_comm(z, x);
+    cast(
+        value = cast(value = step, Family = function (a) { RatLe(a, rat_add(z, x)) }, eq = left),
+        Family = function (b) { RatLe(x, b) },
+        eq = right,
+    )
+};
+
+pub rat_mul_nonneg = function (x: Rat, y: Rat, left: RatLe(.Zero, x), right: RatLe(.Zero, y)) -> RatLe(.Zero, rat_mul(x, y)) {
+    step = rat_le_mul(.Zero, x, y, left, right);
+    cast(value = step, Family = function (a) { RatLe(a, rat_mul(x, y)) }, eq = rat_mul_zero_left(y))
+};
+
+// ---- The laws of the inverse -----------------------------------------------
+
+pub rat_inverse_neg = function (x: Rat) -> Eq(rat_inverse(rat_neg(x)), rat_neg(rat_inverse(x))) {
+    match x {
+        .Zero { .Refl }
+        .Pos(p) { .Refl }
+        .Neg(p) { .Refl }
+    }
+};
+
+// The inverse of n / d, both above zero, is d / n.
+pub rat_inverse_fraction = function (n: Nat, d: Nat, pos_n: Lt(0, n), pos_d: Lt(0, d))
+    -> Eq(rat_inverse(rat_fraction(.NonNeg(n), d)), rat_fraction(.NonNeg(d), n)) {
+    p = part_fraction(n, d);
+    known = part_fraction_cross(n, d, pos_n, pos_d);
+    turn = mul_comm(part_bottom(p), n);
+    flip = mul_comm(d, part_top(p));
+    same = part_fraction_eq(part_bottom(p), part_top(p), d, n, part_top_pos(p), pos_n, _);
+    first = cong(function (x) { rat_inverse(x) }, fraction_pos(n, d, pos_n));
+    trans(first, trans(cong(function (q) { Rat.Pos(q) }, same), sym(fraction_pos(d, n, pos_d))))
+};
+
+// Two fractions of one rational have equal cross products.
+pub rat_fraction_cross_eq = function (
+    n1: Int,
+    d1: Nat,
+    n2: Int,
+    d2: Nat,
+    pos1: Lt(0, d1),
+    pos2: Lt(0, d2),
+    same: Eq(rat_fraction(n1, d1), rat_fraction(n2, d2)),
+) -> Eq(int_mul(n1, .NonNeg(d2)), int_mul(n2, .NonNeg(d1))) {
+    x = rat_fraction(n1, d1);
+    up: RatLe(x, rat_fraction(n2, d2)) = cast(value = rat_le_refl(x), Family = function (v) { RatLe(x, v) }, eq = same);
+    down: RatLe(rat_fraction(n2, d2), x) = cast(value = rat_le_refl(x), Family = function (v) { RatLe(v, x) }, eq = same);
+    one = rat_fraction_le(n1, d1, n2, d2, pos1, pos2, up);
+    two = rat_fraction_le(n2, d2, n1, d1, pos2, pos1, down);
+    _
+};
+
+// ---- Integers ----------------------------------------------------------------
+
+// The magnitude of a fraction is the fraction of the magnitude.
+pub rat_abs_fraction = function (n: Int, d: Nat, pos: Lt(0, d)) -> Eq(rat_abs(rat_fraction(n, d)), rat_fraction(.NonNeg(magnitude(n)), d)) {
+    match n {
+        .NonNeg(a) {
+            cross: IntLe(int_mul(0, .NonNeg(d)), int_mul(.NonNeg(a), .NonNeg(1))) = _;
+            rat_abs_nonneg(rat_le_fraction(0, 1, .NonNeg(a), d, _, pos, cross))
+        }
+        .Neg(p) {
+            X = rat_fraction(.NonNeg(.Succ(p)), d);
+            cross: IntLe(int_mul(0, .NonNeg(d)), int_mul(.NonNeg(.Succ(p)), .NonNeg(1))) = _;
+            turned: Eq(rat_fraction(.Neg(p), d), rat_neg(X)) = sym(rat_fraction_neg(.NonNeg(.Succ(p)), d));
+            trans(cong(function (v) { rat_abs(v) }, turned), trans(rat_abs_neg(X), rat_abs_nonneg(rat_le_fraction(0, 1, .NonNeg(.Succ(p)), d, _, pos, cross))))
+        }
+    }
+};
+
+// The sum, the difference and the product of integers as rationals are
+// those of the integers.
+pub rat_add_int = function (i: Int, j: Int) -> Eq(rat_add(int_rat(i), int_rat(j)), int_rat(int_add(i, j))) {
+    sum = rat_add_fraction(i, 1, j, 1, _, _);
+    tops: Eq(int_add(int_mul(i, .NonNeg(1)), int_mul(j, .NonNeg(1))), int_add(i, j)) = _;
+    trans(sum, cong(function (t) { rat_fraction(t, 1) }, tops))
+};
+
+pub rat_sub_int = function (i: Int, j: Int) -> Eq(rat_sub(int_rat(i), int_rat(j)), int_rat(int_sub(i, j))) {
+    negated = cong(function (v) { rat_add(int_rat(i), v) }, rat_fraction_neg(j, 1));
+    trans(negated, rat_add_int(i, int_neg(j)))
+};
+
+pub rat_mul_int = function (i: Int, j: Int) -> Eq(rat_mul(int_rat(i), int_rat(j)), int_rat(int_mul(i, j))) {
+    rat_mul_fraction(i, 1, j, 1, _, _)
+};
+
+// ---- More laws of the order ----------------------------------------------------
+
+pub int_mul_neg_left = function (x: Int, y: Int) -> Eq(int_mul(int_neg(x), y), int_neg(int_mul(x, y))) {
+    zero: Eq(int_add(x, int_neg(x)), 0) = _;
+    spread = int_mul_add_left(x, int_neg(x), y);
+    gone = cong(function (u) { int_mul(u, y) }, zero);
+    _
+};
+
+// Negation turns the order.
+pub rat_neg_le = function (x: Rat, y: Rat, le: RatLe(rat_neg(x), rat_neg(y))) -> RatLe(y, x) {
+    Dx = Int.NonNeg(rat_bottom(x));
+    Dy = Int.NonNeg(rat_bottom(y));
+    tops: IntLe(int_mul(rat_top(rat_neg(x)), .NonNeg(rat_bottom(rat_neg(y)))), int_mul(rat_top(rat_neg(y)), .NonNeg(rat_bottom(rat_neg(x))))) = le;
+    a = cong(function (t) { int_mul(t, .NonNeg(rat_bottom(rat_neg(y)))) }, rat_top_neg(x));
+    b = cong(function (m) { int_mul(int_neg(rat_top(x)), Int.NonNeg(m)) }, rat_bottom_neg(y));
+    c = cong(function (t) { int_mul(t, .NonNeg(rat_bottom(rat_neg(x)))) }, rat_top_neg(y));
+    d = cong(function (m) { int_mul(int_neg(rat_top(y)), Int.NonNeg(m)) }, rat_bottom_neg(x));
+    e = int_mul_neg_left(rat_top(x), Dy);
+    f = int_mul_neg_left(rat_top(y), Dx);
+    _
+};
+
+// A rational whose half is at most its double is at or above zero.
+pub rat_half_le_double = function (y: Rat, le: RatLe(rat_mul(y, rat_fraction(1, 2)), rat_mul(y, int_rat(2)))) -> RatLe(.Zero, y) {
+    whole = rat_fraction_top_bottom(x = y);
+    pos = rat_bottom_pos(y);
+    match rat_top(y) {
+        .NonNeg(a) {
+            top: Eq(rat_top(y), .NonNeg(a)) = _;
+            spelled: Eq(rat_fraction(.NonNeg(a), rat_bottom(y)), y) = trans(cong(function (t) { rat_fraction(t, rat_bottom(y)) }, sym(top)), whole);
+            cross: IntLe(int_mul(0, .NonNeg(rat_bottom(y))), int_mul(.NonNeg(a), .NonNeg(1))) = _;
+            cast(value = rat_le_fraction(0, 1, .NonNeg(a), rat_bottom(y), _, pos, cross), Family = function (v) { RatLe(.Zero, v) }, eq = spelled)
+        }
+        .Neg(p) {
+            top: Eq(rat_top(y), .Neg(p)) = _;
+            n = Nat.Succ(p);
+            d = rat_bottom(y);
+            z = rat_fraction(.NonNeg(n), d);
+            spelled: Eq(rat_fraction(.Neg(p), d), y) = trans(cong(function (t) { rat_fraction(t, d) }, sym(top)), whole);
+            turned: Eq(rat_neg(z), y) = trans(rat_fraction_neg(.NonNeg(n), d), spelled);
+            half = rat_fraction(1, 2);
+            two = int_rat(2);
+            left = trans(cong(function (v) { rat_mul(v, half) }, sym(turned)), rat_mul_neg(z, half));
+            right = trans(cong(function (v) { rat_mul(v, two) }, sym(turned)), rat_mul_neg(z, two));
+            negated: RatLe(rat_neg(rat_mul(z, half)), rat_neg(rat_mul(z, two))) = cast(
+                value = cast(value = le, Family = function (v) { RatLe(v, rat_mul(y, two)) }, eq = left),
+                Family = function (v) { RatLe(rat_neg(rat_mul(z, half)), v) },
+                eq = right,
+            );
+            flipped = rat_neg_le(rat_mul(z, half), rat_mul(z, two), negated);
+            m1 = rat_mul_fraction(.NonNeg(n), d, 1, 2, pos, _);
+            m2 = rat_mul_fraction(.NonNeg(n), d, 2, 1, pos, _);
+            spelled_le: RatLe(rat_fraction(int_mul(.NonNeg(n), 2), mul(d, 1)), rat_fraction(int_mul(.NonNeg(n), 1), mul(d, 2))) = cast(
+                value = cast(value = flipped, Family = function (v) { RatLe(v, rat_mul(z, half)) }, eq = m2),
+                Family = function (v) { RatLe(rat_fraction(int_mul(.NonNeg(n), 2), mul(d, 1)), v) },
+                eq = m1,
+            );
+            cross = rat_fraction_le(int_mul(.NonNeg(n), 2), mul(d, 1), int_mul(.NonNeg(n), 1), mul(d, 2), _, _, spelled_le);
+            X = mul(n, d);
+            one = mul_swap(n, 2, d, 2);
+            two_ = mul_swap(n, 1, d, 1);
+            some = mul_pos(n, d, _, pos);
+            flat: Le(mul(mul(n, 2), mul(d, 2)), mul(mul(n, 1), mul(d, 1))) = _;
+            absurd()
+        }
+    }
+};
