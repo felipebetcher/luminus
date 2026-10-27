@@ -44,7 +44,7 @@
 //! attempt, and the work is at most twice the work of comparing the unfolded
 //! forms. This is the scheme of smalltt.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 
 use crate::children::branch_fields;
@@ -62,8 +62,8 @@ use crate::library::Known;
 use crate::nat::{self, BigUint};
 use crate::term::BranchData;
 use crate::value::UnfoldHead;
-use crate::value::Value;
 use crate::value::{Args, Closure, Elim, Env, FormValue, Head, Spine};
+use crate::value::{Identity, Value};
 
 /// What a comparison says about two values.
 #[derive(Clone, Debug)]
@@ -335,6 +335,8 @@ pub fn convert_at(
         path: Vec::new(),
         under: Vec::new(),
         pending: Vec::new(),
+        same: HashMap::new(),
+        found: Vec::new(),
     };
     let answer = run.values(At::of(at, rec), left, right)?;
     if answer.is_equal() {
@@ -420,14 +422,62 @@ struct Conversion<'a> {
     /// The `a = b` that `Sort` against `Sort` met, in order, and the use that
     /// made each. They reach the graph only through `flush`.
     pending: Vec<(LevelId, LevelId, Origin)>,
+    /// The pairs of glued calls found `Equal` in this run, at the depth they
+    /// were compared at, each with the two values, which keeps their
+    /// addresses from being reused while the pair is kept.
+    same: HashMap<SameKey, (Value, Value)>,
+    /// The keys of `same` in the order they were found. A pair is taken back
+    /// with the level equalities its answer rests on, so a pair kept is
+    /// always one whose equalities are in `pending`.
+    found: Vec<SameKey>,
+}
+
+/// Two glued calls by their identity, and the depth they stand at.
+type SameKey = (Identity, Identity, Lvl);
+
+/// How far `pending` and `found` reached at a point of the run, so that what
+/// came after it can be taken back.
+#[derive(Clone, Copy)]
+struct Mark {
+    pending: usize,
+    found: usize,
 }
 
 impl Conversion<'_> {
     // ---- the top of the comparison -----------------------------------------
 
+    /// Whether two values are the same. Two glued calls already found `Equal`
+    /// at this depth in this run are not compared again. A call is shared
+    /// by every value that holds it, so a pair met again is common: the
+    /// stuck `match` of `add(f(n), x)`, with `f(n)` that unfolds to
+    /// `add(f(n - 1), x)`, holds `f(n - 1)`, whose own stuck `match` holds
+    /// `f(n - 2)`, and so on. Comparing each again at each level costs `2^n`.
+    fn values(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        let key = match (left, right) {
+            (Value::Unfold(..), Value::Unfold(..)) => left
+                .identity()
+                .zip(right.identity())
+                .map(|(one, other)| (one, other, at.depth)),
+            _ => None,
+        };
+        if let Some(key) = key
+            && self.same.contains_key(&key)
+        {
+            return Ok(Conv::Equal);
+        }
+        let answer = self.compared(at, left, right)?;
+        if let Some(key) = key
+            && answer.is_equal()
+        {
+            self.same.insert(key, (left.clone(), right.clone()));
+            self.found.push(key);
+        }
+        Ok(answer)
+    }
+
     /// Whether two values are the same. Both are forced first, without
     /// unfolding anything: the rules below decide what to unfold and when.
-    fn values(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+    fn compared(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
         let at = at.deeper()?;
         if same_variable(left, right) {
             return Ok(Conv::Equal);
@@ -550,7 +600,7 @@ impl Conversion<'_> {
             // so, since an equation solved there would hold whether the
             // calls are the same or not.
             if !holds_unknown(self.cx, left, at.rec)? && !holds_unknown(self.cx, right, at.rec)? {
-                let mark = self.pending.len();
+                let mark = self.mark();
                 let full = self.glued(
                     at,
                     (left, right),
@@ -560,7 +610,7 @@ impl Conversion<'_> {
                 if full.is_equal() {
                     return Ok(Conv::Equal);
                 }
-                self.pending.truncate(mark);
+                self.take_back(mark);
             }
             return self.unfolded(at, left, right);
         }
@@ -622,12 +672,29 @@ impl Conversion<'_> {
         at: At,
         work: impl FnOnce(&mut Self, At) -> Result<Conv, CoreError>,
     ) -> Result<Conv, CoreError> {
-        let mark = self.pending.len();
+        let mark = self.mark();
         let answer = work(self, at.rigid());
         if !matches!(answer, Ok(Conv::Equal)) {
-            self.pending.truncate(mark);
+            self.take_back(mark);
         }
         answer
+    }
+
+    /// How far the run has gathered level equalities and equal pairs.
+    fn mark(&self) -> Mark {
+        Mark {
+            pending: self.pending.len(),
+            found: self.found.len(),
+        }
+    }
+
+    /// Takes back the level equalities gathered since `mark`, and the equal
+    /// pairs found since, whose answers rest on those equalities.
+    fn take_back(&mut self, mark: Mark) {
+        self.pending.truncate(mark.pending);
+        for key in self.found.drain(mark.found..) {
+            self.same.remove(&key);
+        }
     }
 
     /// Writes every level equality the comparison gathered, in the order they
