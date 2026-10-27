@@ -656,6 +656,196 @@ pub eq_nat = 0 function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
     }
 };
 
+// ---- Products and quotients -----------------------------------------------
+// The laws of `mul`, `div` and `rem` that a hole does not decide: a product
+// of two numbers that are not closed is an atom to it (lang.md 3.1), so a
+// proof over products names one of these and the hole reads the equation.
+
+pub mul_succ_right = function (a: Nat, b: Nat) -> Eq(mul(a, .Succ(b)), add(a, mul(a, b))) {
+    match a {
+        .Zero { .Refl }
+        .Succ(a1) {
+            rest = self(a1, b);
+            _
+        }
+    }
+};
+
+pub mul_comm = function (a: Nat, b: Nat) -> Eq(mul(a, b), mul(b, a)) {
+    match a {
+        .Zero { _ }
+        .Succ(a1) {
+            rest = self(a1, b);
+            step = mul_succ_right(b, a1);
+            _
+        }
+    }
+};
+
+pub mul_add_left = function (a: Nat, b: Nat, c: Nat) -> Eq(mul(add(a, b), c), add(mul(a, c), mul(b, c))) {
+    match a {
+        .Zero { .Refl }
+        .Succ(a1) {
+            rest = self(a1, b, c);
+            _
+        }
+    }
+};
+
+pub mul_add_right = function (a: Nat, b: Nat, c: Nat) -> Eq(mul(a, add(b, c)), add(mul(a, b), mul(a, c))) {
+    one = mul_comm(a, add(b, c));
+    two = mul_add_left(b, c, a);
+    three = mul_comm(b, a);
+    four = mul_comm(c, a);
+    _
+};
+
+pub mul_assoc = function (a: Nat, b: Nat, c: Nat) -> Eq(mul(mul(a, b), c), mul(a, mul(b, c))) {
+    match a {
+        .Zero { .Refl }
+        .Succ(a1) {
+            rest = self(a1, b, c);
+            step = mul_add_left(b, mul(a1, b), c);
+            _
+        }
+    }
+};
+
+// A product by more grows with it.
+pub mul_le_left = function (a: Nat, b: Nat, c: Nat, le: Le(a, b)) -> Le(mul(a, c), mul(b, c)) {
+    match le {
+        .LeRefl { .LeRefl }
+        .LeStep(rest) {
+            below = self(c, rest);
+            _
+        }
+    }
+};
+
+pub mul_lt_left = function (a: Nat, b: Nat, c: Nat, lt: Lt(a, b), pos: Lt(0, c)) -> Lt(mul(a, c), mul(b, c)) {
+    le: Le(mul(.Succ(a), c), mul(b, c)) = mul_le_left(c, lt);
+    _
+};
+
+// Of two products by one number above zero, the order is that of the other
+// factors.
+pub mul_le_cancel = function (a: Nat, b: Nat, c: Nat, le: Le(mul(a, c), mul(b, c)), pos: Lt(0, c)) -> Le(a, b) {
+    match a {
+        .Zero { le_zero() }
+        .Succ(a1) {
+            match b {
+                .Zero { absurd() }
+                .Succ(b1) {
+                    rest = self(c, _, pos);
+                    le_succ_both(rest)
+                }
+            }
+        }
+    }
+};
+
+pub mul_eq_cancel = function (a: Nat, b: Nat, c: Nat, same: Eq(mul(a, c), mul(b, c)), pos: Lt(0, c)) -> Eq(a, b) {
+    one: Le(a, b) = mul_le_cancel(c, _, pos);
+    two: Le(b, a) = mul_le_cancel(c, _, pos);
+    _
+};
+
+pub mul_pos = function (a: Nat, b: Nat, left: Lt(0, a), right: Lt(0, b)) -> Lt(0, mul(a, b)) {
+    match a {
+        .Zero { absurd() }
+        .Succ(a1) { _ }
+    }
+};
+
+// What div_count and rem_count keep: the units counted, `q` groups of d + 1
+// and d - u in the open group, and those of `a` still to count, are as many
+// at the end as at the start.
+count_same = function (a: Nat, d: Nat, q: Nat, u: Nat, within: Le(u, d)) -> (
+    same: Eq(
+        add(mul(div_count(a, d, q, u), .Succ(d)), sub(d, rem_count(a, d, u))),
+        add(add(mul(q, .Succ(d)), sub(d, u)), a),
+    ),
+    below: Le(rem_count(a, d, u), d),
+) {
+    match a {
+        .Zero { (.Refl, within) }
+        .Succ(a1) {
+            match u {
+                .Zero {
+                    rest = self(a1, .Succ(q), .LeRefl, d = d, u = d);
+                    (_, rest.below)
+                }
+                .Succ(u1) {
+                    rest = self(a1, q, le_of_succ_le(within));
+                    (_, rest.below)
+                }
+            }
+        }
+    }
+};
+
+// a is the quotient times b, and the remainder below b.
+pub div_rem = function (a: Nat, b: Nat, pos: Lt(0, b)) -> (
+    same: Eq(add(mul(div(a, b), b), rem(a, b)), a),
+    below: Lt(rem(a, b), b),
+) {
+    match b {
+        .Zero { absurd() }
+        .Succ(d) {
+            counted = count_same(a, 0, .LeRefl, d = d, u = d);
+            (_, _)
+        }
+    }
+};
+
+// The quotient and the remainder are the only two numbers that do so.
+pub div_unique = function (a: Nat, b: Nat, q: Nat, r: Nat, below: Lt(r, b), same: Eq(add(mul(q, b), r), a)) -> (
+    quotient: Eq(div(a, b), q),
+    remainder: Eq(rem(a, b), r),
+) {
+    known = div_rem(b, _, a = a);
+    match sub(div(a, b), q) {
+        .Zero {
+            match sub(q, div(a, b)) {
+                .Zero {
+                    quotient: Eq(div(a, b), q) = _;
+                    product = cong(function (n) { mul(n, b) }, quotient);
+                    (quotient, _)
+                }
+                .Succ(k) {
+                    ge: Le(.Succ(div(a, b)), q) = _;
+                    more = mul_le_left(b, ge);
+                    absurd()
+                }
+            }
+        }
+        .Succ(k) {
+            ge: Le(.Succ(q), div(a, b)) = _;
+            more = mul_le_left(b, ge);
+            absurd()
+        }
+    }
+};
+
+// A quotient reads only the ratio of the two numbers, and the remainder
+// grows with them.
+pub div_scale = function (k: Nat, t: Nat, b: Nat, factor: Lt(0, k), pos: Lt(0, b)) -> (
+    quotient: Eq(div(mul(k, t), mul(k, b)), div(t, b)),
+    remainder: Eq(rem(mul(k, t), mul(k, b)), mul(k, rem(t, b))),
+) {
+    known = div_rem(b, pos, a = t);
+    whole = cong(function (n) { mul(k, n) }, known.same);
+    spread = mul_add_right(k, mul(div(t, b), b), rem(t, b));
+    first = mul_assoc(div(t, b), k, b);
+    second = mul_comm(div(t, b), k);
+    third = cong(function (n) { mul(n, b) }, second);
+    fourth = mul_assoc(k, div(t, b), b);
+    small = mul_lt_left(rem(t, b), b, k, known.below, factor);
+    turn_small = mul_comm(rem(t, b), k);
+    turn_big = mul_comm(b, k);
+    div_unique(mul(k, b), _, _, a = mul(k, t), q = div(t, b), r = mul(k, rem(t, b)))
+};
+
 // ---- Integers --------------------------------------------------------------
 // Int is the integers of specification, as Nat is the natural numbers: the
 // value of a signed machine integer is an Int (machine.lus). It is of class
