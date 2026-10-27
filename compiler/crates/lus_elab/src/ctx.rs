@@ -369,6 +369,11 @@ pub struct Local {
     /// True for a local bound in an erased position: one a write there may
     /// change (`lang.md` 2.7). It is read where the local is pushed.
     pub bound_erased: bool,
+    /// True for a binding of the source or of the checker that the core
+    /// binds too. Its value moved into it, even where the value is a path,
+    /// so a token of that value is found under this name and not under the
+    /// path (`lang.md` 2.7 and 4.6).
+    pub moved_in: bool,
 }
 
 impl Local {
@@ -1446,6 +1451,15 @@ impl<'s> Ctx<'s> {
         }
     }
 
+    /// Says that the core binds the innermost local too, so its value moved
+    /// into it (`lang.md` 4.6).
+    pub fn mark_moved_in(&mut self) {
+        self.scope_edits += 1;
+        if let Some(local) = self.locals.last_mut() {
+            local.moved_in = true;
+        }
+    }
+
     /// Marks the innermost local as a constant of that value as written
     /// (`lang.md` 2.15).
     pub fn mark_constant(&mut self, written: Value) {
@@ -1651,6 +1665,7 @@ impl<'s> Ctx<'s> {
         } = self.holding(&ty, mark);
         self.push(Local {
             bound_erased: false,
+            moved_in: false,
             sym,
             name,
             level,
@@ -1765,6 +1780,7 @@ impl<'s> Ctx<'s> {
         let Holding { tracked, once, .. } = self.holding(&ty, None);
         self.push(Local {
             bound_erased: false,
+            moved_in: false,
             sym,
             name,
             level,
@@ -1797,6 +1813,7 @@ impl<'s> Ctx<'s> {
         let level = self.depth;
         self.push(Local {
             bound_erased: false,
+            moved_in: false,
             sym,
             name,
             level,
@@ -1831,6 +1848,7 @@ impl<'s> Ctx<'s> {
         let level = self.depth;
         self.push(Local {
             bound_erased: false,
+            moved_in: false,
             sym,
             name,
             level,
@@ -1858,6 +1876,7 @@ impl<'s> Ctx<'s> {
         let level = self.depth;
         self.push(Local {
             bound_erased: false,
+            moved_in: false,
             sym: Some(sym),
             name,
             level,

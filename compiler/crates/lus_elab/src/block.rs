@@ -1022,7 +1022,11 @@ pub fn in_front_value(ctx: &mut Ctx, block: ExprId) -> Elab<Option<(TermId, Valu
         .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?;
     let var = ctx.add(Term::Var(ix), origin);
     let name = ctx.no_name();
-    Ok(Some((ctx.add(Term::Proj(var, 0, name), origin), ty)))
+    let value = ctx.add(Term::Proj(var, 0, name), origin);
+    // The value moves out of the tuple here, so a token in it is found
+    // through what takes it and no longer through the tuple (`lang.md` 4.6).
+    crate::tokens::used(ctx, value, ctx.expr_loc(block));
+    Ok(Some((value, ty)))
 }
 
 /// The use of a part of a statement bound in front of it: its local, and
@@ -2148,7 +2152,10 @@ pub(crate) fn bring(
     if lus_core::eval::gives_a_new_value(ctx.cx(), ctx.env(), term, 0)? {
         return Ok(ctx.push_bound(sym, name, ty, None));
     }
-    Ok(ctx.push_defined(sym, name, ty, made))
+    let level = ctx.push_defined(sym, name, ty, made);
+    // The core binds it too, so a value that is a path moves into it.
+    ctx.mark_moved_in();
+    Ok(level)
 }
 
 /// The expressions of a statement that a hoist point covers. The declared type

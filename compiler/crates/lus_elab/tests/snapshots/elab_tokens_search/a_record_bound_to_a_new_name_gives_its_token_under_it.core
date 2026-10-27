@@ -1,0 +1,3 @@
+held : function (x: u64, token: Token) -> u64
+roles held(x named, token found)
+held = function (x: u64, token: Token) { { kept: (got: u64, token'1: Token) = keep(x, token); { moved: (got: u64, token'1: Token) = kept; { _: Unit = take(moved.token); moved.got; }; }; }; }

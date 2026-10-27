@@ -357,10 +357,12 @@ fn under(ctx: &mut Ctx, at: usize, fact: bool, defs: &Defs) -> Elab<Option<Rc<Wa
     }
     let (value, defined) = match &local.kind {
         LocalKind::Bound => (Value::var(local.level), false),
-        // A name bound to a path is that path, which its own local gives.
+        // A name the checker bound to a path is that path, which its own
+        // local gives. A binding the core makes too took the value, so its
+        // tokens are under it.
         LocalKind::Defined(value) => match path_of_value(value) {
-            Some(_) => return Ok(None),
-            None => (value.clone(), true),
+            Some(_) if !local.moved_in => return Ok(None),
+            _ => (value.clone(), true),
         },
         _ => return Ok(None),
     };

@@ -1,0 +1,6 @@
+Kept : Type
+Kept = Kept
+hold : function (n: Count, x: u64, token: Token, kept: Kept) -> (token'1: Token, kept'1: Kept)
+roles hold(n named, x named, token found, kept found)
+hold = function (n: Count, x: u64, token: Token, kept: Kept) { match kept as _ return (token'1: Token, kept'1: Kept) { Kept(kept.stake) with (_: 0 Eq(Kept, kept, Kept(kept.stake))) => { _'1: (_'1: (stake: Stake(0)), token'1: Token) = { n'1: Count = n; { stake: Stake(0) = kept.stake; { token'1: Token = token; (loop _'1(n'2: Count, stake'1: Stake(0), token'2: Token) -> (_'1: (stake'2: Stake(0)), token'3: Token) { match n'2 as _'2 return (_'3: (stake'2: Stake(0)), token'3: Token) { Done with (_'2: 0 Eq(Count, n'2, Done)) => { _'3: (stake'2: Stake(0)) = (stake'1); (_'3, token'2); }, More(rest) with (_'2: 0 Eq(Count, n'2, More(rest))) => { say(x): (token'3: Token) = say(token'2, x); _'1(rest, stake'1, say(x).token); }, }; })(n'1, stake, token'1); }; }; }; { done: (stake: Stake(0)) = _'1._; { say(x): (token'1: Token) = say(_'1.token, x); (say(x).token, Kept(done.stake)); }; }; }, }; }
+roles Kept.Kept(stake found)

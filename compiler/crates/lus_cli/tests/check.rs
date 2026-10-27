@@ -1807,3 +1807,55 @@ get = function (
     assert_eq!(status, 0, "{out}");
     assert!(out.is_empty(), "{out}");
 }
+
+// ---- a token in the value of a loop -----------------------------------------
+
+/// A loop that writes through the access of its state and reads through an
+/// access it captures gives its value and the captured access in a hidden
+/// tuple, and its binding takes the value out of it (`lang.md` 2.7 and
+/// 2.14). The constructor after the loop finds the access in the value as
+/// a field of `done` (`lang.md` 4.6), so it is used once, and the kernel
+/// accepts the term too.
+#[test]
+fn a_token_in_the_value_of_a_loop_that_captures_is_found_under_its_binding() {
+    let text = "\
+(Ref, Access) = std.memory;
+Held = tracked type (size: usize, data: Ref(Array(u8, nat(size)))) {
+    Held(cells: 0 Array(u8, nat(size)), full: Filled(cells), stored: Access(data, cells)),
+};
+copy = function (
+    size: usize,
+    data: Ref(Array(u8, nat(size))),
+    open: Held(size, data),
+    n: Nat,
+    buffer: Ref(Array(u8, n)),
+    from: 0 Array(u8, n),
+    access: Access(buffer, from),
+    full: Filled(from),
+    count: usize,
+    within: Le(nat(count), n),
+    fits: Le(nat(count), nat(size)),
+) -> (open, access) {
+    .Held = open;
+    done: (now: 0 Array(u8, nat(size)), filled: Filled(now), stored: Access(data, now)) = loop (
+        i: usize = 0,
+        below: Le(nat(i), nat(count)),
+        now: 0 Array(u8, nat(size)),
+        filled: Filled(now) = _,
+        stored: Access(data, now),
+    ) {
+        .Yes = i < count else {
+            .No { }
+        };
+        byte = buffer[i];
+        mut data[i] = byte;
+        self(i = i + 1)
+    };
+    (open = .Held)
+};
+";
+    let (status, out, dump) = check_on_the_library("a_token_in_the_value_of_a_loop", text);
+    assert_eq!(status, 0, "{out}");
+    assert!(out.is_empty(), "{out}");
+    assert!(dump.contains("done.stored)"), "{dump}");
+}
