@@ -1,0 +1,1683 @@
+(let
+  (tuple
+    (field_pat
+      (name Host))
+    (field_pat
+      (name puts)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name u32x4))
+    (field_pat
+      (name u32x8))
+    (field_pat
+      (name i32x4))
+    (field_pat
+      (name count))
+    (field_pat
+      (name lane))
+    (field_pat
+      (name vector_inj))
+    (field_pat
+      (name value_of))
+    (field_pat
+      (name int_before))
+    (field_pat
+      (name mask_lane))
+    (field_pat
+      (name splat))
+    (field_pat
+      (name extract))
+    (field_pat
+      (name insert))
+    (field_pat
+      (name add_wrap))
+    (field_pat
+      (name sub_wrap))
+    (field_pat
+      (name mul_wrap))
+    (field_pat
+      (name min))
+    (field_pat
+      (name max))
+    (field_pat
+      (name and))
+    (field_pat
+      (name or))
+    (field_pat
+      (name xor))
+    (field_pat
+      (name not))
+    (field_pat
+      (name shl))
+    (field_pat
+      (name shr))
+    (field_pat
+      (name rotate_left))
+    (field_pat
+      (name rotate_right))
+    (field_pat
+      (name popcount))
+    (field_pat
+      (name clz))
+    (field_pat
+      (name ctz))
+    (field_pat
+      (name bswap))
+    (field_pat
+      (name bitreverse))
+    (field_pat
+      (name lt))
+    (field_pat
+      (name eq))
+    (field_pat
+      (name select))
+    (field_pat
+      (name reduce_add))
+    (field_pat
+      (name reduce_and))
+    (field_pat
+      (name reduce_or))
+    (field_pat
+      (name reduce_xor))
+    (field_pat
+      (name reduce_min))
+    (field_pat
+      (name reduce_max)))
+  (path
+    (name std)
+    simd))
+(def spread
+  (function
+    (binder x
+      (type
+        (name u32)))
+    (result
+      (tuple_type
+        (binder y
+          (type
+            (name u32)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name y))))
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name x)))))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name v))
+            (field_pat same
+              (name every)))
+          (call
+            (name splat)
+            (arg
+              (name x))
+            (arg lanes
+              (ctor X4))))
+        (let
+          (tuple
+            (field_pat x
+              (name y))
+            (field_pat same
+              (name got)))
+          (call
+            (name extract)
+            (arg
+              (name v))
+            (arg i
+              (number 3))))
+        (tail
+          (tuple
+            (arg
+              (name y))
+            (arg same
+              (call
+                (name trans)
+                (arg
+                  (name got))
+                (arg
+                  (call
+                    (name every)
+                    (arg
+                      (number 3))
+                    (arg
+                      (hole))))))))))))
+(def commutes
+  (function
+    (binder a
+      (type
+        (name u32x8)))
+    (binder b
+      (type
+        (name u32x8)))
+    (result
+      (tuple_type
+        (binder one
+          (type
+            (name u32x8)))
+        (binder other
+          (type
+            (name u32x8)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name one))
+              (arg
+                (name other)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat sum
+              (name one))
+            (field_pat same
+              (name left)))
+          (call
+            (name add_wrap)
+            (arg
+              (name a))
+            (arg
+              (name b))))
+        (let
+          (tuple
+            (field_pat sum
+              (name other))
+            (field_pat same
+              (name right)))
+          (call
+            (name add_wrap)
+            (arg a
+              (name b))
+            (arg b
+              (name a))))
+        (let
+          (name each)
+          (function
+            (binder i
+              (type
+                (name Nat)))
+            (binder below
+              (type
+                (call
+                  (name Lt)
+                  (arg
+                    (name i))
+                  (arg
+                    (call
+                      (name count)
+                      (arg
+                        (ctor X8)))))))
+            (result
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name lane)
+                    (arg
+                      (name one))
+                    (arg
+                      (name i))))
+                (arg
+                  (call
+                    (name lane)
+                    (arg
+                      (name other))
+                    (arg
+                      (name i))))))
+            (body
+              (block
+                (let
+                  (name first)
+                  (call
+                    (name left)
+                    (arg
+                      (name i))
+                    (arg
+                      (name below))))
+                (let
+                  (name second)
+                  (call
+                    (name right)
+                    (arg
+                      (name i))
+                    (arg
+                      (name below))))
+                (tail
+                  (hole))))))
+        (tail
+          (tuple
+            (arg
+              (name one))
+            (arg
+              (name other))
+            (arg same
+              (call
+                (name vector_inj)
+                (arg
+                  (name each))))))))))
+(def doubled
+  (function
+    (binder x
+      (type
+        (name u16)))
+    (result
+      (tuple_type
+        (binder sum
+          (type
+            (name u16)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name sum))))
+              (arg
+                (call
+                  (name rem)
+                  (arg
+                    (call
+                      (name mul)
+                      (arg
+                        (number 8))
+                      (arg
+                        (call
+                          (name nat)
+                          (arg
+                            (name x))))))
+                  (arg
+                    (number 65536)))))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name v))
+            (field_pat same
+              (name every)))
+          (call
+            (name splat)
+            (arg
+              (name x))
+            (arg lanes
+              (ctor X8))))
+        (let
+          (tuple
+            (field_pat
+              (name sum))
+            (field_pat same
+              (name total)))
+          (call
+            (name reduce_add)
+            (arg
+              (name v))))
+        (let
+          (name l0)
+          (call
+            (name every)
+            (arg
+              (number 0))
+            (arg
+              (hole))))
+        (let
+          (name l1)
+          (call
+            (name every)
+            (arg
+              (number 1))
+            (arg
+              (hole))))
+        (let
+          (name l2)
+          (call
+            (name every)
+            (arg
+              (number 2))
+            (arg
+              (hole))))
+        (let
+          (name l3)
+          (call
+            (name every)
+            (arg
+              (number 3))
+            (arg
+              (hole))))
+        (let
+          (name l4)
+          (call
+            (name every)
+            (arg
+              (number 4))
+            (arg
+              (hole))))
+        (let
+          (name l5)
+          (call
+            (name every)
+            (arg
+              (number 5))
+            (arg
+              (hole))))
+        (let
+          (name l6)
+          (call
+            (name every)
+            (arg
+              (number 6))
+            (arg
+              (hole))))
+        (let
+          (name l7)
+          (call
+            (name every)
+            (arg
+              (number 7))
+            (arg
+              (hole))))
+        (tail
+          (tuple
+            (arg
+              (name sum))))))))
+(def masked
+  (function
+    (binder a
+      (type
+        (name i32x4)))
+    (binder b
+      (type
+        (name i32x4)))
+    (binder i
+      (type
+        (name Nat)))
+    (binder below
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name i))
+          (arg
+            (number 4)))))
+    (binder before
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name int_before)
+              (arg
+                (call
+                  (name value_of)
+                  (arg
+                    (ctor Signed))
+                  (arg
+                    (ctor W32))
+                  (arg
+                    (call
+                      (name lane)
+                      (arg
+                        (name a))
+                      (arg
+                        (name i))))))
+              (arg
+                (call
+                  (name value_of)
+                  (arg
+                    (ctor Signed))
+                  (arg
+                    (ctor W32))
+                  (arg
+                    (call
+                      (name lane)
+                      (arg
+                        (name b))
+                      (arg
+                        (name i))))))))
+          (arg
+            (ctor Yes)))))
+    (result
+      (tuple_type
+        (binder mask
+          (type
+            (name i32x4)))
+        (binder set
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name lane)
+                  (arg
+                    (name mask))
+                  (arg
+                    (name i))))
+              (arg
+                (number 4294967295)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name mask))
+            (field_pat same
+              (name same)))
+          (call
+            (name lt)
+            (arg
+              (name a))
+            (arg
+              (name b))))
+        (tail
+          (tuple
+            (arg
+              (name mask))
+            (arg set
+              (call
+                (name trans)
+                (arg
+                  (call
+                    (name same)
+                    (arg
+                      (name i))
+                    (arg
+                      (name below))))
+                (arg
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name h))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name mask_lane)
+                                (arg
+                                  (ctor W32))
+                                (arg
+                                  (name h))))))))
+                    (arg
+                      (name before))))))))))))
+(def first
+  (function
+    (binder v
+      (type
+        (name u32x4)))
+    (result
+      (name u32))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat x
+              (name got)))
+          (call
+            (name extract)
+            (arg
+              (name v))
+            (arg i
+              (number 0))))
+        (tail
+          (name got))))))
+(def first_signed
+  (function
+    (binder v
+      (type
+        (name i32x4)))
+    (result
+      (name i32))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat x
+              (name got)))
+          (call
+            (name extract)
+            (arg
+              (name v))
+            (arg i
+              (number 0))))
+        (tail
+          (name got))))))
+(def wrong
+  (function
+    (binder x
+      (type
+        (name u32)))
+    (binder y
+      (type
+        (name u32)))
+    (binder s
+      (type
+        (name i32)))
+    (binder t
+      (type
+        (name i64)))
+    (binder b
+      (type
+        (name u8)))
+    (result
+      (name u64))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat v
+              (name a)))
+          (call
+            (name splat)
+            (arg
+              (name x))
+            (arg lanes
+              (ctor X4))))
+        (let
+          (tuple
+            (field_pat v
+              (name c)))
+          (call
+            (name splat)
+            (arg x
+              (name y))
+            (arg lanes
+              (ctor X4))))
+        (let
+          (tuple
+            (field_pat v
+              (name k))
+            (field_pat same
+              (name threes)))
+          (call
+            (name splat)
+            (arg x
+              (number 3))
+            (arg sign
+              (ctor Unsigned))
+            (arg width
+              (ctor W32))
+            (arg lanes
+              (ctor X4))))
+        (let
+          (tuple
+            (field_pat result
+              (name mixed)))
+          (call
+            (name insert)
+            (arg v
+              (name a))
+            (arg i
+              (number 1))
+            (arg x
+              (name y))))
+        (let
+          (tuple
+            (field_pat diff
+              (name diff)))
+          (call
+            (name sub_wrap)
+            (arg
+              (name a))
+            (arg b
+              (name c))))
+        (let
+          (tuple
+            (field_pat product
+              (name product)))
+          (call
+            (name mul_wrap)
+            (arg
+              (name a))
+            (arg b
+              (name c))))
+        (let
+          (tuple
+            (field_pat result
+              (name least)))
+          (call
+            (name min)
+            (arg
+              (name a))
+            (arg b
+              (name c))))
+        (let
+          (tuple
+            (field_pat result
+              (name most)))
+          (call
+            (name max)
+            (arg
+              (name a))
+            (arg b
+              (name c))))
+        (let
+          (tuple
+            (field_pat result
+              (name both)))
+          (call
+            (name and)
+            (arg
+              (name a))
+            (arg b
+              (name c))))
+        (let
+          (tuple
+            (field_pat result
+              (name either)))
+          (call
+            (name or)
+            (arg
+              (name a))
+            (arg b
+              (name c))))
+        (let
+          (tuple
+            (field_pat result
+              (name one)))
+          (call
+            (name xor)
+            (arg
+              (name a))
+            (arg b
+              (name c))))
+        (let
+          (tuple
+            (field_pat result
+              (name flipped)))
+          (call
+            (name not)
+            (arg
+              (name a))))
+        (let
+          (name small)
+          (function
+            (binder i
+              (type
+                (name Nat)))
+            (binder below
+              (type
+                (call
+                  (name Lt)
+                  (arg
+                    (name i))
+                  (arg
+                    (call
+                      (name count)
+                      (arg
+                        (ctor X4)))))))
+            (result
+              (call
+                (name Lt)
+                (arg
+                  (call
+                    (name lane)
+                    (arg
+                      (name k))
+                    (arg
+                      (name i))))
+                (arg
+                  (number 32))))
+            (body
+              (block
+                (let
+                  (name three)
+                  (call
+                    (name threes)
+                    (arg
+                      (name i))
+                    (arg
+                      (name below))))
+                (tail
+                  (hole))))))
+        (let
+          (tuple
+            (field_pat result
+              (name left)))
+          (call
+            (name shl)
+            (arg
+              (name a))
+            (arg b
+              (name k))
+            (arg shifts
+              (name small))))
+        (let
+          (tuple
+            (field_pat result
+              (name turned_left)))
+          (call
+            (name rotate_left)
+            (arg
+              (name a))
+            (arg b
+              (name k))))
+        (let
+          (tuple
+            (field_pat result
+              (name turned_right)))
+          (call
+            (name rotate_right)
+            (arg
+              (name a))
+            (arg b
+              (name k))))
+        (let
+          (tuple
+            (field_pat v
+              (name negative)))
+          (call
+            (name splat)
+            (arg x
+              (name s))
+            (arg lanes
+              (ctor X4))))
+        (let
+          (tuple
+            (field_pat v
+              (name ones))
+            (field_pat same
+              (name units)))
+          (call
+            (name splat)
+            (arg x
+              (number 1))
+            (arg sign
+              (ctor Signed))
+            (arg width
+              (ctor W32))
+            (arg lanes
+              (ctor X4))))
+        (let
+          (name unit)
+          (function
+            (binder i
+              (type
+                (name Nat)))
+            (binder below
+              (type
+                (call
+                  (name Lt)
+                  (arg
+                    (name i))
+                  (arg
+                    (call
+                      (name count)
+                      (arg
+                        (ctor X4)))))))
+            (result
+              (call
+                (name Lt)
+                (arg
+                  (call
+                    (name lane)
+                    (arg
+                      (name ones))
+                    (arg
+                      (name i))))
+                (arg
+                  (number 32))))
+            (body
+              (block
+                (let
+                  (name unit_lane)
+                  (call
+                    (name units)
+                    (arg
+                      (name i))
+                    (arg
+                      (name below))))
+                (tail
+                  (hole))))))
+        (let
+          (tuple
+            (field_pat result
+              (name halved)))
+          (call
+            (name shr)
+            (arg a
+              (name negative))
+            (arg b
+              (name ones))
+            (arg shifts
+              (name unit))))
+        (let
+          (tuple
+            (field_pat counts
+              (name set)))
+          (call
+            (name popcount)
+            (arg
+              (name a))))
+        (let
+          (tuple
+            (field_pat counts
+              (name leading)))
+          (call
+            (name clz)
+            (arg
+              (name a))))
+        (let
+          (tuple
+            (field_pat counts
+              (name trailing)))
+          (call
+            (name ctz)
+            (arg
+              (name a))))
+        (let
+          (tuple
+            (field_pat result
+              (name swapped)))
+          (call
+            (name bswap)
+            (arg
+              (name a))))
+        (let
+          (tuple
+            (field_pat result
+              (name reversed)))
+          (call
+            (name bitreverse)
+            (arg
+              (name a))))
+        (let
+          (tuple
+            (field_pat mask
+              (name below)))
+          (call
+            (name lt)
+            (arg
+              (name a))
+            (arg b
+              (name c))))
+        (let
+          (tuple
+            (field_pat mask
+              (name same)))
+          (call
+            (name eq)
+            (arg
+              (name a))
+            (arg b
+              (name c))))
+        (let
+          (tuple
+            (field_pat result
+              (name picked)))
+          (call
+            (name select)
+            (arg mask
+              (name below))
+            (arg
+              (name a))
+            (arg b
+              (name c))))
+        (let
+          (tuple
+            (field_pat result
+              (name other)))
+          (call
+            (name select)
+            (arg mask
+              (name same))
+            (arg
+              (name a))
+            (arg b
+              (name c))))
+        (let
+          (tuple
+            (field_pat sum
+              (name total)))
+          (call
+            (name reduce_add)
+            (arg v
+              (name mixed))))
+        (let
+          (tuple
+            (field_pat result
+              (name all)))
+          (call
+            (name reduce_and)
+            (arg v
+              (name mixed))))
+        (let
+          (tuple
+            (field_pat result
+              (name any)))
+          (call
+            (name reduce_or)
+            (arg v
+              (name mixed))))
+        (let
+          (tuple
+            (field_pat result
+              (name odd)))
+          (call
+            (name reduce_xor)
+            (arg v
+              (name mixed))))
+        (let
+          (tuple
+            (field_pat least
+              (name lowest)))
+          (call
+            (name reduce_min)
+            (arg v
+              (name mixed))))
+        (let
+          (tuple
+            (field_pat greatest
+              (name highest)))
+          (call
+            (name reduce_max)
+            (arg v
+              (name mixed))))
+        (let
+          (tuple
+            (field_pat v
+              (name wide)))
+          (call
+            (name splat)
+            (arg x
+              (name t))
+            (arg lanes
+              (ctor X2))))
+        (let
+          (tuple
+            (field_pat greatest
+              (name top)))
+          (call
+            (name reduce_max)
+            (arg v
+              (name wide))))
+        (let
+          (tuple
+            (field_pat v
+              (name bytes)))
+          (call
+            (name splat)
+            (arg x
+              (name b))
+            (arg lanes
+              (ctor X16))))
+        (let
+          (tuple
+            (field_pat counts
+              (name bits)))
+          (call
+            (name popcount)
+            (arg a
+              (name bytes))))
+        (let
+          (tuple
+            (field_pat sum
+              (name bit_total)))
+          (call
+            (name reduce_add)
+            (arg v
+              (name bits))))
+        (let
+          (tuple
+            (field_pat result
+              (name same_bytes)))
+          (call
+            (name bswap)
+            (arg a
+              (name bytes))))
+        (let
+          (tuple
+            (field_pat x
+              (name byte)))
+          (call
+            (name extract)
+            (arg v
+              (name same_bytes))
+            (arg i
+              (number 5))))
+        (tail
+          (binary |
+            (binary |
+              (binary |
+                (binary |
+                  (binary |
+                    (binary |
+                      (binary |
+                        (binary |
+                          (binary |
+                            (binary |
+                              (binary |
+                                (binary |
+                                  (binary |
+                                    (binary |
+                                      (binary |
+                                        (binary |
+                                          (binary |
+                                            (binary |
+                                              (binary |
+                                                (binary |
+                                                  (binary |
+                                                    (binary |
+                                                      (binary |
+                                                        (binary |
+                                                          (binary |
+                                                            (binary |
+                                                              (binary |
+                                                                (binary |
+                                                                  (binary |
+                                                                    (match
+                                                                      (binary ==
+                                                                        (call
+                                                                          (name first)
+                                                                          (arg v
+                                                                            (name diff)))
+                                                                        (number 4294967292))
+                                                                      (branch
+                                                                        (ctor Yes)
+                                                                        (block
+                                                                          (tail
+                                                                            (number 0))))
+                                                                      (branch
+                                                                        (ctor No)
+                                                                        (block
+                                                                          (tail
+                                                                            (number 1)))))
+                                                                    (match
+                                                                      (binary ==
+                                                                        (call
+                                                                          (name first)
+                                                                          (arg v
+                                                                            (name product)))
+                                                                        (number 60))
+                                                                      (branch
+                                                                        (ctor Yes)
+                                                                        (block
+                                                                          (tail
+                                                                            (number 0))))
+                                                                      (branch
+                                                                        (ctor No)
+                                                                        (block
+                                                                          (tail
+                                                                            (number 2))))))
+                                                                  (match
+                                                                    (binary ==
+                                                                      (call
+                                                                        (name first)
+                                                                        (arg v
+                                                                          (name least)))
+                                                                      (number 6))
+                                                                    (branch
+                                                                      (ctor Yes)
+                                                                      (block
+                                                                        (tail
+                                                                          (number 0))))
+                                                                    (branch
+                                                                      (ctor No)
+                                                                      (block
+                                                                        (tail
+                                                                          (number 4))))))
+                                                                (match
+                                                                  (binary ==
+                                                                    (call
+                                                                      (name first)
+                                                                      (arg v
+                                                                        (name most)))
+                                                                    (number 10))
+                                                                  (branch
+                                                                    (ctor Yes)
+                                                                    (block
+                                                                      (tail
+                                                                        (number 0))))
+                                                                  (branch
+                                                                    (ctor No)
+                                                                    (block
+                                                                      (tail
+                                                                        (number 8))))))
+                                                              (match
+                                                                (binary ==
+                                                                  (call
+                                                                    (name first)
+                                                                    (arg v
+                                                                      (name both)))
+                                                                  (number 2))
+                                                                (branch
+                                                                  (ctor Yes)
+                                                                  (block
+                                                                    (tail
+                                                                      (number 0))))
+                                                                (branch
+                                                                  (ctor No)
+                                                                  (block
+                                                                    (tail
+                                                                      (number 16))))))
+                                                            (match
+                                                              (binary ==
+                                                                (call
+                                                                  (name first)
+                                                                  (arg v
+                                                                    (name either)))
+                                                                (number 14))
+                                                              (branch
+                                                                (ctor Yes)
+                                                                (block
+                                                                  (tail
+                                                                    (number 0))))
+                                                              (branch
+                                                                (ctor No)
+                                                                (block
+                                                                  (tail
+                                                                    (number 32))))))
+                                                          (match
+                                                            (binary ==
+                                                              (call
+                                                                (name first)
+                                                                (arg v
+                                                                  (name one)))
+                                                              (number 12))
+                                                            (branch
+                                                              (ctor Yes)
+                                                              (block
+                                                                (tail
+                                                                  (number 0))))
+                                                            (branch
+                                                              (ctor No)
+                                                              (block
+                                                                (tail
+                                                                  (number 64))))))
+                                                        (match
+                                                          (binary ==
+                                                            (call
+                                                              (name first)
+                                                              (arg v
+                                                                (name flipped)))
+                                                            (number 4294967289))
+                                                          (branch
+                                                            (ctor Yes)
+                                                            (block
+                                                              (tail
+                                                                (number 0))))
+                                                          (branch
+                                                            (ctor No)
+                                                            (block
+                                                              (tail
+                                                                (number 128))))))
+                                                      (match
+                                                        (binary ==
+                                                          (call
+                                                            (name first)
+                                                            (arg v
+                                                              (name left)))
+                                                          (number 48))
+                                                        (branch
+                                                          (ctor Yes)
+                                                          (block
+                                                            (tail
+                                                              (number 0))))
+                                                        (branch
+                                                          (ctor No)
+                                                          (block
+                                                            (tail
+                                                              (number 256))))))
+                                                    (match
+                                                      (binary ==
+                                                        (call
+                                                          (name first)
+                                                          (arg v
+                                                            (name turned_left)))
+                                                        (number 48))
+                                                      (branch
+                                                        (ctor Yes)
+                                                        (block
+                                                          (tail
+                                                            (number 0))))
+                                                      (branch
+                                                        (ctor No)
+                                                        (block
+                                                          (tail
+                                                            (number 512))))))
+                                                  (match
+                                                    (binary ==
+                                                      (call
+                                                        (name first)
+                                                        (arg v
+                                                          (name turned_right)))
+                                                      (number 3221225472))
+                                                    (branch
+                                                      (ctor Yes)
+                                                      (block
+                                                        (tail
+                                                          (number 0))))
+                                                    (branch
+                                                      (ctor No)
+                                                      (block
+                                                        (tail
+                                                          (number 1024))))))
+                                                (match
+                                                  (binary ==
+                                                    (call
+                                                      (name first_signed)
+                                                      (arg v
+                                                        (name halved)))
+                                                    (number -4))
+                                                  (branch
+                                                    (ctor Yes)
+                                                    (block
+                                                      (tail
+                                                        (number 0))))
+                                                  (branch
+                                                    (ctor No)
+                                                    (block
+                                                      (tail
+                                                        (number 2048))))))
+                                              (match
+                                                (binary ==
+                                                  (call
+                                                    (name first)
+                                                    (arg v
+                                                      (name set)))
+                                                  (number 2))
+                                                (branch
+                                                  (ctor Yes)
+                                                  (block
+                                                    (tail
+                                                      (number 0))))
+                                                (branch
+                                                  (ctor No)
+                                                  (block
+                                                    (tail
+                                                      (number 4096))))))
+                                            (match
+                                              (binary ==
+                                                (call
+                                                  (name first)
+                                                  (arg v
+                                                    (name leading)))
+                                                (number 29))
+                                              (branch
+                                                (ctor Yes)
+                                                (block
+                                                  (tail
+                                                    (number 0))))
+                                              (branch
+                                                (ctor No)
+                                                (block
+                                                  (tail
+                                                    (number 8192))))))
+                                          (match
+                                            (binary ==
+                                              (call
+                                                (name first)
+                                                (arg v
+                                                  (name trailing)))
+                                              (number 1))
+                                            (branch
+                                              (ctor Yes)
+                                              (block
+                                                (tail
+                                                  (number 0))))
+                                            (branch
+                                              (ctor No)
+                                              (block
+                                                (tail
+                                                  (number 16384))))))
+                                        (match
+                                          (binary ==
+                                            (call
+                                              (name first)
+                                              (arg v
+                                                (name swapped)))
+                                            (number 100663296))
+                                          (branch
+                                            (ctor Yes)
+                                            (block
+                                              (tail
+                                                (number 0))))
+                                          (branch
+                                            (ctor No)
+                                            (block
+                                              (tail
+                                                (number 32768))))))
+                                      (match
+                                        (binary ==
+                                          (call
+                                            (name first)
+                                            (arg v
+                                              (name reversed)))
+                                          (number 1610612736))
+                                        (branch
+                                          (ctor Yes)
+                                          (block
+                                            (tail
+                                              (number 0))))
+                                        (branch
+                                          (ctor No)
+                                          (block
+                                            (tail
+                                              (number 65536))))))
+                                    (match
+                                      (binary ==
+                                        (call
+                                          (name first)
+                                          (arg v
+                                            (name below)))
+                                        (number 4294967295))
+                                      (branch
+                                        (ctor Yes)
+                                        (block
+                                          (tail
+                                            (number 0))))
+                                      (branch
+                                        (ctor No)
+                                        (block
+                                          (tail
+                                            (number 131072))))))
+                                  (match
+                                    (binary ==
+                                      (call
+                                        (name first)
+                                        (arg v
+                                          (name same)))
+                                      (number 0))
+                                    (branch
+                                      (ctor Yes)
+                                      (block
+                                        (tail
+                                          (number 0))))
+                                    (branch
+                                      (ctor No)
+                                      (block
+                                        (tail
+                                          (number 262144))))))
+                                (match
+                                  (binary ==
+                                    (call
+                                      (name first)
+                                      (arg v
+                                        (name picked)))
+                                    (number 6))
+                                  (branch
+                                    (ctor Yes)
+                                    (block
+                                      (tail
+                                        (number 0))))
+                                  (branch
+                                    (ctor No)
+                                    (block
+                                      (tail
+                                        (number 524288))))))
+                              (match
+                                (binary ==
+                                  (call
+                                    (name first)
+                                    (arg v
+                                      (name other)))
+                                  (number 10))
+                                (branch
+                                  (ctor Yes)
+                                  (block
+                                    (tail
+                                      (number 0))))
+                                (branch
+                                  (ctor No)
+                                  (block
+                                    (tail
+                                      (number 1048576))))))
+                            (match
+                              (binary ==
+                                (name total)
+                                (number 28))
+                              (branch
+                                (ctor Yes)
+                                (block
+                                  (tail
+                                    (number 0))))
+                              (branch
+                                (ctor No)
+                                (block
+                                  (tail
+                                    (number 2097152))))))
+                          (match
+                            (binary ==
+                              (name all)
+                              (number 2))
+                            (branch
+                              (ctor Yes)
+                              (block
+                                (tail
+                                  (number 0))))
+                            (branch
+                              (ctor No)
+                              (block
+                                (tail
+                                  (number 4194304))))))
+                        (match
+                          (binary ==
+                            (name any)
+                            (number 14))
+                          (branch
+                            (ctor Yes)
+                            (block
+                              (tail
+                                (number 0))))
+                          (branch
+                            (ctor No)
+                            (block
+                              (tail
+                                (number 8388608))))))
+                      (match
+                        (binary ==
+                          (name odd)
+                          (number 12))
+                        (branch
+                          (ctor Yes)
+                          (block
+                            (tail
+                              (number 0))))
+                        (branch
+                          (ctor No)
+                          (block
+                            (tail
+                              (number 16777216))))))
+                    (match
+                      (binary ==
+                        (name lowest)
+                        (number 6))
+                      (branch
+                        (ctor Yes)
+                        (block
+                          (tail
+                            (number 0))))
+                      (branch
+                        (ctor No)
+                        (block
+                          (tail
+                            (number 33554432))))))
+                  (match
+                    (binary ==
+                      (name highest)
+                      (number 10))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (number 0))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (number 67108864))))))
+                (match
+                  (binary ==
+                    (name top)
+                    (number -5))
+                  (branch
+                    (ctor Yes)
+                    (block
+                      (tail
+                        (number 0))))
+                  (branch
+                    (ctor No)
+                    (block
+                      (tail
+                        (number 134217728))))))
+              (match
+                (binary ==
+                  (name bit_total)
+                  (number 64))
+                (branch
+                  (ctor Yes)
+                  (block
+                    (tail
+                      (number 0))))
+                (branch
+                  (ctor No)
+                  (block
+                    (tail
+                      (number 268435456))))))
+            (match
+              (binary ==
+                (name byte)
+                (number 240))
+              (branch
+                (ctor Yes)
+                (block
+                  (tail
+                    (number 0))))
+              (branch
+                (ctor No)
+                (block
+                  (tail
+                    (number 536870912)))))))))))
+(def main
+  (function
+    (binder host
+      (type
+        (name Host)))
+    (result
+      (tuple_type
+        (given host)))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat y
+              (name y)))
+          (call
+            (name spread)
+            (arg x
+              (number 7))))
+        (let
+          (tuple
+            (field_pat sum
+              (name sum)))
+          (call
+            (name doubled)
+            (arg x
+              (number 3))))
+        (let
+          (name unsigned)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u32))
+              (arg
+                (number 2))))
+          (list
+            (number 6)
+            (number 10)))
+        (let
+          (name signed)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name i32))
+              (arg
+                (number 1))))
+          (list
+            (number -8)))
+        (let
+          (name wide)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name i64))
+              (arg
+                (number 1))))
+          (list
+            (number -5)))
+        (let
+          (name small)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name u8))
+              (arg
+                (number 1))))
+          (list
+            (number 240)))
+        (let
+          (name found)
+          (call
+            (name wrong)
+            (arg x
+              (index
+                (name unsigned)
+                (number 0)))
+            (arg y
+              (index
+                (name unsigned)
+                (number 1)))
+            (arg s
+              (index
+                (name signed)
+                (number 0)))
+            (arg t
+              (index
+                (name wide)
+                (number 0)))
+            (arg b
+              (index
+                (name small)
+                (number 0)))))
+        (expr
+          (match
+            (binary ==
+              (name found)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "every operation was used"))))))
+            (branch
+              (ctor No)
+              (block
+                (expr
+                  (call
+                    (name puts)
+                    (arg text
+                      (str "an operation is wrong"))))))))))))

@@ -13,6 +13,7 @@ use std::fmt::Write as _;
 
 use crate::layout::{Layouts, Scalar};
 use crate::llvm::EmitError;
+use crate::llvm::variant::{vector_constant, vector_kind};
 use crate::rir::build::is_name;
 use crate::rir::{DeclaredId, Program};
 
@@ -74,6 +75,14 @@ pub fn constant(program: &Program, layouts: &Layouts, index: usize) -> Result<St
                     .integer_text()
                     .ok_or_else(|| broken("a number of a type that is no integer"))?;
                 (kind, bits.to_string())
+            }
+            // A vector is one constant vector of LLVM, whose bytes are its
+            // lanes side by side, lane 0 at the lowest address (`lang.md` 5).
+            Scalar::Vector(ty, lanes) => {
+                if lanes.len() != ty.count() as usize {
+                    return Err(broken("a vector of another count of lanes than its type"));
+                }
+                (vector_kind(ty), vector_constant(ty, &lanes))
             }
             Scalar::Null => ("ptr", "null".to_string()),
             Scalar::String(id) => {

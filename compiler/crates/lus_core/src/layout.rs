@@ -24,6 +24,7 @@ use crate::integer::{Integer, Sign, integer_at};
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
+use crate::simd::{Vector, vector_at};
 use crate::term::{Binder, Written};
 use crate::value::{Elim, Env, FormValue, Head, Spine, Value};
 
@@ -46,8 +47,8 @@ pub enum Scalar {
 /// The layout of a type with every number of it known.
 #[derive(Clone, Debug)]
 pub enum Laid {
-    /// A scalar of this size, at an alignment that is its size, and its
-    /// type.
+    /// A scalar of this size and its type, at an alignment that is its
+    /// size up to 16 bytes, [`scalar_align`].
     Scalar(Scalar, u32),
     /// `n` elements side by side.
     Array(Box<Laid>, BigUint),
@@ -74,6 +75,17 @@ pub enum Laid {
 /// One word, in bytes.
 const WORD: u32 = 8;
 
+/// The most a scalar is aligned to: what `malloc` gives on both targets, so
+/// a block `alloc` gives holds any scalar at its alignment (`lang.md`
+/// section 5). Only a vector is larger.
+pub const MOST_SCALAR_ALIGN: u32 = 16;
+
+/// The alignment of a scalar of this size: the size, up to
+/// [`MOST_SCALAR_ALIGN`].
+pub fn scalar_align(bytes: u32) -> u32 {
+    bytes.min(MOST_SCALAR_ALIGN)
+}
+
 impl Laid {
     /// Its size in bytes, padding included.
     pub fn size(&self) -> BigUint {
@@ -91,7 +103,7 @@ impl Laid {
     /// Its alignment in bytes.
     pub fn align(&self) -> BigUint {
         match self {
-            Laid::Scalar(_, bytes) => BigUint::from(*bytes),
+            Laid::Scalar(_, bytes) => BigUint::from(scalar_align(*bytes)),
             Laid::Array(element, _) => element.align(),
             Laid::Unaligned(_) => BigUint::from(1u32),
             Laid::Record(_, _, align)
@@ -164,6 +176,7 @@ fn round_up(offset: &BigUint, align: &BigUint) -> BigUint {
 pub enum Declared {
     Integer,
     Float,
+    Vector,
     Byte,
     Ref,
     Array,
@@ -179,6 +192,7 @@ pub fn declared(cx: &Cx, id: GlobalId) -> Option<Declared> {
     [
         (builtins.global(Known::MachineInteger), Declared::Integer),
         (builtins.global(Known::FloatsFloat), Declared::Float),
+        (builtins.global(Known::SimdVector), Declared::Vector),
         (builtins.global(Known::PreludeByte), Declared::Byte),
         (builtins.global(Known::MemoryRef), Declared::Ref),
         (builtins.global(Known::PreludeArray), Declared::Array),
@@ -369,8 +383,9 @@ pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Valu
 }
 
 /// A scalar seen through its layout (`lang.md` 2.10): `integer_bytes` of an
-/// integer, `digits` of the bits of a float, the one byte of a `Byte`, and
-/// `address_rep` of an address `Ref(T)`. Any other scalar is stuck.
+/// integer, `digits` of the bits of a float, `digits` of `vector_bits` of
+/// a vector, the one byte of a `Byte`, and `address_rep` of an address
+/// `Ref(T)`. Any other scalar is stuck.
 fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = forced else {
@@ -414,6 +429,28 @@ fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>,
                 let bits = Reps::defined(cx, bits_of, vec![precision.clone(), value.clone()])?;
                 let count = Value::Nat(BigUint::from(closed.width().bytes()));
                 Some(Reps::defined(cx, digits, vec![bits, count])?)
+            }
+            _ => None,
+        },
+        // A vector is seen as the bytes of the number of its lanes, lane 0
+        // lowest: `vector_bits` of all of them unfolds to the lanes.
+        (Some(Declared::Vector), [sign, width, lanes]) => match (
+            vector_at(cx, forced, 0)?,
+            builtins.global(Known::BytesDigits),
+            builtins.global(Known::SimdVectorBits),
+        ) {
+            (Vector::Closed(shape), Some(digits), Some(vector_bits)) => {
+                let count = Value::Nat(BigUint::from(shape.lanes.count()));
+                let args = vec![
+                    sign.clone(),
+                    width.clone(),
+                    lanes.clone(),
+                    value.clone(),
+                    count,
+                ];
+                let bits = Reps::defined(cx, vector_bits, args)?;
+                let size = Value::Nat(BigUint::from(shape.bytes()));
+                Some(Reps::defined(cx, digits, vec![bits, size])?)
             }
             _ => None,
         },
@@ -741,6 +778,16 @@ impl Walk<'_> {
             }
             Float::Open => return Ok(None),
             Float::Other => {}
+        }
+        // A vector is one number of all its lanes, unsigned, the lowest
+        // lane in the lowest bytes, at the alignment of its size up to 16
+        // (`lang.md` section 5).
+        match vector_at(cx, &forced, next)? {
+            Vector::Closed(shape) => {
+                return Ok(Some(Laid::Scalar(Scalar::Number(false), shape.bytes())));
+            }
+            Vector::Open => return Ok(None),
+            Vector::Other => {}
         }
         match &forced {
             Value::Array(parts) => self.array(cx, &parts.0, &parts.1, next),
@@ -1134,8 +1181,9 @@ impl Writer {
                     Scalar::Address | Scalar::Handle => self.ctor(self.scalars[2], Vec::new()),
                     Scalar::Code => self.ctor(self.scalars[3], Vec::new()),
                 };
+                let align = self.number(&BigUint::from(scalar_align(*bytes)));
                 let bytes = self.number(&BigUint::from(*bytes));
-                self.ctor(self.layouts[0], vec![kind, bytes.clone(), bytes])
+                self.ctor(self.layouts[0], vec![kind, bytes, align])
             }
             Laid::Array(element, count) => self.array(self.write(element), self.number(count)),
             Laid::Unaligned(inner) => self.unaligned(self.write(inner)),

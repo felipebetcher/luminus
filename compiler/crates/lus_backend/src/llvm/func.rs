@@ -38,7 +38,7 @@ use crate::llvm::facts::{
 };
 use crate::llvm::intrinsic::{
     Checked, FloatRounded, FloatSign, Intrinsic, OnBits, Precision, Sign, Used, Width,
-    checked_overflow, on_bits,
+    checked_overflow, on_bits, on_lanes,
 };
 use crate::llvm::memory::{At, Mem, Step, align_of, elem_addr, field_addr, splits};
 use crate::llvm::text::Names;
@@ -47,15 +47,18 @@ use crate::llvm::ty::{
     no_code_across_c, result_types, results_text, returns_through_memory, scalar_types, scalars_of,
     symbol_crossings, ty_text, variant_def, variant_kind,
 };
-use crate::llvm::variant::{BYTE, WORD, defined, fields_of, integer_kind, make_operands, slots_of};
+use crate::llvm::variant::{
+    BYTE, WORD, defined, fields_of, integer_kind, make_operands, slots_of, vector_constant,
+    vector_kind,
+};
 use crate::llvm::{Dialect, EmitError, EmitOptions};
 use crate::rir::build::is_name;
 use crate::rir::int::{number, range};
 use crate::rir::verify::{Dominators, successors};
 use crate::rir::{
-    Block, BlockId, CArg, CType, CheckedOp, End, FloatArith, FloatCompare, FuncId, Function, Inst,
-    IntOp, Lay, Op, Order, Program, SignOp, Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantId,
-    WideOp, Wrap,
+    Block, BlockId, CArg, CType, CheckedOp, Compare, End, FloatArith, FloatCompare, FuncId,
+    Function, Inst, IntOp, Lay, Op, Order, Program, SignOp, Symbol, SymbolId, Ty, UnaryOp, ValueId,
+    VariantId, WideOp, Wrap,
 };
 
 /// What the module gathers while its functions are written: everything that is
@@ -586,6 +589,7 @@ impl<'a> Func<'a> {
             // its text, so there is nothing to write.
             Op::ConstI64(_)
             | Op::Const { .. }
+            | Op::ConstVector { .. }
             | Op::ConstNull
             | Op::ConstString(_)
             | Op::ConstData(_)
@@ -637,6 +641,14 @@ impl<'a> Func<'a> {
             | Op::FloatCompare { .. }
             | Op::FloatToInt { .. }
             | Op::IntToFloat { .. } => self.float_op(out, inst),
+            Op::Splat { .. }
+            | Op::Extract { .. }
+            | Op::Insert { .. }
+            | Op::VectorInt { .. }
+            | Op::VectorUnary { .. }
+            | Op::VectorCompare { .. }
+            | Op::VectorSelect { .. }
+            | Op::VectorReduce { .. } => self.vector_op(out, inst),
             Op::Convert {
                 from,
                 signed,
@@ -1255,6 +1267,195 @@ impl<'a> Func<'a> {
                 let _ = writeln!(out, "  %v{result} = {cast} {source} {operand} to {target}");
             }
             _ => return Err(self.broken("an instruction on floats that is none")),
+        }
+        Ok(())
+    }
+
+    /// One instruction on vectors (`lang.md` 5). Each is one instruction or
+    /// intrinsic of LLVM on the vector type `<n x iW>`, with no flag:
+    /// `extractelement` and `insertelement`; `add`, `sub`, `mul`, `and`,
+    /// `or`, `xor`, `shl`, `lshr` and `ashr`, whose counts a proof keeps
+    /// below the width, so none is poison; `llvm.umin` and its like, and a
+    /// rotation as `llvm.fshl` or `llvm.fshr` of the operand with itself;
+    /// `llvm.ctpop`, `llvm.ctlz` and `llvm.cttz` with `false`, so a lane of
+    /// zero gives the width, `llvm.bswap` and `llvm.bitreverse`; and
+    /// `llvm.vector.reduce.add` and its like.
+    ///
+    /// Three are two instructions of LLVM, written together. A splat is
+    /// `insertelement` into `poison` and a `shufflevector` of lane 0 to every
+    /// lane, the form LLVM's own builder writes for one (`CreateVectorSplat`),
+    /// which the code generator matches as a broadcast: `dup` on arm64,
+    /// `vpbroadcast` with AVX2. A comparison is an `icmp`, which gives
+    /// `<n x i1>`, and a `sext` of that to the lane width, which the code
+    /// generator folds into the compare of the target, since that gives the
+    /// mask itself: `cmeq` and `cmhi`, `pcmpeq` and `pcmpgt`. A `select` reads
+    /// the top bit of each lane of the mask as an `icmp slt` against zero,
+    /// which the code generator folds into a blend that reads that bit where
+    /// the target has one, `pblendvb` and `blendvps` from SSE4.1, and into a
+    /// test of the sign and a bitwise select where it has none, `cmlt` and
+    /// `bsl` on arm64.
+    fn vector_op(&mut self, out: &mut String, inst: &Inst) -> Result<(), EmitError> {
+        let result = self.one_result(inst)?;
+        let into = format!("%v{result}");
+        let ty = match &inst.op {
+            Op::Splat { ty, .. }
+            | Op::Extract { ty, .. }
+            | Op::Insert { ty, .. }
+            | Op::VectorInt { ty, .. }
+            | Op::VectorUnary { ty, .. }
+            | Op::VectorCompare { ty, .. }
+            | Op::VectorSelect { ty, .. }
+            | Op::VectorReduce { ty, .. } => *ty,
+            _ => return Err(self.broken("an instruction on vectors that is none")),
+        };
+        let kind = vector_kind(ty);
+        let lane = self.integer(ty.lane(), "a vector")?;
+        let width = self.width_of(ty.lane(), "a vector")?;
+        let count = ty.count();
+        let whole = Ty::Vector(ty);
+        match &inst.op {
+            Op::Splat { a, .. } => {
+                self.wants(*a, ty.lane(), "splat")?;
+                let operand = self.operand(*a)?;
+                let first = self.names.take();
+                let _ = writeln!(
+                    out,
+                    "  {first} = insertelement {kind} poison, {lane} {operand}, i64 0"
+                );
+                let _ = writeln!(
+                    out,
+                    "  {into} = shufflevector {kind} {first}, {kind} poison, <{count} x i32> zeroinitializer"
+                );
+            }
+            Op::Extract { v, index, .. } => {
+                self.wants(*v, whole, "extract")?;
+                self.wants(*index, Ty::I64, "extract")?;
+                let (vector, at) = (self.operand(*v)?, self.operand(*index)?);
+                let _ = writeln!(out, "  {into} = extractelement {kind} {vector}, i64 {at}");
+            }
+            Op::Insert { v, index, a, .. } => {
+                self.wants(*v, whole, "insert")?;
+                self.wants(*index, Ty::I64, "insert")?;
+                self.wants(*a, ty.lane(), "insert")?;
+                let (vector, at) = (self.operand(*v)?, self.operand(*index)?);
+                let operand = self.operand(*a)?;
+                let _ = writeln!(
+                    out,
+                    "  {into} = insertelement {kind} {vector}, {lane} {operand}, i64 {at}"
+                );
+            }
+            Op::VectorInt { op, a, b, .. } => {
+                self.wants(*a, whole, "int")?;
+                self.wants(*b, whole, "int")?;
+                let (left, right) = (self.operand(*a)?, self.operand(*b)?);
+                let (name, intrinsic) = match op {
+                    IntOp::Add(Wrap::May) => ("add", None),
+                    IntOp::Sub(Wrap::May) => ("sub", None),
+                    IntOp::Mul(Wrap::May) => ("mul", None),
+                    IntOp::And => ("and", None),
+                    IntOp::Or => ("or", None),
+                    IntOp::Xor => ("xor", None),
+                    IntOp::ShiftLeft => ("shl", None),
+                    IntOp::ShiftRightLogical => ("lshr", None),
+                    IntOp::ShiftRightArithmetic => ("ashr", None),
+                    IntOp::MinUnsigned => ("", Some((OnBits::Umin, false))),
+                    IntOp::MinSigned => ("", Some((OnBits::Smin, false))),
+                    IntOp::MaxUnsigned => ("", Some((OnBits::Umax, false))),
+                    IntOp::MaxSigned => ("", Some((OnBits::Smax, false))),
+                    IntOp::RotateLeft => ("", Some((OnBits::Fshl, true))),
+                    IntOp::RotateRight => ("", Some((OnBits::Fshr, true))),
+                    other => {
+                        return Err(self.broken(format!(
+                            "`int {}` does not act on the lanes of a vector",
+                            other.text()
+                        )));
+                    }
+                };
+                match intrinsic {
+                    Some((which, twice)) => {
+                        let operands: &[&str] = match twice {
+                            true => &[&left, &left, &right],
+                            false => &[&left, &right],
+                        };
+                        on_lanes(
+                            out,
+                            &mut self.collected.intrinsics,
+                            (which, width, count),
+                            operands,
+                            &into,
+                        );
+                    }
+                    None => {
+                        let _ = writeln!(out, "  {into} = {name} {kind} {left}, {right}");
+                    }
+                }
+            }
+            Op::VectorUnary { op, a, .. } => {
+                self.wants(*a, whole, "unary")?;
+                let operand = self.operand(*a)?;
+                let which = match op {
+                    UnaryOp::Not => {
+                        let _ = writeln!(out, "  {into} = xor {kind} {operand}, splat ({lane} -1)");
+                        return Ok(());
+                    }
+                    // LLVM has `bswap` of whole pairs of bytes only, and the
+                    // bytes of one byte are that byte.
+                    UnaryOp::SwapBytes if ty.lane() == Ty::I8 => {
+                        let _ = writeln!(out, "  {into} = bitcast {kind} {operand} to {kind}");
+                        return Ok(());
+                    }
+                    UnaryOp::Popcount => OnBits::Ctpop,
+                    UnaryOp::LeadingZeros => OnBits::Ctlz,
+                    UnaryOp::TrailingZeros => OnBits::Cttz,
+                    UnaryOp::SwapBytes => OnBits::Bswap,
+                    UnaryOp::ReverseBits => OnBits::Bitreverse,
+                };
+                on_lanes(
+                    out,
+                    &mut self.collected.intrinsics,
+                    (which, width, count),
+                    &[&operand],
+                    &into,
+                );
+            }
+            Op::VectorCompare { op, a, b, .. } => {
+                self.wants(*a, whole, "compare")?;
+                self.wants(*b, whole, "compare")?;
+                let (left, right) = (self.operand(*a)?, self.operand(*b)?);
+                let condition = match op {
+                    Compare::LessUnsigned => "ult",
+                    Compare::LessSigned => "slt",
+                    Compare::Equal => "eq",
+                };
+                let holds = self.names.take();
+                let _ = writeln!(out, "  {holds} = icmp {condition} {kind} {left}, {right}");
+                let _ = writeln!(out, "  {into} = sext <{count} x i1> {holds} to {kind}");
+            }
+            Op::VectorSelect { mask, a, b, .. } => {
+                self.wants(*mask, whole, "select")?;
+                self.wants(*a, whole, "select")?;
+                self.wants(*b, whole, "select")?;
+                let mask = self.operand(*mask)?;
+                let (left, right) = (self.operand(*a)?, self.operand(*b)?);
+                let top = self.names.take();
+                let _ = writeln!(out, "  {top} = icmp slt {kind} {mask}, zeroinitializer");
+                let _ = writeln!(
+                    out,
+                    "  {into} = select <{count} x i1> {top}, {kind} {left}, {kind} {right}"
+                );
+            }
+            Op::VectorReduce { op, a, .. } => {
+                self.wants(*a, whole, "reduce")?;
+                let operand = self.operand(*a)?;
+                let intrinsic = Intrinsic::Reduce(*op, width, count);
+                self.collected.intrinsics.add(intrinsic);
+                let _ = writeln!(
+                    out,
+                    "  {into} = call {lane} @{}({kind} {operand})",
+                    intrinsic.name()
+                );
+            }
+            _ => return Err(self.broken("an instruction on vectors that is none")),
         }
         Ok(())
     }
@@ -3154,6 +3355,18 @@ fn constants(
                 // they are, which LLVM reads at any width.
                 Op::Const { ty, bits } => {
                     Constant::Fixed(vec![number(*ty, false, *bits).to_string()])
+                }
+                // A vector constant is one constant of LLVM, and no chain of
+                // `insertelement` (`lang.md` 2.15).
+                Op::ConstVector { ty, lanes } => {
+                    if lanes.len() != ty.count() as usize {
+                        return Err(broken(format!(
+                            "a vector constant of {} lanes is of the type {}",
+                            lanes.len(),
+                            ty.text()
+                        )));
+                    }
+                    Constant::Fixed(vec![vector_constant(*ty, lanes)])
                 }
                 Op::ConstNull => Constant::Fixed(vec!["null".to_string()]),
                 Op::ConstString(id) => {

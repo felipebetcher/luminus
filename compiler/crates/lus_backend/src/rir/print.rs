@@ -249,6 +249,9 @@ fn datum_text(program: &Program, datum: &Datum) -> String {
             Datum::Int { ty, bits } => {
                 let _ = write!(out, "{} {bits}", ty_text(program, *ty));
             }
+            Datum::Vector { ty, lanes } => {
+                let _ = write!(out, "{} {}", ty.text(), lanes_text(lanes));
+            }
             Datum::Null => out.push_str("null"),
             Datum::String(id) => {
                 let _ = write!(out, "string s{}", id.index());
@@ -403,6 +406,12 @@ fn print_inst(program: &Program, inst: &Inst, out: &mut String) {
     out.push('\n');
 }
 
+/// The lanes of a vector constant, lane 0 first, in brackets.
+fn lanes_text(lanes: &[u64]) -> String {
+    let lanes: Vec<String> = lanes.iter().map(u64::to_string).collect();
+    format!("[{}]", lanes.join(", "))
+}
+
 /// The op of an instruction, without its results.
 fn print_op(program: &Program, op: &Op, out: &mut String) {
     match op {
@@ -411,6 +420,9 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
         }
         Op::Const { ty, bits } => {
             let _ = write!(out, "const {} {bits}", ty_text(program, *ty));
+        }
+        Op::ConstVector { ty, lanes } => {
+            let _ = write!(out, "const {} {}", ty.text(), lanes_text(lanes));
         }
         Op::Int { op, ty, a, b } => {
             let _ = write!(
@@ -430,6 +442,64 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
                 ty_text(program, *ty),
                 value_text(*a)
             );
+        }
+        Op::Splat { ty, a } => {
+            let _ = write!(out, "splat {} {}", ty.text(), value_text(*a));
+        }
+        Op::Extract { ty, v, index } => {
+            let _ = write!(
+                out,
+                "extract {} {}, {}",
+                ty.text(),
+                value_text(*v),
+                value_text(*index)
+            );
+        }
+        Op::Insert { ty, v, index, a } => {
+            let _ = write!(
+                out,
+                "insert {} {}, {}, {}",
+                ty.text(),
+                value_text(*v),
+                value_text(*index),
+                value_text(*a)
+            );
+        }
+        Op::VectorInt { op, ty, a, b } => {
+            let _ = write!(
+                out,
+                "int {} {} {}, {}",
+                op.text(),
+                ty.text(),
+                value_text(*a),
+                value_text(*b)
+            );
+        }
+        Op::VectorUnary { op, ty, a } => {
+            let _ = write!(out, "unary {} {} {}", op.text(), ty.text(), value_text(*a));
+        }
+        Op::VectorCompare { op, ty, a, b } => {
+            let _ = write!(
+                out,
+                "compare {} {} {}, {}",
+                op.text(),
+                ty.text(),
+                value_text(*a),
+                value_text(*b)
+            );
+        }
+        Op::VectorSelect { ty, mask, a, b } => {
+            let _ = write!(
+                out,
+                "select {} {}, {}, {}",
+                ty.text(),
+                value_text(*mask),
+                value_text(*a),
+                value_text(*b)
+            );
+        }
+        Op::VectorReduce { op, ty, a } => {
+            let _ = write!(out, "reduce {} {} {}", op.text(), ty.text(), value_text(*a));
         }
         Op::IntWide {
             op,
@@ -940,6 +1010,7 @@ fn ty_text(program: &Program, ty: Ty) -> String {
         Ty::I8 => "i8".to_string(),
         Ty::F32 => "f32".to_string(),
         Ty::F64 => "f64".to_string(),
+        Ty::Vector(vector) => vector.text(),
         Ty::Byte => "byte".to_string(),
         Ty::Ptr => "ptr".to_string(),
         Ty::Code => "code".to_string(),

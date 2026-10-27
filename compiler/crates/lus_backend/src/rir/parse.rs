@@ -51,18 +51,7 @@
 //! row      ::= datum {"," datum} [ "," ]
 //! datum    ::= NUM                                    a 64 bit word
 //!            | int NUM                                an integer of that width
-//!            | "bitcast" ty "to" ty VALUE              a float and the integer of
-//!                                                     its width, either way
-//!            | "sign" signop float VALUE [ "," VALUE ]
-//!                                                     the second value is the
-//!                                                     sign of `copysign`
-//!            | "ftest" ftest float VALUE ":" NAME
-//!            | "fcompare" fcmp float VALUE "," VALUE ":" NAME
-//!            | "fptoint" [ "signed" ] float "to" int VALUE
-//!                                                     saturated; `signed` is of
-//!                                                     the result
-//!            | "inttofp" [ "signed" ] int "to" float VALUE
-//!                                                     `signed` is of the source
+//!            | vec lanes                              a vector
 //!            | "null"
 //!            | "string" STRINGID                      the address of a string
 //!            | "data" DATAID                          of another constant
@@ -85,15 +74,21 @@
 //!                                                     the block that holds it
 //! main     ::= "main" "=" NAME
 //!
-//! ty       ::= int | float | "byte" | "ptr" | "code" | NAME
+//! ty       ::= int | float | vec | "byte" | "ptr" | "code" | NAME
 //!                                                     a variant, by its name
 //! int      ::= "i8" | "i16" | "i32" | "i64"           an integer of that width
 //! float    ::= "f32" | "f64"                          a float of that width
+//! vec      ::= int "x" NUM                            one word, as `i32x4`: a
+//!                                                     vector of NUM lanes of
+//!                                                     that width; NUM is 2, 4,
+//!                                                     8, 16, 32 or 64
 //! lay      ::= ty | NAME                              a leaf, or a struct layout
 //!            | "[" lay ";" NUM "]"                    an array
 //!            | "unaligned" lay                        the same at alignment 1;
 //!                                                     the two nest at most
 //!                                                     `MOST_ARRAY_DEPTH` deep
+//! lanes    ::= "[" NUM {"," NUM} "]"                  the bits of each lane,
+//!                                                     lane 0 first
 //! cty      ::= ty | "int" | "const" "ptr" | NAME      a leaf, C's `int`, a
 //!            | "signed" int                           `const` pointer, a
 //!                                                     struct by value, or a
@@ -111,18 +106,42 @@
 //!
 //! op       ::= "const" NUM                            a 64 bit word
 //!            | "const" int NUM                        an integer of that width
+//!            | "const" vec lanes                      a vector
 //!            | "int" intop int VALUE "," VALUE        two integers of one width
+//!            | "int" intop vec VALUE "," VALUE        each pair of lanes
 //!            | "unary" unop int VALUE                 one integer
+//!            | "unary" unop vec VALUE                 each lane
 //!            | "wide" wideop int VALUE "," VALUE [ "," VALUE ]
 //!                                                     two words; the third
 //!                                                     value is a carry
 //!            | "checked" chkop [ "signed" ] int VALUE "," VALUE ":" NAME
 //!            | "compare" cmp int VALUE "," VALUE ":" NAME
+//!            | "compare" cmp vec VALUE "," VALUE      a mask of each pair of lanes
+//!            | "splat" vec VALUE                      every lane one integer
+//!            | "extract" vec VALUE "," VALUE          a vector and the lane
+//!            | "insert" vec VALUE "," VALUE "," VALUE a vector, the lane, and
+//!                                                     the integer it becomes
+//!            | "select" vec VALUE "," VALUE "," VALUE a mask, then what a lane
+//!                                                     whose top bit is set
+//!                                                     picks, then the other
+//!            | "reduce" redop vec VALUE               the lanes folded
 //!            | "convert" [ "signed" ] int "to" int VALUE
 //!                                                     the bits at another width;
 //!                                                     `signed` is of the source
 //!            | "convert" "checked" [ "signed" ] int "to" [ "signed" ] int
 //!                          VALUE ":" NAME             the number at another type
+//!            | "bitcast" ty "to" ty VALUE              a float and the integer of
+//!                                                     its width, either way
+//!            | "sign" signop float VALUE [ "," VALUE ]
+//!                                                     the second value is the
+//!                                                     sign of `copysign`
+//!            | "ftest" ftest float VALUE ":" NAME
+//!            | "fcompare" fcmp float VALUE "," VALUE ":" NAME
+//!            | "fptoint" [ "signed" ] float "to" int VALUE
+//!                                                     saturated; `signed` is of
+//!                                                     the result
+//!            | "inttofp" [ "signed" ] int "to" float VALUE
+//!                                                     `signed` is of the source
 //!            | "null"
 //!            | "string" STRINGID
 //!            | "data" DATAID                          a constant's address
@@ -173,6 +192,7 @@
 //! signop   ::= "fneg" | "fabs" | "copysign"
 //! ftest    ::= "negative" | "nan" | "infinite" | "zero" | "subnormal"
 //! fcmp     ::= "olt" | "ole" | "oeq"
+//! redop    ::= "add" | "and" | "or" | "xor" | "umin" | "smin" | "umax" | "smax"
 //!
 //! end      ::= "jump" BLOCK "(" [ VALUE {"," VALUE} ] ")"
 //!            | "switch" VALUE "{" [ arm {"," arm} ] "}"
@@ -214,7 +234,8 @@
 //! of one. A variant and a struct layout share one namespace, because a name
 //! in a `lay` is one or the other, and neither may be called `i8`, `i16`,
 //! `i32`, `i64`, `f32`, `f64`, `byte`, `ptr`, `code`, `int`, `const`,
-//! `signed` or `unaligned`, which name types wherever they stand.
+//! `signed` or `unaligned`, or an integer type, `x` and digits, which name
+//! types wherever they stand.
 //!
 //! The reader checks what it needs to build the program: that a name is
 //! defined, that a value is defined once, that a block exists, that the number
@@ -231,12 +252,13 @@
 
 use std::collections::BTreeMap;
 
+use super::build::is_type_word;
 use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
     Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, Declared, DeclaredId,
     End, Export, FloatArith, FloatCompare, FloatTest, FuncId, Function, FunctionFacts, Inst, IntOp,
-    Lay, LayoutId, LeavesError, Op, Order, ParamFacts, Program, SignOp, StringId, StructDef,
-    Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantDef, VariantId, WideOp,
+    Lay, LayoutId, LeavesError, Op, Order, ParamFacts, Program, ReduceOp, SignOp, StringId,
+    StructDef, Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantDef, VariantId, VectorTy, WideOp,
 };
 
 /// What is wrong with one line of a text program, and where.
@@ -813,6 +835,7 @@ struct RawData {
 enum RawDatum {
     I64(u64),
     Int(Ty, u64),
+    Vector(VectorTy, Vec<u64>),
     Null,
     String(Tagged),
     Data(Tagged),
@@ -869,6 +892,50 @@ struct RawInst {
 enum RawOp {
     ConstI64(u64),
     Const(Ty, u64),
+    ConstVector(VectorTy, Vec<u64>),
+    Splat {
+        ty: VectorTy,
+        a: Tagged,
+    },
+    Extract {
+        ty: VectorTy,
+        v: Tagged,
+        index: Tagged,
+    },
+    Insert {
+        ty: VectorTy,
+        v: Tagged,
+        index: Tagged,
+        a: Tagged,
+    },
+    VectorInt {
+        op: IntOp,
+        ty: VectorTy,
+        a: Tagged,
+        b: Tagged,
+    },
+    VectorUnary {
+        op: UnaryOp,
+        ty: VectorTy,
+        a: Tagged,
+    },
+    VectorCompare {
+        op: Compare,
+        ty: VectorTy,
+        a: Tagged,
+        b: Tagged,
+    },
+    VectorSelect {
+        ty: VectorTy,
+        mask: Tagged,
+        a: Tagged,
+        b: Tagged,
+    },
+    VectorReduce {
+        op: ReduceOp,
+        ty: VectorTy,
+        a: Tagged,
+    },
     Int {
         op: IntOp,
         ty: Ty,
@@ -1458,6 +1525,10 @@ fn read_datum(line: &mut Line, depth: u32) -> Result<RawDatum, TextError> {
     if let Some(ty) = Ty::of_integer_text(&word) {
         return Ok(RawDatum::Int(ty, line.u64()?));
     }
+    if let Some(ty) = VectorTy::of_text(&word) {
+        let ty = ty.map_err(|why| error(pos, why))?;
+        return Ok(RawDatum::Vector(ty, read_lane_bits(line)?));
+    }
     match word.as_str() {
         "null" => Ok(RawDatum::Null),
         "string" => Ok(RawDatum::String(line.tagged('s', "the name of a string")?)),
@@ -1604,7 +1675,11 @@ fn read_ty(line: &mut Line) -> Result<RawTyAt, TextError> {
         "ptr" => RawTy::Scalar(Ty::Ptr),
         "code" => RawTy::Scalar(Ty::Code),
         "int" => RawTy::Int,
-        _ => RawTy::Named(word),
+        _ => match VectorTy::of_text(&word) {
+            Some(Ok(vector)) => RawTy::Scalar(Ty::Vector(vector)),
+            Some(Err(why)) => return Err(error(pos, why)),
+            None => RawTy::Named(word),
+        },
     };
     // The innermost bracket closes first, so the type is built from the
     // inside out.
@@ -1835,10 +1910,10 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
         .map_err(|_| error(pos, "an instruction was expected here"))?;
     match word.as_str() {
         "const" => match line.peek() {
-            Some(Tok::Word(_)) => {
-                let ty = read_int_ty(line)?;
-                Ok(RawOp::Const(ty, line.u64()?))
-            }
+            Some(Tok::Word(_)) => match read_lanes(line)? {
+                Lanes::One(ty) => Ok(RawOp::Const(ty, line.u64()?)),
+                Lanes::Vector(ty) => Ok(RawOp::ConstVector(ty, read_lane_bits(line)?)),
+            },
             _ => Ok(RawOp::ConstI64(line.u64()?)),
         },
         "int" => {
@@ -1846,20 +1921,26 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             let name = line.word()?;
             let op = IntOp::of_text(&name)
                 .ok_or_else(|| error(at, format!("`{name}` is no operation on integers")))?;
-            let ty = read_int_ty(line)?;
+            let ty = read_lanes(line)?;
             let a = line.tagged('v', "a value")?;
             line.punct(",")?;
             let b = line.tagged('v', "a value")?;
-            Ok(RawOp::Int { op, ty, a, b })
+            Ok(match ty {
+                Lanes::One(ty) => RawOp::Int { op, ty, a, b },
+                Lanes::Vector(ty) => RawOp::VectorInt { op, ty, a, b },
+            })
         }
         "unary" => {
             let at = line.pos();
             let name = line.word()?;
             let op = UnaryOp::of_text(&name)
                 .ok_or_else(|| error(at, format!("`{name}` is no operation on one integer")))?;
-            let ty = read_int_ty(line)?;
+            let ty = read_lanes(line)?;
             let a = line.tagged('v', "a value")?;
-            Ok(RawOp::IntUnary { op, ty, a })
+            Ok(match ty {
+                Lanes::One(ty) => RawOp::IntUnary { op, ty, a },
+                Lanes::Vector(ty) => RawOp::VectorUnary { op, ty, a },
+            })
         }
         "wide" => {
             let at = line.pos();
@@ -1910,7 +1991,15 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
             let name = line.word()?;
             let op = Compare::of_text(&name)
                 .ok_or_else(|| error(at, format!("`{name}` is no comparison")))?;
-            let ty = read_int_ty(line)?;
+            let ty = match read_lanes(line)? {
+                Lanes::One(ty) => ty,
+                Lanes::Vector(ty) => {
+                    let a = line.tagged('v', "a value")?;
+                    line.punct(",")?;
+                    let b = line.tagged('v', "a value")?;
+                    return Ok(RawOp::VectorCompare { op, ty, a, b });
+                }
+            };
             let a = line.tagged('v', "a value")?;
             line.punct(",")?;
             let b = line.tagged('v', "a value")?;
@@ -2065,6 +2154,46 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
                 to,
                 a,
             })
+        }
+        "splat" => {
+            let ty = read_vector_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            Ok(RawOp::Splat { ty, a })
+        }
+        "extract" => {
+            let ty = read_vector_ty(line)?;
+            let v = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let index = line.tagged('v', "a value")?;
+            Ok(RawOp::Extract { ty, v, index })
+        }
+        "insert" => {
+            let ty = read_vector_ty(line)?;
+            let v = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let index = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let a = line.tagged('v', "a value")?;
+            Ok(RawOp::Insert { ty, v, index, a })
+        }
+        "select" => {
+            let ty = read_vector_ty(line)?;
+            let mask = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let a = line.tagged('v', "a value")?;
+            line.punct(",")?;
+            let b = line.tagged('v', "a value")?;
+            Ok(RawOp::VectorSelect { ty, mask, a, b })
+        }
+        "reduce" => {
+            let at = line.pos();
+            let name = line.word()?;
+            let op = ReduceOp::of_text(&name).ok_or_else(|| {
+                error(at, format!("`{name}` is no fold of the lanes of a vector"))
+            })?;
+            let ty = read_vector_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            Ok(RawOp::VectorReduce { op, ty, a })
         }
         "null" => Ok(RawOp::ConstNull),
         "string" => Ok(RawOp::ConstString(
@@ -2256,6 +2385,50 @@ fn read_int_ty(line: &mut Line) -> Result<Ty, TextError> {
         .word()
         .map_err(|_| error(pos, "an integer type was expected here"))?;
     Ty::of_integer_text(&word).ok_or_else(|| error(pos, format!("`{word}` is no integer type")))
+}
+
+/// The bits of each lane of a vector constant, in brackets.
+fn read_lane_bits(line: &mut Line) -> Result<Vec<u64>, TextError> {
+    line.list("[", "]", Line::u64)
+}
+
+/// What an instruction on integers or on their vectors works at.
+enum Lanes {
+    /// One integer of this type.
+    One(Ty),
+    /// Each lane of a vector of this type.
+    Vector(VectorTy),
+}
+
+/// An integer type or a vector type, where an instruction names what it
+/// works at.
+fn read_lanes(line: &mut Line) -> Result<Lanes, TextError> {
+    let pos = line.pos();
+    let word = line
+        .word()
+        .map_err(|_| error(pos, "an integer or a vector type was expected here"))?;
+    if let Some(ty) = Ty::of_integer_text(&word) {
+        return Ok(Lanes::One(ty));
+    }
+    match VectorTy::of_text(&word) {
+        Some(found) => found.map(Lanes::Vector).map_err(|why| error(pos, why)),
+        None => Err(error(
+            pos,
+            format!("`{word}` is no integer type and no vector type"),
+        )),
+    }
+}
+
+/// A vector type, where an instruction names the vector it works on.
+fn read_vector_ty(line: &mut Line) -> Result<VectorTy, TextError> {
+    let pos = line.pos();
+    let word = line
+        .word()
+        .map_err(|_| error(pos, "a vector type was expected here"))?;
+    match VectorTy::of_text(&word) {
+        Some(found) => found.map_err(|why| error(pos, why)),
+        None => Err(error(pos, format!("`{word}` is no vector type"))),
+    }
 }
 
 /// A float type, where an instruction names the width it works at.
@@ -2473,22 +2646,7 @@ fn declare(raw: &RawProgram, names: &mut Names, errors: &mut Errors) {
 /// Says that a variant or a layout is not named after a type of the grammar.
 /// Such a name would never be read back, since the type wins everywhere.
 fn not_a_type_word(name: &Named, errors: &mut Errors) {
-    if matches!(
-        name.name.as_str(),
-        "i64"
-            | "i32"
-            | "i16"
-            | "i8"
-            | "f32"
-            | "f64"
-            | "byte"
-            | "ptr"
-            | "code"
-            | "int"
-            | "const"
-            | "signed"
-            | "unaligned"
-    ) {
+    if is_type_word(&name.name) {
         errors.at(
             name.pos,
             format!(
@@ -2909,6 +3067,10 @@ fn resolve_datum(
 ) -> Datum {
     match datum {
         RawDatum::I64(value) => Datum::I64(*value),
+        RawDatum::Vector(ty, lanes) => Datum::Vector {
+            ty: *ty,
+            lanes: lanes.clone(),
+        },
         RawDatum::Int(ty, bits) => Datum::Int {
             ty: *ty,
             bits: *bits,
@@ -3244,11 +3406,58 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             ty: *ty,
             bits: *bits,
         },
+        RawOp::ConstVector(ty, lanes) => Op::ConstVector {
+            ty: *ty,
+            lanes: lanes.clone(),
+        },
         RawOp::Int { op, ty, a, b } => Op::Int {
             op: *op,
             ty: *ty,
             a: body.value(*a, errors)?,
             b: body.value(*b, errors)?,
+        },
+        RawOp::Splat { ty, a } => Op::Splat {
+            ty: *ty,
+            a: body.value(*a, errors)?,
+        },
+        RawOp::Extract { ty, v, index } => Op::Extract {
+            ty: *ty,
+            v: body.value(*v, errors)?,
+            index: body.value(*index, errors)?,
+        },
+        RawOp::Insert { ty, v, index, a } => Op::Insert {
+            ty: *ty,
+            v: body.value(*v, errors)?,
+            index: body.value(*index, errors)?,
+            a: body.value(*a, errors)?,
+        },
+        RawOp::VectorInt { op, ty, a, b } => Op::VectorInt {
+            op: *op,
+            ty: *ty,
+            a: body.value(*a, errors)?,
+            b: body.value(*b, errors)?,
+        },
+        RawOp::VectorUnary { op, ty, a } => Op::VectorUnary {
+            op: *op,
+            ty: *ty,
+            a: body.value(*a, errors)?,
+        },
+        RawOp::VectorCompare { op, ty, a, b } => Op::VectorCompare {
+            op: *op,
+            ty: *ty,
+            a: body.value(*a, errors)?,
+            b: body.value(*b, errors)?,
+        },
+        RawOp::VectorSelect { ty, mask, a, b } => Op::VectorSelect {
+            ty: *ty,
+            mask: body.value(*mask, errors)?,
+            a: body.value(*a, errors)?,
+            b: body.value(*b, errors)?,
+        },
+        RawOp::VectorReduce { op, ty, a } => Op::VectorReduce {
+            op: *op,
+            ty: *ty,
+            a: body.value(*a, errors)?,
         },
         RawOp::IntUnary { op, ty, a } => Op::IntUnary {
             op: *op,

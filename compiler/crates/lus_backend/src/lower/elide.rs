@@ -325,6 +325,7 @@ fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
     match op {
         Op::ConstI64(_)
         | Op::Const { .. }
+        | Op::ConstVector { .. }
         | Op::ConstNull
         | Op::ConstString(_)
         | Op::ConstCode(_)
@@ -337,7 +338,13 @@ fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
         | Op::Int { a, b, .. }
         | Op::IntChecked { a, b, .. }
         | Op::IntCompare { a, b, .. }
-        | Op::FloatCompare { a, b, .. } => vec![a, b],
+        | Op::FloatCompare { a, b, .. }
+        | Op::VectorInt { a, b, .. }
+        | Op::VectorCompare { a, b, .. } => vec![a, b],
+        Op::Splat { a, .. } | Op::VectorUnary { a, .. } | Op::VectorReduce { a, .. } => vec![a],
+        Op::Extract { v, index, .. } => vec![v, index],
+        Op::Insert { v, index, a, .. } => vec![v, index, a],
+        Op::VectorSelect { mask, a, b, .. } => vec![mask, a, b],
         Op::Convert { a, .. }
         | Op::ConvertChecked { a, .. }
         | Op::IntUnary { a, .. }

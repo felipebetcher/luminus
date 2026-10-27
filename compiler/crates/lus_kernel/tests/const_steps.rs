@@ -304,3 +304,57 @@ fn a_const_that_ends_within_the_limit_of_steps_is_computed_to_its_end() {
     );
     assert_eq!(accepted, Vec::new());
 }
+
+/// How many steps the kernel takes to compute the `const` in the body of
+/// each of `names` of `text`: the least limit it computes it within.
+fn kernel_steps(name: &str, text: &str, names: &[&str]) -> Vec<u64> {
+    elaborated(name, text, |run, _, find, _| {
+        let cx = run.ctx().cx();
+        let (store, signature) = (cx.store(), cx.signature());
+        names
+            .iter()
+            .map(|wanted| {
+                let id = find(wanted);
+                let (written, _) = constant(store, signature, id);
+                let info = run.check_info();
+                let mut kernel = lus_kernel::Kernel::new(store, signature, info);
+                let ty = signature.global(id).expect("a global").ty;
+                let context = lus_kernel::typing::Context::new();
+                let env = lus_kernel::value::Env::new();
+                let ty = lus_kernel::eval::eval(&mut kernel, &env, ty)
+                    .unwrap_or_else(|refusal| panic!("{refusal:?}"));
+                (1..10_000)
+                    .find(|&limit| {
+                        matches!(
+                            strict::normalize_within(&mut kernel, &context, written, &ty, limit),
+                            Ok(strict::Outcome::Value(_))
+                        )
+                    })
+                    .unwrap_or_else(|| panic!("the kernel did not compute `{wanted}`"))
+            })
+            .collect()
+    })
+}
+
+#[test]
+fn a_vector_const_takes_as_many_steps_in_the_kernel_as_in_the_checker() {
+    // `lang.md` 2.15: a call of `splat` or `insert` that gives a value form
+    // is one step, and its field one more. A binding is none.
+    let text = "(u32x4, u8x16) = std.simd;
+
+k: u32 = 7;
+b: u8 = 9;
+first: u32x4 = const [k, 2, 3, 4];
+computed: u32x4 = const [k, k + 1, 3, k * 2];
+wide: u8x16 = const [b, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, b + 1];
+";
+    let names = ["first", "computed", "wide"];
+    let checker = checker_steps("vector-checker", text, &names);
+    let kernel = kernel_steps("vector-kernel", text, &names);
+    // `first`: `k` unfolded, then four calls and their fields. `computed`:
+    // `k` three times, and `add_exact` and `mul_exact` each a call and a
+    // field. `wide`: `b` twice, `add_exact` and its field, sixteen calls and
+    // their fields.
+    assert_eq!(kernel, vec![9, 15, 36]);
+    assert_eq!(kernel, checker);
+}

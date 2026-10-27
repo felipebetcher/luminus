@@ -1,0 +1,28 @@
+error[LUS2001]: type mismatch: expected `Integer(Unsigned, W32)`, found `u64`
+ --> compiler/tests/elab/fail/a_vector_literal_whose_item_is_no_lane/main.lus:7:23
+  |
+7 |     v: u32x4 = [1, 2, x, 4];   //~ ERROR LUS2001
+  |                       ^
+  = expected: Integer(Unsigned, W32)
+  = found: u64
+  = difference: at = argument 1, expected = W32, found = W64
+note: the equation section 3.4 could not prove: `Eq(W64, W32)`
+ --> compiler/tests/elab/fail/a_vector_literal_whose_item_is_no_lane/main.lus:7:23
+note: this hole has to prove `W64` equal to `W32`
+ --> compiler/tests/elab/fail/a_vector_literal_whose_item_is_no_lane/main.lus:7:23
+note: left: W64
+ --> compiler/tests/elab/fail/a_vector_literal_whose_item_is_no_lane/main.lus:7:23
+note: right: W32
+ --> compiler/tests/elab/fail/a_vector_literal_whose_item_is_no_lane/main.lus:7:23
+note: difference: at = the whole type, left = W64, right = W32
+ --> compiler/tests/elab/fail/a_vector_literal_whose_item_is_no_lane/main.lus:7:23
+
+error[LUS2001]: type mismatch: expected `Integer(Signed, W16)`, found `List(?0)`
+  --> compiler/tests/elab/fail/a_vector_literal_whose_item_is_no_lane/main.lus:12:17
+   |
+12 |     v: i16x8 = [[1], 2, 3, 4, 5, 6, 7, 8];   //~ ERROR LUS2001
+   |                 ^^^
+   = expected: Integer(Signed, W16)
+   = found: List(?0)
+   = difference: at = the whole type, expected = Integer(Signed, W16), found = List(?0)
+2 errors

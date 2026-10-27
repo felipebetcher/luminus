@@ -20,7 +20,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::llvm::EmitError;
 use crate::llvm::ty::{tag_text, variant_def};
-use crate::rir::{Program, Ty, VariantDef, VariantId};
+use crate::rir::{Program, Ty, VariantDef, VariantId, VectorTy};
 
 /// The LLVM type of a machine word.
 pub const WORD: &str = "i64";
@@ -46,6 +46,63 @@ pub const FLOAT: &str = "float";
 /// The LLVM type of a binary64 float.
 pub const DOUBLE: &str = "double";
 
+/// The LLVM types of the vectors, in the order of [`VectorTy::all`]: by
+/// lane from the narrowest, then by count.
+const VECTORS: [&str; 24] = [
+    "<2 x i8>",
+    "<4 x i8>",
+    "<8 x i8>",
+    "<16 x i8>",
+    "<32 x i8>",
+    "<64 x i8>",
+    "<2 x i16>",
+    "<4 x i16>",
+    "<8 x i16>",
+    "<16 x i16>",
+    "<32 x i16>",
+    "<64 x i16>",
+    "<2 x i32>",
+    "<4 x i32>",
+    "<8 x i32>",
+    "<16 x i32>",
+    "<32 x i32>",
+    "<64 x i32>",
+    "<2 x i64>",
+    "<4 x i64>",
+    "<8 x i64>",
+    "<16 x i64>",
+    "<32 x i64>",
+    "<64 x i64>",
+];
+
+/// The LLVM type of a vector, `<4 x i32>` and its like.
+pub fn vector_kind(ty: VectorTy) -> &'static str {
+    VectorTy::all()
+        .zip(VECTORS)
+        .find_map(|(found, kind)| (found == ty).then_some(kind))
+        .unwrap_or(WORD)
+}
+
+/// A vector constant of LLVM, `<i32 10, i32 20, i32 30, i32 40>`: one
+/// constant, which needs no instruction to build. Each lane is the unsigned
+/// number of its bits, which LLVM reads at any width.
+pub fn vector_constant(ty: VectorTy, lanes: &[u64]) -> String {
+    let lane = ty.lane();
+    let kind = lane.integer_text().unwrap_or(WORD);
+    let lanes: Vec<String> = lanes
+        .iter()
+        .map(|bits| format!("{kind} {}", crate::rir::int::number(lane, false, *bits)))
+        .collect();
+    format!("<{}>", lanes.join(", "))
+}
+
+/// The vector type of an LLVM type, or `None` for a type that is no vector.
+pub fn vector_of_kind(kind: &str) -> Option<VectorTy> {
+    VectorTy::all()
+        .zip(VECTORS)
+        .find_map(|(found, text)| (text == kind).then_some(found))
+}
+
 /// The LLVM type of an integer of the runtime IR, or `None` for a type that
 /// is no integer.
 pub fn integer_kind(ty: Ty) -> Option<&'static str> {
@@ -54,7 +111,7 @@ pub fn integer_kind(ty: Ty) -> Option<&'static str> {
         Ty::I32 => Some(HALF),
         Ty::I16 => Some(SHORT),
         Ty::I8 => Some(OCTET),
-        Ty::F32 | Ty::F64 | Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+        Ty::F32 | Ty::F64 | Ty::Vector(_) | Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
     }
 }
 
@@ -87,6 +144,7 @@ pub fn zero_of(kind: &str) -> &'static str {
         FLOAT | DOUBLE => "0.0",
         // The one zero LLVM writes the same for every type.
         BYTE => "zeroinitializer",
+        _ if vector_of_kind(kind).is_some() => "zeroinitializer",
         _ => "0",
     }
 }
@@ -248,11 +306,18 @@ fn held_by(def: &VariantDef) -> Vec<VariantId> {
     found
 }
 
-/// The LLVM types a scalar can have, as places in a small table.
+/// The LLVM types a scalar can have but a vector, as places in a small
+/// table. Each vector type has a place of its own after them.
 const KINDS: [&str; 9] = [BIT, WORD, ADDRESS, OCTET, BYTE, SHORT, HALF, FLOAT, DOUBLE];
+
+/// How many places that table has, the vectors counted.
+const KIND_PLACES: usize = KINDS.len() + VECTORS.len();
 
 /// Where one LLVM type sits in that table.
 fn kind_index(kind: &str) -> usize {
+    if let Some(place) = VECTORS.iter().position(|vector| *vector == kind) {
+        return KINDS.len() + place;
+    }
     match kind {
         BIT => 0,
         WORD => 1,
@@ -290,11 +355,11 @@ fn assign(def: &VariantDef, done: &BTreeMap<u32, Slots>) -> Result<Slots, EmitEr
     let tag = tag_text(def);
     let mut slots: Vec<&'static str> = Vec::new();
     // The slots of each LLVM type, in the order they were made.
-    let mut of_kind: [Vec<usize>; KINDS.len()] = Default::default();
+    let mut of_kind: Vec<Vec<usize>> = vec![Vec::new(); KIND_PLACES];
     let mut ctors = Vec::with_capacity(def.ctors.len());
     for ctor in &def.ctors {
         // How many slots of each type this constructor has taken so far.
-        let mut taken = [0usize; KINDS.len()];
+        let mut taken = [0usize; KIND_PLACES];
         let mut fields = Vec::with_capacity(ctor.fields.len());
         for field in &ctor.fields {
             let kinds = scalars_of_field(*field, done)?;
@@ -341,6 +406,7 @@ fn scalars_of_field(ty: Ty, done: &BTreeMap<u32, Slots>) -> Result<Vec<&'static 
         Ty::I8 => Ok(vec![OCTET]),
         Ty::F32 => Ok(vec![FLOAT]),
         Ty::F64 => Ok(vec![DOUBLE]),
+        Ty::Vector(vector) => Ok(vec![vector_kind(vector)]),
         Ty::Byte => Ok(vec![BYTE]),
         Ty::Ptr | Ty::Code => Ok(vec![ADDRESS]),
         Ty::Variant(id) => match done.get(&id.index()) {

@@ -1,0 +1,144 @@
+Lanes erased : Type
+Lanes = Lanes
+count erased : function (lanes: Lanes) -> Nat
+roles count(lanes positional)
+count = function (lanes: Lanes) { match lanes as _ return Nat { X2 with (_: 0 Eq(Lanes, lanes, X2)) => 2, X4 with (_: 0 Eq(Lanes, lanes, X4)) => 4, X8 with (_: 0 Eq(Lanes, lanes, X8)) => 8, X16 with (_: 0 Eq(Lanes, lanes, X16)) => 16, X32 with (_: 0 Eq(Lanes, lanes, X32)) => 32, X64 with (_: 0 Eq(Lanes, lanes, X64)) => 64, }; }
+extern Vector : function (sign: Sign, width: Width, lanes: Lanes) -> * Type
+roles Vector(sign positional, width positional, lanes positional)
+u8x16 erased : * Type
+u8x16 = Vector(Unsigned, W8, X16)
+u16x8 erased : * Type
+u16x8 = Vector(Unsigned, W16, X8)
+u32x4 erased : * Type
+u32x4 = Vector(Unsigned, W32, X4)
+u64x2 erased : * Type
+u64x2 = Vector(Unsigned, W64, X2)
+i8x16 erased : * Type
+i8x16 = Vector(Signed, W8, X16)
+i16x8 erased : * Type
+i16x8 = Vector(Signed, W16, X8)
+i32x4 erased : * Type
+i32x4 = Vector(Signed, W32, X4)
+i64x2 erased : * Type
+i64x2 = Vector(Signed, W64, X2)
+u8x32 erased : * Type
+u8x32 = Vector(Unsigned, W8, X32)
+u16x16 erased : * Type
+u16x16 = Vector(Unsigned, W16, X16)
+u32x8 erased : * Type
+u32x8 = Vector(Unsigned, W32, X8)
+u64x4 erased : * Type
+u64x4 = Vector(Unsigned, W64, X4)
+i8x32 erased : * Type
+i8x32 = Vector(Signed, W8, X32)
+i16x16 erased : * Type
+i16x16 = Vector(Signed, W16, X16)
+i32x8 erased : * Type
+i32x8 = Vector(Signed, W32, X8)
+i64x4 erased : * Type
+i64x4 = Vector(Signed, W64, X4)
+extern lane erased : function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), i: Nat) -> Nat
+roles lane(sign implicit, width implicit, lanes implicit, v positional, i positional)
+extern lane_bound erased : function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), i: Nat) -> Lt(lane(sign, width, lanes, v, i), pow2(bits(width)))
+roles lane_bound(sign implicit, width implicit, lanes implicit, v positional, i positional)
+extern vector_inj erased : function (sign: Sign, width: Width, lanes: Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, a, i), lane(sign, width, lanes, b, i))) -> Eq(Vector(sign, width, lanes), a, b)
+roles vector_inj(sign implicit, width implicit, lanes implicit, a implicit, b implicit, same positional)
+value_of erased : function (sign: Sign, width: Width, p: Nat) -> Int
+roles value_of(sign positional, width positional, p positional)
+value_of = function (sign: Sign, width: Width, p: Nat) { match sign as _ return Int { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => NonNeg(p), Signed with (_: 0 Eq(Sign, sign, Signed)) => { sub(pow2(sub(bits(width), 1)), p): Nat = sub(pow2(sub(bits(width), 1)), p); match sub(pow2(sub(bits(width), 1)), p) as _'1 return Int { Zero with (_'1: 0 Eq(Nat, sub(pow2(sub(bits(width), 1)), p), Zero)) => int_diff(p, pow2(bits(width))), Succ(_'1) with (_'2: 0 Eq(Nat, sub(pow2(sub(bits(width), 1)), p), Succ(_'1))) => NonNeg(p), }; }, }; }
+vector_bits erased : function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) -> Nat
+roles vector_bits(sign implicit, width implicit, lanes implicit, v positional, k positional)
+vector_bits = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) { match k as _ return Nat { Zero with (_: 0 Eq(Nat, k, Zero)) => 0, Succ(j) with (_: 0 Eq(Nat, k, Succ(j))) => add(mul(lane(sign, width, lanes, v, j), pow2(mul(bits(width), j))), vector_bits(sign, width, lanes, v, j)), }; }
+int_before erased : function (x: Int, y: Int) -> Bool
+roles int_before(x positional, y positional)
+int_before = function (x: Int, y: Int) { { int_sub(x, y): Int = int_sub(x, y); match int_sub(x, y) as _ return Bool { NonNeg(_) with (_'1: 0 Eq(Int, int_sub(x, y), NonNeg(_))) => No, Neg(_) with (_'1: 0 Eq(Int, int_sub(x, y), Neg(_))) => Yes, }; }; }
+nat_same erased : function (a: Nat, b: Nat) -> Bool
+roles nat_same(a positional, b positional)
+nat_same = function (a: Nat, b: Nat) { { add(sub(a, b), sub(b, a)): Nat = add(sub(a, b), sub(b, a)); match add(sub(a, b), sub(b, a)) as _ return Bool { Zero with (_: 0 Eq(Nat, add(sub(a, b), sub(b, a)), Zero)) => Yes, Succ(_) with (_'1: 0 Eq(Nat, add(sub(a, b), sub(b, a)), Succ(_))) => No, }; }; }
+mask_lane erased : function (width: Width, holds: Bool) -> Nat
+roles mask_lane(width positional, holds positional)
+mask_lane = function (width: Width, holds: Bool) { match holds as _ return Nat { Yes with (_: 0 Eq(Bool, holds, Yes)) => sub(pow2(bits(width)), 1), No with (_: 0 Eq(Bool, holds, No)) => 0, }; }
+top_set erased : function (width: Width, p: Nat) -> Bool
+roles top_set(width positional, p positional)
+top_set = function (width: Width, p: Nat) { { div(p, pow2(sub(bits(width), 1))): Nat = div(p, pow2(sub(bits(width), 1))); match div(p, pow2(sub(bits(width), 1))) as _ return Bool { Zero with (_: 0 Eq(Nat, div(p, pow2(sub(bits(width), 1))), Zero)) => No, Succ(_) with (_'1: 0 Eq(Nat, div(p, pow2(sub(bits(width), 1))), Succ(_))) => Yes, }; }; }
+pick erased : function (holds: Bool, a: Nat, b: Nat) -> Nat
+roles pick(holds positional, a positional, b positional)
+pick = function (holds: Bool, a: Nat, b: Nat) { match holds as _ return Nat { Yes with (_: 0 Eq(Bool, holds, Yes)) => a, No with (_: 0 Eq(Bool, holds, No)) => b, }; }
+extern splat : function (sign: const Sign, width: const Width, lanes: const Lanes, x: Integer(sign, width)) -> (v: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, v, i), pattern(sign, width, x)))
+roles splat(sign implicit, width implicit, lanes implicit, x named)
+extern extract : function (sign: const Sign, width: const Width, lanes: const Lanes, v: Vector(sign, width, lanes), i: usize, inside: Lt(nat(W64, i), count(lanes))) -> (x: Integer(sign, width), same: Eq(Nat, pattern(sign, width, x), lane(sign, width, lanes, v, nat(W64, i))))
+roles extract(sign implicit, width implicit, lanes implicit, v named, i named, inside implicit)
+extern insert : function (sign: const Sign, width: const Width, lanes: const Lanes, v: Vector(sign, width, lanes), i: usize, x: Integer(sign, width), inside: Lt(nat(W64, i), count(lanes))) -> (result: Vector(sign, width, lanes), at: Eq(Nat, lane(sign, width, lanes, result, nat(W64, i)), pattern(sign, width, x)), others: function (j: Nat, below: Lt(j, count(lanes)), other: Not(Eq(Nat, j, nat(W64, i)))) -> Eq(Nat, lane(sign, width, lanes, result, j), lane(sign, width, lanes, v, j)))
+roles insert(sign implicit, width implicit, lanes implicit, v named, i named, x named, inside implicit)
+extern add_wrap : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (sum: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, sum, i), rem(add(lane(sign, width, lanes, a, i), lane(sign, width, lanes, b, i)), pow2(bits(width)))))
+roles add_wrap(sign implicit, width implicit, lanes implicit, a named, b named)
+extern sub_wrap : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (diff: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, diff, i), rem(add(lane(sign, width, lanes, a, i), sub(pow2(bits(width)), lane(sign, width, lanes, b, i))), pow2(bits(width)))))
+roles sub_wrap(sign implicit, width implicit, lanes implicit, a named, b named)
+extern mul_wrap : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (product: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, product, i), rem(mul(lane(sign, width, lanes, a, i), lane(sign, width, lanes, b, i)), pow2(bits(width)))))
+roles mul_wrap(sign implicit, width implicit, lanes implicit, a named, b named)
+extern min : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Int, value_of(sign, width, lane(sign, width, lanes, result, i)), int_lesser(value_of(sign, width, lane(sign, width, lanes, a, i)), value_of(sign, width, lane(sign, width, lanes, b, i)))))
+roles min(sign implicit, width implicit, lanes implicit, a named, b named)
+extern max : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Int, value_of(sign, width, lane(sign, width, lanes, result, i)), int_greater(value_of(sign, width, lane(sign, width, lanes, a, i)), value_of(sign, width, lane(sign, width, lanes, b, i)))))
+roles max(sign implicit, width implicit, lanes implicit, a named, b named)
+extern and : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, result, i), bitwise(And, bits(width), lane(sign, width, lanes, a, i), lane(sign, width, lanes, b, i))))
+roles and(sign implicit, width implicit, lanes implicit, a named, b named)
+extern or : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, result, i), bitwise(Or, bits(width), lane(sign, width, lanes, a, i), lane(sign, width, lanes, b, i))))
+roles or(sign implicit, width implicit, lanes implicit, a named, b named)
+extern xor : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, result, i), bitwise(Xor, bits(width), lane(sign, width, lanes, a, i), lane(sign, width, lanes, b, i))))
+roles xor(sign implicit, width implicit, lanes implicit, a named, b named)
+extern not : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes)) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, result, i), sub(sub(pow2(bits(width)), 1), lane(sign, width, lanes, a, i))))
+roles not(sign implicit, width implicit, lanes implicit, a named)
+extern shl : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes), shifts: function (i: Nat, below: Lt(i, count(lanes))) -> Lt(lane(sign, width, lanes, b, i), bits(width))) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, result, i), rem(mul(lane(sign, width, lanes, a, i), pow2(lane(sign, width, lanes, b, i))), pow2(bits(width)))))
+roles shl(sign implicit, width implicit, lanes implicit, a named, b named, shifts implicit)
+extern shr : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes), shifts: function (i: Nat, below: Lt(i, count(lanes))) -> Lt(lane(sign, width, lanes, b, i), bits(width))) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Int, value_of(sign, width, lane(sign, width, lanes, result, i)), int_floor(value_of(sign, width, lane(sign, width, lanes, a, i)), pow2(lane(sign, width, lanes, b, i)))))
+roles shr(sign implicit, width implicit, lanes implicit, a named, b named, shifts implicit)
+extern rotate_left : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, result, i), rotation(bits(width), rem(lane(sign, width, lanes, b, i), bits(width)), lane(sign, width, lanes, a, i))))
+roles rotate_left(sign implicit, width implicit, lanes implicit, a named, b named)
+extern rotate_right : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, result, i), rotation(bits(width), sub(bits(width), rem(lane(sign, width, lanes, b, i), bits(width))), lane(sign, width, lanes, a, i))))
+roles rotate_right(sign implicit, width implicit, lanes implicit, a named, b named)
+extern popcount : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes)) -> (counts: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, counts, i), ones(bits(width), lane(sign, width, lanes, a, i))))
+roles popcount(sign implicit, width implicit, lanes implicit, a named)
+extern clz : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes)) -> (counts: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, counts, i), leading_zeros(bits(width), lane(sign, width, lanes, a, i))))
+roles clz(sign implicit, width implicit, lanes implicit, a named)
+extern ctz : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes)) -> (counts: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, counts, i), trailing_zeros(bits(width), lane(sign, width, lanes, a, i))))
+roles ctz(sign implicit, width implicit, lanes implicit, a named)
+extern bswap : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes)) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, result, i), reverse_digits(8, div(bits(width), 8), lane(sign, width, lanes, a, i))))
+roles bswap(sign implicit, width implicit, lanes implicit, a named)
+extern bitreverse : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes)) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, result, i), reverse_digits(1, bits(width), lane(sign, width, lanes, a, i))))
+roles bitreverse(sign implicit, width implicit, lanes implicit, a named)
+extern lt : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (mask: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, mask, i), mask_lane(width, int_before(value_of(sign, width, lane(sign, width, lanes, a, i)), value_of(sign, width, lane(sign, width, lanes, b, i))))))
+roles lt(sign implicit, width implicit, lanes implicit, a named, b named)
+extern eq : function (sign: const Sign, width: const Width, lanes: const Lanes, a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (mask: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, mask, i), mask_lane(width, nat_same(lane(sign, width, lanes, a, i), lane(sign, width, lanes, b, i)))))
+roles eq(sign implicit, width implicit, lanes implicit, a named, b named)
+extern select : function (mask_sign: const Sign, sign: const Sign, width: const Width, lanes: const Lanes, mask: Vector(mask_sign, width, lanes), a: Vector(sign, width, lanes), b: Vector(sign, width, lanes)) -> (result: Vector(sign, width, lanes), same: function (i: Nat, below: Lt(i, count(lanes))) -> Eq(Nat, lane(sign, width, lanes, result, i), pick(top_set(width, lane(mask_sign, width, lanes, mask, i)), lane(sign, width, lanes, a, i), lane(sign, width, lanes, b, i))))
+roles select(mask_sign implicit, sign implicit, width implicit, lanes implicit, mask named, a named, b named)
+sum_lanes erased : function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) -> Nat
+roles sum_lanes(sign implicit, width implicit, lanes implicit, v positional, k positional)
+sum_lanes = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) { match k as _ return Nat { Zero with (_: 0 Eq(Nat, k, Zero)) => 0, Succ(j) with (_: 0 Eq(Nat, k, Succ(j))) => add(lane(sign, width, lanes, v, j), sum_lanes(sign, width, lanes, v, j)), }; }
+bits_lanes erased : function (op: Bitwise, sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) -> Nat
+roles bits_lanes(op positional, sign implicit, width implicit, lanes implicit, v positional, k positional)
+bits_lanes = function (op: Bitwise, sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) { match k as _ return Nat { Zero with (_: 0 Eq(Nat, k, Zero)) => match op as _'1 return Nat { And with (_'1: 0 Eq(Bitwise, op, And)) => sub(pow2(bits(width)), 1), _ => 0, }, Succ(j) with (_: 0 Eq(Nat, k, Succ(j))) => bitwise(op, bits(width), bits_lanes(op, sign, width, lanes, v, j), lane(sign, width, lanes, v, j)), }; }
+least_lanes erased : function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) -> Int
+roles least_lanes(sign implicit, width implicit, lanes implicit, v positional, k positional)
+least_lanes = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) { match k as _ return Int { Zero with (_: 0 Eq(Nat, k, Zero)) => value_of(sign, width, lane(sign, width, lanes, v, 0)), Succ(j) with (_: 0 Eq(Nat, k, Succ(j))) => int_lesser(least_lanes(sign, width, lanes, v, j), value_of(sign, width, lane(sign, width, lanes, v, j))), }; }
+greatest_lanes erased : function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) -> Int
+roles greatest_lanes(sign implicit, width implicit, lanes implicit, v positional, k positional)
+greatest_lanes = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) { match k as _ return Int { Zero with (_: 0 Eq(Nat, k, Zero)) => value_of(sign, width, lane(sign, width, lanes, v, 0)), Succ(j) with (_: 0 Eq(Nat, k, Succ(j))) => int_greater(greatest_lanes(sign, width, lanes, v, j), value_of(sign, width, lane(sign, width, lanes, v, j))), }; }
+extern reduce_add : function (sign: const Sign, width: const Width, lanes: const Lanes, v: Vector(sign, width, lanes)) -> (sum: Integer(sign, width), same: Eq(Nat, pattern(sign, width, sum), rem(sum_lanes(sign, width, lanes, v, count(lanes)), pow2(bits(width)))))
+roles reduce_add(sign implicit, width implicit, lanes implicit, v named)
+extern reduce_and : function (sign: const Sign, width: const Width, lanes: const Lanes, v: Vector(sign, width, lanes)) -> (result: Integer(sign, width), same: Eq(Nat, pattern(sign, width, result), bits_lanes(And, sign, width, lanes, v, count(lanes))))
+roles reduce_and(sign implicit, width implicit, lanes implicit, v named)
+extern reduce_or : function (sign: const Sign, width: const Width, lanes: const Lanes, v: Vector(sign, width, lanes)) -> (result: Integer(sign, width), same: Eq(Nat, pattern(sign, width, result), bits_lanes(Or, sign, width, lanes, v, count(lanes))))
+roles reduce_or(sign implicit, width implicit, lanes implicit, v named)
+extern reduce_xor : function (sign: const Sign, width: const Width, lanes: const Lanes, v: Vector(sign, width, lanes)) -> (result: Integer(sign, width), same: Eq(Nat, pattern(sign, width, result), bits_lanes(Xor, sign, width, lanes, v, count(lanes))))
+roles reduce_xor(sign implicit, width implicit, lanes implicit, v named)
+extern reduce_min : function (sign: const Sign, width: const Width, lanes: const Lanes, v: Vector(sign, width, lanes)) -> (least: Integer(sign, width), same: Eq(Int, int(sign, width, least), least_lanes(sign, width, lanes, v, count(lanes))))
+roles reduce_min(sign implicit, width implicit, lanes implicit, v named)
+extern reduce_max : function (sign: const Sign, width: const Width, lanes: const Lanes, v: Vector(sign, width, lanes)) -> (greatest: Integer(sign, width), same: Eq(Int, int(sign, width, greatest), greatest_lanes(sign, width, lanes, v, count(lanes))))
+roles reduce_max(sign implicit, width implicit, lanes implicit, v named)
+roles Lanes.X2()
+roles Lanes.X4()
+roles Lanes.X8()
+roles Lanes.X16()
+roles Lanes.X32()
+roles Lanes.X64()

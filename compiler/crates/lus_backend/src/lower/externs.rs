@@ -154,6 +154,15 @@
 //! reads the type it goes from off its operand and the one it goes to off
 //! its result, and of its keys the sign of the type it goes to.
 //!
+//! **Vectors** (`lang.md` 2.11 and 5). Each operation of `simd.lus` is one
+//! row, generic in the sign, the width and the count of lanes, which are
+//! keys and nothing at the call. The vector type is read off the width and
+//! the count, and the sign chooses `min`, `max`, `shr`, `lt` and the folds of
+//! the order; `select` has two signs and reads neither. The operands are
+//! checked against that type, and the result is not read: what it states of
+//! each lane is erased, and costly to compare. A lane index is the `u64` the
+//! call gives.
+//!
 //! **Facts.** The product of `move_array` is not marked.
 
 use std::collections::BTreeMap;
@@ -175,11 +184,11 @@ use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout, VariadicWrong, no_layout};
 use crate::layout::Target;
 use crate::rir::build::{Body, BuildError, Builder, is_name};
-use crate::rir::verify::{crosses, holds_code, holds_float};
+use crate::rir::verify::{crosses, holds_code, holds_float, holds_vector};
 use crate::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FloatArith, FloatCompare,
-    FloatTest, FuncId, IntOp, Lay, LayoutId, Op, Order, Program, SignOp, SymbolId, Ty, UnaryOp,
-    ValueId, VariantId, WideOp, Wrap, is_c_scalar, passes_unpromoted,
+    FloatTest, FuncId, IntOp, Lay, LayoutId, Op, Order, Program, ReduceOp, SignOp, SymbolId, Ty,
+    UnaryOp, ValueId, VariantId, VectorTy, WideOp, Wrap, is_c_scalar, passes_unpromoted,
 };
 
 /// What an extern of the table lowers to: an instruction of `lang.md` 5, or
@@ -290,6 +299,150 @@ pub enum Row {
     Integer(IntegerRow),
     /// An operation of `floats.lus` on floats of either precision.
     Float(FloatOp),
+    /// An operation of `simd.lus` on vectors of any sign, width and count.
+    Vector(VectorRow),
+}
+
+/// The operations of `simd.lus`, each generic in the sign, the width and
+/// the count of lanes of its vectors (`lang.md` 2.15).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum VectorRow {
+    Splat,
+    Extract,
+    Insert,
+    AddWrap,
+    SubWrap,
+    MulWrap,
+    Min,
+    Max,
+    And,
+    Or,
+    Xor,
+    Not,
+    Shl,
+    Shr,
+    RotateLeft,
+    RotateRight,
+    Popcount,
+    Clz,
+    Ctz,
+    Bswap,
+    Bitreverse,
+    Lt,
+    Eq,
+    Select,
+    ReduceAdd,
+    ReduceAnd,
+    ReduceOr,
+    ReduceXor,
+    ReduceMin,
+    ReduceMax,
+}
+
+impl VectorRow {
+    /// Every operation, in the order of [`Known::SIMD`].
+    pub const ALL: [VectorRow; 30] = [
+        VectorRow::Splat,
+        VectorRow::Extract,
+        VectorRow::Insert,
+        VectorRow::AddWrap,
+        VectorRow::SubWrap,
+        VectorRow::MulWrap,
+        VectorRow::Min,
+        VectorRow::Max,
+        VectorRow::And,
+        VectorRow::Or,
+        VectorRow::Xor,
+        VectorRow::Not,
+        VectorRow::Shl,
+        VectorRow::Shr,
+        VectorRow::RotateLeft,
+        VectorRow::RotateRight,
+        VectorRow::Popcount,
+        VectorRow::Clz,
+        VectorRow::Ctz,
+        VectorRow::Bswap,
+        VectorRow::Bitreverse,
+        VectorRow::Lt,
+        VectorRow::Eq,
+        VectorRow::Select,
+        VectorRow::ReduceAdd,
+        VectorRow::ReduceAnd,
+        VectorRow::ReduceOr,
+        VectorRow::ReduceXor,
+        VectorRow::ReduceMin,
+        VectorRow::ReduceMax,
+    ];
+
+    /// The extern of `simd.lus` it is.
+    pub fn known(self) -> Known {
+        let at = VectorRow::ALL.iter().position(|row| *row == self);
+        at.and_then(|at| Known::SIMD.get(at).copied())
+            .unwrap_or(Known::SimdSplat)
+    }
+
+    /// What it computes, given whether its lanes are read signed.
+    fn shape(self, signed: bool) -> VectorShape {
+        fn pick<T>(signed: bool, unsigned: T, signed_op: T) -> T {
+            if signed { signed_op } else { unsigned }
+        }
+        match self {
+            VectorRow::Splat => VectorShape::Splat,
+            VectorRow::Extract => VectorShape::Extract,
+            VectorRow::Insert => VectorShape::Insert,
+            VectorRow::AddWrap => VectorShape::Int(IntOp::Add(Wrap::May)),
+            VectorRow::SubWrap => VectorShape::Int(IntOp::Sub(Wrap::May)),
+            VectorRow::MulWrap => VectorShape::Int(IntOp::Mul(Wrap::May)),
+            VectorRow::Min => VectorShape::Int(pick(signed, IntOp::MinUnsigned, IntOp::MinSigned)),
+            VectorRow::Max => VectorShape::Int(pick(signed, IntOp::MaxUnsigned, IntOp::MaxSigned)),
+            VectorRow::And => VectorShape::Int(IntOp::And),
+            VectorRow::Or => VectorShape::Int(IntOp::Or),
+            VectorRow::Xor => VectorShape::Int(IntOp::Xor),
+            VectorRow::Shl => VectorShape::Int(IntOp::ShiftLeft),
+            VectorRow::Shr => VectorShape::Int(pick(
+                signed,
+                IntOp::ShiftRightLogical,
+                IntOp::ShiftRightArithmetic,
+            )),
+            VectorRow::RotateLeft => VectorShape::Int(IntOp::RotateLeft),
+            VectorRow::RotateRight => VectorShape::Int(IntOp::RotateRight),
+            VectorRow::Not => VectorShape::Unary(UnaryOp::Not),
+            VectorRow::Popcount => VectorShape::Unary(UnaryOp::Popcount),
+            VectorRow::Clz => VectorShape::Unary(UnaryOp::LeadingZeros),
+            VectorRow::Ctz => VectorShape::Unary(UnaryOp::TrailingZeros),
+            VectorRow::Bswap => VectorShape::Unary(UnaryOp::SwapBytes),
+            VectorRow::Bitreverse => VectorShape::Unary(UnaryOp::ReverseBits),
+            VectorRow::Lt => {
+                VectorShape::Compare(pick(signed, Compare::LessUnsigned, Compare::LessSigned))
+            }
+            VectorRow::Eq => VectorShape::Compare(Compare::Equal),
+            VectorRow::Select => VectorShape::Select,
+            VectorRow::ReduceAdd => VectorShape::Reduce(ReduceOp::Add),
+            VectorRow::ReduceAnd => VectorShape::Reduce(ReduceOp::And),
+            VectorRow::ReduceOr => VectorShape::Reduce(ReduceOp::Or),
+            VectorRow::ReduceXor => VectorShape::Reduce(ReduceOp::Xor),
+            VectorRow::ReduceMin => {
+                VectorShape::Reduce(pick(signed, ReduceOp::MinUnsigned, ReduceOp::MinSigned))
+            }
+            VectorRow::ReduceMax => {
+                VectorShape::Reduce(pick(signed, ReduceOp::MaxUnsigned, ReduceOp::MaxSigned))
+            }
+        }
+    }
+}
+
+/// The kind of instruction an operation of `simd.lus` is, with the sign
+/// read into it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum VectorShape {
+    Splat,
+    Extract,
+    Insert,
+    Int(IntOp),
+    Unary(UnaryOp),
+    Compare(Compare),
+    Select,
+    Reduce(ReduceOp),
 }
 
 /// The operations of `machine.lus` that are generic in the sign and the
@@ -599,6 +752,11 @@ impl Row {
                 FloatOp::ALL
                     .into_iter()
                     .map(|op| (op.known(), Row::Float(op))),
+            )
+            .chain(
+                VectorRow::ALL
+                    .into_iter()
+                    .map(|row| (row.known(), Row::Vector(row))),
             )
     }
 }
@@ -1037,6 +1195,7 @@ impl Externs {
             },
             Row::Integer(row) => self.plan_integer(ask, row)?,
             Row::Float(op) => Kind::Float(self.plan_float(ask, op)?),
+            Row::Vector(row) => Kind::Vector(plan_vector(ask, row)?),
             Row::ThreadSpawn => Kind::Spawn(self.plan_spawn(ask)?),
             Row::ThreadJoin => {
                 let result = ask.element()?;
@@ -1574,6 +1733,16 @@ impl Externs {
             .any(|ctype| holds_float(program, *ctype))
         {
             return Err(LowerError::FloatToC {
+                origin: ask.call.origin,
+                declared: ask.call.extern_id,
+            });
+        }
+        if ctypes
+            .iter()
+            .chain(result.iter())
+            .any(|ctype| holds_vector(program, *ctype))
+        {
+            return Err(LowerError::VectorToC {
                 origin: ask.call.origin,
                 declared: ask.call.extern_id,
             });
@@ -2533,7 +2702,11 @@ impl Ask<'_, '_> {
         // A struct that crosses through a block is never taken apart into
         // its leaves, so it may have more than a struct lists.
         let fits = match held {
-            Some(_) => !holds_code(program, ctype) && !holds_float(program, ctype),
+            Some(_) => {
+                !holds_code(program, ctype)
+                    && !holds_float(program, ctype)
+                    && !holds_vector(program, ctype)
+            }
             None => crosses(program, ctype),
         };
         Ok(fits.then_some(Some((ctype, held))))
@@ -2690,10 +2863,73 @@ enum FloatPlan {
     ToFloat { from: Ty, signed: bool, to: Ty },
 }
 
+/// The plan of a row of `simd.lus`: the instruction its operation, the sign
+/// among its keys and the types of its operands choose. The width and the
+/// count are in the vector type of an operand or of the result, and the sign
+/// is the key of type `Sign`; `select` has two, the mask's and its
+/// operands', and reads neither (`lang.md` 2.15).
+fn plan_vector(ask: &mut Ask<'_, '_>, row: VectorRow) -> Result<VectorShapePlan, LowerError> {
+    let wrong = |ask: &Ask<'_, '_>| ask.internal("an operation on vectors of other operands");
+    // The vector type is read off the keys and not off the result, whose
+    // statement of each lane is costly to compare and says nothing of it.
+    let (signs, widths) = ask.integer_keys()?;
+    let mut counts = Vec::new();
+    for arg in ask.call.args {
+        if let Some(value) = &arg.value
+            && let Some(lanes) = lus_core::simd::lanes_at(ask.cx, value, 0)
+                .map_err(|_| ask.internal("a key of an operation on vectors is no value"))?
+        {
+            counts.push(lanes.count());
+        }
+    }
+    let (&[lane], &[count]) = (widths.as_slice(), counts.as_slice()) else {
+        return Err(wrong(ask));
+    };
+    let Some(ty) = VectorTy::new(lane, count) else {
+        return Err(wrong(ask));
+    };
+    let signed = match (row, signs.as_slice()) {
+        (VectorRow::Select, [_, _]) => false,
+        (_, [signed]) => *signed,
+        _ => return Err(wrong(ask)),
+    };
+    let shape = row.shape(signed);
+    let mut operands = Vec::new();
+    for (_, arg) in in_program(ask.call.args) {
+        let arg_ty = arg.ty.clone();
+        match ask.leaves_of(&arg_ty)?.as_slice() {
+            [one] => operands.push(*one),
+            _ => return Err(ask.internal("an operand of an operation on vectors is not one leaf")),
+        }
+    }
+    let whole = Ty::Vector(ty);
+    let takes: &[Ty] = match shape {
+        VectorShape::Splat => &[lane],
+        VectorShape::Extract => &[whole, Ty::I64],
+        VectorShape::Insert => &[whole, Ty::I64, lane],
+        VectorShape::Int(_) | VectorShape::Compare(_) => &[whole, whole],
+        VectorShape::Unary(_) | VectorShape::Reduce(_) => &[whole],
+        VectorShape::Select => &[whole, whole, whole],
+    };
+    if operands != takes {
+        return Err(wrong(ask));
+    }
+    Ok(VectorShapePlan { shape, ty })
+}
+
+/// The instruction an operation on vectors lowers to, and its vector type.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct VectorShapePlan {
+    shape: VectorShape,
+    ty: VectorTy,
+}
+
 /// The shapes of the plans. Each takes the binders in the program as its
 /// operands, in order, as its row says.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Kind {
+    /// One instruction on vectors.
+    Vector(VectorShapePlan),
     /// One instruction on floats.
     Float(FloatPlan),
     /// Whether two addresses are one.
@@ -2892,6 +3128,44 @@ impl Plan {
             Kind::Equal { dec } => {
                 let [a, b] = out.ones()?;
                 value(out.op(Op::Equal { a, b, dec: *dec })?)
+            }
+            Kind::Vector(VectorShapePlan { shape, ty }) => {
+                let ty = *ty;
+                let op = match *shape {
+                    VectorShape::Splat => {
+                        let [a] = out.ones()?;
+                        Op::Splat { ty, a }
+                    }
+                    VectorShape::Extract => {
+                        let [v, index] = out.ones()?;
+                        Op::Extract { ty, v, index }
+                    }
+                    VectorShape::Insert => {
+                        let [v, index, a] = out.ones()?;
+                        Op::Insert { ty, v, index, a }
+                    }
+                    VectorShape::Int(op) => {
+                        let [a, b] = out.ones()?;
+                        Op::VectorInt { op, ty, a, b }
+                    }
+                    VectorShape::Unary(op) => {
+                        let [a] = out.ones()?;
+                        Op::VectorUnary { op, ty, a }
+                    }
+                    VectorShape::Compare(op) => {
+                        let [a, b] = out.ones()?;
+                        Op::VectorCompare { op, ty, a, b }
+                    }
+                    VectorShape::Select => {
+                        let [mask, a, b] = out.ones()?;
+                        Op::VectorSelect { ty, mask, a, b }
+                    }
+                    VectorShape::Reduce(op) => {
+                        let [a] = out.ones()?;
+                        Op::VectorReduce { op, ty, a }
+                    }
+                };
+                value(out.op(op)?)
             }
             Kind::Float(plan) => {
                 let op = match *plan {

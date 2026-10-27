@@ -13,6 +13,7 @@ pub mod int;
 pub mod interp;
 pub mod parse;
 pub mod print;
+pub mod vector;
 pub mod verify;
 
 /// Makes one `NonZeroU32` newtype for each name it is given. The number is the
@@ -65,9 +66,10 @@ define_id! {
 }
 
 /// A runtime type: a machine integer of one of four widths, a float of one
-/// of two, a byte of memory, an address, a code address, or a variant. An integer has a width
-/// and no sign: the sign is in the instruction that reads it (`lang.md` 2.11
-/// and 5).
+/// of two, a vector of integers, a byte of memory, an address, a code
+/// address, or a variant. An integer has a width and no sign: the sign is in
+/// the instruction that reads it (`lang.md` 2.11 and 5). So has a lane of a
+/// vector.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum Ty {
     /// A 64 bit machine integer.
@@ -82,6 +84,8 @@ pub enum Ty {
     F32,
     /// A binary64 float of IEEE-754, `f64`: its bits are those of an `I64`.
     F64,
+    /// A vector: a count of lanes, each an integer of one width.
+    Vector(VectorTy),
     /// One byte of memory: a number, or one byte of an address (`lang.md`
     /// 2.10). Nothing computes with it; it is read, written, and turned into
     /// its number.
@@ -106,7 +110,9 @@ impl Ty {
             Ty::I16 => Some(16),
             Ty::I32 => Some(32),
             Ty::I64 => Some(64),
-            Ty::F32 | Ty::F64 | Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+            Ty::F32 | Ty::F64 | Ty::Vector(_) | Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => {
+                None
+            }
         }
     }
 
@@ -128,7 +134,9 @@ impl Ty {
             Ty::I16 => Some("i16"),
             Ty::I32 => Some("i32"),
             Ty::I64 => Some("i64"),
-            Ty::F32 | Ty::F64 | Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+            Ty::F32 | Ty::F64 | Ty::Vector(_) | Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => {
+                None
+            }
         }
     }
 
@@ -152,6 +160,105 @@ impl Ty {
         Ty::INTEGERS
             .into_iter()
             .find(|ty| ty.integer_text() == Some(text))
+    }
+
+    /// The vector type it is, or `None` for a type that is no vector.
+    pub fn vector(self) -> Option<VectorTy> {
+        match self {
+            Ty::Vector(vector) => Some(vector),
+            _ => None,
+        }
+    }
+}
+
+/// The type of a vector: `count` lanes, each an integer of the width of
+/// `lane`, with no space between them, lane 0 at the lowest address, and at
+/// an alignment of its size up to 16 bytes (`lang.md` 5). The count is a
+/// power of two from 2 to 64, so the size is one too and every target lays
+/// it out the same way.
+/// Nothing else can be made: [`VectorTy::new`] refuses it.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub struct VectorTy {
+    /// The bits of one lane: 8, 16, 32 or 64.
+    lane: u8,
+    /// How many lanes.
+    count: u8,
+}
+
+impl VectorTy {
+    /// The counts of lanes a vector may have.
+    pub const COUNTS: [u32; 6] = [2, 4, 8, 16, 32, 64];
+
+    /// The vector of `count` lanes of the integer type `lane`, or `None`
+    /// when `lane` is no integer or `count` is none of [`VectorTy::COUNTS`].
+    pub fn new(lane: Ty, count: u32) -> Option<VectorTy> {
+        let bits = u8::try_from(lane.bits()?).ok()?;
+        if !VectorTy::COUNTS.contains(&count) {
+            return None;
+        }
+        Some(VectorTy {
+            lane: bits,
+            count: u8::try_from(count).ok()?,
+        })
+    }
+
+    /// Every vector type, by lane from the narrowest, then by count.
+    pub fn all() -> impl Iterator<Item = VectorTy> {
+        Ty::INTEGERS.into_iter().flat_map(|lane| {
+            VectorTy::COUNTS
+                .into_iter()
+                .filter_map(move |count| VectorTy::new(lane, count))
+        })
+    }
+
+    /// The integer type of one lane.
+    pub fn lane(self) -> Ty {
+        Ty::of_bits(u32::from(self.lane)).unwrap_or(Ty::I64)
+    }
+
+    /// The bits of one lane.
+    pub fn lane_bits(self) -> u32 {
+        u32::from(self.lane)
+    }
+
+    /// How many lanes.
+    pub fn count(self) -> u32 {
+        u32::from(self.count)
+    }
+
+    /// The size in bytes.
+    pub fn size(self) -> u64 {
+        u64::from(self.count) * u64::from(self.lane / 8)
+    }
+
+    /// The alignment in bytes: the size, up to the 16 bytes `malloc` gives
+    /// on both targets, so a block of the heap holds any vector at its
+    /// alignment (`lang.md` 5).
+    pub fn align(self) -> u64 {
+        self.size().min(16)
+    }
+
+    /// How the text form writes it: the lane, `x` and the count, as `i32x4`.
+    pub fn text(self) -> String {
+        format!("i{}x{}", self.lane, self.count)
+    }
+
+    /// What a word of the text form says of a vector type: `None` when it
+    /// is not written as one, an integer type, `x` and digits; and the type,
+    /// or why there is none, when it is.
+    pub fn of_text(word: &str) -> Option<Result<VectorTy, String>> {
+        let (lane, count) = word.split_once('x')?;
+        let lane = Ty::of_integer_text(lane)?;
+        if count.is_empty() || !count.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let made = count
+            .parse::<u32>()
+            .ok()
+            .and_then(|count| VectorTy::new(lane, count));
+        Some(made.ok_or_else(|| {
+            format!("a vector has 2, 4, 8, 16, 32 or 64 lanes, and `{word}` has not")
+        }))
     }
 }
 
@@ -278,6 +385,28 @@ impl IntOp {
     /// The operation the text form writes so, if it is one.
     pub fn of_text(text: &str) -> Option<IntOp> {
         IntOp::ALL.into_iter().find(|op| op.text() == text)
+    }
+
+    /// True when it acts on each lane of two vectors: every operation but a
+    /// division, a remainder, and an `add`, a `sub` or a `mul` a proof says
+    /// does not wrap. A lane wraps, and no lane divides.
+    pub fn on_vectors(self) -> bool {
+        match self {
+            IntOp::Add(wrap) | IntOp::Sub(wrap) | IntOp::Mul(wrap) => wrap == Wrap::May,
+            IntOp::DivUnsigned | IntOp::DivSigned | IntOp::RemUnsigned | IntOp::RemSigned => false,
+            IntOp::And
+            | IntOp::Or
+            | IntOp::Xor
+            | IntOp::ShiftLeft
+            | IntOp::ShiftRightLogical
+            | IntOp::ShiftRightArithmetic
+            | IntOp::MinUnsigned
+            | IntOp::MinSigned
+            | IntOp::MaxUnsigned
+            | IntOp::MaxSigned
+            | IntOp::RotateLeft
+            | IntOp::RotateRight => true,
+        }
     }
 }
 
@@ -630,6 +759,76 @@ impl FloatCompare {
     }
 }
 
+/// What an [`Op::VectorReduce`] folds the lanes of a vector with. Each is
+/// associative and commutative, so the order of the lanes changes nothing.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum ReduceOp {
+    /// The sum, modulo two to the width.
+    Add,
+    /// Every lane `&`ed.
+    And,
+    /// Every lane `|`ed.
+    Or,
+    /// Every lane `^`ed.
+    Xor,
+    /// The least, read unsigned.
+    MinUnsigned,
+    /// The least, read signed.
+    MinSigned,
+    /// The greatest, read unsigned.
+    MaxUnsigned,
+    /// The greatest, read signed.
+    MaxSigned,
+}
+
+impl ReduceOp {
+    /// Every fold, in the order above.
+    pub const ALL: [ReduceOp; 8] = [
+        ReduceOp::Add,
+        ReduceOp::And,
+        ReduceOp::Or,
+        ReduceOp::Xor,
+        ReduceOp::MinUnsigned,
+        ReduceOp::MinSigned,
+        ReduceOp::MaxUnsigned,
+        ReduceOp::MaxSigned,
+    ];
+
+    /// How the text form writes it, which is how the name of its intrinsic
+    /// of LLVM does.
+    pub fn text(self) -> &'static str {
+        match self {
+            ReduceOp::Add => "add",
+            ReduceOp::And => "and",
+            ReduceOp::Or => "or",
+            ReduceOp::Xor => "xor",
+            ReduceOp::MinUnsigned => "umin",
+            ReduceOp::MinSigned => "smin",
+            ReduceOp::MaxUnsigned => "umax",
+            ReduceOp::MaxSigned => "smax",
+        }
+    }
+
+    /// The fold the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<ReduceOp> {
+        ReduceOp::ALL.into_iter().find(|op| op.text() == text)
+    }
+
+    /// The operation on two integers it folds with.
+    pub fn int_op(self) -> IntOp {
+        match self {
+            ReduceOp::Add => IntOp::Add(Wrap::May),
+            ReduceOp::And => IntOp::And,
+            ReduceOp::Or => IntOp::Or,
+            ReduceOp::Xor => IntOp::Xor,
+            ReduceOp::MinUnsigned => IntOp::MinUnsigned,
+            ReduceOp::MinSigned => IntOp::MinSigned,
+            ReduceOp::MaxUnsigned => IntOp::MaxUnsigned,
+            ReduceOp::MaxSigned => IntOp::MaxSigned,
+        }
+    }
+}
+
 /// The memory order of an atomic instruction: the orders of C11, and the
 /// order of an instruction over a sequential cell (`lang.md` 4.10).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -871,6 +1070,14 @@ pub enum Datum {
         ty: Ty,
         /// The bits.
         bits: u64,
+    },
+    /// A vector, as the bits of each lane, lane 0 first: nothing is set
+    /// above the width of a lane.
+    Vector {
+        /// The vector type.
+        ty: VectorTy,
+        /// The bits of each lane, one for each lane of `ty`.
+        lanes: Vec<u64>,
     },
     /// The null address.
     Null,
@@ -1115,6 +1322,14 @@ pub enum Op {
         /// The bits.
         bits: u64,
     },
+    /// A vector constant: the bits of each lane, lane 0 first, nothing set
+    /// above the width of a lane (`lang.md` 2.15).
+    ConstVector {
+        /// The vector type.
+        ty: VectorTy,
+        /// The bits of each lane, one for each lane of `ty`.
+        lanes: Vec<u64>,
+    },
     /// The null address.
     ConstNull,
     /// The address of a string constant.
@@ -1314,6 +1529,94 @@ pub enum Op {
         /// The float type of the result.
         to: Ty,
         /// The integer.
+        a: ValueId,
+    },
+    /// A vector whose every lane is `a`, an integer of its lane type.
+    Splat {
+        /// The vector type of the result.
+        ty: VectorTy,
+        /// The integer.
+        a: ValueId,
+    },
+    /// Lane `index` of a vector: an integer of its lane type. A proof says
+    /// the index, an `i64` read unsigned, is below the count of lanes.
+    Extract {
+        /// The vector type of `v`.
+        ty: VectorTy,
+        /// The vector.
+        v: ValueId,
+        /// The lane.
+        index: ValueId,
+    },
+    /// The vector `v` with lane `index` made `a`, and every other lane as it
+    /// was. A proof says the index is below the count of lanes.
+    Insert {
+        /// The vector type of `v` and of the result.
+        ty: VectorTy,
+        /// The vector.
+        v: ValueId,
+        /// The lane, an `i64`.
+        index: ValueId,
+        /// The integer that lane becomes.
+        a: ValueId,
+    },
+    /// One operation on each pair of lanes of two vectors of the type `ty`:
+    /// what [`Op::Int`] computes of two integers, for an op that
+    /// [`IntOp::on_vectors`]. A shift has a proof that the count of each
+    /// lane is below the width.
+    VectorInt {
+        /// What is computed.
+        op: IntOp,
+        /// The vector type of both operands and of the result.
+        ty: VectorTy,
+        /// The left operand.
+        a: ValueId,
+        /// The right operand.
+        b: ValueId,
+    },
+    /// One operation on each lane of a vector of the type `ty`: what
+    /// [`Op::IntUnary`] computes of one integer.
+    VectorUnary {
+        /// What is computed.
+        op: UnaryOp,
+        /// The vector type of the operand and of the result.
+        ty: VectorTy,
+        /// The operand.
+        a: ValueId,
+    },
+    /// A comparison of each pair of lanes of two vectors of the type `ty`:
+    /// a mask of that type, each lane all ones where it holds and zero where
+    /// it does not.
+    VectorCompare {
+        /// What is asked.
+        op: Compare,
+        /// The vector type of both operands and of the mask.
+        ty: VectorTy,
+        /// The left operand.
+        a: ValueId,
+        /// The right operand.
+        b: ValueId,
+    },
+    /// Each lane of `a` where the top bit of that lane of `mask` is set, and
+    /// of `b` where it is clear.
+    VectorSelect {
+        /// The vector type of the mask, of both operands and of the result.
+        ty: VectorTy,
+        /// The mask.
+        mask: ValueId,
+        /// What a set lane picks.
+        a: ValueId,
+        /// What a clear lane picks.
+        b: ValueId,
+    },
+    /// The lanes of a vector of the type `ty` folded into one integer of
+    /// its lane type.
+    VectorReduce {
+        /// What they are folded with.
+        op: ReduceOp,
+        /// The vector type of the operand.
+        ty: VectorTy,
+        /// The vector.
         a: ValueId,
     },
     /// Makes a variant value from the leaves of one constructor.
@@ -2028,6 +2331,14 @@ impl Program {
                 one(*to)
             }
             Op::FloatSign { ty, .. } | Op::FloatArith { ty, .. } => one(*ty),
+            Op::ConstVector { ty, .. }
+            | Op::Splat { ty, .. }
+            | Op::Insert { ty, .. }
+            | Op::VectorInt { ty, .. }
+            | Op::VectorUnary { ty, .. }
+            | Op::VectorCompare { ty, .. }
+            | Op::VectorSelect { ty, .. } => one(Ty::Vector(*ty)),
+            Op::Extract { ty, .. } | Op::VectorReduce { ty, .. } => one(ty.lane()),
             Op::FloatTest { dec, .. } | Op::FloatCompare { dec, .. } => one(Ty::Variant(*dec)),
             Op::ConstNull | Op::ConstString(_) | Op::ConstData(_) | Op::ConstDeclared(_) => {
                 one(Ty::Ptr)

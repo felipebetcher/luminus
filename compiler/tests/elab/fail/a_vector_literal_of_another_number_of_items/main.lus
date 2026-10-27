@@ -1,0 +1,19 @@
+// A vector literal has one item per lane (lang.md 2.10): fewer or more is a
+// mismatch that names both counts, and `[e; n]` builds no vector.
+
+(u32x4, u8x16) = std.simd;
+
+short = function () -> u32x4 {
+    v: u32x4 = [1, 2, 3];   //~ ERROR LUS2001
+    v
+};
+
+long = function () -> u8x16 {
+    v: u8x16 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];   //~ ERROR LUS2001
+    v
+};
+
+repeat = function () -> u32x4 {
+    v: u32x4 = [1; 4];   //~ ERROR LUS2001
+    v
+};

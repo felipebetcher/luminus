@@ -341,6 +341,47 @@ Print Assumptions rounding.quotient_outcome_spec.
 Print Assumptions rounding.fused_outcome_spec.
 Print Assumptions rounding.root_outcome_spec.
 
+(** The vectors of machine integers, of [std/simd.lus]. *)
+From luminus Require simd.
+Print Assumptions simd.lane_bound.
+Print Assumptions simd.vector_inj.
+Print Assumptions simd.vector_splat_spec.
+Print Assumptions simd.vector_extract_spec.
+Print Assumptions simd.vector_insert_spec.
+Print Assumptions simd.vector_add_wrap_spec.
+Print Assumptions simd.vector_sub_wrap_spec.
+Print Assumptions simd.vector_mul_wrap_spec.
+Print Assumptions simd.vector_min_spec.
+Print Assumptions simd.vector_max_spec.
+Print Assumptions simd.vector_and_spec.
+Print Assumptions simd.vector_or_spec.
+Print Assumptions simd.vector_xor_spec.
+Print Assumptions simd.vector_not_spec.
+Print Assumptions simd.vector_shl_spec.
+Print Assumptions simd.vector_shr_spec.
+Print Assumptions simd.vector_rotate_left_spec.
+Print Assumptions simd.vector_rotate_right_spec.
+Print Assumptions simd.vector_popcount_spec.
+Print Assumptions simd.vector_clz_spec.
+Print Assumptions simd.vector_ctz_spec.
+Print Assumptions simd.vector_bswap_spec.
+Print Assumptions simd.vector_bitreverse_spec.
+Print Assumptions simd.vector_lt_spec.
+Print Assumptions simd.vector_eq_spec.
+Print Assumptions simd.vector_select_spec.
+Print Assumptions simd.vector_reduce_add_spec.
+Print Assumptions simd.vector_reduce_and_spec.
+Print Assumptions simd.vector_reduce_or_spec.
+Print Assumptions simd.vector_reduce_xor_spec.
+Print Assumptions simd.vector_reduce_min_spec.
+Print Assumptions simd.vector_reduce_max_spec.
+Print Assumptions simd.value_of_pattern.
+Print Assumptions simd.pattern_inj.
+Print Assumptions simd.int_floor_div.
+Print Assumptions simd.top_set_high.
+Print Assumptions simd.vector_bytes_length.
+Print Assumptions simd.vector_bytes_digits.
+
 (** The bytes of an integer, of [std/bytes.lus]. *)
 Print Assumptions widths.nat_low_byte.
 Print Assumptions widths.bytes_from_numbers.

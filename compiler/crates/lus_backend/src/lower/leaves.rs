@@ -114,7 +114,7 @@ use super::types::{TypeKeys, free_levels};
 use super::{NoLayout, TypeKey};
 use crate::layout::{LayoutError, Target, lay_alone};
 use crate::rir::build::{BuildError, Builder};
-use crate::rir::{CtorDef, Lay, LayoutId, MOST_LEAVES, Ty, VariantId};
+use crate::rir::{CtorDef, Lay, LayoutId, MOST_LEAVES, Ty, VariantId, VectorTy};
 
 /// How many types may be nested inside one another, by value, while the
 /// leaves of one are computed. A type whose former comes back at a larger
@@ -194,6 +194,9 @@ pub enum Declared {
     Integer,
     /// `Float(precision)` of `floats.lus`, the former of `f32` and `f64`.
     Float,
+    /// `Vector(sign, width, lanes)` of `simd.lus`: lanes of one integer
+    /// type side by side.
+    Vector,
     /// `Byte` of `bytes.lus`: one byte of memory, a number or a piece of an
     /// address.
     Byte,
@@ -205,12 +208,13 @@ pub enum Declared {
 impl Declared {
     /// Every declared type of the table, each with the global the library
     /// declared it as, when it did.
-    pub fn all(cx: &Cx) -> [(Declared, Option<GlobalId>); 5] {
+    pub fn all(cx: &Cx) -> [(Declared, Option<GlobalId>); 6] {
         let builtins = cx.signature().builtins();
         [
             (Declared::Thread, builtins.global(Known::ThreadsThread)),
             (Declared::Integer, builtins.global(Known::MachineInteger)),
             (Declared::Float, builtins.global(Known::FloatsFloat)),
+            (Declared::Vector, builtins.global(Known::SimdVector)),
             (Declared::Byte, builtins.global(Known::PreludeByte)),
             (Declared::Unaligned, builtins.global(Known::BytesUnaligned)),
         ]
@@ -299,8 +303,9 @@ pub struct Leaves {
 struct Stacked {
     /// Its former, or `None` for a tuple type.
     former: Option<TypeConId>,
-    /// Its key.
-    key: TypeKey,
+    /// Its key, or `None` for a tuple type, which is walked again where it
+    /// is met.
+    key: Option<TypeKey>,
     /// The key of each parameter of its former that is a `Type` or a family,
     /// and `None` at every other parameter.
     args: Vec<Option<TypeKey>>,
@@ -506,8 +511,13 @@ impl Leaves {
             Err(error) => return Err(error),
         }
         let forced = force(ask.cx, record.clone())?;
-        let key = self.key_of(&mut ask, depth, &forced)?;
-        let table = match self.indices.get(&key) {
+        // A tuple type has no key, as [`Leaves::walk`] says, and its table
+        // is made again.
+        let key = match forced {
+            Value::TupleTy(..) => None,
+            _ => Some(self.key_of(&mut ask, depth, &forced)?),
+        };
+        let table = match key.and_then(|key| self.indices.get(&key)) {
             Some(table) => table.clone(),
             None => {
                 let Shape::Record {
@@ -522,7 +532,9 @@ impl Leaves {
                 let members = self.members::<AskLay>(&mut ask, depth, &fields);
                 self.stack.pop();
                 let table = numbered(&members?);
-                self.indices.insert(key, table.clone());
+                if let Some(key) = key {
+                    self.indices.insert(key, table.clone());
+                }
                 table
             }
         };
@@ -645,6 +657,16 @@ impl Leaves {
         if let Some(why) = stuck(ask, depth, &forced)? {
             return Err(why.into());
         }
+        // A tuple type is its fields, each walked and kept by its own key,
+        // and holds itself only through a type with a former. It has no key:
+        // its key would be compared with every other by conversion, and the
+        // statement of a field of class `0`, which no layout reads, can cost
+        // more to tell apart from another than the whole walk does.
+        if matches!(forced, Value::TupleTy(..)) {
+            return self
+                .compute::<A>(ask, depth, &forced, None)
+                .and_then(|found| A::fits(self, &found).map(|()| found));
+        }
         let key = self.key_of(ask, depth, &forced)?;
         if let Some(found) = A::kept(self).get(&key) {
             return Ok(found.clone());
@@ -654,7 +676,7 @@ impl Leaves {
         }
         let outermost = self.stack.is_empty();
         let result = self
-            .compute::<A>(ask, depth, &forced, key)
+            .compute::<A>(ask, depth, &forced, Some(key))
             .and_then(|found| A::fits(self, &found).map(|()| found));
         match &result {
             Ok(found) => {
@@ -677,7 +699,7 @@ impl Leaves {
         ask: &mut Ask<'_>,
         depth: Lvl,
         forced: &Value,
-        key: TypeKey,
+        key: Option<TypeKey>,
     ) -> Result<A::Out, LeafError> {
         let plain = Stacked {
             former: None,
@@ -736,7 +758,7 @@ impl Leaves {
         &mut self,
         ask: &Ask<'_>,
         former: Option<TypeConId>,
-        key: TypeKey,
+        key: Option<TypeKey>,
         args: Vec<Option<TypeKey>>,
     ) -> Result<(), LeafError> {
         if let Some(former) = former {
@@ -838,6 +860,10 @@ impl Leaves {
                     Some(Declared::Float) => {
                         let ty = float_of_key(ask, spine)?;
                         return Ok(Shape::Scalar(ty, LeafFact::None));
+                    }
+                    Some(Declared::Vector) => {
+                        let ty = vector_of_keys(ask, forced)?;
+                        return Ok(Shape::Scalar(Ty::Vector(ty), LeafFact::None));
                     }
                     Some(Declared::Byte) => return Ok(Shape::Scalar(Ty::Byte, LeafFact::None)),
                     Some(Declared::Unaligned) => {
@@ -1189,6 +1215,7 @@ impl Leaves {
             Ty::I32 => "i32".to_string(),
             Ty::F32 => "f32".to_string(),
             Ty::F64 => "f64".to_string(),
+            Ty::Vector(vector) => vector.text(),
             Ty::Byte => "byte".to_string(),
             Ty::Ptr => "ptr".to_string(),
             Ty::Code => "code".to_string(),
@@ -1843,6 +1870,24 @@ fn float_of_key(ask: &mut Ask<'_>, spine: &[Elim]) -> Result<Ty, LeafError> {
         Some(lus_core::float::Precision::Double) => Ok(Ty::F64),
         None => Err(LeafError::Internal(
             "a float type whose precision is not closed at its instance",
+        )),
+    }
+}
+
+/// The runtime type of a vector type of `simd.lus`, whose width and count
+/// are closed at its instance, since they are keys there (`lang.md` 2.15 and
+/// 5). Its sign is in the instructions that read it, as an integer's is.
+fn vector_of_keys(ask: &mut Ask<'_>, forced: &Value) -> Result<VectorTy, LeafError> {
+    match lus_core::simd::vector_at(ask.cx, forced, 0)? {
+        lus_core::simd::Vector::Closed(shape) => {
+            let lane = Ty::of_bits(shape.width.bytes() * 8);
+            lane.and_then(|lane| VectorTy::new(lane, shape.lanes.count()))
+                .ok_or(LeafError::Internal(
+                    "a vector type the runtime IR has no type of",
+                ))
+        }
+        _ => Err(LeafError::Internal(
+            "a vector type whose width or count is not closed at its instance",
         )),
     }
 }

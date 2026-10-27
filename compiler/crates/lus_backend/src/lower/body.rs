@@ -140,11 +140,12 @@ use crate::layout::{Layouts, Target};
 use crate::rir::build::{Body, BuildError};
 use crate::rir::{
     BlockId, DataId, Datum, End, FuncId, FunctionFacts, Lay, LayoutId, MOST_LEAVES, Op, Program,
-    SymbolId, Ty, ValueId,
+    SymbolId, Ty, ValueId, VectorTy,
 };
 
 mod constant;
 pub(super) mod memory;
+mod vector;
 
 use memory::{Block, Fields, HeldParts, LeafPaths, Part, Repeat, SlotPlan};
 
@@ -2517,14 +2518,20 @@ impl<'a> Lowering<'a> {
             }
             Term::Global(global) => self.mention_global(w, term, global, tail, rec),
             Term::Ctor(ctor) => self.ctor(w, term, ctor, Range::empty(), tail, rec),
-            Term::App(head, args) => self.app(w, term, head, args, tail, rec),
+            Term::App(head, args) => match self.vector_constant(w.leaves, term, origin)? {
+                Some((ty, lanes)) => self.vector_value(w, ty, lanes, tail, origin),
+                None => self.app(w, term, head, args, tail, rec),
+            },
             Term::Lam(..) => {
                 let leaves = self.closure_value(w, term, rec)?;
                 self.finish_value(w, tail, leaves, origin)
             }
             Term::Let(id) => self.lower_let(w, id, origin, tail, rec),
             Term::Tuple(ty, fields) => self.tuple(w, ty, fields, origin, tail, rec),
-            Term::Proj(base, field, _) => self.proj(w, base, field, origin, tail, rec),
+            Term::Proj(base, field, _) => match self.vector_constant(w.leaves, term, origin)? {
+                Some((ty, lanes)) => self.vector_value(w, ty, lanes, tail, origin),
+                None => self.proj(w, base, field, origin, tail, rec),
+            },
             Term::Match(id) => self.lower_match(w, id, origin, tail, rec),
             Term::Fix(id) => self.fix(w, term, id, None, tail, rec),
             // The checker computed the term: its value form is what runs
@@ -2537,6 +2544,20 @@ impl<'a> Lowering<'a> {
                 "a term with no runtime form in a runtime position",
             )),
         }
+    }
+
+    /// A vector constant, one constant and not the calls it is written
+    /// with (`lang.md` 2.15).
+    fn vector_value(
+        &mut self,
+        w: &mut Walk<'_>,
+        ty: VectorTy,
+        lanes: Vec<u64>,
+        tail: Tail,
+        origin: Origin,
+    ) -> Result<Vec<ValueId>, LowerError> {
+        let leaves = w.one(Op::ConstVector { ty, lanes }, origin)?;
+        self.finish_value(w, tail, leaves, origin)
     }
 
     /// The value form a term closed over the keys of the instance is lowered
@@ -5935,6 +5956,7 @@ fn reads_only(op: &Op) -> bool {
         op,
         Op::ConstI64(_)
             | Op::Const { .. }
+            | Op::ConstVector { .. }
             | Op::ConstNull
             | Op::ConstString(_)
             | Op::ConstData(_)

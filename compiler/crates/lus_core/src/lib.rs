@@ -26,6 +26,7 @@ pub mod part;
 pub mod print;
 pub mod quote;
 pub mod signature;
+pub mod simd;
 pub mod store;
 pub mod strict;
 pub mod term;

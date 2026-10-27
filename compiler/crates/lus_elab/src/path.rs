@@ -419,7 +419,7 @@ pub(crate) fn the_one_constructor(ctx: &Ctx, type_con: TypeConId) -> Option<Ctor
 /// The term of a path. The base of a `Proj` is always a path, so a base that
 /// is anything else is bound by a `Let` with no surface name first, as a
 /// a scrutinee is.
-fn projection(
+pub(crate) fn projection(
     ctx: &mut Ctx,
     origin: Origin,
     base: TermId,

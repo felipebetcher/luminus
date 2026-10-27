@@ -247,7 +247,7 @@ fn value_for_content(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<ForC
 
 /// The two literals of a list or an array (`lang.md` 2.11).
 #[derive(Clone, Copy)]
-enum Literal {
+pub(crate) enum Literal {
     /// `[a, b]`, and `[]`.
     Items(lus_syntax::ast::Range<ExprId>),
     /// `[e; n]`.
@@ -276,6 +276,11 @@ fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -
         ));
     }
     let forced = ctx.force(expected)?;
+    // Where a vector is expected the literal builds one, a lane per item
+    // (`lang.md` 2.10).
+    if let Some(term) = crate::vector::check_literal(ctx, expr, literal, &forced, expected)? {
+        return Ok(term);
+    }
     // An array in an erased position is the list of the contents of its
     // cells (`lang.md` 2.10): its literal there is a literal of that list.
     if let Some((cells, len)) = crate::memory::content_of_array(ctx, &forced)? {

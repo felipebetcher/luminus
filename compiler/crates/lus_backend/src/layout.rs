@@ -9,7 +9,7 @@
 
 use crate::rir::{
     CtorDef, DataDef, DataId, Datum, DeclaredId, FuncId, Lay, LayoutId, Program, StringId, Ty,
-    VariantId,
+    VariantId, VectorTy,
 };
 
 /// How deep the leaves of one constructor are looked for inside the structs
@@ -50,8 +50,17 @@ impl Target {
     /// The size and alignment of one scalar, or `None` for a variant, whose
     /// layout needs the program. An integer and a float have their width,
     /// and the alignment of each is its size on both targets (`lang.md` 5).
+    /// A vector is its lanes with no space between them, at an alignment of
+    /// its size up to 16 bytes, which `malloc` gives on both targets. Every
+    /// access of one writes that alignment, which is below LLVM's natural
+    /// alignment of a vector of more than 16 bytes, and an access that says
+    /// less than the natural alignment is one LLVM lowers as such.
     pub fn scalar(self, ty: Ty) -> Option<SizeAlign> {
         let (arm64_apple, x86_64_linux) = match ty {
+            Ty::Vector(vector) => {
+                let found = SizeAlign::new(vector.size(), vector.align());
+                (found, found)
+            }
             Ty::I64 | Ty::F64 => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
             Ty::I32 | Ty::F32 => (SizeAlign::new(4, 4), SizeAlign::new(4, 4)),
             Ty::I16 => (SizeAlign::new(2, 2), SizeAlign::new(2, 2)),
@@ -366,12 +375,14 @@ pub fn lay_alone(program: &Program, target: Target, lay: &Lay) -> Result<SizeAli
 }
 
 /// One scalar of a constant as it sits in read-only static data.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Scalar {
     /// A machine word: a number, or the tag of a variant.
     Word(u64),
     /// An integer of another width, as its bits.
     Int(Ty, u64),
+    /// A vector, as the bits of each lane, lane 0 first.
+    Vector(VectorTy, Vec<u64>),
     /// The null address.
     Null,
     /// The address of a string constant.
@@ -391,10 +402,11 @@ pub enum Scalar {
 
 impl Scalar {
     /// The runtime type the scalar is held at.
-    pub fn ty(self) -> Ty {
+    pub fn ty(&self) -> Ty {
         match self {
             Scalar::Word(_) => Ty::I64,
-            Scalar::Int(ty, _) => ty,
+            Scalar::Int(ty, _) => *ty,
+            Scalar::Vector(ty, _) => Ty::Vector(*ty),
             Scalar::Null
             | Scalar::String(_)
             | Scalar::Data(_)
@@ -514,6 +526,10 @@ impl Layouts {
                     }
                     Datum::Int { ty, bits } => {
                         out.push((at, Scalar::Int(*ty, *bits)));
+                        continue;
+                    }
+                    Datum::Vector { ty, lanes } => {
+                        out.push((at, Scalar::Vector(*ty, lanes.clone())));
                         continue;
                     }
                     Datum::Null => {

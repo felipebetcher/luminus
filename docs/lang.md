@@ -3425,6 +3425,106 @@ bounds of the digits `round_magnitude` keeps (`scaled_high`, `scaled_low`),
 the value of the bits it gives (`magnitude_value`), and that one ratio is
 one rounding (`magnitude_ratio`, `round_fraction_ratio`).
 
+**Vectors.** A vector is a fixed count of lanes, each a machine integer of one
+sign and one width, acted on all at once. The vector types are one declared
+former of `simd.lus`, of class `*`, in the backend's table, which a program
+reaches by a path, `std.simd`:
+
+```
+pub Lanes = 0 type { pub X2, pub X4, pub X8, pub X16, pub X32, pub X64 };
+pub extern Vector: function (sign: Sign, width: Width, lanes: Lanes) -> * Type;
+pub u32x4 = Vector(.Unsigned, .W32, .X4);
+```
+
+`count(lanes)` is 2, 4, 8, 16, 32 or 64. `simd.lus` names the sixteen types of
+128 and of 256 bits, `u8x16` to `i64x2` and `u8x32` to `i64x4`; every other
+`Vector` is written whole. A vector is `count(lanes)` integers with no space
+between them, lane 0 at the lowest address, aligned to the lesser of its
+size and 16 bytes (section 5).
+
+The checker reads a vector through its lanes. `lane(v, i)` is the number the
+bits of lane `i` spell, `pattern` of the integer in it: a `Nat` below `pow2` of
+the width, by `lane_bound`, and 0 past the last lane. It exists only in erased
+positions, as `nat(x)` does. Two vectors of the same lanes below the count are
+one vector, by `vector_inj`. `vector_bits(v, count(lanes))` is the lanes as one
+number, lane `i` times `pow2(mul(bits(width), i))`, and its digits are the
+bytes of the vector (section 2.10). A vector is made by `splat` and `insert`,
+by a vector literal, or read from a cell.
+
+**A vector literal.** Where a `Vector(sign, width, lanes)` is expected, a list
+literal builds a vector, one item per lane:
+
+```
+v: u32x4 = [10, 20, 30, 40];
+```
+
+It has exactly `count(lanes)` items, each a value of the lane type,
+`Integer(sign, width)`, and its lane `i` is its item `i`. It is the vector
+that `splat` of item 0 builds, then `insert` of item `i` at lane `i` for each
+`i` from 1 up, in order: here `insert(v = insert(v = insert(v = splat(x =
+10).v, i = 1, x = 20).result, i = 2, x = 30).result, i = 3, x = 40).result`,
+each `inside` decided. Where an item is not closed it runs as those calls
+run, and its items are values in the program, computed in order. Where every
+item is an integer literal it is a value form, a vector constant, and where
+every item is closed the checker computes it to one (section 2.15). The sign, the width and the count
+are those of the expected type, and each is closed there. A literal of
+another number of items is a type mismatch that names both counts (LUS2001),
+and so is `[e; n]`, which builds no vector: `splat(x = e)` gives every lane
+`e`. An item that is no value of the lane type is the mismatch of that item.
+A vector literal only builds a vector: no operator takes one (section 2.12).
+
+`lane` computes on what `splat` and `insert` give, at a closed index below
+the count, by their statements: `lane(splat(x).v, i)` is `pattern(x)`, and
+`lane(insert(v, k, x, inside).result, i)` is `pattern(x)` where `i` is
+`nat(k)` and `lane(v, i)` where it is not, with `nat(k)` closed. At an index
+that is not closed, at the count or past it, `lane` is stuck, as neither
+statement speaks of it. So the lanes of a vector literal compute: with `v`
+above, `lane(v, 2)` is `30`, and `Eq(lane(v, 2), 30)` holds by `.Refl`.
+
+Every operation is an extern of `simd.lus`, each one instruction or intrinsic
+(section 5), declared once for every vector type: the sign, the width and the
+count are keys, found from the type of a vector operand. Each states its result
+lane by lane, as a function of the form `function (i: Nat, below: Lt(i,
+count(lanes))) -> P(i)`. Its `P(i)` is the statement of the scalar operation
+of `machine.lus` on lane `i`, over the same functions of `Nat` and `Int`, so a
+proof of a vector rests on one statement whatever the count. Below, `l(v)` is
+`lane(v, i)`, `w` is `bits(width)`, and `val(p)` is `value_of(sign, width, p)`,
+the value of the bits `p` at the sign: `p` on an unsigned type and `p` less
+`pow2(w)` on a signed one where the top bit is set:
+
+| Extern | What lane `i` of the result is |
+|---|---|
+| `splat(x)` | `pattern(x)`, in every lane |
+| `extract(v, i, inside)` | the integer `x` with `Eq(pattern(x), lane(v, nat(i)))`, given `Lt(nat(i), count(lanes))` |
+| `insert(v, i, x, inside)` | `pattern(x)` at `nat(i)`, `l(v)` at every other lane |
+| `add_wrap`, `sub_wrap`, `mul_wrap` | `rem(add(l(a), l(b)), pow2(w))`, and so of the difference and the product, as the scalar forms |
+| `min`, `max` | `val` of it is `int_lesser(val(l(a)), val(l(b)))`, or `int_greater` |
+| `and`, `or`, `xor` | `bitwise(.And, w, l(a), l(b))`, and so of `.Or` and `.Xor` |
+| `not(a)` | `sub(sub(pow2(w), 1), l(a))` |
+| `shl(a, b, shifts)`, `shr(a, b, shifts)` | `rem(mul(l(a), pow2(l(b))), pow2(w))`; `val` of it is `int_floor(val(l(a)), pow2(l(b)))`. Each owes `Lt(l(b), w)` of every lane |
+| `rotate_left`, `rotate_right` | `rotation(w, rem(l(b), w), l(a))`, and of `sub(w, rem(l(b), w))` |
+| `popcount`, `clz`, `ctz` | `ones(w, l(a))`, `leading_zeros(w, l(a))`, `trailing_zeros(w, l(a))` |
+| `bswap`, `bitreverse` | `reverse_digits(8, div(w, 8), l(a))`, `reverse_digits(1, w, l(a))` |
+| `lt(a, b)`, `eq(a, b)` | `mask_lane(width, int_before(val(l(a)), val(l(b))))`, `mask_lane(width, nat_same(l(a), l(b)))` |
+| `select(mask, a, b)` | `pick(top_set(width, l(mask)), l(a), l(b))` |
+
+A comparison gives a mask: a vector of the type of its operands, each lane all
+ones where the comparison holds and zero where it does not. `select` reads the
+top bit of each lane of its mask, which may have the other sign. A reduction
+gives one integer of the lanes, folded from lane 0:
+
+| Extern | What it gives |
+|---|---|
+| `reduce_add(v)` | `(sum, same)` with `Eq(pattern(sum), rem(sum_lanes(v, count(lanes)), pow2(w)))` |
+| `reduce_and(v)`, `reduce_or(v)`, `reduce_xor(v)` | `Eq(pattern(result), bits_lanes(.And, v, count(lanes)))`, and so of `.Or` and `.Xor` |
+| `reduce_min(v)`, `reduce_max(v)` | `Eq(int(least), least_lanes(v, count(lanes)))`, and `greatest_lanes` |
+
+A vector in a cell, a `Ref(Vector(sign, width, lanes))`, is read and written
+as any value of class `*` (section 4.6): one load or one store, at the
+alignment of the vector, which the type of the address says. There is no division
+of lanes, no shuffle, and no read of lanes at addresses that the program
+computes one by one. A vector never crosses to C (section 5).
+
 **Parts.** `Part` is the positive rationals, a type of class `0` of
 `memory.lus` that is data: the continued fraction of the rational, so that each
 rational has one spelling and two equal parts are one value.
@@ -3979,7 +4079,8 @@ nobody writes or frees them (section 4.6). So `puts(text = "hello")` names no
 access.
 
 **Lists and arrays.** `[a, b, c]` is a literal of `List(T)` or of `Array(T,
-3)`, by the expected type, and `[]` is the empty one. `[e; n]` is `n` copies of
+3)`, by the expected type, and `[]` is the empty one. Where a `Vector` is
+expected, a list literal is a vector literal (section 2.10). `[e; n]` is `n` copies of
 `e`, which is `replicate(n, e)`. `e` has to be of class `*`, or `.Uninit`: an
 `e` of class `1` is a usage error, `e` used `n` times (LUS4001). With no
 expected type the error is "cannot infer the type of `[1, 2]`". `[a, ..rest]`
@@ -4593,7 +4694,7 @@ that runs, and what the program computes never reaches the checker.
 
 **Value forms, and what is closed.** A **value form** is a literal, a float
 literal, `from_bits` of an integer literal or the field `x` of it (section
-2.11), a string, a
+2.11), a vector literal of integer literals (below), a string, a
 constructor or a tuple applied to value forms with its erased fields dropped,
 an array literal `[a, b]` or `[e; n]` of value forms, which is the value form
 of an `Array(T, n)` and its only one (section 2.10), a
@@ -4608,6 +4709,25 @@ index is a number the checker knows, inside the array, as `index` owes
 (section 2.10). The address is then `at_cell(table.ref, 3)`
 itself: no call of `index` is made, nothing is bound and nothing runs. Two
 mentions of one such address are one address by computation.
+
+A vector literal whose items are all closed is a value form, a vector
+constant, as a float literal is one. Its value form is read as it is written:
+`splat(sign, width, lanes, x).v`, and `insert(sign, width, lanes, v, i, x,
+inside).result` with `v` a value form of the same keys, where the keys are
+constructors, each `x` is an integer literal of the lane type, `i` is a
+`usize` literal below the count and `inside` is any proof. A literal of
+integer literals is that term (section 2.10), and a call the program writes
+of that form is the same term. A literal whose items are closed but not all
+literals computes to it: `const`, a key and a top-level definition of a
+vector type take it, so `ones: u32x4 = [1, 1, 1, 1];` is a constant, and in
+code that runs `[n + 1, 2, 3, 4]`, with `n` a key, is a closed computation
+(below). On closed operands `splat` and `insert` are no externs with no
+equation: each gives a value form, as `from_bits` does. Code that runs
+receives a vector constant as one constant vector, and `.ref` of a constant
+of a vector type is the address of that vector in read-only static data. A
+literal with an item that is not closed is the calls of `splat` and
+`insert`, which run where they are written (section 2.10), so `v: u32x4 =
+[x, 20, 30, 40];` writes no `const`.
 
 A term is **closed** when it mentions no variable of the program: a parameter,
 a loop state, or a name bound by a binding or a pattern, held at `1` or `*`. A
@@ -4645,7 +4765,8 @@ again (LUS7001) count the same steps. One step is each of these:
 - a function or a loop called on its arguments, a global unfolded, a `match`
   that takes a branch, a projection;
 - a call of an `extern` that has an equation there: an operation of
-  `machine.lus` or of `floats.lus` on its literals, `checker_heap`,
+  `machine.lus` or of `floats.lus` on its literals, `splat` and `insert` of
+  `simd.lus` that give a value form, `checker_heap`,
   `close_checker_heap`, an
   allocator, `free`, `index`, `slice`, `move_array`, and a read or a write
   of a cell. An allocation of empty cells builds no value, so it is that one
@@ -9807,7 +9928,14 @@ definition and every tracked function. After that:
   and its alignment is its size. A `Float(precision)` is the layout of the
   unsigned integer of its width, `.Scalar(.Number(.No), 4, 4)` or
   `.Scalar(.Number(.No), 8, 8)`: its bytes are those of its bits, the lowest
-  first. A `Ref(T)` is aligned to the word, and
+  first. A `Vector(sign, width, lanes)` is `.Scalar(.Number(.No), size,
+  align)`, whatever its sign: `size` is `count(lanes)` times the bytes of the
+  width, from 2 to 512, and `align` is the lesser of `size` and 16, the
+  alignment `malloc` gives on every target of the backend, so that `placed`
+  holds of a vector on the heap. Its bytes are the digits of
+  `vector_bits(v, count(lanes))`, lane 0 lowest. A vector whose width or
+  count is not a constructor has no layout the checker knows: `layout` of it
+  is stuck, and `size` of it an atom of 3.1. A `Ref(T)` is aligned to the word, and
   `Unaligned(T)` is the layout of `T` at alignment 1.
   `Byte` is one byte, at alignment 1: the byte type `b8` where the LLVM in
   use has it, and `i8` with no `noundef` where it has not (section 2.10). A
@@ -9900,7 +10028,7 @@ definition and every tracked function. After that:
   2.10), so a `Ref` to it has no value. Such a type is refused wherever the
   build lays it out, behind a `Ref` too: a field step into it needs the
   offsets of its layout. A declared type of class `*` or `1` has the layout
-  the backend's table gives it (section 2.2): `Integer`, `Float`, `Byte`, `Ref`,
+  the backend's table gives it (section 2.2): `Integer`, `Float`, `Vector`, `Byte`, `Ref`,
   `Array`, `Unaligned` and `Thread` are in it, and `Str` is in it with no
   size of its own. No other declared type is in it. This is also what lets
   `cast` compile to its argument: `Family(from)` and `Family(to)` have the
@@ -10175,7 +10303,27 @@ definition and every tracked function. After that:
     correctly rounded where its result is no NaN. No instruction has a
     flag, so LLVM fuses no product into a sum, reorders nothing and keeps
     every bit, and the build tells the code generator to fuse nothing
-    either: a fused multiply-add is where the program names one. Of
+    either: a fused multiply-add is where the program names one.
+    It has the operations of `simd.lus`, on the vector type `<n x iW>` of
+    LLVM, each one instruction or intrinsic with no flag: `add`, `sub` and
+    `mul`; `and`, `or`, `xor`,
+    and `not` a `xor` with every bit set; `shl`, and `lshr` or `ashr` by the
+    sign, whose counts are proved below the width; `llvm.umin`,
+    `llvm.smin`, `llvm.umax` and `llvm.smax` by the sign; `llvm.fshl` and
+    `llvm.fshr` with the operand twice for the rotations; `llvm.ctpop`,
+    `llvm.ctlz` and `llvm.cttz` with zero not poison, `llvm.bswap`, the
+    operand itself on lanes of one byte, and `llvm.bitreverse`;
+    `extractelement` and `insertelement`, at an index proved below the
+    count; and `llvm.vector.reduce.add`, `.and`, `.or`, `.xor`, and the
+    `umin`, `smin`, `umax` and `smax` forms by the sign. Three are two
+    instructions of LLVM, side by side, since LLVM writes them so: `splat`
+    is `insertelement` into `poison` then a `shufflevector` of the mask of
+    zeros; a comparison is `icmp ult`, `slt` or `eq`, which gives
+    `<n x i1>`, then `sext` to the type of the operands; `select` is `icmp
+    slt` of the mask with zero, then `select`. What a target makes of each
+    depends on its features: most are one instruction of NEON on arm64, and
+    some are several of SSE2 on x86-64, whose baseline has no comparison of
+    unsigned lanes and no shift by a count per lane. Of
     `memory.lus` it has the loads and stores above;
     `eq_ref`, a comparison of two words; `address`, which is `ptrtoaddr`
     where the LLVM in use has it and `ptrtoint` where it has not, the same
@@ -10226,7 +10374,10 @@ definition and every tracked function. After that:
     (LUS6011). A float crosses in no way yet: a binder in the program or a
     result whose type holds a `Float`, on its own or in a field, is an
     error (LUS6012), and a program passes its bits, `to_bits` of it, or the
-    address of a cell that holds it. Tokens and erased
+    address of a cell that holds it. A vector crosses in no way: a binder
+    in the program or a result whose type holds a `Vector`, on its own or
+    in a field, is an error (LUS6015), and a program passes the address of
+    a cell that holds it. Tokens and erased
     binders are absent. So `extern fill: function (n: u64, buffer:
     Ref(Array(u64, nat(n))), old: 0 Array(u64, nat(n)), access:
     Access(buffer, old), value: u64) -> (access: Access(buffer, [value;
@@ -10356,6 +10507,7 @@ the compiler's.
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
 | `rounding.lus` | the error of a rounding, proved (section 2.11): `unit_roundoff`, `half_least`, `least_normal`, `point_of`; `round_error`, `round_error_normal`, `round_exact`, `round_value`, `round_integer`, `round_fraction_round`; of each of `sum`, `difference`, `product`, `quotient` and `fused`, the lemmas `_rounded`, `_error` and `_error_normal`, and `sum_error_relative` and `difference_error_relative`; `sum_integer`, `difference_integer`, `product_integer`, `fused_integer`; `sterbenz`; `half_ulp`, `root_midpoint` and `square_root_midpoint`, with `isqrt_spec`; and the lemmas they stand on, of `length_of`, `floor_log2`, the digits kept and their value. `std.rounding` |
+| `simd.lus` | `Lanes`, `count`, and `Vector`, the one former of the vector types, with its sixteen definitions of 128 and 256 bits, `u8x16` to `i64x2` and `u8x32` to `i64x4`; `lane`, with `lane_bound` and `vector_inj`; `value_of` and `vector_bits`; the values of a statement, `int_before`, `nat_same`, `mask_lane`, `top_set` and `pick`; `splat`, `extract` and `insert`; `add_wrap`, `sub_wrap`, `mul_wrap`, `min` and `max`; `and`, `or`, `xor`, `not`, `shl`, `shr`, `rotate_left`, `rotate_right`, `popcount`, `clz`, `ctz`, `bswap` and `bitreverse`; `lt`, `eq` and `select`; `sum_lanes`, `bits_lanes`, `least_lanes` and `greatest_lanes`, with `reduce_add`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_min` and `reduce_max` (section 2.10). `std.simd` |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `Exited`, `exit`, `open_heap`, `close_heap` |
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `Clock`, `now`, `elapsed`, `Woken`, `sleep`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`; `Readiness`, `wait_readable`, `wait_writable` (below) |
@@ -10386,6 +10538,7 @@ Rosetta Code. The C file is what the compiled loop is measured against.
 | `widths.lus` | one use of each integer type, of each operator and of each conversion (sections 2.11 and 2.12) |
 | `floating.lus` | one use of each operation on floats, with proofs that rest on what `to_bits`, `from_bits`, `abs`, `copysign` and `less` give, and several on literals (section 2.11) |
 | `error.lus` | the error bound of a sum, Sterbenz's exact difference and the one rounding of a fused multiply-add, proved of floats the program reads, with the lemmas of `rounding.lus` (section 2.11) |
+| `lanes.lus` | one use of each operation on vectors, with proofs that rest on one lane: of a splat, of a sum in either order by `vector_inj`, of a reduction, of a mask, of a vector literal, of a sum with a vector constant, and of the counts that `shl` and `shr` owe (section 2.10) |
 | `counter.lus` | a counter in a cell of static memory (section 2.2) |
 | `table.lus` | a table that the checker builds, read from two functions (section 2.15) |
 | `exposed.lus` | an address that goes through a number and comes back (section 2.10) |
@@ -10755,6 +10908,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6012 | a float crosses to C | The call and the `extern`: "no float crosses to C yet: pass its bits, `to_bits` of it, or the address of a cell that holds it". |
 | LUS6013 | a C function with `...` takes what C does not pass there | The call, the `extern` and the binder: one after `...` narrower than 32 bits, "C promotes it to `int` before the call: write `u32` or `i32`"; a struct, "pass its address"; a token or a value of no size, "put it before `...`"; nothing that crosses before `...`; a struct before it or as the result (section 5). |
 | LUS6014 | a declared C function is used as a function value | The mention and the `extern`: "call it, or wrap the call in a function of the program" (section 5). |
+| LUS6015 | a vector crosses to C | The call and the `extern`: "no vector crosses to C: pass the address of a cell that holds it". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |

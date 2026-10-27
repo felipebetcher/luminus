@@ -46,7 +46,8 @@ use crate::llvm::EmitError;
 use crate::llvm::text::Names;
 use crate::llvm::ty::{scalar_types, tag_text, variant_def};
 use crate::llvm::variant::{
-    ADDRESS, BIT, BYTE, HALF, OCTET, SHORT, Slots, WORD, slots_of, zero_of,
+    ADDRESS, BIT, BYTE, DOUBLE, FLOAT, HALF, OCTET, SHORT, Slots, WORD, slots_of, vector_kind,
+    vector_of_kind, zero_of,
 };
 use crate::rir::{Program, Ty, VariantId};
 
@@ -125,13 +126,19 @@ pub fn splits(program: &Program, layouts: &Layouts, ty: Ty) -> bool {
 
 /// The LLVM type one scalar has in memory. A variant with no field is a word
 /// there, and an `i1` in registers when it has two constructors; an integer
-/// has its width there, and a byte is one byte.
+/// and a float have their width there, a byte is one byte, and a vector is
+/// its lanes.
 fn memory_of(kind: &str) -> &'static str {
+    if let Some(vector) = vector_of_kind(kind) {
+        return vector_kind(vector);
+    }
     match kind {
         ADDRESS => ADDRESS,
         OCTET => OCTET,
         SHORT => SHORT,
         HALF => HALF,
+        FLOAT => FLOAT,
+        DOUBLE => DOUBLE,
         BYTE => BYTE,
         _ => WORD,
     }
@@ -141,11 +148,18 @@ fn memory_of(kind: &str) -> &'static str {
 /// type has in the layout (`lang.md` 5). A type that is no scalar of the
 /// program says 1, which holds of any address.
 pub fn align_of(target: Target, kind: &str) -> u64 {
+    if let Some(vector) = vector_of_kind(kind) {
+        return target
+            .scalar(Ty::Vector(vector))
+            .map_or(1, |found| found.align);
+    }
     let ty = match kind {
         WORD => Ty::I64,
         HALF => Ty::I32,
         SHORT => Ty::I16,
         OCTET => Ty::I8,
+        FLOAT => Ty::F32,
+        DOUBLE => Ty::F64,
         BYTE => Ty::Byte,
         ADDRESS => Ty::Ptr,
         _ => return 1,

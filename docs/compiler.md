@@ -659,6 +659,7 @@ What the lowering refuses is one code each:
 | LUS6010 | An array passed to C by value |
 | LUS6011 | A code address passed to C, on its own or in a field: C would call it with its own convention |
 | LUS6012 | A float passed to C, on its own or in a field: the C ABI of a float is not in the backend yet |
+| LUS6015 | A vector passed to C, on its own or in a field: C has no vector type of its own, and each target passes those of its compilers its own way |
 | LUS6013 | A C function written with `...` given, after it, an integer under 32 bits, a byte, a variant, a struct, a token or nothing to pass; or nothing that crosses before it; or a struct before it or as its result |
 | LUS6014 | A declared C function named as a function value |
 | LUS9002 | Types nested more than 256 deep by value, or a term deeper than 10,000 |
@@ -678,7 +679,7 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes. A constructor held in memory is a struct of its fields, so an array held in it is in one piece |
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
-| `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011, LUS6012), under the symbol its declaration names after `=`; one written with `...` as a symbol of the C types before it, the binders after it what each call passes there (LUS6013); the entries of threads |
+| `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011, LUS6012, LUS6015), under the symbol its declaration names after `=`; one written with `...` as a symbol of the C types before it, the binders after it what each call passes there (LUS6013); the entries of threads |
 | `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Ref` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
 
@@ -693,6 +694,21 @@ functions, exports and `main`. A C symbol written with `...` holds the C
 types before it, `symbol open(ptr, i32, ...) -> i32`, and a `callsymbol` of
 it passes one or more `i32`, `i64` or `ptr` operands after those.
 
+A vector type, `i32x4` and its like, is 2, 4, 8, 16, 32 or 64 lanes of one
+integer width, lane 0 at the lowest address, at an alignment of its size
+up to 16 bytes, which `malloc` gives.
+`int`, `unary` and `compare` at a vector type act on each lane: `int` takes
+no division, no remainder and no `nuw` or `nsw`, and `compare` gives a mask
+of the same type, each lane all ones or zero. `splat` makes every lane one
+integer, `extract` and `insert` read and write one lane at an `i64` index,
+`select` picks each lane by the top bit of the lane of a mask, and `reduce`
+folds the lanes with `add`, `and`, `or`, `xor`, `umin`, `smin`, `umax` or
+`smax`. Each is one instruction or intrinsic of LLVM on `<n x iW>`, and a
+splat, a comparison and a `select` are two written together. How many
+instructions of the target come of one is the target's: a rotation is
+several everywhere, and a shift, a multiply or an unsigned comparison is
+several on x86-64 without AVX2. A vector crosses to C in no way (LUS6015).
+
 - `rir/print` and `rir/parse` are a text form that reads back as itself, so
   a test writes a program with no checker. `lus dump rir` prints it.
 - `rir/build` builds a program from Rust, and refuses an instruction that
@@ -703,7 +719,8 @@ it passes one or more `i32`, `i64` or `ptr` operands after those.
   emitter would. In its strict mode it traps where a fact used is false:
   `nuw` and `nsw`, `inbounds`, the alignment of a load or a store, a
   power of two, and `unreachable`. `rir/int` is what an instruction on integers computes,
-  on the bits of its operands, as the interpreter reads it.
+  on the bits of its operands, as the interpreter reads it, and `rir/vector`
+  is the same on each lane of a vector.
 
 **The layout** (`layout`) gives size, alignment and field offsets for each
 target, from one table of scalars and one struct rule: a struct is laid out
@@ -728,6 +745,11 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 | `machine` | `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | `unary`: one instruction on one integer |
 | `machine` | `mul_wide`, `add_carry`, `sub_borrow` | `wide`: one instruction on unsigned integers that gives two, the low word and the high word. The width is the one key |
 | `floats` | `to_bits`, `from_bits`; `negate`, `abs`, `copysign`; `is_negative`, `is_nan`, `is_infinite`, `is_zero`, `is_subnormal`; `less`, `less_equal`, `equal`; `to_integer`, `from_integer` | `bitcast`, `sign`, `ftest`, `fcompare`, `fptoint` or `inttofp`: one instruction on floats. The precision is a key, and so are the sign and the width of a conversion |
+| `simd` | `splat`, `extract`, `insert` | `splat`, `extract` or `insert`: the lane is the `u64` the call gives, an `i64` |
+| `simd` | `add_wrap`, `sub_wrap`, `mul_wrap`, `min`, `max`, `and`, `or`, `xor`, `shl`, `shr`, `rotate_left`, `rotate_right` | `int` at a vector type. The sign is a key, which chooses `min`, `max` and `shr`; the width and the count are keys, read off the vector type |
+| `simd` | `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse` | `unary` at a vector type |
+| `simd` | `lt`, `eq`, `select` | `compare` at a vector type, which gives a mask of it, and `select`, which reads neither of its two signs |
+| `simd` | `reduce_add`, `reduce_and`, `reduce_or`, `reduce_xor`, `reduce_min`, `reduce_max` | `reduce`: the lanes folded into one integer. The sign chooses `umin` or `smin`, and `umax` or `smax` |
 | `memory` | `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, `free_libc` | `malloc`, `realloc`, `free` |
 | `memory` | `read`, `move_out`, `write`, and their `_at` forms | A load or a store of each leaf |
 | `memory` | `index`, `slice`, `move_array`, `alloca`, `retype` | An address, `memmove`, an array on the stack, the same address |
@@ -739,7 +761,8 @@ block the call hands over, and a result `into v`, a new slot of the frame.
 | `prophecy` | `resolve` | Nothing |
 | `effects` | `puts`, `exit` | The C functions |
 
-The table has 88 rows, 25 of them of `machine` and 15 of `floats`. An extern of `std/` that is
+The table has 118 rows, 25 of them of `machine`, 15 of `floats` and 30 of
+`simd`. An extern of `std/` that is
 no row is a proof, a token, of class `0` or a type former, and nothing of it
 runs; `memory.static` is lowered by the walk as a cell of static memory.
 
@@ -1054,7 +1077,11 @@ beside the one that holds the address, and `.Untagged`. `rep` is its value
 half: a value seen through its layout, as a scalar's bytes, and for an
 address its number and reach beside them, the list of the contents of an
 array, the chain of a record's fields, and which constructor a value is;
-`rep` is stuck at the address of code and at a `Thread`. `size`, `align`, `NoSize`, `whole`, `Filled`, `to_bytes`,
+`rep` is stuck at the address of code and at a `Thread`. The declared
+types of the backend's table are scalars: `Integer`, `Float`, `Vector` of
+`simd.lus`, `Byte`, `Ref` and `Thread`. A vector is one unsigned number of
+all its lanes, up to 512 bytes, and `rep` gives the digits of its
+`vector_bits`, which unfold to its lanes. `size`, `align`, `NoSize`, `whole`, `Filled`, `to_bytes`,
 `Valid` and `Kept` are definitions over the two (`lang.md` 2.10, 3.3, 3.5).
 
 Each checker computes `layout` and `rep` by its own rule, one former at a
@@ -1325,6 +1352,7 @@ neither target, `backend.rs` returns without building.
 | `lus_kernel` | `agree`, `agree_forms`, `decided` | The kernel beside the checker on the same terms: a type one infers the other infers, what one refuses the other refuses, and a certificate the search finds refutes the problem in the kernel too. A term no elaborator writes is asked of the kernel alone, by the reason its rule gives, with a fixture of `check/fail` or `elab/fail` where it has a source form |
 | `lus_kernel` | `mutants` | One small change to the core or to a table of each program of the corpus, which the kernel has to refuse when it breaks a rule |
 | `lus_backend` | `text`, `verify`, `interp`, `run`, `rir_programs` | The runtime IR: its text both ways, its verifier, its interpreter, and each program through `clang` |
+| `lus_backend` | `floats`, `vectors` | Each instruction on floats and on vectors, on the corners of each type, interpreted and built by `clang` at `-O0` and `-O2`, each held to the integers and floats of Rust |
 | `lus_backend` | `layout`, `abi` | The layout against what `clang` does on this machine, and the C ABI on both targets |
 | `lus_backend` | `llvm`, `facts` | Snapshots of the LLVM IR, with the facts on and off, each handed to the real `clang` |
 | `lus_backend` | `exports` | A program of the runtime IR with exports, linked with a C caller |

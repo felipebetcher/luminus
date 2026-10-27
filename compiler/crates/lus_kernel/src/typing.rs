@@ -2843,6 +2843,11 @@ pub fn is_value_form<S: Terms>(
         if crate::floats::is_literal_term(kernel, at) {
             continue;
         }
+        // A vector constant: `splat` and `insert` of integer literals, as
+        // it is written (`lang.md` 2.15).
+        if crate::vectors::is_value_term(kernel, at) {
+            continue;
+        }
         match node {
             Term::Integer(..)
             | Term::Nat(_)

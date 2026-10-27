@@ -245,6 +245,7 @@ const LAYOUT_TYPES: u32 = 4096;
 enum Declared {
     Integer,
     Float,
+    Vector,
     Byte,
     Ref,
     Array,
@@ -260,6 +261,7 @@ fn declared(signature: &Signature, id: GlobalId) -> Option<Declared> {
     [
         (builtins.global(Known::MachineInteger), Declared::Integer),
         (builtins.global(Known::FloatsFloat), Declared::Float),
+        (builtins.global(Known::SimdVector), Declared::Vector),
         (builtins.global(Known::PreludeByte), Declared::Byte),
         (builtins.global(Known::MemoryRef), Declared::Ref),
         (builtins.global(Known::PreludeArray), Declared::Array),
@@ -404,7 +406,10 @@ pub(crate) fn rep_value<S: Terms>(
         return Ok(None);
     };
     let several = !matches!(laid, Laid::Record(..));
-    if let Laid::Scalar(..) = laid {
+    if let Laid::Scalar(_, numbers) = &laid {
+        if let Some(view) = vector_rep(kernel, &ty, value, &numbers.size)? {
+            return Ok(Some(view));
+        }
         return Ok(scalar_rep(kernel, &ty, value));
     }
     let Some((at, types, values)) = fields_of(kernel, &ty, value, several)? else {
@@ -513,6 +518,72 @@ fn fields_of<S: Terms>(
         });
     }
     Ok(Some((at, types, before)))
+}
+
+/// A vector seen through its layout (`lang.md` 2.10): the `size` bytes of
+/// the number of its lanes, `digits(vector_bits(v, count(lanes)), size)`,
+/// lane 0 the lowest. `None` for any other scalar.
+fn vector_rep<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+    value: &Value,
+    size: &BigUint,
+) -> Result<Option<Value>, Refusal> {
+    let builtins = *kernel.signature.builtins();
+    let ValueKind::Global(id, spine) = ty.kind() else {
+        return Ok(None);
+    };
+    let (Some(Declared::Vector), [Elim::App(args)]) =
+        (declared(kernel.signature, *id), spine.as_slice())
+    else {
+        return Ok(None);
+    };
+    let [sign, width, lanes] = args.as_slice() else {
+        return Ok(None);
+    };
+    let Some(count) = lane_count(kernel, lanes)? else {
+        return Ok(None);
+    };
+    let (Some(digits), Some(vector_bits)) = (
+        builtins.global(Known::BytesDigits),
+        builtins.global(Known::SimdVectorBits),
+    ) else {
+        return Ok(None);
+    };
+    let nat = |n: BigUint| Value::new(ValueKind::Nat(n));
+    let bits = Reps::call(
+        vector_bits,
+        vec![
+            sign.clone(),
+            width.clone(),
+            lanes.clone(),
+            value.clone(),
+            nat(BigUint::from(count)),
+        ],
+    );
+    Ok(Some(Reps::call(digits, vec![bits, nat(size.clone())])))
+}
+
+/// `count(lanes)` of `simd.lus` where `lanes` computes to one of the
+/// constructors of `Lanes`, `.X2` to `.X64`: 2 to 64, each twice the one
+/// before.
+pub(crate) fn lane_count<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    lanes: &Value,
+) -> Result<Option<u32>, Refusal> {
+    let lanes = whnf(kernel, lanes)?;
+    let ValueKind::Ctor(ctor, _) = lanes.kind() else {
+        return Ok(None);
+    };
+    let at = kernel
+        .signature
+        .builtins()
+        .ctors(Known::LANES)
+        .iter()
+        .position(|known| *known == Some(*ctor));
+    Ok(at
+        .and_then(|at| u32::try_from(at).ok())
+        .map(|at| 2u32 << at))
 }
 
 /// A scalar seen through its layout (`lang.md` 2.10): an integer is
@@ -823,6 +894,28 @@ fn lay<S: Terms>(
                     Ok(at.and_then(|at| u32::try_from(at).ok()).map(|at| {
                         let bytes = 4 << at;
                         Laid::Scalar(Scalar::Number(false), Layout::of(bytes, bytes))
+                    }))
+                }
+                // A vector is one number of `count(lanes)` lanes of the
+                // width, unsigned whatever the sign, at the alignment of its
+                // size but never past 16 bytes, which `malloc` gives on both
+                // targets (`lang.md` section 5).
+                (Some(Declared::Vector), [_, width, lanes]) => {
+                    let width = whnf(kernel, width)?;
+                    let ValueKind::Ctor(ctor, _) = width.kind() else {
+                        return Ok(None);
+                    };
+                    let at = builtins
+                        .ctors(Known::WIDTHS)
+                        .iter()
+                        .position(|known| *known == Some(*ctor));
+                    let Some(bytes) = at.and_then(|at| u32::try_from(at).ok()).map(|at| 1 << at)
+                    else {
+                        return Ok(None);
+                    };
+                    Ok(lane_count(kernel, lanes)?.map(|count| {
+                        let size = count * bytes;
+                        Laid::Scalar(Scalar::Number(false), Layout::of(size, size.min(16)))
                     }))
                 }
                 (Some(Declared::Ref), [_]) => Ok(Some(word)),

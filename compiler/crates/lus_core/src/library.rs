@@ -507,6 +507,11 @@ table! {
     /// keys it takes the width first (`lang.md` 2.11).
     MachineNat: "machine" "nat" Global;
     ///
+    /// `pattern` of `machine.lus`, the bits of an integer as a `Nat`: what
+    /// `lane` of a vector that `splat` or `insert` gives is (`lang.md`
+    /// 2.10).
+    MachinePattern: "machine" "pattern" Global;
+    ///
     /// `nat_inj` of `machine.lus`, a lemma that reads an equality of two
     /// `u64` from the equality of their numbers: what `Not(Eq(u64, a, b))`
     /// means to decided arithmetic (`lang.md` 3.1).
@@ -611,6 +616,59 @@ table! {
     FloatsQuotient: "floats" "quotient" Global;
     FloatsSquareRoot: "floats" "square_root" Global;
     FloatsFusedMultiplyAdd: "floats" "fused_multiply_add" Global;
+    // `simd.lus`
+    ///
+    /// `Vector` of `simd.lus`, the one declared former of the vector types:
+    /// a layout of the backend's table (`lang.md` 2.11 and section 5).
+    SimdVector: "simd" "Vector" Global;
+    ///
+    /// `Lanes` of `simd.lus`, the type of the count of lanes of `Vector`.
+    SimdLanes: "simd" "Lanes" Type;
+    SimdLanesCtorX2: "simd" "X2" Ctor(SimdLanes);
+    SimdLanesCtorX4: "simd" "X4" Ctor(SimdLanes);
+    SimdLanesCtorX8: "simd" "X8" Ctor(SimdLanes);
+    SimdLanesCtorX16: "simd" "X16" Ctor(SimdLanes);
+    SimdLanesCtorX32: "simd" "X32" Ctor(SimdLanes);
+    SimdLanesCtorX64: "simd" "X64" Ctor(SimdLanes);
+    ///
+    /// `vector_bits` of `simd.lus`, the number the lanes of a vector spell,
+    /// lane 0 lowest: what `rep` gives the bytes of (`lang.md` 2.10).
+    SimdVectorBits: "simd" "vector_bits" Global;
+    ///
+    /// `lane` of `simd.lus`, the bits of one lane as a `Nat`. It computes on
+    /// what `splat` and `insert` give, at a closed lane below the count
+    /// (`lang.md` 2.10).
+    SimdLane: "simd" "lane" Global;
+    SimdSplat: "simd" "splat" Global;
+    SimdExtract: "simd" "extract" Global;
+    SimdInsert: "simd" "insert" Global;
+    SimdAddWrap: "simd" "add_wrap" Global;
+    SimdSubWrap: "simd" "sub_wrap" Global;
+    SimdMulWrap: "simd" "mul_wrap" Global;
+    SimdMin: "simd" "min" Global;
+    SimdMax: "simd" "max" Global;
+    SimdAnd: "simd" "and" Global;
+    SimdOr: "simd" "or" Global;
+    SimdXor: "simd" "xor" Global;
+    SimdNot: "simd" "not" Global;
+    SimdShl: "simd" "shl" Global;
+    SimdShr: "simd" "shr" Global;
+    SimdRotateLeft: "simd" "rotate_left" Global;
+    SimdRotateRight: "simd" "rotate_right" Global;
+    SimdPopcount: "simd" "popcount" Global;
+    SimdClz: "simd" "clz" Global;
+    SimdCtz: "simd" "ctz" Global;
+    SimdBswap: "simd" "bswap" Global;
+    SimdBitreverse: "simd" "bitreverse" Global;
+    SimdLt: "simd" "lt" Global;
+    SimdEq: "simd" "eq" Global;
+    SimdSelect: "simd" "select" Global;
+    SimdReduceAdd: "simd" "reduce_add" Global;
+    SimdReduceAnd: "simd" "reduce_and" Global;
+    SimdReduceOr: "simd" "reduce_or" Global;
+    SimdReduceXor: "simd" "reduce_xor" Global;
+    SimdReduceMin: "simd" "reduce_min" Global;
+    SimdReduceMax: "simd" "reduce_max" Global;
     // `memory.lus`
     ///
     /// `static` of `memory.lus`, which makes a cell of static memory as the
@@ -1214,6 +1272,51 @@ impl Known {
         Known::FloatsFusedMultiplyAdd,
     ];
 
+    /// The constructors of `Lanes` of `simd.lus`, from `X2` to `X64`.
+    pub const LANES: [Known; 6] = [
+        Known::SimdLanesCtorX2,
+        Known::SimdLanesCtorX4,
+        Known::SimdLanesCtorX8,
+        Known::SimdLanesCtorX16,
+        Known::SimdLanesCtorX32,
+        Known::SimdLanesCtorX64,
+    ];
+
+    /// The operations of `simd.lus` that run, each one instruction or
+    /// intrinsic of LLVM on a vector type.
+    pub const SIMD: [Known; 30] = [
+        Known::SimdSplat,
+        Known::SimdExtract,
+        Known::SimdInsert,
+        Known::SimdAddWrap,
+        Known::SimdSubWrap,
+        Known::SimdMulWrap,
+        Known::SimdMin,
+        Known::SimdMax,
+        Known::SimdAnd,
+        Known::SimdOr,
+        Known::SimdXor,
+        Known::SimdNot,
+        Known::SimdShl,
+        Known::SimdShr,
+        Known::SimdRotateLeft,
+        Known::SimdRotateRight,
+        Known::SimdPopcount,
+        Known::SimdClz,
+        Known::SimdCtz,
+        Known::SimdBswap,
+        Known::SimdBitreverse,
+        Known::SimdLt,
+        Known::SimdEq,
+        Known::SimdSelect,
+        Known::SimdReduceAdd,
+        Known::SimdReduceAnd,
+        Known::SimdReduceOr,
+        Known::SimdReduceXor,
+        Known::SimdReduceMin,
+        Known::SimdReduceMax,
+    ];
+
     /// The checked externs of `lang.md` 2.11, `add_checked` to
     /// `shr_checked`.
     pub const CHECKED: [Known; 7] = [
@@ -1415,10 +1518,12 @@ mod tests {
     /// that kind.
     #[test]
     fn a_group_holds_names_of_one_kind() {
-        let groups: [&[Known]; 16] = [
+        let groups: [&[Known]; 18] = [
             &Known::WIDTHS,
             &Known::PRECISIONS,
             &Known::FLOATS,
+            &Known::LANES,
+            &Known::SIMD,
             &Known::OPERATIONS,
             &Known::WRAPPING,
             &Known::NAMED,

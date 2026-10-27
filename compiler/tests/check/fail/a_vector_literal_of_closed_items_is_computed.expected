@@ -1,0 +1,22 @@
+error[LUS2028]: a closed computation without `const`: `[k, 2, 3, 4]` depends on nothing: write `const [k, 2, 3, 4]` for the checker to compute it, or give it an input
+  --> compiler/tests/check/fail/a_vector_literal_of_closed_items_is_computed/main.lus:13:16
+   |
+13 |     v: u32x4 = [k, 2, 3, 4];   //~ ERROR LUS2028
+   |                ^^^^^^^^^^^^
+   = term: [k, 2, 3, 4]
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a value form has nothing to compute: write it without `const`
+  --> compiler/tests/check/fail/a_vector_literal_of_closed_items_is_computed/main.lus:18:16
+   |
+18 |     v: u32x4 = const [1, 2, 3, 4];   //~ ERROR LUS2018
+   |                ^^^^^^^^^^^^^^^^^^
+   = reason: a value form has nothing to compute: write it without `const`
+
+error[LUS2029]: a `const` is stuck: this `const` is stuck at `x`, a parameter
+  --> compiler/tests/check/fail/a_vector_literal_of_closed_items_is_computed/main.lus:23:16
+   |
+23 |     v: u32x4 = const [x, 2, 3, 4];   //~ ERROR LUS2029
+   |                ^^^^^^^^^^^^^^^^^^
+   = head: x
+   = what: a parameter
+3 errors

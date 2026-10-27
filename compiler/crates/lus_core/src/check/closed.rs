@@ -219,9 +219,16 @@ pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
     if builtins.computed(id).is_some() {
         return Ok(false);
     }
-    // The checker runs these two in its own memory (`lang.md` 2.15).
-    if builtins.global(Known::MemoryCheckerHeap) == Some(id)
-        || builtins.global(Known::MemoryCloseCheckerHeap) == Some(id)
+    // The checker runs these two in its own memory, and these two give a
+    // vector literal on closed operands (`lang.md` 2.15).
+    if [
+        Known::MemoryCheckerHeap,
+        Known::MemoryCloseCheckerHeap,
+        Known::SimdSplat,
+        Known::SimdInsert,
+    ]
+    .iter()
+    .any(|known| builtins.global(*known) == Some(id))
     {
         return Ok(false);
     }
@@ -835,8 +842,11 @@ impl Walk<'_> {
         args: crate::term::Range<TermId>,
         rec: u32,
     ) -> Result<Info, CoreError> {
-        // A float literal is a value form (`lang.md` 2.11).
-        if crate::float::is_literal_term(self.cx, term) {
+        // A float literal and a vector literal are value forms (`lang.md`
+        // 2.11, 2.15).
+        if crate::float::is_literal_term(self.cx, term)
+            || crate::simd::is_literal_term(self.cx, term)
+        {
             return Ok(Info::leaf(true));
         }
         let terms = self.cx.store().terms(args).to_vec();

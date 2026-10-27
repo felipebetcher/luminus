@@ -1,0 +1,14 @@
+// Each item of a vector literal is a value of the lane type (lang.md 2.10):
+// an integer of another width, or a list, is the mismatch of that item.
+
+(u32x4, i16x8) = std.simd;
+
+wider = function (x: u64) -> u32x4 {
+    v: u32x4 = [1, 2, x, 4];   //~ ERROR LUS2001
+    v
+};
+
+listed = function () -> i16x8 {
+    v: i16x8 = [[1], 2, 3, 4, 5, 6, 7, 8];   //~ ERROR LUS2001
+    v
+};

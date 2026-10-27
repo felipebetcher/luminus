@@ -81,8 +81,9 @@ use std::fmt;
 use super::verify::{RirError, verify};
 use super::{
     BlockId, CArg, CType, End, FuncId, Function, Inst, Op, Program, Ty, ValueId, VariantId,
+    VectorTy,
 };
-use super::{float, int};
+use super::{float, int, vector};
 use crate::layout::{LayoutError, Layouts, Scalar, Target};
 
 /// A bound on the instructions a run may take, block ends counted. It is there
@@ -563,6 +564,9 @@ pub enum Value {
     F32(u32),
     /// An `f64`, as its 64 bits.
     F64(u64),
+    /// A vector, as the bits of each lane, lane 0 first: one for each lane,
+    /// with nothing set above the width.
+    Vector(VectorTy, Vec<u64>),
     /// A `byte`, as the 8 bits memory holds for it.
     Byte(u8),
     /// A `ptr`, as its address in the flat memory.
@@ -589,7 +593,9 @@ impl Value {
             Ty::I32 => Some(Value::I32(bits as u32)),
             Ty::I16 => Some(Value::I16(bits as u16)),
             Ty::I8 => Some(Value::I8(bits as u8)),
-            Ty::F32 | Ty::F64 | Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => None,
+            Ty::F32 | Ty::F64 | Ty::Vector(_) | Ty::Byte | Ty::Ptr | Ty::Code | Ty::Variant(_) => {
+                None
+            }
         }
     }
 
@@ -602,6 +608,7 @@ impl Value {
             Value::I8(_) => Ty::I8,
             Value::F32(_) => Ty::F32,
             Value::F64(_) => Ty::F64,
+            Value::Vector(ty, _) => Ty::Vector(*ty),
             Value::Byte(_) => Ty::Byte,
             Value::Ptr(_) => Ty::Ptr,
             Value::Code(_) => Ty::Code,
@@ -619,6 +626,7 @@ impl Value {
             Value::I8(bits) => Some((Ty::I8, u64::from(*bits))),
             Value::F32(_)
             | Value::F64(_)
+            | Value::Vector(..)
             | Value::Byte(_)
             | Value::Ptr(_)
             | Value::Code(_)
@@ -667,8 +675,16 @@ impl Memory {
     /// A fresh block of zeroes, or `None` when memory is full. A block of no
     /// byte still takes one, so that each block has an address of its own.
     fn alloc(&mut self, size: u64, kind: Kind) -> Option<u64> {
+        self.alloc_aligned(size, BLOCK_ALIGN, kind)
+    }
+
+    /// A block at a multiple of `align`, or of what `malloc` gives where
+    /// that is more: the stack and static data are at the alignment of
+    /// their layout, as the emitter places them.
+    fn alloc_aligned(&mut self, size: u64, align: u64, kind: Kind) -> Option<u64> {
+        let align = align.max(BLOCK_ALIGN);
         let top = self.bytes.len() as u64;
-        let start = top.checked_add(BLOCK_ALIGN - 1)? / BLOCK_ALIGN * BLOCK_ALIGN;
+        let start = top.checked_add(align - 1)? / align * align;
         let end = start.checked_add(size.max(1))?;
         if end > MEMORY_LIMIT {
             return None;
@@ -832,17 +848,16 @@ fn place_data(
 ) -> Result<Vec<u64>, InterpError> {
     let mut data = Vec::with_capacity(program.data.len());
     for def in &program.data {
-        let size = layouts
+        let whole = layouts
             .of_lay(&def.lay)
-            .ok_or_else(|| broken("a constant of nothing the program has"))?
-            .size;
+            .ok_or_else(|| broken("a constant of nothing the program has"))?;
         let kind = if def.cell {
             Kind::Static
         } else {
             Kind::Constant
         };
         let address = memory
-            .alloc(size, kind)
+            .alloc_aligned(whole.size, whole.align, kind)
             .ok_or_else(|| InterpError::Broken("the constants fill memory".to_string()))?;
         data.push(address);
     }
@@ -851,8 +866,23 @@ fn place_data(
             .data_scalars(program, def)
             .ok_or_else(|| broken("a constant whose values are not its layout's"))?;
         for (offset, scalar) in scalars {
-            let word = match scalar {
-                Scalar::Word(word) | Scalar::Int(_, word) => word,
+            let word = match &scalar {
+                // A vector is its lanes side by side, lane 0 at the lowest
+                // address, each its bytes from the lowest (`lang.md` 5).
+                Scalar::Vector(ty, lanes) => {
+                    let width = (ty.lane_bits() / 8) as usize;
+                    let bytes: Vec<u8> = lanes
+                        .iter()
+                        .flat_map(|lane| lane.to_le_bytes().into_iter().take(width))
+                        .collect();
+                    let range = memory.range(address.wrapping_add(offset), ty.size(), false)?;
+                    match memory.bytes.get_mut(range) {
+                        Some(place) if place.len() == bytes.len() => place.copy_from_slice(&bytes),
+                        _ => return Err(broken("a vector constant of the wrong count of lanes")),
+                    }
+                    continue;
+                }
+                Scalar::Word(word) | Scalar::Int(_, word) => *word,
                 Scalar::Null => 0,
                 Scalar::String(id) => strings
                     .get(id.index() as usize)
@@ -865,7 +895,7 @@ fn place_data(
                 Scalar::Code(func) => u64::from(func.index()) + 1,
                 Scalar::DataAt(id, by) => data
                     .get(id.index() as usize)
-                    .map(|start| start.wrapping_add(by))
+                    .map(|start| start.wrapping_add(*by))
                     .ok_or_else(|| broken("no constant has this id"))?,
                 Scalar::Declared(id) => declared
                     .get(id.index() as usize)
@@ -873,7 +903,7 @@ fn place_data(
                     .ok_or_else(|| broken("no declared value has this id"))?,
                 Scalar::DeclaredAt(id, by) => declared
                     .get(id.index() as usize)
-                    .map(|start| start.wrapping_add(by))
+                    .map(|start| start.wrapping_add(*by))
                     .ok_or_else(|| broken("no declared value has this id"))?,
             };
             let size = layouts
@@ -1043,15 +1073,15 @@ impl<'a> Machine<'a> {
         // own that holds zeros when the program starts.
         let mut declared = Vec::with_capacity(program.declared.len());
         for found in &program.declared {
-            let size = layouts
-                .of_lay(&found.lay)
-                .ok_or_else(|| {
-                    InterpError::Broken("a declared value of no layout the program has".to_string())
-                })?
-                .size;
-            let address = memory.alloc(size.max(1), Kind::Live).ok_or_else(|| {
-                InterpError::Broken("the declared values fill memory".to_string())
+            let whole = layouts.of_lay(&found.lay).ok_or_else(|| {
+                InterpError::Broken("a declared value of no layout the program has".to_string())
             })?;
+            let size = whole.size;
+            let address = memory
+                .alloc_aligned(size.max(1), whole.align, Kind::Live)
+                .ok_or_else(|| {
+                    InterpError::Broken("the declared values fill memory".to_string())
+                })?;
             declared.push(address);
         }
         // A constant may hold the address of a declared value, so those
@@ -1180,7 +1210,12 @@ impl<'a> Machine<'a> {
     /// The block of the stack an op of the frame on top makes: the one it made
     /// already when `again` keeps it, and a fresh one of `size` bytes
     /// otherwise, which ends the one it made before.
-    fn stack_block(&mut self, frame: Frame, size: u64, again: bool) -> Result<u64, InterpError> {
+    fn stack_block(
+        &mut self,
+        frame: Frame,
+        (size, align): (u64, u64),
+        again: bool,
+    ) -> Result<u64, InterpError> {
         let key = (frame.block.index(), frame.inst);
         let held = self
             .stack
@@ -1194,7 +1229,7 @@ impl<'a> Machine<'a> {
         }
         let address = self
             .memory
-            .alloc(size, Kind::Stack)
+            .alloc_aligned(size, align, Kind::Stack)
             .ok_or(InterpError::StackFull)?;
         if let Some(held) = self.stack.last_mut() {
             held.insert(key, address);
@@ -1371,6 +1406,42 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The lanes of a vector of the type an instruction names.
+    fn lanes(&self, base: usize, id: ValueId, ty: VectorTy) -> Result<&[u64], InterpError> {
+        match self.get(base, id)? {
+            Value::Vector(found, lanes) if *found == ty => Ok(lanes),
+            _ => Err(broken("a vector of another type was expected")),
+        }
+    }
+
+    /// The vector of a type an instruction gives, of these lanes.
+    fn vector(ty: VectorTy, lanes: Vec<u64>) -> Result<Value, InterpError> {
+        if lanes.len() != ty.count() as usize {
+            return Err(broken("a vector of the wrong count of lanes"));
+        }
+        let mask = int::mask(ty.lane());
+        Ok(Value::Vector(
+            ty,
+            lanes.into_iter().map(|lane| lane & mask).collect(),
+        ))
+    }
+
+    /// The lane of a vector an `i64` names, or why there is none: past the
+    /// last lane, LLVM gives poison.
+    fn lane_index(
+        &self,
+        frame: Frame,
+        id: ValueId,
+        ty: VectorTy,
+        what: &str,
+    ) -> Result<usize, InterpError> {
+        let index = self.word(frame.base, id)?;
+        match usize::try_from(index) {
+            Ok(at) if index < u64::from(ty.count()) => Ok(at),
+            _ => Err(self.no_result(frame, format!("`{what}` of lane {index} of {}", ty.text()))),
+        }
+    }
+
     /// The value of an integer type an instruction gives.
     fn made(ty: Ty, bits: u64) -> Result<Value, InterpError> {
         Value::integer(ty, bits)
@@ -1424,6 +1495,7 @@ impl<'a> Machine<'a> {
         let value = match &inst.op {
             Op::ConstI64(word) => Value::I64(*word),
             Op::Const { ty, bits } => Self::made(*ty, *bits)?,
+            Op::ConstVector { ty, lanes } => Self::vector(*ty, lanes.clone())?,
             Op::Int { op, ty, a, b } => {
                 let (x, y) = (self.integer(base, *a, *ty)?, self.integer(base, *b, *ty)?);
                 if self.strict == Strict::Yes && int::wraps(*op, *ty, x, y) {
@@ -1546,6 +1618,56 @@ impl<'a> Machine<'a> {
                 let x = self.integer(base, *a, *from)?;
                 Self::of_bits(*to, float::to_float(*from, *signed, *to, x))?
             }
+            Op::Splat { ty, a } => {
+                let x = self.integer(base, *a, ty.lane())?;
+                Self::vector(*ty, vec![x; ty.count() as usize])?
+            }
+            Op::Extract { ty, v, index } => {
+                let at = self.lane_index(frame, *index, *ty, "extract")?;
+                let lanes = self.lanes(base, *v, *ty)?;
+                let x = lanes
+                    .get(at)
+                    .copied()
+                    .ok_or_else(|| broken("a lane past the count"))?;
+                Self::made(ty.lane(), x)?
+            }
+            Op::Insert { ty, v, index, a } => {
+                let at = self.lane_index(frame, *index, *ty, "insert")?;
+                let x = self.integer(base, *a, ty.lane())?;
+                let mut lanes = self.lanes(base, *v, *ty)?.to_vec();
+                let lane = lanes
+                    .get_mut(at)
+                    .ok_or_else(|| broken("a lane past the count"))?;
+                *lane = x;
+                Self::vector(*ty, lanes)?
+            }
+            Op::VectorInt { op, ty, a, b } => {
+                let (x, y) = (self.lanes(base, *a, *ty)?, self.lanes(base, *b, *ty)?);
+                match vector::int_op(*op, *ty, x, y) {
+                    Ok(lanes) => Self::vector(*ty, lanes)?,
+                    Err(why) => {
+                        let what = format!("`int {}` of {x:?} and {y:?} is {why}", op.text());
+                        return Err(self.no_result(frame, what));
+                    }
+                }
+            }
+            Op::VectorUnary { op, ty, a } => {
+                let x = self.lanes(base, *a, *ty)?;
+                Self::vector(*ty, vector::unary(*op, *ty, x))?
+            }
+            Op::VectorCompare { op, ty, a, b } => {
+                let (x, y) = (self.lanes(base, *a, *ty)?, self.lanes(base, *b, *ty)?);
+                Self::vector(*ty, vector::compare(*op, *ty, x, y))?
+            }
+            Op::VectorSelect { ty, mask, a, b } => {
+                let m = self.lanes(base, *mask, *ty)?;
+                let (x, y) = (self.lanes(base, *a, *ty)?, self.lanes(base, *b, *ty)?);
+                Self::vector(*ty, vector::select(*ty, m, x, y))?
+            }
+            Op::VectorReduce { op, ty, a } => {
+                let x = self.lanes(base, *a, *ty)?;
+                Self::made(ty.lane(), vector::reduce(*op, *ty, x))?
+            }
             Op::ConstNull => Value::Ptr(0),
             Op::ConstString(id) => Value::Ptr(
                 self.strings
@@ -1606,23 +1728,22 @@ impl<'a> Machine<'a> {
                 }
             }
             Op::Slot(lay) => {
-                let size = self
+                let whole = self
                     .layouts
                     .of_lay(lay)
-                    .ok_or_else(|| broken("a `slot` of nothing the program has"))?
-                    .size;
-                Value::Ptr(self.stack_block(frame, size, true)?)
+                    .ok_or_else(|| broken("a `slot` of nothing the program has"))?;
+                Value::Ptr(self.stack_block(frame, (whole.size, whole.align), true)?)
             }
             Op::Alloca { of, count } => {
-                let size = self
+                let whole = self
                     .layouts
                     .of_lay(of)
-                    .ok_or_else(|| broken("an `alloca` of nothing the program has"))?
-                    .size;
-                let bytes = size
+                    .ok_or_else(|| broken("an `alloca` of nothing the program has"))?;
+                let bytes = whole
+                    .size
                     .checked_mul(self.word(base, *count)?)
                     .ok_or(InterpError::StackFull)?;
-                Value::Ptr(self.stack_block(frame, bytes, false)?)
+                Value::Ptr(self.stack_block(frame, (bytes, whole.align), false)?)
             }
             Op::FieldAddr {
                 base: at,
@@ -2003,6 +2124,23 @@ impl<'a> Machine<'a> {
                 }
                 Self::made(ty, u64::from_le_bytes(word))
             }
+            Ty::Vector(vector) => {
+                // Lane 0 is at the lowest address, each lane's bytes the
+                // lowest first, with no space between lanes (`lang.md` 5).
+                let bytes = (vector.lane_bits() / 8) as usize;
+                let held = self.memory.read(address, vector.size())?;
+                let lanes = held
+                    .chunks(bytes)
+                    .map(|lane| {
+                        let mut word = [0u8; 8];
+                        for (into, from) in word.iter_mut().zip(lane) {
+                            *into = *from;
+                        }
+                        u64::from_le_bytes(word)
+                    })
+                    .collect();
+                Self::vector(vector, lanes)
+            }
             Ty::Byte => Ok(Value::Byte(self.memory.read_byte(address)?)),
             Ty::Ptr => Ok(Value::Ptr(self.memory.read_word(address)?)),
             Ty::Code => {
@@ -2091,6 +2229,14 @@ impl<'a> Machine<'a> {
             Value::I8(bits) | Value::Byte(bits) => self.memory.write(address, &[*bits]),
             Value::I16(bits) => self.memory.write(address, &bits.to_le_bytes()),
             Value::I32(bits) | Value::F32(bits) => self.memory.write(address, &bits.to_le_bytes()),
+            Value::Vector(ty, lanes) => {
+                let bytes = (ty.lane_bits() / 8) as usize;
+                let held: Vec<u8> = lanes
+                    .iter()
+                    .flat_map(|lane| lane.to_le_bytes().into_iter().take(bytes))
+                    .collect();
+                self.memory.write(address, &held)
+            }
             Value::Code(func) => self.memory.write_word(address, u64::from(func.index()) + 1),
             Value::Variant {
                 variant,

@@ -503,6 +503,16 @@ Found while building it:
    reproduce it: a `tracked type` holding an array's access, a loop
    copying `from[i]` into `at[i]`, then `(held = .Holds)`.
 
+**SIMD**, on `feat/simd`. `Vector(sign, width, lanes)` of `std/simd.lus`,
+reached by `std.simd`, with no new syntax: an `extern` former as `Float`,
+and 30 operations, each an `extern` whose statement is a function of the
+lane, `function (i: Nat, below: Lt(i, count(lanes))) -> P(i)`, over the
+functions of `machine.lus`. Laid out as one scalar of `count * bytes`, at
+the lesser of its size and 16. Each is one LLVM instruction or intrinsic,
+and splat, compare and select are two. `simd.v` proves every statement,
+and `examples/lanes.lus` uses each. What waits on a decision, a vector
+literal above all, is in `simd.md`.
+
 ## Under discussion
 
 - A later round: sweep the names inherited from C, the terse

@@ -1,0 +1,49 @@
+// A vector literal whose items are all closed is a value form, a vector
+// constant (lang.md 2.15): a top-level definition, a key, a local `const` and
+// `.ref` of a constant each take one, and a lane of one computes in the
+// checker (2.10). A literal with an item the program computes is the calls
+// of `splat` and `insert`, which run.
+//
+// The program exits with 64 when each value is the one it is compared with.
+
+(Host, exit, Exited) = std.effects;
+(u8x16, u32x4, lane, add_wrap, extract) = std.simd;
+
+bytes: u8x16 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+k: u32 = 7;
+computed: u32x4 = const [k, k + 1, 3, 4];
+
+// A lane of a constant is its item, by computation.
+last = function () -> Eq(lane(bytes, 15), 15) { .Refl };
+second = function () -> Eq(lane(computed, 1), 8) { .Refl };
+
+// Each copy reads the key it was given.
+at = function (v: const u32x4, i: u64, inside: Lt(nat(i), 4)) -> u32 {
+    (x) = extract(v, i);
+    x
+};
+
+// `.ref` of a constant is its address in read-only static data.
+top = function () -> u8 {
+    p = bytes.ref;
+    (x) = extract(v = p.deref, i = 15);
+    x
+};
+
+// A local constant in an operation, beside a literal that runs.
+mixed = function (y: u32) -> u32 {
+    steps: const u32x4 = const [k, 2, 3, 4];
+    v: u32x4 = [y, 0, 0, 0];
+    (sum) = add_wrap(a = v, b = steps);
+    (x) = extract(v = sum, i = 0);
+    x
+};
+
+main = function (host: Host) -> Exited {
+    wrong = match top() == 15 { .Yes { 0 } .No { 1 } }
+        | match at(i = 2, v = computed) == 3 { .Yes { 0 } .No { 2 } }
+        | match at(i = 1, v = computed) == 8 { .Yes { 0 } .No { 4 } }
+        | match at(i = 2, v = [5, 6, 7, 8]) == 7 { .Yes { 0 } .No { 8 } }
+        | match mixed(y = 1) == 8 { .Yes { 0 } .No { 16 } };
+    exit(status = 64 | wrong)
+};

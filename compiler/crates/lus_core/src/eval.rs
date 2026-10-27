@@ -1882,7 +1882,82 @@ fn builtin_call(
         return Ok(crate::float::literal_at(cx, x, depth)?
             .map(|(_, bits)| Value::Nat(BigUint::from(bits))));
     }
+    if known == Some(Known::SimdLane) {
+        return lane_call(cx, args, depth);
+    }
     machine_call(cx, id, args, depth)
+}
+
+/// `lane(v, i)` where `v` is what `splat` or `insert` gives and `i` is
+/// closed and below the count: the statement of that call at lane `i`
+/// (`lang.md` 2.10). An `insert` at another lane gives the lane of the
+/// vector it was given, so a vector literal, `splat` then one `insert` per
+/// item, is read down to the call that wrote lane `i`. Anything else stays
+/// stuck.
+///
+/// The count is read off each call, whose keys are closed: the keys of
+/// `lane` itself may still be unknowns that its vector fixes.
+fn lane_call(cx: &Cx, args: &[Value], depth: u32) -> Result<Option<Value>, CoreError> {
+    let builtins = *cx.signature.builtins();
+    let ([.., v, i], Some(lane), Some(splat), Some(insert), Some(pattern)) = (
+        args,
+        builtins.global(Known::SimdLane),
+        builtins.global(Known::SimdSplat),
+        builtins.global(Known::SimdInsert),
+        builtins.global(Known::MachinePattern),
+    ) else {
+        return Ok(None);
+    };
+    let Some(index) = number_of(cx, i.clone(), depth)? else {
+        return Ok(None);
+    };
+    let mut vector = v.clone();
+    // The keys and the vector of the last `insert` passed, at another lane.
+    let mut passed: Option<[Value; 4]> = None;
+    let stuck = |passed: Option<[Value; 4]>| -> Result<Option<Value>, CoreError> {
+        let Some([sign, width, lanes, before]) = passed else {
+            return Ok(None);
+        };
+        let head = global_value(cx, lane)?;
+        let args = Args::from([sign, width, lanes, before, i.clone()]);
+        apply_at(cx, head, args, depth).map(Some)
+    };
+    loop {
+        let Value::Rigid(Head::Global(id), spine) = force_at(cx, vector, depth)? else {
+            return stuck(passed);
+        };
+        let [Elim::App(call), Elim::Proj(0, _)] = &spine[..] else {
+            return stuck(passed);
+        };
+        let (sign, width, lanes, x) = match &call[..] {
+            [sign, width, lanes, x] if id == splat => (sign, width, lanes, x),
+            [sign, width, lanes, _, _, x, _] if id == insert => (sign, width, lanes, x),
+            _ => return stuck(passed),
+        };
+        let Some(count) = crate::simd::lanes_at(cx, lanes, depth)? else {
+            return stuck(passed);
+        };
+        if index >= BigUint::from(count.count()) {
+            return stuck(passed);
+        }
+        if let [_, _, _, before, at, _, _] = &call[..] {
+            let Some((ty, bits)) = literal_of(&force_at(cx, at.clone(), depth)?) else {
+                return stuck(passed);
+            };
+            if ty.sign != crate::integer::Sign::Unsigned {
+                return stuck(passed);
+            }
+            if BigUint::from(bits) != index {
+                let keys = [sign.clone(), width.clone(), lanes.clone(), before.clone()];
+                passed = Some(keys);
+                vector = before.clone();
+                continue;
+            }
+        }
+        let head = global_value(cx, pattern)?;
+        let args = Args::from([sign.clone(), width.clone(), x.clone()]);
+        return apply_at(cx, head, args, depth).map(Some);
+    }
 }
 
 // ---- the equations of the machine externs ----------------------------------

@@ -89,6 +89,20 @@ impl Files for Overlay<'_> {
     }
 }
 
+/// The files below with the module `std.target` of an arm64 machine under
+/// the root `std` at `std_dir`, as a run writes it (`lang.md` 6): the
+/// library of the repository reaches it, and no directory holds it.
+#[cfg(test)]
+pub(crate) fn with_target<'a>(below: &'a dyn Files, std_dir: &str) -> Overlay<'a> {
+    Overlay {
+        below,
+        path: format!("{std_dir}/target.lus"),
+        text: "pub Target = * type { pub Arm64Apple, pub X86_64Linux };\n\
+               pub target: Target = .Arm64Apple;\n"
+            .to_string(),
+    }
+}
+
 /// The files of this machine, read with `std::fs`.
 #[derive(Clone, Copy, Default, Debug)]
 pub struct DiskFiles;

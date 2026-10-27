@@ -1179,6 +1179,18 @@ impl Conversion<'_> {
                 }
             }
             (Value::Rigid(left_head, left_spine), Value::Rigid(right_head, right_spine)) => {
+                // `lane` of a vector that is still an unknown may compute to
+                // any other call once the vector is known (`lang.md` 2.10):
+                // against another head it waits, and is no difference yet.
+                let same_global = matches!(
+                    (left_head, right_head),
+                    (Head::Global(one), Head::Global(other)) if one == other
+                );
+                if !same_global
+                    && let Some(meta) = self.lane_waits(left, at)?.or(self.lane_waits(right, at)?)
+                {
+                    return Ok(Conv::Stuck(meta));
+                }
                 let heads = if left_spine.is_empty() && right_spine.is_empty() {
                     self.heads(at, left_head, right_head)?
                 } else {
@@ -1276,6 +1288,26 @@ impl Conversion<'_> {
             }
             _ => Ok(self.different(left, right)),
         }
+    }
+
+    /// The unknown a call of `lane` waits on, when its vector is one.
+    fn lane_waits(&self, value: &Value, at: At) -> Result<Option<MetaId>, CoreError> {
+        let Value::Rigid(Head::Global(id), spine) = value else {
+            return Ok(None);
+        };
+        if self.cx.signature().builtins().global(Known::SimdLane) != Some(*id) {
+            return Ok(None);
+        }
+        let Some(Elim::App(args)) = spine.first() else {
+            return Ok(None);
+        };
+        let [.., vector, _] = &args[..] else {
+            return Ok(None);
+        };
+        Ok(match force_at(self.cx, vector.clone(), at.rec)? {
+            Value::Flex(meta, _) => Some(meta),
+            _ => None,
+        })
     }
 
     /// What two stuck values are stuck on. A local function is the one head
