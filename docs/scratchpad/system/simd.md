@@ -26,9 +26,11 @@ is a choice of surface or of rule, and none of it is built.
 ### 1. A vector literal (syntax): decided a, built
 
 `lang.md` 2.10 and 2.15, `rationale.md` the same. The literal is the
-`splat` and `insert` calls, and `lane` computes on them. It is no value
-form, so a vector constant at the top level, in static data or as a key is
-still to decide (`rationale.md` 2.15). What was weighed:
+`splat` and `insert` calls, and `lane` computes on them. A literal whose
+items are all closed is a value form, the chain read as written, as the
+float literal is: a top-level definition, a `const`, a key and `.ref` of a
+vector type work, and the backend emits one constant vector (branch
+`feat/simd-const`). What was weighed:
 
 There is no way to write a constant vector. A program writes `splat` then
 an `insert` per lane, and the checker sees no value form, so nothing on a
@@ -179,6 +181,15 @@ unaligned. The aligned pair stays for the targets where it matters.
    alignment of its layout, which strict mode needed for vectors.
 4. In the checker, a decided hole `_` gives the bound `Lt(3, count(.X4))`
    of a lane, and `.Refl` does not: LUS2024.
+
+5. The strict evaluator's `whnf` (`lus_core/src/strict.rs`, `Run::whnf`,
+   the arm on `Value::Rigid(Head::Global(_), _)` before the stuck call is
+   eliminated again) re-ran a stuck call each time a value was forced, so
+   a vector literal counted its calls five times over against the kernel
+   and `lang.md` 2.15. That arm now returns a vector literal as it stands.
+   The float literal `from_bits(p, n)` takes the same path and may count
+   the same way: the fix is one more `|| crate::float::literal_call(...)`
+   in that guard, checked against the kernel on a branch with floats.
 
 ## Not done, by decision
 
