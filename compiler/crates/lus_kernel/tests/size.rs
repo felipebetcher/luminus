@@ -679,6 +679,69 @@ fn an_integer_has_the_bytes_of_its_width_whatever_its_sign() {
 }
 
 #[test]
+fn a_vector_is_its_lanes_side_by_side_at_the_alignment_of_its_size() {
+    // `Vector(sign, width, lanes)` of `simd.lus` is one number of
+    // `count(lanes)` lanes of the width, whatever its sign, aligned to its
+    // size (`lang.md` section 5): up to 64 lanes of 8 bytes.
+    let mut m = Machine::new();
+    let known = *m.fx.b.signature.builtins();
+    let missing = "the fixture declares the integer types";
+    let sign_ty =
+        m.fx.b
+            .type_con(known.type_con(Known::MachineSign).expect(missing));
+    let width_ty =
+        m.fx.b
+            .type_con(known.type_con(Known::MachineWidth).expect(missing));
+    // pub Lanes = 0 type { X2, X4, X8, X16, X32, X64 };
+    let lanes_type = m.fx.b.declare_type_of("Lanes", &[], &[], Some(Class::Zero));
+    let counts = ["X2", "X4", "X8", "X16", "X32", "X64"]
+        .map(|name| m.fx.b.declare_ctor(lanes_type, name, &[], &[]));
+    let lanes_ty = m.fx.b.type_con(lanes_type);
+    // extern Vector: function (sign: Sign, width: Width, lanes: Lanes) -> * Type;
+    let binders = [
+        m.fx.erased("sign", sign_ty),
+        m.fx.erased("width", width_ty),
+        m.fx.erased("lanes", lanes_ty),
+    ];
+    let many = m.fx.b.sort_of(SortClass::Many);
+    let former = m.fx.b.pi(&binders, many);
+    let vector =
+        m.fx.declare("Vector", former, None, GlobalKind::Extern, true);
+    let builtins = m.fx.b.signature.builtins_mut();
+    builtins.set(Known::SimdVector, Found::Global(vector));
+    builtins.set(Known::SimdLanes, Found::Type(lanes_type));
+    builtins.set_all(Known::LANES, counts.map(Found::Ctor));
+    for sign in 0..2 {
+        for (width, bytes) in [1u64, 2, 4, 8].into_iter().enumerate() {
+            for (at, &count) in counts.iter().enumerate() {
+                let sign_key = m.fx.ctor(m.signs[sign]);
+                let width_key = m.fx.ctor(m.widths[width]);
+                let lanes_key = m.fx.ctor(count);
+                let ty = m.fx.call(vector, &[sign_key, width_key, lanes_key]);
+                let size = (2u64 << at) * bytes;
+                assert_eq!(m.laid(ty), Some((size, size)), "{sign} {width} {at}");
+            }
+        }
+    }
+    // Beside a byte, a vector of 16 bytes starts at 16 and pads the record
+    // to 32.
+    let (sign_key, width_key, lanes_key) = (
+        m.fx.ctor(m.signs[0]),
+        m.fx.ctor(m.widths[2]),
+        m.fx.ctor(counts[1]),
+    );
+    let quad = m.fx.call(vector, &[sign_key, width_key, lanes_key]);
+    let tag = m.unsigned(0);
+    let tagged = m.record("Tagged", &[tag, quad]);
+    assert_eq!(m.laid(tagged), Some((32, 16)));
+    // A count that is not a constructor gives no layout.
+    let scope = [lanes_ty];
+    let (sign_key, width_key, open) = (m.fx.ctor(m.signs[0]), m.fx.ctor(m.widths[0]), m.fx.var(0));
+    let unknown = m.fx.call(vector, &[sign_key, width_key, open]);
+    assert_eq!(m.laid_under(&scope, unknown), None);
+}
+
+#[test]
 fn a_byte_is_one_byte_and_an_address_one_word_whatever_it_points_to() {
     let mut m = Machine::new();
     let byte = m.byte();

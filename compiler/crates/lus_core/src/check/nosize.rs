@@ -828,7 +828,7 @@ impl Matcher {
 }
 
 /// Rule 1: a declared type has a size when it is in the backend's table,
-/// `Integer`, `Float`, `Ref` and `Thread`, and none otherwise (`lang.md` 2.2, 3.3). `Str` is not
+/// `Integer`, `Float`, `Vector`, `Ref` and `Thread`, and none otherwise (`lang.md` 2.2, 3.3). `Str` is not
 /// in it: it has no size of its own, and its bytes are held behind a `Ref`.
 /// A definition that is stuck never unfolds, so nothing of it can be
 /// read.
@@ -854,14 +854,19 @@ fn integer(cx: &Cx, ty: &Value, id: GlobalId, rec: u32) -> Result<NoSize, CoreEr
 }
 
 /// Whether a declared type has a size of its own (`lang.md` 2.2, 3.3): an
-/// integer, a float, a `Byte`, a `Ref` or a `Thread`, of the declared types whose
+/// integer, a float, a vector, a `Byte`, a `Ref` or a `Thread`, of the declared types whose
 /// layout section 5 states.
 pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
     use crate::layout::Declared;
     matches!(
         crate::layout::declared(cx, id),
         Some(
-            Declared::Integer | Declared::Float | Declared::Byte | Declared::Ref | Declared::Thread
+            Declared::Integer
+                | Declared::Float
+                | Declared::Vector
+                | Declared::Byte
+                | Declared::Ref
+                | Declared::Thread
         )
     )
 }

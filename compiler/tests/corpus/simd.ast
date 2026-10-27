@@ -1,0 +1,3748 @@
+(def (pub) Lanes
+  (mark 0
+    (type_def
+      (ctor_decl (pub) X2)
+      (ctor_decl (pub) X4)
+      (ctor_decl (pub) X8)
+      (ctor_decl (pub) X16)
+      (ctor_decl (pub) X32)
+      (ctor_decl (pub) X64))))
+(def (pub) count
+  (function
+    (binder lanes
+      (type
+        (name Lanes)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name lanes)
+            (branch
+              (ctor X2)
+              (block
+                (tail
+                  (number 2))))
+            (branch
+              (ctor X4)
+              (block
+                (tail
+                  (number 4))))
+            (branch
+              (ctor X8)
+              (block
+                (tail
+                  (number 8))))
+            (branch
+              (ctor X16)
+              (block
+                (tail
+                  (number 16))))
+            (branch
+              (ctor X32)
+              (block
+                (tail
+                  (number 32))))
+            (branch
+              (ctor X64)
+              (block
+                (tail
+                  (number 64))))))))))
+(extern (pub) Vector
+  (type
+    (function
+      (binder sign
+        (type
+          (name Sign)))
+      (binder width
+        (type
+          (name Width)))
+      (binder lanes
+        (type
+          (name Lanes)))
+      (result
+        (mark *
+          (type))))))
+(def (pub) u8x16
+  (call
+    (name Vector)
+    (arg
+      (ctor Unsigned))
+    (arg
+      (ctor W8))
+    (arg
+      (ctor X16))))
+(def (pub) u16x8
+  (call
+    (name Vector)
+    (arg
+      (ctor Unsigned))
+    (arg
+      (ctor W16))
+    (arg
+      (ctor X8))))
+(def (pub) u32x4
+  (call
+    (name Vector)
+    (arg
+      (ctor Unsigned))
+    (arg
+      (ctor W32))
+    (arg
+      (ctor X4))))
+(def (pub) u64x2
+  (call
+    (name Vector)
+    (arg
+      (ctor Unsigned))
+    (arg
+      (ctor W64))
+    (arg
+      (ctor X2))))
+(def (pub) i8x16
+  (call
+    (name Vector)
+    (arg
+      (ctor Signed))
+    (arg
+      (ctor W8))
+    (arg
+      (ctor X16))))
+(def (pub) i16x8
+  (call
+    (name Vector)
+    (arg
+      (ctor Signed))
+    (arg
+      (ctor W16))
+    (arg
+      (ctor X8))))
+(def (pub) i32x4
+  (call
+    (name Vector)
+    (arg
+      (ctor Signed))
+    (arg
+      (ctor W32))
+    (arg
+      (ctor X4))))
+(def (pub) i64x2
+  (call
+    (name Vector)
+    (arg
+      (ctor Signed))
+    (arg
+      (ctor W64))
+    (arg
+      (ctor X2))))
+(def (pub) u8x32
+  (call
+    (name Vector)
+    (arg
+      (ctor Unsigned))
+    (arg
+      (ctor W8))
+    (arg
+      (ctor X32))))
+(def (pub) u16x16
+  (call
+    (name Vector)
+    (arg
+      (ctor Unsigned))
+    (arg
+      (ctor W16))
+    (arg
+      (ctor X16))))
+(def (pub) u32x8
+  (call
+    (name Vector)
+    (arg
+      (ctor Unsigned))
+    (arg
+      (ctor W32))
+    (arg
+      (ctor X8))))
+(def (pub) u64x4
+  (call
+    (name Vector)
+    (arg
+      (ctor Unsigned))
+    (arg
+      (ctor W64))
+    (arg
+      (ctor X4))))
+(def (pub) i8x32
+  (call
+    (name Vector)
+    (arg
+      (ctor Signed))
+    (arg
+      (ctor W8))
+    (arg
+      (ctor X32))))
+(def (pub) i16x16
+  (call
+    (name Vector)
+    (arg
+      (ctor Signed))
+    (arg
+      (ctor W16))
+    (arg
+      (ctor X16))))
+(def (pub) i32x8
+  (call
+    (name Vector)
+    (arg
+      (ctor Signed))
+    (arg
+      (ctor W32))
+    (arg
+      (ctor X8))))
+(def (pub) i64x4
+  (call
+    (name Vector)
+    (arg
+      (ctor Signed))
+    (arg
+      (ctor W64))
+    (arg
+      (ctor X4))))
+(extern (pub) lane
+  (type
+    (function
+      (binder sign
+        (type
+          (name Sign)))
+      (binder width
+        (type
+          (name Width)))
+      (binder lanes
+        (type
+          (name Lanes)))
+      (binder v
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder i
+        (type
+          (name Nat)))
+      (result
+        (name Nat)))))
+(extern (pub) lane_bound
+  (type
+    (function
+      (binder sign
+        (type
+          (name Sign)))
+      (binder width
+        (type
+          (name Width)))
+      (binder lanes
+        (type
+          (name Lanes)))
+      (binder v
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder i
+        (type
+          (name Nat)))
+      (result
+        (call
+          (name Lt)
+          (arg
+            (call
+              (name lane)
+              (arg
+                (name v))
+              (arg
+                (name i))))
+          (arg
+            (call
+              (name pow2)
+              (arg
+                (call
+                  (name bits)
+                  (arg
+                    (name width)))))))))))
+(extern (pub) vector_inj
+  (type
+    (function
+      (binder sign
+        (type
+          (name Sign)))
+      (binder width
+        (type
+          (name Width)))
+      (binder lanes
+        (type
+          (name Lanes)))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder same
+        (type
+          (function
+            (binder i
+              (type
+                (name Nat)))
+            (binder below
+              (type
+                (call
+                  (name Lt)
+                  (arg
+                    (name i))
+                  (arg
+                    (call
+                      (name count)
+                      (arg
+                        (name lanes)))))))
+            (result
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name lane)
+                    (arg
+                      (name a))
+                    (arg
+                      (name i))))
+                (arg
+                  (call
+                    (name lane)
+                    (arg
+                      (name b))
+                    (arg
+                      (name i)))))))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (name a))
+          (arg
+            (name b)))))))
+(def (pub) value_of
+  (function
+    (binder sign
+      (type
+        (name Sign)))
+    (binder width
+      (type
+        (name Width)))
+    (binder p
+      (type
+        (name Nat)))
+    (result
+      (name Int))
+    (body
+      (block
+        (tail
+          (match
+            (name sign)
+            (branch
+              (ctor Unsigned)
+              (block
+                (tail
+                  (call
+                    (ctor NonNeg)
+                    (arg
+                      (name p))))))
+            (branch
+              (ctor Signed)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name sub)
+                      (arg
+                        (call
+                          (name pow2)
+                          (arg
+                            (call
+                              (name sub)
+                              (arg
+                                (call
+                                  (name bits)
+                                  (arg
+                                    (name width))))
+                              (arg
+                                (number 1))))))
+                      (arg
+                        (name p)))
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (call
+                            (name int_diff)
+                            (arg
+                              (name p))
+                            (arg
+                              (call
+                                (name pow2)
+                                (arg
+                                  (call
+                                    (name bits)
+                                    (arg
+                                      (name width))))))))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (call
+                            (ctor NonNeg)
+                            (arg
+                              (name p))))))))))))))))
+(def (pub) vector_bits
+  (function
+    (binder sign
+      (type
+        (name Sign)))
+    (binder width
+      (type
+        (name Width)))
+    (binder lanes
+      (type
+        (name Lanes)))
+    (binder v
+      (type
+        (call
+          (name Vector)
+          (arg
+            (name sign))
+          (arg
+            (name width))
+          (arg
+            (name lanes)))))
+    (binder k
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name k)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name j))))
+              (block
+                (tail
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name v))
+                        (arg
+                          (name j))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name v))
+                            (arg
+                              (name j))))
+                        (arg
+                          (call
+                            (name pow2)
+                            (arg
+                              (call
+                                (name mul)
+                                (arg
+                                  (call
+                                    (name bits)
+                                    (arg
+                                      (name width))))
+                                (arg
+                                  (name j))))))))))))))))))
+(def (pub) int_before
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (result
+      (name Bool))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name int_sub)
+              (arg
+                (name x))
+              (arg
+                (name y)))
+            (branch
+              (ctor NonNeg
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor No))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor Yes))))))))))
+(def (pub) nat_same
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Bool))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name add)
+              (arg
+                (call
+                  (name sub)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b))))
+              (arg
+                (call
+                  (name sub)
+                  (arg
+                    (name b))
+                  (arg
+                    (name a)))))
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Yes))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor No))))))))))
+(def (pub) mask_lane
+  (function
+    (binder width
+      (type
+        (name Width)))
+    (binder holds
+      (type
+        (name Bool)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name holds)
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (call
+                    (name sub)
+                    (arg
+                      (call
+                        (name pow2)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))))
+                    (arg
+                      (number 1))))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (number 0))))))))))
+(def (pub) top_set
+  (function
+    (binder width
+      (type
+        (name Width)))
+    (binder p
+      (type
+        (name Nat)))
+    (result
+      (name Bool))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name div)
+              (arg
+                (name p))
+              (arg
+                (call
+                  (name pow2)
+                  (arg
+                    (call
+                      (name sub)
+                      (arg
+                        (call
+                          (name bits)
+                          (arg
+                            (name width))))
+                      (arg
+                        (number 1)))))))
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor No))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (ctor Yes))))))))))
+(def (pub) pick
+  (function
+    (binder holds
+      (type
+        (name Bool)))
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name holds)
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (name a))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (name b))))))))))
+(extern (pub) splat
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder x
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder v
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name v))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name pattern)
+                        (arg
+                          (name x))))))))))))))
+(extern (pub) extract
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder v
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder i
+        (type
+          (name usize)))
+      (binder inside
+        (type
+          (call
+            (name Lt)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name i))))
+            (arg
+              (call
+                (name count)
+                (arg
+                  (name lanes)))))))
+      (result
+        (tuple_type
+          (binder x
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name pattern)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name lane)
+                    (arg
+                      (name v))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name i))))))))))))))
+(extern (pub) insert
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder v
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder i
+        (type
+          (name usize)))
+      (binder x
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (binder inside
+        (type
+          (call
+            (name Lt)
+            (arg
+              (call
+                (name nat)
+                (arg
+                  (name i))))
+            (arg
+              (call
+                (name count)
+                (arg
+                  (name lanes)))))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder at
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name lane)
+                    (arg
+                      (name result))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name i))))))
+                (arg
+                  (call
+                    (name pattern)
+                    (arg
+                      (name x)))))))
+          (binder others
+            (type
+              (function
+                (binder j
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name j))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (binder other
+                  (type
+                    (call
+                      (name Not)
+                      (arg
+                        (call
+                          (name Eq)
+                          (arg
+                            (name j))
+                          (arg
+                            (call
+                              (name nat)
+                              (arg
+                                (name i)))))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name result))
+                        (arg
+                          (name j))))
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name v))
+                        (arg
+                          (name j))))))))))))))
+(extern (pub) add_wrap
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder sum
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name sum))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name rem)
+                        (arg
+                          (call
+                            (name add)
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name a))
+                                (arg
+                                  (name i))))
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name b))
+                                (arg
+                                  (name i))))))
+                        (arg
+                          (call
+                            (name pow2)
+                            (arg
+                              (call
+                                (name bits)
+                                (arg
+                                  (name width))))))))))))))))))
+(extern (pub) sub_wrap
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder diff
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name diff))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name rem)
+                        (arg
+                          (call
+                            (name add)
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name a))
+                                (arg
+                                  (name i))))
+                            (arg
+                              (call
+                                (name sub)
+                                (arg
+                                  (call
+                                    (name pow2)
+                                    (arg
+                                      (call
+                                        (name bits)
+                                        (arg
+                                          (name width))))))
+                                (arg
+                                  (call
+                                    (name lane)
+                                    (arg
+                                      (name b))
+                                    (arg
+                                      (name i))))))))
+                        (arg
+                          (call
+                            (name pow2)
+                            (arg
+                              (call
+                                (name bits)
+                                (arg
+                                  (name width))))))))))))))))))
+(extern (pub) mul_wrap
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder product
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name product))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name rem)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name a))
+                                (arg
+                                  (name i))))
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name b))
+                                (arg
+                                  (name i))))))
+                        (arg
+                          (call
+                            (name pow2)
+                            (arg
+                              (call
+                                (name bits)
+                                (arg
+                                  (name width))))))))))))))))))
+(extern (pub) min
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name value_of)
+                        (arg
+                          (name sign))
+                        (arg
+                          (name width))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name result))
+                            (arg
+                              (name i))))))
+                    (arg
+                      (call
+                        (name int_lesser)
+                        (arg
+                          (call
+                            (name value_of)
+                            (arg
+                              (name sign))
+                            (arg
+                              (name width))
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name a))
+                                (arg
+                                  (name i))))))
+                        (arg
+                          (call
+                            (name value_of)
+                            (arg
+                              (name sign))
+                            (arg
+                              (name width))
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name b))
+                                (arg
+                                  (name i))))))))))))))))))
+(extern (pub) max
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name value_of)
+                        (arg
+                          (name sign))
+                        (arg
+                          (name width))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name result))
+                            (arg
+                              (name i))))))
+                    (arg
+                      (call
+                        (name int_greater)
+                        (arg
+                          (call
+                            (name value_of)
+                            (arg
+                              (name sign))
+                            (arg
+                              (name width))
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name a))
+                                (arg
+                                  (name i))))))
+                        (arg
+                          (call
+                            (name value_of)
+                            (arg
+                              (name sign))
+                            (arg
+                              (name width))
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name b))
+                                (arg
+                                  (name i))))))))))))))))))
+(extern (pub) and
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name result))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name bitwise)
+                        (arg
+                          (ctor And))
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name a))
+                            (arg
+                              (name i))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name b))
+                            (arg
+                              (name i))))))))))))))))
+(extern (pub) or
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name result))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name bitwise)
+                        (arg
+                          (ctor Or))
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name a))
+                            (arg
+                              (name i))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name b))
+                            (arg
+                              (name i))))))))))))))))
+(extern (pub) xor
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name result))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name bitwise)
+                        (arg
+                          (ctor Xor))
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name a))
+                            (arg
+                              (name i))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name b))
+                            (arg
+                              (name i))))))))))))))))
+(extern (pub) not
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name result))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (call
+                            (name sub)
+                            (arg
+                              (call
+                                (name pow2)
+                                (arg
+                                  (call
+                                    (name bits)
+                                    (arg
+                                      (name width))))))
+                            (arg
+                              (number 1))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name a))
+                            (arg
+                              (name i))))))))))))))))
+(extern (pub) shl
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder shifts
+        (type
+          (function
+            (binder i
+              (type
+                (name Nat)))
+            (binder below
+              (type
+                (call
+                  (name Lt)
+                  (arg
+                    (name i))
+                  (arg
+                    (call
+                      (name count)
+                      (arg
+                        (name lanes)))))))
+            (result
+              (call
+                (name Lt)
+                (arg
+                  (call
+                    (name lane)
+                    (arg
+                      (name b))
+                    (arg
+                      (name i))))
+                (arg
+                  (call
+                    (name bits)
+                    (arg
+                      (name width)))))))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name result))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name rem)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name a))
+                                (arg
+                                  (name i))))
+                            (arg
+                              (call
+                                (name pow2)
+                                (arg
+                                  (call
+                                    (name lane)
+                                    (arg
+                                      (name b))
+                                    (arg
+                                      (name i))))))))
+                        (arg
+                          (call
+                            (name pow2)
+                            (arg
+                              (call
+                                (name bits)
+                                (arg
+                                  (name width))))))))))))))))))
+(extern (pub) shr
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder shifts
+        (type
+          (function
+            (binder i
+              (type
+                (name Nat)))
+            (binder below
+              (type
+                (call
+                  (name Lt)
+                  (arg
+                    (name i))
+                  (arg
+                    (call
+                      (name count)
+                      (arg
+                        (name lanes)))))))
+            (result
+              (call
+                (name Lt)
+                (arg
+                  (call
+                    (name lane)
+                    (arg
+                      (name b))
+                    (arg
+                      (name i))))
+                (arg
+                  (call
+                    (name bits)
+                    (arg
+                      (name width)))))))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name value_of)
+                        (arg
+                          (name sign))
+                        (arg
+                          (name width))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name result))
+                            (arg
+                              (name i))))))
+                    (arg
+                      (call
+                        (name int_floor)
+                        (arg
+                          (call
+                            (name value_of)
+                            (arg
+                              (name sign))
+                            (arg
+                              (name width))
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name a))
+                                (arg
+                                  (name i))))))
+                        (arg
+                          (call
+                            (name pow2)
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name b))
+                                (arg
+                                  (name i))))))))))))))))))
+(extern (pub) rotate_left
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name result))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name rotation)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name rem)
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name b))
+                                (arg
+                                  (name i))))
+                            (arg
+                              (call
+                                (name bits)
+                                (arg
+                                  (name width))))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name a))
+                            (arg
+                              (name i))))))))))))))))
+(extern (pub) rotate_right
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name result))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name rotation)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name sub)
+                            (arg
+                              (call
+                                (name bits)
+                                (arg
+                                  (name width))))
+                            (arg
+                              (call
+                                (name rem)
+                                (arg
+                                  (call
+                                    (name lane)
+                                    (arg
+                                      (name b))
+                                    (arg
+                                      (name i))))
+                                (arg
+                                  (call
+                                    (name bits)
+                                    (arg
+                                      (name width))))))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name a))
+                            (arg
+                              (name i))))))))))))))))
+(extern (pub) popcount
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder counts
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name counts))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name ones)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name a))
+                            (arg
+                              (name i))))))))))))))))
+(extern (pub) clz
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder counts
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name counts))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name leading_zeros)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name a))
+                            (arg
+                              (name i))))))))))))))))
+(extern (pub) ctz
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder counts
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name counts))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name trailing_zeros)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name a))
+                            (arg
+                              (name i))))))))))))))))
+(extern (pub) bswap
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name result))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name reverse_digits)
+                        (arg
+                          (number 8))
+                        (arg
+                          (call
+                            (name div)
+                            (arg
+                              (call
+                                (name bits)
+                                (arg
+                                  (name width))))
+                            (arg
+                              (number 8))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name a))
+                            (arg
+                              (name i))))))))))))))))
+(extern (pub) bitreverse
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name result))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name reverse_digits)
+                        (arg
+                          (number 1))
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name a))
+                            (arg
+                              (name i))))))))))))))))
+(extern (pub) lt
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder mask
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name mask))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name mask_lane)
+                        (arg
+                          (name width))
+                        (arg
+                          (call
+                            (name int_before)
+                            (arg
+                              (call
+                                (name value_of)
+                                (arg
+                                  (name sign))
+                                (arg
+                                  (name width))
+                                (arg
+                                  (call
+                                    (name lane)
+                                    (arg
+                                      (name a))
+                                    (arg
+                                      (name i))))))
+                            (arg
+                              (call
+                                (name value_of)
+                                (arg
+                                  (name sign))
+                                (arg
+                                  (name width))
+                                (arg
+                                  (call
+                                    (name lane)
+                                    (arg
+                                      (name b))
+                                    (arg
+                                      (name i))))))))))))))))))))
+(extern (pub) eq
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder mask
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name mask))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name mask_lane)
+                        (arg
+                          (name width))
+                        (arg
+                          (call
+                            (name nat_same)
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name a))
+                                (arg
+                                  (name i))))
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name b))
+                                (arg
+                                  (name i))))))))))))))))))
+(extern (pub) select
+  (type
+    (function
+      (binder mask_sign
+        (type
+          (const
+            (name Sign))))
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder mask
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name mask_sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder a
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (binder b
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Vector)
+                (arg
+                  (name sign))
+                (arg
+                  (name width))
+                (arg
+                  (name lanes)))))
+          (binder same
+            (type
+              (function
+                (binder i
+                  (type
+                    (name Nat)))
+                (binder below
+                  (type
+                    (call
+                      (name Lt)
+                      (arg
+                        (name i))
+                      (arg
+                        (call
+                          (name count)
+                          (arg
+                            (name lanes)))))))
+                (result
+                  (call
+                    (name Eq)
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name result))
+                        (arg
+                          (name i))))
+                    (arg
+                      (call
+                        (name pick)
+                        (arg
+                          (call
+                            (name top_set)
+                            (arg
+                              (name width))
+                            (arg
+                              (call
+                                (name lane)
+                                (arg
+                                  (name mask))
+                                (arg
+                                  (name i))))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name a))
+                            (arg
+                              (name i))))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name b))
+                            (arg
+                              (name i))))))))))))))))
+(def (pub) sum_lanes
+  (function
+    (binder sign
+      (type
+        (name Sign)))
+    (binder width
+      (type
+        (name Width)))
+    (binder lanes
+      (type
+        (name Lanes)))
+    (binder v
+      (type
+        (call
+          (name Vector)
+          (arg
+            (name sign))
+          (arg
+            (name width))
+          (arg
+            (name lanes)))))
+    (binder k
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name k)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name j))))
+              (block
+                (tail
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name v))
+                        (arg
+                          (name j))))
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name v))
+                        (arg
+                          (name j))))))))))))))
+(def (pub) bits_lanes
+  (function
+    (binder op
+      (type
+        (name Bitwise)))
+    (binder sign
+      (type
+        (name Sign)))
+    (binder width
+      (type
+        (name Width)))
+    (binder lanes
+      (type
+        (name Lanes)))
+    (binder v
+      (type
+        (call
+          (name Vector)
+          (arg
+            (name sign))
+          (arg
+            (name width))
+          (arg
+            (name lanes)))))
+    (binder k
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name k)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (match
+                    (name op)
+                    (branch
+                      (ctor And)
+                      (block
+                        (tail
+                          (call
+                            (name sub)
+                            (arg
+                              (call
+                                (name pow2)
+                                (arg
+                                  (call
+                                    (name bits)
+                                    (arg
+                                      (name width))))))
+                            (arg
+                              (number 1))))))
+                    (branch
+                      (wildcard)
+                      (block
+                        (tail
+                          (number 0))))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name j))))
+              (block
+                (tail
+                  (call
+                    (name bitwise)
+                    (arg
+                      (name op))
+                    (arg
+                      (call
+                        (name bits)
+                        (arg
+                          (name width))))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name op))
+                        (arg
+                          (name v))
+                        (arg
+                          (name j))))
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name v))
+                        (arg
+                          (name j))))))))))))))
+(def (pub) least_lanes
+  (function
+    (binder sign
+      (type
+        (name Sign)))
+    (binder width
+      (type
+        (name Width)))
+    (binder lanes
+      (type
+        (name Lanes)))
+    (binder v
+      (type
+        (call
+          (name Vector)
+          (arg
+            (name sign))
+          (arg
+            (name width))
+          (arg
+            (name lanes)))))
+    (binder k
+      (type
+        (name Nat)))
+    (result
+      (name Int))
+    (body
+      (block
+        (tail
+          (match
+            (name k)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (name value_of)
+                    (arg
+                      (name sign))
+                    (arg
+                      (name width))
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name v))
+                        (arg
+                          (number 0))))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name j))))
+              (block
+                (tail
+                  (call
+                    (name int_lesser)
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name v))
+                        (arg
+                          (name j))))
+                    (arg
+                      (call
+                        (name value_of)
+                        (arg
+                          (name sign))
+                        (arg
+                          (name width))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name v))
+                            (arg
+                              (name j))))))))))))))))
+(def (pub) greatest_lanes
+  (function
+    (binder sign
+      (type
+        (name Sign)))
+    (binder width
+      (type
+        (name Width)))
+    (binder lanes
+      (type
+        (name Lanes)))
+    (binder v
+      (type
+        (call
+          (name Vector)
+          (arg
+            (name sign))
+          (arg
+            (name width))
+          (arg
+            (name lanes)))))
+    (binder k
+      (type
+        (name Nat)))
+    (result
+      (name Int))
+    (body
+      (block
+        (tail
+          (match
+            (name k)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (name value_of)
+                    (arg
+                      (name sign))
+                    (arg
+                      (name width))
+                    (arg
+                      (call
+                        (name lane)
+                        (arg
+                          (name v))
+                        (arg
+                          (number 0))))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name j))))
+              (block
+                (tail
+                  (call
+                    (name int_greater)
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name v))
+                        (arg
+                          (name j))))
+                    (arg
+                      (call
+                        (name value_of)
+                        (arg
+                          (name sign))
+                        (arg
+                          (name width))
+                        (arg
+                          (call
+                            (name lane)
+                            (arg
+                              (name v))
+                            (arg
+                              (name j))))))))))))))))
+(extern (pub) reduce_add
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder v
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder sum
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name pattern)
+                    (arg
+                      (name sum))))
+                (arg
+                  (call
+                    (name rem)
+                    (arg
+                      (call
+                        (name sum_lanes)
+                        (arg
+                          (name v))
+                        (arg
+                          (call
+                            (name count)
+                            (arg
+                              (name lanes))))))
+                    (arg
+                      (call
+                        (name pow2)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (name width))))))))))))))))
+(extern (pub) reduce_and
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder v
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name pattern)
+                    (arg
+                      (name result))))
+                (arg
+                  (call
+                    (name bits_lanes)
+                    (arg
+                      (ctor And))
+                    (arg
+                      (name v))
+                    (arg
+                      (call
+                        (name count)
+                        (arg
+                          (name lanes))))))))))))))
+(extern (pub) reduce_or
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder v
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name pattern)
+                    (arg
+                      (name result))))
+                (arg
+                  (call
+                    (name bits_lanes)
+                    (arg
+                      (ctor Or))
+                    (arg
+                      (name v))
+                    (arg
+                      (call
+                        (name count)
+                        (arg
+                          (name lanes))))))))))))))
+(extern (pub) reduce_xor
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder v
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name pattern)
+                    (arg
+                      (name result))))
+                (arg
+                  (call
+                    (name bits_lanes)
+                    (arg
+                      (ctor Xor))
+                    (arg
+                      (name v))
+                    (arg
+                      (call
+                        (name count)
+                        (arg
+                          (name lanes))))))))))))))
+(extern (pub) reduce_min
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder v
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder least
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name int)
+                    (arg
+                      (name least))))
+                (arg
+                  (call
+                    (name least_lanes)
+                    (arg
+                      (name v))
+                    (arg
+                      (call
+                        (name count)
+                        (arg
+                          (name lanes))))))))))))))
+(extern (pub) reduce_max
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder lanes
+        (type
+          (const
+            (name Lanes))))
+      (binder v
+        (type
+          (call
+            (name Vector)
+            (arg
+              (name sign))
+            (arg
+              (name width))
+            (arg
+              (name lanes)))))
+      (result
+        (tuple_type
+          (binder greatest
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name int)
+                    (arg
+                      (name greatest))))
+                (arg
+                  (call
+                    (name greatest_lanes)
+                    (arg
+                      (name v))
+                    (arg
+                      (call
+                        (name count)
+                        (arg
+                          (name lanes))))))))))))))

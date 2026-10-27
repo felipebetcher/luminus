@@ -1054,7 +1054,11 @@ beside the one that holds the address, and `.Untagged`. `rep` is its value
 half: a value seen through its layout, as a scalar's bytes, and for an
 address its number and reach beside them, the list of the contents of an
 array, the chain of a record's fields, and which constructor a value is;
-`rep` is stuck at the address of code and at a `Thread`. `size`, `align`, `NoSize`, `whole`, `Filled`, `to_bytes`,
+`rep` is stuck at the address of code and at a `Thread`. The declared
+types of the backend's table are scalars: `Integer`, `Float`, `Vector` of
+`simd.lus`, `Byte`, `Ref` and `Thread`. A vector is one unsigned number of
+all its lanes, up to 512 bytes, and `rep` gives the digits of its
+`vector_bits`, which unfold to its lanes. `size`, `align`, `NoSize`, `whole`, `Filled`, `to_bytes`,
 `Valid` and `Kept` are definitions over the two (`lang.md` 2.10, 3.3, 3.5).
 
 Each checker computes `layout` and `rep` by its own rule, one former at a

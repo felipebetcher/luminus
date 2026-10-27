@@ -24,6 +24,7 @@ use crate::integer::{Integer, Sign, integer_at};
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
+use crate::simd::{Vector, vector_at};
 use crate::term::{Binder, Written};
 use crate::value::{Elim, Env, FormValue, Head, Spine, Value};
 
@@ -164,6 +165,7 @@ fn round_up(offset: &BigUint, align: &BigUint) -> BigUint {
 pub enum Declared {
     Integer,
     Float,
+    Vector,
     Byte,
     Ref,
     Array,
@@ -179,6 +181,7 @@ pub fn declared(cx: &Cx, id: GlobalId) -> Option<Declared> {
     [
         (builtins.global(Known::MachineInteger), Declared::Integer),
         (builtins.global(Known::FloatsFloat), Declared::Float),
+        (builtins.global(Known::SimdVector), Declared::Vector),
         (builtins.global(Known::PreludeByte), Declared::Byte),
         (builtins.global(Known::MemoryRef), Declared::Ref),
         (builtins.global(Known::PreludeArray), Declared::Array),
@@ -369,8 +372,9 @@ pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Valu
 }
 
 /// A scalar seen through its layout (`lang.md` 2.10): `integer_bytes` of an
-/// integer, `digits` of the bits of a float, the one byte of a `Byte`, and
-/// `address_rep` of an address `Ref(T)`. Any other scalar is stuck.
+/// integer, `digits` of the bits of a float, `digits` of `vector_bits` of
+/// a vector, the one byte of a `Byte`, and `address_rep` of an address
+/// `Ref(T)`. Any other scalar is stuck.
 fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = forced else {
@@ -414,6 +418,28 @@ fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>,
                 let bits = Reps::defined(cx, bits_of, vec![precision.clone(), value.clone()])?;
                 let count = Value::Nat(BigUint::from(closed.width().bytes()));
                 Some(Reps::defined(cx, digits, vec![bits, count])?)
+            }
+            _ => None,
+        },
+        // A vector is seen as the bytes of the number of its lanes, lane 0
+        // lowest: `vector_bits` of all of them unfolds to the lanes.
+        (Some(Declared::Vector), [sign, width, lanes]) => match (
+            vector_at(cx, forced, 0)?,
+            builtins.global(Known::BytesDigits),
+            builtins.global(Known::SimdVectorBits),
+        ) {
+            (Vector::Closed(shape), Some(digits), Some(vector_bits)) => {
+                let count = Value::Nat(BigUint::from(shape.lanes.count()));
+                let args = vec![
+                    sign.clone(),
+                    width.clone(),
+                    lanes.clone(),
+                    value.clone(),
+                    count,
+                ];
+                let bits = Reps::defined(cx, vector_bits, args)?;
+                let size = Value::Nat(BigUint::from(shape.bytes()));
+                Some(Reps::defined(cx, digits, vec![bits, size])?)
             }
             _ => None,
         },
@@ -741,6 +767,16 @@ impl Walk<'_> {
             }
             Float::Open => return Ok(None),
             Float::Other => {}
+        }
+        // A vector is one number of all its lanes, unsigned, the lowest
+        // lane in the lowest bytes, at the alignment of its size (`lang.md`
+        // section 5).
+        match vector_at(cx, &forced, next)? {
+            Vector::Closed(shape) => {
+                return Ok(Some(Laid::Scalar(Scalar::Number(false), shape.bytes())));
+            }
+            Vector::Open => return Ok(None),
+            Vector::Other => {}
         }
         match &forced {
             Value::Array(parts) => self.array(cx, &parts.0, &parts.1, next),
