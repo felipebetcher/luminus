@@ -1,0 +1,9 @@
+// A vector literal builds a vector whose sign, width and count are closed
+// where it stands (lang.md 2.10). Here the count is a key, which has a value
+// in each copy of the body and none where the body is checked.
+
+(Lanes, Vector) = std.simd;
+
+open = function (lanes: const Lanes) -> Vector(.Unsigned, .W32, lanes) {
+    [1, 2, 3, 4]   //~ ERROR LUS2001
+};

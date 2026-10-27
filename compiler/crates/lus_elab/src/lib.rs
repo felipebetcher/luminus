@@ -64,6 +64,7 @@ pub mod tokens;
 pub mod top;
 pub mod tuple;
 pub mod unify;
+mod vector;
 
 pub use ctx::{Ctx, ErasedAs, Local, LocalKind, Opened, OpenedField, Position, SelfFunction};
 pub use error::{Elab, ElabError, NotCheckedBecause};

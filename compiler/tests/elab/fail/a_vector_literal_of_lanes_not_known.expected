@@ -1,0 +1,6 @@
+error[LUS2001]: type mismatch: the sign, the width and the count of lanes of `simd.Vector(Unsigned, W32, lanes)` are not known here, and a vector literal builds a vector of known lanes
+ --> compiler/tests/elab/fail/a_vector_literal_of_lanes_not_known/main.lus:8:5
+  |
+8 |     [1, 2, 3, 4]   //~ ERROR LUS2001
+  |     ^^^^^^^^^^^^
+1 error

@@ -1,0 +1,41 @@
+// A list literal where a vector is expected builds it, one item per lane, and
+// `lane` of it computes to the bits of the item (lang.md 2.10): by `.Refl`,
+// and by a hole that reads it as a number.
+
+(Vector, u32x4, i16x8, u8x16, i64x2, lane) = std.simd;
+
+// Four lanes of 32 bits: lane 2 is the third item.
+four = function () -> (v: u32x4, third: Eq(lane(v, 2), 30)) {
+    v: u32x4 = [10, 20, 30, 40];
+    (v, third = .Refl)
+};
+
+// Eight lanes of 16 bits, signed, with items the program computes: lane 3 is
+// `x`, and lane 0 is `x` too.
+eight = function (x: i16, y: i16) -> (v: i16x8, same: Eq(lane(v, 3), lane(v, 0))) {
+    v: i16x8 = [x, y, 2, x, -4, 5, 6, 7];
+    (v)
+};
+
+// Sixteen lanes of 8 bits: the last one.
+sixteen = function () -> (v: u8x16, last: Le(lane(v, 15), 255)) {
+    v: u8x16 = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 255];
+    last: Le(lane(v, 15), 255) = _;
+    (v, last = last)
+};
+
+// Two lanes of 64 bits, signed: the bits of -1 are all ones.
+two = function () -> (v: i64x2, low: Eq(lane(v, 0), 18446744073709551615)) {
+    v: i64x2 = [-1, 7];
+    (v, low = .Refl)
+};
+
+// A count no named type has: thirty-two lanes of 16 bits.
+wide = function (x: u16) -> (v: Vector(.Unsigned, .W16, .X32), top: Eq(lane(v, 31), nat(x))) {
+    v: Vector(.Unsigned, .W16, .X32) = [
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15,
+        16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, x,
+    ];
+    top: Eq(lane(v, 31), nat(x)) = _;
+    (v, top = top)
+};
