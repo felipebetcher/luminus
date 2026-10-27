@@ -27,6 +27,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
 | `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
 | `widths.v` | The integers of every sign and width, the operations of `machine.lus` as programs over the pure operators of the machine, and the bytes of an integer. |
+| `floats.v` | The floats of both precisions as the words of their bits, the operations of `floats.lus` as programs over the pure operators of the machine, and the functions of `floats.lus` that their statements name. |
 | `std/memory.v` | `retype`: the same address at another type, its three laws, and `at_cell` over it. |
 | `std/parts.v` | `Part` and its functions, as `memory.lus` writes them, and its reading as a `Qp`: a bijection that agrees with the functions and the orders. |
 | `assumptions.v` | `Print Assumptions` on each lemma of the tables below. |
@@ -78,8 +79,9 @@ read again against its extern and the file is written again with
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 32 | 3 | | 29 | 29 | | |
+| `floats.lus` | 18 | 2 | | 16 | 16 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| all | 205 | 46 | 1 | 158 | 158 | | |
+| all | 223 | 48 | 1 | 174 | 174 | | |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -1886,6 +1888,66 @@ with the same values at a divisor of zero: `div(a, 0)` is 0 and
 `rem(a, 0)` is `a`. `int_mod(x, m)` is `` x `mod` m `` of `Z`, which is
 never below zero. `pattern` is `` int_of x `mod` 2 ^ bits `` at both
 signs, which on an unsigned type is `nat(x)` (`pattern_unsigned`).
+
+## The floats of both precisions
+
+`floats.v` proves the externs of `floats.lus` over the machine as it is.
+The machine has no float. A float is its bits: the word of the unsigned
+integer of its width (`float`), and `bits_of` is that word as a natural
+number, as `nat_of` is. LLVM keeps every bit of a float through a load, a
+store and a `bitcast`, so `to_bits` and `from_bits` are the word itself,
+and a float in memory is read as the unsigned integer of its width, which
+has the same layout and the same bytes. Each instruction on floats is the
+program over the word that gives the bits LangRef states it gives, and its
+lemma is generic in the precision. No lemma needs a theory of the reals:
+each is arithmetic on words. `Print Assumptions` says "Closed under the
+global context" of each.
+
+Names of `floats.lus`: `Float` (`float`), `bits_of` (`bits_of`).
+
+| Extern | Lemma | The program |
+|---|---|---|
+| `to_bits`, `from_bits` | `to_bits_spec`, `from_bits_spec` | The word. |
+| `bits_inj` | `bits_inj` | |
+| `negate`, `abs`, `copysign` | `negate_spec`, `abs_spec`, `copysign_spec` | The weight of the sign added modulo the width, the word modulo the weight of the sign, and that and the sign bit of the second word. |
+| `is_negative` | `is_negative_spec` | A comparison with the weight of the sign. |
+| `is_nan`, `is_infinite`, `is_zero`, `is_subnormal` | `is_nan_spec`, `is_infinite_spec`, `is_zero_spec`, `is_subnormal_spec` | A comparison of the bits below the sign. |
+| `less`, `less_equal`, `equal` | `less_spec`, `less_equal_spec`, `equal_spec` | False where either word is a NaN, and the operator on the two keys where neither is. |
+| `to_integer` | `to_integer_spec` | The fields, the significand shifted by the exponent less the place of its point, its sign, then the range. |
+| `from_integer` | `from_integer_spec` | The count of digits by `CtlzOp`, the top digits kept and rounded, then the fields. |
+
+What each row says, where the name does not:
+
+- **The functions of `floats.lus`** that a statement names are written
+  again over `nat`, line against line: `sign_place`, `sign_bit`,
+  `unsigned_bits`, `exponent_field`, `fraction_field`, `exponent_top`,
+  `class_of`, `order_key`, `Ordered`, `Before`, `NotAfter`, `Same`,
+  `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and
+  `rounded`. Each is read in `Z` where a program computes (`class_of_Z`,
+  `order_key_Z`, and the like). `saturated` returns an `Int` of the
+  prelude, read as `Z`: `int_greater` and `int_lesser` are `Z.max` and
+  `Z.min`.
+- **The fields.** The weight of the sign is a multiple of the weight of
+  the exponent, so the fraction is the low bits of the whole word and the
+  exponent is at most all ones (`fields_split`). A NaN is a word below the
+  sign above the exponent of all ones with a fraction of zero, an infinity
+  is that word, a zero is zero, and a subnormal number is above zero and
+  below the lowest exponent (`class_of_Z`).
+- **The order.** The key of a word is above the weight of the sign by the
+  bits below it where the sign is clear, and below it by them where it is
+  set (`order_key_Z`). Each comparison reads the two keys, and gives false
+  where either word is a NaN.
+- **The conversions** are lines of steps: each `if:` chooses between two
+  words already computed, and each count of a shift is taken at zero where
+  it would be below zero, which is what `sub` of `Nat` does. Each word is
+  named as it is computed, so the program does not grow
+  (`to_integer_steps`, `from_integer_steps`). A float to an integer gives
+  `saturated` (`to_integer_z_saturated`), always in the range of the type.
+  An integer to a float gives `rounded` (`from_integer_z_rounded`): the
+  count of digits is 64 less `leading_zeros`, read by `CtlzOp` through
+  `leading_zeros_ctlz`, and a word that is not zero is below 2 to that
+  count (`ctlz_lt`), so the digits kept are at most `2 ^ (fraction_bits +
+  1)` and the bits are below 2 to the width.
 
 ## Soundness
 

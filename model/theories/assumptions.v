@@ -311,6 +311,25 @@ Print Assumptions widths.mul_wide_spec.
 Print Assumptions widths.add_carry_spec.
 Print Assumptions widths.sub_borrow_spec.
 
+(** The floats of both precisions, of [std/floats.lus]. *)
+From luminus Require floats.
+Print Assumptions floats.to_bits_spec.
+Print Assumptions floats.from_bits_spec.
+Print Assumptions floats.bits_inj.
+Print Assumptions floats.negate_spec.
+Print Assumptions floats.abs_spec.
+Print Assumptions floats.copysign_spec.
+Print Assumptions floats.is_negative_spec.
+Print Assumptions floats.is_nan_spec.
+Print Assumptions floats.is_infinite_spec.
+Print Assumptions floats.is_zero_spec.
+Print Assumptions floats.is_subnormal_spec.
+Print Assumptions floats.less_spec.
+Print Assumptions floats.less_equal_spec.
+Print Assumptions floats.equal_spec.
+Print Assumptions floats.to_integer_spec.
+Print Assumptions floats.from_integer_spec.
+
 (** The bytes of an integer, of [std/bytes.lus]. *)
 Print Assumptions widths.nat_low_byte.
 Print Assumptions widths.bytes_from_numbers.
