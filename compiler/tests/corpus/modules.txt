@@ -268,6 +268,55 @@ module std.machine
   item pub convert extern after 82
   item pub convert_checked extern after 83
   item pub convert_wrap extern after 84
+module std.floats
+  path std/floats.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  item pub Precision def after 0
+  item pub width_of def after 1
+  item pub exponent_bits def after 2
+  item pub fraction_bits def after 3
+  item pub Float extern after 4
+  item pub f32 def after 5
+  item pub f64 def after 6
+  item pub bits_of extern after 7
+  item pub to_bits extern after 8
+  item pub from_bits extern after 9
+  item pub bits_inj extern after 10
+  item pub sign_place def after 11
+  item pub sign_bit def after 12
+  item pub unsigned_bits def after 13
+  item pub exponent_field def after 14
+  item pub fraction_field def after 15
+  item pub exponent_top def after 16
+  item pub Class def after 17
+  item pub class_of def after 18
+  item pub negate extern after 19
+  item pub abs extern after 20
+  item pub copysign extern after 21
+  item pub is_negative extern after 22
+  item pub is_nan extern after 23
+  item pub is_infinite extern after 24
+  item pub is_zero extern after 25
+  item pub is_subnormal extern after 26
+  item pub order_key def after 27
+  item pub Ordered def after 28
+  item pub Before def after 29
+  item pub NotAfter def after 30
+  item pub Same def after 31
+  item pub less extern after 32
+  item pub less_equal extern after 33
+  item pub equal extern after 34
+  item pub bias def after 35
+  item pub significand def after 36
+  item pub scale def after 37
+  item pub truncated def after 38
+  item pub saturated def after 39
+  item pub round_up def after 40
+  item pub rounded def after 41
+  item pub to_integer extern after 42
+  item pub from_integer extern after 43
 module std.ghost
   path std/ghost.lus
   state ok
@@ -830,6 +879,44 @@ module examples.files
   item fopen extern after 4
   item fclose extern after 5
   item main def after 6
+module examples.floating
+  path examples/floating.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.effects
+  reaches std.floats
+  reaches std.memory silent
+  bound Host = effects.Host
+  bound puts = effects.puts
+  bound f32 = floats.f32
+  bound f64 = floats.f64
+  bound bits_of = floats.bits_of
+  bound bits_inj = floats.bits_inj
+  bound to_bits = floats.to_bits
+  bound from_bits = floats.from_bits
+  bound sign_bit = floats.sign_bit
+  bound class_of = floats.class_of
+  bound Before = floats.Before
+  bound negate = floats.negate
+  bound abs = floats.abs
+  bound copysign = floats.copysign
+  bound is_negative = floats.is_negative
+  bound is_nan = floats.is_nan
+  bound is_infinite = floats.is_infinite
+  bound is_zero = floats.is_zero
+  bound is_subnormal = floats.is_subnormal
+  bound less = floats.less
+  bound less_equal = floats.less_equal
+  bound equal = floats.equal
+  bound to_integer = floats.to_integer
+  bound from_integer = floats.from_integer
+  item round_trip def after 2
+  item magnitude def after 3
+  item signed def after 4
+  item number def after 5
+  item wrong def after 6
+  item main def after 7
 module examples.hello
   path examples/hello.lus
   state ok

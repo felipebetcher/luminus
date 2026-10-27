@@ -1,0 +1,405 @@
+//! The float types of the machine (`lang.md` 2.11): `f32` and `f64`, the
+//! two instances of the declared former `Float` of `floats.lus` at a closed
+//! precision.
+//!
+//! A float is its bits. A float literal is `from_bits(p, n).x` with `n` an
+//! integer literal: the call has no rule, so it stays as it is, and the
+//! field `x` of it is the literal. `bits_of` of one is `nat(n)`, and an
+//! operation of `floats.lus` that gives a float or an integer computes on
+//! literals (`lang.md` 2.15). What each gives is computed here with the
+//! floats of Rust, which are those of IEEE-754 that LLVM states.
+
+use crate::error::CoreError;
+use crate::eval::{Cx, force_at};
+use crate::integer::{IntegerType, Sign, Width};
+use crate::library::Known;
+use crate::signature::Builtins;
+use crate::value::{Elim, Head, Value};
+
+/// The precision of a float type.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Precision {
+    /// `.Single`: binary32, `f32`.
+    Single,
+    /// `.Double`: binary64, `f64`.
+    Double,
+}
+
+impl Precision {
+    /// The two precisions, in the order `Builtins` holds their constructors.
+    pub const ALL: [Precision; 2] = [Precision::Single, Precision::Double];
+
+    /// The width of the bits: `width_of(precision)` of `floats.lus`.
+    pub fn width(self) -> Width {
+        match self {
+            Precision::Single => Width::W32,
+            Precision::Double => Width::W64,
+        }
+    }
+
+    /// The unsigned integer type of the same bits.
+    pub fn bits_type(self) -> IntegerType {
+        IntegerType {
+            sign: Sign::Unsigned,
+            width: self.width(),
+        }
+    }
+
+    /// The name of its constructor in `floats.lus`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Precision::Single => "Single",
+            Precision::Double => "Double",
+        }
+    }
+}
+
+/// An operation of `floats.lus` that runs (`lang.md` 2.11). Each is one
+/// instruction or intrinsic of LLVM (section 5).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum FloatOp {
+    /// `to_bits(x)`: the unsigned integer of the same bits.
+    ToBits,
+    /// `from_bits(bits)`: the float of the same bits.
+    FromBits,
+    /// `negate(x)`: the sign bit flipped.
+    Negate,
+    /// `abs(x)`: the sign bit cleared.
+    Abs,
+    /// `copysign(x, y)`: `x` with the sign bit of `y`.
+    Copysign,
+    /// `is_negative(x)`: whether the sign bit is set.
+    IsNegative,
+    /// `is_nan(x)`.
+    IsNan,
+    /// `is_infinite(x)`.
+    IsInfinite,
+    /// `is_zero(x)`.
+    IsZero,
+    /// `is_subnormal(x)`.
+    IsSubnormal,
+    /// `less(a, b)`: `a < b`, false where either is a NaN.
+    Less,
+    /// `less_equal(a, b)`: `a <= b`, false where either is a NaN.
+    LessEqual,
+    /// `equal(a, b)`: `a == b`, false where either is a NaN.
+    Equal,
+    /// `to_integer(x)`: rounded towards zero, saturated, a NaN zero.
+    ToInteger,
+    /// `from_integer(n)`: the nearest float, a tie to the even one.
+    FromInteger,
+}
+
+impl FloatOp {
+    /// Every operation, in the order of [`Known::FLOATS`].
+    pub const ALL: [FloatOp; 15] = [
+        FloatOp::ToBits,
+        FloatOp::FromBits,
+        FloatOp::Negate,
+        FloatOp::Abs,
+        FloatOp::Copysign,
+        FloatOp::IsNegative,
+        FloatOp::IsNan,
+        FloatOp::IsInfinite,
+        FloatOp::IsZero,
+        FloatOp::IsSubnormal,
+        FloatOp::Less,
+        FloatOp::LessEqual,
+        FloatOp::Equal,
+        FloatOp::ToInteger,
+        FloatOp::FromInteger,
+    ];
+
+    /// Its extern in `floats.lus`, in the table of the library.
+    pub fn known(self) -> Known {
+        let at = FloatOp::ALL.iter().position(|op| *op == self);
+        Known::FLOATS[at.unwrap_or(0)]
+    }
+
+    /// How many keys it takes before its operands: the precision, and the
+    /// sign and the width of the integer of a conversion.
+    pub fn keys(self) -> usize {
+        match self {
+            FloatOp::ToInteger | FloatOp::FromInteger => 3,
+            _ => 1,
+        }
+    }
+
+    /// How many operands it takes after its keys.
+    pub fn operands(self) -> usize {
+        match self {
+            FloatOp::Copysign | FloatOp::Less | FloatOp::LessEqual | FloatOp::Equal => 2,
+            _ => 1,
+        }
+    }
+}
+
+/// What a type is to the float types.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Float {
+    /// `Float(precision)` with its key closed.
+    Closed(Precision),
+    /// `Float(precision)` where the key is not a constructor.
+    Open,
+    /// Any other type.
+    Other,
+}
+
+/// Reads a type as a float type. The type is forced, and so is its key.
+pub fn float_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Float, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
+        return Ok(Float::Other);
+    };
+    if builtins.global(Known::FloatsFloat) != Some(id) {
+        return Ok(Float::Other);
+    }
+    let [Elim::App(keys)] = &spine[..] else {
+        return Ok(Float::Other);
+    };
+    let [precision] = &keys[..] else {
+        return Ok(Float::Other);
+    };
+    Ok(match precision_at(cx, precision, rec)? {
+        Some(precision) => Float::Closed(precision),
+        None => Float::Open,
+    })
+}
+
+/// A key of `Float` read as a precision: the value is forced, and `None`
+/// when it is not one of the two constructors of `Precision`.
+pub fn precision_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Precision>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    Ok(precision_of(&builtins, &force_at(cx, value.clone(), rec)?))
+}
+
+fn precision_of(builtins: &Builtins, value: &Value) -> Option<Precision> {
+    let Value::Ctor(ctor, args) = value else {
+        return None;
+    };
+    if !args.is_empty() {
+        return None;
+    }
+    Precision::ALL
+        .into_iter()
+        .zip(builtins.ctors(Known::PRECISIONS))
+        .find(|(_, known)| *known == Some(*ctor))
+        .map(|(precision, _)| precision)
+}
+
+/// A float literal as its precision and its bits, when a forced value is
+/// one: the field `x` of `from_bits` of a closed precision and an integer
+/// literal.
+pub fn literal_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Precision, u64)>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let forced = force_at(cx, value.clone(), rec)?;
+    let Value::Rigid(Head::Global(id), spine) = &forced else {
+        return Ok(None);
+    };
+    if builtins.global(Known::FloatsFromBits) != Some(*id) {
+        return Ok(None);
+    }
+    let [Elim::App(args), Elim::Proj(0, _)] = &spine[..] else {
+        return Ok(None);
+    };
+    let [precision, bits] = &args[..] else {
+        return Ok(None);
+    };
+    let Some(precision) = precision_at(cx, precision, rec)? else {
+        return Ok(None);
+    };
+    Ok(match force_at(cx, bits.clone(), rec)? {
+        Value::Integer(ty, bits) if ty == precision.bits_type() => Some((precision, bits)),
+        _ => None,
+    })
+}
+
+/// True when a value is `from_bits` of a closed precision and an integer
+/// literal, or the field `x` of one: what a float literal is.
+pub fn literal_call(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let forced = force_at(cx, value.clone(), rec)?;
+    let Value::Rigid(Head::Global(id), spine) = &forced else {
+        return Ok(false);
+    };
+    if builtins.global(Known::FloatsFromBits) != Some(*id) {
+        return Ok(false);
+    }
+    let args = match &spine[..] {
+        [Elim::App(args)] | [Elim::App(args), Elim::Proj(0, _)] => args,
+        _ => return Ok(false),
+    };
+    let [precision, bits] = &args[..] else {
+        return Ok(false);
+    };
+    let Some(precision) = precision_at(cx, precision, rec)? else {
+        return Ok(false);
+    };
+    Ok(matches!(
+        force_at(cx, bits.clone(), rec)?,
+        Value::Integer(ty, _) if ty == precision.bits_type()
+    ))
+}
+
+/// True when a term is a float literal as it is written: `from_bits` of a
+/// constructor of `Precision` and an integer literal, or the field `x` of
+/// that call. It is a value form (`lang.md` 2.15).
+pub fn is_literal_term(cx: &Cx, term: crate::ids::TermId) -> bool {
+    use crate::term::Term;
+    let store = cx.store();
+    let builtins = cx.signature().builtins();
+    let call = match store.term(term) {
+        Some(Term::Proj(target, 0, _)) => target,
+        _ => term,
+    };
+    let Some(Term::App(head, args)) = store.term(call) else {
+        return false;
+    };
+    let Some(from_bits) = builtins.global(Known::FloatsFromBits) else {
+        return false;
+    };
+    if store.term(head) != Some(Term::Global(from_bits)) {
+        return false;
+    }
+    let precisions = builtins.ctors(Known::PRECISIONS);
+    match store.terms(args) {
+        [precision, bits] => {
+            matches!(
+                store.term(*precision),
+                Some(Term::Ctor(ctor)) if precisions.contains(&Some(ctor))
+            ) && matches!(store.term(*bits), Some(Term::Integer(..)))
+        }
+        _ => false,
+    }
+}
+
+/// The bit of the sign of a float of the precision.
+pub fn sign_mask(precision: Precision) -> u64 {
+    1u64 << (precision.width().bits() - 1)
+}
+
+/// What `negate`, `abs` and `copysign` give, on bits: each changes the sign
+/// bit alone.
+pub fn sign_op(op: FloatOp, precision: Precision, a: u64, b: u64) -> Option<u64> {
+    let sign = sign_mask(precision);
+    match op {
+        FloatOp::Negate => Some(a ^ sign),
+        FloatOp::Abs => Some(a & !sign),
+        FloatOp::Copysign => Some((a & !sign) | (b & sign)),
+        _ => None,
+    }
+}
+
+/// The value of the float of these bits, exactly: an `f32` widens to an
+/// `f64` with no rounding.
+fn widened(precision: Precision, bits: u64) -> f64 {
+    match precision {
+        Precision::Single => f64::from(f32::from_bits(u32::try_from(bits).unwrap_or(0))),
+        Precision::Double => f64::from_bits(bits),
+    }
+}
+
+/// What `to_integer` gives of the float of these bits, as the bits of an
+/// integer of `ty`: rounded towards zero, saturated at the ends of the
+/// range of the type, and zero of a NaN (`lang.md` 2.11).
+pub fn to_integer(precision: Precision, bits: u64, ty: IntegerType) -> u64 {
+    let width = ty.width.bits();
+    let (low, high) = match ty.sign {
+        Sign::Unsigned => (0i128, (1i128 << width) - 1),
+        Sign::Signed => (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1),
+    };
+    let value = widened(precision, bits);
+    // A cast of Rust from a float to an integer rounds towards zero and
+    // saturates, and gives zero of a NaN; every float that is no NaN is
+    // past one end of `i128`, or a whole number in it once rounded.
+    let number = (value as i128).clamp(low, high);
+    let modulus = 1i128 << width;
+    u64::try_from(number.rem_euclid(modulus)).unwrap_or(0)
+}
+
+/// What `from_integer` gives of the integer `number`, as bits: the float of
+/// the precision nearest it, a tie to the one whose last digit is even.
+pub fn from_integer(number: i128, precision: Precision) -> u64 {
+    // A cast of Rust from an integer to a float rounds to the nearest, ties
+    // to even, once.
+    match precision {
+        Precision::Single => u64::from((number as f32).to_bits()),
+        Precision::Double => (number as f64).to_bits(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DOUBLE: Precision = Precision::Double;
+    const SINGLE: Precision = Precision::Single;
+
+    fn ty(sign: Sign, width: Width) -> IntegerType {
+        IntegerType { sign, width }
+    }
+
+    #[test]
+    fn a_sign_operation_changes_the_sign_bit_alone() {
+        let one = 1.0f64.to_bits();
+        let minus_one = (-1.0f64).to_bits();
+        let nan = 0x7ff8_0000_0000_0001u64;
+        assert_eq!(sign_op(FloatOp::Negate, DOUBLE, one, 0), Some(minus_one));
+        assert_eq!(sign_op(FloatOp::Abs, DOUBLE, minus_one, 0), Some(one));
+        assert_eq!(
+            sign_op(FloatOp::Copysign, DOUBLE, one, minus_one),
+            Some(minus_one)
+        );
+        assert_eq!(
+            sign_op(FloatOp::Negate, DOUBLE, nan, 0),
+            Some(nan | 1 << 63)
+        );
+        let single = u64::from(2.5f32.to_bits());
+        assert_eq!(
+            sign_op(FloatOp::Negate, SINGLE, single, 0),
+            Some(u64::from((-2.5f32).to_bits()))
+        );
+    }
+
+    #[test]
+    fn a_float_to_an_integer_is_rounded_towards_zero_and_saturated() {
+        let i8 = ty(Sign::Signed, Width::W8);
+        let u8 = ty(Sign::Unsigned, Width::W8);
+        let at = |value: f64, ty| to_integer(DOUBLE, value.to_bits(), ty);
+        assert_eq!(at(-130.75, i8), 0x80);
+        assert_eq!(at(-2.5, i8), 0xfe);
+        assert_eq!(at(2.5, i8), 2);
+        assert_eq!(at(-2.5, u8), 0);
+        assert_eq!(at(300.0, u8), 255);
+        assert_eq!(at(f64::NAN, i8), 0);
+        assert_eq!(at(f64::INFINITY, u8), 255);
+        assert_eq!(at(f64::NEG_INFINITY, i8), 0x80);
+        let u64 = ty(Sign::Unsigned, Width::W64);
+        assert_eq!(at(1e30, u64), u64::MAX);
+        let single = u64::from(3.75f32.to_bits());
+        assert_eq!(to_integer(SINGLE, single, ty(Sign::Signed, Width::W32)), 3);
+    }
+
+    #[test]
+    fn an_integer_to_a_float_is_the_nearest_a_tie_to_even() {
+        assert_eq!(from_integer(1, DOUBLE), 1.0f64.to_bits());
+        assert_eq!(from_integer(-3, DOUBLE), (-3.0f64).to_bits());
+        assert_eq!(from_integer(0, DOUBLE), 0);
+        // 2^53 + 1 is a tie between 2^53 and 2^53 + 2: the even one.
+        let tie = (1i128 << 53) + 1;
+        assert_eq!(
+            from_integer(tie, DOUBLE),
+            (9_007_199_254_740_992f64).to_bits()
+        );
+        // 2^24 + 3 is a tie between 2^24 + 2 and 2^24 + 4: the even one.
+        let tie = (1i128 << 24) + 3;
+        assert_eq!(
+            from_integer(tie, SINGLE),
+            u64::from(16_777_220f32.to_bits())
+        );
+        assert_eq!(
+            from_integer(i128::from(u64::MAX), SINGLE),
+            u64::from(18_446_744_073_709_551_616f32.to_bits())
+        );
+    }
+}

@@ -18,6 +18,7 @@ use crate::class::{Class4, Locals, class_of, needs_tag};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at, number_of};
+use crate::float::{Float, float_at};
 use crate::ids::{CtorId, GlobalId, Lvl, TypeConId};
 use crate::integer::{Integer, Sign, integer_at};
 use crate::library::Known;
@@ -162,6 +163,7 @@ fn round_up(offset: &BigUint, align: &BigUint) -> BigUint {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Declared {
     Integer,
+    Float,
     Byte,
     Ref,
     Array,
@@ -176,6 +178,7 @@ pub fn declared(cx: &Cx, id: GlobalId) -> Option<Declared> {
     let builtins = cx.signature().builtins();
     [
         (builtins.global(Known::MachineInteger), Declared::Integer),
+        (builtins.global(Known::FloatsFloat), Declared::Float),
         (builtins.global(Known::PreludeByte), Declared::Byte),
         (builtins.global(Known::MemoryRef), Declared::Ref),
         (builtins.global(Known::PreludeArray), Declared::Array),
@@ -366,8 +369,8 @@ pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Valu
 }
 
 /// A scalar seen through its layout (`lang.md` 2.10): `integer_bytes` of an
-/// integer, the one byte of a `Byte`, and `address_rep` of an address
-/// `Ref(T)`. Any other scalar is stuck.
+/// integer, `digits` of the bits of a float, the one byte of a `Byte`, and
+/// `address_rep` of an address `Ref(T)`. Any other scalar is stuck.
 fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = forced else {
@@ -399,6 +402,20 @@ fn scalar_bytes(cx: &Cx, forced: &Value, value: &Value) -> Result<Option<Value>,
                 Some(Reps::defined(cx, bytes, args)?)
             }
             None => None,
+        },
+        // A float is seen as the bytes of its bits, those of the unsigned
+        // integer of its width.
+        (Some(Declared::Float), [precision]) => match (
+            crate::float::precision_at(cx, precision, 0)?,
+            builtins.global(Known::BytesDigits),
+            builtins.global(Known::FloatsBitsOf),
+        ) {
+            (Some(closed), Some(digits), Some(bits_of)) => {
+                let bits = Reps::defined(cx, bits_of, vec![precision.clone(), value.clone()])?;
+                let count = Value::Nat(BigUint::from(closed.width().bytes()));
+                Some(Reps::defined(cx, digits, vec![bits, count])?)
+            }
+            _ => None,
         },
         (Some(Declared::Byte), []) => Some(list(vec![value.clone()])),
         (Some(Declared::Ref), [of]) => match builtins.global(Known::BytesAddressRep) {
@@ -712,6 +729,18 @@ impl Walk<'_> {
             }
             Integer::Open => return Ok(None),
             Integer::Other => {}
+        }
+        // A float is a number of the bits of its width, unsigned: its bytes
+        // are those of its bits (`lang.md` section 5).
+        match float_at(cx, &forced, next)? {
+            Float::Closed(precision) => {
+                return Ok(Some(Laid::Scalar(
+                    Scalar::Number(false),
+                    precision.width().bytes(),
+                )));
+            }
+            Float::Open => return Ok(None),
+            Float::Other => {}
         }
         match &forced {
             Value::Array(parts) => self.array(cx, &parts.0, &parts.1, next),

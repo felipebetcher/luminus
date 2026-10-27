@@ -364,8 +364,14 @@ fn same_form<S: Terms>(
         let addresses = waits(&other)
             && crate::statics::is_address_value(kernel, &one)?
             && crate::statics::is_address_value(kernel, &other)?;
+        // A float literal is the call of `from_bits` it is written as, or
+        // the field `x` of it, and is a value form all the same (`lang.md`
+        // 2.11): two are one float by computation.
+        let floats = waits(&other)
+            && crate::floats::is_literal(kernel, &one)?
+            && crate::floats::is_literal(kernel, &other)?;
         let equal = match (one.kind(), other.kind()) {
-            _ if addresses => converts(kernel, cx, &one, &other)?,
+            _ if addresses || floats => converts(kernel, cx, &one, &other)?,
             (ValueKind::Integer(s, a), ValueKind::Integer(t, b)) => s == t && a == b,
             (ValueKind::Nat(a), ValueKind::Nat(b)) => a == b,
             (ValueKind::Str(a), ValueKind::Str(b)) => a == b,
@@ -1289,8 +1295,17 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                         .is_some_and(|(params, fields)| args.len() == params + fields),
                     _ => false,
                 };
-                if !full && symbol(&value).is_none() {
+                // The field `x` of a float literal call is the float literal
+                // (`lang.md` 2.11).
+                let literal = !full
+                    && apart(self.kernel, |kernel| {
+                        crate::floats::is_literal_call(kernel, &value)
+                    })?;
+                if !full && !literal && symbol(&value).is_none() {
                     return Ok(Next::Stuck(self.head(&value)));
+                }
+                if literal {
+                    self.tick()?;
                 }
                 // A field of a token, or of what a tracked function gave, is
                 // a token, and no step (`lang.md` 2.15).
@@ -1446,6 +1461,20 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
             self.tick()?;
             let unit = Value::new(ValueKind::Ctor(unit, Few::new()));
             return Ok(Next::Go(Control::Return(unit)));
+        }
+        // `from_bits` of an integer literal is a float literal: the call is
+        // its own value (`lang.md` 2.11).
+        if Some(id) == builtins.global(Known::FloatsFromBits) {
+            let call = Value::new(ValueKind::Global(
+                id,
+                few![Elim::App(args.iter().cloned().collect())],
+            ));
+            if apart(self.kernel, |kernel| {
+                crate::floats::is_literal_call(kernel, &call)
+            })? {
+                self.tick()?;
+                return Ok(Next::Go(Control::Return(call)));
+            }
         }
         let kernel = &*self.kernel;
         if let Some(which) = eval::machine(kernel, id) {
@@ -1780,6 +1809,11 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 // An address inside static memory: a symbol and a constant
                 // offset (`lang.md` 2.15).
                 _ if crate::statics::is_address_value(self.kernel, &value)? => {}
+                // A float literal: `from_bits` of an integer literal, or the
+                // field `x` of it (`lang.md` 2.11).
+                _ if apart(self.kernel, |kernel| {
+                    crate::floats::is_literal(kernel, &value)
+                })? => {}
                 // A local function, which captures no runtime variable.
                 ValueKind::Fix(id, _, spine)
                     if spine.is_empty()

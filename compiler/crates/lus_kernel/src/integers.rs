@@ -179,6 +179,24 @@ pub fn width_of<S: Terms>(
         .map(|(width, _)| width))
 }
 
+/// The integer type whose keys `sign` and `width` compute to, when both are
+/// constructors.
+pub(crate) fn keys_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    sign: &Value,
+    width: &Value,
+) -> Result<Option<IntegerType>, Refusal> {
+    let Some(sign) = sign_of(kernel, sign)? else {
+        return Ok(None);
+    };
+    Ok(width_of(kernel, width)?.map(|width| IntegerType { sign, width }))
+}
+
+/// The bits of `number` in `ty`, or `None` when the type does not hold it.
+pub(crate) fn bits_of_number(ty: IntegerType, number: i128) -> Option<u64> {
+    bits_in(ty, number)
+}
+
 /// True when `sign` and `width` compute to the constructors of the keys of
 /// `ty`.
 fn keys_of<S: Terms>(
@@ -491,6 +509,8 @@ pub fn paired_literal<S: Terms>(
             .and_then(|(ty, a, b)| Some(literal_value(ty, wrapped(operation, ty, a, b)?))),
         eval::Machine::Conversion(conversion) => conversion_operands(kernel, args)?
             .and_then(|(value, to)| Some(literal_value(to, converted(conversion, to, value)?))),
+        // A float is no integer literal.
+        eval::Machine::Float(_) => None,
         // The two that give two integers are no pair.
         eval::Machine::Named(named) => {
             named_operands(kernel, named, args)?.and_then(|(ty, values)| {

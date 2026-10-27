@@ -830,11 +830,15 @@ impl Walk<'_> {
 
     fn app(
         &mut self,
-        _term: TermId,
+        term: TermId,
         fun: TermId,
         args: crate::term::Range<TermId>,
         rec: u32,
     ) -> Result<Info, CoreError> {
+        // A float literal is a value form (`lang.md` 2.11).
+        if crate::float::is_literal_term(self.cx, term) {
+            return Ok(Info::leaf(true));
+        }
         let terms = self.cx.store().terms(args).to_vec();
         let node = self.cx.store().term(fun).ok_or(CoreError::BadId)?;
         if let Term::TypeCon(_) = node {

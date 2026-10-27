@@ -1,0 +1,117 @@
+Precision erased : Type
+Precision = Precision
+width_of erased : function (precision: Precision) -> Width
+roles width_of(precision positional)
+width_of = function (precision: Precision) { match precision as _ return Width { Single with (_: 0 Eq(Precision, precision, Single)) => W32, Double with (_: 0 Eq(Precision, precision, Double)) => W64, }; }
+exponent_bits erased : function (precision: Precision) -> Nat
+roles exponent_bits(precision positional)
+exponent_bits = function (precision: Precision) { match precision as _ return Nat { Single with (_: 0 Eq(Precision, precision, Single)) => 8, Double with (_: 0 Eq(Precision, precision, Double)) => 11, }; }
+fraction_bits erased : function (precision: Precision) -> Nat
+roles fraction_bits(precision positional)
+fraction_bits = function (precision: Precision) { match precision as _ return Nat { Single with (_: 0 Eq(Precision, precision, Single)) => 23, Double with (_: 0 Eq(Precision, precision, Double)) => 52, }; }
+extern Float : function (precision: Precision) -> * Type
+roles Float(precision positional)
+f32 erased : * Type
+f32 = Float(Single)
+f64 erased : * Type
+f64 = Float(Double)
+extern bits_of erased : function (precision: Precision, x: Float(precision)) -> Nat
+roles bits_of(precision implicit, x positional)
+extern to_bits : function (precision: const Precision, x: Float(precision)) -> (bits: Integer(Unsigned, width_of(precision)), same: Eq(Nat, nat(width_of(precision), bits), bits_of(precision, x)))
+roles to_bits(precision implicit, x named)
+extern from_bits : function (precision: const Precision, bits: Integer(Unsigned, width_of(precision))) -> (x: Float(precision), same: Eq(Nat, bits_of(precision, x), nat(width_of(precision), bits)))
+roles from_bits(precision implicit, bits named)
+extern bits_inj erased : function (precision: Precision, a: Float(precision), b: Float(precision), same: Eq(Nat, bits_of(precision, a), bits_of(precision, b))) -> Eq(Float(precision), a, b)
+roles bits_inj(precision implicit, a implicit, b implicit, same positional)
+sign_place erased : function (precision: Precision) -> Nat
+roles sign_place(precision positional)
+sign_place = function (precision: Precision) { pow2(sub(bits(width_of(precision)), 1)); }
+sign_bit erased : function (precision: Precision, b: Nat) -> Nat
+roles sign_bit(precision positional, b positional)
+sign_bit = function (precision: Precision, b: Nat) { div(b, sign_place(precision)); }
+unsigned_bits erased : function (precision: Precision, b: Nat) -> Nat
+roles unsigned_bits(precision positional, b positional)
+unsigned_bits = function (precision: Precision, b: Nat) { rem(b, sign_place(precision)); }
+exponent_field erased : function (precision: Precision, b: Nat) -> Nat
+roles exponent_field(precision positional, b positional)
+exponent_field = function (precision: Precision, b: Nat) { div(unsigned_bits(precision, b), pow2(fraction_bits(precision))); }
+fraction_field erased : function (precision: Precision, b: Nat) -> Nat
+roles fraction_field(precision positional, b positional)
+fraction_field = function (precision: Precision, b: Nat) { rem(b, pow2(fraction_bits(precision))); }
+exponent_top erased : function (precision: Precision) -> Nat
+roles exponent_top(precision positional)
+exponent_top = function (precision: Precision) { sub(pow2(exponent_bits(precision)), 1); }
+Class erased : Type
+Class = Class
+class_of erased : function (precision: Precision, b: Nat) -> Class
+roles class_of(precision positional, b positional)
+class_of = function (precision: Precision, b: Nat) { { exponent_field(precision, b): Nat = exponent_field(precision, b); match exponent_field(precision, b) as _ return Class { Zero with (_: 0 Eq(Nat, exponent_field(precision, b), Zero)) => { fraction_field(precision, b): Nat = fraction_field(precision, b); match fraction_field(precision, b) as _'1 return Class { Zero with (_'1: 0 Eq(Nat, fraction_field(precision, b), Zero)) => Zero, Succ(_'1) with (_'2: 0 Eq(Nat, fraction_field(precision, b), Succ(_'1))) => Subnormal, }; }, Succ(_) with (_'1: 0 Eq(Nat, exponent_field(precision, b), Succ(_))) => { sub(exponent_top(precision), exponent_field(precision, b)): Nat = sub(exponent_top(precision), exponent_field(precision, b)); match sub(exponent_top(precision), exponent_field(precision, b)) as _'2 return Class { Zero with (_'2: 0 Eq(Nat, sub(exponent_top(precision), exponent_field(precision, b)), Zero)) => { fraction_field(precision, b): Nat = fraction_field(precision, b); match fraction_field(precision, b) as _'3 return Class { Zero with (_'3: 0 Eq(Nat, fraction_field(precision, b), Zero)) => Infinite, Succ(_'3) with (_'4: 0 Eq(Nat, fraction_field(precision, b), Succ(_'3))) => Nan, }; }, Succ(_'2) with (_'3: 0 Eq(Nat, sub(exponent_top(precision), exponent_field(precision, b)), Succ(_'2))) => Normal, }; }, }; }; }
+extern negate : function (precision: const Precision, x: Float(precision)) -> (result: Float(precision), same: Eq(Nat, bits_of(precision, result), rem(add(bits_of(precision, x), sign_place(precision)), pow2(bits(width_of(precision))))))
+roles negate(precision implicit, x named)
+extern abs : function (precision: const Precision, x: Float(precision)) -> (result: Float(precision), same: Eq(Nat, bits_of(precision, result), unsigned_bits(precision, bits_of(precision, x))))
+roles abs(precision implicit, x named)
+extern copysign : function (precision: const Precision, x: Float(precision), y: Float(precision)) -> (result: Float(precision), same: Eq(Nat, bits_of(precision, result), add(unsigned_bits(precision, bits_of(precision, x)), mul(sign_bit(precision, bits_of(precision, y)), sign_place(precision)))))
+roles copysign(precision implicit, x named, y named)
+extern is_negative : function (precision: const Precision, x: Float(precision)) -> Dec(Eq(Nat, sign_bit(precision, bits_of(precision, x)), 1))
+roles is_negative(precision implicit, x named)
+extern is_nan : function (precision: const Precision, x: Float(precision)) -> Dec(Eq(Class, class_of(precision, bits_of(precision, x)), Nan))
+roles is_nan(precision implicit, x named)
+extern is_infinite : function (precision: const Precision, x: Float(precision)) -> Dec(Eq(Class, class_of(precision, bits_of(precision, x)), Infinite))
+roles is_infinite(precision implicit, x named)
+extern is_zero : function (precision: const Precision, x: Float(precision)) -> Dec(Eq(Class, class_of(precision, bits_of(precision, x)), Zero))
+roles is_zero(precision implicit, x named)
+extern is_subnormal : function (precision: const Precision, x: Float(precision)) -> Dec(Eq(Class, class_of(precision, bits_of(precision, x)), Subnormal))
+roles is_subnormal(precision implicit, x named)
+order_key erased : function (precision: Precision, b: Nat) -> Nat
+roles order_key(precision positional, b positional)
+order_key = function (precision: Precision, b: Nat) { { sign_bit(precision, b): Nat = sign_bit(precision, b); match sign_bit(precision, b) as _ return Nat { Zero with (_: 0 Eq(Nat, sign_bit(precision, b), Zero)) => add(sign_place(precision), b), Succ(_) with (_'1: 0 Eq(Nat, sign_bit(precision, b), Succ(_))) => sub(sign_place(precision), unsigned_bits(precision, b)), }; }; }
+Ordered erased : function (precision: Precision, a: Float(precision), b: Float(precision)) -> 0 Type
+roles Ordered(precision implicit, a positional, b positional)
+Ordered = function (precision: Precision, a: Float(precision), b: Float(precision)) { (left: Not(Eq(Class, class_of(precision, bits_of(precision, a)), Nan)), right: Not(Eq(Class, class_of(precision, bits_of(precision, b)), Nan))); }
+Before erased : function (precision: Precision, a: Float(precision), b: Float(precision)) -> 0 Type
+roles Before(precision implicit, a positional, b positional)
+Before = function (precision: Precision, a: Float(precision), b: Float(precision)) { (ordered: Ordered(precision, a, b), less: Lt(order_key(precision, bits_of(precision, a)), order_key(precision, bits_of(precision, b)))); }
+NotAfter erased : function (precision: Precision, a: Float(precision), b: Float(precision)) -> 0 Type
+roles NotAfter(precision implicit, a positional, b positional)
+NotAfter = function (precision: Precision, a: Float(precision), b: Float(precision)) { (ordered: Ordered(precision, a, b), less: Le(order_key(precision, bits_of(precision, a)), order_key(precision, bits_of(precision, b)))); }
+Same erased : function (precision: Precision, a: Float(precision), b: Float(precision)) -> 0 Type
+roles Same(precision implicit, a positional, b positional)
+Same = function (precision: Precision, a: Float(precision), b: Float(precision)) { (ordered: Ordered(precision, a, b), same: Eq(Nat, order_key(precision, bits_of(precision, a)), order_key(precision, bits_of(precision, b)))); }
+extern less : function (precision: const Precision, a: Float(precision), b: Float(precision)) -> Dec(Before(precision, a, b))
+roles less(precision implicit, a named, b named)
+extern less_equal : function (precision: const Precision, a: Float(precision), b: Float(precision)) -> Dec(NotAfter(precision, a, b))
+roles less_equal(precision implicit, a named, b named)
+extern equal : function (precision: const Precision, a: Float(precision), b: Float(precision)) -> Dec(Same(precision, a, b))
+roles equal(precision implicit, a named, b named)
+bias erased : function (precision: Precision) -> Nat
+roles bias(precision positional)
+bias = function (precision: Precision) { sub(pow2(sub(exponent_bits(precision), 1)), 1); }
+significand erased : function (precision: Precision, b: Nat) -> Nat
+roles significand(precision positional, b positional)
+significand = function (precision: Precision, b: Nat) { { exponent_field(precision, b): Nat = exponent_field(precision, b); match exponent_field(precision, b) as _ return Nat { Zero with (_: 0 Eq(Nat, exponent_field(precision, b), Zero)) => fraction_field(precision, b), Succ(_) with (_'1: 0 Eq(Nat, exponent_field(precision, b), Succ(_))) => add(fraction_field(precision, b), pow2(fraction_bits(precision))), }; }; }
+scale erased : function (precision: Precision, b: Nat) -> Nat
+roles scale(precision positional, b positional)
+scale = function (precision: Precision, b: Nat) { { exponent_field(precision, b): Nat = exponent_field(precision, b); match exponent_field(precision, b) as _ return Nat { Zero with (_: 0 Eq(Nat, exponent_field(precision, b), Zero)) => 1, Succ(_) with (_'1: 0 Eq(Nat, exponent_field(precision, b), Succ(_))) => exponent_field(precision, b), }; }; }
+truncated erased : function (precision: Precision, b: Nat) -> Nat
+roles truncated(precision positional, b positional)
+truncated = function (precision: Precision, b: Nat) { mul(div(significand(precision, b), pow2(sub(add(bias(precision), fraction_bits(precision)), scale(precision, b)))), pow2(sub(scale(precision, b), add(bias(precision), fraction_bits(precision))))); }
+saturated erased : function (sign: Sign, width: Width, precision: Precision, b: Nat) -> Int
+roles saturated(sign positional, width positional, precision positional, b positional)
+saturated = function (sign: Sign, width: Width, precision: Precision, b: Nat) { { class_of(precision, b): Class = class_of(precision, b); match class_of(precision, b) as _ return Int { Nan with (_: 0 Eq(Class, class_of(precision, b), Nan)) => NonNeg(0), Infinite with (_: 0 Eq(Class, class_of(precision, b), Infinite)) => { sign_bit(precision, b): Nat = sign_bit(precision, b); match sign_bit(precision, b) as _'1 return Int { Zero with (_'1: 0 Eq(Nat, sign_bit(precision, b), Zero)) => int_sub(range_high(sign, width), NonNeg(1)), Succ(_'1) with (_'2: 0 Eq(Nat, sign_bit(precision, b), Succ(_'1))) => range_low(sign, width), }; }, _ => int_greater(range_low(sign, width), int_lesser(int_sub(range_high(sign, width), NonNeg(1)), { sign_bit(precision, b): Nat = sign_bit(precision, b); match sign_bit(precision, b) as _ return Int { Zero with (_: 0 Eq(Nat, sign_bit(precision, b), Zero)) => NonNeg(truncated(precision, b)), Succ(_) with (_'1: 0 Eq(Nat, sign_bit(precision, b), Succ(_))) => int_neg(NonNeg(truncated(precision, b))), }; })), }; }; }
+round_up erased : function (q: Nat, r: Nat, drop: Nat) -> Nat
+roles round_up(q positional, r positional, drop positional)
+round_up = function (q: Nat, r: Nat, drop: Nat) { match drop as _ return Nat { Zero with (_: 0 Eq(Nat, drop, Zero)) => 0, Succ(d) with (_: 0 Eq(Nat, drop, Succ(d))) => { sub(r, pow2(d)): Nat = sub(r, pow2(d)); match sub(r, pow2(d)) as _'1 return Nat { Zero with (_'1: 0 Eq(Nat, sub(r, pow2(d)), Zero)) => { sub(pow2(d), r): Nat = sub(pow2(d), r); match sub(pow2(d), r) as _'2 return Nat { Zero with (_'2: 0 Eq(Nat, sub(pow2(d), r), Zero)) => rem(q, 2), Succ(_'2) with (_'3: 0 Eq(Nat, sub(pow2(d), r), Succ(_'2))) => 0, }; }, Succ(_'1) with (_'2: 0 Eq(Nat, sub(r, pow2(d)), Succ(_'1))) => 1, }; }, }; }
+rounded erased : function (precision: Precision, n: Int) -> Nat
+roles rounded(precision positional, n positional)
+rounded = function (precision: Precision, n: Int) { { m: Nat = magnitude(n); { length: Nat = sub(64, leading_zeros(64, m)); { digits: Nat = add(fraction_bits(precision), 1); { drop: Nat = sub(length, digits); { q: Nat = div(m, pow2(drop)); { kept: Nat = mul(add(q, round_up(q, rem(m, pow2(drop)), drop)), pow2(sub(digits, length))); { sign: Nat = match n as _ return Nat { NonNeg(_) with (_'1: 0 Eq(Int, n, NonNeg(_))) => 0, Neg(_) with (_'1: 0 Eq(Int, n, Neg(_))) => sign_place(precision), }; match m as _ return Nat { Zero with (_: 0 Eq(Nat, magnitude(n), Zero)) => 0, Succ(_) with (_'1: 0 Eq(Nat, magnitude(n), Succ(_))) => add(sign, sub(add(mul(add(bias(precision), length), pow2(fraction_bits(precision))), kept), mul(2, pow2(fraction_bits(precision))))), }; }; }; }; }; }; }; }; }
+extern to_integer : function (precision: const Precision, sign: const Sign, width: const Width, x: Float(precision)) -> (n: Integer(sign, width), same: Eq(Int, int(sign, width, n), saturated(sign, width, precision, bits_of(precision, x))))
+roles to_integer(precision implicit, sign implicit, width implicit, x named)
+extern from_integer : function (sign: const Sign, width: const Width, precision: const Precision, n: Integer(sign, width)) -> (x: Float(precision), same: Eq(Nat, bits_of(precision, x), rounded(precision, int(sign, width, n))))
+roles from_integer(sign implicit, width implicit, precision implicit, n named)
+roles Precision.Single()
+roles Precision.Double()
+roles Class.Nan()
+roles Class.Infinite()
+roles Class.Zero()
+roles Class.Subnormal()
+roles Class.Normal()

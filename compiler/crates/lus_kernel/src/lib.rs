@@ -23,6 +23,7 @@ pub mod conv;
 pub mod depth;
 pub mod ending;
 pub mod eval;
+pub mod floats;
 pub mod formation;
 pub mod forms;
 pub mod fx;

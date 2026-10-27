@@ -1275,6 +1275,17 @@ impl<'c, 's> Run<'c, 's> {
                 self.step()?;
                 return Ok(Next::Done(value));
             }
+            // `from_bits` of an integer literal is a float literal: the call
+            // stands as its own value form (`lang.md` 2.11).
+            let call = eval::apply(
+                self.cx,
+                Value::Rigid(Head::Global(id), Spine::new()),
+                values.clone(),
+            )?;
+            if crate::float::literal_call(self.cx, &call, 0)? {
+                self.step()?;
+                return Ok(Next::Done(call));
+            }
             if eval::owes_what_fails(self.cx, id, &values, 0)? {
                 return Err(Stop::Stuck(Stuck::Owes(id)));
             }
@@ -1357,6 +1368,12 @@ impl<'c, 's> Run<'c, 's> {
     /// of a constructor given all it takes. Anything else is stuck at its
     /// head.
     fn project(&mut self, value: Value, field: u32, name: crate::ids::Name) -> Result<Value, Stop> {
+        // The field `x` of a float literal call is the float literal
+        // (`lang.md` 2.11).
+        if crate::float::literal_call(self.cx, &value, 0)? {
+            self.step()?;
+            return Ok(eval::project(self.cx, value, field, name)?);
+        }
         let value = match value {
             Value::Tuple(..) | Value::Ctor(..) => value,
             other => self.opened(other)?,
@@ -1749,6 +1766,13 @@ impl<'c, 's> Run<'c, 's> {
                 // offset (`lang.md` 2.15): `at_cell` is read as it is
                 // written, before it unfolds.
                 if crate::check::closed::is_static_address_value(self.cx, &other, 0)? {
+                    return Ok(());
+                }
+                // A float literal is the float `from_bits` gives of an
+                // integer literal, and that call is its value form too
+                // (`lang.md` 2.11). The call has no rule, so it is read as
+                // it stands.
+                if crate::float::literal_call(self.cx, &other, 0)? {
                     return Ok(());
                 }
                 let forced = self.whnf(other)?;

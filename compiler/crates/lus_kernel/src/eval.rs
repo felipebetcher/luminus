@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 
 use std::rc::Rc;
 
+use lus_core::float::FloatOp;
 use lus_core::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, MatchId, Origin};
 use lus_core::ids::{TermId, TypeConId};
 use lus_core::integer::{Named, Operation, Sign};
@@ -1816,6 +1817,7 @@ enum Builtin {
     Nat,
     Int,
     LowByte,
+    BitsOf,
 }
 
 /// The widest number `pow2` builds, in bits. A closed width past it is a
@@ -2089,6 +2091,7 @@ fn builtin<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Builtin> {
         (builtins.global(Known::MachineNat), Builtin::Nat),
         (builtins.global(Known::MachineInt), Builtin::Int),
         (builtins.global(Known::BytesLowByte), Builtin::LowByte),
+        (builtins.global(Known::FloatsBitsOf), Builtin::BitsOf),
     ];
     known
         .iter()
@@ -2140,6 +2143,9 @@ fn compute<S: Terms>(
             Some((ty, bits)) => integers::int_value(kernel, &integers::number(ty, bits)),
             None => None,
         },
+        // `bits_of` of a float literal is its bits (`lang.md` 2.11).
+        (Builtin::BitsOf, [_, x]) => crate::floats::float_literal(kernel, x)?
+            .and_then(|(_, bits)| number(BigUint::from(bits))),
         (Builtin::Half, [of]) => closed_number(kernel, of)?.and_then(|n| number(n >> 1u32)),
         // The lowest byte of a closed number is the `u8` of it modulo 256
         // (`lang.md` 3.5).
@@ -2334,6 +2340,8 @@ pub enum Machine {
     /// An operation a program calls by name that is no wrapping or
     /// checked form: on bits, an order, or arithmetic in two words.
     Named(Named),
+    /// An operation of `floats.lus` that gives a float or an integer.
+    Float(FloatOp),
 }
 
 /// The three conversions of `machine.lus` (`lang.md` 2.11).
@@ -2364,6 +2372,7 @@ const CHECKED: [Operation; 7] = [
 pub fn machine<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Machine> {
     let builtins = kernel.signature.builtins();
     let named = |global: &Option<GlobalId>| *global == Some(id);
+    let named_float = named;
     let arithmetic = [Operation::Add, Operation::Sub, Operation::Mul];
     let conversions = [Conversion::Exact, Conversion::Checked, Conversion::Wrap];
     let operation = Operation::ALL
@@ -2390,11 +2399,35 @@ pub fn machine<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Machine
         let at = builtins.globals(Known::NAMED).iter().position(named)?;
         Named::ALL.get(at).copied().map(Machine::Named)
     };
+    // `from_bits` of a literal is a float literal, and a test or a
+    // comparison gives a `Dec`: none of them has an equation.
+    let float = || {
+        let at = builtins
+            .globals(Known::FLOATS)
+            .iter()
+            .position(named_float)?;
+        FloatOp::ALL
+            .get(at)
+            .copied()
+            .filter(|op| {
+                matches!(
+                    op,
+                    FloatOp::ToBits
+                        | FloatOp::Negate
+                        | FloatOp::Abs
+                        | FloatOp::Copysign
+                        | FloatOp::ToInteger
+                        | FloatOp::FromInteger
+                )
+            })
+            .map(Machine::Float)
+    };
     operation
         .or_else(wrapping)
         .or_else(checked)
         .or_else(conversion)
         .or_else(named)
+        .or_else(float)
 }
 
 /// A call of a machine extern whose integers read as literals, reduced to the
@@ -2436,6 +2469,7 @@ pub fn equation<S: Terms>(
         Machine::Checked(operation) => integers::checked(kernel, operation, id, args),
         Machine::Conversion(conversion) => integers::conversion(kernel, conversion, id, args),
         Machine::Named(named) => integers::named(kernel, named, id, args),
+        Machine::Float(op) => crate::floats::float(kernel, op, id, args),
     }
 }
 

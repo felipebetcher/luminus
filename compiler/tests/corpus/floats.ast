@@ -1,0 +1,1866 @@
+(def (pub) Precision
+  (mark 0
+    (type_def
+      (ctor_decl (pub) Single)
+      (ctor_decl (pub) Double))))
+(def (pub) width_of
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (result
+      (name Width))
+    (body
+      (block
+        (tail
+          (match
+            (name precision)
+            (branch
+              (ctor Single)
+              (block
+                (tail
+                  (ctor W32))))
+            (branch
+              (ctor Double)
+              (block
+                (tail
+                  (ctor W64))))))))))
+(def (pub) exponent_bits
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name precision)
+            (branch
+              (ctor Single)
+              (block
+                (tail
+                  (number 8))))
+            (branch
+              (ctor Double)
+              (block
+                (tail
+                  (number 11))))))))))
+(def (pub) fraction_bits
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name precision)
+            (branch
+              (ctor Single)
+              (block
+                (tail
+                  (number 23))))
+            (branch
+              (ctor Double)
+              (block
+                (tail
+                  (number 52))))))))))
+(extern (pub) Float
+  (type
+    (function
+      (binder precision
+        (type
+          (name Precision)))
+      (result
+        (mark *
+          (type))))))
+(def (pub) f32
+  (call
+    (name Float)
+    (arg
+      (ctor Single))))
+(def (pub) f64
+  (call
+    (name Float)
+    (arg
+      (ctor Double))))
+(extern (pub) bits_of
+  (type
+    (function
+      (binder precision
+        (type
+          (name Precision)))
+      (binder x
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (name Nat)))))
+(extern (pub) to_bits
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder x
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (tuple_type
+          (binder bits
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (ctor Unsigned))
+                (arg
+                  (call
+                    (name width_of)
+                    (arg
+                      (name precision)))))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name bits))))
+                (arg
+                  (call
+                    (name bits_of)
+                    (arg
+                      (name x))))))))))))
+(extern (pub) from_bits
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder bits
+        (type
+          (call
+            (name Integer)
+            (arg
+              (ctor Unsigned))
+            (arg
+              (call
+                (name width_of)
+                (arg
+                  (name precision)))))))
+      (result
+        (tuple_type
+          (binder x
+            (type
+              (call
+                (name Float)
+                (arg
+                  (name precision)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name bits_of)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name bits))))))))))))
+(extern (pub) bits_inj
+  (type
+    (function
+      (binder precision
+        (type
+          (name Precision)))
+      (binder a
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (binder b
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (binder same
+        (type
+          (call
+            (name Eq)
+            (arg
+              (call
+                (name bits_of)
+                (arg
+                  (name a))))
+            (arg
+              (call
+                (name bits_of)
+                (arg
+                  (name b)))))))
+      (result
+        (call
+          (name Eq)
+          (arg
+            (name a))
+          (arg
+            (name b)))))))
+(def (pub) sign_place
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (call
+            (name pow2)
+            (arg
+              (call
+                (name sub)
+                (arg
+                  (call
+                    (name bits)
+                    (arg
+                      (call
+                        (name width_of)
+                        (arg
+                          (name precision))))))
+                (arg
+                  (number 1))))))))))
+(def (pub) sign_bit
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (call
+            (name div)
+            (arg
+              (name b))
+            (arg
+              (call
+                (name sign_place)
+                (arg
+                  (name precision))))))))))
+(def (pub) unsigned_bits
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (call
+            (name rem)
+            (arg
+              (name b))
+            (arg
+              (call
+                (name sign_place)
+                (arg
+                  (name precision))))))))))
+(def (pub) exponent_field
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (call
+            (name div)
+            (arg
+              (call
+                (name unsigned_bits)
+                (arg
+                  (name precision))
+                (arg
+                  (name b))))
+            (arg
+              (call
+                (name pow2)
+                (arg
+                  (call
+                    (name fraction_bits)
+                    (arg
+                      (name precision))))))))))))
+(def (pub) fraction_field
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (call
+            (name rem)
+            (arg
+              (name b))
+            (arg
+              (call
+                (name pow2)
+                (arg
+                  (call
+                    (name fraction_bits)
+                    (arg
+                      (name precision))))))))))))
+(def (pub) exponent_top
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (call
+            (name sub)
+            (arg
+              (call
+                (name pow2)
+                (arg
+                  (call
+                    (name exponent_bits)
+                    (arg
+                      (name precision))))))
+            (arg
+              (number 1))))))))
+(def (pub) Class
+  (mark 0
+    (type_def
+      (ctor_decl (pub) Nan)
+      (ctor_decl (pub) Infinite)
+      (ctor_decl (pub) Zero)
+      (ctor_decl (pub) Subnormal)
+      (ctor_decl (pub) Normal))))
+(def (pub) class_of
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Class))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name exponent_field)
+              (arg
+                (name precision))
+              (arg
+                (name b)))
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name fraction_field)
+                      (arg
+                        (name precision))
+                      (arg
+                        (name b)))
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (ctor Zero))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (ctor Subnormal))))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (name sub)
+                      (arg
+                        (call
+                          (name exponent_top)
+                          (arg
+                            (name precision))))
+                      (arg
+                        (call
+                          (name exponent_field)
+                          (arg
+                            (name precision))
+                          (arg
+                            (name b)))))
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (match
+                            (call
+                              (name fraction_field)
+                              (arg
+                                (name precision))
+                              (arg
+                                (name b)))
+                            (branch
+                              (ctor Zero)
+                              (block
+                                (tail
+                                  (ctor Infinite))))
+                            (branch
+                              (ctor Succ
+                                (fields
+                                  (field_pat
+                                    (wildcard))))
+                              (block
+                                (tail
+                                  (ctor Nan))))))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (ctor Normal))))))))))))))
+(extern (pub) negate
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder x
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Float)
+                (arg
+                  (name precision)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name bits_of)
+                    (arg
+                      (name result))))
+                (arg
+                  (call
+                    (name rem)
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (call
+                            (name bits_of)
+                            (arg
+                              (name x))))
+                        (arg
+                          (call
+                            (name sign_place)
+                            (arg
+                              (name precision))))))
+                    (arg
+                      (call
+                        (name pow2)
+                        (arg
+                          (call
+                            (name bits)
+                            (arg
+                              (call
+                                (name width_of)
+                                (arg
+                                  (name precision))))))))))))))))))
+(extern (pub) abs
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder x
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Float)
+                (arg
+                  (name precision)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name bits_of)
+                    (arg
+                      (name result))))
+                (arg
+                  (call
+                    (name unsigned_bits)
+                    (arg
+                      (name precision))
+                    (arg
+                      (call
+                        (name bits_of)
+                        (arg
+                          (name x))))))))))))))
+(extern (pub) copysign
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder x
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (binder y
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (tuple_type
+          (binder result
+            (type
+              (call
+                (name Float)
+                (arg
+                  (name precision)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name bits_of)
+                    (arg
+                      (name result))))
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name unsigned_bits)
+                        (arg
+                          (name precision))
+                        (arg
+                          (call
+                            (name bits_of)
+                            (arg
+                              (name x))))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name sign_bit)
+                            (arg
+                              (name precision))
+                            (arg
+                              (call
+                                (name bits_of)
+                                (arg
+                                  (name y))))))
+                        (arg
+                          (call
+                            (name sign_place)
+                            (arg
+                              (name precision))))))))))))))))
+(extern (pub) is_negative
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder x
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name sign_bit)
+                  (arg
+                    (name precision))
+                  (arg
+                    (call
+                      (name bits_of)
+                      (arg
+                        (name x))))))
+              (arg
+                (number 1)))))))))
+(extern (pub) is_nan
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder x
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name class_of)
+                  (arg
+                    (name precision))
+                  (arg
+                    (call
+                      (name bits_of)
+                      (arg
+                        (name x))))))
+              (arg
+                (ctor Nan)))))))))
+(extern (pub) is_infinite
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder x
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name class_of)
+                  (arg
+                    (name precision))
+                  (arg
+                    (call
+                      (name bits_of)
+                      (arg
+                        (name x))))))
+              (arg
+                (ctor Infinite)))))))))
+(extern (pub) is_zero
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder x
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name class_of)
+                  (arg
+                    (name precision))
+                  (arg
+                    (call
+                      (name bits_of)
+                      (arg
+                        (name x))))))
+              (arg
+                (ctor Zero)))))))))
+(extern (pub) is_subnormal
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder x
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name class_of)
+                  (arg
+                    (name precision))
+                  (arg
+                    (call
+                      (name bits_of)
+                      (arg
+                        (name x))))))
+              (arg
+                (ctor Subnormal)))))))))
+(def (pub) order_key
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name sign_bit)
+              (arg
+                (name precision))
+              (arg
+                (name b)))
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name sign_place)
+                        (arg
+                          (name precision))))
+                    (arg
+                      (name b))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (name sub)
+                    (arg
+                      (call
+                        (name sign_place)
+                        (arg
+                          (name precision))))
+                    (arg
+                      (call
+                        (name unsigned_bits)
+                        (arg
+                          (name precision))
+                        (arg
+                          (name b))))))))))))))
+(def (pub) Ordered
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder a
+      (type
+        (call
+          (name Float)
+          (arg
+            (name precision)))))
+    (binder b
+      (type
+        (call
+          (name Float)
+          (arg
+            (name precision)))))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder left
+              (type
+                (call
+                  (name Not)
+                  (arg
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name class_of)
+                          (arg
+                            (name precision))
+                          (arg
+                            (call
+                              (name bits_of)
+                              (arg
+                                (name a))))))
+                      (arg
+                        (ctor Nan)))))))
+            (binder right
+              (type
+                (call
+                  (name Not)
+                  (arg
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name class_of)
+                          (arg
+                            (name precision))
+                          (arg
+                            (call
+                              (name bits_of)
+                              (arg
+                                (name b))))))
+                      (arg
+                        (ctor Nan)))))))))))))
+(def (pub) Before
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder a
+      (type
+        (call
+          (name Float)
+          (arg
+            (name precision)))))
+    (binder b
+      (type
+        (call
+          (name Float)
+          (arg
+            (name precision)))))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder ordered
+              (type
+                (call
+                  (name Ordered)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b)))))
+            (binder less
+              (type
+                (call
+                  (name Lt)
+                  (arg
+                    (call
+                      (name order_key)
+                      (arg
+                        (name precision))
+                      (arg
+                        (call
+                          (name bits_of)
+                          (arg
+                            (name a))))))
+                  (arg
+                    (call
+                      (name order_key)
+                      (arg
+                        (name precision))
+                      (arg
+                        (call
+                          (name bits_of)
+                          (arg
+                            (name b)))))))))))))))
+(def (pub) NotAfter
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder a
+      (type
+        (call
+          (name Float)
+          (arg
+            (name precision)))))
+    (binder b
+      (type
+        (call
+          (name Float)
+          (arg
+            (name precision)))))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder ordered
+              (type
+                (call
+                  (name Ordered)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b)))))
+            (binder less
+              (type
+                (call
+                  (name Le)
+                  (arg
+                    (call
+                      (name order_key)
+                      (arg
+                        (name precision))
+                      (arg
+                        (call
+                          (name bits_of)
+                          (arg
+                            (name a))))))
+                  (arg
+                    (call
+                      (name order_key)
+                      (arg
+                        (name precision))
+                      (arg
+                        (call
+                          (name bits_of)
+                          (arg
+                            (name b)))))))))))))))
+(def (pub) Same
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder a
+      (type
+        (call
+          (name Float)
+          (arg
+            (name precision)))))
+    (binder b
+      (type
+        (call
+          (name Float)
+          (arg
+            (name precision)))))
+    (result
+      (mark 0
+        (type)))
+    (body
+      (block
+        (tail
+          (tuple_type
+            (binder ordered
+              (type
+                (call
+                  (name Ordered)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b)))))
+            (binder same
+              (type
+                (call
+                  (name Eq)
+                  (arg
+                    (call
+                      (name order_key)
+                      (arg
+                        (name precision))
+                      (arg
+                        (call
+                          (name bits_of)
+                          (arg
+                            (name a))))))
+                  (arg
+                    (call
+                      (name order_key)
+                      (arg
+                        (name precision))
+                      (arg
+                        (call
+                          (name bits_of)
+                          (arg
+                            (name b)))))))))))))))
+(extern (pub) less
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder a
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (binder b
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Before)
+              (arg
+                (name a))
+              (arg
+                (name b)))))))))
+(extern (pub) less_equal
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder a
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (binder b
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name NotAfter)
+              (arg
+                (name a))
+              (arg
+                (name b)))))))))
+(extern (pub) equal
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder a
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (binder b
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name Same)
+              (arg
+                (name a))
+              (arg
+                (name b)))))))))
+(def (pub) bias
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (call
+            (name sub)
+            (arg
+              (call
+                (name pow2)
+                (arg
+                  (call
+                    (name sub)
+                    (arg
+                      (call
+                        (name exponent_bits)
+                        (arg
+                          (name precision))))
+                    (arg
+                      (number 1))))))
+            (arg
+              (number 1))))))))
+(def (pub) significand
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name exponent_field)
+              (arg
+                (name precision))
+              (arg
+                (name b)))
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (name fraction_field)
+                    (arg
+                      (name precision))
+                    (arg
+                      (name b))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name fraction_field)
+                        (arg
+                          (name precision))
+                        (arg
+                          (name b))))
+                    (arg
+                      (call
+                        (name pow2)
+                        (arg
+                          (call
+                            (name fraction_bits)
+                            (arg
+                              (name precision))))))))))))))))
+(def (pub) scale
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name exponent_field)
+              (arg
+                (name precision))
+              (arg
+                (name b)))
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (number 1))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (name exponent_field)
+                    (arg
+                      (name precision))
+                    (arg
+                      (name b))))))))))))
+(def (pub) truncated
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (call
+            (name mul)
+            (arg
+              (call
+                (name div)
+                (arg
+                  (call
+                    (name significand)
+                    (arg
+                      (name precision))
+                    (arg
+                      (name b))))
+                (arg
+                  (call
+                    (name pow2)
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (call
+                            (name add)
+                            (arg
+                              (call
+                                (name bias)
+                                (arg
+                                  (name precision))))
+                            (arg
+                              (call
+                                (name fraction_bits)
+                                (arg
+                                  (name precision))))))
+                        (arg
+                          (call
+                            (name scale)
+                            (arg
+                              (name precision))
+                            (arg
+                              (name b))))))))))
+            (arg
+              (call
+                (name pow2)
+                (arg
+                  (call
+                    (name sub)
+                    (arg
+                      (call
+                        (name scale)
+                        (arg
+                          (name precision))
+                        (arg
+                          (name b))))
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (call
+                            (name bias)
+                            (arg
+                              (name precision))))
+                        (arg
+                          (call
+                            (name fraction_bits)
+                            (arg
+                              (name precision))))))))))))))))
+(def (pub) saturated
+  (function
+    (binder sign
+      (type
+        (name Sign)))
+    (binder width
+      (type
+        (name Width)))
+    (binder precision
+      (type
+        (name Precision)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (name Int))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name class_of)
+              (arg
+                (name precision))
+              (arg
+                (name b)))
+            (branch
+              (ctor Nan)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Infinite)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name sign_bit)
+                      (arg
+                        (name precision))
+                      (arg
+                        (name b)))
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (call
+                            (name int_sub)
+                            (arg
+                              (call
+                                (name range_high)
+                                (arg
+                                  (name sign))
+                                (arg
+                                  (name width))))
+                            (arg
+                              (number 1))))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (call
+                            (name range_low)
+                            (arg
+                              (name sign))
+                            (arg
+                              (name width))))))))))
+            (branch
+              (wildcard)
+              (block
+                (tail
+                  (call
+                    (name int_greater)
+                    (arg
+                      (call
+                        (name range_low)
+                        (arg
+                          (name sign))
+                        (arg
+                          (name width))))
+                    (arg
+                      (call
+                        (name int_lesser)
+                        (arg
+                          (call
+                            (name int_sub)
+                            (arg
+                              (call
+                                (name range_high)
+                                (arg
+                                  (name sign))
+                                (arg
+                                  (name width))))
+                            (arg
+                              (number 1))))
+                        (arg
+                          (match
+                            (call
+                              (name sign_bit)
+                              (arg
+                                (name precision))
+                              (arg
+                                (name b)))
+                            (branch
+                              (ctor Zero)
+                              (block
+                                (tail
+                                  (call
+                                    (path
+                                      (name Int)
+                                      NonNeg)
+                                    (arg
+                                      (call
+                                        (name truncated)
+                                        (arg
+                                          (name precision))
+                                        (arg
+                                          (name b))))))))
+                            (branch
+                              (ctor Succ
+                                (fields
+                                  (field_pat
+                                    (wildcard))))
+                              (block
+                                (tail
+                                  (call
+                                    (name int_neg)
+                                    (arg
+                                      (call
+                                        (ctor NonNeg)
+                                        (arg
+                                          (call
+                                            (name truncated)
+                                            (arg
+                                              (name precision))
+                                            (arg
+                                              (name b))))))))))))))))))))))))
+(def (pub) round_up
+  (function
+    (binder q
+      (type
+        (name Nat)))
+    (binder r
+      (type
+        (name Nat)))
+    (binder drop
+      (type
+        (name Nat)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name drop)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name d))))
+              (block
+                (tail
+                  (match
+                    (call
+                      (name sub)
+                      (arg
+                        (name r))
+                      (arg
+                        (call
+                          (name pow2)
+                          (arg
+                            (name d)))))
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (match
+                            (call
+                              (name sub)
+                              (arg
+                                (call
+                                  (name pow2)
+                                  (arg
+                                    (name d))))
+                              (arg
+                                (name r)))
+                            (branch
+                              (ctor Zero)
+                              (block
+                                (tail
+                                  (call
+                                    (name rem)
+                                    (arg
+                                      (name q))
+                                    (arg
+                                      (number 2))))))
+                            (branch
+                              (ctor Succ
+                                (fields
+                                  (field_pat
+                                    (wildcard))))
+                              (block
+                                (tail
+                                  (number 0))))))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (wildcard))))
+                      (block
+                        (tail
+                          (number 1))))))))))))))
+(def (pub) rounded
+  (function
+    (binder precision
+      (type
+        (name Precision)))
+    (binder n
+      (type
+        (name Int)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (let
+          (name m)
+          (call
+            (name magnitude)
+            (arg
+              (name n))))
+        (let
+          (name length)
+          (call
+            (name sub)
+            (arg
+              (number 64))
+            (arg
+              (call
+                (name leading_zeros)
+                (arg
+                  (number 64))
+                (arg
+                  (name m))))))
+        (let
+          (name digits)
+          (call
+            (name add)
+            (arg
+              (call
+                (name fraction_bits)
+                (arg
+                  (name precision))))
+            (arg
+              (number 1))))
+        (let
+          (name drop)
+          (call
+            (name sub)
+            (arg
+              (name length))
+            (arg
+              (name digits))))
+        (let
+          (name q)
+          (call
+            (name div)
+            (arg
+              (name m))
+            (arg
+              (call
+                (name pow2)
+                (arg
+                  (name drop))))))
+        (let
+          (name kept)
+          (call
+            (name mul)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (name q))
+                (arg
+                  (call
+                    (name round_up)
+                    (arg
+                      (name q))
+                    (arg
+                      (call
+                        (name rem)
+                        (arg
+                          (name m))
+                        (arg
+                          (call
+                            (name pow2)
+                            (arg
+                              (name drop))))))
+                    (arg
+                      (name drop))))))
+            (arg
+              (call
+                (name pow2)
+                (arg
+                  (call
+                    (name sub)
+                    (arg
+                      (name digits))
+                    (arg
+                      (name length))))))))
+        (let
+          (name sign)
+          (match
+            (name n)
+            (branch
+              (ctor NonNeg
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (name sign_place)
+                    (arg
+                      (name precision))))))))
+        (tail
+          (match
+            (name m)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (wildcard))))
+              (block
+                (tail
+                  (call
+                    (name add)
+                    (arg
+                      (name sign))
+                    (arg
+                      (call
+                        (name sub)
+                        (arg
+                          (call
+                            (name add)
+                            (arg
+                              (call
+                                (name mul)
+                                (arg
+                                  (call
+                                    (name add)
+                                    (arg
+                                      (call
+                                        (name bias)
+                                        (arg
+                                          (name precision))))
+                                    (arg
+                                      (name length))))
+                                (arg
+                                  (call
+                                    (name pow2)
+                                    (arg
+                                      (call
+                                        (name fraction_bits)
+                                        (arg
+                                          (name precision))))))))
+                            (arg
+                              (name kept))))
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (number 2))
+                            (arg
+                              (call
+                                (name pow2)
+                                (arg
+                                  (call
+                                    (name fraction_bits)
+                                    (arg
+                                      (name precision))))))))))))))))))))
+(extern (pub) to_integer
+  (type
+    (function
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder x
+        (type
+          (call
+            (name Float)
+            (arg
+              (name precision)))))
+      (result
+        (tuple_type
+          (binder n
+            (type
+              (call
+                (name Integer)
+                (arg
+                  (name sign))
+                (arg
+                  (name width)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name int)
+                    (arg
+                      (name n))))
+                (arg
+                  (call
+                    (name saturated)
+                    (arg
+                      (name sign))
+                    (arg
+                      (name width))
+                    (arg
+                      (name precision))
+                    (arg
+                      (call
+                        (name bits_of)
+                        (arg
+                          (name x))))))))))))))
+(extern (pub) from_integer
+  (type
+    (function
+      (binder sign
+        (type
+          (const
+            (name Sign))))
+      (binder width
+        (type
+          (const
+            (name Width))))
+      (binder precision
+        (type
+          (const
+            (name Precision))))
+      (binder n
+        (type
+          (call
+            (name Integer)
+            (arg
+              (name sign))
+            (arg
+              (name width)))))
+      (result
+        (tuple_type
+          (binder x
+            (type
+              (call
+                (name Float)
+                (arg
+                  (name precision)))))
+          (binder same
+            (type
+              (call
+                (name Eq)
+                (arg
+                  (call
+                    (name bits_of)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name rounded)
+                    (arg
+                      (name precision))
+                    (arg
+                      (call
+                        (name int)
+                        (arg
+                          (name n))))))))))))))

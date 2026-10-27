@@ -1086,6 +1086,10 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 }
                 self.count(scope, form, scale)
             }
+            // A float literal uses nothing (`lang.md` 2.11).
+            Term::Proj(..) if crate::floats::is_literal_term(self.kernel, term) => {
+                Ok(Flow::empty())
+            }
             Term::Var(_) | Term::Proj(..) => match self.root(scope, term, at)? {
                 Root::Path(lvl, path) => {
                     let counts = self.use_path(scope, lvl, &path, Count::at(scale), at)?;

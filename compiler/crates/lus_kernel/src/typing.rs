@@ -2830,6 +2830,11 @@ pub fn is_value_form<S: Terms>(
         if crate::statics::is_address_form(kernel, at)? {
             continue;
         }
+        // A float literal: the float of the bits of an integer literal
+        // (`lang.md` 2.11).
+        if crate::floats::is_literal_term(kernel, at) {
+            continue;
+        }
         match node {
             Term::Integer(..)
             | Term::Nat(_)

@@ -1,0 +1,102 @@
+// floating.lus
+// One use of each operation on floats, each with a proof that rests on what
+// it gives:
+//   round_trip  to_bits from_bits  f64  the bits of a float give it back
+//   magnitude   abs                f64  the sign bit of the result is clear
+//   signed      copysign           f32  the sign bit is the one of `y`
+//   number      less               f64  a float before another is no NaN
+// `negate`, the tests, `less_equal`, `equal`, `to_integer` and
+// `from_integer` are used in `wrong`, on bits no checker knows, and several
+// of them on literals in `main`: on literals each that gives a float or an
+// integer computes, and its equation with it.
+
+(Host, puts) = std.effects;
+(
+    f32, f64, bits_of, bits_inj, to_bits, from_bits, sign_bit, class_of, Before, negate, abs,
+    copysign, is_negative, is_nan, is_infinite, is_zero, is_subnormal, less, less_equal, equal,
+    to_integer, from_integer,
+) = std.floats;
+
+round_trip = function (x: f64) -> (y: f64, same: Eq(y, x)) {
+    (bits = b, same = read) = to_bits(x);
+    (x = y, same = made) = from_bits(bits = b, precision = .Double);
+    (y, same = bits_inj(trans(made, read)))
+};
+
+magnitude = function (x: f64) -> (y: f64, clear: Eq(sign_bit(.Double, bits_of(y)), 0)) {
+    (result = y, same = same) = abs(x);
+    (y)
+};
+
+signed = function (x: f32, y: f32)
+    -> (r: f32, sign: Eq(sign_bit(.Single, bits_of(r)), sign_bit(.Single, bits_of(y)))) {
+    (result = r, same = same) = copysign(x, y);
+    (r)
+};
+
+// `less` is false where either float is a NaN, so its proof says neither
+// is one.
+number = function (a: f64, b: f64, before: Before(a, b))
+    -> Not(Eq(class_of(.Double, bits_of(a)), .Nan)) {
+    before.ordered.left
+};
+
+wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
+    (x = x) = from_bits(bits = one, precision = .Double);
+    (x = y) = from_bits(bits = nan, precision = .Double);
+    (x = t) = from_bits(bits = tiny, precision = .Single);
+    (y = back) = round_trip(x);
+    (result = minus) = negate(x);
+    (y = plus) = magnitude(x = minus);
+    (r = with_sign) = signed(x = t, y = t);
+    (bits = back_bits) = to_bits(x = back);
+    (bits = plus_bits) = to_bits(x = plus);
+    (bits = sign_bits) = to_bits(x = with_sign);
+    (n = truncated) = to_integer(x = minus, sign = .Signed, width = .W64);
+    (x = made) = from_integer(n = count, precision = .Single);
+    (bits = made_bits) = to_bits(x = made);
+    match back_bits == 4607182418800017408 { .Yes { 0 } .No { 1 } }
+        | match plus_bits == 4607182418800017408 { .Yes { 0 } .No { 2 } }
+        | match sign_bits == 1 { .Yes { 0 } .No { 4 } }
+        | match truncated == -1 { .Yes { 0 } .No { 8 } }
+        | match made_bits == 1266679810 { .Yes { 0 } .No { 16 } }
+        | match is_negative(x = minus) { .Yes { 0 } .No { 32 } }
+        | match is_nan(x = y) { .Yes { 0 } .No { 64 } }
+        | match is_infinite(x = y) { .Yes { 128 } .No { 0 } }
+        | match is_zero(x = plus) { .Yes { 256 } .No { 0 } }
+        | match is_subnormal(x = t) { .Yes { 0 } .No { 512 } }
+        | match less(a = minus, b = x) {
+            .Yes(proof = proof) {
+                // From the proof, `minus` is no NaN.
+                no_nan: Not(Eq(class_of(.Double, bits_of(minus)), .Nan)) = number(minus, x, proof);
+                0
+            }
+            .No { 1024 }
+        }
+        | match less_equal(a = x, b = y) { .Yes { 2048 } .No { 0 } }
+        | match equal(a = x, b = x) { .Yes { 0 } .No { 4096 } }
+};
+
+main = function (host: Host) -> (host) {
+    // On literals each operation that gives a float or an integer computes,
+    // and the checker holds its value: 2^24 + 3 is a tie between two
+    // floats of `f32`, and goes to the even one, 2^24 + 4.
+    (x = tie) = const from_integer(n = 16777219, sign = .Signed, width = .W32, precision = .Single);
+    rounded_up: Eq(bits_of(tie), 1266679810) = _;
+    (n = cut) = const to_integer(
+        x = negate(x = from_bits(bits = 4611686018427387904, precision = .Double).x).result,
+        sign = .Unsigned,
+        width = .W8,
+    );
+    // -2.0 is below zero, and an unsigned type saturates at its lowest value.
+    saturated_low: Eq(nat(cut), 0) = _;
+
+    words: Array(u64, 2) = [4607182418800017408, 9221120237041090561];
+    singles: Array(u32, 1) = [1];
+    counts: Array(i64, 1) = [16777219];
+    found = wrong(one = words[0], nan = words[1], tiny = singles[0], count = counts[0]);
+    match found == 0 {
+        .Yes { puts(text = "every operation was used"); }
+        .No { puts(text = "an operation is wrong"); }
+    };
+};

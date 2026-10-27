@@ -576,6 +576,35 @@ table! {
     MachineWidthCtorW16: "machine" "W16" Ctor(MachineWidth);
     MachineWidthCtorW32: "machine" "W32" Ctor(MachineWidth);
     MachineWidthCtorW64: "machine" "W64" Ctor(MachineWidth);
+    // `floats.lus`
+    ///
+    /// `Float` of `floats.lus`, the one declared former of the float types:
+    /// a layout of the backend's table (`lang.md` 2.11 and section 5).
+    FloatsFloat: "floats" "Float" Global;
+    ///
+    /// `Precision` of `floats.lus`, the type of the key of `Float`.
+    FloatsPrecision: "floats" "Precision" Type;
+    FloatsPrecisionCtorSingle: "floats" "Single" Ctor(FloatsPrecision);
+    FloatsPrecisionCtorDouble: "floats" "Double" Ctor(FloatsPrecision);
+    ///
+    /// `bits_of` of `floats.lus`, the number the bits of a float spell: of
+    /// a float literal, its bits (`lang.md` 2.11).
+    FloatsBitsOf: "floats" "bits_of" Global;
+    FloatsToBits: "floats" "to_bits" Global;
+    FloatsFromBits: "floats" "from_bits" Global;
+    FloatsNegate: "floats" "negate" Global;
+    FloatsAbs: "floats" "abs" Global;
+    FloatsCopysign: "floats" "copysign" Global;
+    FloatsIsNegative: "floats" "is_negative" Global;
+    FloatsIsNan: "floats" "is_nan" Global;
+    FloatsIsInfinite: "floats" "is_infinite" Global;
+    FloatsIsZero: "floats" "is_zero" Global;
+    FloatsIsSubnormal: "floats" "is_subnormal" Global;
+    FloatsLess: "floats" "less" Global;
+    FloatsLessEqual: "floats" "less_equal" Global;
+    FloatsEqual: "floats" "equal" Global;
+    FloatsToInteger: "floats" "to_integer" Global;
+    FloatsFromInteger: "floats" "from_integer" Global;
     // `memory.lus`
     ///
     /// `static` of `memory.lus`, which makes a cell of static memory as the
@@ -901,6 +930,10 @@ table! {
     /// gives of one.
     BytesIntegerBytes: "bytes" "integer_bytes" Global;
     ///
+    /// `digits` of `bytes.lus`, the first bytes of a number, the lowest
+    /// first: what `rep` gives of a float, of its bits.
+    BytesDigits: "bytes" "digits" Global;
+    ///
     /// `as_bytes` of `bytes.lus`, the move from the access to a cell to the
     /// access to its bytes (`lang.md` 4.6).
     BytesAsBytes: "bytes" "as_bytes" Global;
@@ -1142,6 +1175,33 @@ impl Known {
         Known::MachineSubBorrow,
     ];
 
+    /// The constructors of `Precision` of `floats.lus`, in the order of
+    /// [`Precision::ALL`](crate::float::Precision::ALL).
+    pub const PRECISIONS: [Known; 2] = [
+        Known::FloatsPrecisionCtorSingle,
+        Known::FloatsPrecisionCtorDouble,
+    ];
+
+    /// The operations of `floats.lus` that run, in the order of
+    /// [`FloatOp::ALL`](crate::float::FloatOp::ALL).
+    pub const FLOATS: [Known; 15] = [
+        Known::FloatsToBits,
+        Known::FloatsFromBits,
+        Known::FloatsNegate,
+        Known::FloatsAbs,
+        Known::FloatsCopysign,
+        Known::FloatsIsNegative,
+        Known::FloatsIsNan,
+        Known::FloatsIsInfinite,
+        Known::FloatsIsZero,
+        Known::FloatsIsSubnormal,
+        Known::FloatsLess,
+        Known::FloatsLessEqual,
+        Known::FloatsEqual,
+        Known::FloatsToInteger,
+        Known::FloatsFromInteger,
+    ];
+
     /// The checked externs of `lang.md` 2.11, `add_checked` to
     /// `shr_checked`.
     pub const CHECKED: [Known; 7] = [
@@ -1343,8 +1403,10 @@ mod tests {
     /// that kind.
     #[test]
     fn a_group_holds_names_of_one_kind() {
-        let groups: [&[Known]; 14] = [
+        let groups: [&[Known]; 16] = [
             &Known::WIDTHS,
+            &Known::PRECISIONS,
+            &Known::FLOATS,
             &Known::OPERATIONS,
             &Known::WRAPPING,
             &Known::NAMED,

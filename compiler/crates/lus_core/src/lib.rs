@@ -11,6 +11,7 @@ pub mod depth;
 pub mod error;
 pub mod eval;
 pub mod filled;
+pub mod float;
 pub mod ids;
 pub mod index_unify;
 pub mod integer;

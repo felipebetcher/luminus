@@ -3250,6 +3250,68 @@ lays out every type by its own code. Where it compiles a type whose
 `layout` computes, it compares the two, and refuses to build on a
 difference (section 5).
 
+**Floats.** `f32` and `f64` are the binary32 and the binary64 formats of
+IEEE-754. The two are one declared former of `floats.lus`, of class `*`, in the
+backend's table, which a program reaches by a path, `std.floats`:
+
+```
+pub Precision = 0 type { pub Single, pub Double };
+pub extern Float: function (precision: Precision) -> * Type;
+pub f32 = Float(.Single);
+pub f64 = Float(.Double);
+```
+
+A float is its bits. `bits_of(x)` is the number they spell, a `Nat` below
+`pow2` of the width, and exists only in erased positions, as `nat(x)` does.
+Every operation states its result over the bits of its operands, with
+functions of `Nat` and of `Int`; none reads a float as a real number. There is
+no literal syntax: a float literal is the float `from_bits` gives of an
+integer literal, `from_bits(bits = 4607182418800017408, precision =
+.Double).x`, which is 1.0, and it is a value form (section 2.15).
+
+The bits are three fields, from the top: the sign, one bit; the exponent,
+`exponent_bits` of them, 8 or 11; the fraction, `fraction_bits` of them, 23
+or 52. Over the bits `b`, `floats.lus` writes `sign_place(p)`, `pow2` of the
+width less one; `sign_bit(p, b)`, the sign, 0 or 1; `unsigned_bits(p, b)`,
+the bits below it; `exponent_field(p, b)` and `fraction_field(p, b)`; and
+`class_of(p, b)`, one of `.Nan`, `.Infinite`, `.Zero`, `.Subnormal` and
+`.Normal`: an exponent of all ones is an infinity with a fraction of zero and
+a NaN with any other, and an exponent of zero is a zero with a fraction of
+zero and a subnormal number with any other.
+
+Every operation is an extern of `floats.lus`, each one instruction (section
+5), declared once for the two types: the precision is a key, found from the
+type of a float operand. Below, `p` is the precision and `b(x)` is
+`bits_of(x)`:
+
+| Extern | What it gives |
+|---|---|
+| `to_bits(x)` | `(bits, same)`, an integer of the width with `Eq(nat(bits), b(x))` |
+| `from_bits(bits)` | `(x, same)`, a float with `Eq(b(x), nat(bits))` |
+| `bits_inj(a, b, same)` | given `Eq(b(a), b(b))`, `Eq(a, b)`. With the two above, `to_bits` and `from_bits` each undo the other |
+| `negate(x)` | `Eq(b(result), rem(add(b(x), sign_place(p)), pow2(bits(width_of(p)))))`: the sign bit flipped |
+| `abs(x)` | `Eq(b(result), unsigned_bits(p, b(x)))`: the sign bit cleared |
+| `copysign(x, y)` | `Eq(b(result), add(unsigned_bits(p, b(x)), mul(sign_bit(p, b(y)), sign_place(p))))` |
+| `is_negative(x)` | `Dec(Eq(sign_bit(p, b(x)), 1))` |
+| `is_nan(x)`, `is_infinite(x)`, `is_zero(x)`, `is_subnormal(x)` | `Dec(Eq(class_of(p, b(x)), .Nan))`, and so of `.Infinite`, `.Zero` and `.Subnormal` |
+| `less(a, b)`, `less_equal(a, b)`, `equal(a, b)` | `Dec(Before(a, b))`, `Dec(NotAfter(a, b))`, `Dec(Same(a, b))` |
+| `to_integer(x)` | `(n, same)`, an integer of the type the call names, with `Eq(int(n), saturated(sign, width, p, b(x)))` |
+| `from_integer(n)` | `(x, same)`, a float of the precision the call names, with `Eq(b(x), rounded(p, int(n)))` |
+
+Each of the three on the sign changes the sign bit and no other, of a NaN
+too. A comparison reads `order_key(p, b)`: `sign_place(p)` and the bits below
+the sign where the sign is clear, and `sign_place(p)` less them where it is
+set, so -0.0 and +0.0 have one key. `Before(a, b)` is that neither is a NaN,
+`ordered`, and `Lt` of the two keys, `less`; `NotAfter` has `Le`, and `Same`
+has `Eq`. Each comparison with a NaN is `.No`. `saturated` is zero of a NaN,
+the nearest end of the range of the type of an infinity and of a value past
+it, and the value rounded towards zero of any other. `rounded` is the bits of
+the float nearest the integer, a tie to the one whose last digit is even:
+every integer type converts with no overflow. `to_integer` takes the sign and
+the width of the integer it gives as keys after the precision, and
+`from_integer` the precision after the sign and the width of `n`. There is no
+other operation on floats.
+
 **Parts.** `Part` is the positive rationals, a type of class `0` of
 `memory.lus` that is data: the continued fraction of the rational, so that each
 rational has one spelling and two equal parts are one value.
@@ -4340,7 +4402,9 @@ expected unless the checker computes it: a term that mentions a variable of the
 program there is LUS2030. So what the checker computed may reach the program
 that runs, and what the program computes never reaches the checker.
 
-**Value forms, and what is closed.** A **value form** is a literal, a string, a
+**Value forms, and what is closed.** A **value form** is a literal, a float
+literal, `from_bits` of an integer literal or the field `x` of it (section
+2.11), a string, a
 constructor or a tuple applied to value forms with its erased fields dropped,
 an array literal `[a, b]` or `[e; n]` of value forms, which is the value form
 of an `Array(T, n)` and its only one (section 2.10), a
@@ -4392,7 +4456,8 @@ again (LUS7001) count the same steps. One step is each of these:
 - a function or a loop called on its arguments, a global unfolded, a `match`
   that takes a branch, a projection;
 - a call of an `extern` that has an equation there: an operation of
-  `machine.lus` on its literals, `checker_heap`, `close_checker_heap`, an
+  `machine.lus` or of `floats.lus` on its literals, `checker_heap`,
+  `close_checker_heap`, an
   allocator, `free`, `index`, `slice`, `move_array`, and a read or a write
   of a cell. An allocation of empty cells builds no value, so it is that one
   step;
@@ -4730,7 +4795,14 @@ section with no variable of the program in scope, and section 2.2 states them.
   its own for it. A wrapping form and a conversion reduce the same way:
   `convert_checked` reduces to `.Some` of the value where it fits the target,
   and to `.None` where it does not. These are among the names the checker
-  treats specially (section 2.11). Equality changes with them: the `nat` of a sum of two
+  treats specially (section 2.11). An extern of `floats.lus` that gives a
+  float or an integer, on float literals, and `from_integer` on an integer
+  literal, reduces the same way, with `.Refl` for its equation, and a float
+  it gives is the float literal of its bits: `negate` of 1.0 is
+  `from_bits(bits = 13830554455654793216, precision = .Double).x`.
+  `bits_of` of a float literal is its bits. `from_bits` of an integer
+  literal is a float literal and stays as it is written, and a test or a
+  comparison of floats does not reduce. Equality changes with them: the `nat` of a sum of two
   literals and the literal of the sum are equal by computation, not by the
   equation of the call.
 - The allocators, the functions of a read and a write, `move_array`, `index`,
@@ -9506,7 +9578,10 @@ definition and every tracked function. After that:
   address of its own type. An `Array(T, n)`
   is `n` times the layout of `T`, with the alignment of `T`. An
   `Integer(sign, width)` has as many bits as its width, whatever its sign,
-  and its alignment is its size. A `Ref(T)` is aligned to the word, and
+  and its alignment is its size. A `Float(precision)` is the layout of the
+  unsigned integer of its width, `.Scalar(.Number(.No), 4, 4)` or
+  `.Scalar(.Number(.No), 8, 8)`: its bytes are those of its bits, the lowest
+  first. A `Ref(T)` is aligned to the word, and
   `Unaligned(T)` is the layout of `T` at alignment 1.
   `Byte` is one byte, at alignment 1: the byte type `b8` where the LLVM in
   use has it, and `i8` with no `noundef` where it has not (section 2.10). A
@@ -9599,7 +9674,7 @@ definition and every tracked function. After that:
   2.10), so a `Ref` to it has no value. Such a type is refused wherever the
   build lays it out, behind a `Ref` too: a field step into it needs the
   offsets of its layout. A declared type of class `*` or `1` has the layout
-  the backend's table gives it (section 2.2): `Integer`, `Byte`, `Ref`,
+  the backend's table gives it (section 2.2): `Integer`, `Float`, `Byte`, `Ref`,
   `Array`, `Unaligned` and `Thread` are in it, and `Str` is in it with no
   size of its own. No other declared type is in it. This is also what lets
   `cast` compile to its argument: `Family(from)` and `Family(to)` have the
@@ -10031,6 +10106,7 @@ the compiler's.
 |---|---|
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
+| `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Host`, `Str`, `puts`, `Exited`, `exit`, `open_heap`, `close_heap` |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
@@ -10057,6 +10133,7 @@ Rosetta Code. The C file is what the compiled loop is measured against.
 | Program | What it shows |
 |---|---|
 | `widths.lus` | one use of each integer type, of each operator and of each conversion (sections 2.11 and 2.12) |
+| `floating.lus` | one use of each operation on floats, with proofs that rest on what `to_bits`, `from_bits`, `abs`, `copysign` and `less` give, and several on literals (section 2.11) |
 | `counter.lus` | a counter in a cell of static memory (section 2.2) |
 | `table.lus` | a table that the checker builds, read from two functions (section 2.15) |
 | `exposed.lus` | an address that goes through a number and comes back (section 2.10) |

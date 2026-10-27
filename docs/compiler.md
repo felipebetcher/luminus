@@ -1108,7 +1108,7 @@ definition or a lemma of the library that it types, or an `extern` of
 | The base theory: functions, inductive types, `match`, levels, positivity, recursion, conversion | `typing`, `eval`, `conv`, `value`, `matching`, `positivity`, `ending`, `level` |
 | Classes, kinds of function, counting, actions, what a term mentions where it runs | `class`, `marks`, `action`, `running` |
 | The judgments read off the formation of a type: `depth`, `Splits`, `Objective`, `NoMask`, and that no field stores a mask | `formation`, `depth`, `objective`, `forms` |
-| Native numbers: a closed `Nat` in binary, the functions of the prelude on it, and the externs of `machine.lus` on literals | `eval`, `integers` |
+| Native numbers: a closed `Nat` in binary, the functions of the prelude on it, and the externs of `machine.lus` and of `floats.lus` on literals | `eval`, `integers`, `floats` |
 | A repeat of a closed count: `replicate(n, e)` kept as the call, with its `length` and its cells read off it, and two compared by count and copy | `eval`, `conv` |
 | The arithmetic of 3.1: the translation of a goal and the checker of certificates | `arith`, `reading` |
 | A `decided` term is compared by its goal | `conv` |

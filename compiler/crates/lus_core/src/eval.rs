@@ -16,6 +16,7 @@ use std::rc::Rc;
 
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
+use crate::float::{FloatOp, Precision};
 use crate::ids::TypeConId;
 use crate::ids::{CtorId, DecidedId, FixId, GlobalId, Lvl, Mark, MatchId, MetaId, Name};
 use crate::ids::{Ix, TelescopeId, TermId};
@@ -1708,6 +1709,14 @@ fn builtin_call(
         let field = Value::Nat(BigUint::from(field));
         return Ok(Some(Value::Ctor(ctor, Args::from([field]))));
     }
+    // `bits_of` of a float literal is its bits as a `Nat` (`lang.md` 2.11).
+    if known == Some(Known::FloatsBitsOf) {
+        let [_, x] = args else {
+            return Ok(None);
+        };
+        return Ok(crate::float::literal_at(cx, x, depth)?
+            .map(|(_, bits)| Value::Nat(BigUint::from(bits))));
+    }
     machine_call(cx, id, args, depth)
 }
 
@@ -1735,9 +1744,139 @@ fn machine_call(
         Some(Computed::Checked(form)) => checked_call(cx, id, form, args, depth),
         Some(Computed::Conversion(form)) => conversion_call(cx, id, form, args, depth),
         Some(Computed::Named(named)) => named_call(cx, id, named, args, depth),
-        // `nat` and `int` are read above, with the functions of `Nat`.
-        Some(Computed::Nat | Computed::Int) | None => Ok(None),
+        Some(Computed::Float(op)) => float_call(cx, id, op, args, depth),
+        // `nat`, `int` and `bits_of` are read above, with the functions of
+        // `Nat`.
+        Some(Computed::Nat | Computed::Int | Computed::BitsOf) | None => Ok(None),
     }
+}
+
+/// The equation of an operation of `floats.lus` (`lang.md` 2.15): on float
+/// literals, and on an integer literal for `from_integer`, it is the float
+/// or the integer it gives with `.Refl` for its equation. A float it gives
+/// is the literal of its bits, `from_bits(p, n).x`. `from_bits` has no rule:
+/// its call on a literal is what a float literal is. A test and a
+/// comparison have none either, and stay stuck.
+fn float_call(
+    cx: &Cx,
+    id: GlobalId,
+    op: FloatOp,
+    args: &[Value],
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let operands = || args.get(op.keys()..op.keys() + op.operands());
+    let floats = |cx: &Cx| -> Result<Option<(Precision, Vec<u64>)>, CoreError> {
+        let Some(written) = operands() else {
+            return Ok(None);
+        };
+        let mut found: Option<Precision> = None;
+        let mut bits = Vec::with_capacity(written.len());
+        for operand in written {
+            let Some((precision, value)) = crate::float::literal_at(cx, operand, depth)? else {
+                return Ok(None);
+            };
+            if found.is_some_and(|other| other != precision) {
+                return Ok(None);
+            }
+            found = Some(precision);
+            bits.push(value);
+        }
+        Ok(found.map(|precision| (precision, bits)))
+    };
+    let result = || result_type(cx, id, args, depth);
+    match op {
+        FloatOp::ToBits => {
+            let Some((precision, bits)) = floats(cx)? else {
+                return Ok(None);
+            };
+            let [value] = bits.as_slice() else {
+                return Ok(None);
+            };
+            let integer = literal_value(precision.bits_type(), *value);
+            pair_with_refl(cx, &result()?, integer, depth)
+        }
+        FloatOp::Negate | FloatOp::Abs | FloatOp::Copysign => {
+            let Some((precision, bits)) = floats(cx)? else {
+                return Ok(None);
+            };
+            let a = bits.first().copied().unwrap_or(0);
+            let b = bits.get(1).copied().unwrap_or(0);
+            let Some(value) = crate::float::sign_op(op, precision, a, b) else {
+                return Ok(None);
+            };
+            let Some(float) = float_literal(cx, precision, args.first(), value, depth)? else {
+                return Ok(None);
+            };
+            pair_with_refl(cx, &result()?, float, depth)
+        }
+        FloatOp::ToInteger => {
+            let (Some(sign), Some(width)) = (args.get(1), args.get(2)) else {
+                return Ok(None);
+            };
+            let (Some(sign), Some(width)) = (
+                crate::integer::sign_at(cx, sign, depth)?,
+                crate::integer::width_at(cx, width, depth)?,
+            ) else {
+                return Ok(None);
+            };
+            let Some((precision, bits)) = floats(cx)? else {
+                return Ok(None);
+            };
+            let [value] = bits.as_slice() else {
+                return Ok(None);
+            };
+            let target = IntegerType { sign, width };
+            let integer = crate::float::to_integer(precision, *value, target);
+            pair_with_refl(cx, &result()?, literal_value(target, integer), depth)
+        }
+        FloatOp::FromInteger => {
+            let (Some(key), Some(n)) = (args.get(2), args.get(3)) else {
+                return Ok(None);
+            };
+            let Some(precision) = crate::float::precision_at(cx, key, depth)? else {
+                return Ok(None);
+            };
+            let Some((ty, bits)) = literal_of(&force_at(cx, n.clone(), depth)?) else {
+                return Ok(None);
+            };
+            let value = crate::float::from_integer(number(ty, bits), precision);
+            let Some(float) = float_literal(cx, precision, Some(key), value, depth)? else {
+                return Ok(None);
+            };
+            pair_with_refl(cx, &result()?, float, depth)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The float literal of these bits: the field `x` of `from_bits` of the
+/// precision `key` and the integer literal of the bits.
+fn float_literal(
+    cx: &Cx,
+    precision: Precision,
+    key: Option<&Value>,
+    bits: u64,
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let (Some(key), Some(from_bits)) = (key, cx.signature.builtins().global(Known::FloatsFromBits))
+    else {
+        return Ok(None);
+    };
+    let integer = literal_value(precision.bits_type(), bits);
+    let args = Args::from([key.clone(), integer]);
+    // The name of the field is the one `from_bits` gives its float.
+    let Value::TupleTy(closure, _) = result_type(cx, from_bits, &args, depth)? else {
+        return Ok(None);
+    };
+    let Some(name) = cx
+        .store
+        .telescope(closure.telescope)
+        .and_then(|binders| binders.first().map(|binder| binder.name))
+    else {
+        return Ok(None);
+    };
+    let call = apply_at(cx, global_value(cx, from_bits)?, args, depth)?;
+    project_at(cx, call, 0, name, depth).map(Some)
 }
 
 /// The equation of an operation an operator stands for, at the type of its

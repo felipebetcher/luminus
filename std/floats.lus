@@ -1,0 +1,367 @@
+// floats.lus
+// Floating-point numbers as data: `f32` and `f64`, the binary32 and binary64
+// formats of IEEE-754. prelude.lus and machine.lus are in scope.
+//
+// A float is plain data: its class is `*`, and it is its bits. The checker
+// reasons about it through them: `bits_of(x)` is the Nat of its bits, and
+// every operation here states its result as a
+// function of the bits of its operands, over Nat and Int. No statement reads
+// a float as a real number.
+//
+// The bits are three fields, from the top: the sign, one bit; the exponent,
+// `exponent_bits` bits; and the fraction, `fraction_bits` bits. An exponent of
+// all ones is an infinity with a fraction of zero and a NaN with any other.
+// An exponent of zero is a zero with a fraction of zero and a subnormal
+// number with any other. Every other exponent is a normal number.
+//
+// Each operation is declared once, for the two types: the precision is a key
+// (lang.md 2.15), found from the type of a float operand. Each is one
+// instruction or intrinsic of LLVM (lang.md section 5), and none reads the
+// floating-point environment: the rounding of a conversion is to the nearest,
+// ties to even, which is LLVM's.
+//
+// The float `from_bits` gives of an integer literal is a float literal. On
+// literals the operations that give a float or an integer reduce, with their
+// equation (lang.md 2.15).
+
+// ---- The types -------------------------------------------------------------
+
+pub Precision = 0 type { pub Single, pub Double };
+
+// The width of the bits of a float of the precision, and of its two fields
+// below the sign.
+pub width_of = function (precision: Precision) -> Width {
+    match precision {
+        .Single { .W32 }
+        .Double { .W64 }
+    }
+};
+
+pub exponent_bits = function (precision: Precision) -> Nat {
+    match precision {
+        .Single { 8 }
+        .Double { 11 }
+    }
+};
+
+pub fraction_bits = function (precision: Precision) -> Nat {
+    match precision {
+        .Single { 23 }
+        .Double { 52 }
+    }
+};
+
+// The type of a precision: a layout of the backend's table, of as many bits
+// as its width, at an alignment of its size (lang.md section 5). It is one
+// declared former, so unification finds the precision from the type of a
+// value.
+pub extern Float: function (precision: Precision) -> * Type;
+
+pub f32 = Float(.Single);
+pub f64 = Float(.Double);
+
+// ---- The bits --------------------------------------------------------------
+// bits_of(x) is the number the bits of `x` spell, a Nat below pow2 of the
+// width. It exists only in erased positions, as nat(x) does. A float and the
+// unsigned integer of its width are the same bits: `to_bits` and `from_bits`
+// give each other's bits, and two floats of the same bits are the same float,
+// so each undoes the other. Neither is an instruction of the target: the bits
+// stay where they are, and a NaN keeps every one, its sign and its payload
+// too.
+
+pub extern bits_of: function (precision: Precision, x: Float(precision)) -> Nat;
+
+pub extern to_bits: function (precision: const Precision, x: Float(precision))
+    -> (bits: Integer(.Unsigned, width_of(precision)), same: Eq(nat(bits), bits_of(x)));
+
+pub extern from_bits: function (
+    precision: const Precision,
+    bits: Integer(.Unsigned, width_of(precision)),
+) -> (x: Float(precision), same: Eq(bits_of(x), nat(bits)));
+
+pub extern bits_inj: function (
+    precision: Precision,
+    a: Float(precision),
+    b: Float(precision),
+    same: Eq(bits_of(a), bits_of(b)),
+) -> Eq(a, b);
+
+// ---- The fields ------------------------------------------------------------
+// Each reads the bits `b` of a float as a Nat below pow2 of its width.
+
+// The weight of the sign bit: pow2 of the width less one.
+pub sign_place = function (precision: Precision) -> Nat {
+    pow2(sub(bits(width_of(precision)), 1))
+};
+
+// The sign, 0 or 1, and the bits below it.
+pub sign_bit = function (precision: Precision, b: Nat) -> Nat {
+    div(b, sign_place(precision))
+};
+
+pub unsigned_bits = function (precision: Precision, b: Nat) -> Nat {
+    rem(b, sign_place(precision))
+};
+
+pub exponent_field = function (precision: Precision, b: Nat) -> Nat {
+    div(unsigned_bits(precision, b), pow2(fraction_bits(precision)))
+};
+
+pub fraction_field = function (precision: Precision, b: Nat) -> Nat {
+    rem(b, pow2(fraction_bits(precision)))
+};
+
+// The exponent of all ones, of an infinity and of a NaN.
+pub exponent_top = function (precision: Precision) -> Nat {
+    sub(pow2(exponent_bits(precision)), 1)
+};
+
+// The five classes of IEEE-754, without the signs.
+pub Class = 0 type { pub Nan, pub Infinite, pub Zero, pub Subnormal, pub Normal };
+
+pub class_of = function (precision: Precision, b: Nat) -> Class {
+    match exponent_field(precision, b) {
+        .Zero {
+            match fraction_field(precision, b) {
+                .Zero { .Zero }
+                .Succ(_) { .Subnormal }
+            }
+        }
+        .Succ(_) {
+            match sub(exponent_top(precision), exponent_field(precision, b)) {
+                .Zero {
+                    match fraction_field(precision, b) {
+                        .Zero { .Infinite }
+                        .Succ(_) { .Nan }
+                    }
+                }
+                .Succ(_) { .Normal }
+            }
+        }
+    }
+};
+
+// ---- The sign --------------------------------------------------------------
+// Each changes the sign bit and no other, of a NaN too: LLVM states `fneg`,
+// `fabs` and `copysign` on the bits.
+
+// `x` with its sign bit flipped.
+pub extern negate: function (precision: const Precision, x: Float(precision)) -> (
+    result: Float(precision),
+    same: Eq(bits_of(result), rem(add(bits_of(x), sign_place(precision)), pow2(bits(width_of(precision))))),
+);
+
+// `x` with its sign bit cleared.
+pub extern abs: function (precision: const Precision, x: Float(precision))
+    -> (result: Float(precision), same: Eq(bits_of(result), unsigned_bits(precision, bits_of(x))));
+
+// `x` with the sign bit of `y`.
+pub extern copysign: function (precision: const Precision, x: Float(precision), y: Float(precision))
+    -> (
+    result: Float(precision),
+    same: Eq(
+        bits_of(result),
+        add(unsigned_bits(precision, bits_of(x)), mul(sign_bit(precision, bits_of(y)), sign_place(precision))),
+    ),
+);
+
+// Whether the sign bit of `x` is set: of -0.0 and of a NaN with its sign set
+// too.
+pub extern is_negative: function (precision: const Precision, x: Float(precision))
+    -> Dec(Eq(sign_bit(precision, bits_of(x)), 1));
+
+// ---- The classes -----------------------------------------------------------
+// Each reads the fields, whatever the sign. The proof or the refutation is
+// free: Dec is a tag.
+
+pub extern is_nan: function (precision: const Precision, x: Float(precision))
+    -> Dec(Eq(class_of(precision, bits_of(x)), .Nan));
+
+pub extern is_infinite: function (precision: const Precision, x: Float(precision))
+    -> Dec(Eq(class_of(precision, bits_of(x)), .Infinite));
+
+pub extern is_zero: function (precision: const Precision, x: Float(precision))
+    -> Dec(Eq(class_of(precision, bits_of(x)), .Zero));
+
+pub extern is_subnormal: function (precision: const Precision, x: Float(precision))
+    -> Dec(Eq(class_of(precision, bits_of(x)), .Subnormal));
+
+// ---- The order -------------------------------------------------------------
+// Two floats that are not NaN are in the order of their keys. The bits below
+// the sign are in the order of the magnitude, so the key of a positive float
+// is above `sign_place` by them and that of a negative one below it by them.
+// -0.0 and +0.0 have one key, `sign_place`, and are equal. A NaN is in no
+// order: each comparison with one is false.
+
+pub order_key = function (precision: Precision, b: Nat) -> Nat {
+    match sign_bit(precision, b) {
+        .Zero { add(sign_place(precision), b) }
+        .Succ(_) { sub(sign_place(precision), unsigned_bits(precision, b)) }
+    }
+};
+
+// That neither of two floats is a NaN, and how their keys stand.
+pub Ordered = function (precision: Precision, a: Float(precision), b: Float(precision)) -> 0 Type {
+    (left: Not(Eq(class_of(precision, bits_of(a)), .Nan)), right: Not(Eq(class_of(precision, bits_of(b)), .Nan)))
+};
+
+pub Before = function (precision: Precision, a: Float(precision), b: Float(precision)) -> 0 Type {
+    (
+        ordered: Ordered(a, b),
+        less: Lt(order_key(precision, bits_of(a)), order_key(precision, bits_of(b))),
+    )
+};
+
+pub NotAfter = function (precision: Precision, a: Float(precision), b: Float(precision)) -> 0 Type {
+    (
+        ordered: Ordered(a, b),
+        less: Le(order_key(precision, bits_of(a)), order_key(precision, bits_of(b))),
+    )
+};
+
+pub Same = function (precision: Precision, a: Float(precision), b: Float(precision)) -> 0 Type {
+    (
+        ordered: Ordered(a, b),
+        same: Eq(order_key(precision, bits_of(a)), order_key(precision, bits_of(b))),
+    )
+};
+
+// a < b, a <= b and a == b, each false where either is a NaN.
+pub extern less: function (precision: const Precision, a: Float(precision), b: Float(precision))
+    -> Dec(Before(a, b));
+
+pub extern less_equal: function (precision: const Precision, a: Float(precision), b: Float(precision))
+    -> Dec(NotAfter(a, b));
+
+pub extern equal: function (precision: const Precision, a: Float(precision), b: Float(precision))
+    -> Dec(Same(a, b));
+
+// ---- Conversions -----------------------------------------------------------
+
+// The exponent field of 1.0, which every exponent is read from.
+pub bias = function (precision: Precision) -> Nat {
+    sub(pow2(sub(exponent_bits(precision), 1)), 1)
+};
+
+// The digits of a finite float, with the one above the fraction that a
+// normal number has, and the exponent field they are read at, at least 1: a
+// subnormal number is read at the exponent of the lowest normal one.
+pub significand = function (precision: Precision, b: Nat) -> Nat {
+    match exponent_field(precision, b) {
+        .Zero { fraction_field(precision, b) }
+        .Succ(_) { add(fraction_field(precision, b), pow2(fraction_bits(precision))) }
+    }
+};
+
+pub scale = function (precision: Precision, b: Nat) -> Nat {
+    match exponent_field(precision, b) {
+        .Zero { 1 }
+        .Succ(_) { exponent_field(precision, b) }
+    }
+};
+
+// The magnitude of a finite float rounded towards zero: the significand
+// shifted by the scale less `bias + fraction_bits`, the place of its point.
+// One of the two shifts is by zero.
+pub truncated = function (precision: Precision, b: Nat) -> Nat {
+    mul(
+        div(significand(precision, b), pow2(sub(add(bias(precision), fraction_bits(precision)), scale(precision, b)))),
+        pow2(sub(scale(precision, b), add(bias(precision), fraction_bits(precision)))),
+    )
+};
+
+// What `to_integer` gives: zero for a NaN, the nearest end of the range for
+// an infinity and for a value past it, and the value rounded towards zero
+// for any other.
+pub saturated = function (sign: Sign, width: Width, precision: Precision, b: Nat) -> Int {
+    match class_of(precision, b) {
+        .Nan { 0 }
+        .Infinite {
+            match sign_bit(precision, b) {
+                .Zero { int_sub(range_high(sign, width), 1) }
+                .Succ(_) { range_low(sign, width) }
+            }
+        }
+        _ {
+            int_greater(
+                range_low(sign, width),
+                int_lesser(
+                    int_sub(range_high(sign, width), 1),
+                    match sign_bit(precision, b) {
+                        .Zero { Int.NonNeg(truncated(precision, b)) }
+                        .Succ(_) { int_neg(.NonNeg(truncated(precision, b))) }
+                    },
+                ),
+            )
+        }
+    }
+};
+
+// Whether to round up `q`, the digits kept, given `r`, the `drop` digits
+// dropped below them: where `r` is above half of pow2(drop), and where it is
+// half and `q` is odd, so that a tie goes to the even one.
+pub round_up = function (q: Nat, r: Nat, drop: Nat) -> Nat {
+    match drop {
+        .Zero { 0 }
+        .Succ(d) {
+            match sub(r, pow2(d)) {
+                .Zero {
+                    match sub(pow2(d), r) {
+                        .Zero { rem(q, 2) }
+                        .Succ(_) { 0 }
+                    }
+                }
+                .Succ(_) { 1 }
+            }
+        }
+    }
+};
+
+// The bits of the float nearest the integer `n`, a tie to the one whose last
+// digit is even. Every integer of 64 bits is below pow2(64), so `length` is
+// its count of digits; the top `fraction_bits + 1` are kept, and the exponent
+// field is `bias + length - 1`. A rounding up to pow2(fraction_bits + 1)
+// carries into the exponent by the sum. Zero is +0.0, and no integer of 64
+// bits is past the largest finite float.
+pub rounded = function (precision: Precision, n: Int) -> Nat {
+    m = magnitude(n);
+    length = sub(64, leading_zeros(64, m));
+    digits = add(fraction_bits(precision), 1);
+    drop = sub(length, digits);
+    q = div(m, pow2(drop));
+    kept = mul(add(q, round_up(q, rem(m, pow2(drop)), drop)), pow2(sub(digits, length)));
+    sign = match n {
+        .NonNeg(_) { 0 }
+        .Neg(_) { sign_place(precision) }
+    };
+    match m {
+        .Zero { 0 }
+        .Succ(_) {
+            add(
+                sign,
+                sub(
+                    add(mul(add(bias(precision), length), pow2(fraction_bits(precision))), kept),
+                    mul(2, pow2(fraction_bits(precision))),
+                ),
+            )
+        }
+    }
+};
+
+// `x` as an integer of the type the call names, rounded towards zero and
+// saturated at the ends of the range of the type; a NaN is zero.
+pub extern to_integer: function (
+    precision: const Precision,
+    sign: const Sign,
+    width: const Width,
+    x: Float(precision),
+) -> (n: Integer(sign, width), same: Eq(int(n), saturated(sign, width, precision, bits_of(x))));
+
+// The float of the precision the call names nearest `n`, a tie to the even
+// one. Where `n` has at most `fraction_bits + 1` digits it is `n` exactly.
+pub extern from_integer: function (
+    sign: const Sign,
+    width: const Width,
+    precision: const Precision,
+    n: Integer(sign, width),
+) -> (x: Float(precision), same: Eq(bits_of(x), rounded(precision, int(n))));

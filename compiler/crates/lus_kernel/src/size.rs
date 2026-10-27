@@ -244,6 +244,7 @@ const LAYOUT_TYPES: u32 = 4096;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Declared {
     Integer,
+    Float,
     Byte,
     Ref,
     Array,
@@ -258,6 +259,7 @@ fn declared(signature: &Signature, id: GlobalId) -> Option<Declared> {
     let builtins = signature.builtins();
     [
         (builtins.global(Known::MachineInteger), Declared::Integer),
+        (builtins.global(Known::FloatsFloat), Declared::Float),
         (builtins.global(Known::PreludeByte), Declared::Byte),
         (builtins.global(Known::MemoryRef), Declared::Ref),
         (builtins.global(Known::PreludeArray), Declared::Array),
@@ -514,7 +516,8 @@ fn fields_of<S: Terms>(
 }
 
 /// A scalar seen through its layout (`lang.md` 2.10): an integer is
-/// `integer_bytes` of it, a `Byte` the list of that one byte, and an address
+/// `integer_bytes` of it, a float `digits` of its bits, a `Byte` the list
+/// of that one byte, and an address
 /// `at: Ref(T)` is `address_rep(T, at)`, its number, the size of a cell of
 /// `T` and its pieces. No rule gives the view of another scalar.
 fn scalar_rep<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, value: &Value) -> Option<Value> {
@@ -532,6 +535,25 @@ fn scalar_rep<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value, value: &Value) -> Op
             builtins.global(Known::BytesIntegerBytes)?,
             vec![sign.clone(), width.clone(), value.clone()],
         )),
+        // A float is seen as the first bytes of its bits, four or eight.
+        (Some(Declared::Float), [precision]) => {
+            let ValueKind::Ctor(ctor, _) = precision.kind() else {
+                return None;
+            };
+            let at = builtins
+                .ctors(Known::PRECISIONS)
+                .iter()
+                .position(|known| *known == Some(*ctor))?;
+            let count = Value::new(ValueKind::Nat(BigUint::from(4u32 << at)));
+            let bits = Reps::call(
+                builtins.global(Known::FloatsBitsOf)?,
+                vec![precision.clone(), value.clone()],
+            );
+            Some(Reps::call(
+                builtins.global(Known::BytesDigits)?,
+                vec![bits, count],
+            ))
+        }
         (Some(Declared::Byte), []) => {
             let byte = Value::new(ValueKind::Global(
                 builtins.global(Known::PreludeByte)?,
@@ -785,6 +807,22 @@ fn lay<S: Terms>(
                         .position(|known| *known == Some(*ctor));
                     Ok(at.and_then(|at| u32::try_from(at).ok()).map(|at| {
                         Laid::Scalar(Scalar::Number(signed), Layout::of(1 << at, 1 << at))
+                    }))
+                }
+                // A float is a number of its bits, unsigned, of four bytes
+                // or eight at the alignment of its size.
+                (Some(Declared::Float), [precision]) => {
+                    let precision = whnf(kernel, precision)?;
+                    let ValueKind::Ctor(ctor, _) = precision.kind() else {
+                        return Ok(None);
+                    };
+                    let at = builtins
+                        .ctors(Known::PRECISIONS)
+                        .iter()
+                        .position(|known| *known == Some(*ctor));
+                    Ok(at.and_then(|at| u32::try_from(at).ok()).map(|at| {
+                        let bytes = 4 << at;
+                        Laid::Scalar(Scalar::Number(false), Layout::of(bytes, bytes))
                     }))
                 }
                 (Some(Declared::Ref), [_]) => Ok(Some(word)),

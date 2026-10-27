@@ -7,6 +7,7 @@ use std::sync::OnceLock;
 use crate::class::ClassFormula;
 use crate::count;
 use crate::error::CoreError;
+use crate::float::FloatOp;
 use crate::ids::TypeConId;
 use crate::ids::{Class, CtorId, DecidedId, GlobalId, LevelId, Name, TelescopeId, TermId};
 use crate::integer::{Named, Operation};
@@ -231,8 +232,8 @@ impl Builtins {
         group.map(|known| self.ctor(known))
     }
 
-    /// The extern of `machine.lus` that the checker computes on literals,
-    /// when `id` is one (`lang.md` 2.11 and 2.15). It is the one list of
+    /// The extern of `machine.lus` or of `floats.lus` that the checker
+    /// computes on literals, when `id` is one (`lang.md` 2.11 and 2.15). It is the one list of
     /// them that evaluation, strict evaluation and the table of what never
     /// reduces read.
     pub fn computed(&self, id: GlobalId) -> Option<Computed> {
@@ -245,7 +246,11 @@ impl Builtins {
         match known {
             Known::MachineNat => return Some(Computed::Nat),
             Known::MachineInt => return Some(Computed::Int),
+            Known::FloatsBitsOf => return Some(Computed::BitsOf),
             _ => {}
+        }
+        if let Some(found) = at(&Known::FLOATS) {
+            return FloatOp::ALL.get(found).copied().map(Computed::Float);
         }
         if let Some(found) = at(&Known::OPERATIONS) {
             return Operation::ALL.get(found).copied().map(Computed::Operation);
@@ -260,8 +265,8 @@ impl Builtins {
     }
 }
 
-/// An extern of `machine.lus` that the checker computes on literals
-/// (`lang.md` 2.11 and 2.15).
+/// An extern of `machine.lus` or of `floats.lus` that the checker computes
+/// on literals (`lang.md` 2.11 and 2.15).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Computed {
     /// `nat`, an integer of an unsigned type as a `Nat`.
@@ -278,17 +283,25 @@ pub enum Computed {
     Conversion(usize),
     /// An operation called by name that is no wrapping or checked form.
     Named(Named),
+    /// `bits_of`, the bits of a float as a `Nat`.
+    BitsOf,
+    /// An operation of `floats.lus` that runs.
+    Float(FloatOp),
 }
 
 impl Computed {
     /// How many keys it takes before its operands: the sign and the width
     /// of an operation, of a wrapping form and of a checked form, and those
     /// of the source and of the target of a conversion, and the width alone
-    /// of a named operation on unsigned values only. `nat` and `int` read
-    /// the keys off their literal, which comes last.
+    /// of a named operation on unsigned values only, and the precision of
+    /// an operation on floats with the sign and the width of the integer of
+    /// a conversion. `nat` and `int` read the keys off their literal, which
+    /// comes last, and `bits_of` reads its precision with its float.
     pub fn keys(self) -> usize {
         match self {
             Computed::Nat | Computed::Int => 0,
+            Computed::BitsOf => 2,
+            Computed::Float(op) => op.keys(),
             Computed::Operation(_) | Computed::Wrapping(_) | Computed::Checked(_) => 2,
             Computed::Conversion(_) => 4,
             Computed::Named(named) => named.keys(),
