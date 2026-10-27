@@ -176,7 +176,7 @@ Proof. intros Hx. rewrite (lane_some _ _ _ Hx). apply value_of_pattern. Qed.
 Fixpoint vector_bits {s w l} (v : vector s w l) (k : nat) : nat :=
   match k with
   | O => O
-  | S j => (vector_bits v j + lane v j * pow2 (Z.to_nat (bits w) * j))%nat
+  | S j => (lane v j * pow2 (Z.to_nat (bits w) * j) + vector_bits v j)%nat
   end.
 
 (** [int_before], [nat_same], [mask_lane], [top_set] and [pick]. A [Bool]
@@ -214,7 +214,7 @@ Qed.
 Fixpoint sum_lanes {s w l} (v : vector s w l) (k : nat) : nat :=
   match k with
   | O => O
-  | S j => (sum_lanes v j + lane v j)%nat
+  | S j => (lane v j + sum_lanes v j)%nat
   end.
 
 Fixpoint bits_lanes (op : bitwise_op) {s w l} (v : vector s w l) (k : nat) : nat :=
@@ -313,7 +313,7 @@ Proof.
   replace (S k * width_bytes_of w)%nat with (k * width_bytes_of w + width_bytes_of w)%nat
     by lia.
   rewrite (take_S_r _ _ _ Hx) fmap_app concat_app IH; [|lia].
-  cbn [vector_bits]. rewrite /= app_nil_r.
+  cbn [vector_bits]. rewrite /= app_nil_r Nat.add_comm.
   pose proof (vector_bits_bound v k) as Hb. rewrite pow2_lanes in Hb |- *.
   rewrite (Nat.mul_comm (lane v k)) digits_add //.
   rewrite /integer_bytes (lane_some _ _ _ Hx). done.
@@ -1211,7 +1211,7 @@ Section simd.
     - simpl. rewrite /pattern /=. done.
     - intros i acc x Ψ Hacc Hx. iIntros "H". iApply add_step.
       iIntros (r Hr). iApply "H". iPureIntro. rewrite Hr Hacc /=.
-      rewrite Nat2Z.inj_add (lane_Z _ _ _ Hx) Zplus_mod_idemp_l. done.
+      rewrite (Nat.add_comm (lane v i)) Nat2Z.inj_add (lane_Z _ _ _ Hx) Zplus_mod_idemp_l. done.
     - iIntros (r Hr). iApply "H". iPureIntro.
       rewrite vlanes_length in Hr. by rewrite Nat2Z.inj_mod width_pow2.
   Qed.

@@ -48,7 +48,7 @@ roles value_of(sign positional, width positional, p positional)
 value_of = function (sign: Sign, width: Width, p: Nat) { match sign as _ return Int { Unsigned with (_: 0 Eq(Sign, sign, Unsigned)) => NonNeg(p), Signed with (_: 0 Eq(Sign, sign, Signed)) => { sub(pow2(sub(bits(width), 1)), p): Nat = sub(pow2(sub(bits(width), 1)), p); match sub(pow2(sub(bits(width), 1)), p) as _'1 return Int { Zero with (_'1: 0 Eq(Nat, sub(pow2(sub(bits(width), 1)), p), Zero)) => int_diff(p, pow2(bits(width))), Succ(_'1) with (_'2: 0 Eq(Nat, sub(pow2(sub(bits(width), 1)), p), Succ(_'1))) => NonNeg(p), }; }, }; }
 vector_bits erased : function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) -> Nat
 roles vector_bits(sign implicit, width implicit, lanes implicit, v positional, k positional)
-vector_bits = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) { match k as _ return Nat { Zero with (_: 0 Eq(Nat, k, Zero)) => 0, Succ(j) with (_: 0 Eq(Nat, k, Succ(j))) => add(vector_bits(sign, width, lanes, v, j), mul(lane(sign, width, lanes, v, j), pow2(mul(bits(width), j)))), }; }
+vector_bits = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) { match k as _ return Nat { Zero with (_: 0 Eq(Nat, k, Zero)) => 0, Succ(j) with (_: 0 Eq(Nat, k, Succ(j))) => add(mul(lane(sign, width, lanes, v, j), pow2(mul(bits(width), j))), vector_bits(sign, width, lanes, v, j)), }; }
 int_before erased : function (x: Int, y: Int) -> Bool
 roles int_before(x positional, y positional)
 int_before = function (x: Int, y: Int) { { int_sub(x, y): Int = int_sub(x, y); match int_sub(x, y) as _ return Bool { NonNeg(_) with (_'1: 0 Eq(Int, int_sub(x, y), NonNeg(_))) => No, Neg(_) with (_'1: 0 Eq(Int, int_sub(x, y), Neg(_))) => Yes, }; }; }
@@ -114,7 +114,7 @@ extern select : function (mask_sign: const Sign, sign: const Sign, width: const 
 roles select(mask_sign implicit, sign implicit, width implicit, lanes implicit, mask named, a named, b named)
 sum_lanes erased : function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) -> Nat
 roles sum_lanes(sign implicit, width implicit, lanes implicit, v positional, k positional)
-sum_lanes = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) { match k as _ return Nat { Zero with (_: 0 Eq(Nat, k, Zero)) => 0, Succ(j) with (_: 0 Eq(Nat, k, Succ(j))) => add(sum_lanes(sign, width, lanes, v, j), lane(sign, width, lanes, v, j)), }; }
+sum_lanes = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) { match k as _ return Nat { Zero with (_: 0 Eq(Nat, k, Zero)) => 0, Succ(j) with (_: 0 Eq(Nat, k, Succ(j))) => add(lane(sign, width, lanes, v, j), sum_lanes(sign, width, lanes, v, j)), }; }
 bits_lanes erased : function (op: Bitwise, sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) -> Nat
 roles bits_lanes(op positional, sign implicit, width implicit, lanes implicit, v positional, k positional)
 bits_lanes = function (op: Bitwise, sign: Sign, width: Width, lanes: Lanes, v: Vector(sign, width, lanes), k: Nat) { match k as _ return Nat { Zero with (_: 0 Eq(Nat, k, Zero)) => match op as _'1 return Nat { And with (_'1: 0 Eq(Bitwise, op, And)) => sub(pow2(bits(width)), 1), _ => 0, }, Succ(j) with (_: 0 Eq(Nat, k, Succ(j))) => bitwise(op, bits(width), bits_lanes(op, sign, width, lanes, v, j), lane(sign, width, lanes, v, j)), }; }

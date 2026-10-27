@@ -473,13 +473,6 @@
                     (name add)
                     (arg
                       (call
-                        (self_fn)
-                        (arg
-                          (name v))
-                        (arg
-                          (name j))))
-                    (arg
-                      (call
                         (name mul)
                         (arg
                           (call
@@ -500,7 +493,14 @@
                                     (arg
                                       (name width))))
                                 (arg
-                                  (name j))))))))))))))))))
+                                  (name j))))))))
+                    (arg
+                      (call
+                        (self_fn)
+                        (arg
+                          (name v))
+                        (arg
+                          (name j))))))))))))))
 (def (pub) int_before
   (function
     (binder x
@@ -3144,14 +3144,14 @@
                     (name add)
                     (arg
                       (call
-                        (self_fn)
+                        (name lane)
                         (arg
                           (name v))
                         (arg
                           (name j))))
                     (arg
                       (call
-                        (name lane)
+                        (self_fn)
                         (arg
                           (name v))
                         (arg

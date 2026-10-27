@@ -113,7 +113,7 @@ pub vector_bits = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(si
     -> Nat {
     match k {
         .Zero { 0 }
-        .Succ(j) { add(self(v, j), mul(lane(v, j), pow2(mul(bits(width), j)))) }
+        .Succ(j) { add(mul(lane(v, j), pow2(mul(bits(width), j))), self(v, j)) }
     }
 };
 
@@ -492,7 +492,7 @@ pub sum_lanes = function (sign: Sign, width: Width, lanes: Lanes, v: Vector(sign
     -> Nat {
     match k {
         .Zero { 0 }
-        .Succ(j) { add(self(v, j), lane(v, j)) }
+        .Succ(j) { add(lane(v, j), self(v, j)) }
     }
 };
 
