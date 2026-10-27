@@ -3335,8 +3335,37 @@ the width, by `lane_bound`, and 0 past the last lane. It exists only in erased
 positions, as `nat(x)` does. Two vectors of the same lanes below the count are
 one vector, by `vector_inj`. `vector_bits(v, count(lanes))` is the lanes as one
 number, lane `i` times `pow2(mul(bits(width), i))`, and its digits are the
-bytes of the vector (section 2.10). There is no vector literal: a vector is
-made by `splat` and `insert`, or read from a cell.
+bytes of the vector (section 2.10). A vector is made by `splat` and `insert`,
+by a vector literal, or read from a cell.
+
+**A vector literal.** Where a `Vector(sign, width, lanes)` is expected, a list
+literal builds a vector, one item per lane:
+
+```
+v: u32x4 = [10, 20, 30, 40];
+```
+
+It has exactly `count(lanes)` items, each a value of the lane type,
+`Integer(sign, width)`, and its lane `i` is its item `i`. It is the vector
+that `splat` of item 0 builds, then `insert` of item `i` at lane `i` for each
+`i` from 1 up, in order: here `insert(v = insert(v = insert(v = splat(x =
+10).v, i = 1, x = 20).result, i = 2, x = 30).result, i = 3, x = 40).result`,
+each `inside` decided. So it runs as those calls run, and its items are
+values in the program, computed in order. The sign, the width and the count
+are those of the expected type, and each is closed there. A literal of
+another number of items is a type mismatch that names both counts (LUS2001),
+and so is `[e; n]`, which builds no vector: `splat(x = e)` gives every lane
+`e`. An item that is no value of the lane type is the mismatch of that item.
+A vector literal only builds a vector: no operator takes one (section 2.12),
+and it is no value form (section 2.15).
+
+`lane` computes on what `splat` and `insert` give, at a closed index below
+the count, by their statements: `lane(splat(x).v, i)` is `pattern(x)`, and
+`lane(insert(v, k, x, inside).result, i)` is `pattern(x)` where `i` is
+`nat(k)` and `lane(v, i)` where it is not, with `nat(k)` closed. At an index
+that is not closed, at the count or past it, `lane` is stuck, as neither
+statement speaks of it. So the lanes of a vector literal compute: with `v`
+above, `lane(v, 2)` is `30`, and `Eq(lane(v, 2), 30)` holds by `.Refl`.
 
 Every operation is an extern of `simd.lus`, each one instruction or intrinsic
 (section 5), declared once for every vector type: the sign, the width and the
@@ -3877,7 +3906,8 @@ nobody writes or frees them (section 4.6). So `puts(text = "hello")` names no
 access.
 
 **Lists and arrays.** `[a, b, c]` is a literal of `List(T)` or of `Array(T,
-3)`, by the expected type, and `[]` is the empty one. `[e; n]` is `n` copies of
+3)`, by the expected type, and `[]` is the empty one. Where a `Vector` is
+expected, a list literal is a vector literal (section 2.10). `[e; n]` is `n` copies of
 `e`, which is `replicate(n, e)`. `e` has to be of class `*`, or `.Uninit`: an
 `e` of class `1` is a usage error, `e` used `n` times (LUS4001). With no
 expected type the error is "cannot infer the type of `[1, 2]`". `[a, ..rest]`
@@ -4489,6 +4519,13 @@ index is a number the checker knows, inside the array, as `index` owes
 (section 2.10). The address is then `at_cell(table.ref, 3)`
 itself: no call of `index` is made, nothing is bound and nothing runs. Two
 mentions of one such address are one address by computation.
+
+A vector literal is no value form, of value forms or not, and a vector has
+none: the literal is calls of `splat` and `insert`, externs with no equation
+(section 2.10). Such a call runs where it is written and is no closed
+computation (below), so `v: u32x4 = [10, 20, 30, 40];` writes no `const`. A
+`const`, a key and a top-level definition of a vector type are stuck at
+`splat` (LUS2029).
 
 A term is **closed** when it mentions no variable of the program: a parameter,
 a loop state, or a name bound by a binding or a pattern, held at `1` or `*`. A
@@ -10251,7 +10288,7 @@ Rosetta Code. The C file is what the compiled loop is measured against.
 |---|---|
 | `widths.lus` | one use of each integer type, of each operator and of each conversion (sections 2.11 and 2.12) |
 | `floating.lus` | one use of each operation on floats, with proofs that rest on what `to_bits`, `from_bits`, `abs`, `copysign` and `less` give, and several on literals (section 2.11) |
-| `lanes.lus` | one use of each operation on vectors, with proofs that rest on one lane: of a splat, of a sum in either order by `vector_inj`, of a reduction, of a mask, and of the counts that `shl` and `shr` owe (section 2.10) |
+| `lanes.lus` | one use of each operation on vectors, with proofs that rest on one lane: of a splat, of a sum in either order by `vector_inj`, of a reduction, of a mask, of a vector literal, and of the counts that `shl` and `shr` owe (section 2.10) |
 | `counter.lus` | a counter in a cell of static memory (section 2.2) |
 | `table.lus` | a table that the checker builds, read from two functions (section 2.15) |
 | `exposed.lus` | an address that goes through a number and comes back (section 2.10) |
