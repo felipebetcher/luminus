@@ -1041,6 +1041,230 @@ pub magnitude_same = function (x: Int, least: IntLe(0, x)) -> Eq(Int.NonNeg(magn
     }
 };
 
+// ---- Products of integers ---------------------------------------------------
+// The laws of `int_mul` that a hole does not decide, as those of `mul` above.
+// Each integer is the difference of two natural numbers, and a product of two
+// differences is a difference of sums of products of natural numbers, which
+// the laws of `mul` rearrange.
+
+// The two natural numbers whose difference an integer is.
+int_plus = function (x: Int) -> Nat {
+    match x {
+        .NonNeg(a) { a }
+        .Neg(p) { 0 }
+    }
+};
+
+int_minus = function (x: Int) -> Nat {
+    match x {
+        .NonNeg(a) { 0 }
+        .Neg(p) { .Succ(p) }
+    }
+};
+
+int_split = function (x: Int) -> Eq(int_diff(int_plus(x), int_minus(x)), x) {
+    match x {
+        .NonNeg(a) { .Refl }
+        .Neg(p) { .Refl }
+    }
+};
+
+nonneg_mul_diff = function (a: Nat, c: Nat, d: Nat)
+    -> Eq(int_mul(.NonNeg(a), int_diff(c, d)), int_diff(mul(a, c), mul(a, d))) {
+    match d {
+        .Zero { _ }
+        .Succ(d1) {
+            match c {
+                .Zero { _ }
+                .Succ(c1) {
+                    rest = self(a, c1, d1);
+                    up = mul_succ_right(a, c1);
+                    down = mul_succ_right(a, d1);
+                    _
+                }
+            }
+        }
+    }
+};
+
+neg_mul_diff = function (b: Nat, c: Nat, d: Nat)
+    -> Eq(int_mul(.Neg(b), int_diff(c, d)), int_diff(mul(.Succ(b), d), mul(.Succ(b), c))) {
+    match d {
+        .Zero { _ }
+        .Succ(d1) {
+            match c {
+                .Zero { _ }
+                .Succ(c1) {
+                    rest = self(b, c1, d1);
+                    up = mul_succ_right(.Succ(b), c1);
+                    down = mul_succ_right(.Succ(b), d1);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// (a - b)(c - d) = (ac + bd) - (ad + bc).
+pub int_mul_diff = function (a: Nat, b: Nat, c: Nat, d: Nat)
+    -> Eq(int_mul(int_diff(a, b), int_diff(c, d)), int_diff(add(mul(a, c), mul(b, d)), add(mul(a, d), mul(b, c)))) {
+    match b {
+        .Zero {
+            known = nonneg_mul_diff(a, c, d);
+            _
+        }
+        .Succ(b1) {
+            match a {
+                .Zero {
+                    known = neg_mul_diff(b1, c, d);
+                    _
+                }
+                .Succ(a1) {
+                    rest = self(a1, b1, c, d);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// A product of two integers, as a difference over their two parts.
+int_mul_split = function (x: Int, y: Int) -> Eq(
+    int_mul(x, y),
+    int_diff(
+        add(mul(int_plus(x), int_plus(y)), mul(int_minus(x), int_minus(y))),
+        add(mul(int_plus(x), int_minus(y)), mul(int_minus(x), int_plus(y))),
+    ),
+) {
+    left = cong(function (u) { int_mul(u, y) }, sym(int_split(x = x)));
+    right = cong(function (v) { int_mul(int_diff(int_plus(x), int_minus(x)), v) }, sym(int_split(x = y)));
+    trans(left, trans(right, int_mul_diff(int_plus(x), int_minus(x), int_plus(y), int_minus(y))))
+};
+
+pub int_mul_comm = function (x: Int, y: Int) -> Eq(int_mul(x, y), int_mul(y, x)) {
+    left = int_mul_split(x, y);
+    right = int_mul_split(y, x);
+    one = mul_comm(int_plus(x), int_plus(y));
+    two = mul_comm(int_minus(x), int_minus(y));
+    three = mul_comm(int_plus(x), int_minus(y));
+    four = mul_comm(int_minus(x), int_plus(y));
+    _
+};
+
+pub int_mul_add = function (x: Int, y: Int, z: Int) -> Eq(int_mul(x, int_add(y, z)), int_add(int_mul(x, y), int_mul(x, z))) {
+    sx = int_split(x = x);
+    sy = int_split(x = y);
+    sz = int_split(x = z);
+    px = int_plus(x);
+    nx = int_minus(x);
+    py = int_plus(y);
+    ny = int_minus(y);
+    pz = int_plus(z);
+    nz = int_minus(z);
+    sum: Eq(int_add(y, z), int_diff(add(py, pz), add(ny, nz))) = _;
+    whole = trans(
+        cong(function (u) { int_mul(u, int_add(y, z)) }, sym(sx)),
+        trans(
+            cong(function (v) { int_mul(int_diff(px, nx), v) }, sum),
+            int_mul_diff(px, nx, add(py, pz), add(ny, nz)),
+        ),
+    );
+    xy = int_mul_split(x, y);
+    xz = int_mul_split(x, z);
+    one = mul_add_right(px, py, pz);
+    two = mul_add_right(nx, ny, nz);
+    three = mul_add_right(px, ny, nz);
+    four = mul_add_right(nx, py, pz);
+    _
+};
+
+pub int_mul_assoc = function (x: Int, y: Int, z: Int) -> Eq(int_mul(int_mul(x, y), z), int_mul(x, int_mul(y, z))) {
+    px = int_plus(x);
+    nx = int_minus(x);
+    py = int_plus(y);
+    ny = int_minus(y);
+    pz = int_plus(z);
+    nz = int_minus(z);
+    A = add(mul(px, py), mul(nx, ny));
+    B = add(mul(px, ny), mul(nx, py));
+    C = add(mul(py, pz), mul(ny, nz));
+    D = add(mul(py, nz), mul(ny, pz));
+    left = trans(
+        cong(function (u) { int_mul(u, z) }, int_mul_split(x, y)),
+        trans(
+            cong(function (v) { int_mul(int_diff(A, B), v) }, sym(int_split(x = z))),
+            int_mul_diff(A, B, pz, nz),
+        ),
+    );
+    right = trans(
+        cong(function (v) { int_mul(x, v) }, int_mul_split(y, z)),
+        trans(
+            cong(function (u) { int_mul(u, int_diff(C, D)) }, sym(int_split(x = x))),
+            int_mul_diff(px, nx, C, D),
+        ),
+    );
+    l1 = mul_add_left(mul(px, py), mul(nx, ny), pz);
+    l2 = mul_add_left(mul(px, ny), mul(nx, py), nz);
+    l3 = mul_add_left(mul(px, py), mul(nx, ny), nz);
+    l4 = mul_add_left(mul(px, ny), mul(nx, py), pz);
+    r1 = mul_add_right(px, mul(py, pz), mul(ny, nz));
+    r2 = mul_add_right(nx, mul(py, nz), mul(ny, pz));
+    r3 = mul_add_right(px, mul(py, nz), mul(ny, pz));
+    r4 = mul_add_right(nx, mul(py, pz), mul(ny, nz));
+    a1 = mul_assoc(px, py, pz);
+    a2 = mul_assoc(nx, ny, pz);
+    a3 = mul_assoc(px, ny, nz);
+    a4 = mul_assoc(nx, py, nz);
+    a5 = mul_assoc(px, py, nz);
+    a6 = mul_assoc(nx, ny, nz);
+    a7 = mul_assoc(px, ny, pz);
+    a8 = mul_assoc(nx, py, pz);
+    _
+};
+
+// A product by a natural number keeps the order, and a product by one above
+// zero keeps it both ways.
+pub int_mul_le = function (x: Int, y: Int, k: Nat, le: IntLe(x, y)) -> IntLe(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))) {
+    sx = int_mul_split(x, .NonNeg(k));
+    sy = int_mul_split(y, .NonNeg(k));
+    px = int_plus(x);
+    nx = int_minus(x);
+    py = int_plus(y);
+    ny = int_minus(y);
+    x_parts = int_split(x = x);
+    y_parts = int_split(x = y);
+    sums: Le(add(px, ny), add(py, nx)) = _;
+    scaled = mul_le_left(k, sums);
+    one = mul_add_left(px, ny, k);
+    two = mul_add_left(py, nx, k);
+    _
+};
+
+pub int_mul_le_cancel = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), le: IntLe(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))))
+    -> IntLe(x, y) {
+    sx = int_mul_split(x, .NonNeg(k));
+    sy = int_mul_split(y, .NonNeg(k));
+    px = int_plus(x);
+    nx = int_minus(x);
+    py = int_plus(y);
+    ny = int_minus(y);
+    x_parts = int_split(x = x);
+    y_parts = int_split(x = y);
+    one = mul_add_left(px, ny, k);
+    two = mul_add_left(py, nx, k);
+    scaled: Le(mul(add(px, ny), k), mul(add(py, nx), k)) = _;
+    sums = mul_le_cancel(k, scaled, pos);
+    _
+};
+
+// Whether one integer is at most another.
+pub int_le_dec = 0 function (x: Int, y: Int) -> Dec(IntLe(x, y)) {
+    match int_sub(y, x) {
+        .NonNeg(k) { .Yes }
+        .Neg(k) { .No(refutation = function (le) { absurd() }) }
+    }
+};
+
 // ---- Depth -----------------------------------------------------------------
 // depth(P) is the largest bound of a Mask that the type P reaches, and 0 when
 // it reaches none (lang.md 3.6). The checker computes it by looking at P, as it
