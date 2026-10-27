@@ -406,6 +406,37 @@ mod tests {
     }
 
     #[test]
+    fn the_arithmetic_on_literals_is_ieee_754_and_no_nan() {
+        let bits = |x: f64| x.to_bits();
+        assert_eq!(
+            arithmetic(FloatOp::Sum, DOUBLE, &[bits(0.1), bits(0.2)]),
+            Some(bits(0.30000000000000004))
+        );
+        assert_eq!(arithmetic(FloatOp::SquareRoot, DOUBLE, &[bits(-1.0)]), None);
+        assert_eq!(
+            arithmetic(
+                FloatOp::Difference,
+                DOUBLE,
+                &[bits(f64::INFINITY), bits(f64::INFINITY)]
+            ),
+            None
+        );
+        assert_eq!(
+            arithmetic(
+                FloatOp::FusedMultiplyAdd,
+                DOUBLE,
+                &[bits(0.1), bits(10.0), bits(-1.0)]
+            ),
+            Some(bits(0.1f64.mul_add(10.0, -1.0)))
+        );
+        let single = |x: f32| u64::from(x.to_bits());
+        assert_eq!(
+            arithmetic(FloatOp::Quotient, SINGLE, &[single(1.0), single(3.0)]),
+            Some(single(1.0 / 3.0))
+        );
+    }
+
+    #[test]
     fn a_sign_operation_changes_the_sign_bit_alone() {
         let one = 1.0f64.to_bits();
         let minus_one = (-1.0f64).to_bits();

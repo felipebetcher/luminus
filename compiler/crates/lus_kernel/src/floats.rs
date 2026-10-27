@@ -744,6 +744,86 @@ fn made<S: Terms>(
 mod tests {
     use super::*;
 
+    /// The bits Rust's floats give, or `None` for a NaN.
+    fn host(op: FloatOp, values: &[f64]) -> Option<u128> {
+        let at = |i: usize| values.get(i).copied().unwrap_or(0.0);
+        let found = match op {
+            FloatOp::Sum => at(0) + at(1),
+            FloatOp::Difference => at(0) - at(1),
+            FloatOp::Product => at(0) * at(1),
+            FloatOp::Quotient => at(0) / at(1),
+            FloatOp::SquareRoot => at(0).sqrt(),
+            _ => at(0).mul_add(at(1), at(2)),
+        };
+        (!found.is_nan()).then(|| u128::from(found.to_bits()))
+    }
+
+    #[test]
+    fn the_arithmetic_rounds_as_the_floats_of_the_host() {
+        let samples = [
+            0.0f64,
+            -0.0,
+            1.0,
+            -1.5,
+            0.1,
+            0.2,
+            3.0,
+            1e308,
+            -1e308,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            5e-324,
+            -5e-324,
+            2.5e-310,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+            9_007_199_254_740_993.0,
+        ];
+        let bits = |x: f64| u128::from(x.to_bits());
+        for &a in &samples {
+            let unary = arithmetic::outcome(FloatOp::SquareRoot, Precision::Double, &[bits(a)]);
+            assert_eq!(unary, host(FloatOp::SquareRoot, &[a]), "sqrt {a}");
+            for &b in &samples {
+                for op in [
+                    FloatOp::Sum,
+                    FloatOp::Difference,
+                    FloatOp::Product,
+                    FloatOp::Quotient,
+                ] {
+                    let found = arithmetic::outcome(op, Precision::Double, &[bits(a), bits(b)]);
+                    assert_eq!(found, host(op, &[a, b]), "{op:?} {a} {b}");
+                }
+                for &c in &samples[..8] {
+                    let found = arithmetic::outcome(
+                        FloatOp::FusedMultiplyAdd,
+                        Precision::Double,
+                        &[bits(a), bits(b), bits(c)],
+                    );
+                    assert_eq!(
+                        found,
+                        host(FloatOp::FusedMultiplyAdd, &[a, b, c]),
+                        "fma {a} {b} {c}"
+                    );
+                }
+            }
+        }
+        // The single precision, on a tie and on an overflow.
+        let single = |x: f32| u128::from(x.to_bits());
+        let found = arithmetic::outcome(
+            FloatOp::Sum,
+            Precision::Single,
+            &[single(16_777_216.0), single(1.0)],
+        );
+        assert_eq!(found, Some(single(16_777_216.0)));
+        let found = arithmetic::outcome(
+            FloatOp::Product,
+            Precision::Single,
+            &[single(f32::MAX), single(2.0)],
+        );
+        assert_eq!(found, Some(single(f32::INFINITY)));
+    }
+
     fn ty(sign: Sign, width: Width) -> IntegerType {
         IntegerType { sign, width }
     }
