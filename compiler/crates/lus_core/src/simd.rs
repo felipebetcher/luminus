@@ -5,12 +5,16 @@
 //! `count(lanes)` times the bytes of its width, unsigned, aligned to its
 //! size up to 16 bytes, what `malloc` gives. Its bytes are the digits of `vector_bits` of it, which unfolds to
 //! its lanes. Of the externs of `simd.lus`, only `lane` computes in the checker,
-//! on what `splat` and `insert` give (`lang.md` 2.10).
+//! on what `splat` and `insert` give (`lang.md` 2.10). `splat` and `insert`
+//! of closed keys, integer literals and such a vector are a value form, a
+//! vector literal, and stand as they are written (`lang.md` 2.15).
 
 use crate::error::CoreError;
 use crate::eval::{Cx, force_at};
-use crate::integer::{Width, width_at};
+use crate::ids::TermId;
+use crate::integer::{IntegerType, Sign, Width, sign_at, width_at};
 use crate::library::Known;
+use crate::term::Term;
 use crate::value::{Elim, Head, Value};
 
 /// A count of lanes, `Lanes` of `simd.lus`.
@@ -135,6 +139,218 @@ pub fn lanes_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Lanes>, CoreE
         .zip(builtins.ctors(Known::LANES))
         .find(|(_, known)| *known == Some(ctor))
         .map(|(lanes, _)| lanes))
+}
+
+/// A vector literal of integer literals, its value form (`lang.md` 2.15):
+/// the type of its lanes, its count, and the bits of each lane.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Literal {
+    /// The type of each lane, `Integer(sign, width)`.
+    pub lane: IntegerType,
+    /// The count of lanes.
+    pub lanes: Lanes,
+    /// The bits of each lane, lane 0 first, with zeros above the width.
+    pub items: Vec<u64>,
+}
+
+/// One call of a vector literal, read off a value or a term: the keys, the
+/// item, and for an `insert` its index and the vector it inserts into.
+struct Link<T> {
+    keys: (Sign, Width, Lanes),
+    item: u64,
+    insert: Option<(u64, T)>,
+}
+
+/// True when a value is a vector literal as a value form (`lang.md` 2.15):
+/// `splat` of closed keys and an integer literal of the lane type, or
+/// `insert` of the same keys, a `usize` literal below the count and such an
+/// item into one, or the vector field of either. Neither call has a rule, so
+/// each stands as its own value, as `from_bits` of an integer literal does.
+pub fn literal_call(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
+    let mut value = force_at(cx, value.clone(), rec)?;
+    let mut outer = true;
+    let mut keys = None;
+    loop {
+        let Some(link) = link_of_value(cx, &value, outer, rec)? else {
+            return Ok(false);
+        };
+        if keys.is_some_and(|keys| keys != link.keys) {
+            return Ok(false);
+        }
+        keys = Some(link.keys);
+        let Some((_, before)) = link.insert else {
+            return Ok(true);
+        };
+        value = force_at(cx, before, rec)?;
+        outer = false;
+    }
+}
+
+/// The call of a vector literal a forced value is, or the field of it read
+/// where `bare` is false.
+fn link_of_value(
+    cx: &Cx,
+    value: &Value,
+    bare: bool,
+    rec: u32,
+) -> Result<Option<Link<Value>>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let Value::Rigid(Head::Global(id), spine) = value else {
+        return Ok(None);
+    };
+    let args = match &spine[..] {
+        [Elim::App(args), Elim::Proj(0, _)] => args,
+        [Elim::App(args)] if bare => args,
+        _ => return Ok(None),
+    };
+    let (keys, item, insert) = match &args[..] {
+        [sign, width, lanes, x] if builtins.global(Known::SimdSplat) == Some(*id) => {
+            ([sign, width, lanes], x, None)
+        }
+        [sign, width, lanes, v, i, x, _] if builtins.global(Known::SimdInsert) == Some(*id) => {
+            ([sign, width, lanes], x, Some((i, v)))
+        }
+        _ => return Ok(None),
+    };
+    let (Some(sign), Some(width), Some(lanes)) = (
+        sign_at(cx, keys[0], rec)?,
+        width_at(cx, keys[1], rec)?,
+        lanes_at(cx, keys[2], rec)?,
+    ) else {
+        return Ok(None);
+    };
+    let lane = IntegerType { sign, width };
+    let Value::Integer(ty, item) = force_at(cx, item.clone(), rec)? else {
+        return Ok(None);
+    };
+    if ty != lane {
+        return Ok(None);
+    }
+    let insert = match insert {
+        None => None,
+        Some((i, v)) => match force_at(cx, i.clone(), rec)? {
+            Value::Integer(IntegerType::U64, at) if at < u64::from(lanes.count()) => {
+                Some((at, v.clone()))
+            }
+            _ => return Ok(None),
+        },
+    };
+    Ok(Some(Link {
+        keys: (sign, width, lanes),
+        item,
+        insert,
+    }))
+}
+
+/// A vector literal as it is written, when a term is one (`lang.md` 2.15):
+/// the field of `splat` or of `insert` read down to the `splat`, each key a
+/// constructor, each item an integer literal of the lane type and each index
+/// a `usize` literal below the count. The outermost term may be the call
+/// itself. Lane `i` is the item of the outermost call that writes it.
+pub fn literal_term(cx: &Cx, term: TermId) -> Option<Literal> {
+    let mut links = Vec::new();
+    let mut at = term;
+    let mut bare = true;
+    loop {
+        let link = link_of_term(cx, at, bare)?;
+        if links
+            .last()
+            .is_some_and(|last: &Link<TermId>| last.keys != link.keys)
+        {
+            return None;
+        }
+        let before = link.insert.as_ref().map(|(_, before)| *before);
+        links.push(link);
+        let Some(before) = before else {
+            break;
+        };
+        at = before;
+        bare = false;
+    }
+    let splat = links.pop()?;
+    let (sign, width, lanes) = splat.keys;
+    let mut items = vec![splat.item; lanes.count() as usize];
+    for link in links.iter().rev() {
+        let (index, _) = link.insert.as_ref()?;
+        *items.get_mut(usize::try_from(*index).ok()?)? = link.item;
+    }
+    Some(Literal {
+        lane: IntegerType { sign, width },
+        lanes,
+        items,
+    })
+}
+
+/// True when a term is a vector literal as it is written: a value form
+/// (`lang.md` 2.15).
+pub fn is_literal_term(cx: &Cx, term: TermId) -> bool {
+    literal_term(cx, term).is_some()
+}
+
+/// The call of a vector literal a term is, or the field of it read where
+/// `bare` is false.
+fn link_of_term(cx: &Cx, term: TermId, bare: bool) -> Option<Link<TermId>> {
+    let store = cx.store();
+    let builtins = cx.signature().builtins();
+    let call = match store.term(term)? {
+        Term::Proj(call, 0, _) => call,
+        _ if bare => term,
+        _ => return None,
+    };
+    let Term::App(head, args) = store.term(call)? else {
+        return None;
+    };
+    let Term::Global(id) = store.term(head)? else {
+        return None;
+    };
+    let (keys, item, insert) = match store.terms(args) {
+        [sign, width, lanes, x] if builtins.global(Known::SimdSplat) == Some(id) => {
+            ([*sign, *width, *lanes], *x, None)
+        }
+        [sign, width, lanes, v, i, x, _] if builtins.global(Known::SimdInsert) == Some(id) => {
+            ([*sign, *width, *lanes], *x, Some((*i, *v)))
+        }
+        _ => return None,
+    };
+    let ctor = |at: TermId| match store.term(at) {
+        Some(Term::Ctor(ctor)) => Some(ctor),
+        _ => None,
+    };
+    let sign = match ctor(keys[0])? {
+        found if builtins.ctor(Known::MachineSignCtorUnsigned) == Some(found) => Sign::Unsigned,
+        found if builtins.ctor(Known::MachineSignCtorSigned) == Some(found) => Sign::Signed,
+        _ => return None,
+    };
+    let width = ctor(keys[1])?;
+    let width = Width::ALL
+        .into_iter()
+        .zip(builtins.ctors(Known::WIDTHS))
+        .find(|(_, known)| *known == Some(width))?
+        .0;
+    let lanes = ctor(keys[2])?;
+    let lanes = Lanes::ALL
+        .into_iter()
+        .zip(builtins.ctors(Known::LANES))
+        .find(|(_, known)| *known == Some(lanes))?
+        .0;
+    let Some(Term::Integer(ty, item)) = store.term(item) else {
+        return None;
+    };
+    if ty != (IntegerType { sign, width }) {
+        return None;
+    }
+    let insert = match insert {
+        None => None,
+        Some((i, v)) => match store.term(i)? {
+            Term::Integer(IntegerType::U64, at) if at < u64::from(lanes.count()) => Some((at, v)),
+            _ => return None,
+        },
+    };
+    Some(Link {
+        keys: (sign, width, lanes),
+        item,
+        insert,
+    })
 }
 
 #[cfg(test)]

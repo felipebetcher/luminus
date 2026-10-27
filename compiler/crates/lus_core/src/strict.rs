@@ -1234,6 +1234,17 @@ impl<'c, 's> Run<'c, 's> {
             .contains(&Some(id))
     }
 
+    /// True for `splat` and `insert` of `simd.lus`, which give a vector
+    /// literal on closed keys and literals (`lang.md` 2.15).
+    fn builds_vector(&self, id: GlobalId) -> bool {
+        let builtins = self.cx.signature().builtins();
+        [
+            builtins.global(Known::SimdSplat),
+            builtins.global(Known::SimdInsert),
+        ]
+        .contains(&Some(id))
+    }
+
     /// How many keys an extern of `machine.lus` that computes takes before
     /// its operands (`lang.md` 2.11): the sign and the width of an operation,
     /// of a wrapping form and of a checked form, and those of the source and
@@ -1288,6 +1299,20 @@ impl<'c, 's> Run<'c, 's> {
             }
             if eval::owes_what_fails(self.cx, id, &values, 0)? {
                 return Err(Stop::Stuck(Stuck::Owes(id)));
+            }
+        }
+        if self.builds_vector(id) {
+            // `splat` and `insert` of closed keys and literals are a vector
+            // literal, which stands as its own value form (`lang.md` 2.15).
+            let values = self.values(&args)?;
+            let call = eval::apply(
+                self.cx,
+                Value::Rigid(Head::Global(id), Spine::new()),
+                values,
+            )?;
+            if crate::simd::literal_call(self.cx, &call, 0)? {
+                self.step()?;
+                return Ok(Next::Done(call));
             }
         }
         let decl = *self.cx.signature().global(id).ok_or(CoreError::BadId)?;
@@ -1369,8 +1394,11 @@ impl<'c, 's> Run<'c, 's> {
     /// head.
     fn project(&mut self, value: Value, field: u32, name: crate::ids::Name) -> Result<Value, Stop> {
         // The field `x` of a float literal call is the float literal
-        // (`lang.md` 2.11).
-        if crate::float::literal_call(self.cx, &value, 0)? {
+        // (`lang.md` 2.11), and the vector field of a vector literal call is
+        // the vector literal (2.15).
+        if crate::float::literal_call(self.cx, &value, 0)?
+            || crate::simd::literal_call(self.cx, &value, 0)?
+        {
             self.step()?;
             return Ok(eval::project(self.cx, value, field, name)?);
         }
@@ -1636,6 +1664,14 @@ impl<'c, 's> Run<'c, 's> {
                     Some(value) => current = eval::apply_spine(self.cx, value, spine, 0)?,
                     None => return Ok(Value::Rigid(Head::Var(level), spine)),
                 },
+                // A vector literal is a value form, made already: it is not
+                // called again, so its steps are counted once (`lang.md`
+                // 2.15).
+                Value::Rigid(Head::Global(_), _)
+                    if crate::simd::literal_call(self.cx, &current, 0)? =>
+                {
+                    return Ok(current);
+                }
                 Value::Rigid(Head::Global(id), spine) if !spine.is_empty() => {
                     // A call the lazy evaluator left stuck: the rule of a
                     // machine extern fires once its arguments are literals.
@@ -1773,6 +1809,11 @@ impl<'c, 's> Run<'c, 's> {
                 // (`lang.md` 2.11). The call has no rule, so it is read as
                 // it stands.
                 if crate::float::literal_call(self.cx, &other, 0)? {
+                    return Ok(());
+                }
+                // So is a vector literal, `splat` then `insert` of literals
+                // (`lang.md` 2.15).
+                if crate::simd::literal_call(self.cx, &other, 0)? {
                     return Ok(());
                 }
                 let forced = self.whnf(other)?;

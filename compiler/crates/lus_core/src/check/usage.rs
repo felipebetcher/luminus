@@ -694,8 +694,14 @@ impl<'a> Walk<'a> {
                 self.computed(written, next)?;
                 self.count(value, scale, next)
             }
-            // A float literal uses nothing (`lang.md` 2.11).
-            Term::Proj(..) if crate::float::is_literal_term(self.cx, term) => Ok(Flow::Normal),
+            // A float literal and a vector literal use nothing (`lang.md`
+            // 2.11, 2.15).
+            Term::Proj(..)
+                if crate::float::is_literal_term(self.cx, term)
+                    || crate::simd::is_literal_term(self.cx, term) =>
+            {
+                Ok(Flow::Normal)
+            }
             Term::Var(_) | Term::Proj(_, _, _) => {
                 self.use_path(term, scale, next)?;
                 Ok(Flow::Normal)
