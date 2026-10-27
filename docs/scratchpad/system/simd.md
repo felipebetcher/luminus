@@ -23,7 +23,12 @@ is a choice of surface or of rule, and none of it is built.
 
 ## For the user's decision
 
-### 1. A vector literal (syntax)
+### 1. A vector literal (syntax): decided a, built
+
+`lang.md` 2.10 and 2.15, `rationale.md` the same. The literal is the
+`splat` and `insert` calls, and `lane` computes on them. It is no value
+form, so a vector constant at the top level, in static data or as a key is
+still to decide (`rationale.md` 2.15). What was weighed:
 
 There is no way to write a constant vector. A program writes `splat` then
 an `insert` per lane, and the checker sees no value form, so nothing on a
