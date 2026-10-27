@@ -5,6 +5,7 @@
 //   commutes   add_wrap            u32x8   a + b and b + a are one vector
 //   doubled    splat reduce_add    u16x8   the sum of a splat is a product
 //   masked     lt                  i32x4   a lane where a < b is all ones
+//   listed     a vector literal    u32x4   lane 2 of a literal is its item 2
 // `shl` and `shr` owe a fact of every lane, and `wrong` proves each with a
 // function of the lane.
 // Every other operation is used in `wrong`, on values no checker knows, and
@@ -66,6 +67,13 @@ masked = function (
 ) -> (mask: i32x4, set: Eq(lane(mask, i), 4294967295)) {
     (mask, same = same) = lt(a, b);
     (mask, set = trans(same(i, below), cong(function (h) { mask_lane(.W32, h) }, before)))
+};
+
+// A list literal where a vector is expected builds it, one item per lane, and
+// lane 2 is item 2 by computation (lang.md 2.10).
+listed = function (x: u32) -> (v: u32x4, third: Eq(lane(v, 2), nat(x))) {
+    v: u32x4 = [10, 20, x, 40];
+    (v, third = .Refl)
 };
 
 // Lane 0, of the two types `wrong` reads.
@@ -131,6 +139,8 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
     (sum = bit_total) = reduce_add(v = bits);
     (result = same_bytes) = bswap(a = bytes);
     (x = byte) = extract(v = same_bytes, i = 5);
+    (v = built) = listed(x);
+    (x = third) = extract(v = built, i = 2);
     match first(v = diff) == 4294967292 { .Yes { 0 } .No { 1 } }
         | match first(v = product) == 60 { .Yes { 0 } .No { 2 } }
         | match first(v = least) == 6 { .Yes { 0 } .No { 4 } }
@@ -161,6 +171,7 @@ wrong = function (x: u32, y: u32, s: i32, t: i64, b: u8) -> u64 {
         | match top == -5 { .Yes { 0 } .No { 134217728 } }
         | match bit_total == 64 { .Yes { 0 } .No { 268435456 } }
         | match byte == 240 { .Yes { 0 } .No { 536870912 } }
+        | match third == 6 { .Yes { 0 } .No { 1073741824 } }
 };
 
 main = function (host: Host) -> (host) {
