@@ -508,9 +508,12 @@ fn eval_term<S: Terms>(
 /// local whose value is a call that computes is read in weak head normal
 /// form, which `whnf` keeps with the value of the local: the value of a
 /// binding runs once (`lang.md` 2.7), so each field read off it and each
-/// `match` on it share one computation of the call. Elsewhere a call stays
-/// as it is until something asks for its form, so that conversion can
-/// compare two calls by their arguments.
+/// `match` on it share one computation of the call. An operand of a builtin
+/// that no literal rule computed is such a local in the body it unfolds
+/// to: the rule computed it, and the body takes it apart on that form.
+/// Elsewhere a call stays as it is until something asks for its form, so
+/// that conversion can compare two calls by their arguments, and a term
+/// that uses the operand whole reads the call as written (`lang.md` 3.1).
 fn eval_taken_apart<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     env: &Env,
@@ -1634,8 +1637,7 @@ pub(crate) fn unfold_once<S: Terms>(
             } else if let Some(computed) = repeat_rule(kernel, *id, spine)? {
                 computed
             } else {
-                let forced = forced_operands(kernel, *id, spine);
-                match unfold_global(kernel, *id, forced.as_deref().unwrap_or(spine))? {
+                match unfold_global(kernel, *id, spine)? {
                     Some(unfolded) => unfolded,
                     None => return Ok(None),
                 }
@@ -2149,47 +2151,6 @@ fn literal_rule<S: Terms>(
         return Ok(None);
     };
     replay(kernel, value, rest, Origin::CHECKER).map(Some)
-}
-
-/// The spine of a call of a builtin that no literal rule computed, with each
-/// operand whose weak head normal form is known given as that form, as the
-/// rule leaves every operand it computed. `None` when the global is no
-/// builtin or no operand has a known form apart from itself.
-///
-/// The rule reads an operand that is a call by computing it. When that is
-/// no closed number, the call unfolds through its body, and the body takes
-/// the same operand apart. Given as it was written, the operand would be
-/// computed a second time, since a `match` that waits on a call is a new
-/// value. So `add(f(n), x)`, where `f(n)` unfolds to `add(f(n - 1), x)`,
-/// would cost twice as much at each level of `f`. Given as it was computed,
-/// it costs once.
-fn forced_operands<S: Terms>(
-    kernel: &Kernel<'_, S>,
-    id: GlobalId,
-    spine: &[Elim],
-) -> Option<Spine> {
-    builtin(kernel, id)?;
-    let Some((Elim::App(args), rest)) = spine.split_first() else {
-        return None;
-    };
-    let mut changed = false;
-    let forced: Few<Value> = args
-        .iter()
-        .map(|arg| match arg.known_normal() {
-            Some(normal) if !normal.same(arg) => {
-                changed = true;
-                normal
-            }
-            _ => arg.clone(),
-        })
-        .collect();
-    if !changed {
-        return None;
-    }
-    let mut forced_spine = Spine::with_capacity(spine.len());
-    forced_spine.push(Elim::App(forced));
-    forced_spine.extend_from_slice(rest);
-    Some(forced_spine)
 }
 
 /// A builtin on its arguments, when each reads as a closed number, or as a
