@@ -5,6 +5,8 @@
 //! the library and the whole programs of the repository.
 //! A case may be one of those whole programs: `NAME.example` holds its path
 //! from the repository root, and the program is built from where it is.
+//! A program runs in the directory of this test it is built in, so a file it
+//! makes by a relative path is made there.
 //! What it prints and the status it ends with are its `NAME.expected`. What
 //! `lus dump rir` prints of it is its `NAME.rir`. A case with a `NAME.c`
 //! beside it declares symbols that file defines, and the command links the
@@ -27,7 +29,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use lus_backend::driver::{BuildJob, Clang, OptLevel, RunResult, ir_path, run};
+use lus_backend::driver::{BuildJob, Clang, OptLevel, RunResult, ir_path, run, run_in};
 use lus_backend::layout::Target;
 use lus_backend::rir::interp::{Steps, Strict, run_with, run_with_threads};
 use lus_backend::rir::parse::parse_program;
@@ -191,8 +193,8 @@ fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, Str
             "{name} ({variant}) did not build, status {status}:\n{err}"
         ));
     }
-    let ran =
-        run(&out, LIMIT).map_err(|error| format!("{name} ({variant}) did not run: {error}"))?;
+    let ran = run_in(&out, Some(dir), LIMIT)
+        .map_err(|error| format!("{name} ({variant}) did not run: {error}"))?;
     Ok(transcript(&ran))
 }
 
@@ -949,6 +951,51 @@ fn errno_is_the_location_call_of_the_target_and_a_load_after_the_failing_call() 
     }
 }
 
+fn the_system_library_passes_each_machine_its_own_constants_and_shapes() {
+    require_clang();
+    let dir = scratch("system-ir");
+    // `nfds_t`, `SOL_SOCKET` and `MSG_NOSIGNAL` differ between the machines,
+    // and so do the cell of `errno` and the size of `struct stat` (`lang.md`
+    // 6). A send on macOS passes no flag: its sockets are set SO_NOSIGPIPE.
+    for (target, count, level, flags, own, other) in [
+        (
+            "arm64-apple",
+            "i32",
+            "65535",
+            "0",
+            "__error",
+            "__errno_location",
+        ),
+        (
+            "x86_64-linux",
+            "i64",
+            "1",
+            "16384",
+            "__errno_location",
+            "__error",
+        ),
+    ] {
+        let ir = ir_for(&dir, "system_sockets", target);
+        let has = |text: &str| assert!(ir.contains(text), "{target}: no `{text}` in\n{ir}");
+        has("@poll(ptr noundef %");
+        has(&format!("{count} noundef 1, i32 noundef %"));
+        has(&format!(
+            "@setsockopt(i32 noundef %v0, i32 noundef {level}, "
+        ));
+        has(&format!(
+            "@send(i32 noundef %v0, ptr noundef %v1, i64 noundef %v2, i32 noundef {flags})"
+        ));
+        has(&format!("declare ptr @{own}()"));
+        assert!(!ir.contains(&format!("@{other}(")), "{target}:\n{ir}");
+        let ir = ir_for(&dir, "system_files", target);
+        assert!(ir.contains("alloca [144 x i8], align 8"), "{target}:\n{ir}");
+        assert!(
+            ir.contains("call i32 (ptr, i32, ...) @open("),
+            "{target}:\n{ir}"
+        );
+    }
+}
+
 /// One test for each program of the folder and each of `fail/`, named
 /// `<check>::<program>`, beside the tests of their own.
 fn main() {
@@ -1004,6 +1051,10 @@ fn main() {
         support::plain(
             "errno_is_the_location_call_of_the_target_and_a_load_after_the_failing_call",
             errno_is_the_location_call_of_the_target_and_a_load_after_the_failing_call,
+        ),
+        support::plain(
+            "the_system_library_passes_each_machine_its_own_constants_and_shapes",
+            the_system_library_passes_each_machine_its_own_constants_and_shapes,
         ),
     ];
     let named = |names: Vec<String>| names.into_iter().map(|name| (name.clone(), name)).collect();

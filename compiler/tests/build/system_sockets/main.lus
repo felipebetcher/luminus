@@ -1,0 +1,129 @@
+// A TCP connection over the loopback, in one thread: a socket listens at a
+// port the system picks, a second connects to it, the first takes the
+// connection, and four bytes go each way. The kernel completes a connection
+// to a listening socket before it is taken, so nothing here waits on another
+// thread. Each socket is a descriptor, closed once (lang.md 6).
+
+(Host, puts) = std.effects;
+system = std.system;
+(Descriptor, Open) = std.system;
+
+// "ping".
+ping: Array(u8, 4) = [112, 105, 110, 103];
+
+// Sends the four bytes, and says whether all of them went.
+send_ping = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+    text = ping;
+    (result) = system.send_bytes(file, buffer = text.ref, count = 4);
+    match result {
+        .Ok(value = .Wrote(written)) {
+            match written == 4 {
+                .Yes { puts(text = "sent four bytes"); }
+                .No { puts(text = "sent fewer bytes"); }
+            };
+        }
+        .Error { puts(text = "send failed"); }
+    };
+};
+
+// Waits for bytes, takes them, and sends them back.
+echo = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+    (result = ready) = system.wait_readable(file, milliseconds = 5000);
+    match ready {
+        .Ok(value = readiness) {
+            match readiness {
+                .Ready { puts(text = "bytes are waiting"); }
+                .TimedOut { puts(text = "no bytes came"); }
+            };
+        }
+        .Error { puts(text = "poll failed"); }
+    };
+    buffer: Array(u8, 16) = [0; 16];
+    (result) = system.receive_bytes(file, buffer = buffer.ref, size = 16);
+    match result {
+        .Ok(value = .Came(count)) {
+            match count == 4 {
+                .Yes {
+                    match buffer[0] == 112 {
+                        .Yes { puts(text = "received ping"); }
+                        .No { puts(text = "received something else"); }
+                    };
+                    system.send_bytes(file, buffer = buffer.ref, count);
+                }
+                .No { puts(text = "received another count"); }
+            };
+        }
+        .Error { puts(text = "receive failed"); }
+    };
+};
+
+// Takes the echo back.
+hear = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+    buffer: Array(u8, 16) = [0; 16];
+    (result) = system.read_bytes(file, buffer = buffer.ref, size = 16);
+    match result {
+        .Ok(value = .Came(count)) {
+            match count == 4 {
+                .Yes {
+                    match buffer[3] == 103 {
+                        .Yes { puts(text = "heard ping back"); }
+                        .No { puts(text = "heard something else"); }
+                    };
+                }
+                .No { puts(text = "heard another count"); }
+            };
+        }
+        .Error { puts(text = "read failed"); }
+    };
+};
+
+main = function (host: Host) -> (host) {
+    at: system.Endpoint = .Endpoint(address = system.loopback, port = 0);
+    .Ok(value = .Opened(file = listener)) = system.listen_tcp(at, backlog = 1).result else {
+        .Error { puts(text = "cannot listen"); }
+    };
+    puts(text = "listening");
+    .Ok(value = bound) = system.local_endpoint(socket = listener).result else {
+        .Error {
+            puts(text = "no endpoint");
+            system.close_descriptor(file = listener);
+        }
+    };
+    .Ok(value = .Opened(file = client)) = system.connect_tcp(to = bound).result else {
+        .Error {
+            puts(text = "cannot connect");
+            system.close_descriptor(file = listener);
+        }
+    };
+    puts(text = "connected");
+    .Ok(value = .Accepted(file = server, peer)) = system.accept_connection(listener).result else {
+        .Error {
+            puts(text = "cannot accept");
+            system.close_descriptor(file = client);
+            system.close_descriptor(file = listener);
+        }
+    };
+    match peer.address == system.loopback {
+        .Yes { puts(text = "the peer is the loopback"); }
+        .No { puts(text = "the peer is elsewhere"); }
+    };
+    send_ping(file = client);
+    echo(file = server);
+    hear(file = client);
+    system.close_descriptor(file = server);
+    system.close_descriptor(file = client);
+    system.close_descriptor(file = listener);
+    // Nobody listens there now.
+    match system.connect_tcp(to = bound).result {
+        .Ok(value = .Opened(file = again)) {
+            puts(text = "connected to a closed port");
+            system.close_descriptor(file = again);
+        }
+        .Error(reason) {
+            match reason {
+                .ConnectionRefused { puts(text = "refused once closed"); }
+                _ { puts(text = "another error"); }
+            };
+        }
+    };
+};

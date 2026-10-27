@@ -1,0 +1,17 @@
+// Variables of the environment: `PATH`, which every process the tests start
+// has, and one that none has. A value comes Frozen, so `puts` reads it as it
+// reads a literal (lang.md 6).
+
+(Host, puts) = std.effects;
+system = std.system;
+
+main = function (host: Host) -> (host) {
+    match system.environment_variable(name = "PATH").found {
+        .Some(value = .Variable(value)) { puts(text = "PATH is set"); }
+        .None { puts(text = "PATH is not set"); }
+    };
+    match system.environment_variable(name = "LUMINUS_NO_SUCH_VARIABLE").found {
+        .Some(value = .Variable(value)) { puts(text = value); }
+        .None { puts(text = "no such variable"); }
+    };
+};

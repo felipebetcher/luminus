@@ -1,0 +1,933 @@
+variant Purpose { Reading; Writing; ReadingAndWriting; }
+variant Creation { Existing; CreateOrOpen; CreateOrTruncate; CreateNew; CreateOrAppend; }
+variant Error_i32 { NotPermitted; NotFound; Interrupted; InputOutput; BadDescriptor; WouldBlock; OutOfMemory; PermissionDenied; AlreadyExists; NotADirectory; IsADirectory; InvalidArgument; TooManyFilesInSystem; TooManyOpenFiles; NoSpaceLeft; ReadOnlyFileSystem; BrokenPipe; NameTooLong; SymbolicLinkLoop; InProgress; AddressInUse; AddressNotAvailable; NetworkUnreachable; ConnectionAborted; ConnectionReset; NotConnected; TimedOut; ConnectionRefused; HostUnreachable; Other(i32); }
+variant Result_i32_Error_i32 { Ok(i32); Error(Error_i32); }
+variant Result_Error_i32 { Ok; Error(Error_i32); }
+variant Dec { Yes; No; }
+variant Result_i64_Error_i32 { Ok(i64); Error(Error_i32); }
+variant Kind { Regular; Directory; Special; }
+variant Result_i64_Kind_Error_i32 { Ok(FileStatus); Error(Error_i32); }
+variant Option_i64 { None; Some(i64); }
+variant u64_checked { value(i64); overflow; }
+layout FileStatus = struct { i64, Kind }
+layout __ = struct { i32, i16, i16, i64, i32, i32, i32, i32, i64, i64, i64, i64, i64, i64, i64, i64, i64, i64, i32, i32, i32, i32, i64, i64 }
+symbol puts(const ptr) -> int
+symbol open(ptr, signed i32, ...) -> i32
+symbol close(signed i32) -> i32
+symbol __error() -> ptr
+symbol write(signed i32, ptr, i64) -> i64
+symbol fstat(signed i32, ptr) -> i32
+symbol read(signed i32, ptr, i64) -> i64
+string s0 = "greeting.txt"
+string s1 = "greeting.txt"
+string s2 = "closed it"
+string s3 = "close failed"
+string s4 = "greeting.txt"
+string s5 = "made it twice"
+string s6 = "it is there already"
+string s7 = "another error"
+string s8 = "no/such/file"
+string s9 = "found a missing file"
+string s10 = "no such file"
+string s11 = "another error"
+string s12 = "cannot open the file"
+string s13 = "cannot make the file"
+string s14 = "wrote six bytes"
+string s15 = "wrote fewer bytes"
+string s16 = "write failed"
+string s17 = "its size is six"
+string s18 = "its size is not six"
+string s19 = "it is a regular file"
+string s20 = "it is not a regular file"
+string s21 = "no status"
+string s22 = "read it back"
+string s23 = "read something else"
+string s24 = "read another count"
+string s25 = "read failed"
+
+function main_dmain() -> () {
+b0():
+    v0 = string s0
+    v1 = make Purpose.Writing()
+    v2 = make Creation.CreateOrTruncate()
+    v3 = const i32 420
+    v4 = call std_dsystem_dopen__file(v0, v1, v2, v3)
+    switch v4 { Ok => b1, Error => b2 }
+b1(v5: i32):
+    call main_dwrite__greeting(v5)
+    v7 = call std_dsystem_dclose__descriptor(v5)
+    v8 = string s1
+    v9 = make Purpose.Reading()
+    v10 = make Creation.Existing()
+    v11 = const i32 0
+    v12 = call std_dsystem_dopen__file(v8, v9, v10, v11)
+    switch v12 { Ok => b3, Error => b4 }
+b2(v6: Error_i32):
+    v53 = string s13
+    v54 = callsymbol puts(v53)
+    return
+b3(v13: i32):
+    call main_dread__greeting(v13)
+    v15 = call std_dsystem_dclose__descriptor(v13)
+    switch v15 { Ok => b5, Error => b6 }
+b4(v14: Error_i32):
+    v51 = string s12
+    v52 = callsymbol puts(v51)
+    return
+b5():
+    v17 = string s2
+    v18 = callsymbol puts(v17)
+    jump b7()
+b6(v16: Error_i32):
+    v19 = string s3
+    v20 = callsymbol puts(v19)
+    jump b7()
+b7():
+    v21 = string s4
+    v22 = make Purpose.Writing()
+    v23 = make Creation.CreateNew()
+    v24 = const i32 420
+    v25 = call std_dsystem_dopen__file(v21, v22, v23, v24)
+    switch v25 { Ok => b8, Error => b9 }
+b8(v26: i32):
+    v28 = string s5
+    v29 = callsymbol puts(v28)
+    v30 = call std_dsystem_dclose__descriptor(v26)
+    jump b10()
+b9(v27: Error_i32):
+    switch v27 { NotPermitted => b13, NotFound => b14, Interrupted => b15, InputOutput => b16, BadDescriptor => b17, WouldBlock => b18, OutOfMemory => b19, PermissionDenied => b20, AlreadyExists => b11, NotADirectory => b21, IsADirectory => b22, InvalidArgument => b23, TooManyFilesInSystem => b24, TooManyOpenFiles => b25, NoSpaceLeft => b26, ReadOnlyFileSystem => b27, BrokenPipe => b28, NameTooLong => b29, SymbolicLinkLoop => b30, InProgress => b31, AddressInUse => b32, AddressNotAvailable => b33, NetworkUnreachable => b34, ConnectionAborted => b35, ConnectionReset => b36, NotConnected => b37, TimedOut => b38, ConnectionRefused => b39, HostUnreachable => b40, Other => b41 }
+b10():
+    v36 = string s8
+    v37 = make Purpose.Reading()
+    v38 = make Creation.Existing()
+    v39 = const i32 0
+    v40 = call std_dsystem_dopen__file(v36, v37, v38, v39)
+    switch v40 { Ok => b43, Error => b44 }
+b11():
+    v32 = string s6
+    v33 = callsymbol puts(v32)
+    jump b42()
+b12():
+    v34 = string s7
+    v35 = callsymbol puts(v34)
+    jump b42()
+b13():
+    jump b12()
+b14():
+    jump b12()
+b15():
+    jump b12()
+b16():
+    jump b12()
+b17():
+    jump b12()
+b18():
+    jump b12()
+b19():
+    jump b12()
+b20():
+    jump b12()
+b21():
+    jump b12()
+b22():
+    jump b12()
+b23():
+    jump b12()
+b24():
+    jump b12()
+b25():
+    jump b12()
+b26():
+    jump b12()
+b27():
+    jump b12()
+b28():
+    jump b12()
+b29():
+    jump b12()
+b30():
+    jump b12()
+b31():
+    jump b12()
+b32():
+    jump b12()
+b33():
+    jump b12()
+b34():
+    jump b12()
+b35():
+    jump b12()
+b36():
+    jump b12()
+b37():
+    jump b12()
+b38():
+    jump b12()
+b39():
+    jump b12()
+b40():
+    jump b12()
+b41(v31: i32):
+    jump b12()
+b42():
+    jump b10()
+b43(v41: i32):
+    v43 = string s9
+    v44 = callsymbol puts(v43)
+    v45 = call std_dsystem_dclose__descriptor(v41)
+    jump b45()
+b44(v42: Error_i32):
+    switch v42 { NotPermitted => b48, NotFound => b46, Interrupted => b49, InputOutput => b50, BadDescriptor => b51, WouldBlock => b52, OutOfMemory => b53, PermissionDenied => b54, AlreadyExists => b55, NotADirectory => b56, IsADirectory => b57, InvalidArgument => b58, TooManyFilesInSystem => b59, TooManyOpenFiles => b60, NoSpaceLeft => b61, ReadOnlyFileSystem => b62, BrokenPipe => b63, NameTooLong => b64, SymbolicLinkLoop => b65, InProgress => b66, AddressInUse => b67, AddressNotAvailable => b68, NetworkUnreachable => b69, ConnectionAborted => b70, ConnectionReset => b71, NotConnected => b72, TimedOut => b73, ConnectionRefused => b74, HostUnreachable => b75, Other => b76 }
+b45():
+    return
+b46():
+    v47 = string s10
+    v48 = callsymbol puts(v47)
+    jump b77()
+b47():
+    v49 = string s11
+    v50 = callsymbol puts(v49)
+    jump b77()
+b48():
+    jump b47()
+b49():
+    jump b47()
+b50():
+    jump b47()
+b51():
+    jump b47()
+b52():
+    jump b47()
+b53():
+    jump b47()
+b54():
+    jump b47()
+b55():
+    jump b47()
+b56():
+    jump b47()
+b57():
+    jump b47()
+b58():
+    jump b47()
+b59():
+    jump b47()
+b60():
+    jump b47()
+b61():
+    jump b47()
+b62():
+    jump b47()
+b63():
+    jump b47()
+b64():
+    jump b47()
+b65():
+    jump b47()
+b66():
+    jump b47()
+b67():
+    jump b47()
+b68():
+    jump b47()
+b69():
+    jump b47()
+b70():
+    jump b47()
+b71():
+    jump b47()
+b72():
+    jump b47()
+b73():
+    jump b47()
+b74():
+    jump b47()
+b75():
+    jump b47()
+b76(v46: i32):
+    jump b47()
+b77():
+    jump b45()
+}
+
+function std_dsystem_dopen__file(v0: ptr nonnull, v1: Purpose, v2: Creation, v3: i32) -> (Result_i32_Error_i32) {
+b0(v0: ptr, v1: Purpose, v2: Creation, v3: i32):
+    v4 = call std_dsystem_dpurpose__flags(v1)
+    v5 = call std_dsystem_dcreation__flags(v2)
+    v6 = int or i32 v4, v5
+    v7 = callsymbol open(v0, v6, v3)
+    v8 = const i32 0
+    v9 = compare slt i32 v7, v8 : Dec
+    switch v9 { Yes => b1, No => b2 }
+b1():
+    v10 = call std_dsystem_dlast__os__error()
+    v11 = make Result_i32_Error_i32.Error(v10)
+    return v11
+b2():
+    v12 = make Result_i32_Error_i32.Ok(v7)
+    return v12
+}
+
+function main_dwrite__greeting(v0: i32) -> () {
+b0(v0: i32):
+    v1 = const i8 104
+    v2 = const i8 101
+    v3 = const i8 108
+    v4 = const i8 108
+    v5 = const i8 111
+    v6 = const i8 10
+    v7 = slot [i8; 6]
+    v8 = const 0
+    v9 = elemaddr inbounds v7, i8, v8
+    store v9, v1
+    v10 = const 1
+    v11 = elemaddr inbounds v7, i8, v10
+    store v11, v2
+    v12 = const 2
+    v13 = elemaddr inbounds v7, i8, v12
+    store v13, v3
+    v14 = const 3
+    v15 = elemaddr inbounds v7, i8, v14
+    store v15, v4
+    v16 = const 4
+    v17 = elemaddr inbounds v7, i8, v16
+    store v17, v5
+    v18 = const 5
+    v19 = elemaddr inbounds v7, i8, v18
+    store v19, v6
+    v20 = const 6
+    v21 = call std_dsystem_dwrite__bytes(v0, v7, v20)
+    switch v21 { Ok => b1, Error => b2 }
+b1(v22: i64):
+    v24 = const 6
+    v25 = compare eq i64 v22, v24 : Dec
+    switch v25 { Yes => b3, No => b4 }
+b2(v23: Error_i32):
+    v30 = string s16
+    v31 = callsymbol puts(v30)
+    jump b6()
+b3():
+    v26 = string s14
+    v27 = callsymbol puts(v26)
+    jump b5()
+b4():
+    v28 = string s15
+    v29 = callsymbol puts(v28)
+    jump b5()
+b5():
+    jump b6()
+b6():
+    return
+}
+
+function std_dsystem_dclose__descriptor(v0: i32) -> (Result_Error_i32) {
+b0(v0: i32):
+    v1 = callsymbol close(v0)
+    v2 = const i32 0
+    v3 = compare eq i32 v1, v2 : Dec
+    switch v3 { Yes => b1, No => b2 }
+b1():
+    v4 = make Result_Error_i32.Ok()
+    return v4
+b2():
+    v5 = call std_dsystem_dlast__os__error()
+    v6 = make Result_Error_i32.Error(v5)
+    return v6
+}
+
+function main_dread__greeting(v0: i32) -> () {
+b0(v0: i32):
+    v1 = call std_dsystem_dfile__status(v0)
+    switch v1 { Ok => b1, Error => b2 }
+b1(v2: i64, v3: Kind):
+    v5 = const 6
+    v6 = compare eq i64 v2, v5 : Dec
+    switch v6 { Yes => b3, No => b4 }
+b2(v4: Error_i32):
+    v15 = string s21
+    v16 = callsymbol puts(v15)
+    jump b11()
+b3():
+    v7 = string s17
+    v8 = callsymbol puts(v7)
+    jump b5()
+b4():
+    v9 = string s18
+    v10 = callsymbol puts(v9)
+    jump b5()
+b5():
+    switch v3 { Regular => b6, Directory => b8, Special => b9 }
+b6():
+    v11 = string s19
+    v12 = callsymbol puts(v11)
+    jump b10()
+b7():
+    v13 = string s20
+    v14 = callsymbol puts(v13)
+    jump b10()
+b8():
+    jump b7()
+b9():
+    jump b7()
+b10():
+    jump b11()
+b11():
+    v17 = const i8 0
+    v18 = slot [i8; 16]
+    v19 = const 0
+    v20 = elemaddr inbounds v18, i8, v19
+    store v20, v17
+    v21 = const 1
+    v22 = elemaddr inbounds v18, i8, v21
+    store v22, v17
+    v23 = const 2
+    v24 = elemaddr inbounds v18, i8, v23
+    store v24, v17
+    v25 = const 3
+    v26 = elemaddr inbounds v18, i8, v25
+    store v26, v17
+    v27 = const 4
+    v28 = elemaddr inbounds v18, i8, v27
+    store v28, v17
+    v29 = const 5
+    v30 = elemaddr inbounds v18, i8, v29
+    store v30, v17
+    v31 = const 6
+    v32 = elemaddr inbounds v18, i8, v31
+    store v32, v17
+    v33 = const 7
+    v34 = elemaddr inbounds v18, i8, v33
+    store v34, v17
+    v35 = const 8
+    v36 = elemaddr inbounds v18, i8, v35
+    store v36, v17
+    v37 = const 9
+    v38 = elemaddr inbounds v18, i8, v37
+    store v38, v17
+    v39 = const 10
+    v40 = elemaddr inbounds v18, i8, v39
+    store v40, v17
+    v41 = const 11
+    v42 = elemaddr inbounds v18, i8, v41
+    store v42, v17
+    v43 = const 12
+    v44 = elemaddr inbounds v18, i8, v43
+    store v44, v17
+    v45 = const 13
+    v46 = elemaddr inbounds v18, i8, v45
+    store v46, v17
+    v47 = const 14
+    v48 = elemaddr inbounds v18, i8, v47
+    store v48, v17
+    v49 = const 15
+    v50 = elemaddr inbounds v18, i8, v49
+    store v50, v17
+    v51 = const 16
+    v52 = call std_dsystem_dread__bytes(v0, v18, v51)
+    switch v52 { Ok => b12, Error => b13 }
+b12(v53: i64):
+    v55 = const 6
+    v56 = compare eq i64 v53, v55 : Dec
+    switch v56 { Yes => b14, No => b15 }
+b13(v54: Error_i32):
+    v68 = string s25
+    v69 = callsymbol puts(v68)
+    jump b20()
+b14():
+    v57 = const 0
+    v58 = elemaddr inbounds v18, i8, v57
+    v59 = load v58 : i8
+    v60 = const i8 104
+    v61 = compare eq i8 v59, v60 : Dec
+    switch v61 { Yes => b16, No => b17 }
+b15():
+    v66 = string s24
+    v67 = callsymbol puts(v66)
+    jump b19()
+b16():
+    v62 = string s22
+    v63 = callsymbol puts(v62)
+    jump b18()
+b17():
+    v64 = string s23
+    v65 = callsymbol puts(v64)
+    jump b18()
+b18():
+    jump b19()
+b19():
+    jump b20()
+b20():
+    return
+}
+
+function std_dsystem_dpurpose__flags(v0: Purpose) -> (i32) total {
+b0(v0: Purpose):
+    switch v0 { Reading => b1, Writing => b2, ReadingAndWriting => b3 }
+b1():
+    v1 = const i32 0
+    return v1
+b2():
+    v2 = const i32 1
+    return v2
+b3():
+    v3 = const i32 2
+    return v3
+}
+
+function std_dsystem_dcreation__flags(v0: Creation) -> (i32) total {
+b0(v0: Creation):
+    switch v0 { Existing => b1, CreateOrOpen => b2, CreateOrTruncate => b3, CreateNew => b4, CreateOrAppend => b5 }
+b1():
+    v1 = const i32 0
+    return v1
+b2():
+    v2 = const i32 512
+    return v2
+b3():
+    v3 = const i32 1536
+    return v3
+b4():
+    v4 = const i32 2560
+    return v4
+b5():
+    v5 = const i32 520
+    return v5
+}
+
+function std_dsystem_dlast__os__error() -> (Error_i32) {
+b0():
+    v0 = callsymbol __error()
+    v1 = load v0 : i32
+    v2 = call std_dsystem_derror__of(v1)
+    return v2
+}
+
+function std_dsystem_dwrite__bytes(v0: i32, v1: ptr nonnull, v2: i64) -> (Result_i64_Error_i32) {
+b0(v0: i32, v1: ptr, v2: i64):
+    v3 = callsymbol write(v0, v1, v2)
+    v4 = convert checked signed i64 to i64 v3 : u64_checked
+    switch v4 { value => b1, overflow => b2 }
+b1(v5: i64):
+    v7 = make Option_i64.Some(v5)
+    jump b3(v7)
+b2():
+    v8 = make Option_i64.None()
+    jump b3(v8)
+b3(v6: Option_i64):
+    switch v6 { None => b4, Some => b5 }
+b4():
+    v10 = call std_dsystem_dlast__os__error()
+    v11 = make Result_i64_Error_i32.Error(v10)
+    return v11
+b5(v9: i64):
+    v12 = make Result_i64_Error_i32.Ok(v9)
+    return v12
+}
+
+function std_dsystem_dfile__status(v0: i32) -> (Result_i64_Kind_Error_i32) {
+b0(v0: i32):
+    v1 = const i32 0
+    v2 = const i16 0
+    v3 = const i16 0
+    v4 = const 0
+    v5 = const i32 0
+    v6 = const i32 0
+    v7 = const i32 0
+    v8 = const i32 0
+    v9 = const 0
+    v10 = const 0
+    v11 = const 0
+    v12 = const 0
+    v13 = const 0
+    v14 = const 0
+    v15 = const 0
+    v16 = const 0
+    v17 = const 0
+    v18 = const 0
+    v19 = const i32 0
+    v20 = const i32 0
+    v21 = const i32 0
+    v22 = const i32 0
+    v23 = const 0
+    v24 = const 0
+    v25 = slot __
+    v26 = fieldaddr v25, __, 0
+    store v26, v1
+    v27 = fieldaddr v25, __, 1
+    store v27, v2
+    v28 = fieldaddr v25, __, 2
+    store v28, v3
+    v29 = fieldaddr v25, __, 3
+    store v29, v4
+    v30 = fieldaddr v25, __, 4
+    store v30, v5
+    v31 = fieldaddr v25, __, 5
+    store v31, v6
+    v32 = fieldaddr v25, __, 6
+    store v32, v7
+    v33 = fieldaddr v25, __, 7
+    store v33, v8
+    v34 = fieldaddr v25, __, 8
+    store v34, v9
+    v35 = fieldaddr v25, __, 9
+    store v35, v10
+    v36 = fieldaddr v25, __, 10
+    store v36, v11
+    v37 = fieldaddr v25, __, 11
+    store v37, v12
+    v38 = fieldaddr v25, __, 12
+    store v38, v13
+    v39 = fieldaddr v25, __, 13
+    store v39, v14
+    v40 = fieldaddr v25, __, 14
+    store v40, v15
+    v41 = fieldaddr v25, __, 15
+    store v41, v16
+    v42 = fieldaddr v25, __, 16
+    store v42, v17
+    v43 = fieldaddr v25, __, 17
+    store v43, v18
+    v44 = fieldaddr v25, __, 18
+    store v44, v19
+    v45 = fieldaddr v25, __, 19
+    store v45, v20
+    v46 = fieldaddr v25, __, 20
+    store v46, v21
+    v47 = fieldaddr v25, __, 21
+    store v47, v22
+    v48 = fieldaddr v25, __, 22
+    store v48, v23
+    v49 = fieldaddr v25, __, 23
+    store v49, v24
+    v50 = callsymbol fstat(v0, v25)
+    v51 = const i32 0
+    v52 = compare eq i32 v50, v51 : Dec
+    switch v52 { Yes => b1, No => b2 }
+b1():
+    v53 = fieldaddr v25, __, 1
+    v54 = load v53 : i16
+    v55 = const i16 61440
+    v56 = int and i16 v54, v55
+    v57 = const i16 32768
+    v58 = compare eq i16 v56, v57 : Dec
+    switch v58 { Yes => b3, No => b4 }
+b2():
+    v124 = call std_dsystem_dlast__os__error()
+    v125 = make Result_i64_Kind_Error_i32.Error(v124)
+    return v125
+b3():
+    v59 = make Kind.Regular()
+    jump b5(v59)
+b4():
+    v61 = const i16 16384
+    v62 = compare eq i16 v56, v61 : Dec
+    switch v62 { Yes => b6, No => b7 }
+b5(v60: Kind):
+    v65 = fieldaddr v25, __, 16
+    v66 = load v65 : i64
+    v67 = fieldaddr v25, __, 0
+    v68 = load v67 : i32
+    v69 = fieldaddr v25, __, 1
+    v70 = load v69 : i16
+    v71 = fieldaddr v25, __, 2
+    v72 = load v71 : i16
+    v73 = fieldaddr v25, __, 3
+    v74 = load v73 : i64
+    v75 = fieldaddr v25, __, 4
+    v76 = load v75 : i32
+    v77 = fieldaddr v25, __, 5
+    v78 = load v77 : i32
+    v79 = fieldaddr v25, __, 6
+    v80 = load v79 : i32
+    v81 = fieldaddr v25, __, 7
+    v82 = load v81 : i32
+    v83 = fieldaddr v25, __, 8
+    v84 = load v83 : i64
+    v85 = fieldaddr v25, __, 9
+    v86 = load v85 : i64
+    v87 = fieldaddr v25, __, 10
+    v88 = load v87 : i64
+    v89 = fieldaddr v25, __, 11
+    v90 = load v89 : i64
+    v91 = fieldaddr v25, __, 12
+    v92 = load v91 : i64
+    v93 = fieldaddr v25, __, 13
+    v94 = load v93 : i64
+    v95 = fieldaddr v25, __, 14
+    v96 = load v95 : i64
+    v97 = fieldaddr v25, __, 15
+    v98 = load v97 : i64
+    v99 = fieldaddr v25, __, 16
+    v100 = load v99 : i64
+    v101 = fieldaddr v25, __, 17
+    v102 = load v101 : i64
+    v103 = fieldaddr v25, __, 18
+    v104 = load v103 : i32
+    v105 = fieldaddr v25, __, 19
+    v106 = load v105 : i32
+    v107 = fieldaddr v25, __, 20
+    v108 = load v107 : i32
+    v109 = fieldaddr v25, __, 21
+    v110 = load v109 : i32
+    v111 = fieldaddr v25, __, 22
+    v112 = load v111 : i64
+    v113 = fieldaddr v25, __, 23
+    v114 = load v113 : i64
+    v115 = convert checked signed i64 to i64 v66 : u64_checked
+    switch v115 { value => b8, overflow => b9 }
+b6():
+    v63 = make Kind.Directory()
+    jump b5(v63)
+b7():
+    v64 = make Kind.Special()
+    jump b5(v64)
+b8(v116: i64):
+    v118 = make Option_i64.Some(v116)
+    jump b10(v118)
+b9():
+    v119 = make Option_i64.None()
+    jump b10(v119)
+b10(v117: Option_i64):
+    switch v117 { None => b11, Some => b12 }
+b11():
+    v121 = const 0
+    jump b13(v121)
+b12(v120: i64):
+    jump b13(v120)
+b13(v122: i64):
+    v123 = make Result_i64_Kind_Error_i32.Ok(v122, v60)
+    return v123
+}
+
+function std_dsystem_dread__bytes(v0: i32, v1: ptr nonnull, v2: i64) -> (Result_i64_Error_i32) {
+b0(v0: i32, v1: ptr, v2: i64):
+    v3 = callsymbol read(v0, v1, v2)
+    v4 = convert checked signed i64 to i64 v3 : u64_checked
+    switch v4 { value => b1, overflow => b2 }
+b1(v5: i64):
+    v7 = make Option_i64.Some(v5)
+    jump b3(v7)
+b2():
+    v8 = make Option_i64.None()
+    jump b3(v8)
+b3(v6: Option_i64):
+    switch v6 { None => b4, Some => b5 }
+b4():
+    v10 = call std_dsystem_dlast__os__error()
+    v11 = make Result_i64_Error_i32.Error(v10)
+    return v11
+b5(v9: i64):
+    v12 = make Result_i64_Error_i32.Ok(v9)
+    return v12
+}
+
+function std_dsystem_derror__of(v0: i32) -> (Error_i32) total {
+b0(v0: i32):
+    v1 = const i32 1
+    v2 = compare eq i32 v0, v1 : Dec
+    switch v2 { Yes => b1, No => b2 }
+b1():
+    v3 = make Error_i32.NotPermitted()
+    return v3
+b2():
+    v4 = const i32 2
+    v5 = compare eq i32 v0, v4 : Dec
+    switch v5 { Yes => b3, No => b4 }
+b3():
+    v6 = make Error_i32.NotFound()
+    return v6
+b4():
+    v7 = const i32 4
+    v8 = compare eq i32 v0, v7 : Dec
+    switch v8 { Yes => b5, No => b6 }
+b5():
+    v9 = make Error_i32.Interrupted()
+    return v9
+b6():
+    v10 = const i32 5
+    v11 = compare eq i32 v0, v10 : Dec
+    switch v11 { Yes => b7, No => b8 }
+b7():
+    v12 = make Error_i32.InputOutput()
+    return v12
+b8():
+    v13 = const i32 9
+    v14 = compare eq i32 v0, v13 : Dec
+    switch v14 { Yes => b9, No => b10 }
+b9():
+    v15 = make Error_i32.BadDescriptor()
+    return v15
+b10():
+    v16 = const i32 35
+    v17 = compare eq i32 v0, v16 : Dec
+    switch v17 { Yes => b11, No => b12 }
+b11():
+    v18 = make Error_i32.WouldBlock()
+    return v18
+b12():
+    v19 = const i32 12
+    v20 = compare eq i32 v0, v19 : Dec
+    switch v20 { Yes => b13, No => b14 }
+b13():
+    v21 = make Error_i32.OutOfMemory()
+    return v21
+b14():
+    v22 = const i32 13
+    v23 = compare eq i32 v0, v22 : Dec
+    switch v23 { Yes => b15, No => b16 }
+b15():
+    v24 = make Error_i32.PermissionDenied()
+    return v24
+b16():
+    v25 = const i32 17
+    v26 = compare eq i32 v0, v25 : Dec
+    switch v26 { Yes => b17, No => b18 }
+b17():
+    v27 = make Error_i32.AlreadyExists()
+    return v27
+b18():
+    v28 = const i32 20
+    v29 = compare eq i32 v0, v28 : Dec
+    switch v29 { Yes => b19, No => b20 }
+b19():
+    v30 = make Error_i32.NotADirectory()
+    return v30
+b20():
+    v31 = const i32 21
+    v32 = compare eq i32 v0, v31 : Dec
+    switch v32 { Yes => b21, No => b22 }
+b21():
+    v33 = make Error_i32.IsADirectory()
+    return v33
+b22():
+    v34 = const i32 22
+    v35 = compare eq i32 v0, v34 : Dec
+    switch v35 { Yes => b23, No => b24 }
+b23():
+    v36 = make Error_i32.InvalidArgument()
+    return v36
+b24():
+    v37 = const i32 23
+    v38 = compare eq i32 v0, v37 : Dec
+    switch v38 { Yes => b25, No => b26 }
+b25():
+    v39 = make Error_i32.TooManyFilesInSystem()
+    return v39
+b26():
+    v40 = const i32 24
+    v41 = compare eq i32 v0, v40 : Dec
+    switch v41 { Yes => b27, No => b28 }
+b27():
+    v42 = make Error_i32.TooManyOpenFiles()
+    return v42
+b28():
+    v43 = const i32 28
+    v44 = compare eq i32 v0, v43 : Dec
+    switch v44 { Yes => b29, No => b30 }
+b29():
+    v45 = make Error_i32.NoSpaceLeft()
+    return v45
+b30():
+    v46 = const i32 30
+    v47 = compare eq i32 v0, v46 : Dec
+    switch v47 { Yes => b31, No => b32 }
+b31():
+    v48 = make Error_i32.ReadOnlyFileSystem()
+    return v48
+b32():
+    v49 = const i32 32
+    v50 = compare eq i32 v0, v49 : Dec
+    switch v50 { Yes => b33, No => b34 }
+b33():
+    v51 = make Error_i32.BrokenPipe()
+    return v51
+b34():
+    v52 = const i32 63
+    v53 = compare eq i32 v0, v52 : Dec
+    switch v53 { Yes => b35, No => b36 }
+b35():
+    v54 = make Error_i32.NameTooLong()
+    return v54
+b36():
+    v55 = const i32 62
+    v56 = compare eq i32 v0, v55 : Dec
+    switch v56 { Yes => b37, No => b38 }
+b37():
+    v57 = make Error_i32.SymbolicLinkLoop()
+    return v57
+b38():
+    v58 = const i32 36
+    v59 = compare eq i32 v0, v58 : Dec
+    switch v59 { Yes => b39, No => b40 }
+b39():
+    v60 = make Error_i32.InProgress()
+    return v60
+b40():
+    v61 = const i32 48
+    v62 = compare eq i32 v0, v61 : Dec
+    switch v62 { Yes => b41, No => b42 }
+b41():
+    v63 = make Error_i32.AddressInUse()
+    return v63
+b42():
+    v64 = const i32 49
+    v65 = compare eq i32 v0, v64 : Dec
+    switch v65 { Yes => b43, No => b44 }
+b43():
+    v66 = make Error_i32.AddressNotAvailable()
+    return v66
+b44():
+    v67 = const i32 51
+    v68 = compare eq i32 v0, v67 : Dec
+    switch v68 { Yes => b45, No => b46 }
+b45():
+    v69 = make Error_i32.NetworkUnreachable()
+    return v69
+b46():
+    v70 = const i32 53
+    v71 = compare eq i32 v0, v70 : Dec
+    switch v71 { Yes => b47, No => b48 }
+b47():
+    v72 = make Error_i32.ConnectionAborted()
+    return v72
+b48():
+    v73 = const i32 54
+    v74 = compare eq i32 v0, v73 : Dec
+    switch v74 { Yes => b49, No => b50 }
+b49():
+    v75 = make Error_i32.ConnectionReset()
+    return v75
+b50():
+    v76 = const i32 57
+    v77 = compare eq i32 v0, v76 : Dec
+    switch v77 { Yes => b51, No => b52 }
+b51():
+    v78 = make Error_i32.NotConnected()
+    return v78
+b52():
+    v79 = const i32 60
+    v80 = compare eq i32 v0, v79 : Dec
+    switch v80 { Yes => b53, No => b54 }
+b53():
+    v81 = make Error_i32.TimedOut()
+    return v81
+b54():
+    v82 = const i32 61
+    v83 = compare eq i32 v0, v82 : Dec
+    switch v83 { Yes => b55, No => b56 }
+b55():
+    v84 = make Error_i32.ConnectionRefused()
+    return v84
+b56():
+    v85 = const i32 65
+    v86 = compare eq i32 v0, v85 : Dec
+    switch v86 { Yes => b57, No => b58 }
+b57():
+    v87 = make Error_i32.HostUnreachable()
+    return v87
+b58():
+    v88 = make Error_i32.Other(v0)
+    return v88
+}
+
+main = main_dmain

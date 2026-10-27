@@ -401,6 +401,16 @@ const POLL: Duration = Duration::from_millis(2);
 /// limit the program is killed and the call is a [`DriverError::Timeout`], so
 /// that a program which loops cannot hang the caller.
 pub fn run(path: &Path, timeout: Duration) -> Result<RunResult, DriverError> {
+    run_in(path, None, timeout)
+}
+
+/// [`run`], with the program started in `dir` where one is given, so that
+/// the files it makes by a relative path are there.
+pub fn run_in(
+    path: &Path,
+    dir: Option<&Path>,
+    timeout: Duration,
+) -> Result<RunResult, DriverError> {
     // A bare name would be looked up on the path, which is not what a caller
     // that built a file in a directory means.
     let program = if path.is_absolute() {
@@ -408,7 +418,11 @@ pub fn run(path: &Path, timeout: Duration) -> Result<RunResult, DriverError> {
     } else {
         Path::new(".").join(path)
     };
-    let started = Command::new(&program)
+    let mut command = Command::new(&program);
+    if let Some(dir) = dir {
+        command.current_dir(dir);
+    }
+    let started = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())

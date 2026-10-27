@@ -1,0 +1,8 @@
+wrote six bytes
+its size is six
+it is a regular file
+read it back
+closed it
+it is there already
+no such file
+exit 0

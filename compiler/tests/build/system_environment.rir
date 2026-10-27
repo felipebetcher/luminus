@@ -1,0 +1,44 @@
+variant niche Option_ptr { None; Some(ptr); }
+symbol puts(const ptr) -> int
+symbol getenv(ptr) -> Option_ptr
+string s0 = "PATH"
+string s1 = "PATH is not set"
+string s2 = "PATH is set"
+string s3 = "LUMINUS_NO_SUCH_VARIABLE"
+string s4 = "no such variable"
+
+function main_dmain() -> () {
+b0():
+    v0 = string s0
+    v1 = call std_dsystem_denvironment__variable(v0)
+    switch v1 { None => b1, Some => b2 }
+b1():
+    v3 = string s1
+    v4 = callsymbol puts(v3)
+    jump b3()
+b2(v2: ptr):
+    v5 = string s2
+    v6 = callsymbol puts(v5)
+    jump b3()
+b3():
+    v7 = string s3
+    v8 = call std_dsystem_denvironment__variable(v7)
+    switch v8 { None => b4, Some => b5 }
+b4():
+    v10 = string s4
+    v11 = callsymbol puts(v10)
+    jump b6()
+b5(v9: ptr):
+    v12 = callsymbol puts(v9)
+    jump b6()
+b6():
+    return
+}
+
+function std_dsystem_denvironment__variable(v0: ptr nonnull) -> (Option_ptr) {
+b0(v0: ptr):
+    v1 = callsymbol getenv(v0)
+    return v1
+}
+
+main = main_dmain

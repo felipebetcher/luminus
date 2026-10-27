@@ -1,0 +1,62 @@
+// The monotonic clock read twice around a sleep of a millisecond, and a sleep
+// the system refuses: a whole second of nanoseconds (lang.md 6).
+
+(Host, puts) = std.effects;
+system = std.system;
+(Instant) = std.system;
+
+// Says whether a millisecond went by from `earlier` to `later`.
+measure = function (host: Host, earlier: Instant, later: Instant) -> (host) {
+    match system.elapsed(earlier, later) {
+        .Some(value = .Duration(seconds, nanoseconds)) {
+            match 0 < seconds {
+                .Yes { puts(text = "a millisecond went by"); }
+                .No {
+                    match nanoseconds < 1000000 {
+                        .Yes { puts(text = "less than a millisecond went by"); }
+                        .No { puts(text = "a millisecond went by"); }
+                    };
+                }
+            };
+        }
+        .None { puts(text = "the time does not fit"); }
+    };
+};
+
+main = function (host: Host) -> (host) {
+    (result = first) = system.now(clock = .Monotonic);
+    (result = slept) = system.sleep(duration = .Duration(seconds = 0, nanoseconds = 1000000));
+    match slept {
+        .Ok { puts(text = "slept"); }
+        .Error { puts(text = "woken early"); }
+    };
+    (result = second) = system.now(clock = .Monotonic);
+    match first {
+        .Ok(value = earlier) {
+            match second {
+                .Ok(value = later) { measure(earlier, later); }
+                .Error { puts(text = "no time"); }
+            };
+        }
+        .Error { puts(text = "no time"); }
+    };
+    match system.now(clock = .Calendar).result {
+        .Ok(value = .Instant(seconds)) {
+            // 2020-01-01, in seconds from 1970.
+            match 1577836800 < seconds {
+                .Yes { puts(text = "the calendar is past 2020"); }
+                .No { puts(text = "the calendar is before 2020"); }
+            };
+        }
+        .Error { puts(text = "no calendar"); }
+    };
+    match system.sleep(duration = .Duration(seconds = 0, nanoseconds = 1000000000)).result {
+        .Ok { puts(text = "slept a whole second"); }
+        .Error(reason = .Woken(error)) {
+            match error {
+                .InvalidArgument { puts(text = "a second of nanoseconds is refused"); }
+                _ { puts(text = "another error"); }
+            };
+        }
+    };
+};

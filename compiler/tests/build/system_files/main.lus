@@ -1,0 +1,123 @@
+// A file made, written, closed, opened again, measured and read back, in the
+// directory the program runs in; then a file that is not there. Each call
+// takes the Host, and a failing one gives the `errno` it left as an `Error`
+// (lang.md 6). The tokens say that each descriptor is closed once.
+
+(Host, puts) = std.effects;
+system = std.system;
+(Descriptor, Open) = std.system;
+
+// "hello\n".
+greeting: Array(u8, 6) = [104, 101, 108, 108, 111, 10];
+
+write_greeting = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+    text = greeting;
+    (result) = system.write_bytes(file, buffer = text.ref, count = 6);
+    match result {
+        .Ok(value = .Wrote(written)) {
+            match written == 6 {
+                .Yes { puts(text = "wrote six bytes"); }
+                .No { puts(text = "wrote fewer bytes"); }
+            };
+        }
+        .Error { puts(text = "write failed"); }
+    };
+};
+
+read_greeting = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+    (result = status) = system.file_status(file);
+    match status {
+        .Ok(value = .FileStatus(size, kind)) {
+            match size == 6 {
+                .Yes { puts(text = "its size is six"); }
+                .No { puts(text = "its size is not six"); }
+            };
+            match kind {
+                .Regular { puts(text = "it is a regular file"); }
+                _ { puts(text = "it is not a regular file"); }
+            };
+        }
+        .Error { puts(text = "no status"); }
+    };
+    buffer: Array(u8, 16) = [0; 16];
+    (result) = system.read_bytes(file, buffer = buffer.ref, size = 16);
+    match result {
+        .Ok(value = .Came(count)) {
+            match count == 6 {
+                .Yes {
+                    match buffer[0] == 104 {
+                        .Yes { puts(text = "read it back"); }
+                        .No { puts(text = "read something else"); }
+                    };
+                }
+                .No { puts(text = "read another count"); }
+            };
+        }
+        .Error { puts(text = "read failed"); }
+    };
+};
+
+main = function (host: Host) -> (host) {
+    made = system.open_file(
+        path = "greeting.txt",
+        purpose = .Writing,
+        creation = .CreateOrTruncate,
+        permissions = 420,
+    ).opened;
+    .Ok(value = .Opened(file = out)) = made else {
+        .Error { puts(text = "cannot make the file"); }
+    };
+    write_greeting(file = out);
+    system.close_descriptor(file = out);
+    again = system.open_file(
+        path = "greeting.txt",
+        purpose = .Reading,
+        creation = .Existing,
+        permissions = 0,
+    ).opened;
+    .Ok(value = .Opened(file = back)) = again else {
+        .Error { puts(text = "cannot open the file"); }
+    };
+    read_greeting(file = back);
+    (result = closed) = system.close_descriptor(file = back);
+    match closed {
+        .Ok { puts(text = "closed it"); }
+        .Error { puts(text = "close failed"); }
+    };
+    twice = system.open_file(
+        path = "greeting.txt",
+        purpose = .Writing,
+        creation = .CreateNew,
+        permissions = 420,
+    ).opened;
+    match twice {
+        .Ok(value = .Opened(file = other)) {
+            puts(text = "made it twice");
+            system.close_descriptor(file = other);
+        }
+        .Error(reason) {
+            match reason {
+                .AlreadyExists { puts(text = "it is there already"); }
+                _ { puts(text = "another error"); }
+            };
+        }
+    };
+    missing = system.open_file(
+        path = "no/such/file",
+        purpose = .Reading,
+        creation = .Existing,
+        permissions = 0,
+    ).opened;
+    match missing {
+        .Ok(value = .Opened(file = found)) {
+            puts(text = "found a missing file");
+            system.close_descriptor(file = found);
+        }
+        .Error(reason) {
+            match reason {
+                .NotFound { puts(text = "no such file"); }
+                _ { puts(text = "another error"); }
+            };
+        }
+    };
+};
