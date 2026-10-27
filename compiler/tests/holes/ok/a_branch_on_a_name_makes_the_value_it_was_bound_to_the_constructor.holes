@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/a_branch_on_a_name_makes_the_value_it_was_bound_to_the_constructor/main.lus:41:32
+  goal Lt(b1, pair(n).bottom)
+  hypothesis the hypothesis of the branch `.Succ(b1)` at line 39: Eq(pair(n).bottom, Succ(b1))
+  decided

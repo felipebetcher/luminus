@@ -587,6 +587,7 @@ impl Rename {
             motive,
             branches: range,
             default,
+            on_a_binding: false,
         });
         Ok(add(cx, Term::Match(made)))
     }

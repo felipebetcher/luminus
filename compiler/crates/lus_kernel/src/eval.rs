@@ -121,6 +121,14 @@ pub struct Cache {
     /// The place that asked for the conversion running, which the level
     /// constraints it finds name.
     pub(crate) place: Origin,
+    /// For each branch being typed that refines a binding whose value
+    /// computes to no constructor, innermost last: that value, and the
+    /// constructor the branch takes the binding to be (`lang.md` 2.6, 2.7).
+    pub(crate) bound_values: Vec<crate::bound::Bound>,
+    /// True while conversion reads every value as it is: while it asks
+    /// whether a value is one of `bound_values`, and while a decided hole is
+    /// checked.
+    pub(crate) reading_bound: bool,
 }
 
 impl Cache {
@@ -142,6 +150,8 @@ impl Cache {
         self.conv_nesting = 0;
         self.arguments_differ = false;
         self.place = Origin::CHECKER;
+        self.bound_values.clear();
+        self.reading_bound = false;
     }
 
     /// How much work the kernel did since it was made: one for each time
@@ -470,14 +480,14 @@ fn eval_term<S: Terms>(
             Value::new(ValueKind::Tuple(values.into()))
         }
         Term::Proj(base, field, _) => {
-            let base = eval(kernel, env, base)?;
+            let base = eval_taken_apart(kernel, env, base)?;
             project(kernel, &base, field, at)?
         }
         Term::Match(id) => {
             let Some(data) = store.match_data(id) else {
                 return Err(kernel.refuse(at, Why::Malformed));
             };
-            let scrutinee = eval(kernel, env, data.scrutinee)?;
+            let scrutinee = eval_taken_apart(kernel, env, data.scrutinee)?;
             take_apart(kernel, &scrutinee, id, env, at)?
         }
         Term::Fix(id) => Value::new(ValueKind::Fix(id, env.clone(), Few::new())),
@@ -491,6 +501,25 @@ fn eval_term<S: Terms>(
         Term::Str(id) => Value::new(ValueKind::Str(id)),
         Term::Decided(id) => Value::new(ValueKind::Decided(id, Few::new())),
     };
+    Ok(value)
+}
+
+/// The value of `term`, which a projection or a `match` takes apart. A
+/// local whose value is a call that computes is read in weak head normal
+/// form, which `whnf` keeps with the value of the local: the value of a
+/// binding runs once (`lang.md` 2.7), so each field read off it and each
+/// `match` on it share one computation of the call. Elsewhere a call stays
+/// as it is until something asks for its form, so that conversion can
+/// compare two calls by their arguments.
+fn eval_taken_apart<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    env: &Env,
+    term: TermId,
+) -> Result<Value, Refusal> {
+    let value = eval(kernel, env, term)?;
+    if matches!(kernel.store.term(term), Some(Term::Var(_))) && reducible(kernel, &value) {
+        return whnf(kernel, &value);
+    }
     Ok(value)
 }
 
@@ -529,7 +558,7 @@ fn eval_form<S: Terms>(
 
 /// A constructor applied to `args`, with `zero` read as `Nat(0)` and `succ`
 /// of a literal as the next literal (`lang.md` 2.11). Each of those is a step.
-fn make_ctor<S: Terms>(
+pub(crate) fn make_ctor<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: CtorId,
     args: Few<Value>,
@@ -2300,6 +2329,11 @@ fn read_closed<S: Terms>(
     let mut peeled = BigUint::ZERO;
     let mut at = value.clone();
     loop {
+        // What was found of a value before is not found again: a value
+        // shared by many others is read once.
+        if let Some(known) = at.known_normal() {
+            at = known;
+        }
         let next = match at.kind() {
             ValueKind::Nat(number) => return Ok(Some(number + peeled)),
             ValueKind::Ctor(id, args)
@@ -2317,11 +2351,17 @@ fn read_closed<S: Terms>(
                 }
             }
             ValueKind::Global(id, spine) => {
-                if let Some(which) = builtin(kernel, *id) {
-                    let [Elim::App(args)] = spine.as_slice() else {
-                        return Ok(None);
-                    };
-                    return Ok(match compute(kernel, which, args)? {
+                // A builtin with more waiting on it than its arguments, a
+                // `match` on what it computes among them, is read by `whnf`
+                // below, which computes it and runs the rest on the number.
+                if let Some(which) = builtin(kernel, *id)
+                    && let [Elim::App(args)] = spine.as_slice()
+                {
+                    let computed = compute(kernel, which, args)?;
+                    if let Some(computed) = &computed {
+                        at.keep_normal(computed);
+                    }
+                    return Ok(match computed {
                         Some(computed) => match computed.kind() {
                             ValueKind::Nat(number) => Some(number + peeled),
                             _ => None,
@@ -2460,6 +2500,12 @@ pub fn machine<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Machine
                         | FloatOp::Copysign
                         | FloatOp::ToInteger
                         | FloatOp::FromInteger
+                        | FloatOp::Sum
+                        | FloatOp::Difference
+                        | FloatOp::Product
+                        | FloatOp::Quotient
+                        | FloatOp::SquareRoot
+                        | FloatOp::FusedMultiplyAdd
                 )
             })
             .map(Machine::Float)

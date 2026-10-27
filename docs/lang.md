@@ -1802,6 +1802,15 @@ unrefined. The types in scope keep `e`: the hypothesis below covers them.
 Inside the branch the binding is not unfolded: its value there is the
 constructor.
 
+A name bound to a value is that value (section 2.7), so in a branch on the
+name the value it was bound to is the constructor too. After `B = n;` the
+branch `.Succ(b1)` of `match B` has `B` and `n` as `.Succ(b1)`, and after `B
+= pair(n).bottom;` it has `B` and `pair(n).bottom` so. This holds in the
+whole context: a type that named `B` before the `match` reads the
+constructor in the branch, and `P(B)` and `P(pair(n).bottom)` are one type
+there. The binding with no name of any other expression is no such name:
+the types in scope keep `e`, as above.
+
 **A pattern on a value that is known.** A binding is its value (section
 2.7). Where the scrutinee is a binding, a name bound to a value or the
 binding with no name above, and that value computes to the constructor of
@@ -3264,10 +3273,11 @@ pub f64 = Float(.Double);
 A float is its bits. `bits_of(x)` is the number they spell, a `Nat` below
 `pow2` of the width, and exists only in erased positions, as `nat(x)` does.
 Every operation states its result over the bits of its operands, with
-functions of `Nat` and of `Int`; none reads a float as a real number. There is
-no literal syntax: a float literal is the float `from_bits` gives of an
-integer literal, `from_bits(bits = 4607182418800017408, precision =
-.Double).x`, which is 1.0, and it is a value form (section 2.15).
+functions of `Nat` and of `Int`; the arithmetic reads a finite float as the
+rational it is, and rounds a rational to bits (below). A float literal,
+`1.0`, is the float `from_bits` gives of the integer literal of its bits,
+`from_bits(bits = 4607182418800017408, precision = .Double).x`, and it is a
+value form (sections 2.11, 2.15).
 
 The bits are three fields, from the top: the sign, one bit; the exponent,
 `exponent_bits` of them, 8 or 11; the fraction, `fraction_bits` of them, 23
@@ -3309,8 +3319,70 @@ it, and the value rounded towards zero of any other. `rounded` is the bits of
 the float nearest the integer, a tie to the one whose last digit is even:
 every integer type converts with no overflow. `to_integer` takes the sign and
 the width of the integer it gives as keys after the precision, and
-`from_integer` the precision after the sign and the width of `n`. There is no
-other operation on floats.
+`from_integer` the precision after the sign and the width of `n`.
+
+**The value of a float.** A finite float, `Finite(p, b)`, an exponent below
+all ones, is the rational `m * 2^e`: its significand with its sign, over or
+times the power of two that places its point. `value_top(p, b)` is that
+numerator, an `Int`, and `value_bottom(p, b)` that denominator, a power of
+two; `value(p, b)` is the `Rat` of the two. `value` forgets the sign of a
+zero, so what a statement says of -0.0 it says over the bits. Of an infinity
+and of a NaN `value` is a number of no meaning: a statement about one owes
+`Finite`.
+
+**The rounding.** `round(p, mode, x)` is the bits of the float the rational
+`x` rounds to, with `mode` a `Mode`: `.Nearest`, a tie to the one whose last
+digit is even, `.Down`, `.Up` or `.TowardZero`. `round_fraction(p, mode, n,
+d)` is the same of `n / d`, with `n` an `Int` and `d` above zero, and `round`
+is it of the numerator and the denominator of `x`. Zero is +0.0, and the
+sign of any other result is that of `x`. `floor_log2(n, d)` places the
+highest digit of `n / d`, `field_of` gives the exponent field, at least 1,
+so that a number below the normal ones keeps the digits of the lowest
+subnormal one, and `round_magnitude` keeps `fraction_bits + 1` digits from
+there, the rest deciding the last as the mode says (`round_increment`). A
+rounding up that carries makes the exponent one more by the sum, and a
+result past the largest finite float is an infinity, or the largest finite
+float where the mode rounds towards zero (`overflow`). Each of them computes:
+on literals the checker and the kernel evaluate it, as they do the functions
+of `Nat`.
+
+**Arithmetic.** Each operation is one instruction or intrinsic of LLVM, owes
+nothing, and gives `(result, same)` with `same: Gives(p, outcome,
+b(result))`. An `Outcome` is `.Bits(n)`, and `Gives` is then `Eq(b(result),
+n)`, or `.Nan`, and `Gives` is then `Eq(class_of(p, b(result)), .Nan)`: any
+NaN.
+
+| Extern | Its outcome |
+|---|---|
+| `sum(a, b)` | `sum_outcome(p, b(a), b(b))` |
+| `difference(a, b)` | `difference_outcome(p, b(a), b(b))`, the sum with the sign bit of `b` flipped |
+| `product(a, b)` | `product_outcome(p, b(a), b(b))` |
+| `quotient(a, b)` | `quotient_outcome(p, b(a), b(b))` |
+| `square_root(x)` | `root_outcome(p, b(x))` |
+| `fused_multiply_add(a, b, c)` | `fused_outcome(p, b(a), b(b), b(c))`, `a * b + c` rounded once |
+
+Each outcome is IEEE-754's in its default environment. Of finite operands
+the exact result is a fraction of their numerators and denominators, and
+`nearest(p, sign, n, d)` rounds it to the nearest, or gives the zero of the
+sign bit `sign` where it is zero: of a sum the sign of two -0.0, and +0.0 of
+any other exact zero; of a product and a quotient the xor of the two signs;
+of a fused multiply-add -0.0 where the product and `c` are both -0.0. A NaN
+operand gives a NaN, and so do an infinity less an infinity, zero times an
+infinity, zero by zero, an infinity by an infinity, and the root of a number
+below zero. An infinity otherwise gives an infinity, of the xor of the signs
+in a product or a quotient; a number by zero is an infinity, and a number by
+an infinity a zero. The root of a zero is that zero, of +infinity itself,
+and of a finite float above zero `root_bits(p, b)`: its significand shifted
+to an integer `X` of `2 * fraction_bits + 1` or `+ 2` digits, `isqrt` of
+it, and one more where `X` less its square is past the root. A root of an
+integer is never a half, so it has no tie. Which NaN a NaN outcome is, its
+sign and its payload, is not said: the targets differ in it.
+
+On literals whose outcome is `.Bits(n)`, each operation computes, and gives
+the literal of `n` with its equation (section 2.15). One whose outcome is
+`.Nan` stays as it is written: no literal stands for a NaN whose bits the
+target chooses, so a `const` of it is stuck (LUS2029), and a program that
+wants a NaN writes its bits, `from_bits`.
 
 **Parts.** `Part` is the positive rationals, a type of class `0` of
 `memory.lus` that is data: the continued fraction of the rational, so that each
@@ -3347,6 +3419,42 @@ access says what it gives: any part reads, and part 1 writes, moves out and
 ends the cell. What a request takes of the parts in scope, how parts are split
 and joined, and what the checker knows of the parts it holds are in section
 4.6.
+
+**Rationals.** `Rat` is the rationals of either sign, a type of class `0` of
+`rationals.lus`, which a program reaches by a path, `std.rationals`. It is
+data, as `Part` is: zero, or a part with a sign.
+
+```
+pub Rat = 0 type { pub Zero, pub Pos(part: Part), pub Neg(part: Part) };
+```
+
+So each rational has one spelling, and two equal rationals are one value:
+`Eq(x, y)` between two rationals is an equation of terms, with no relation of
+equivalence beside it. `Nat`, `Int` and `Rat` are a tower: `.NonNeg(n)` is the
+integer of a natural number, and `int_rat(n)` the rational of an integer. The
+functions read a rational as a fraction in lowest terms, the numerator
+`rat_top(x)`, an `Int` that carries the sign, over the denominator
+`rat_bottom(x)`, a `Nat` above zero, and give their result in its spelling by
+`rat_fraction(top, bottom)`:
+
+| | |
+|---|---|
+| `rat_add(x, y)`, `rat_sub(x, y)`, `rat_mul(x, y)` | the sum, the difference and the product |
+| `rat_neg(x)`, `rat_abs(x)` | the negation and the magnitude |
+| `rat_inverse(x)`, `rat_div(x, y)` | `1 / x` and `x / y`; both are `0` where the divisor is zero, as `div` is |
+| `RatLe(x, y)`, `RatLt(x, y)` | the orders, of class `0`, by cross products over `Int` |
+
+A hole does not decide an equation or an order between rationals: 3.1 has no
+sort for them. A proof names the laws of `rationals.lus`: `rat_fraction` reads
+only the ratio of its two numbers (`rat_fraction_eq`, `rat_fraction_scale`),
+each function and order reads a fraction as the rational it is
+(`rat_add_fraction`, `rat_mul_fraction`, `rat_le_fraction` and its converse),
+the sum and the product are commutative and associative with `0` and `1`, a
+rational and its negation sum to `0`, the product distributes over the sum, a
+nonzero rational times its inverse is `1`, and the order is total
+(`rat_le_dec`, `rat_not_le`), transitive and antisymmetric, and kept by a sum
+and by a product with a rational at or above zero. Each is proved in the file,
+from the laws of `Nat` and `Int` of the prelude.
 
 **One address at another type.** An address is one word, whatever it points
 to (section 5). `retype` of `memory.lus` says so: the same address at another
@@ -3586,7 +3694,7 @@ program, in the order they are declared. Everything else of this section is an
 ### 2.11 Literals
 
 A decimal literal is typed by the expected type: `Nat`, `Int`, an integer type
-whose sign and width are closed, or a `Part` (below). A literal that does not
+whose sign and width are closed, a float type, or a `Part` (below). A literal that does not
 fit its integer type is an error (LUS2015). No integer type is the default:
 a literal that nothing gives a type is LUS2002, "cannot infer". A literal whose
 type is an unknown where it stands waits for the end of its definition, as any
@@ -3794,6 +3902,24 @@ pub extern convert_wrap: function (
   the width of the target, or extended to it by the sign of the source. Its
   value is that of the source modulo `pow2` of the width.
 
+**Floats.** A literal with a point, a digit on each side of it, or an
+exponent, `e` or `E` and a decimal number with a sign or none, is a float
+literal: `2.0`, `1.5`, `-0.25`, `6.02e23`, `1e-9`. Its type is `f32` or
+`f64`, by the expected type, or `Float(precision)` with the precision a key,
+which makes it one literal for each value of the key, as an integer literal
+is of a sign or a width. It is the float nearest the decimal number it
+writes, a tie to the one whose last digit is even, and an infinity past the
+largest finite float, as IEEE-754 says of a conversion from decimal, so
+`0.1` is the `f64` of bits `4591870180066957722`, and `-0.0` has the sign
+bit set. It stands as `from_bits(bits = n, precision = p).x` of those bits,
+a value form (section 2.15), so the kernel reads a float literal as it
+reads `from_bits` of an integer literal, and nothing of the decimal. A
+literal with no point and no exponent is no float: where a float is
+expected, `2` is a type error, and `2.0` is the literal. A float literal
+where no float is expected is a type error too, and one whose type nothing
+gives is LUS2002, "cannot infer", as an integer literal is. A number right
+after a `.` is never a fraction: `pair.0.1` is a path.
+
 **Parts.** Where a `Part` is expected, `1` and `m/n`, with `m` and `n` two
 numbers that are not zero, are literals. `m/n` there is one literal and no
 operator, so it stands in a type (section 2.10). A zero in either place is an
@@ -3906,10 +4032,12 @@ refutation.
 
 ### 2.12 Operators
 
-Operators exist for machine integers, and `==` for two addresses. The table is
-fixed: no user type can use them and there is no overloading, so an operator is
-never a hidden call. Each one is sugar for an extern of `machine.lus`, and each
-of those is one instruction (section 5). How they bind is section 2.1.
+Operators exist for the numbers of the machine, the eight integer types and
+the two float types, and `==` for two addresses. The table is fixed: no user
+type can use them and there is no overloading, so an operator is never a
+hidden call. Each one is sugar for an extern of `machine.lus` or of
+`floats.lus`, and each of those is one instruction (section 5). How they bind
+is section 2.1.
 
 An operator takes two operands of one integer type, and it takes their sign and
 their width: the keys of its extern are found from the type of an operand, and
@@ -3955,6 +4083,21 @@ is a lemma.
 
 `*` is a mark where an operand starts and the product after an operand (section
 2.1). There is no unary minus (section 2.11).
+
+**Floats.** On two operands of one float type, `+`, `-`, `*` and `/` are
+`sum`, `difference`, `product` and `quotient` of `floats.lus`, and `<` and
+`==` are `less` and `equal`. The precision is the key of each, found from the
+type of an operand as the sign and the width are of an integer, and an
+operand with no type of its own, a float literal, takes the type of the
+other: `{ a + b } / 2.0`. None of them owes anything: each rounds, and is
+always defined (section 2.10). An arithmetic operator leaves its `Gives`
+fact as an operator on integers leaves its `Is`: of literals it computes, so
+`const { 1.0 / 2.0 }` is 0.5 with its equation. `<` and `==` give a
+`Dec(Before(a, b))` and a `Dec(Same(a, b))`, each `.No` where either is a
+NaN. `%`, `&`, `|`, `^`, `<<` and `>>` take integers alone: on a float they
+are a type error. `fused_multiply_add` and `square_root` are called by
+name, and no operator stands for one: `a * b + c` is a product and a sum,
+two roundings, never one fused.
 
 **Addresses.** `a == b` on two `Ref(T)` compares their numbers. Its value is a
 `Dec(Eq(address(at = a), address(at = b)))`, never a `Dec(Eq(a, b))`: two
@@ -9943,7 +10086,13 @@ definition and every tracked function. After that:
     integer, which round towards zero, saturate, and give zero of a NaN
     where a plain `fptosi` gives poison; and `from_integer` `sitofp` or
     `uitofp` by the sign of the integer, which round to the nearest, ties
-    to even, in the default environment of LLVM. Of
+    to even, in the default environment of LLVM; `sum`, `difference`,
+    `product` and `quotient` `fadd`, `fsub`, `fmul` and `fdiv`, and
+    `square_root` and `fused_multiply_add` `llvm.sqrt` and `llvm.fma`, each
+    correctly rounded where its result is no NaN. No instruction has a
+    flag, so LLVM fuses no product into a sum, reorders nothing and keeps
+    every bit, and the build tells the code generator to fuse nothing
+    either: a fused multiply-add is where the program names one. Of
     `memory.lus` it has the loads and stores above;
     `eq_ref`, a comparison of two words; `address`, which is `ptrtoaddr`
     where the LLVM in use has it and `ptrtoint` where it has not, the same

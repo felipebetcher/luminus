@@ -1307,6 +1307,7 @@ fn quote_match<V: Vars, S: Sink>(
             motive,
             branches: range,
             default,
+            on_a_binding: data.on_a_binding,
         },
     );
     Ok(sink.term(cx, Term::Match(made)))

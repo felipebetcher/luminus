@@ -1,0 +1,12 @@
+hole compiler/tests/holes/ok/a_branch_on_a_binding_reads_the_binding_as_its_constructor/main.lus:20:32
+  goal Lt(pair(n).bottom, add(pair(n).bottom, 1))
+  decided
+hole compiler/tests/holes/ok/a_branch_on_a_binding_reads_the_binding_as_its_constructor/main.lus:24:53
+  goal Eq(add(pair(n).bottom, 1), Succ(Succ(b1)))
+  hypothesis before: Lt(pair(n).bottom, add(pair(n).bottom, 1))
+  hypothesis the hypothesis of the branch `.Succ(b1)` at line 23: Eq(pair(n).bottom, Succ(b1))
+  decided
+hole compiler/tests/holes/ok/a_branch_on_a_binding_reads_the_binding_as_its_constructor/main.lus:36:53
+  goal Eq(add(n, 1), Succ(Succ(b1)))
+  hypothesis the hypothesis of the branch `.Succ(b1)` at line 35: Eq(n, Succ(b1))
+  decided

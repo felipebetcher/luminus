@@ -32,7 +32,7 @@ use crate::eval::{
 };
 use crate::value::few;
 use crate::value::{Closure, Elim, Env, Telescope, Value, ValueKind};
-use crate::{Kernel, Refusal, Why};
+use crate::{Kernel, Refusal, Why, bound};
 
 /// True when `left` and `right`, under `depth` variables, are convertible.
 /// It refuses only when a limit is reached (`Why::Limit`) or evaluation
@@ -124,6 +124,35 @@ fn compare<S: Terms>(
 }
 
 fn compare_values<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: &Value,
+    right: &Value,
+    mode: Mode,
+) -> Result<Answer, Refusal> {
+    let found = compare_forms(kernel, depth, left, right, mode)?;
+    if found != Answer::Different
+        || kernel.cache.bound_values.is_empty()
+        || kernel.cache.reading_bound
+    {
+        return Ok(found);
+    }
+    // Inside a branch that refines a binding, the value it was bound to is
+    // the constructor too: the binding is its value, and it is its
+    // constructor there (`lang.md` 2.6, 2.7). The core writes a binding as
+    // its value wherever a type names it, so the two meet here.
+    let read_left = bound::read(kernel, depth, left)?;
+    let read_right = bound::read(kernel, depth, right)?;
+    if read_left.is_none() && read_right.is_none() {
+        return Ok(found);
+    }
+    let left = read_left.unwrap_or_else(|| left.clone());
+    let right = read_right.unwrap_or_else(|| right.clone());
+    compare(kernel, depth, &left, &right, mode)
+}
+
+/// [`compare_values`], with every value read as it is.
+fn compare_forms<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
     left: &Value,

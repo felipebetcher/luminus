@@ -848,7 +848,7 @@ version is an error. Apple's `clang` numbers itself, so its LLVM is not
 known: the build goes on with a warning.
 
 The command line has no shell:
-`clang -O2 -Wno-override-module [-target TRIPLE] [-c | -pthread] -o OUT OUT.ll [LINK]...`.
+`clang -O2 -Wno-override-module -ffp-contract=off [-target TRIPLE] [-c | -pthread] -o OUT OUT.ll [LINK]...`.
 `LINK` is what the command was given to link, `-l NAME`, `-L DIR` and the
 paths of C files, objects and static libraries, in the order given; an
 object file links nothing, so a build for another machine leaves them out.

@@ -1,6 +1,7 @@
 (** What each lemma of the tables of [README.md] stands on. A build prints,
     for each of them, "Closed under the global context": nothing is
-    assumed, and no proof is left open. *)
+    assumed, and no proof is left open; but for the arithmetic of floats,
+    which stands on the axioms of the real numbers of Rocq's library. *)
 
 From luminus Require Import instructions heap frozen builtin adequacy example.
 
@@ -329,6 +330,16 @@ Print Assumptions floats.less_equal_spec.
 Print Assumptions floats.equal_spec.
 Print Assumptions floats.to_integer_spec.
 Print Assumptions floats.from_integer_spec.
+
+(** The arithmetic of floats against Flocq. Each rests on the axioms of the
+    real numbers of Rocq's library, as Flocq does. *)
+From luminus Require rounding.
+Print Assumptions rounding.sum_outcome_spec.
+Print Assumptions rounding.difference_outcome_spec.
+Print Assumptions rounding.product_outcome_spec.
+Print Assumptions rounding.quotient_outcome_spec.
+Print Assumptions rounding.fused_outcome_spec.
+Print Assumptions rounding.root_outcome_spec.
 
 (** The bytes of an integer, of [std/bytes.lus]. *)
 Print Assumptions widths.nat_low_byte.

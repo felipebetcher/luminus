@@ -535,6 +535,18 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
                 let _ = write!(out, ", {}", value_text(*b));
             }
         }
+        Op::FloatArith { op, ty, a, b, c } => {
+            let _ = write!(
+                out,
+                "farith {} {} {}",
+                op.text(),
+                ty_text(program, *ty),
+                value_text(*a)
+            );
+            for more in [b, c].into_iter().flatten() {
+                let _ = write!(out, ", {}", value_text(*more));
+            }
+        }
         Op::FloatTest { test, ty, a, dec } => {
             let _ = write!(
                 out,

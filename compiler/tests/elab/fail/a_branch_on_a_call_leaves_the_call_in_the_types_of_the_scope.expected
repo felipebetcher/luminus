@@ -1,0 +1,8 @@
+error[LUS2001]: type mismatch: expected `P(pair(n).bottom)`, found a number
+  --> compiler/tests/elab/fail/a_branch_on_a_call_leaves_the_call_in_the_types_of_the_scope/main.lus:25:42
+   |
+25 |         .Succ(b1) { take(pair(n).bottom, 3) }   //~ ERROR LUS2001
+   |                                          ^
+   = expected: P(pair(n).bottom)
+   = found: a number
+1 error

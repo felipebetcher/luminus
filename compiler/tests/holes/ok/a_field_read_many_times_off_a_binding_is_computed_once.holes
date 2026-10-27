@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/a_field_read_many_times_off_a_binding_is_computed_once/main.lus:15:71
+  goal Eq(rounded(NonNeg(832040), 514229), 4609965796441446119)
+  decided

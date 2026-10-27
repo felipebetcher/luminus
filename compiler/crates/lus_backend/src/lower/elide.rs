@@ -350,6 +350,12 @@ fn operands_mut(op: &mut Op) -> Vec<&mut ValueId> {
             all.extend(b.as_mut());
             all
         }
+        Op::FloatArith { a, b, c, .. } => {
+            let mut all = vec![a];
+            all.extend(b.as_mut());
+            all.extend(c.as_mut());
+            all
+        }
         Op::IntWide { a, b, carry, .. } => {
             let mut all = vec![a, b];
             all.extend(carry.as_mut());

@@ -1,0 +1,45 @@
+// A name bound to a value is that value (lang.md 2.7), and in a branch of a
+// `match` on the name it is the constructor of the branch (2.6): so is the
+// value it was bound to. A type that names the binding, written before the
+// `match` or inside the branch, reads the constructor there.
+
+P = function (k: Nat) -> Type {
+    match k {
+        .Zero { u8 }
+        .Succ(j) { Nat }
+    }
+};
+
+take = function (k: Nat, v: P(k)) -> Nat { 0 };
+
+pair = function (n: Nat) -> (top: Nat, bottom: Nat) {
+    match n {
+        .Zero { (1, 0) }
+        .Succ(m) { (m, n) }
+    }
+};
+
+// The binding is a parameter.
+named = function (n: Nat) -> Nat {
+    B = n;
+    match B {
+        .Zero { 0 }
+        .Succ(b1) { take(B, 3) }
+    }
+};
+
+// The binding is a call stuck on a parameter, and a type names it before the
+// `match`. The hole reads the binding as its value, with the hypothesis of
+// the branch.
+stuck = function (n: Nat, x: P(pair(n).bottom)) -> Nat {
+    B = pair(n).bottom;
+    y: P(B) = x;
+    match B {
+        .Zero { 0 }
+        .Succ(b1) {
+            z: Nat = y;
+            below: Lt(b1, B) = _;
+            take(B, z)
+        }
+    }
+};

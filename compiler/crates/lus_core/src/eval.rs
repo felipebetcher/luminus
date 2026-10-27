@@ -39,6 +39,13 @@ struct Def {
     /// The number this definition was pushed with. No two pushes of a run
     /// share one, so it tells this definition from another at the same place.
     number: u64,
+    /// For a binding glued to its value, the address of that value's cell:
+    /// the glue reads this definition and no other. A glued value can
+    /// outlive its binding, and its level then names another variable.
+    glue: Option<usize>,
+    /// For a binding a branch defines as its constructor, the value it was
+    /// bound to, which computes to no constructor, in weak head normal form.
+    bound: Option<Value>,
 }
 
 /// What a cached value rests on: one local definition, by its place on the
@@ -320,7 +327,75 @@ impl Cx {
             level,
             value,
             number,
+            glue: None,
+            bound: None,
         });
+    }
+
+    /// Gives the binding glued to its value by `glue`, the cell of that
+    /// value, the constructor `value` while a branch on it is typed. A value
+    /// that read the binding reads the constructor there (`lang.md` 2.6).
+    pub fn push_glued_def(&mut self, level: Lvl, value: Value, glue: usize) {
+        self.push_def(level, value);
+        if let Some(def) = self.defs.last_mut() {
+            def.glue = Some(glue);
+        }
+    }
+
+    /// Marks the innermost definition as one a branch gave a binding whose
+    /// value, `bound`, computes to no constructor. A binding is its value,
+    /// so that value is the constructor there too, and conversion reads it
+    /// so (`lang.md` 2.6, 2.7).
+    pub fn bind_innermost(&mut self, bound: Value) {
+        if let Some(def) = self.defs.last_mut() {
+            def.bound = Some(bound);
+        }
+    }
+
+    /// What the binding at `level` glued by `glue` is defined as, the
+    /// innermost definition first.
+    pub fn glued_def(&self, level: Lvl, glue: usize) -> Option<&Value> {
+        self.ask_defs();
+        let found = self
+            .defs
+            .iter()
+            .rev()
+            .find(|def| def.level == level && def.glue == Some(glue))?;
+        self.count_def_read();
+        Some(&found.value)
+    }
+
+    /// The level of each binding a branch defined, the value it was bound to
+    /// and the constructor the branch takes it to be, the innermost first.
+    pub fn bound_values(&self) -> impl Iterator<Item = (Lvl, &Value, &Value)> {
+        self.defs.iter().rev().filter_map(|def| {
+            def.bound
+                .as_ref()
+                .map(|bound| (def.level, bound, &def.value))
+        })
+    }
+
+    /// The local definitions in force, less those a branch gave a binding
+    /// whose value computes to no constructor: what reads that binding as
+    /// its value puts these in force. Each one kept has the number it was
+    /// pushed with, so a cached value is read under these only where every
+    /// definition below it is the same.
+    pub fn defs_as_values(&self) -> SavedDefs {
+        self.ask_defs();
+        SavedDefs {
+            defs: self
+                .defs
+                .iter()
+                .filter(|def| def.bound.is_none())
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// Whether a branch defined a binding whose value computes to no
+    /// constructor.
+    pub fn has_bound_values(&self) -> bool {
+        self.defs.iter().any(|def| def.bound.is_some())
     }
 
     /// Takes the innermost local definition back off.
@@ -898,18 +973,88 @@ fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, C
             glued @ Value::Unfold(UnfoldHead::Global(_), _, _) if glued_constant(&glued) => {
                 current = force_at(cx, glued, step)?;
             }
-            Value::Unfold(UnfoldHead::Global(id), spine, _) => {
+            Value::Unfold(UnfoldHead::Global(id), spine, glued) => {
                 let [Elim::App(args)] = spine.as_slice() else {
                     return Ok(None);
                 };
-                return Ok(match builtin_call(cx, id, args, step)? {
-                    Some(Value::Nat(number)) => Some(nat::add(&number, &layers)),
-                    _ => None,
-                });
+                match builtin_call(cx, id, args, step)? {
+                    Some(Value::Nat(number)) => return Ok(Some(nat::add(&number, &layers))),
+                    Some(_) => return Ok(None),
+                    // A function the checker knows by name is not run: the
+                    // body of `add` counts in unary.
+                    None if cx.known_of(id).is_some() => return Ok(None),
+                    None if !args_closed(cx, args, step)? => return Ok(None),
+                    None => {}
+                }
+                // Any other call is read by what it computes to, a function
+                // of the program on closed arguments (`lang.md` 3.1): its
+                // body runs, and what it gives is read again. A call stuck
+                // on what is not closed is no number.
+                let unfolded = force_at(
+                    cx,
+                    Value::Unfold(UnfoldHead::Global(id), spine, glued),
+                    step,
+                )?;
+                if matches!(unfolded, Value::Unfold(UnfoldHead::Global(_), _, _)) {
+                    return Ok(None);
+                }
+                current = unfolded;
+            }
+            // `self` of a definition, a loop or a local function, on closed
+            // arguments, is read the same way.
+            fix @ Value::Unfold(UnfoldHead::Fix(..), _, _) => {
+                let Value::Unfold(_, spine, _) = &fix else {
+                    return Ok(None);
+                };
+                let closed = match spine.as_slice() {
+                    [Elim::App(args)] => args_closed(cx, args, step)?,
+                    _ => false,
+                };
+                if !closed {
+                    return Ok(None);
+                }
+                let unfolded = force_at(cx, fix, step)?;
+                if matches!(unfolded, Value::Unfold(UnfoldHead::Fix(..), _, _)) {
+                    return Ok(None);
+                }
+                current = unfolded;
             }
             _ => return Ok(None),
         }
     }
+}
+
+/// True when every argument is closed: a number, a literal, a constructor
+/// of closed values, or a call on closed values. A call on an argument that
+/// is not closed is not run: its body would count in unary on it.
+fn args_closed(cx: &Cx, args: &[Value], depth: u32) -> Result<bool, CoreError> {
+    for arg in args {
+        if !is_closed(cx, arg, depth)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+fn is_closed(cx: &Cx, value: &Value, depth: u32) -> Result<bool, CoreError> {
+    if depth >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let step = depth.saturating_add(1);
+    Ok(
+        match force_at_with(cx, value.clone(), step, Unfolding::No)? {
+            Value::Nat(_) | Value::Integer(..) => true,
+            Value::Ctor(_, args) => args_closed(cx, &args, step)?,
+            Value::Unfold(UnfoldHead::Global(_) | UnfoldHead::Fix(..), spine, _) => {
+                match spine.as_slice() {
+                    [] => true,
+                    [Elim::App(args)] => args_closed(cx, args, step)?,
+                    _ => false,
+                }
+            }
+            _ => false,
+        },
+    )
 }
 
 /// True for a glued global with nothing applied to it.
@@ -1582,6 +1727,26 @@ fn builtin_call(
     if known == Some(Known::PreludeRem) {
         return Ok(two(cx)?.map(|(left, right)| Value::Nat(nat::rem(&left, &right))));
     }
+    // `int_diff` of two closed numbers is the integer it spells, in binary
+    // too (`lang.md` 2.11): its body peels one unit of each at a time.
+    if known == Some(Known::PreludeIntDiff) {
+        let (Some(non_neg), Some(neg)) = (
+            builtins.ctor(Known::PreludeIntCtorNonNeg),
+            builtins.ctor(Known::PreludeIntCtorNeg),
+        ) else {
+            return Ok(None);
+        };
+        return Ok(two(cx)?.map(|(left, right)| {
+            let (ctor, field) = match left >= right {
+                true => (non_neg, nat::sub(&left, &right)),
+                false => (
+                    neg,
+                    nat::sub(&nat::sub(&right, &left), &BigUint::from(1u32)),
+                ),
+            };
+            Value::Ctor(ctor, Args::from([Value::Nat(field)]))
+        }));
+    }
     if known == Some(Known::PreludeHalf) {
         let [only] = args else {
             return Ok(None);
@@ -1829,6 +1994,23 @@ fn float_call(
             let integer = crate::float::to_integer(precision, *value, target);
             pair_with_refl(cx, &result()?, literal_value(target, integer), depth)
         }
+        FloatOp::Sum
+        | FloatOp::Difference
+        | FloatOp::Product
+        | FloatOp::Quotient
+        | FloatOp::SquareRoot
+        | FloatOp::FusedMultiplyAdd => {
+            let Some((precision, bits)) = floats(cx)? else {
+                return Ok(None);
+            };
+            let Some(value) = crate::float::arithmetic(op, precision, &bits) else {
+                return Ok(None);
+            };
+            let Some(float) = float_literal(cx, precision, args.first(), value, depth)? else {
+                return Ok(None);
+            };
+            pair_with_refl(cx, &result()?, float, depth)
+        }
         FloatOp::FromInteger => {
             let (Some(key), Some(n)) = (args.get(2), args.get(3)) else {
                 return Ok(None);
@@ -1847,6 +2029,25 @@ fn float_call(
         }
         _ => Ok(None),
     }
+}
+
+/// The name of the field of the float `from_bits` gives, which a float
+/// literal projects: `x` of `from_bits(p, n).x` (`lang.md` 2.11).
+pub fn from_bits_field(cx: &Cx, precision: &Value) -> Result<Option<Name>, CoreError> {
+    let Some(from_bits) = cx.signature.builtins().global(Known::FloatsFromBits) else {
+        return Ok(None);
+    };
+    let Some(found) = crate::float::precision_at(cx, precision, 0)? else {
+        return Ok(None);
+    };
+    let args = Args::from([precision.clone(), literal_value(found.bits_type(), 0)]);
+    let Value::TupleTy(closure, _) = result_type(cx, from_bits, &args, 0)? else {
+        return Ok(None);
+    };
+    Ok(cx
+        .store
+        .telescope(closure.telescope)
+        .and_then(|binders| binders.first().map(|binder| binder.name)))
 }
 
 /// The float literal of these bits: the field `x` of `from_bits` of the
@@ -2769,7 +2970,7 @@ pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
 /// constructor a branch gave its level, or the value it was bound to
 /// (`lang.md` 2.6, 2.7).
 pub fn local_value(cx: &Cx, level: Lvl, value: &Lazy, depth: u32) -> Result<Value, CoreError> {
-    match cx.def(level) {
+    match cx.glued_def(level, value.address()) {
         Some(defined) => Ok(defined.clone()),
         None => value.get(cx, depth),
     }
@@ -2777,15 +2978,20 @@ pub fn local_value(cx: &Cx, level: Lvl, value: &Lazy, depth: u32) -> Result<Valu
 
 /// The value with the glue of a binding taken off, read as
 /// [`local_value`] says; any other value as it is. An elimination reads a
-/// binding through it, so the glue stays on the binding alone.
+/// binding through it, so the glue stays on the binding alone. A binding
+/// bound to another is glued twice, and both come off.
 pub fn see_through_local(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
-    match value {
-        Value::Unfold(UnfoldHead::Local(level), spine, work) => {
-            let found = local_value(cx, level, &work, depth)?;
-            apply_spine(cx, found, spine, depth)
+    let mut current = value;
+    let mut step = depth;
+    while let Value::Unfold(UnfoldHead::Local(level), spine, work) = current {
+        if step >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
         }
-        other => Ok(other),
+        step = step.saturating_add(1);
+        let found = local_value(cx, level, &work, step)?;
+        current = apply_spine(cx, found, spine, step)?;
     }
+    Ok(current)
 }
 
 /// The same, saying whether glued calls may be unfolded.

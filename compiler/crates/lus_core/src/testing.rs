@@ -499,6 +499,7 @@ impl Builder {
             motive,
             branches: range,
             default,
+            on_a_binding: false,
         });
         self.add(Term::Match(id))
     }

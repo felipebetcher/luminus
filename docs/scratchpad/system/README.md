@@ -299,6 +299,60 @@ arm64 and `%al` is 0 on x86-64. Settled:
 with full-word names over the symbols, `last_os_error`, the per-target
 constants; `stat` and unions untested.
 
+**Rat and float arithmetic**, on `feat/rat-floats`. `Rat` of
+`std/rationals.lus` is zero or a `Part` with a sign, so equal rationals
+are one term; its field and order laws are lemmas, proved over new laws
+of `mul`, `div`, `rem` and `int_mul` in the prelude and of `part_fraction`
+in `memory.lus`, and the model reads it as a `Qc` (`std/rationals.v`).
+`floats.lus` gives the value of a finite float as a fraction and as a
+`Rat`, `round_fraction`/`round` in four modes, and `sum`, `difference`,
+`product`, `quotient`, `square_root` and `fused_multiply_add`, each one
+LLVM instruction with no flag, owing nothing, giving `Gives` of its
+outcome: the bits, or any NaN. The checker computes literals with Rust's
+floats, the kernel with its own transcription over big integers, held
+against the library's outcome by conversion. Float literals (`2.0`,
+`1e-9`) and `+ - * / < ==` on floats landed; clang is given
+`-ffp-contract=off`. `model/theories/rounding.v` proves `value` is
+Flocq's `B2R`, `round_fraction` to the nearest Flocq's `round` with its
+bits, and each of the six outcomes the bits of Flocq's operation for any
+NaN; these rest on the real-number axioms of Rocq's library. `bench.sh`
+against c0b76d51: the compiler alone +0.02% on the old library; the new
+library adds 25.87 G to 28.37 G instructions, +9.7%, and 187 to 213 MB of
+its own checked work.
+
+Not done: the error lemmas over `Rat` in the language (the relative error,
+monotony, a representable is itself, Sterbenz, exact integer results, the
+one rounding of `fma`, the midpoint characterization of `sqrt`). The model
+holds each outcome to Flocq, where all of them are theorems, but the
+language states none yet: each needs `length_of`, `floor_log2` and the
+scale invariance of `round_fraction` proved in Luminus, over powers of two
+that 3.1 reads as atoms.
+
+Found while building:
+
+1. LUS7001 (the kernel refuses what the checker accepts): a `match` on a
+   local binding `B = above_fraction(rest).bottom`, with a hole that
+   mentions `B` passed to `fraction_frac`. Inlining the expression avoids
+   it. The same family as the two before.
+2. LUS9002 in the kernel alone: a local binding whose value is a `match`
+   on a closed `Int` (`top = match last { ... }`) is not read as a closed
+   number, so `div` on it counts in unary. The two shifts, one of them by
+   zero, avoid it.
+3. LUS9002 in the kernel alone: `round(rat_fraction(951316, 840381))`
+   through a function parameter. The cost grows as about 3 to the length of
+   the continued fraction: `above_fraction` uses its local `inner` three
+   times, and the kernel seems to recompute it. The same call on literals
+   at the top passes. The float operations compute on fractions and never
+   normalize a `Rat`, so they do not meet it.
+4. Fixed here: the checker did not run a call of a program function on
+   closed arguments inside a builtin, so `pow2(length_of(n))` unfolded
+   `pow2` in unary; `int_diff` was not computed in binary.
+5. A closed computation whose outcome is a NaN cannot run: it depends on
+   nothing (LUS2028), and a `const` of it is stuck (LUS2029). A program
+   writes a NaN by its bits.
+6. A recursion of `length_of` digit by digit is past the depth of the
+   checker at 2,000 digits; it halves the width instead, 16 steps.
+
 ## Under discussion
 
 - A later round: sweep the names inherited from C, the terse
@@ -308,8 +362,9 @@ constants; `stat` and unions untested.
 
 Carried from the rounds before, undecided:
 
-- `Part` with its laws proved in Luminus; the content of an array as a
-  list, always.
+- `Part` with its laws proved in Luminus: one spelling for each ratio is
+  proved now, and the laws of `part_sum` and `part_of` are not yet. The
+  content of an array as a list, always.
 - A typed `print`: `fmt` as a closed list of characters and the fields as
   keys; needs `Char` and types from data.
 - A variable of a thread, `thread_static`, which `errno` may need.

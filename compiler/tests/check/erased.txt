@@ -54,6 +54,20 @@ std/prelude.lus
   trailing_zeros_below: erased
   eq_succ: erased
   eq_nat: erased
+  mul_succ_right: erased
+  mul_comm: erased
+  mul_add_left: erased
+  mul_add_right: erased
+  mul_assoc: erased
+  mul_le_left: erased
+  mul_lt_left: erased
+  mul_le_cancel: erased
+  mul_eq_cancel: erased
+  mul_pos: erased
+  count_same: erased
+  div_rem: erased
+  div_unique: erased
+  div_scale: erased
   Int: erased
   int_diff: erased
   int_neg: erased
@@ -70,6 +84,28 @@ std/prelude.lus
   IntLe: erased
   IntLt: erased
   magnitude_same: erased
+  int_plus: erased
+  int_minus: erased
+  int_split: erased
+  nonneg_mul_diff: erased
+  neg_mul_diff: erased
+  int_mul_diff: erased
+  int_mul_split: erased
+  int_mul_comm: erased
+  int_mul_add: erased
+  product_split: erased
+  assoc_left: erased
+  split_product: erased
+  assoc_right: erased
+  int_mul_assoc: erased
+  int_mul_add_left: erased
+  int_mul_swap: erased
+  int_mul_right_comm: erased
+  int_mul_le: erased
+  int_mul_le_cancel: erased
+  int_mul_lt: erased
+  int_mul_lt_cancel: erased
+  int_le_dec: erased
   depth: erased
   Acc: erased
   acc_below: erased

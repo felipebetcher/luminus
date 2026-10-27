@@ -465,6 +465,11 @@ pub struct MatchData {
     /// The body of a catch-all branch, under no binder. A constructor with no
     /// branch of its own takes this one.
     pub default: Option<TermId>,
+    /// True when the scrutinee is a name the program bound to a value. In
+    /// each branch the value it was bound to is the constructor too
+    /// (`lang.md` 2.6, 2.7). The binding the checker makes of a scrutinee
+    /// that is no name is not one: the types in scope keep its value.
+    pub on_a_binding: bool,
 }
 
 /// One branch of a `match`.

@@ -8,7 +8,7 @@
 //! for a NaN, and one to a float rounds to the nearest, ties to even.
 
 use super::int::{bits_of, number, range};
-use super::{FloatCompare, FloatTest, SignOp, Ty};
+use super::{FloatArith, FloatCompare, FloatTest, SignOp, Ty};
 
 /// The bit of the sign of a float type.
 fn sign_bit(ty: Ty) -> u64 {
@@ -35,6 +35,40 @@ pub fn sign(op: SignOp, ty: Ty, a: u64, b: u64) -> u64 {
         SignOp::Negate => a ^ sign,
         SignOp::Abs => a & !sign,
         SignOp::CopySign => (a & !sign) | (b & sign),
+    }
+}
+
+/// What an operation of arithmetic gives of the bits of its operands: the
+/// operation of Rust on floats of the width, which rounds as IEEE-754 says.
+/// A NaN it gives is the one of the host, as a NaN of the target is the
+/// target's (`lang.md` 2.11).
+pub fn arith(op: FloatArith, ty: Ty, operands: &[u64]) -> u64 {
+    let at = |i: usize| operands.get(i).copied().unwrap_or(0);
+    match ty {
+        Ty::F32 => {
+            let x = |i: usize| f32::from_bits(at(i) as u32);
+            let result = match op {
+                FloatArith::Add => x(0) + x(1),
+                FloatArith::Sub => x(0) - x(1),
+                FloatArith::Mul => x(0) * x(1),
+                FloatArith::Div => x(0) / x(1),
+                FloatArith::Sqrt => x(0).sqrt(),
+                FloatArith::Fma => x(0).mul_add(x(1), x(2)),
+            };
+            u64::from(result.to_bits())
+        }
+        _ => {
+            let x = |i: usize| f64::from_bits(at(i));
+            let result = match op {
+                FloatArith::Add => x(0) + x(1),
+                FloatArith::Sub => x(0) - x(1),
+                FloatArith::Mul => x(0) * x(1),
+                FloatArith::Div => x(0) / x(1),
+                FloatArith::Sqrt => x(0).sqrt(),
+                FloatArith::Fma => x(0).mul_add(x(1), x(2)),
+            };
+            result.to_bits()
+        }
     }
 }
 

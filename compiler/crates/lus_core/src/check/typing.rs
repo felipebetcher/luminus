@@ -1873,10 +1873,18 @@ fn open_branch(
             // variable, and a binding, whose value inside the branch is the
             // constructor. One an enclosing branch defined keeps that value.
             let refined = if binding { named } else { variable };
-            if let Some(level) = refined
-                && cx.def(level).is_none()
-            {
-                refines = Some((level, applied.clone()));
+            if let Some(level) = refined {
+                let glue = match binding {
+                    true => glue_of(locals.env(), level),
+                    false => None,
+                };
+                let defined = match glue {
+                    Some(glue) => cx.glued_def(level, glue).is_some(),
+                    None => cx.def(level).is_some(),
+                };
+                if !defined {
+                    refines = Some((level, applied.clone(), glue));
+                }
             }
             vec![Owed {
                 ty: subject.written.clone(),
@@ -1903,11 +1911,23 @@ fn open_branch(
         whole,
     };
     branch_hypotheses(cx, levels, locals, branch.hypotheses, owing, entered, rec)?;
-    if let Some((level, applied)) = refines {
-        cx.push_def(level, applied);
+    if let Some((level, applied, glue)) = refines {
+        match glue {
+            Some(glue) => cx.push_glued_def(level, applied, glue),
+            None => cx.push_def(level, applied),
+        }
         entered.scrutinee = Some(level);
     }
     Ok(())
+}
+
+/// The cell of the value the binding at `level` is glued to, which a
+/// definition of the binding is made for.
+pub fn glue_of(env: &Env, level: Lvl) -> Option<usize> {
+    match env.at_level(level)? {
+        Value::Unfold(UnfoldHead::Local(own), _, value) if *own == level => Some(value.address()),
+        _ => None,
+    }
 }
 
 /// A binding is its value (`lang.md` 2.7). Where the value of the binding a

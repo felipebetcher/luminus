@@ -1922,6 +1922,7 @@ pub(crate) fn with_tuple(
             motive,
             branches,
             default: None,
+            on_a_binding: false,
         });
         let taken = ctx.add(Term::Match(id), origin);
         Ok(binding(

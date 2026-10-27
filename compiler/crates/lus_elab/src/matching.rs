@@ -26,7 +26,7 @@ use std::rc::Rc;
 use lus_core::check::typing::{Locals, type_of};
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use lus_core::error::{CoreError, MAX_DEPTH};
-use lus_core::eval::{Unfolding, eval, force, force_at_with};
+use lus_core::eval::{Unfolding, eval, force, force_at_with, see_through_local};
 use lus_core::ids::{
     CtorId, GlobalId, Ix, Lvl, Mark, MatchId, MetaId, Name, Origin, TelescopeId, TermId, TypeConId,
 };
@@ -38,7 +38,7 @@ use lus_core::signature::GlobalKind;
 use lus_core::term::{
     Binder, BranchData, FixData, LetData, MatchData, Range as TermRange, Role, Term, Written,
 };
-use lus_core::value::{Closure, Env, Head, Lazy, Value};
+use lus_core::value::{Closure, Env, Head, Lazy, UnfoldHead, Value};
 use lus_core::zonk::has_unsolved_meta;
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic};
@@ -323,7 +323,25 @@ fn walk(
     // 1. The scrutinee. Its value and the type term are taken before the
     // binding, because both stand outside it.
     let env_outer = ctx.env().clone();
-    let mut outer_value = ctx.eval(subject.term)?;
+    let evaluated = ctx.eval(subject.term)?;
+    // A name a binding gave a value is glued to that value. A branch defines
+    // the name as its constructor, and the hypothesis speaks of the value
+    // (`lang.md` 2.6). A name an enclosing branch refined is no binding: it
+    // is the constructor that branch took.
+    let glued = match (ctx.cx().store().term(subject.term), &evaluated) {
+        (Some(Term::Var(ix)), Value::Unfold(UnfoldHead::Local(level), spine, value))
+            if spine.is_empty() && Lvl::of_index(ctx.depth(), ix) == Some(*level) =>
+        {
+            Some((*level, value.address()))
+        }
+        _ => None,
+    };
+    let refined_before =
+        glued.is_some_and(|(level, glue)| ctx.cx().glued_def(level, glue).is_some());
+    let mut outer_value = match refined_before {
+        true => evaluated,
+        false => see_through_local(ctx.cx(), evaluated, 0)?,
+    };
     // A variable nothing has defined, written as that variable, learns its
     // constructor in each branch, and every entry of the context that
     // mentions it with it. A name bound to it, `y = x;`, is refined as a name
@@ -336,13 +354,22 @@ fn walk(
     // A name a binding gave a value stands for that value, and so does the
     // binding the checker makes of any other scrutinee. A parameter does
     // not, nor a field of a pattern, whatever a branch said it is.
-    let named_value = match ctx.cx().store().term(subject.term) {
-        Some(Term::Var(ix)) => Lvl::of_index(ctx.depth(), ix).is_some_and(|level| {
-            !matches!(&outer_value, Value::Rigid(Head::Var(found), spine)
+    let named_value = !refined_before
+        && match ctx.cx().store().term(subject.term) {
+            Some(Term::Var(ix)) => Lvl::of_index(ctx.depth(), ix).is_some_and(|level| {
+                !matches!(&outer_value, Value::Rigid(Head::Var(found), spine)
                 if *found == level && spine.is_empty())
-        }),
-        _ => false,
-    };
+            }),
+            _ => false,
+        };
+    // A binding the checker made, of a scrutinee that is no name, is not
+    // refined: the types in scope keep its value (`lang.md` 2.6).
+    let named = glued.filter(|(level, _)| {
+        named_value
+            && ctx
+                .local_at(*level)
+                .is_some_and(|local| local.sym.is_some())
+    });
     let outer_ty = ctx.quote(&subject.ty)?;
     // The scrutinee as the source wrote it: the name of the binding of a call,
     // which a mismatch in a branch prints, and the head of the path of a field
@@ -421,6 +448,7 @@ fn walk(
         bound_name,
         learns,
         bound,
+        named,
         binding: named_value || bound.is_some(),
         inner_value,
         value: outer_value.clone(),
@@ -1020,6 +1048,10 @@ struct Shape<'a> {
     learns: Option<Lvl>,
     /// The level of the binding the checker made, when it made one.
     bound: Option<Lvl>,
+    /// The level of a name a binding gave a value, and the cell of the value
+    /// it is glued to, which each branch defines as its constructor while the
+    /// value stays as it was.
+    named: Option<(Lvl, usize)>,
     /// True when the scrutinee is a binding: a name bound to a value, or the
     /// binding the checker made. A pattern on it takes apart the value it
     /// was given (`lang.md` 2.7).
@@ -1242,6 +1274,7 @@ fn inductive(
         motive: shape.motive_term,
         branches: range,
         default: default_body,
+        on_a_binding: shape.named.is_some(),
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -1712,7 +1745,7 @@ fn branch(
             Answer::Yes => {
                 let computed = fields_of_the_value(ctx, shape, Some(ctor), &opened.values)?;
                 let refines = refines_the_name(ctx, shape);
-                let known = define_scrutinee(ctx, shape, applied.clone());
+                let known = define_scrutinee(ctx, shape, applied.clone())?;
                 let owed = Owed {
                     ty: shape.subject.ty.clone(),
                     left: shape.value.clone(),
@@ -1917,6 +1950,7 @@ pub(crate) fn open_token(
         motive,
         branches,
         default: None,
+        on_a_binding: false,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -2294,14 +2328,42 @@ fn fields_of_the_value(
 /// A `Bound` scrutinee that nothing has defined learns what this branch says
 /// it is, and the branch reads it through its own variable. One
 /// that is not a variable is the value itself.
-fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Value {
+///
+/// A name a binding gave a value is the constructor in the whole context of
+/// the branch (`lang.md` 2.6): every value that read the name reads the
+/// constructor. The value it was bound to is not refined.
+fn define_scrutinee(ctx: &mut Ctx, shape: &Shape<'_>, applied: Value) -> Elab<Value> {
+    if let Some((level, glue)) = shape.named
+        && ctx.cx().glued_def(level, glue).is_none()
+    {
+        // A binding is its value, so a value stuck on a variable is the
+        // constructor in the branch too, and conversion reads it so. A
+        // variable nothing defined is that constructor wherever it stands.
+        match ctx.force(&shape.value)? {
+            stuck @ Value::Rigid(..) => {
+                let named = match &stuck {
+                    Value::Rigid(Head::Var(named), spine) if spine.is_empty() => Some(*named),
+                    _ => None,
+                };
+                ctx.cx_mut().push_glued_def(level, applied.clone(), glue);
+                ctx.cx_mut().bind_innermost(stuck);
+                if let Some(named) = named
+                    && ctx.cx().def(named).is_none()
+                {
+                    ctx.cx_mut().push_def(named, applied.clone());
+                    ctx.cx_mut().bind_innermost(Value::var(named));
+                }
+            }
+            _ => ctx.cx_mut().push_glued_def(level, applied.clone(), glue),
+        }
+    }
     let Some(level) = shape.variable() else {
-        return applied;
+        return Ok(applied);
     };
     if ctx.cx().def(level).is_none() {
         ctx.cx_mut().push_def(level, applied);
     }
-    Value::var(level)
+    Ok(Value::var(level))
 }
 
 /// Whether the branch defines the scrutinee, a name no binding gave a value,
@@ -3263,6 +3325,7 @@ fn tuple(
         motive: shape.motive_term,
         branches: range,
         default,
+        on_a_binding: shape.named.is_some(),
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -3302,7 +3365,7 @@ fn tuple_branch(
         let applied = Value::Tuple(Lazy::ready(ty), fields);
         let computed = fields_of_the_value(ctx, shape, None, &opened.values)?;
         let refines = refines_the_name(ctx, shape);
-        let known = define_scrutinee(ctx, shape, applied.clone());
+        let known = define_scrutinee(ctx, shape, applied.clone())?;
         let expected = shape.expected(ctx, &known)?;
         let owed = Owed {
             ty: shape.subject.ty.clone(),

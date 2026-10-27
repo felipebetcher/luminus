@@ -1,8 +1,11 @@
 //! A decimal literal, which has the type its place asks for (`lang.md`
 //! 2.11): a `Nat`, an `Int`, or an integer type whose sign and width are
-//! closed. `-` right before the digits is part of the literal.
+//! closed. `-` right before the digits is part of the literal. One with a
+//! point or an exponent is a float literal: a float type, whose precision is
+//! closed or a key.
 
 use lus_core::error::CoreError;
+use lus_core::float::{Float, Precision, float_at};
 use lus_core::ids::{CtorId, Lvl, Origin, TermId};
 use lus_core::integer::{Integer, IntegerType, integer_at, keys_at};
 use lus_core::library::Known;
@@ -68,6 +71,9 @@ fn typed(
     waits: Waits,
 ) -> Elab<TermId> {
     let text = ctx.text(digits).to_string();
+    if is_float_text(&text) {
+        return float(ctx, (expr, digits, negative), expected, waits);
+    }
     let Ok(number) = text.parse::<BigUint>() else {
         return Err(ElabError::Core(CoreError::Malformed));
     };
@@ -129,6 +135,16 @@ fn typed(
                     "a literal needs an integer type whose sign and width are known, or are keys",
                 )),
             },
+            // A float is written with a point: `2.0`, and `2` is no float.
+            Integer::Other if float_at(ctx.cx(), &forced, 0)? != Float::Other => {
+                let loc = ctx.expr_loc(expr);
+                Err(ctx.takes_its_type(
+                    loc,
+                    "a literal takes its type from where it is used",
+                    &format!("an integer literal; a float literal has a point, `{text}.0`"),
+                    expected,
+                ))
+            }
             Integer::Other => {
                 let loc = ctx.expr_loc(expr);
                 Err(ctx.takes_its_type(
@@ -140,6 +156,127 @@ fn typed(
             }
         },
     }
+}
+
+/// Whether the text of a number is that of a float literal: it has a point
+/// or an exponent.
+fn is_float_text(text: &str) -> bool {
+    text.contains(['.', 'e', 'E'])
+}
+
+/// A float literal at the type it is expected at: the bits of the float of
+/// the precision nearest the decimal number it writes, a tie to the even
+/// one, as `from_bits(p, bits).x`, a value form (`lang.md` 2.11, 2.15). A
+/// precision that is a key is one literal for each of its values.
+fn float(
+    ctx: &mut Ctx,
+    (expr, digits, negative): (ExprId, Symbol, bool),
+    expected: &Value,
+    waits: Waits,
+) -> Elab<TermId> {
+    let origin = ctx.origin_of_expr(expr);
+    let forced = ctx.force(expected)?;
+    if waits == Waits::May && matches!(forced, Value::Flex(..)) {
+        return deferred(ctx, (expr, digits, negative), expected, origin);
+    }
+    let text = ctx.text(digits).to_string();
+    match float_at(ctx.cx(), &forced, 0)? {
+        Float::Closed(precision) => {
+            let written = match negative {
+                true => format!("-{text}"),
+                false => text.clone(),
+            };
+            // The parse of Rust rounds a decimal to the nearest float, a tie
+            // to the even one, and past the largest finite one to an
+            // infinity, as IEEE-754 says of a conversion from decimal.
+            let bits = match precision {
+                Precision::Single => written.parse::<f32>().map(|x| u64::from(x.to_bits())),
+                Precision::Double => written.parse::<f64>().map(f64::to_bits),
+            };
+            let Ok(bits) = bits else {
+                return Err(ElabError::Core(CoreError::Malformed));
+            };
+            float_term(ctx, precision, bits, origin)
+        }
+        Float::Open => match precision_key(ctx, &forced)? {
+            Some(level) => by_case(ctx, level, origin, expected, &mut |ctx| {
+                float(ctx, (expr, digits, negative), expected, waits)
+            }),
+            None if waits == Waits::May => {
+                deferred(ctx, (expr, digits, negative), expected, origin)
+            }
+            None => Err(ElabError::cannot_infer(
+                ctx.expr_loc(expr),
+                "a float literal needs a float type whose precision is known, or is a key",
+            )),
+        },
+        Float::Other => {
+            let loc = ctx.expr_loc(expr);
+            Err(ctx.takes_its_type(
+                loc,
+                "a float literal takes its type from where it is used",
+                "a float literal",
+                expected,
+            ))
+        }
+    }
+}
+
+/// The precision of a float type, where it is a key of the definition.
+fn precision_key(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Lvl>> {
+    let Value::Rigid(_, spine) = ctx.force(ty)? else {
+        return Ok(None);
+    };
+    let Some(lus_core::value::Elim::App(args)) = spine.first() else {
+        return Ok(None);
+    };
+    let Some(precision) = args.first() else {
+        return Ok(None);
+    };
+    match ctx.force(precision)? {
+        Value::Rigid(Head::Var(level), spine)
+            if spine.is_empty() && ctx.local_at(level).is_some_and(|local| local.key) =>
+        {
+            Ok(Some(level))
+        }
+        _ => Ok(None),
+    }
+}
+
+/// `from_bits(p, bits).x`, the float literal of these bits.
+fn float_term(ctx: &mut Ctx, precision: Precision, bits: u64, origin: Origin) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let at = Precision::ALL
+        .iter()
+        .position(|one| *one == precision)
+        .unwrap_or(0);
+    let (Some(from_bits), Some(ctor)) = (
+        builtins.global(Known::FloatsFromBits),
+        builtins.ctors(Known::PRECISIONS).get(at).copied().flatten(),
+    ) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let key = Value::Ctor(ctor, lus_core::value::Args::from(Vec::new()));
+    let Some(field) = lus_core::eval::from_bits_field(ctx.cx(), &key)? else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let head = ctx.add(Term::Global(from_bits), origin);
+    let precision = ctx.add(Term::Ctor(ctor), origin);
+    let bits = ctx.add(
+        Term::Integer(precision_bits(precision_of(at)), bits),
+        origin,
+    );
+    let args = ctx.cx_mut().store_mut().add_terms(&[precision, bits]);
+    let call = ctx.add(Term::App(head, args), origin);
+    Ok(ctx.add(Term::Proj(call, 0, field), origin))
+}
+
+fn precision_of(at: usize) -> Precision {
+    Precision::ALL.get(at).copied().unwrap_or(Precision::Double)
+}
+
+fn precision_bits(precision: Precision) -> IntegerType {
+    precision.bits_type()
 }
 
 /// An unknown that stands for the literal until the end of its definition,
@@ -256,6 +393,7 @@ fn by_case(
         motive,
         branches,
         default: None,
+        on_a_binding: false,
     });
     Ok(ctx.add(Term::Match(id), origin))
 }

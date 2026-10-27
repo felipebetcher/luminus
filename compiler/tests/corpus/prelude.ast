@@ -2868,6 +2868,1520 @@
                                     (name a1))
                                   (arg b
                                     (name b1)))))))))))))))))))
+(def (pub) mul_succ_right
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name a))
+            (arg
+              (call
+                (ctor Succ)
+                (arg
+                  (name b))))))
+        (arg
+          (call
+            (name add)
+            (arg
+              (name a))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name a))
+                (arg
+                  (name b))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name a1))))
+              (block
+                (let
+                  (name rest)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name a1))
+                    (arg
+                      (name b))))
+                (tail
+                  (hole))))))))))
+(def (pub) mul_comm
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name a))
+            (arg
+              (name b))))
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name b))
+            (arg
+              (name a))))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (hole))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name a1))))
+              (block
+                (let
+                  (name rest)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name a1))
+                    (arg
+                      (name b))))
+                (let
+                  (name step)
+                  (call
+                    (name mul_succ_right)
+                    (arg
+                      (name b))
+                    (arg
+                      (name a1))))
+                (tail
+                  (hole))))))))))
+(def (pub) mul_add_left
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder c
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name mul)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (name a))
+                (arg
+                  (name b))))
+            (arg
+              (name c))))
+        (arg
+          (call
+            (name add)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name a))
+                (arg
+                  (name c))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name b))
+                (arg
+                  (name c))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name a1))))
+              (block
+                (let
+                  (name rest)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name a1))
+                    (arg
+                      (name b))
+                    (arg
+                      (name c))))
+                (tail
+                  (hole))))))))))
+(def (pub) mul_add_right
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder c
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name a))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (name b))
+                (arg
+                  (name c))))))
+        (arg
+          (call
+            (name add)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name a))
+                (arg
+                  (name b))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name a))
+                (arg
+                  (name c))))))))
+    (body
+      (block
+        (let
+          (name one)
+          (call
+            (name mul_comm)
+            (arg
+              (name a))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (name b))
+                (arg
+                  (name c))))))
+        (let
+          (name two)
+          (call
+            (name mul_add_left)
+            (arg
+              (name b))
+            (arg
+              (name c))
+            (arg
+              (name a))))
+        (let
+          (name three)
+          (call
+            (name mul_comm)
+            (arg
+              (name b))
+            (arg
+              (name a))))
+        (let
+          (name four)
+          (call
+            (name mul_comm)
+            (arg
+              (name c))
+            (arg
+              (name a))))
+        (tail
+          (hole))))))
+(def (pub) mul_assoc
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder c
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name mul)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name a))
+                (arg
+                  (name b))))
+            (arg
+              (name c))))
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name a))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name b))
+                (arg
+                  (name c))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name a1))))
+              (block
+                (let
+                  (name rest)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name a1))
+                    (arg
+                      (name b))
+                    (arg
+                      (name c))))
+                (let
+                  (name step)
+                  (call
+                    (name mul_add_left)
+                    (arg
+                      (name b))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (name a1))
+                        (arg
+                          (name b))))
+                    (arg
+                      (name c))))
+                (tail
+                  (hole))))))))))
+(def (pub) mul_le_left
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder c
+      (type
+        (name Nat)))
+    (binder le
+      (type
+        (call
+          (name Le)
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Le)
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name a))
+            (arg
+              (name c))))
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name b))
+            (arg
+              (name c))))))
+    (body
+      (block
+        (tail
+          (match
+            (name le)
+            (branch
+              (ctor LeRefl)
+              (block
+                (tail
+                  (ctor LeRefl))))
+            (branch
+              (ctor LeStep
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (name below)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name c))
+                    (arg
+                      (name rest))))
+                (tail
+                  (hole))))))))))
+(def (pub) mul_lt_left
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder c
+      (type
+        (name Nat)))
+    (binder lt
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name c)))))
+    (result
+      (call
+        (name Lt)
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name a))
+            (arg
+              (name c))))
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name b))
+            (arg
+              (name c))))))
+    (body
+      (block
+        (let
+          (name le)
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name mul)
+                  (arg
+                    (call
+                      (ctor Succ)
+                      (arg
+                        (name a))))
+                  (arg
+                    (name c))))
+              (arg
+                (call
+                  (name mul)
+                  (arg
+                    (name b))
+                  (arg
+                    (name c))))))
+          (call
+            (name mul_le_left)
+            (arg
+              (name c))
+            (arg
+              (name lt))))
+        (tail
+          (hole))))))
+(def (pub) mul_le_cancel
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder c
+      (type
+        (name Nat)))
+    (binder le
+      (type
+        (call
+          (name Le)
+          (arg
+            (call
+              (name mul)
+              (arg
+                (name a))
+              (arg
+                (name c))))
+          (arg
+            (call
+              (name mul)
+              (arg
+                (name b))
+              (arg
+                (name c)))))))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name c)))))
+    (result
+      (call
+        (name Le)
+        (arg
+          (name a))
+        (arg
+          (name b))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (name le_zero)))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name a1))))
+              (block
+                (tail
+                  (match
+                    (name b)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (call
+                            (name absurd)))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name b1))))
+                      (block
+                        (let
+                          (name rest)
+                          (call
+                            (self_fn)
+                            (arg
+                              (name c))
+                            (arg
+                              (hole))
+                            (arg
+                              (name pos))))
+                        (tail
+                          (call
+                            (name le_succ_both)
+                            (arg
+                              (name rest))))))))))))))))
+(def (pub) mul_eq_cancel
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder c
+      (type
+        (name Nat)))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name mul)
+              (arg
+                (name a))
+              (arg
+                (name c))))
+          (arg
+            (call
+              (name mul)
+              (arg
+                (name b))
+              (arg
+                (name c)))))))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name c)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name a))
+        (arg
+          (name b))))
+    (body
+      (block
+        (let
+          (name one)
+          (type
+            (call
+              (name Le)
+              (arg
+                (name a))
+              (arg
+                (name b))))
+          (call
+            (name mul_le_cancel)
+            (arg
+              (name c))
+            (arg
+              (hole))
+            (arg
+              (name pos))))
+        (let
+          (name two)
+          (type
+            (call
+              (name Le)
+              (arg
+                (name b))
+              (arg
+                (name a))))
+          (call
+            (name mul_le_cancel)
+            (arg
+              (name c))
+            (arg
+              (hole))
+            (arg
+              (name pos))))
+        (tail
+          (hole))))))
+(def (pub) mul_pos
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder left
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name a)))))
+    (binder right
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Lt)
+        (arg
+          (number 0))
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name a))
+            (arg
+              (name b))))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (name absurd)))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name a1))))
+              (block
+                (tail
+                  (hole))))))))))
+(def count_same
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder d
+      (type
+        (name Nat)))
+    (binder q
+      (type
+        (name Nat)))
+    (binder u
+      (type
+        (name Nat)))
+    (binder within
+      (type
+        (call
+          (name Le)
+          (arg
+            (name u))
+          (arg
+            (name d)))))
+    (result
+      (tuple_type
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name add)
+                  (arg
+                    (call
+                      (name mul)
+                      (arg
+                        (call
+                          (name div_count)
+                          (arg
+                            (name a))
+                          (arg
+                            (name d))
+                          (arg
+                            (name q))
+                          (arg
+                            (name u))))
+                      (arg
+                        (call
+                          (ctor Succ)
+                          (arg
+                            (name d))))))
+                  (arg
+                    (call
+                      (name sub)
+                      (arg
+                        (name d))
+                      (arg
+                        (call
+                          (name rem_count)
+                          (arg
+                            (name a))
+                          (arg
+                            (name d))
+                          (arg
+                            (name u))))))))
+              (arg
+                (call
+                  (name add)
+                  (arg
+                    (call
+                      (name add)
+                      (arg
+                        (call
+                          (name mul)
+                          (arg
+                            (name q))
+                          (arg
+                            (call
+                              (ctor Succ)
+                              (arg
+                                (name d))))))
+                      (arg
+                        (call
+                          (name sub)
+                          (arg
+                            (name d))
+                          (arg
+                            (name u))))))
+                  (arg
+                    (name a)))))))
+        (binder below
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name rem_count)
+                  (arg
+                    (name a))
+                  (arg
+                    (name d))
+                  (arg
+                    (name u))))
+              (arg
+                (name d)))))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (tuple
+                    (arg
+                      (ctor Refl))
+                    (arg
+                      (name within))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name a1))))
+              (block
+                (tail
+                  (match
+                    (name u)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (let
+                          (name rest)
+                          (call
+                            (self_fn)
+                            (arg
+                              (name a1))
+                            (arg
+                              (call
+                                (ctor Succ)
+                                (arg
+                                  (name q))))
+                            (arg
+                              (ctor LeRefl))
+                            (arg d
+                              (name d))
+                            (arg u
+                              (name d))))
+                        (tail
+                          (tuple
+                            (arg
+                              (hole))
+                            (arg
+                              (path
+                                (name rest)
+                                below))))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name u1))))
+                      (block
+                        (let
+                          (name rest)
+                          (call
+                            (self_fn)
+                            (arg
+                              (name a1))
+                            (arg
+                              (name q))
+                            (arg
+                              (call
+                                (name le_of_succ_le)
+                                (arg
+                                  (name within))))))
+                        (tail
+                          (tuple
+                            (arg
+                              (hole))
+                            (arg
+                              (path
+                                (name rest)
+                                below))))))))))))))))
+(def (pub) div_rem
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name b)))))
+    (result
+      (tuple_type
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name add)
+                  (arg
+                    (call
+                      (name mul)
+                      (arg
+                        (call
+                          (name div)
+                          (arg
+                            (name a))
+                          (arg
+                            (name b))))
+                      (arg
+                        (name b))))
+                  (arg
+                    (call
+                      (name rem)
+                      (arg
+                        (name a))
+                      (arg
+                        (name b))))))
+              (arg
+                (name a)))))
+        (binder below
+          (type
+            (call
+              (name Lt)
+              (arg
+                (call
+                  (name rem)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b))))
+              (arg
+                (name b)))))))
+    (body
+      (block
+        (tail
+          (match
+            (name b)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (name absurd)))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name d))))
+              (block
+                (let
+                  (name counted)
+                  (call
+                    (name count_same)
+                    (arg
+                      (name a))
+                    (arg
+                      (number 0))
+                    (arg
+                      (ctor LeRefl))
+                    (arg d
+                      (name d))
+                    (arg u
+                      (name d))))
+                (tail
+                  (tuple
+                    (arg
+                      (hole))
+                    (arg
+                      (hole))))))))))))
+(def (pub) div_unique
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder q
+      (type
+        (name Nat)))
+    (binder r
+      (type
+        (name Nat)))
+    (binder below
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name r))
+          (arg
+            (name b)))))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name add)
+              (arg
+                (call
+                  (name mul)
+                  (arg
+                    (name q))
+                  (arg
+                    (name b))))
+              (arg
+                (name r))))
+          (arg
+            (name a)))))
+    (result
+      (tuple_type
+        (binder quotient
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name div)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b))))
+              (arg
+                (name q)))))
+        (binder remainder
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name rem)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b))))
+              (arg
+                (name r)))))))
+    (body
+      (block
+        (let
+          (name known)
+          (call
+            (name div_rem)
+            (arg
+              (name b))
+            (arg
+              (hole))
+            (arg a
+              (name a))))
+        (tail
+          (match
+            (call
+              (name sub)
+              (arg
+                (call
+                  (name div)
+                  (arg
+                    (name a))
+                  (arg
+                    (name b))))
+              (arg
+                (name q)))
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (match
+                    (call
+                      (name sub)
+                      (arg
+                        (name q))
+                      (arg
+                        (call
+                          (name div)
+                          (arg
+                            (name a))
+                          (arg
+                            (name b)))))
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (let
+                          (name quotient)
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (call
+                                  (name div)
+                                  (arg
+                                    (name a))
+                                  (arg
+                                    (name b))))
+                              (arg
+                                (name q))))
+                          (hole))
+                        (let
+                          (name product)
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name n))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name mul)
+                                        (arg
+                                          (name n))
+                                        (arg
+                                          (name b))))))))
+                            (arg
+                              (name quotient))))
+                        (tail
+                          (tuple
+                            (arg
+                              (name quotient))
+                            (arg
+                              (hole))))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name k))))
+                      (block
+                        (let
+                          (name ge)
+                          (type
+                            (call
+                              (name Le)
+                              (arg
+                                (call
+                                  (ctor Succ)
+                                  (arg
+                                    (call
+                                      (name div)
+                                      (arg
+                                        (name a))
+                                      (arg
+                                        (name b))))))
+                              (arg
+                                (name q))))
+                          (hole))
+                        (let
+                          (name more)
+                          (call
+                            (name mul_le_left)
+                            (arg
+                              (name b))
+                            (arg
+                              (name ge))))
+                        (tail
+                          (call
+                            (name absurd)))))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name k))))
+              (block
+                (let
+                  (name ge)
+                  (type
+                    (call
+                      (name Le)
+                      (arg
+                        (call
+                          (ctor Succ)
+                          (arg
+                            (name q))))
+                      (arg
+                        (call
+                          (name div)
+                          (arg
+                            (name a))
+                          (arg
+                            (name b))))))
+                  (hole))
+                (let
+                  (name more)
+                  (call
+                    (name mul_le_left)
+                    (arg
+                      (name b))
+                    (arg
+                      (name ge))))
+                (tail
+                  (call
+                    (name absurd)))))))))))
+(def (pub) div_scale
+  (function
+    (binder k
+      (type
+        (name Nat)))
+    (binder t
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder factor
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name k)))))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name b)))))
+    (result
+      (tuple_type
+        (binder quotient
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name div)
+                  (arg
+                    (call
+                      (name mul)
+                      (arg
+                        (name k))
+                      (arg
+                        (name t))))
+                  (arg
+                    (call
+                      (name mul)
+                      (arg
+                        (name k))
+                      (arg
+                        (name b))))))
+              (arg
+                (call
+                  (name div)
+                  (arg
+                    (name t))
+                  (arg
+                    (name b)))))))
+        (binder remainder
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name rem)
+                  (arg
+                    (call
+                      (name mul)
+                      (arg
+                        (name k))
+                      (arg
+                        (name t))))
+                  (arg
+                    (call
+                      (name mul)
+                      (arg
+                        (name k))
+                      (arg
+                        (name b))))))
+              (arg
+                (call
+                  (name mul)
+                  (arg
+                    (name k))
+                  (arg
+                    (call
+                      (name rem)
+                      (arg
+                        (name t))
+                      (arg
+                        (name b)))))))))))
+    (body
+      (block
+        (let
+          (name known)
+          (call
+            (name div_rem)
+            (arg
+              (name b))
+            (arg
+              (name pos))
+            (arg a
+              (name t))))
+        (let
+          (name whole)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name n))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name mul)
+                        (arg
+                          (name k))
+                        (arg
+                          (name n))))))))
+            (arg
+              (path
+                (name known)
+                same))))
+        (let
+          (name spread)
+          (call
+            (name mul_add_right)
+            (arg
+              (name k))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name div)
+                    (arg
+                      (name t))
+                    (arg
+                      (name b))))
+                (arg
+                  (name b))))
+            (arg
+              (call
+                (name rem)
+                (arg
+                  (name t))
+                (arg
+                  (name b))))))
+        (let
+          (name first)
+          (call
+            (name mul_assoc)
+            (arg
+              (call
+                (name div)
+                (arg
+                  (name t))
+                (arg
+                  (name b))))
+            (arg
+              (name k))
+            (arg
+              (name b))))
+        (let
+          (name second)
+          (call
+            (name mul_comm)
+            (arg
+              (call
+                (name div)
+                (arg
+                  (name t))
+                (arg
+                  (name b))))
+            (arg
+              (name k))))
+        (let
+          (name third)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name n))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name mul)
+                        (arg
+                          (name n))
+                        (arg
+                          (name b))))))))
+            (arg
+              (name second))))
+        (let
+          (name fourth)
+          (call
+            (name mul_assoc)
+            (arg
+              (name k))
+            (arg
+              (call
+                (name div)
+                (arg
+                  (name t))
+                (arg
+                  (name b))))
+            (arg
+              (name b))))
+        (let
+          (name small)
+          (call
+            (name mul_lt_left)
+            (arg
+              (call
+                (name rem)
+                (arg
+                  (name t))
+                (arg
+                  (name b))))
+            (arg
+              (name b))
+            (arg
+              (name k))
+            (arg
+              (path
+                (name known)
+                below))
+            (arg
+              (name factor))))
+        (let
+          (name turn_small)
+          (call
+            (name mul_comm)
+            (arg
+              (call
+                (name rem)
+                (arg
+                  (name t))
+                (arg
+                  (name b))))
+            (arg
+              (name k))))
+        (let
+          (name turn_big)
+          (call
+            (name mul_comm)
+            (arg
+              (name b))
+            (arg
+              (name k))))
+        (tail
+          (call
+            (name div_unique)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name k))
+                (arg
+                  (name b))))
+            (arg
+              (hole))
+            (arg
+              (hole))
+            (arg a
+              (call
+                (name mul)
+                (arg
+                  (name k))
+                (arg
+                  (name t))))
+            (arg q
+              (call
+                (name div)
+                (arg
+                  (name t))
+                (arg
+                  (name b))))
+            (arg r
+              (call
+                (name mul)
+                (arg
+                  (name k))
+                (arg
+                  (call
+                    (name rem)
+                    (arg
+                      (name t))
+                    (arg
+                      (name b))))))))))))
 (def (pub) Int
   (type_def
     (ctor_decl (pub) NonNeg
@@ -3832,6 +5346,3356 @@
                 (tail
                   (call
                     (name absurd)))))))))))
+(def int_plus
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor NonNeg
+                (fields
+                  (field_pat
+                    (name a))))
+              (block
+                (tail
+                  (name a))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (number 0))))))))))
+(def int_minus
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (result
+      (name Nat))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor NonNeg
+                (fields
+                  (field_pat
+                    (name a))))
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (call
+                    (ctor Succ)
+                    (arg
+                      (name p))))))))))))
+(def int_split
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_diff)
+            (arg
+              (call
+                (name int_plus)
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name int_minus)
+                (arg
+                  (name x))))))
+        (arg
+          (name x))))
+    (body
+      (block
+        (tail
+          (match
+            (name x)
+            (branch
+              (ctor NonNeg
+                (fields
+                  (field_pat
+                    (name a))))
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name p))))
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def nonneg_mul_diff
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder c
+      (type
+        (name Nat)))
+    (binder d
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name a))))
+            (arg
+              (call
+                (name int_diff)
+                (arg
+                  (name c))
+                (arg
+                  (name d))))))
+        (arg
+          (call
+            (name int_diff)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name a))
+                (arg
+                  (name c))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name a))
+                (arg
+                  (name d))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name d)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (hole))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name d1))))
+              (block
+                (tail
+                  (match
+                    (name c)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (hole))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name c1))))
+                      (block
+                        (let
+                          (name rest)
+                          (call
+                            (self_fn)
+                            (arg
+                              (name a))
+                            (arg
+                              (name c1))
+                            (arg
+                              (name d1))))
+                        (let
+                          (name up)
+                          (call
+                            (name mul_succ_right)
+                            (arg
+                              (name a))
+                            (arg
+                              (name c1))))
+                        (let
+                          (name down)
+                          (call
+                            (name mul_succ_right)
+                            (arg
+                              (name a))
+                            (arg
+                              (name d1))))
+                        (tail
+                          (hole))))))))))))))
+(def neg_mul_diff
+  (function
+    (binder b
+      (type
+        (name Nat)))
+    (binder c
+      (type
+        (name Nat)))
+    (binder d
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (call
+                (ctor Neg)
+                (arg
+                  (name b))))
+            (arg
+              (call
+                (name int_diff)
+                (arg
+                  (name c))
+                (arg
+                  (name d))))))
+        (arg
+          (call
+            (name int_diff)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (ctor Succ)
+                    (arg
+                      (name b))))
+                (arg
+                  (name d))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (ctor Succ)
+                    (arg
+                      (name b))))
+                (arg
+                  (name c))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name d)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (hole))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name d1))))
+              (block
+                (tail
+                  (match
+                    (name c)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (hole))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name c1))))
+                      (block
+                        (let
+                          (name rest)
+                          (call
+                            (self_fn)
+                            (arg
+                              (name b))
+                            (arg
+                              (name c1))
+                            (arg
+                              (name d1))))
+                        (let
+                          (name up)
+                          (call
+                            (name mul_succ_right)
+                            (arg
+                              (call
+                                (ctor Succ)
+                                (arg
+                                  (name b))))
+                            (arg
+                              (name c1))))
+                        (let
+                          (name down)
+                          (call
+                            (name mul_succ_right)
+                            (arg
+                              (call
+                                (ctor Succ)
+                                (arg
+                                  (name b))))
+                            (arg
+                              (name d1))))
+                        (tail
+                          (hole))))))))))))))
+(def (pub) int_mul_diff
+  (function
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder c
+      (type
+        (name Nat)))
+    (binder d
+      (type
+        (name Nat)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (call
+                (name int_diff)
+                (arg
+                  (name a))
+                (arg
+                  (name b))))
+            (arg
+              (call
+                (name int_diff)
+                (arg
+                  (name c))
+                (arg
+                  (name d))))))
+        (arg
+          (call
+            (name int_diff)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (name a))
+                    (arg
+                      (name c))))
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (name b))
+                    (arg
+                      (name d))))))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (name a))
+                    (arg
+                      (name d))))
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (name b))
+                    (arg
+                      (name c))))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name b)
+            (branch
+              (ctor Zero)
+              (block
+                (let
+                  (name known)
+                  (call
+                    (name nonneg_mul_diff)
+                    (arg
+                      (name a))
+                    (arg
+                      (name c))
+                    (arg
+                      (name d))))
+                (tail
+                  (hole))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name b1))))
+              (block
+                (tail
+                  (match
+                    (name a)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (let
+                          (name known)
+                          (call
+                            (name neg_mul_diff)
+                            (arg
+                              (name b1))
+                            (arg
+                              (name c))
+                            (arg
+                              (name d))))
+                        (tail
+                          (hole))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name a1))))
+                      (block
+                        (let
+                          (name rest)
+                          (call
+                            (self_fn)
+                            (arg
+                              (name a1))
+                            (arg
+                              (name b1))
+                            (arg
+                              (name c))
+                            (arg
+                              (name d))))
+                        (tail
+                          (hole))))))))))))))
+(def int_mul_split
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name x))
+            (arg
+              (name y))))
+        (arg
+          (call
+            (name int_diff)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (call
+                        (name int_plus)
+                        (arg
+                          (name x))))
+                    (arg
+                      (call
+                        (name int_plus)
+                        (arg
+                          (name y))))))
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (call
+                        (name int_minus)
+                        (arg
+                          (name x))))
+                    (arg
+                      (call
+                        (name int_minus)
+                        (arg
+                          (name y))))))))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (call
+                        (name int_plus)
+                        (arg
+                          (name x))))
+                    (arg
+                      (call
+                        (name int_minus)
+                        (arg
+                          (name y))))))
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (call
+                        (name int_minus)
+                        (arg
+                          (name x))))
+                    (arg
+                      (call
+                        (name int_plus)
+                        (arg
+                          (name y))))))))))))
+    (body
+      (block
+        (let
+          (name left)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name u))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name int_mul)
+                        (arg
+                          (name u))
+                        (arg
+                          (name y))))))))
+            (arg
+              (call
+                (name sym)
+                (arg
+                  (call
+                    (name int_split)
+                    (arg x
+                      (name x))))))))
+        (let
+          (name right)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name v))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name int_mul)
+                        (arg
+                          (call
+                            (name int_diff)
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name x))))
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name x))))))
+                        (arg
+                          (name v))))))))
+            (arg
+              (call
+                (name sym)
+                (arg
+                  (call
+                    (name int_split)
+                    (arg x
+                      (name y))))))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (name left))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (name right))
+                (arg
+                  (call
+                    (name int_mul_diff)
+                    (arg
+                      (call
+                        (name int_plus)
+                        (arg
+                          (name x))))
+                    (arg
+                      (call
+                        (name int_minus)
+                        (arg
+                          (name x))))
+                    (arg
+                      (call
+                        (name int_plus)
+                        (arg
+                          (name y))))
+                    (arg
+                      (call
+                        (name int_minus)
+                        (arg
+                          (name y))))))))))))))
+(def (pub) int_mul_comm
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name x))
+            (arg
+              (name y))))
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name y))
+            (arg
+              (name x))))))
+    (body
+      (block
+        (let
+          (name left)
+          (call
+            (name int_mul_split)
+            (arg
+              (name x))
+            (arg
+              (name y))))
+        (let
+          (name right)
+          (call
+            (name int_mul_split)
+            (arg
+              (name y))
+            (arg
+              (name x))))
+        (let
+          (name one)
+          (call
+            (name mul_comm)
+            (arg
+              (call
+                (name int_plus)
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name int_plus)
+                (arg
+                  (name y))))))
+        (let
+          (name two)
+          (call
+            (name mul_comm)
+            (arg
+              (call
+                (name int_minus)
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name int_minus)
+                (arg
+                  (name y))))))
+        (let
+          (name three)
+          (call
+            (name mul_comm)
+            (arg
+              (call
+                (name int_plus)
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name int_minus)
+                (arg
+                  (name y))))))
+        (let
+          (name four)
+          (call
+            (name mul_comm)
+            (arg
+              (call
+                (name int_minus)
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name int_plus)
+                (arg
+                  (name y))))))
+        (tail
+          (hole))))))
+(def (pub) int_mul_add
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (binder z
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name x))
+            (arg
+              (call
+                (name int_add)
+                (arg
+                  (name y))
+                (arg
+                  (name z))))))
+        (arg
+          (call
+            (name int_add)
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name x))
+                (arg
+                  (name y))))
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name x))
+                (arg
+                  (name z))))))))
+    (body
+      (block
+        (let
+          (name sx)
+          (call
+            (name int_split)
+            (arg x
+              (name x))))
+        (let
+          (name sy)
+          (call
+            (name int_split)
+            (arg x
+              (name y))))
+        (let
+          (name sz)
+          (call
+            (name int_split)
+            (arg x
+              (name z))))
+        (let
+          (name px)
+          (call
+            (name int_plus)
+            (arg
+              (name x))))
+        (let
+          (name nx)
+          (call
+            (name int_minus)
+            (arg
+              (name x))))
+        (let
+          (name py)
+          (call
+            (name int_plus)
+            (arg
+              (name y))))
+        (let
+          (name ny)
+          (call
+            (name int_minus)
+            (arg
+              (name y))))
+        (let
+          (name pz)
+          (call
+            (name int_plus)
+            (arg
+              (name z))))
+        (let
+          (name nz)
+          (call
+            (name int_minus)
+            (arg
+              (name z))))
+        (let
+          (name sum)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name int_add)
+                  (arg
+                    (name y))
+                  (arg
+                    (name z))))
+              (arg
+                (call
+                  (name int_diff)
+                  (arg
+                    (call
+                      (name add)
+                      (arg
+                        (name py))
+                      (arg
+                        (name pz))))
+                  (arg
+                    (call
+                      (name add)
+                      (arg
+                        (name ny))
+                      (arg
+                        (name nz))))))))
+          (hole))
+        (let
+          (name whole)
+          (call
+            (name trans)
+            (arg
+              (call
+                (name cong)
+                (arg
+                  (lambda
+                    (field_pat
+                      (name u))
+                    (body
+                      (block
+                        (tail
+                          (call
+                            (name int_mul)
+                            (arg
+                              (name u))
+                            (arg
+                              (call
+                                (name int_add)
+                                (arg
+                                  (name y))
+                                (arg
+                                  (name z))))))))))
+                (arg
+                  (call
+                    (name sym)
+                    (arg
+                      (name sx))))))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name v))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name int_mul)
+                                (arg
+                                  (call
+                                    (name int_diff)
+                                    (arg
+                                      (name px))
+                                    (arg
+                                      (name nx))))
+                                (arg
+                                  (name v))))))))
+                    (arg
+                      (name sum))))
+                (arg
+                  (call
+                    (name int_mul_diff)
+                    (arg
+                      (name px))
+                    (arg
+                      (name nx))
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (name py))
+                        (arg
+                          (name pz))))
+                    (arg
+                      (call
+                        (name add)
+                        (arg
+                          (name ny))
+                        (arg
+                          (name nz))))))))))
+        (let
+          (name xy)
+          (call
+            (name int_mul_split)
+            (arg
+              (name x))
+            (arg
+              (name y))))
+        (let
+          (name xz)
+          (call
+            (name int_mul_split)
+            (arg
+              (name x))
+            (arg
+              (name z))))
+        (let
+          (name one)
+          (call
+            (name mul_add_right)
+            (arg
+              (name px))
+            (arg
+              (name py))
+            (arg
+              (name pz))))
+        (let
+          (name two)
+          (call
+            (name mul_add_right)
+            (arg
+              (name nx))
+            (arg
+              (name ny))
+            (arg
+              (name nz))))
+        (let
+          (name three)
+          (call
+            (name mul_add_right)
+            (arg
+              (name px))
+            (arg
+              (name ny))
+            (arg
+              (name nz))))
+        (let
+          (name four)
+          (call
+            (name mul_add_right)
+            (arg
+              (name nx))
+            (arg
+              (name py))
+            (arg
+              (name pz))))
+        (tail
+          (hole))))))
+(def product_split
+  (function
+    (binder w
+      (type
+        (name Int)))
+    (binder z
+      (type
+        (name Int)))
+    (binder a
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder parts
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name w))
+          (arg
+            (call
+              (name int_diff)
+              (arg
+                (name a))
+              (arg
+                (name b)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name w))
+            (arg
+              (name z))))
+        (arg
+          (call
+            (name int_diff)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (name a))
+                    (arg
+                      (call
+                        (name int_plus)
+                        (arg
+                          (name z))))))
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (name b))
+                    (arg
+                      (call
+                        (name int_minus)
+                        (arg
+                          (name z))))))))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (name a))
+                    (arg
+                      (call
+                        (name int_minus)
+                        (arg
+                          (name z))))))
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (name b))
+                    (arg
+                      (call
+                        (name int_plus)
+                        (arg
+                          (name z))))))))))))
+    (body
+      (block
+        (tail
+          (call
+            (name trans)
+            (arg
+              (call
+                (name cong)
+                (arg
+                  (lambda
+                    (field_pat
+                      (name u))
+                    (body
+                      (block
+                        (tail
+                          (call
+                            (name int_mul)
+                            (arg
+                              (name u))
+                            (arg
+                              (name z))))))))
+                (arg
+                  (name parts))))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name v))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name int_mul)
+                                (arg
+                                  (call
+                                    (name int_diff)
+                                    (arg
+                                      (name a))
+                                    (arg
+                                      (name b))))
+                                (arg
+                                  (name v))))))))
+                    (arg
+                      (call
+                        (name sym)
+                        (arg
+                          (call
+                            (name int_split)
+                            (arg x
+                              (name z))))))))
+                (arg
+                  (call
+                    (name int_mul_diff)
+                    (arg
+                      (name a))
+                    (arg
+                      (name b))
+                    (arg
+                      (call
+                        (name int_plus)
+                        (arg
+                          (name z))))
+                    (arg
+                      (call
+                        (name int_minus)
+                        (arg
+                          (name z))))))))))))))
+(def assoc_left
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (binder z
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name x))
+                (arg
+                  (name y))))
+            (arg
+              (name z))))
+        (arg
+          (call
+            (name int_diff)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name x))))
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name y))))))
+                        (arg
+                          (call
+                            (name int_plus)
+                            (arg
+                              (name z))))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name x))))
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name y))))))
+                        (arg
+                          (call
+                            (name int_plus)
+                            (arg
+                              (name z))))))))
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name x))))
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name y))))))
+                        (arg
+                          (call
+                            (name int_minus)
+                            (arg
+                              (name z))))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name x))))
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name y))))))
+                        (arg
+                          (call
+                            (name int_minus)
+                            (arg
+                              (name z))))))))))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name x))))
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name y))))))
+                        (arg
+                          (call
+                            (name int_minus)
+                            (arg
+                              (name z))))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name x))))
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name y))))))
+                        (arg
+                          (call
+                            (name int_minus)
+                            (arg
+                              (name z))))))))
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name x))))
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name y))))))
+                        (arg
+                          (call
+                            (name int_plus)
+                            (arg
+                              (name z))))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name x))))
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name y))))))
+                        (arg
+                          (call
+                            (name int_plus)
+                            (arg
+                              (name z))))))))))))))
+    (body
+      (block
+        (let
+          (name A)
+          (call
+            (name add)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name y))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name y))))))))
+        (let
+          (name B)
+          (call
+            (name add)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name y))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name y))))))))
+        (let
+          (name left)
+          (call
+            (name product_split)
+            (arg
+              (name z))
+            (arg
+              (name A))
+            (arg
+              (name B))
+            (arg
+              (call
+                (name int_mul_split)
+                (arg
+                  (name x))
+                (arg
+                  (name y))))))
+        (let
+          (name l1)
+          (call
+            (name mul_add_left)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name y))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name y))))))
+            (arg
+              (call
+                (name int_plus)
+                (arg
+                  (name z))))))
+        (let
+          (name l2)
+          (call
+            (name mul_add_left)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name y))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name y))))))
+            (arg
+              (call
+                (name int_minus)
+                (arg
+                  (name z))))))
+        (let
+          (name l3)
+          (call
+            (name mul_add_left)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name y))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name y))))))
+            (arg
+              (call
+                (name int_minus)
+                (arg
+                  (name z))))))
+        (let
+          (name l4)
+          (call
+            (name mul_add_left)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name y))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name x))))
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name y))))))
+            (arg
+              (call
+                (name int_plus)
+                (arg
+                  (name z))))))
+        (tail
+          (hole))))))
+(def split_product
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder w
+      (type
+        (name Int)))
+    (binder c
+      (type
+        (name Nat)))
+    (binder d
+      (type
+        (name Nat)))
+    (binder parts
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name w))
+          (arg
+            (call
+              (name int_diff)
+              (arg
+                (name c))
+              (arg
+                (name d)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name x))
+            (arg
+              (name w))))
+        (arg
+          (call
+            (name int_diff)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (call
+                        (name int_plus)
+                        (arg
+                          (name x))))
+                    (arg
+                      (name c))))
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (call
+                        (name int_minus)
+                        (arg
+                          (name x))))
+                    (arg
+                      (name d))))))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (call
+                        (name int_plus)
+                        (arg
+                          (name x))))
+                    (arg
+                      (name d))))
+                (arg
+                  (call
+                    (name mul)
+                    (arg
+                      (call
+                        (name int_minus)
+                        (arg
+                          (name x))))
+                    (arg
+                      (name c))))))))))
+    (body
+      (block
+        (tail
+          (call
+            (name trans)
+            (arg
+              (call
+                (name cong)
+                (arg
+                  (lambda
+                    (field_pat
+                      (name v))
+                    (body
+                      (block
+                        (tail
+                          (call
+                            (name int_mul)
+                            (arg
+                              (name x))
+                            (arg
+                              (name v))))))))
+                (arg
+                  (name parts))))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name u))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name int_mul)
+                                (arg
+                                  (name u))
+                                (arg
+                                  (call
+                                    (name int_diff)
+                                    (arg
+                                      (name c))
+                                    (arg
+                                      (name d))))))))))
+                    (arg
+                      (call
+                        (name sym)
+                        (arg
+                          (call
+                            (name int_split)
+                            (arg x
+                              (name x))))))))
+                (arg
+                  (call
+                    (name int_mul_diff)
+                    (arg
+                      (call
+                        (name int_plus)
+                        (arg
+                          (name x))))
+                    (arg
+                      (call
+                        (name int_minus)
+                        (arg
+                          (name x))))
+                    (arg
+                      (name c))
+                    (arg
+                      (name d))))))))))))
+(def assoc_right
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (binder z
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name x))
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name y))
+                (arg
+                  (name z))))))
+        (arg
+          (call
+            (name int_diff)
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name int_plus)
+                            (arg
+                              (name x))))
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name y))))
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name z))))))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name int_minus)
+                            (arg
+                              (name x))))
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name y))))
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name z))))))))))
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name int_plus)
+                            (arg
+                              (name x))))
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name y))))
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name z))))))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name int_minus)
+                            (arg
+                              (name x))))
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name y))))
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name z))))))))))))
+            (arg
+              (call
+                (name add)
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name int_plus)
+                            (arg
+                              (name x))))
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name y))))
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name z))))))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name int_minus)
+                            (arg
+                              (name x))))
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name y))))
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name z))))))))))
+                (arg
+                  (call
+                    (name add)
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name int_plus)
+                            (arg
+                              (name x))))
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_minus)
+                                (arg
+                                  (name y))))
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name z))))))))
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (call
+                            (name int_minus)
+                            (arg
+                              (name x))))
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name y))))
+                            (arg
+                              (call
+                                (name int_plus)
+                                (arg
+                                  (name z))))))))))))))))
+    (body
+      (block
+        (let
+          (name C)
+          (call
+            (name add)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name y))))
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name z))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name y))))
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name z))))))))
+        (let
+          (name D)
+          (call
+            (name add)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name y))))
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name z))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name y))))
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name z))))))))
+        (let
+          (name right)
+          (call
+            (name split_product)
+            (arg
+              (name x))
+            (arg
+              (name C))
+            (arg
+              (name D))
+            (arg
+              (call
+                (name int_mul_split)
+                (arg
+                  (name y))
+                (arg
+                  (name z))))))
+        (let
+          (name r1)
+          (call
+            (name mul_add_right)
+            (arg
+              (call
+                (name int_plus)
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name y))))
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name z))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name y))))
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name z))))))))
+        (let
+          (name r2)
+          (call
+            (name mul_add_right)
+            (arg
+              (call
+                (name int_minus)
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name y))))
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name z))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name y))))
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name z))))))))
+        (let
+          (name r3)
+          (call
+            (name mul_add_right)
+            (arg
+              (call
+                (name int_plus)
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name y))))
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name z))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name y))))
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name z))))))))
+        (let
+          (name r4)
+          (call
+            (name mul_add_right)
+            (arg
+              (call
+                (name int_minus)
+                (arg
+                  (name x))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name y))))
+                (arg
+                  (call
+                    (name int_plus)
+                    (arg
+                      (name z))))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name y))))
+                (arg
+                  (call
+                    (name int_minus)
+                    (arg
+                      (name z))))))))
+        (tail
+          (hole))))))
+(def (pub) int_mul_assoc
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (binder z
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name x))
+                (arg
+                  (name y))))
+            (arg
+              (name z))))
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name x))
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name y))
+                (arg
+                  (name z))))))))
+    (body
+      (block
+        (let
+          (name px)
+          (call
+            (name int_plus)
+            (arg
+              (name x))))
+        (let
+          (name nx)
+          (call
+            (name int_minus)
+            (arg
+              (name x))))
+        (let
+          (name py)
+          (call
+            (name int_plus)
+            (arg
+              (name y))))
+        (let
+          (name ny)
+          (call
+            (name int_minus)
+            (arg
+              (name y))))
+        (let
+          (name pz)
+          (call
+            (name int_plus)
+            (arg
+              (name z))))
+        (let
+          (name nz)
+          (call
+            (name int_minus)
+            (arg
+              (name z))))
+        (let
+          (name left)
+          (call
+            (name assoc_left)
+            (arg
+              (name x))
+            (arg
+              (name y))
+            (arg
+              (name z))))
+        (let
+          (name right)
+          (call
+            (name assoc_right)
+            (arg
+              (name x))
+            (arg
+              (name y))
+            (arg
+              (name z))))
+        (let
+          (name a1)
+          (call
+            (name mul_assoc)
+            (arg
+              (name px))
+            (arg
+              (name py))
+            (arg
+              (name pz))))
+        (let
+          (name a2)
+          (call
+            (name mul_assoc)
+            (arg
+              (name nx))
+            (arg
+              (name ny))
+            (arg
+              (name pz))))
+        (let
+          (name a3)
+          (call
+            (name mul_assoc)
+            (arg
+              (name px))
+            (arg
+              (name ny))
+            (arg
+              (name nz))))
+        (let
+          (name a4)
+          (call
+            (name mul_assoc)
+            (arg
+              (name nx))
+            (arg
+              (name py))
+            (arg
+              (name nz))))
+        (let
+          (name a5)
+          (call
+            (name mul_assoc)
+            (arg
+              (name px))
+            (arg
+              (name py))
+            (arg
+              (name nz))))
+        (let
+          (name a6)
+          (call
+            (name mul_assoc)
+            (arg
+              (name nx))
+            (arg
+              (name ny))
+            (arg
+              (name nz))))
+        (let
+          (name a7)
+          (call
+            (name mul_assoc)
+            (arg
+              (name px))
+            (arg
+              (name ny))
+            (arg
+              (name pz))))
+        (let
+          (name a8)
+          (call
+            (name mul_assoc)
+            (arg
+              (name nx))
+            (arg
+              (name py))
+            (arg
+              (name pz))))
+        (tail
+          (hole))))))
+(def (pub) int_mul_add_left
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (binder z
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (call
+                (name int_add)
+                (arg
+                  (name x))
+                (arg
+                  (name y))))
+            (arg
+              (name z))))
+        (arg
+          (call
+            (name int_add)
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name x))
+                (arg
+                  (name z))))
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name y))
+                (arg
+                  (name z))))))))
+    (body
+      (block
+        (let
+          (name one)
+          (call
+            (name int_mul_comm)
+            (arg
+              (call
+                (name int_add)
+                (arg
+                  (name x))
+                (arg
+                  (name y))))
+            (arg
+              (name z))))
+        (let
+          (name two)
+          (call
+            (name int_mul_add)
+            (arg
+              (name z))
+            (arg
+              (name x))
+            (arg
+              (name y))))
+        (let
+          (name three)
+          (call
+            (name int_mul_comm)
+            (arg
+              (name z))
+            (arg
+              (name x))))
+        (let
+          (name four)
+          (call
+            (name int_mul_comm)
+            (arg
+              (name z))
+            (arg
+              (name y))))
+        (tail
+          (hole))))))
+(def (pub) int_mul_swap
+  (function
+    (binder a
+      (type
+        (name Int)))
+    (binder b
+      (type
+        (name Int)))
+    (binder c
+      (type
+        (name Int)))
+    (binder d
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name a))
+                (arg
+                  (name b))))
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name c))
+                (arg
+                  (name d))))))
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name a))
+                (arg
+                  (name c))))
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name b))
+                (arg
+                  (name d))))))))
+    (body
+      (block
+        (let
+          (name one)
+          (call
+            (name int_mul_assoc)
+            (arg
+              (name a))
+            (arg
+              (name b))
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name c))
+                (arg
+                  (name d))))))
+        (let
+          (name two)
+          (call
+            (name int_mul_assoc)
+            (arg
+              (name b))
+            (arg
+              (name c))
+            (arg
+              (name d))))
+        (let
+          (name three)
+          (call
+            (name int_mul_comm)
+            (arg
+              (name b))
+            (arg
+              (name c))))
+        (let
+          (name four)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name u))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name int_mul)
+                        (arg
+                          (name u))
+                        (arg
+                          (name d))))))))
+            (arg
+              (name three))))
+        (let
+          (name five)
+          (call
+            (name int_mul_assoc)
+            (arg
+              (name c))
+            (arg
+              (name b))
+            (arg
+              (name d))))
+        (let
+          (name six)
+          (call
+            (name int_mul_assoc)
+            (arg
+              (name a))
+            (arg
+              (name c))
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name b))
+                (arg
+                  (name d))))))
+        (let
+          (name seven)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name v))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name int_mul)
+                        (arg
+                          (name a))
+                        (arg
+                          (name v))))))))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (call
+                    (name sym)
+                    (arg
+                      (name two))))
+                (arg
+                  (call
+                    (name trans)
+                    (arg
+                      (name four))
+                    (arg
+                      (name five))))))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (name one))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (name seven))
+                (arg
+                  (call
+                    (name sym)
+                    (arg
+                      (name six))))))))))))
+(def (pub) int_mul_right_comm
+  (function
+    (binder a
+      (type
+        (name Int)))
+    (binder b
+      (type
+        (name Int)))
+    (binder c
+      (type
+        (name Int)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name a))
+                (arg
+                  (name b))))
+            (arg
+              (name c))))
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (call
+                (name int_mul)
+                (arg
+                  (name a))
+                (arg
+                  (name c))))
+            (arg
+              (name b))))))
+    (body
+      (block
+        (let
+          (name one)
+          (call
+            (name int_mul_assoc)
+            (arg
+              (name a))
+            (arg
+              (name b))
+            (arg
+              (name c))))
+        (let
+          (name two)
+          (call
+            (name cong)
+            (arg
+              (lambda
+                (field_pat
+                  (name v))
+                (body
+                  (block
+                    (tail
+                      (call
+                        (name int_mul)
+                        (arg
+                          (name a))
+                        (arg
+                          (name v))))))))
+            (arg
+              (call
+                (name int_mul_comm)
+                (arg
+                  (name b))
+                (arg
+                  (name c))))))
+        (let
+          (name three)
+          (call
+            (name int_mul_assoc)
+            (arg
+              (name a))
+            (arg
+              (name c))
+            (arg
+              (name b))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (name one))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (name two))
+                (arg
+                  (call
+                    (name sym)
+                    (arg
+                      (name three))))))))))))
+(def (pub) int_mul_le
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (binder k
+      (type
+        (name Nat)))
+    (binder le
+      (type
+        (call
+          (name IntLe)
+          (arg
+            (name x))
+          (arg
+            (name y)))))
+    (result
+      (call
+        (name IntLe)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name x))
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name k))))))
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name y))
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name k))))))))
+    (body
+      (block
+        (let
+          (name sx)
+          (call
+            (name int_mul_split)
+            (arg
+              (name x))
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name k))))))
+        (let
+          (name sy)
+          (call
+            (name int_mul_split)
+            (arg
+              (name y))
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name k))))))
+        (let
+          (name px)
+          (call
+            (name int_plus)
+            (arg
+              (name x))))
+        (let
+          (name nx)
+          (call
+            (name int_minus)
+            (arg
+              (name x))))
+        (let
+          (name py)
+          (call
+            (name int_plus)
+            (arg
+              (name y))))
+        (let
+          (name ny)
+          (call
+            (name int_minus)
+            (arg
+              (name y))))
+        (let
+          (name x_parts)
+          (call
+            (name int_split)
+            (arg x
+              (name x))))
+        (let
+          (name y_parts)
+          (call
+            (name int_split)
+            (arg x
+              (name y))))
+        (let
+          (name sums)
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name add)
+                  (arg
+                    (name px))
+                  (arg
+                    (name ny))))
+              (arg
+                (call
+                  (name add)
+                  (arg
+                    (name py))
+                  (arg
+                    (name nx))))))
+          (hole))
+        (let
+          (name scaled)
+          (call
+            (name mul_le_left)
+            (arg
+              (name k))
+            (arg
+              (name sums))))
+        (let
+          (name one)
+          (call
+            (name mul_add_left)
+            (arg
+              (name px))
+            (arg
+              (name ny))
+            (arg
+              (name k))))
+        (let
+          (name two)
+          (call
+            (name mul_add_left)
+            (arg
+              (name py))
+            (arg
+              (name nx))
+            (arg
+              (name k))))
+        (tail
+          (hole))))))
+(def (pub) int_mul_le_cancel
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (binder k
+      (type
+        (name Nat)))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name k)))))
+    (binder le
+      (type
+        (call
+          (name IntLe)
+          (arg
+            (call
+              (name int_mul)
+              (arg
+                (name x))
+              (arg
+                (call
+                  (ctor NonNeg)
+                  (arg
+                    (name k))))))
+          (arg
+            (call
+              (name int_mul)
+              (arg
+                (name y))
+              (arg
+                (call
+                  (ctor NonNeg)
+                  (arg
+                    (name k)))))))))
+    (result
+      (call
+        (name IntLe)
+        (arg
+          (name x))
+        (arg
+          (name y))))
+    (body
+      (block
+        (let
+          (name sx)
+          (call
+            (name int_mul_split)
+            (arg
+              (name x))
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name k))))))
+        (let
+          (name sy)
+          (call
+            (name int_mul_split)
+            (arg
+              (name y))
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name k))))))
+        (let
+          (name px)
+          (call
+            (name int_plus)
+            (arg
+              (name x))))
+        (let
+          (name nx)
+          (call
+            (name int_minus)
+            (arg
+              (name x))))
+        (let
+          (name py)
+          (call
+            (name int_plus)
+            (arg
+              (name y))))
+        (let
+          (name ny)
+          (call
+            (name int_minus)
+            (arg
+              (name y))))
+        (let
+          (name x_parts)
+          (call
+            (name int_split)
+            (arg x
+              (name x))))
+        (let
+          (name y_parts)
+          (call
+            (name int_split)
+            (arg x
+              (name y))))
+        (let
+          (name one)
+          (call
+            (name mul_add_left)
+            (arg
+              (name px))
+            (arg
+              (name ny))
+            (arg
+              (name k))))
+        (let
+          (name two)
+          (call
+            (name mul_add_left)
+            (arg
+              (name py))
+            (arg
+              (name nx))
+            (arg
+              (name k))))
+        (let
+          (name scaled)
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name mul)
+                  (arg
+                    (call
+                      (name add)
+                      (arg
+                        (name px))
+                      (arg
+                        (name ny))))
+                  (arg
+                    (name k))))
+              (arg
+                (call
+                  (name mul)
+                  (arg
+                    (call
+                      (name add)
+                      (arg
+                        (name py))
+                      (arg
+                        (name nx))))
+                  (arg
+                    (name k))))))
+          (hole))
+        (let
+          (name sums)
+          (call
+            (name mul_le_cancel)
+            (arg
+              (name k))
+            (arg
+              (name scaled))
+            (arg
+              (name pos))))
+        (tail
+          (hole))))))
+(def (pub) int_mul_lt
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (binder k
+      (type
+        (name Nat)))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name k)))))
+    (binder lt
+      (type
+        (call
+          (name IntLt)
+          (arg
+            (name x))
+          (arg
+            (name y)))))
+    (result
+      (call
+        (name IntLt)
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name x))
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name k))))))
+        (arg
+          (call
+            (name int_mul)
+            (arg
+              (name y))
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name k))))))))
+    (body
+      (block
+        (let
+          (name step)
+          (type
+            (call
+              (name IntLe)
+              (arg
+                (call
+                  (name int_add)
+                  (arg
+                    (name x))
+                  (arg
+                    (number 1))))
+              (arg
+                (name y))))
+          (name lt))
+        (let
+          (name scaled)
+          (call
+            (name int_mul_le)
+            (arg
+              (call
+                (name int_add)
+                (arg
+                  (name x))
+                (arg
+                  (number 1))))
+            (arg
+              (name y))
+            (arg
+              (name k))
+            (arg
+              (name step))))
+        (let
+          (name spread)
+          (call
+            (name int_mul_add_left)
+            (arg
+              (name x))
+            (arg
+              (number 1))
+            (arg
+              (call
+                (ctor NonNeg)
+                (arg
+                  (name k))))))
+        (tail
+          (hole))))))
+(def (pub) int_mul_lt_cancel
+  (function
+    (binder x
+      (type
+        (name Int)))
+    (binder y
+      (type
+        (name Int)))
+    (binder k
+      (type
+        (name Nat)))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name k)))))
+    (binder lt
+      (type
+        (call
+          (name IntLt)
+          (arg
+            (call
+              (name int_mul)
+              (arg
+                (name x))
+              (arg
+                (call
+                  (ctor NonNeg)
+                  (arg
+                    (name k))))))
+          (arg
+            (call
+              (name int_mul)
+              (arg
+                (name y))
+              (arg
+                (call
+                  (ctor NonNeg)
+                  (arg
+                    (name k)))))))))
+    (result
+      (call
+        (name IntLt)
+        (arg
+          (name x))
+        (arg
+          (name y))))
+    (body
+      (block
+        (tail
+          (match
+            (call
+              (name int_sub)
+              (arg
+                (name y))
+              (arg
+                (name x)))
+            (branch
+              (ctor NonNeg
+                (fields
+                  (field_pat
+                    (name d))))
+              (block
+                (tail
+                  (match
+                    (name d)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (let
+                          (name same)
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (name y))
+                              (arg
+                                (name x))))
+                          (hole))
+                        (let
+                          (name times)
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name u))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name int_mul)
+                                        (arg
+                                          (name u))
+                                        (arg
+                                          (call
+                                            (ctor NonNeg)
+                                            (arg
+                                              (name k))))))))))
+                            (arg
+                              (name same))))
+                        (tail
+                          (call
+                            (name absurd)))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name e))))
+                      (block
+                        (tail
+                          (hole))))))))
+            (branch
+              (ctor Neg
+                (fields
+                  (field_pat
+                    (name d))))
+              (block
+                (let
+                  (name le)
+                  (type
+                    (call
+                      (name IntLe)
+                      (arg
+                        (name y))
+                      (arg
+                        (name x))))
+                  (hole))
+                (let
+                  (name scaled)
+                  (call
+                    (name int_mul_le)
+                    (arg
+                      (name y))
+                    (arg
+                      (name x))
+                    (arg
+                      (name k))
+                    (arg
+                      (name le))))
+                (tail
+                  (call
+                    (name absurd)))))))))))
+(def (pub) int_le_dec
+  (mark 0
+    (function
+      (binder x
+        (type
+          (name Int)))
+      (binder y
+        (type
+          (name Int)))
+      (result
+        (call
+          (name Dec)
+          (arg
+            (call
+              (name IntLe)
+              (arg
+                (name x))
+              (arg
+                (name y))))))
+      (body
+        (block
+          (tail
+            (match
+              (call
+                (name int_sub)
+                (arg
+                  (name y))
+                (arg
+                  (name x)))
+              (branch
+                (ctor NonNeg
+                  (fields
+                    (field_pat
+                      (name k))))
+                (block
+                  (tail
+                    (ctor Yes))))
+              (branch
+                (ctor Neg
+                  (fields
+                    (field_pat
+                      (name k))))
+                (block
+                  (tail
+                    (call
+                      (ctor No)
+                      (arg refutation
+                        (lambda
+                          (field_pat
+                            (name le))
+                          (body
+                            (block
+                              (tail
+                                (call
+                                  (name absurd))))))))))))))))))
 (extern (pub) depth
   (type
     (function

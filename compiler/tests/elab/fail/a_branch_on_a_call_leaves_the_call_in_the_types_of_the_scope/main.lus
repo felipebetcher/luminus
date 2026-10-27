@@ -1,0 +1,27 @@
+// A scrutinee that is no name is a binding with no name (lang.md 2.6). The
+// types in scope keep the call: `pair(n).bottom` there is not the
+// constructor of the branch, and only the hypothesis of the branch says it
+// is.
+
+P = function (k: Nat) -> Type {
+    match k {
+        .Zero { u8 }
+        .Succ(j) { Nat }
+    }
+};
+
+take = function (k: Nat, v: P(k)) -> Nat { 0 };
+
+pair = function (n: Nat) -> (top: Nat, bottom: Nat) {
+    match n {
+        .Zero { (1, 0) }
+        .Succ(m) { (m, n) }
+    }
+};
+
+bad = function (n: Nat) -> Nat {
+    match pair(n).bottom {
+        .Zero { 0 }
+        .Succ(b1) { take(pair(n).bottom, 3) }   //~ ERROR LUS2001
+    }
+};

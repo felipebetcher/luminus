@@ -50,7 +50,7 @@ use std::fmt;
 use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
-    Cx, DefStamp, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with,
+    Cx, DefStamp, Unfolding, apply_at, apply_spine, close_body, eval_at, force_at, force_at_with,
     force_borrowed, repeat_of,
 };
 use crate::eval::{OpenBinder, open_telescope};
@@ -335,6 +335,7 @@ pub fn convert_at(
         path: Vec::new(),
         under: Vec::new(),
         pending: Vec::new(),
+        reading_bound: false,
     };
     let answer = run.values(At::of(at, rec), left, right)?;
     if answer.is_equal() {
@@ -420,14 +421,95 @@ struct Conversion<'a> {
     /// The `a = b` that `Sort` against `Sort` met, in order, and the use that
     /// made each. They reach the graph only through `flush`.
     pending: Vec<(LevelId, LevelId, Origin)>,
+    /// True while every value is read as it is: while it asks whether a
+    /// value is the value of a binding a branch defined.
+    reading_bound: bool,
 }
 
 impl Conversion<'_> {
     // ---- the top of the comparison -----------------------------------------
 
-    /// Whether two values are the same. Both are forced first, without
-    /// unfolding anything: the rules below decide what to unfold and when.
+    /// Whether two values are the same. Inside a branch that defines a
+    /// binding as its constructor, the value the binding was bound to is that
+    /// constructor too: a binding is its value (`lang.md` 2.6, 2.7). A type
+    /// that names the binding and one that holds its value meet here, and
+    /// where the two sides differ each is read so and compared again.
     fn values(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
+        let found = self.values_as_they_are(at, left, right)?;
+        if !matches!(found, Conv::Different { .. })
+            || self.reading_bound
+            || at.mode == ConvMode::Rigid
+            || !self.cx.has_bound_values()
+        {
+            return Ok(found);
+        }
+        let read_left = self.read_bound(at, left)?;
+        let read_right = self.read_bound(at, right)?;
+        if read_left.is_none() && read_right.is_none() {
+            return Ok(found);
+        }
+        let left = read_left.unwrap_or_else(|| left.clone());
+        let right = read_right.unwrap_or_else(|| right.clone());
+        self.values(at.deeper()?, &left, &right)
+    }
+
+    /// `value` read as the constructor of a branch, with the rest of its
+    /// spine run on it, where it is stuck on the value of a binding that
+    /// branch defined; `None` where it is not.
+    fn read_bound(&mut self, at: At, value: &Value) -> Result<Option<Value>, CoreError> {
+        let forced = force_at(self.cx, value.clone(), at.rec)?;
+        let Value::Rigid(head, spine) = &forced else {
+            return Ok(None);
+        };
+        // A comparison under no more binders than the binding stands at is
+        // in a closed scope of its own, whose variables are not the
+        // branch's.
+        let bound: Vec<(Value, Value)> = self
+            .cx
+            .bound_values()
+            .filter(|(level, _, _)| at.depth > *level)
+            .map(|(_, bound, taken)| (bound.clone(), taken.clone()))
+            .collect();
+        for (bound, taken) in bound {
+            let Value::Rigid(bound_head, bound_spine) = &bound else {
+                continue;
+            };
+            let length = bound_spine.len();
+            if length > spine.len() || !same_rigid_head(head, bound_head) {
+                continue;
+            }
+            let before: Vec<Elim> = spine.iter().take(length).cloned().collect();
+            let start = Value::Rigid(head.clone(), Spine::from(before));
+            if self.is_bound_value(at, &start, &bound)? {
+                let rest: Vec<Elim> = spine.iter().skip(length).cloned().collect();
+                return apply_spine(self.cx, taken, Spine::from(rest), at.rec).map(Some);
+            }
+        }
+        Ok(None)
+    }
+
+    /// Whether `start` is `bound`, every value read as it is and nothing
+    /// solved or recorded.
+    fn is_bound_value(&mut self, at: At, start: &Value, bound: &Value) -> Result<bool, CoreError> {
+        let mut run = Conversion {
+            cx: &mut *self.cx,
+            levels: &mut *self.levels,
+            flex: &mut NoSolving,
+            path: Vec::new(),
+            under: Vec::new(),
+            pending: Vec::new(),
+            reading_bound: true,
+        };
+        Ok(run.values(at, start, bound)?.is_equal())
+    }
+
+    /// [`Self::values`], with every value read as it is.
+    fn values_as_they_are(
+        &mut self,
+        at: At,
+        left: &Value,
+        right: &Value,
+    ) -> Result<Conv, CoreError> {
         let at = at.deeper()?;
         if same_variable(left, right) {
             return Ok(Conv::Equal);
@@ -1715,6 +1797,15 @@ fn same_variable(left: &Value, right: &Value) -> bool {
 /// are the same one, because a local function is compared by what it holds and
 /// an id is only a shortcut for "the same term". What the head holds is
 /// compared apart, as part of the attempt.
+/// Whether two stuck values wait on one variable or one global.
+fn same_rigid_head(left: &Head, right: &Head) -> bool {
+    match (left, right) {
+        (Head::Var(one), Head::Var(other)) => one == other,
+        (Head::Global(one), Head::Global(other)) => one == other,
+        _ => false,
+    }
+}
+
 fn same_head(left: &UnfoldHead, right: &UnfoldHead) -> bool {
     match (left, right) {
         (UnfoldHead::Global(left), UnfoldHead::Global(right)) => left == right,

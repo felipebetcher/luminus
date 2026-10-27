@@ -52,7 +52,23 @@
     (field_pat
       (name to_integer))
     (field_pat
-      (name from_integer)))
+      (name from_integer))
+    (field_pat
+      (name sum))
+    (field_pat
+      (name difference))
+    (field_pat
+      (name product))
+    (field_pat
+      (name quotient))
+    (field_pat
+      (name square_root))
+    (field_pat
+      (name fused_multiply_add))
+    (field_pat
+      (name Gives))
+    (field_pat
+      (name difference_outcome)))
   (path
     (name std)
     floats))
@@ -251,6 +267,111 @@
               (name before)
               ordered)
             left))))))
+(def no_number
+  (function
+    (binder x
+      (type
+        (name f64)))
+    (binder infinite
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name bits_of)
+              (arg
+                (name x))))
+          (arg
+            (number 9218868437227405312)))))
+    (result
+      (tuple_type
+        (binder y
+          (type
+            (name f64)))
+        (binder nan
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name class_of)
+                  (arg
+                    (ctor Double))
+                  (arg
+                    (call
+                      (name bits_of)
+                      (arg
+                        (name y))))))
+              (arg
+                (ctor Nan)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat result
+              (name y))
+            (field_pat same
+              (name same)))
+          (call
+            (name difference)
+            (arg a
+              (name x))
+            (arg b
+              (name x))))
+        (tail
+          (tuple
+            (arg
+              (name y))
+            (arg nan
+              (call
+                (name cast)
+                (arg value
+                  (name same))
+                (arg Family
+                  (lambda
+                    (field_pat
+                      (name b))
+                    (body
+                      (block
+                        (tail
+                          (call
+                            (name Gives)
+                            (arg
+                              (ctor Double))
+                            (arg
+                              (call
+                                (name difference_outcome)
+                                (arg
+                                  (ctor Double))
+                                (arg
+                                  (name b))
+                                (arg
+                                  (name b))))
+                            (arg
+                              (call
+                                (name bits_of)
+                                (arg
+                                  (name y))))))))))
+                (arg eq
+                  (name infinite))))))))))
+(def mean
+  (function
+    (binder a
+      (type
+        (name f64)))
+    (binder b
+      (type
+        (name f64)))
+    (result
+      (name f64))
+    (body
+      (block
+        (tail
+          (binary /
+            (binary +
+              (name a)
+              (name b))
+            (number 2.0)))))))
 (def wrong
   (function
     (binder one
@@ -387,6 +508,108 @@
             (name to_bits)
             (arg x
               (name made))))
+        (let
+          (tuple
+            (field_pat result
+              (name two)))
+          (call
+            (name sum)
+            (arg a
+              (name x))
+            (arg b
+              (name x))))
+        (let
+          (tuple
+            (field_pat result
+              (name zero)))
+          (call
+            (name difference)
+            (arg a
+              (path
+                (call
+                  (name product)
+                  (arg a
+                    (name x))
+                  (arg b
+                    (name x)))
+                result))
+            (arg b
+              (name x))))
+        (let
+          (tuple
+            (field_pat result
+              (name ratio)))
+          (call
+            (name quotient)
+            (arg a
+              (name x))
+            (arg b
+              (name x))))
+        (let
+          (tuple
+            (field_pat result
+              (name root)))
+          (call
+            (name square_root)
+            (arg x
+              (name ratio))))
+        (let
+          (tuple
+            (field_pat result
+              (name fused)))
+          (call
+            (name fused_multiply_add)
+            (arg a
+              (name x))
+            (arg b
+              (name x))
+            (arg c
+              (name x))))
+        (let
+          (tuple
+            (field_pat bits
+              (name two_bits)))
+          (call
+            (name to_bits)
+            (arg x
+              (name two))))
+        (let
+          (tuple
+            (field_pat bits
+              (name zero_bits)))
+          (call
+            (name to_bits)
+            (arg x
+              (name zero))))
+        (let
+          (tuple
+            (field_pat bits
+              (name root_bits)))
+          (call
+            (name to_bits)
+            (arg x
+              (name root))))
+        (let
+          (tuple
+            (field_pat bits
+              (name fused_bits)))
+          (call
+            (name to_bits)
+            (arg x
+              (name fused))))
+        (let
+          (tuple
+            (field_pat bits
+              (name mean_bits)))
+          (call
+            (name to_bits)
+            (arg x
+              (call
+                (name mean)
+                (arg a
+                  (name x))
+                (arg b
+                  (name x))))))
         (tail
           (binary |
             (binary |
@@ -400,52 +623,147 @@
                             (binary |
                               (binary |
                                 (binary |
+                                  (binary |
+                                    (binary |
+                                      (binary |
+                                        (binary |
+                                          (binary |
+                                            (binary |
+                                              (match
+                                                (binary ==
+                                                  (name back_bits)
+                                                  (number 4607182418800017408))
+                                                (branch
+                                                  (ctor Yes)
+                                                  (block
+                                                    (tail
+                                                      (number 0))))
+                                                (branch
+                                                  (ctor No)
+                                                  (block
+                                                    (tail
+                                                      (number 1)))))
+                                              (match
+                                                (binary ==
+                                                  (name plus_bits)
+                                                  (number 4607182418800017408))
+                                                (branch
+                                                  (ctor Yes)
+                                                  (block
+                                                    (tail
+                                                      (number 0))))
+                                                (branch
+                                                  (ctor No)
+                                                  (block
+                                                    (tail
+                                                      (number 2))))))
+                                            (match
+                                              (binary ==
+                                                (name sign_bits)
+                                                (number 1))
+                                              (branch
+                                                (ctor Yes)
+                                                (block
+                                                  (tail
+                                                    (number 0))))
+                                              (branch
+                                                (ctor No)
+                                                (block
+                                                  (tail
+                                                    (number 4))))))
+                                          (match
+                                            (binary ==
+                                              (name truncated)
+                                              (number -1))
+                                            (branch
+                                              (ctor Yes)
+                                              (block
+                                                (tail
+                                                  (number 0))))
+                                            (branch
+                                              (ctor No)
+                                              (block
+                                                (tail
+                                                  (number 8))))))
+                                        (match
+                                          (binary ==
+                                            (name made_bits)
+                                            (number 1266679810))
+                                          (branch
+                                            (ctor Yes)
+                                            (block
+                                              (tail
+                                                (number 0))))
+                                          (branch
+                                            (ctor No)
+                                            (block
+                                              (tail
+                                                (number 16))))))
+                                      (match
+                                        (call
+                                          (name is_negative)
+                                          (arg x
+                                            (name minus)))
+                                        (branch
+                                          (ctor Yes)
+                                          (block
+                                            (tail
+                                              (number 0))))
+                                        (branch
+                                          (ctor No)
+                                          (block
+                                            (tail
+                                              (number 32))))))
+                                    (match
+                                      (call
+                                        (name is_nan)
+                                        (arg x
+                                          (name y)))
+                                      (branch
+                                        (ctor Yes)
+                                        (block
+                                          (tail
+                                            (number 0))))
+                                      (branch
+                                        (ctor No)
+                                        (block
+                                          (tail
+                                            (number 64))))))
                                   (match
-                                    (binary ==
-                                      (name back_bits)
-                                      (number 4607182418800017408))
+                                    (call
+                                      (name is_infinite)
+                                      (arg x
+                                        (name y)))
                                     (branch
                                       (ctor Yes)
                                       (block
                                         (tail
-                                          (number 0))))
+                                          (number 128))))
                                     (branch
                                       (ctor No)
                                       (block
                                         (tail
-                                          (number 1)))))
-                                  (match
-                                    (binary ==
-                                      (name plus_bits)
-                                      (number 4607182418800017408))
-                                    (branch
-                                      (ctor Yes)
-                                      (block
-                                        (tail
-                                          (number 0))))
-                                    (branch
-                                      (ctor No)
-                                      (block
-                                        (tail
-                                          (number 2))))))
+                                          (number 0))))))
                                 (match
-                                  (binary ==
-                                    (name sign_bits)
-                                    (number 1))
+                                  (call
+                                    (name is_zero)
+                                    (arg x
+                                      (name plus)))
                                   (branch
                                     (ctor Yes)
                                     (block
                                       (tail
-                                        (number 0))))
+                                        (number 256))))
                                   (branch
                                     (ctor No)
                                     (block
                                       (tail
-                                        (number 4))))))
+                                        (number 0))))))
                               (match
-                                (binary ==
-                                  (name truncated)
-                                  (number -1))
+                                (call
+                                  (name is_subnormal)
+                                  (arg x
+                                    (name t)))
                                 (branch
                                   (ctor Yes)
                                   (block
@@ -455,41 +773,79 @@
                                   (ctor No)
                                   (block
                                     (tail
-                                      (number 8))))))
+                                      (number 512))))))
                             (match
-                              (binary ==
-                                (name made_bits)
-                                (number 1266679810))
+                              (call
+                                (name less)
+                                (arg a
+                                  (name minus))
+                                (arg b
+                                  (name x)))
                               (branch
-                                (ctor Yes)
+                                (ctor Yes
+                                  (fields
+                                    (field_pat proof
+                                      (name proof))))
                                 (block
+                                  (let
+                                    (name no_nan)
+                                    (type
+                                      (call
+                                        (name Not)
+                                        (arg
+                                          (call
+                                            (name Eq)
+                                            (arg
+                                              (call
+                                                (name class_of)
+                                                (arg
+                                                  (ctor Double))
+                                                (arg
+                                                  (call
+                                                    (name bits_of)
+                                                    (arg
+                                                      (name minus))))))
+                                            (arg
+                                              (ctor Nan))))))
+                                    (call
+                                      (name number)
+                                      (arg
+                                        (name minus))
+                                      (arg
+                                        (name x))
+                                      (arg
+                                        (name proof))))
                                   (tail
                                     (number 0))))
                               (branch
                                 (ctor No)
                                 (block
                                   (tail
-                                    (number 16))))))
+                                    (number 1024))))))
                           (match
                             (call
-                              (name is_negative)
-                              (arg x
-                                (name minus)))
+                              (name less_equal)
+                              (arg a
+                                (name x))
+                              (arg b
+                                (name y)))
                             (branch
                               (ctor Yes)
                               (block
                                 (tail
-                                  (number 0))))
+                                  (number 2048))))
                             (branch
                               (ctor No)
                               (block
                                 (tail
-                                  (number 32))))))
+                                  (number 0))))))
                         (match
                           (call
-                            (name is_nan)
-                            (arg x
-                              (name y)))
+                            (name equal)
+                            (arg a
+                              (name x))
+                            (arg b
+                              (name x)))
                           (branch
                             (ctor Yes)
                             (block
@@ -499,42 +855,39 @@
                             (ctor No)
                             (block
                               (tail
-                                (number 64))))))
+                                (number 4096))))))
                       (match
-                        (call
-                          (name is_infinite)
-                          (arg x
-                            (name y)))
+                        (binary ==
+                          (name two_bits)
+                          (number 4611686018427387904))
                         (branch
                           (ctor Yes)
                           (block
                             (tail
-                              (number 128))))
+                              (number 0))))
                         (branch
                           (ctor No)
                           (block
                             (tail
-                              (number 0))))))
+                              (number 8192))))))
                     (match
-                      (call
-                        (name is_zero)
-                        (arg x
-                          (name plus)))
+                      (binary ==
+                        (name zero_bits)
+                        (number 0))
                       (branch
                         (ctor Yes)
                         (block
                           (tail
-                            (number 256))))
+                            (number 0))))
                       (branch
                         (ctor No)
                         (block
                           (tail
-                            (number 0))))))
+                            (number 16384))))))
                   (match
-                    (call
-                      (name is_subnormal)
-                      (arg x
-                        (name t)))
+                    (binary ==
+                      (name root_bits)
+                      (number 4607182418800017408))
                     (branch
                       (ctor Yes)
                       (block
@@ -544,89 +897,49 @@
                       (ctor No)
                       (block
                         (tail
-                          (number 512))))))
+                          (number 32768))))))
                 (match
-                  (call
-                    (name less)
-                    (arg a
-                      (name minus))
-                    (arg b
-                      (name x)))
+                  (binary ==
+                    (name fused_bits)
+                    (number 4611686018427387904))
                   (branch
-                    (ctor Yes
-                      (fields
-                        (field_pat proof
-                          (name proof))))
+                    (ctor Yes)
                     (block
-                      (let
-                        (name no_nan)
-                        (type
-                          (call
-                            (name Not)
-                            (arg
-                              (call
-                                (name Eq)
-                                (arg
-                                  (call
-                                    (name class_of)
-                                    (arg
-                                      (ctor Double))
-                                    (arg
-                                      (call
-                                        (name bits_of)
-                                        (arg
-                                          (name minus))))))
-                                (arg
-                                  (ctor Nan))))))
-                        (call
-                          (name number)
-                          (arg
-                            (name minus))
-                          (arg
-                            (name x))
-                          (arg
-                            (name proof))))
                       (tail
                         (number 0))))
                   (branch
                     (ctor No)
                     (block
                       (tail
-                        (number 1024))))))
+                        (number 65536))))))
               (match
-                (call
-                  (name less_equal)
-                  (arg a
-                    (name x))
-                  (arg b
-                    (name y)))
+                (binary ==
+                  (name mean_bits)
+                  (number 4607182418800017408))
                 (branch
                   (ctor Yes)
                   (block
                     (tail
-                      (number 2048))))
+                      (number 0))))
                 (branch
                   (ctor No)
                   (block
                     (tail
-                      (number 0))))))
+                      (number 131072))))))
             (match
-              (call
-                (name equal)
-                (arg a
-                  (name x))
-                (arg b
-                  (name x)))
+              (binary <
+                (name two)
+                (name x))
               (branch
                 (ctor Yes)
                 (block
                   (tail
-                    (number 0))))
+                    (number 262144))))
               (branch
                 (ctor No)
                 (block
                   (tail
-                    (number 4096)))))))))))
+                    (number 0)))))))))))
 (def main
   (function
     (binder host
@@ -702,6 +1015,100 @@
                     (name cut))))
               (arg
                 (number 0))))
+          (hole))
+        (let
+          (name tenth)
+          (type
+            (name f64))
+          (number 0.1))
+        (let
+          (name written)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name bits_of)
+                  (arg
+                    (name tenth))))
+              (arg
+                (number 4591870180066957722))))
+          (hole))
+        (let
+          (name sum_of_tenths)
+          (type
+            (name f64))
+          (const
+            (binary +
+              (number 0.1)
+              (number 0.2))))
+        (let
+          (name three_tenths)
+          (type
+            (name f64))
+          (number 0.3))
+        (let
+          (name after)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name bits_of)
+                  (arg
+                    (name sum_of_tenths))))
+              (arg
+                (call
+                  (name add)
+                  (arg
+                    (call
+                      (name bits_of)
+                      (arg
+                        (name three_tenths))))
+                  (arg
+                    (number 1))))))
+          (hole))
+        (let
+          (name third)
+          (type
+            (name f64))
+          (const
+            (binary /
+              (number 1.0)
+              (number 3.0))))
+        (let
+          (name rounded_third)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name bits_of)
+                  (arg
+                    (name third))))
+              (arg
+                (number 4599676419421066581))))
+          (hole))
+        (let
+          (name infinity)
+          (type
+            (name f64))
+          (const
+            (binary /
+              (number 1.0)
+              (number 0.0))))
+        (let
+          (name infinite)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name bits_of)
+                  (arg
+                    (name infinity))))
+              (arg
+                (number 9218868437227405312))))
           (hole))
         (let
           (name words)

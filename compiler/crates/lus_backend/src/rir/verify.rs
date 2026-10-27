@@ -122,8 +122,8 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use super::{
-    BlockId, CArg, CType, DataId, Datum, DeclaredId, End, FuncId, Function, Lay, LayoutId,
-    LeavesError, Op, Order, Program, SignOp, StringId, SymbolId, Ty, ValueId, VariantDef,
+    BlockId, CArg, CType, DataId, Datum, DeclaredId, End, FloatArith, FuncId, Function, Lay,
+    LayoutId, LeavesError, Op, Order, Program, SignOp, StringId, SymbolId, Ty, ValueId, VariantDef,
     VariantId,
 };
 
@@ -334,6 +334,9 @@ pub enum RirErrorKind {
     /// A change of the sign does not take its count of floats: one, and two
     /// for `copysign`.
     SignOperands(SignOp),
+    /// An operation of arithmetic on floats does not take its count of
+    /// floats: one for `sqrt`, three for `fma`, two for the others.
+    ArithOperands(FloatArith),
     /// A `bitcast` is not between a float and the integer of its width.
     BitcastWidth {
         /// The type of the operand.
@@ -1784,6 +1787,17 @@ fn check_op(body: &Body<'_>, op: &Op, site: Site, errors: &mut Vec<RirError>) {
                 _ => report(errors, at, RirErrorKind::SignOperands(*op)),
             }
         }
+        Op::FloatArith { op, ty, a, b, c } => {
+            check_float(*ty, at, errors);
+            body.read(*a, Some(Want::Is(*ty)), site, errors);
+            let more = [b, c].into_iter().flatten().count();
+            if 1 + more != op.operands() || (c.is_some() && b.is_none()) {
+                report(errors, at, RirErrorKind::ArithOperands(*op));
+            }
+            for operand in [b, c].into_iter().flatten() {
+                body.read(*operand, Some(Want::Is(*ty)), site, errors);
+            }
+        }
         Op::FloatTest { ty, a, dec, .. } => {
             check_float(*ty, at, errors);
             body.read(*a, Some(Want::Is(*ty)), site, errors);
@@ -2749,6 +2763,9 @@ fn write_kind(
             op.text(),
             if op.binary() { "a second" } else { "no second" }
         ),
+        RirErrorKind::ArithOperands(op) => {
+            write!(out, "`{}` takes {} floats", op.text(), op.operands())
+        }
         RirErrorKind::BitcastWidth { from, to } => write!(
             out,
             "a bitcast is between a float and the integer of its width, and {} to {} is not",

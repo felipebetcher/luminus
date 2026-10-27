@@ -605,6 +605,12 @@ table! {
     FloatsEqual: "floats" "equal" Global;
     FloatsToInteger: "floats" "to_integer" Global;
     FloatsFromInteger: "floats" "from_integer" Global;
+    FloatsSum: "floats" "sum" Global;
+    FloatsDifference: "floats" "difference" Global;
+    FloatsProduct: "floats" "product" Global;
+    FloatsQuotient: "floats" "quotient" Global;
+    FloatsSquareRoot: "floats" "square_root" Global;
+    FloatsFusedMultiplyAdd: "floats" "fused_multiply_add" Global;
     // `memory.lus`
     ///
     /// `static` of `memory.lus`, which makes a cell of static memory as the
@@ -1184,7 +1190,7 @@ impl Known {
 
     /// The operations of `floats.lus` that run, in the order of
     /// [`FloatOp::ALL`](crate::float::FloatOp::ALL).
-    pub const FLOATS: [Known; 15] = [
+    pub const FLOATS: [Known; 21] = [
         Known::FloatsToBits,
         Known::FloatsFromBits,
         Known::FloatsNegate,
@@ -1200,6 +1206,12 @@ impl Known {
         Known::FloatsEqual,
         Known::FloatsToInteger,
         Known::FloatsFromInteger,
+        Known::FloatsSum,
+        Known::FloatsDifference,
+        Known::FloatsProduct,
+        Known::FloatsQuotient,
+        Known::FloatsSquareRoot,
+        Known::FloatsFusedMultiplyAdd,
     ];
 
     /// The checked externs of `lang.md` 2.11, `add_checked` to
