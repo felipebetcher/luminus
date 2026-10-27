@@ -80,9 +80,9 @@ read again against its extern and the file is written again with
 | `effects.lus` | 4 | 2 | | 2 | 2 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 32 | 3 | | 29 | 29 | | |
-| `floats.lus` | 18 | 2 | | 16 | 16 | | |
+| `floats.lus` | 24 | 2 | | 22 | 16 | | 6 |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| all | 223 | 48 | 1 | 174 | 174 | | |
+| all | 229 | 48 | 1 | 180 | 174 | | 6 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -1916,6 +1916,7 @@ Names of `floats.lus`: `Float` (`float`), `bits_of` (`bits_of`).
 | `less`, `less_equal`, `equal` | `less_spec`, `less_equal_spec`, `equal_spec` | False where either word is a NaN, and the operator on the two keys where neither is. |
 | `to_integer` | `to_integer_spec` | The fields, the significand shifted by the exponent less the place of its point, its sign, then the range. |
 | `from_integer` | `from_integer_spec` | The count of digits by `CtlzOp`, the top digits kept and rounded, then the fields. |
+| `sum`, `difference`, `product`, `quotient`, `square_root`, `fused_multiply_add` | | None yet: the statement of each is its outcome, and its lemma is the agreement of the outcome with Flocq's operation on the bits. |
 
 What each row says, where the name does not:
 

@@ -3264,10 +3264,11 @@ pub f64 = Float(.Double);
 A float is its bits. `bits_of(x)` is the number they spell, a `Nat` below
 `pow2` of the width, and exists only in erased positions, as `nat(x)` does.
 Every operation states its result over the bits of its operands, with
-functions of `Nat` and of `Int`; none reads a float as a real number. There is
-no literal syntax: a float literal is the float `from_bits` gives of an
-integer literal, `from_bits(bits = 4607182418800017408, precision =
-.Double).x`, which is 1.0, and it is a value form (section 2.15).
+functions of `Nat` and of `Int`; the arithmetic reads a finite float as the
+rational it is, and rounds a rational to bits (below). A float literal,
+`1.0`, is the float `from_bits` gives of the integer literal of its bits,
+`from_bits(bits = 4607182418800017408, precision = .Double).x`, and it is a
+value form (sections 2.11, 2.15).
 
 The bits are three fields, from the top: the sign, one bit; the exponent,
 `exponent_bits` of them, 8 or 11; the fraction, `fraction_bits` of them, 23
@@ -3309,8 +3310,70 @@ it, and the value rounded towards zero of any other. `rounded` is the bits of
 the float nearest the integer, a tie to the one whose last digit is even:
 every integer type converts with no overflow. `to_integer` takes the sign and
 the width of the integer it gives as keys after the precision, and
-`from_integer` the precision after the sign and the width of `n`. There is no
-other operation on floats.
+`from_integer` the precision after the sign and the width of `n`.
+
+**The value of a float.** A finite float, `Finite(p, b)`, an exponent below
+all ones, is the rational `m * 2^e`: its significand with its sign, over or
+times the power of two that places its point. `value_top(p, b)` is that
+numerator, an `Int`, and `value_bottom(p, b)` that denominator, a power of
+two; `value(p, b)` is the `Rat` of the two. `value` forgets the sign of a
+zero, so what a statement says of -0.0 it says over the bits. Of an infinity
+and of a NaN `value` is a number of no meaning: a statement about one owes
+`Finite`.
+
+**The rounding.** `round(p, mode, x)` is the bits of the float the rational
+`x` rounds to, with `mode` a `Mode`: `.Nearest`, a tie to the one whose last
+digit is even, `.Down`, `.Up` or `.TowardZero`. `round_fraction(p, mode, n,
+d)` is the same of `n / d`, with `n` an `Int` and `d` above zero, and `round`
+is it of the numerator and the denominator of `x`. Zero is +0.0, and the
+sign of any other result is that of `x`. `floor_log2(n, d)` places the
+highest digit of `n / d`, `field_of` gives the exponent field, at least 1,
+so that a number below the normal ones keeps the digits of the lowest
+subnormal one, and `round_magnitude` keeps `fraction_bits + 1` digits from
+there, the rest deciding the last as the mode says (`round_increment`). A
+rounding up that carries makes the exponent one more by the sum, and a
+result past the largest finite float is an infinity, or the largest finite
+float where the mode rounds towards zero (`overflow`). Each of them computes:
+on literals the checker and the kernel evaluate it, as they do the functions
+of `Nat`.
+
+**Arithmetic.** Each operation is one instruction or intrinsic of LLVM, owes
+nothing, and gives `(result, same)` with `same: Gives(p, outcome,
+b(result))`. An `Outcome` is `.Bits(n)`, and `Gives` is then `Eq(b(result),
+n)`, or `.Nan`, and `Gives` is then `Eq(class_of(p, b(result)), .Nan)`: any
+NaN.
+
+| Extern | Its outcome |
+|---|---|
+| `sum(a, b)` | `sum_outcome(p, b(a), b(b))` |
+| `difference(a, b)` | `difference_outcome(p, b(a), b(b))`, the sum with the sign bit of `b` flipped |
+| `product(a, b)` | `product_outcome(p, b(a), b(b))` |
+| `quotient(a, b)` | `quotient_outcome(p, b(a), b(b))` |
+| `square_root(x)` | `root_outcome(p, b(x))` |
+| `fused_multiply_add(a, b, c)` | `fused_outcome(p, b(a), b(b), b(c))`, `a * b + c` rounded once |
+
+Each outcome is IEEE-754's in its default environment. Of finite operands
+the exact result is a fraction of their numerators and denominators, and
+`nearest(p, sign, n, d)` rounds it to the nearest, or gives the zero of the
+sign bit `sign` where it is zero: of a sum the sign of two -0.0, and +0.0 of
+any other exact zero; of a product and a quotient the xor of the two signs;
+of a fused multiply-add -0.0 where the product and `c` are both -0.0. A NaN
+operand gives a NaN, and so do an infinity less an infinity, zero times an
+infinity, zero by zero, an infinity by an infinity, and the root of a number
+below zero. An infinity otherwise gives an infinity, of the xor of the signs
+in a product or a quotient; a number by zero is an infinity, and a number by
+an infinity a zero. The root of a zero is that zero, of +infinity itself,
+and of a finite float above zero `root_bits(p, b)`: its significand shifted
+to an integer `X` of `2 * fraction_bits + 1` or `+ 2` digits, `isqrt` of
+it, and one more where `X` less its square is past the root. A root of an
+integer is never a half, so it has no tie. Which NaN a NaN outcome is, its
+sign and its payload, is not said: the targets differ in it.
+
+On literals whose outcome is `.Bits(n)`, each operation computes, and gives
+the literal of `n` with its equation (section 2.15). One whose outcome is
+`.Nan` stays as it is written: no literal stands for a NaN whose bits the
+target chooses, so a `const` of it is stuck (LUS2029), and a program that
+wants a NaN writes its bits, `from_bits`.
 
 **Parts.** `Part` is the positive rationals, a type of class `0` of
 `memory.lus` that is data: the continued fraction of the rational, so that each
@@ -9979,7 +10042,13 @@ definition and every tracked function. After that:
     integer, which round towards zero, saturate, and give zero of a NaN
     where a plain `fptosi` gives poison; and `from_integer` `sitofp` or
     `uitofp` by the sign of the integer, which round to the nearest, ties
-    to even, in the default environment of LLVM. Of
+    to even, in the default environment of LLVM; `sum`, `difference`,
+    `product` and `quotient` `fadd`, `fsub`, `fmul` and `fdiv`, and
+    `square_root` and `fused_multiply_add` `llvm.sqrt` and `llvm.fma`, each
+    correctly rounded where its result is no NaN. No instruction has a
+    flag, so LLVM fuses no product into a sum, reorders nothing and keeps
+    every bit, and the build tells the code generator to fuse nothing
+    either: a fused multiply-add is where the program names one. Of
     `memory.lus` it has the loads and stores above;
     `eq_ref`, a comparison of two words; `address`, which is `ptrtoaddr`
     where the LLVM in use has it and `ptrtoint` where it has not, the same

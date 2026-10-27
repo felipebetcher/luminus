@@ -2418,6 +2418,12 @@ pub fn machine<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Option<Machine
                         | FloatOp::Copysign
                         | FloatOp::ToInteger
                         | FloatOp::FromInteger
+                        | FloatOp::Sum
+                        | FloatOp::Difference
+                        | FloatOp::Product
+                        | FloatOp::Quotient
+                        | FloatOp::SquareRoot
+                        | FloatOp::FusedMultiplyAdd
                 )
             })
             .map(Machine::Float)

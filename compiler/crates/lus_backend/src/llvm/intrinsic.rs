@@ -24,6 +24,9 @@ pub enum Intrinsic {
     /// `llvm.is.fpclass.f64` and of `f32`: whether a float is of the
     /// classes its mask names.
     IsFpclass(Precision),
+    /// `llvm.sqrt.f64` and `llvm.fma.f64`, and the same of `f32`: the root
+    /// of a float, and a product and a sum rounded once.
+    Arith(FloatRounded, Precision),
     /// `llvm.fptosi.sat.i64.f64` and its like: a float as an integer of the
     /// sign and the width, saturated.
     FpToIntSat(Sign, Width, Precision),
@@ -119,6 +122,15 @@ impl Precision {
     }
 }
 
+/// An intrinsic of arithmetic on floats, rounded as its instruction is.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum FloatRounded {
+    /// `llvm.sqrt`.
+    Sqrt,
+    /// `llvm.fma`.
+    Fma,
+}
+
 /// An intrinsic on the sign bit of a float.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum FloatSign {
@@ -149,6 +161,13 @@ impl Intrinsic {
                 format!("llvm.{which}.{}", precision.suffix())
             }
             Intrinsic::IsFpclass(precision) => format!("llvm.is.fpclass.{}", precision.suffix()),
+            Intrinsic::Arith(which, precision) => {
+                let which = match which {
+                    FloatRounded::Sqrt => "sqrt",
+                    FloatRounded::Fma => "fma",
+                };
+                format!("llvm.{which}.{}", precision.suffix())
+            }
             Intrinsic::FpToIntSat(sign, width, precision) => {
                 let sign = match sign {
                     Sign::Unsigned => "u",
@@ -190,6 +209,14 @@ impl Intrinsic {
                 let params = match which {
                     FloatSign::Fabs => kind.to_string(),
                     FloatSign::Copysign => format!("{kind}, {kind}"),
+                };
+                format!("declare {kind} @{}({params})", self.name())
+            }
+            Intrinsic::Arith(which, precision) => {
+                let kind = precision.text();
+                let params = match which {
+                    FloatRounded::Sqrt => kind.to_string(),
+                    FloatRounded::Fma => format!("{kind}, {kind}, {kind}"),
                 };
                 format!("declare {kind} @{}({params})", self.name())
             }

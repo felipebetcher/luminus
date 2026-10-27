@@ -177,9 +177,9 @@ use crate::layout::Target;
 use crate::rir::build::{Body, BuildError, Builder, is_name};
 use crate::rir::verify::{crosses, holds_code, holds_float};
 use crate::rir::{
-    BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FloatCompare, FloatTest,
-    FuncId, IntOp, Lay, LayoutId, Op, Order, Program, SignOp, SymbolId, Ty, UnaryOp, ValueId,
-    VariantId, WideOp, Wrap, is_c_scalar, passes_unpromoted,
+    BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FloatArith, FloatCompare,
+    FloatTest, FuncId, IntOp, Lay, LayoutId, Op, Order, Program, SignOp, SymbolId, Ty, UnaryOp,
+    ValueId, VariantId, WideOp, Wrap, is_c_scalar, passes_unpromoted,
 };
 
 /// What an extern of the table lowers to: an instruction of `lang.md` 5, or
@@ -1211,6 +1211,29 @@ impl Externs {
                     _ => SignOp::Abs,
                 };
                 FloatPlan::Sign { op, ty: *ty }
+            }
+            (
+                FloatOp::Sum
+                | FloatOp::Difference
+                | FloatOp::Product
+                | FloatOp::Quotient
+                | FloatOp::SquareRoot
+                | FloatOp::FusedMultiplyAdd,
+                _,
+                [out],
+            ) if float(out) && operands.iter().all(|operand| operand == out) => {
+                let op = match op {
+                    FloatOp::Sum => FloatArith::Add,
+                    FloatOp::Difference => FloatArith::Sub,
+                    FloatOp::Product => FloatArith::Mul,
+                    FloatOp::Quotient => FloatArith::Div,
+                    FloatOp::SquareRoot => FloatArith::Sqrt,
+                    _ => FloatArith::Fma,
+                };
+                if operands.len() != op.operands() {
+                    return Err(wrong(ask));
+                }
+                FloatPlan::Arith { op, ty: *out }
             }
             (FloatOp::Copysign, [ty, other], [out]) if float(ty) && other == ty && out == ty => {
                 FloatPlan::Sign {
@@ -2646,6 +2669,9 @@ enum FloatPlan {
     Bitcast { from: Ty, to: Ty },
     /// `negate`, `abs` and `copysign`.
     Sign { op: SignOp, ty: Ty },
+    /// `sum`, `difference`, `product`, `quotient`, `square_root` and
+    /// `fused_multiply_add`.
+    Arith { op: FloatArith, ty: Ty },
     /// A test of the class or of the sign.
     Test {
         test: FloatTest,
@@ -2886,6 +2912,38 @@ impl Plan {
                         let [a] = out.ones()?;
                         Op::FloatSign { op, ty, a, b: None }
                     }
+                    FloatPlan::Arith { op, ty } => match op.operands() {
+                        1 => {
+                            let [a] = out.ones()?;
+                            Op::FloatArith {
+                                op,
+                                ty,
+                                a,
+                                b: None,
+                                c: None,
+                            }
+                        }
+                        2 => {
+                            let [a, b] = out.ones()?;
+                            Op::FloatArith {
+                                op,
+                                ty,
+                                a,
+                                b: Some(b),
+                                c: None,
+                            }
+                        }
+                        _ => {
+                            let [a, b, c] = out.ones()?;
+                            Op::FloatArith {
+                                op,
+                                ty,
+                                a,
+                                b: Some(b),
+                                c: Some(c),
+                            }
+                        }
+                    },
                     FloatPlan::Test { test, ty, dec } => {
                         let [a] = out.ones()?;
                         Op::FloatTest { test, ty, a, dec }

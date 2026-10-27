@@ -1513,6 +1513,13 @@ impl<'a> Machine<'a> {
                 };
                 Self::of_bits(*ty, float::sign(*op, *ty, x, y))?
             }
+            Op::FloatArith { op, ty, a, b, c } => {
+                let mut operands = vec![self.bits(base, *a, *ty)?];
+                for more in [b, c].into_iter().flatten() {
+                    operands.push(self.bits(base, *more, *ty)?);
+                }
+                Self::of_bits(*ty, float::arith(*op, *ty, &operands))?
+            }
             Op::FloatTest { test, ty, a, dec } => {
                 let x = self.bits(base, *a, *ty)?;
                 decision(*dec, float::test(*test, *ty, x))

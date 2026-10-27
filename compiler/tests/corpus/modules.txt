@@ -58,127 +58,163 @@ module std.prelude
   item pub trailing_zeros_below def after 52
   item eq_succ def after 53
   item pub eq_nat def after 54
-  item pub Int def after 55
-  item pub int_diff def after 56
-  item pub int_neg def after 57
-  item pub magnitude def after 58
-  item pub int_add def after 59
-  item pub int_sub def after 60
-  item pub int_mul def after 61
-  item pub int_div def after 62
-  item pub int_rem def after 63
-  item pub int_floor def after 64
-  item pub int_mod def after 65
-  item pub int_lesser def after 66
-  item pub int_greater def after 67
-  item pub IntLe def after 68
-  item pub IntLt def after 69
-  item pub magnitude_same def after 70
-  item pub depth extern after 71
-  item pub Acc def after 72
-  item pub acc_below def after 73
-  item pub wf_nat def after 74
-  item pub Lex def after 75
-  item pub lex_acc def after 76
-  item pub wf_lex def after 77
-  item pub List def after 78
-  item pub length def after 79
-  item pub append def after 80
-  item pub replicate def after 81
-  item pub take def after 82
-  item pub drop def after 83
-  item pub snoc def after 84
-  item pub set_nth def after 85
-  item pub nth def after 86
-  item pub nth_same def after 87
-  item pub cons_same def after 88
-  item pub append_nil def after 89
-  item pub append_assoc def after 90
-  item pub length_append def after 91
-  item pub length_append_one def after 92
-  item pub length_replicate def after 93
-  item pub length_take def after 94
-  item pub length_take_any def after 95
-  item pub length_drop def after 96
-  item pub length_set_nth def after 97
-  item pub replicate_split def after 98
-  item pub take_append def after 99
-  item pub drop_append def after 100
-  item pub append_take_drop def after 101
-  item pub take_replicate def after 102
-  item pub drop_replicate def after 103
-  item pub take_past def after 104
-  item pub drop_past def after 105
-  item pub Byte extern after 106
-  item pub Scalar def after 107
-  item pub Layout def after 108
-  item pub layout extern after 109
-  item pub size_of def after 110
-  item pub align_of def after 111
-  item pub NoSize def after 112
-  item pub Array extern after 113
-  item pub Content def after 114
-  item pub array_len extern after 115
-  item pub ScalarRep def after 116
-  item pub Rep def after 117
-  item pub rep extern after 118
-  item pub rep_cells def after 119
-  item pub AllFull def after 120
-  item pub OnSide def after 121
-  item pub OnSome def after 122
-  item pub FilledRep def after 123
-  item pub Filled def after 124
-  item pub Solid def after 125
-  item pub Full def after 126
-  item pub full_parts def after 127
-  item pub contents def after 128
-  item pub content_at def after 129
-  item pub update def after 130
-  item pub content_at_update_same def after 131
-  item pub content_at_update_other def after 132
-  item pub content_at_append_left def after 133
-  item pub content_at_append_right def after 134
-  item pub content_at_replicate def after 135
-  item pub content_at_contents def after 136
-  item pub content_at_take def after 137
-  item pub content_at_drop def after 138
-  item pub length_update def after 139
-  item pub length_contents def after 140
-  item pub set_nth_append def after 141
-  item pub update_snoc def after 142
-  item pub snoc_spare def after 143
-  item pub fill_step def after 144
-  item pub fill_done def after 145
-  item pub either def after 146
-  item pub neither def after 147
-  item pub has_array def after 148
-  item pub filled_rep_no_array def after 149
-  item pub filled_no_array def after 150
-  item pub solid_no_array def after 151
-  item held extern after 152
-  item pub FilledCells def after 153
-  item pub filled_cons def after 154
-  item pub filled_append def after 155
-  item pub filled_contents def after 156
-  item pub filled_replicate def after 157
-  item pub filled_take def after 158
-  item pub filled_drop def after 159
-  item pub filled_update def after 160
-  item pub filled_nth def after 161
-  item pub filled_at def after 162
-  item pub take_take def after 163
-  item pub drop_take def after 164
-  item pub drop_drop def after 165
-  item pub drop_one def after 166
-  item pub drop_at def after 167
-  item pub take_one def after 168
-  item pub mend_range def after 169
-  item pub mend_cell def after 170
-  item pub mend_update def after 171
-  item pub mend_update_after def after 172
-  item pub update_same def after 173
-  item pub update_update def after 174
-  item pub array_eq def after 175
+  item pub mul_succ_right def after 55
+  item pub mul_comm def after 56
+  item pub mul_add_left def after 57
+  item pub mul_add_right def after 58
+  item pub mul_assoc def after 59
+  item pub mul_le_left def after 60
+  item pub mul_lt_left def after 61
+  item pub mul_le_cancel def after 62
+  item pub mul_eq_cancel def after 63
+  item pub mul_pos def after 64
+  item count_same def after 65
+  item pub div_rem def after 66
+  item pub div_unique def after 67
+  item pub div_scale def after 68
+  item pub Int def after 69
+  item pub int_diff def after 70
+  item pub int_neg def after 71
+  item pub magnitude def after 72
+  item pub int_add def after 73
+  item pub int_sub def after 74
+  item pub int_mul def after 75
+  item pub int_div def after 76
+  item pub int_rem def after 77
+  item pub int_floor def after 78
+  item pub int_mod def after 79
+  item pub int_lesser def after 80
+  item pub int_greater def after 81
+  item pub IntLe def after 82
+  item pub IntLt def after 83
+  item pub magnitude_same def after 84
+  item int_plus def after 85
+  item int_minus def after 86
+  item int_split def after 87
+  item nonneg_mul_diff def after 88
+  item neg_mul_diff def after 89
+  item pub int_mul_diff def after 90
+  item int_mul_split def after 91
+  item pub int_mul_comm def after 92
+  item pub int_mul_add def after 93
+  item product_split def after 94
+  item assoc_left def after 95
+  item split_product def after 96
+  item assoc_right def after 97
+  item pub int_mul_assoc def after 98
+  item pub int_mul_add_left def after 99
+  item pub int_mul_swap def after 100
+  item pub int_mul_right_comm def after 101
+  item pub int_mul_le def after 102
+  item pub int_mul_le_cancel def after 103
+  item pub int_mul_lt def after 104
+  item pub int_mul_lt_cancel def after 105
+  item pub int_le_dec def after 106
+  item pub depth extern after 107
+  item pub Acc def after 108
+  item pub acc_below def after 109
+  item pub wf_nat def after 110
+  item pub Lex def after 111
+  item pub lex_acc def after 112
+  item pub wf_lex def after 113
+  item pub List def after 114
+  item pub length def after 115
+  item pub append def after 116
+  item pub replicate def after 117
+  item pub take def after 118
+  item pub drop def after 119
+  item pub snoc def after 120
+  item pub set_nth def after 121
+  item pub nth def after 122
+  item pub nth_same def after 123
+  item pub cons_same def after 124
+  item pub append_nil def after 125
+  item pub append_assoc def after 126
+  item pub length_append def after 127
+  item pub length_append_one def after 128
+  item pub length_replicate def after 129
+  item pub length_take def after 130
+  item pub length_take_any def after 131
+  item pub length_drop def after 132
+  item pub length_set_nth def after 133
+  item pub replicate_split def after 134
+  item pub take_append def after 135
+  item pub drop_append def after 136
+  item pub append_take_drop def after 137
+  item pub take_replicate def after 138
+  item pub drop_replicate def after 139
+  item pub take_past def after 140
+  item pub drop_past def after 141
+  item pub Byte extern after 142
+  item pub Scalar def after 143
+  item pub Layout def after 144
+  item pub layout extern after 145
+  item pub size_of def after 146
+  item pub align_of def after 147
+  item pub NoSize def after 148
+  item pub Array extern after 149
+  item pub Content def after 150
+  item pub array_len extern after 151
+  item pub ScalarRep def after 152
+  item pub Rep def after 153
+  item pub rep extern after 154
+  item pub rep_cells def after 155
+  item pub AllFull def after 156
+  item pub OnSide def after 157
+  item pub OnSome def after 158
+  item pub FilledRep def after 159
+  item pub Filled def after 160
+  item pub Solid def after 161
+  item pub Full def after 162
+  item pub full_parts def after 163
+  item pub contents def after 164
+  item pub content_at def after 165
+  item pub update def after 166
+  item pub content_at_update_same def after 167
+  item pub content_at_update_other def after 168
+  item pub content_at_append_left def after 169
+  item pub content_at_append_right def after 170
+  item pub content_at_replicate def after 171
+  item pub content_at_contents def after 172
+  item pub content_at_take def after 173
+  item pub content_at_drop def after 174
+  item pub length_update def after 175
+  item pub length_contents def after 176
+  item pub set_nth_append def after 177
+  item pub update_snoc def after 178
+  item pub snoc_spare def after 179
+  item pub fill_step def after 180
+  item pub fill_done def after 181
+  item pub either def after 182
+  item pub neither def after 183
+  item pub has_array def after 184
+  item pub filled_rep_no_array def after 185
+  item pub filled_no_array def after 186
+  item pub solid_no_array def after 187
+  item held extern after 188
+  item pub FilledCells def after 189
+  item pub filled_cons def after 190
+  item pub filled_append def after 191
+  item pub filled_contents def after 192
+  item pub filled_replicate def after 193
+  item pub filled_take def after 194
+  item pub filled_drop def after 195
+  item pub filled_update def after 196
+  item pub filled_nth def after 197
+  item pub filled_at def after 198
+  item pub take_take def after 199
+  item pub drop_take def after 200
+  item pub drop_drop def after 201
+  item pub drop_one def after 202
+  item pub drop_at def after 203
+  item pub take_one def after 204
+  item pub mend_range def after 205
+  item pub mend_cell def after 206
+  item pub mend_update def after 207
+  item pub mend_update_after def after 208
+  item pub update_same def after 209
+  item pub update_update def after 210
+  item pub array_eq def after 211
 module std.machine
   path std/machine.lus
   state ok
@@ -268,55 +304,6 @@ module std.machine
   item pub convert extern after 82
   item pub convert_checked extern after 83
   item pub convert_wrap extern after 84
-module std.floats
-  path std/floats.lus
-  state ok
-  reaches std.prelude silent
-  reaches std.machine silent
-  item pub Precision def after 0
-  item pub width_of def after 1
-  item pub exponent_bits def after 2
-  item pub fraction_bits def after 3
-  item pub Float extern after 4
-  item pub f32 def after 5
-  item pub f64 def after 6
-  item pub bits_of extern after 7
-  item pub to_bits extern after 8
-  item pub from_bits extern after 9
-  item pub bits_inj extern after 10
-  item pub sign_place def after 11
-  item pub sign_bit def after 12
-  item pub unsigned_bits def after 13
-  item pub exponent_field def after 14
-  item pub fraction_field def after 15
-  item pub exponent_top def after 16
-  item pub Class def after 17
-  item pub class_of def after 18
-  item pub negate extern after 19
-  item pub abs extern after 20
-  item pub copysign extern after 21
-  item pub is_negative extern after 22
-  item pub is_nan extern after 23
-  item pub is_infinite extern after 24
-  item pub is_zero extern after 25
-  item pub is_subnormal extern after 26
-  item pub order_key def after 27
-  item pub Ordered def after 28
-  item pub Before def after 29
-  item pub NotAfter def after 30
-  item pub Same def after 31
-  item pub less extern after 32
-  item pub less_equal extern after 33
-  item pub equal extern after 34
-  item pub bias def after 35
-  item pub significand def after 36
-  item pub scale def after 37
-  item pub truncated def after 38
-  item pub saturated def after 39
-  item pub round_up def after 40
-  item pub rounded def after 41
-  item pub to_integer extern after 42
-  item pub from_integer extern after 43
 module std.ghost
   path std/ghost.lus
   state ok
@@ -487,77 +474,93 @@ module std.memory
   item pub part_of def after 15
   item pub PartLe def after 16
   item pub PartLt def after 17
-  item pub Access extern after 18
-  item pub Frozen extern after 19
-  item pub Shell extern after 20
-  item pub read extern after 21
-  item pub move_out extern after 22
-  item pub write extern after 23
-  item pub read_at extern after 24
-  item pub move_out_at extern after 25
-  item pub write_at extern after 26
-  item pub at_offset extern after 27
-  item cell_fits def after 28
-  item pub at_cell def after 29
-  item pub index extern after 30
-  item pub slice extern after 31
-  item pub offset_of_offset extern after 32
-  item pub cell_of_offset def after 33
-  item pub offset_whole extern after 34
-  item pub address extern after 35
-  item pub address_retype extern after 36
-  item pub eq_ref extern after 37
-  item pub with_address extern after 38
-  item pub with_address_same extern after 39
-  item pub with_address_twice extern after 40
-  item pub with_address_back def after 41
-  item pub Exposed extern after 42
-  item pub expose extern after 43
-  item pub from_exposed extern after 44
-  item pub Region def after 45
-  item pub heap def after 46
-  item pub Heap def after 47
-  item pub libc def after 48
-  item pub Alloc extern after 49
-  item pub leak extern after 50
-  item pub split_alloc extern after 51
-  item pub join_alloc extern after 52
-  item pub alloc extern after 53
-  item pub alloc_array extern after 54
-  item pub resize_array extern after 55
-  item pub free extern after 56
-  item pub free_array extern after 57
-  item pub free_libc extern after 58
-  item pub move_array extern after 59
-  item pub Allocator def after 60
-  item pub malloc def after 61
-  item pub checker_heap def after 62
-  item pub close_checker_heap def after 63
-  item pub static extern after 64
-  item pub alloca extern after 65
-  item pub forget extern after 66
-  item pub spread extern after 67
-  item pub gather extern after 68
-  item pub split_part extern after 69
-  item pub join_part extern after 70
-  item pub cut extern after 71
-  item pub mend extern after 72
-  item pub as_cell extern after 73
-  item pub as_array extern after 74
-  item pub forget_at def after 75
-  item pub freeze extern after 76
-  item pub thaw extern after 77
-  item pub bounded extern after 78
-  item pub apart extern after 79
-  item le_nat def after 80
-  item meet_address def after 81
-  item apart_first def after 82
-  item meet_apart def after 83
-  item pub apart_ranges def after 84
-  item pub agree extern after 85
-  item pub below_frozen extern after 86
-  item pub Aligned def after 87
-  item pub placed extern after 88
+  item above_fraction_pos def after 18
+  item pub part_top_pos def after 19
+  item pub part_bottom_pos def after 20
+  item above_of_last def after 21
+  item above_of_more def after 22
+  item fraction_whole def after 23
+  item fraction_frac def after 24
+  item above_of_cross def after 25
+  item pub part_fraction_cross def after 26
+  item above_of_fuel def after 27
+  item scaled_left def after 28
+  item above_of_scale def after 29
+  item pub part_fraction_scale def after 30
+  item above_of_above_fraction def after 31
+  item pub part_fraction_top_bottom def after 32
+  item pub part_fraction_eq def after 33
+  item pub Access extern after 34
+  item pub Frozen extern after 35
+  item pub Shell extern after 36
+  item pub read extern after 37
+  item pub move_out extern after 38
+  item pub write extern after 39
+  item pub read_at extern after 40
+  item pub move_out_at extern after 41
+  item pub write_at extern after 42
+  item pub at_offset extern after 43
+  item cell_fits def after 44
+  item pub at_cell def after 45
+  item pub index extern after 46
+  item pub slice extern after 47
+  item pub offset_of_offset extern after 48
+  item pub cell_of_offset def after 49
+  item pub offset_whole extern after 50
+  item pub address extern after 51
+  item pub address_retype extern after 52
+  item pub eq_ref extern after 53
+  item pub with_address extern after 54
+  item pub with_address_same extern after 55
+  item pub with_address_twice extern after 56
+  item pub with_address_back def after 57
+  item pub Exposed extern after 58
+  item pub expose extern after 59
+  item pub from_exposed extern after 60
+  item pub Region def after 61
+  item pub heap def after 62
+  item pub Heap def after 63
+  item pub libc def after 64
+  item pub Alloc extern after 65
+  item pub leak extern after 66
+  item pub split_alloc extern after 67
+  item pub join_alloc extern after 68
+  item pub alloc extern after 69
+  item pub alloc_array extern after 70
+  item pub resize_array extern after 71
+  item pub free extern after 72
+  item pub free_array extern after 73
+  item pub free_libc extern after 74
+  item pub move_array extern after 75
+  item pub Allocator def after 76
+  item pub malloc def after 77
+  item pub checker_heap def after 78
+  item pub close_checker_heap def after 79
+  item pub static extern after 80
+  item pub alloca extern after 81
+  item pub forget extern after 82
+  item pub spread extern after 83
+  item pub gather extern after 84
+  item pub split_part extern after 85
+  item pub join_part extern after 86
+  item pub cut extern after 87
+  item pub mend extern after 88
+  item pub as_cell extern after 89
+  item pub as_array extern after 90
+  item pub forget_at def after 91
+  item pub freeze extern after 92
+  item pub thaw extern after 93
+  item pub bounded extern after 94
+  item pub apart extern after 95
+  item le_nat def after 96
+  item meet_address def after 97
+  item apart_first def after 98
+  item meet_apart def after 99
+  item pub apart_ranges def after 100
+  item pub agree extern after 101
+  item pub below_frozen extern after 102
+  item pub Aligned def after 103
+  item pub placed extern after 104
 module std.bytes
   path std/bytes.lus
   state ok
@@ -879,44 +882,6 @@ module examples.files
   item fopen extern after 4
   item fclose extern after 5
   item main def after 6
-module examples.floating
-  path examples/floating.lus
-  state ok
-  reaches std.prelude silent
-  reaches std.machine silent
-  reaches std.effects
-  reaches std.floats
-  reaches std.memory silent
-  bound Host = effects.Host
-  bound puts = effects.puts
-  bound f32 = floats.f32
-  bound f64 = floats.f64
-  bound bits_of = floats.bits_of
-  bound bits_inj = floats.bits_inj
-  bound to_bits = floats.to_bits
-  bound from_bits = floats.from_bits
-  bound sign_bit = floats.sign_bit
-  bound class_of = floats.class_of
-  bound Before = floats.Before
-  bound negate = floats.negate
-  bound abs = floats.abs
-  bound copysign = floats.copysign
-  bound is_negative = floats.is_negative
-  bound is_nan = floats.is_nan
-  bound is_infinite = floats.is_infinite
-  bound is_zero = floats.is_zero
-  bound is_subnormal = floats.is_subnormal
-  bound less = floats.less
-  bound less_equal = floats.less_equal
-  bound equal = floats.equal
-  bound to_integer = floats.to_integer
-  bound from_integer = floats.from_integer
-  item round_trip def after 2
-  item magnitude def after 3
-  item signed def after 4
-  item number def after 5
-  item wrong def after 6
-  item main def after 7
 module examples.hello
   path examples/hello.lus
   state ok
@@ -1414,6 +1379,212 @@ module std.prophecy
   item pub new extern after 3
   item pub resolve extern after 4
   item pub end extern after 5
+module std.rationals
+  path std/rationals.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.memory
+  bound Part = memory.Part
+  bound part_top = memory.part_top
+  bound part_bottom = memory.part_bottom
+  bound part_fraction = memory.part_fraction
+  bound part_top_pos = memory.part_top_pos
+  bound part_bottom_pos = memory.part_bottom_pos
+  bound part_fraction_cross = memory.part_fraction_cross
+  bound part_fraction_eq = memory.part_fraction_eq
+  bound part_fraction_top_bottom = memory.part_fraction_top_bottom
+  item pub Rat def after 1
+  item pub rat_top def after 2
+  item pub rat_bottom def after 3
+  item pub rat_fraction def after 4
+  item pub int_rat def after 5
+  item pub rat_neg def after 6
+  item pub rat_abs def after 7
+  item pub rat_add def after 8
+  item pub rat_sub def after 9
+  item pub rat_mul def after 10
+  item pub rat_inverse def after 11
+  item pub rat_div def after 12
+  item pub RatLe def after 13
+  item pub RatLt def after 14
+  item pub rat_bottom_pos def after 15
+  item fraction_pos def after 16
+  item fraction_neg def after 17
+  item pub rat_fraction_top_bottom def after 18
+  item pub rat_fraction_cross def after 19
+  item pub rat_fraction_eq def after 20
+  item cross_add def after 21
+  item cross_mul def after 22
+  item cross_le def after 23
+  item cross_lt def after 24
+  item pub rat_add_fraction def after 25
+  item pub rat_mul_fraction def after 26
+  item pub rat_le_fraction def after 27
+  item pub rat_fraction_le def after 28
+  item pub rat_lt_fraction def after 29
+  item pub rat_fraction_lt def after 30
+  item pub rat_fraction_scale def after 31
+  item pub rat_add_comm def after 32
+  item pub rat_add_zero def after 33
+  item pub rat_add_neg def after 34
+  item pub rat_add_assoc def after 35
+  item pub rat_mul_comm def after 36
+  item pub rat_mul_one def after 37
+  item pub rat_mul_zero def after 38
+  item pub rat_mul_assoc def after 39
+  item pub rat_mul_add def after 40
+  item pub rat_mul_inverse def after 41
+  item pub rat_div_mul def after 42
+  item pub rat_le_refl def after 43
+  item pub rat_lt_le def after 44
+  item pub rat_le_trans def after 45
+  item pub rat_lt_trans def after 46
+  item pub rat_le_lt_trans def after 47
+  item pub rat_lt_le_trans def after 48
+  item pub rat_le_antisym def after 49
+  item pub rat_le_dec def after 50
+  item pub rat_not_le def after 51
+  item pub rat_le_add def after 52
+  item pub rat_lt_add def after 53
+  item pub rat_le_mul def after 54
+module std.floats
+  path std/floats.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.rationals
+  bound Rat = rationals.Rat
+  bound rat_fraction = rationals.rat_fraction
+  bound rat_top = rationals.rat_top
+  bound rat_bottom = rationals.rat_bottom
+  item pub Precision def after 1
+  item pub width_of def after 2
+  item pub exponent_bits def after 3
+  item pub fraction_bits def after 4
+  item pub Float extern after 5
+  item pub f32 def after 6
+  item pub f64 def after 7
+  item pub bits_of extern after 8
+  item pub to_bits extern after 9
+  item pub from_bits extern after 10
+  item pub bits_inj extern after 11
+  item pub sign_place def after 12
+  item pub sign_bit def after 13
+  item pub unsigned_bits def after 14
+  item pub exponent_field def after 15
+  item pub fraction_field def after 16
+  item pub exponent_top def after 17
+  item pub Class def after 18
+  item pub class_of def after 19
+  item pub negate extern after 20
+  item pub abs extern after 21
+  item pub copysign extern after 22
+  item pub is_negative extern after 23
+  item pub is_nan extern after 24
+  item pub is_infinite extern after 25
+  item pub is_zero extern after 26
+  item pub is_subnormal extern after 27
+  item pub order_key def after 28
+  item pub Ordered def after 29
+  item pub Before def after 30
+  item pub NotAfter def after 31
+  item pub Same def after 32
+  item pub less extern after 33
+  item pub less_equal extern after 34
+  item pub equal extern after 35
+  item pub bias def after 36
+  item pub significand def after 37
+  item pub scale def after 38
+  item pub truncated def after 39
+  item pub saturated def after 40
+  item pub round_up def after 41
+  item pub rounded def after 42
+  item pub to_integer extern after 43
+  item pub from_integer extern after 44
+  item pub Finite def after 45
+  item pub value_top def after 46
+  item pub value_bottom def after 47
+  item pub value def after 48
+  item pub Mode def after 49
+  item pub length_below def after 50
+  item pub length_of def after 51
+  item below def after 52
+  item pub floor_log2 def after 53
+  item pub round_increment def after 54
+  item pub overflow def after 55
+  item pub field_of def after 56
+  item pub round_magnitude def after 57
+  item pub round_fraction def after 58
+  item pub round def after 59
+  item pub Outcome def after 60
+  item pub Gives def after 61
+  item pub infinity_of def after 62
+  item pub zero_of def after 63
+  item pub sign_xor def after 64
+  item pub nearest def after 65
+  item pub sum_outcome def after 66
+  item pub difference_outcome def after 67
+  item pub product_outcome def after 68
+  item pub quotient_outcome def after 69
+  item pub isqrt def after 70
+  item pub root_bits def after 71
+  item pub root_outcome def after 72
+  item pub fused_outcome def after 73
+  item pub sum extern after 74
+  item pub difference extern after 75
+  item pub product extern after 76
+  item pub quotient extern after 77
+  item pub square_root extern after 78
+  item pub fused_multiply_add extern after 79
+module examples.floating
+  path examples/floating.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.effects
+  reaches std.floats
+  reaches std.memory silent
+  bound Host = effects.Host
+  bound puts = effects.puts
+  bound f32 = floats.f32
+  bound f64 = floats.f64
+  bound bits_of = floats.bits_of
+  bound bits_inj = floats.bits_inj
+  bound to_bits = floats.to_bits
+  bound from_bits = floats.from_bits
+  bound sign_bit = floats.sign_bit
+  bound class_of = floats.class_of
+  bound Before = floats.Before
+  bound negate = floats.negate
+  bound abs = floats.abs
+  bound copysign = floats.copysign
+  bound is_negative = floats.is_negative
+  bound is_nan = floats.is_nan
+  bound is_infinite = floats.is_infinite
+  bound is_zero = floats.is_zero
+  bound is_subnormal = floats.is_subnormal
+  bound less = floats.less
+  bound less_equal = floats.less_equal
+  bound equal = floats.equal
+  bound to_integer = floats.to_integer
+  bound from_integer = floats.from_integer
+  bound sum = floats.sum
+  bound difference = floats.difference
+  bound product = floats.product
+  bound quotient = floats.quotient
+  bound square_root = floats.square_root
+  bound fused_multiply_add = floats.fused_multiply_add
+  bound Gives = floats.Gives
+  bound difference_outcome = floats.difference_outcome
+  item round_trip def after 2
+  item magnitude def after 3
+  item signed def after 4
+  item number def after 5
+  item no_number def after 6
+  item mean def after 7
+  item wrong def after 8
+  item main def after 9
 module std.threads
   path std/threads.lus
   state ok

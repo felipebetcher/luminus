@@ -273,6 +273,10 @@ impl Clang {
         // The IR carries a `target triple` line of its own. Without this the
         // build is noisy whenever the two agree only in spirit.
         args.push(OsString::from("-Wno-override-module"));
+        // No product is fused into a sum where the IR does not say so: the
+        // IR writes no `contract` flag and calls `llvm.fma` by name, and the
+        // code generator is told to fuse nothing of its own (`lang.md` 5).
+        args.push(OsString::from("-ffp-contract=off"));
         if Target::host() != Some(job.target) {
             args.push(OsString::from("-target"));
             args.push(OsString::from(job.target.triple()));

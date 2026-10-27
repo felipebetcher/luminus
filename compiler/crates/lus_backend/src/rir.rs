@@ -483,6 +483,63 @@ impl SignOp {
     }
 }
 
+/// What an [`Op::FloatArith`] computes of floats: the IEEE-754 operation,
+/// rounded to the nearest, a tie to the even one, with no flag of LLVM, so
+/// nothing is contracted or reassociated (`lang.md` 5).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum FloatArith {
+    /// `fadd`.
+    Add,
+    /// `fsub`.
+    Sub,
+    /// `fmul`.
+    Mul,
+    /// `fdiv`.
+    Div,
+    /// `llvm.sqrt`, of one float.
+    Sqrt,
+    /// `llvm.fma`, `a * b + c` rounded once, of three floats.
+    Fma,
+}
+
+impl FloatArith {
+    /// Every operation, in the order above.
+    pub const ALL: [FloatArith; 6] = [
+        FloatArith::Add,
+        FloatArith::Sub,
+        FloatArith::Mul,
+        FloatArith::Div,
+        FloatArith::Sqrt,
+        FloatArith::Fma,
+    ];
+
+    /// How the text form writes it.
+    pub fn text(self) -> &'static str {
+        match self {
+            FloatArith::Add => "fadd",
+            FloatArith::Sub => "fsub",
+            FloatArith::Mul => "fmul",
+            FloatArith::Div => "fdiv",
+            FloatArith::Sqrt => "sqrt",
+            FloatArith::Fma => "fma",
+        }
+    }
+
+    /// The operation the text form writes so, if it is one.
+    pub fn of_text(text: &str) -> Option<FloatArith> {
+        FloatArith::ALL.into_iter().find(|op| op.text() == text)
+    }
+
+    /// How many floats it takes.
+    pub fn operands(self) -> usize {
+        match self {
+            FloatArith::Sqrt => 1,
+            FloatArith::Fma => 3,
+            _ => 2,
+        }
+    }
+}
+
 /// What an [`Op::FloatTest`] asks of the bits of one float.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub enum FloatTest {
@@ -1194,6 +1251,20 @@ pub enum Op {
         a: ValueId,
         /// The float whose sign is taken, of `copysign`.
         b: Option<ValueId>,
+    },
+    /// An operation of arithmetic on floats of the type `ty`, as many as
+    /// its `op` takes: `a`, then `b` and `c`.
+    FloatArith {
+        /// What is computed.
+        op: FloatArith,
+        /// The float type of the operands and of the result.
+        ty: Ty,
+        /// The first operand.
+        a: ValueId,
+        /// The second, of every operation but `sqrt`.
+        b: Option<ValueId>,
+        /// The third, of `fma`.
+        c: Option<ValueId>,
     },
     /// A test of the bits of a float of the type `ty`: constructor 0 when it
     /// holds.
@@ -1956,7 +2027,7 @@ impl Program {
             Op::Bitcast { to, .. } | Op::FloatToInt { to, .. } | Op::IntToFloat { to, .. } => {
                 one(*to)
             }
-            Op::FloatSign { ty, .. } => one(*ty),
+            Op::FloatSign { ty, .. } | Op::FloatArith { ty, .. } => one(*ty),
             Op::FloatTest { dec, .. } | Op::FloatCompare { dec, .. } => one(Ty::Variant(*dec)),
             Op::ConstNull | Op::ConstString(_) | Op::ConstData(_) | Op::ConstDeclared(_) => {
                 one(Ty::Ptr)

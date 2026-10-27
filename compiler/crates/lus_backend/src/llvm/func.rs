@@ -37,7 +37,8 @@ use crate::llvm::facts::{
     result_attributes,
 };
 use crate::llvm::intrinsic::{
-    Checked, FloatSign, Intrinsic, OnBits, Precision, Sign, Used, Width, checked_overflow, on_bits,
+    Checked, FloatRounded, FloatSign, Intrinsic, OnBits, Precision, Sign, Used, Width,
+    checked_overflow, on_bits,
 };
 use crate::llvm::memory::{At, Mem, Step, align_of, elem_addr, field_addr, splits};
 use crate::llvm::text::Names;
@@ -52,8 +53,9 @@ use crate::rir::build::is_name;
 use crate::rir::int::{number, range};
 use crate::rir::verify::{Dominators, successors};
 use crate::rir::{
-    Block, BlockId, CArg, CType, CheckedOp, End, FloatCompare, FuncId, Function, Inst, IntOp, Lay,
-    Op, Order, Program, SignOp, Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantId, WideOp, Wrap,
+    Block, BlockId, CArg, CType, CheckedOp, End, FloatArith, FloatCompare, FuncId, Function, Inst,
+    IntOp, Lay, Op, Order, Program, SignOp, Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantId,
+    WideOp, Wrap,
 };
 
 /// What the module gathers while its functions are written: everything that is
@@ -630,6 +632,7 @@ impl<'a> Func<'a> {
             }
             Op::Bitcast { .. }
             | Op::FloatSign { .. }
+            | Op::FloatArith { .. }
             | Op::FloatTest { .. }
             | Op::FloatCompare { .. }
             | Op::FloatToInt { .. }
@@ -1112,6 +1115,56 @@ impl<'a> Func<'a> {
                     intrinsic.name(),
                     which.1
                 );
+            }
+            Op::FloatArith { op, ty, a, b, c } => {
+                let precision = self.precision(*ty, "farith")?;
+                let kind = precision.text();
+                let mut operands = Vec::with_capacity(op.operands());
+                for operand in std::iter::once(a).chain(b).chain(c) {
+                    self.wants(*operand, *ty, "farith")?;
+                    operands.push(self.operand(*operand)?);
+                }
+                if operands.len() != op.operands() {
+                    return Err(
+                        self.broken("an operation of arithmetic of the wrong count of floats")
+                    );
+                }
+                // No flag: without `contract` or `fast` LLVM fuses no product
+                // into a sum and keeps every bit of the result (`lang.md` 5).
+                let instruction = match op {
+                    FloatArith::Add => Some("fadd"),
+                    FloatArith::Sub => Some("fsub"),
+                    FloatArith::Mul => Some("fmul"),
+                    FloatArith::Div => Some("fdiv"),
+                    FloatArith::Sqrt | FloatArith::Fma => None,
+                };
+                match instruction {
+                    Some(instruction) => {
+                        let _ = writeln!(
+                            out,
+                            "  %v{result} = {instruction} {kind} {}, {}",
+                            operands[0], operands[1]
+                        );
+                    }
+                    None => {
+                        let which = match op {
+                            FloatArith::Sqrt => FloatRounded::Sqrt,
+                            _ => FloatRounded::Fma,
+                        };
+                        let intrinsic = Intrinsic::Arith(which, precision);
+                        self.collected.intrinsics.add(intrinsic);
+                        let written: Vec<String> = operands
+                            .iter()
+                            .map(|operand| format!("{kind} {operand}"))
+                            .collect();
+                        let _ = writeln!(
+                            out,
+                            "  %v{result} = call {kind} @{}({})",
+                            intrinsic.name(),
+                            written.join(", ")
+                        );
+                    }
+                }
             }
             Op::FloatTest { test, ty, a, dec } => {
                 let precision = self.precision(*ty, "ftest")?;

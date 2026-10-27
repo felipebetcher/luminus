@@ -1007,6 +1007,7 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
         | Op::Convert { .. }
         | Op::Bitcast { .. }
         | Op::FloatSign { .. }
+        | Op::FloatArith { .. }
         | Op::FloatToInt { .. }
         | Op::IntToFloat { .. } => Ok(()),
         Op::FloatTest { dec, .. } | Op::FloatCompare { dec, .. } => check_variant(program, *dec),

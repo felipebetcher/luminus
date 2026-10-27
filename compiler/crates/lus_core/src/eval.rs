@@ -1919,6 +1919,23 @@ fn float_call(
             let integer = crate::float::to_integer(precision, *value, target);
             pair_with_refl(cx, &result()?, literal_value(target, integer), depth)
         }
+        FloatOp::Sum
+        | FloatOp::Difference
+        | FloatOp::Product
+        | FloatOp::Quotient
+        | FloatOp::SquareRoot
+        | FloatOp::FusedMultiplyAdd => {
+            let Some((precision, bits)) = floats(cx)? else {
+                return Ok(None);
+            };
+            let Some(value) = crate::float::arithmetic(op, precision, &bits) else {
+                return Ok(None);
+            };
+            let Some(float) = float_literal(cx, precision, args.first(), value, depth)? else {
+                return Ok(None);
+            };
+            pair_with_refl(cx, &result()?, float, depth)
+        }
         FloatOp::FromInteger => {
             let (Some(key), Some(n)) = (args.get(2), args.get(3)) else {
                 return Ok(None);

@@ -759,6 +759,4331 @@
                     (name part_bottom)
                     (arg
                       (name p))))))))))))
+(def above_fraction_pos
+  (function
+    (binder a
+      (type
+        (name Above)))
+    (result
+      (tuple_type
+        (binder bottom
+          (type
+            (call
+              (name Lt)
+              (arg
+                (number 0))
+              (arg
+                (path
+                  (call
+                    (name above_fraction)
+                    (arg
+                      (name a)))
+                  bottom)))))
+        (binder top
+          (type
+            (call
+              (name Lt)
+              (arg
+                (path
+                  (call
+                    (name above_fraction)
+                    (arg
+                      (name a)))
+                  bottom))
+              (arg
+                (path
+                  (call
+                    (name above_fraction)
+                    (arg
+                      (name a)))
+                  top)))))))
+    (body
+      (block
+        (tail
+          (match
+            (name a)
+            (branch
+              (ctor Last
+                (fields
+                  (field_pat
+                    (name n))))
+              (block
+                (tail
+                  (tuple
+                    (arg
+                      (hole))
+                    (arg
+                      (hole))))))
+            (branch
+              (ctor More
+                (fields
+                  (field_pat
+                    (name n))
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (name inner)
+                  (call
+                    (self_fn)
+                    (arg
+                      (name rest))))
+                (tail
+                  (tuple
+                    (arg
+                      (hole))
+                    (arg
+                      (hole))))))))))))
+(def (pub) part_top_pos
+  (function
+    (binder p
+      (type
+        (name Part)))
+    (result
+      (call
+        (name Lt)
+        (arg
+          (number 0))
+        (arg
+          (call
+            (name part_top)
+            (arg
+              (name p))))))
+    (body
+      (block
+        (tail
+          (match
+            (name p)
+            (branch
+              (ctor Whole
+                (fields
+                  (field_pat
+                    (name n))))
+              (block
+                (tail
+                  (hole))))
+            (branch
+              (ctor Frac
+                (fields
+                  (field_pat
+                    (name whole))
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (name inner)
+                  (call
+                    (name above_fraction_pos)
+                    (arg
+                      (name rest))))
+                (tail
+                  (hole))))))))))
+(def (pub) part_bottom_pos
+  (function
+    (binder p
+      (type
+        (name Part)))
+    (result
+      (call
+        (name Lt)
+        (arg
+          (number 0))
+        (arg
+          (call
+            (name part_bottom)
+            (arg
+              (name p))))))
+    (body
+      (block
+        (tail
+          (match
+            (name p)
+            (branch
+              (ctor Whole
+                (fields
+                  (field_pat
+                    (name n))))
+              (block
+                (tail
+                  (hole))))
+            (branch
+              (ctor Frac
+                (fields
+                  (field_pat
+                    (name whole))
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (name inner)
+                  (call
+                    (name above_fraction_pos)
+                    (arg
+                      (name rest))))
+                (tail
+                  (hole))))))))))
+(def above_of_last
+  (function
+    (binder less
+      (type
+        (name Nat)))
+    (binder top
+      (type
+        (name Nat)))
+    (binder bottom
+      (type
+        (name Nat)))
+    (binder none
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name rem)
+              (arg
+                (name top))
+              (arg
+                (name bottom))))
+          (arg
+            (number 0)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name above_of)
+            (arg
+              (call
+                (ctor Succ)
+                (arg
+                  (name less))))
+            (arg
+              (name top))
+            (arg
+              (name bottom))))
+        (arg
+          (call
+            (path
+              (name Above)
+              Last)
+            (arg
+              (call
+                (name sub)
+                (arg
+                  (call
+                    (name div)
+                    (arg
+                      (name top))
+                    (arg
+                      (name bottom))))
+                (arg
+                  (number 2))))))))
+    (body
+      (block
+        (tail
+          (call
+            (name cong)
+            (arg
+              (mark 0
+                (function
+                  (binder left
+                    (type
+                      (name Nat)))
+                  (result
+                    (name Above))
+                  (body
+                    (block
+                      (tail
+                        (match
+                          (name left)
+                          (branch
+                            (ctor Zero)
+                            (block
+                              (tail
+                                (call
+                                  (path
+                                    (name Above)
+                                    Last)
+                                  (arg
+                                    (call
+                                      (name sub)
+                                      (arg
+                                        (call
+                                          (name div)
+                                          (arg
+                                            (name top))
+                                          (arg
+                                            (name bottom))))
+                                      (arg
+                                        (number 2))))))))
+                          (branch
+                            (ctor Succ
+                              (fields
+                                (field_pat
+                                  (name r))))
+                            (block
+                              (tail
+                                (call
+                                  (path
+                                    (name Above)
+                                    More)
+                                  (arg
+                                    (call
+                                      (name sub)
+                                      (arg
+                                        (call
+                                          (name div)
+                                          (arg
+                                            (name top))
+                                          (arg
+                                            (name bottom))))
+                                      (arg
+                                        (number 1))))
+                                  (arg
+                                    (call
+                                      (name above_of)
+                                      (arg
+                                        (name less))
+                                      (arg
+                                        (name bottom))
+                                      (arg
+                                        (name left)))))))))))))))
+            (arg
+              (name none))))))))
+(def above_of_more
+  (function
+    (binder less
+      (type
+        (name Nat)))
+    (binder top
+      (type
+        (name Nat)))
+    (binder bottom
+      (type
+        (name Nat)))
+    (binder r
+      (type
+        (name Nat)))
+    (binder some
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name rem)
+              (arg
+                (name top))
+              (arg
+                (name bottom))))
+          (arg
+            (call
+              (ctor Succ)
+              (arg
+                (name r)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name above_of)
+            (arg
+              (call
+                (ctor Succ)
+                (arg
+                  (name less))))
+            (arg
+              (name top))
+            (arg
+              (name bottom))))
+        (arg
+          (call
+            (path
+              (name Above)
+              More)
+            (arg
+              (call
+                (name sub)
+                (arg
+                  (call
+                    (name div)
+                    (arg
+                      (name top))
+                    (arg
+                      (name bottom))))
+                (arg
+                  (number 1))))
+            (arg
+              (call
+                (name above_of)
+                (arg
+                  (name less))
+                (arg
+                  (name bottom))
+                (arg
+                  (call
+                    (ctor Succ)
+                    (arg
+                      (name r))))))))))
+    (body
+      (block
+        (tail
+          (call
+            (name cong)
+            (arg
+              (mark 0
+                (function
+                  (binder left
+                    (type
+                      (name Nat)))
+                  (result
+                    (name Above))
+                  (body
+                    (block
+                      (tail
+                        (match
+                          (name left)
+                          (branch
+                            (ctor Zero)
+                            (block
+                              (tail
+                                (call
+                                  (path
+                                    (name Above)
+                                    Last)
+                                  (arg
+                                    (call
+                                      (name sub)
+                                      (arg
+                                        (call
+                                          (name div)
+                                          (arg
+                                            (name top))
+                                          (arg
+                                            (name bottom))))
+                                      (arg
+                                        (number 2))))))))
+                          (branch
+                            (ctor Succ
+                              (fields
+                                (field_pat
+                                  (name r))))
+                            (block
+                              (tail
+                                (call
+                                  (path
+                                    (name Above)
+                                    More)
+                                  (arg
+                                    (call
+                                      (name sub)
+                                      (arg
+                                        (call
+                                          (name div)
+                                          (arg
+                                            (name top))
+                                          (arg
+                                            (name bottom))))
+                                      (arg
+                                        (number 1))))
+                                  (arg
+                                    (call
+                                      (name above_of)
+                                      (arg
+                                        (name less))
+                                      (arg
+                                        (name bottom))
+                                      (arg
+                                        (name left)))))))))))))))
+            (arg
+              (name some))))))))
+(def fraction_whole
+  (function
+    (binder top
+      (type
+        (name Nat)))
+    (binder bottom
+      (type
+        (name Nat)))
+    (binder none
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name rem)
+              (arg
+                (name top))
+              (arg
+                (name bottom))))
+          (arg
+            (number 0)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name part_fraction)
+            (arg
+              (name top))
+            (arg
+              (name bottom))))
+        (arg
+          (call
+            (path
+              (name Part)
+              Whole)
+            (arg
+              (call
+                (name sub)
+                (arg
+                  (call
+                    (name div)
+                    (arg
+                      (name top))
+                    (arg
+                      (name bottom))))
+                (arg
+                  (number 1))))))))
+    (body
+      (block
+        (tail
+          (call
+            (name cong)
+            (arg
+              (mark 0
+                (function
+                  (binder left
+                    (type
+                      (name Nat)))
+                  (result
+                    (name Part))
+                  (body
+                    (block
+                      (tail
+                        (match
+                          (name left)
+                          (branch
+                            (ctor Zero)
+                            (block
+                              (tail
+                                (call
+                                  (path
+                                    (name Part)
+                                    Whole)
+                                  (arg
+                                    (call
+                                      (name sub)
+                                      (arg
+                                        (call
+                                          (name div)
+                                          (arg
+                                            (name top))
+                                          (arg
+                                            (name bottom))))
+                                      (arg
+                                        (number 1))))))))
+                          (branch
+                            (ctor Succ
+                              (fields
+                                (field_pat
+                                  (name r))))
+                            (block
+                              (tail
+                                (call
+                                  (path
+                                    (name Part)
+                                    Frac)
+                                  (arg
+                                    (call
+                                      (name div)
+                                      (arg
+                                        (name top))
+                                      (arg
+                                        (name bottom))))
+                                  (arg
+                                    (call
+                                      (name above_of)
+                                      (arg
+                                        (name bottom))
+                                      (arg
+                                        (name bottom))
+                                      (arg
+                                        (name left)))))))))))))))
+            (arg
+              (name none))))))))
+(def fraction_frac
+  (function
+    (binder top
+      (type
+        (name Nat)))
+    (binder bottom
+      (type
+        (name Nat)))
+    (binder r
+      (type
+        (name Nat)))
+    (binder some
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name rem)
+              (arg
+                (name top))
+              (arg
+                (name bottom))))
+          (arg
+            (call
+              (ctor Succ)
+              (arg
+                (name r)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name part_fraction)
+            (arg
+              (name top))
+            (arg
+              (name bottom))))
+        (arg
+          (call
+            (path
+              (name Part)
+              Frac)
+            (arg
+              (call
+                (name div)
+                (arg
+                  (name top))
+                (arg
+                  (name bottom))))
+            (arg
+              (call
+                (name above_of)
+                (arg
+                  (name bottom))
+                (arg
+                  (name bottom))
+                (arg
+                  (call
+                    (ctor Succ)
+                    (arg
+                      (name r))))))))))
+    (body
+      (block
+        (tail
+          (call
+            (name cong)
+            (arg
+              (mark 0
+                (function
+                  (binder left
+                    (type
+                      (name Nat)))
+                  (result
+                    (name Part))
+                  (body
+                    (block
+                      (tail
+                        (match
+                          (name left)
+                          (branch
+                            (ctor Zero)
+                            (block
+                              (tail
+                                (call
+                                  (path
+                                    (name Part)
+                                    Whole)
+                                  (arg
+                                    (call
+                                      (name sub)
+                                      (arg
+                                        (call
+                                          (name div)
+                                          (arg
+                                            (name top))
+                                          (arg
+                                            (name bottom))))
+                                      (arg
+                                        (number 1))))))))
+                          (branch
+                            (ctor Succ
+                              (fields
+                                (field_pat
+                                  (name r))))
+                            (block
+                              (tail
+                                (call
+                                  (path
+                                    (name Part)
+                                    Frac)
+                                  (arg
+                                    (call
+                                      (name div)
+                                      (arg
+                                        (name top))
+                                      (arg
+                                        (name bottom))))
+                                  (arg
+                                    (call
+                                      (name above_of)
+                                      (arg
+                                        (name bottom))
+                                      (arg
+                                        (name bottom))
+                                      (arg
+                                        (name left)))))))))))))))
+            (arg
+              (name some))))))))
+(def above_of_cross
+  (function
+    (binder fuel
+      (type
+        (name Nat)))
+    (binder t
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name b)))))
+    (binder above
+      (type
+        (call
+          (name Lt)
+          (arg
+            (name b))
+          (arg
+            (name t)))))
+    (binder enough
+      (type
+        (call
+          (name Le)
+          (arg
+            (name b))
+          (arg
+            (name fuel)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name mul)
+            (arg
+              (path
+                (call
+                  (name above_fraction)
+                  (arg
+                    (call
+                      (name above_of)
+                      (arg
+                        (name fuel))
+                      (arg
+                        (name t))
+                      (arg
+                        (name b)))))
+                top))
+            (arg
+              (name b))))
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name t))
+            (arg
+              (path
+                (call
+                  (name above_fraction)
+                  (arg
+                    (call
+                      (name above_of)
+                      (arg
+                        (name fuel))
+                      (arg
+                        (name t))
+                      (arg
+                        (name b)))))
+                bottom))))))
+    (body
+      (block
+        (tail
+          (match
+            (name fuel)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (name absurd)))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name less))))
+              (block
+                (let
+                  (name known)
+                  (call
+                    (name div_rem)
+                    (arg
+                      (name b))
+                    (arg
+                      (name pos))
+                    (arg a
+                      (name t))))
+                (tail
+                  (match
+                    (call
+                      (name rem)
+                      (arg
+                        (name t))
+                      (arg
+                        (name b)))
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (let
+                          (name step)
+                          (call
+                            (name above_of_last)
+                            (arg
+                              (name less))
+                            (arg
+                              (name t))
+                            (arg
+                              (name b))
+                            (arg
+                              (hole))))
+                        (tail
+                          (match
+                            (call
+                              (name sub)
+                              (arg
+                                (number 2))
+                              (arg
+                                (call
+                                  (name div)
+                                  (arg
+                                    (name t))
+                                  (arg
+                                    (name b)))))
+                            (branch
+                              (ctor Zero)
+                              (block
+                                (let
+                                  (name back)
+                                  (type
+                                    (call
+                                      (name Eq)
+                                      (arg
+                                        (call
+                                          (name add)
+                                          (arg
+                                            (call
+                                              (name sub)
+                                              (arg
+                                                (call
+                                                  (name div)
+                                                  (arg
+                                                    (name t))
+                                                  (arg
+                                                    (name b))))
+                                              (arg
+                                                (number 2))))
+                                          (arg
+                                            (number 2))))
+                                      (arg
+                                        (call
+                                          (name div)
+                                          (arg
+                                            (name t))
+                                          (arg
+                                            (name b))))))
+                                  (hole))
+                                (let
+                                  (name product)
+                                  (call
+                                    (name cong)
+                                    (arg
+                                      (lambda
+                                        (field_pat
+                                          (name n))
+                                        (body
+                                          (block
+                                            (tail
+                                              (call
+                                                (name mul)
+                                                (arg
+                                                  (name n))
+                                                (arg
+                                                  (name b))))))))
+                                    (arg
+                                      (name back))))
+                                (let
+                                  (name there)
+                                  (type
+                                    (call
+                                      (name Eq)
+                                      (arg
+                                        (call
+                                          (name mul)
+                                          (arg
+                                            (call
+                                              (name add)
+                                              (arg
+                                                (call
+                                                  (name sub)
+                                                  (arg
+                                                    (call
+                                                      (name div)
+                                                      (arg
+                                                        (name t))
+                                                      (arg
+                                                        (name b))))
+                                                  (arg
+                                                    (number 2))))
+                                              (arg
+                                                (number 2))))
+                                          (arg
+                                            (name b))))
+                                      (arg
+                                        (call
+                                          (name mul)
+                                          (arg
+                                            (name t))
+                                          (arg
+                                            (number 1))))))
+                                  (hole))
+                                (tail
+                                  (call
+                                    (name cast)
+                                    (arg value
+                                      (name there))
+                                    (arg Family
+                                      (lambda
+                                        (field_pat
+                                          (name a))
+                                        (body
+                                          (block
+                                            (tail
+                                              (call
+                                                (name Eq)
+                                                (arg
+                                                  (call
+                                                    (name mul)
+                                                    (arg
+                                                      (path
+                                                        (call
+                                                          (name above_fraction)
+                                                          (arg
+                                                            (name a)))
+                                                        top))
+                                                    (arg
+                                                      (name b))))
+                                                (arg
+                                                  (call
+                                                    (name mul)
+                                                    (arg
+                                                      (name t))
+                                                    (arg
+                                                      (path
+                                                        (call
+                                                          (name above_fraction)
+                                                          (arg
+                                                            (name a)))
+                                                        bottom))))))))))
+                                    (arg eq
+                                      (call
+                                        (name sym)
+                                        (arg
+                                          (name step))))))))
+                            (branch
+                              (ctor Succ
+                                (fields
+                                  (field_pat
+                                    (name k))))
+                              (block
+                                (let
+                                  (name small)
+                                  (type
+                                    (call
+                                      (name Le)
+                                      (arg
+                                        (call
+                                          (name div)
+                                          (arg
+                                            (name t))
+                                          (arg
+                                            (name b))))
+                                      (arg
+                                        (number 1))))
+                                  (hole))
+                                (let
+                                  (name bound)
+                                  (call
+                                    (name mul_le_left)
+                                    (arg
+                                      (name b))
+                                    (arg
+                                      (name small))))
+                                (tail
+                                  (call
+                                    (name absurd)))))))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name r))))
+                      (block
+                        (let
+                          (name step)
+                          (call
+                            (name above_of_more)
+                            (arg
+                              (name less))
+                            (arg
+                              (name t))
+                            (arg
+                              (name b))
+                            (arg
+                              (hole))
+                            (arg r
+                              (name r))))
+                        (let
+                          (name inner)
+                          (call
+                            (self_fn)
+                            (arg
+                              (name b))
+                            (arg
+                              (hole))
+                            (arg
+                              (path
+                                (name known)
+                                below))
+                            (arg
+                              (hole))
+                            (arg fuel
+                              (name less))
+                            (arg b
+                              (call
+                                (ctor Succ)
+                                (arg
+                                  (name r))))))
+                        (let
+                          (name rest)
+                          (call
+                            (name above_of)
+                            (arg
+                              (name less))
+                            (arg
+                              (name b))
+                            (arg
+                              (call
+                                (ctor Succ)
+                                (arg
+                                  (name r))))))
+                        (let
+                          (name T)
+                          (path
+                            (call
+                              (name above_fraction)
+                              (arg
+                                (name rest)))
+                            top))
+                        (let
+                          (name B)
+                          (path
+                            (call
+                              (name above_fraction)
+                              (arg
+                                (name rest)))
+                            bottom))
+                        (tail
+                          (match
+                            (call
+                              (name div)
+                              (arg
+                                (name t))
+                              (arg
+                                (name b)))
+                            (branch
+                              (ctor Zero)
+                              (block
+                                (tail
+                                  (call
+                                    (name absurd)))))
+                            (branch
+                              (ctor Succ
+                                (fields
+                                  (field_pat
+                                    (name w))))
+                              (block
+                                (let
+                                  (name spread)
+                                  (call
+                                    (name mul_add_left)
+                                    (arg
+                                      (call
+                                        (name mul)
+                                        (arg
+                                          (call
+                                            (ctor Succ)
+                                            (arg
+                                              (name w))))
+                                        (arg
+                                          (name T))))
+                                    (arg
+                                      (name B))
+                                    (arg
+                                      (name b))))
+                                (let
+                                  (name one)
+                                  (call
+                                    (name mul_assoc)
+                                    (arg
+                                      (call
+                                        (ctor Succ)
+                                        (arg
+                                          (name w))))
+                                    (arg
+                                      (name T))
+                                    (arg
+                                      (name b))))
+                                (let
+                                  (name two)
+                                  (call
+                                    (name mul_comm)
+                                    (arg
+                                      (name T))
+                                    (arg
+                                      (name b))))
+                                (let
+                                  (name three)
+                                  (call
+                                    (name cong)
+                                    (arg
+                                      (lambda
+                                        (field_pat
+                                          (name n))
+                                        (body
+                                          (block
+                                            (tail
+                                              (call
+                                                (name mul)
+                                                (arg
+                                                  (call
+                                                    (ctor Succ)
+                                                    (arg
+                                                      (name w))))
+                                                (arg
+                                                  (name n))))))))
+                                    (arg
+                                      (name two))))
+                                (let
+                                  (name four)
+                                  (call
+                                    (name mul_assoc)
+                                    (arg
+                                      (call
+                                        (ctor Succ)
+                                        (arg
+                                          (name w))))
+                                    (arg
+                                      (name b))
+                                    (arg
+                                      (name T))))
+                                (let
+                                  (name five)
+                                  (call
+                                    (name mul_add_left)
+                                    (arg
+                                      (call
+                                        (name mul)
+                                        (arg
+                                          (call
+                                            (ctor Succ)
+                                            (arg
+                                              (name w))))
+                                        (arg
+                                          (name b))))
+                                    (arg
+                                      (call
+                                        (ctor Succ)
+                                        (arg
+                                          (name r))))
+                                    (arg
+                                      (name T))))
+                                (let
+                                  (name six)
+                                  (call
+                                    (name mul_comm)
+                                    (arg
+                                      (name B))
+                                    (arg
+                                      (name b))))
+                                (let
+                                  (name seven)
+                                  (call
+                                    (name mul_comm)
+                                    (arg
+                                      (call
+                                        (ctor Succ)
+                                        (arg
+                                          (name r))))
+                                    (arg
+                                      (name T))))
+                                (let
+                                  (name quotient)
+                                  (type
+                                    (call
+                                      (name Eq)
+                                      (arg
+                                        (call
+                                          (name div)
+                                          (arg
+                                            (name t))
+                                          (arg
+                                            (name b))))
+                                      (arg
+                                        (call
+                                          (ctor Succ)
+                                          (arg
+                                            (name w))))))
+                                  (hole))
+                                (let
+                                  (name times)
+                                  (call
+                                    (name cong)
+                                    (arg
+                                      (lambda
+                                        (field_pat
+                                          (name n))
+                                        (body
+                                          (block
+                                            (tail
+                                              (call
+                                                (name mul)
+                                                (arg
+                                                  (name n))
+                                                (arg
+                                                  (name b))))))))
+                                    (arg
+                                      (name quotient))))
+                                (let
+                                  (name split)
+                                  (type
+                                    (call
+                                      (name Eq)
+                                      (arg
+                                        (call
+                                          (name add)
+                                          (arg
+                                            (call
+                                              (name mul)
+                                              (arg
+                                                (call
+                                                  (ctor Succ)
+                                                  (arg
+                                                    (name w))))
+                                              (arg
+                                                (name b))))
+                                          (arg
+                                            (call
+                                              (ctor Succ)
+                                              (arg
+                                                (name r))))))
+                                      (arg
+                                        (name t))))
+                                  (hole))
+                                (let
+                                  (name whole)
+                                  (call
+                                    (name cong)
+                                    (arg
+                                      (lambda
+                                        (field_pat
+                                          (name n))
+                                        (body
+                                          (block
+                                            (tail
+                                              (call
+                                                (name mul)
+                                                (arg
+                                                  (name n))
+                                                (arg
+                                                  (name T))))))))
+                                    (arg
+                                      (name split))))
+                                (let
+                                  (name there)
+                                  (type
+                                    (call
+                                      (name Eq)
+                                      (arg
+                                        (call
+                                          (name mul)
+                                          (arg
+                                            (call
+                                              (name add)
+                                              (arg
+                                                (call
+                                                  (name mul)
+                                                  (arg
+                                                    (call
+                                                      (ctor Succ)
+                                                      (arg
+                                                        (name w))))
+                                                  (arg
+                                                    (name T))))
+                                              (arg
+                                                (name B))))
+                                          (arg
+                                            (name b))))
+                                      (arg
+                                        (call
+                                          (name mul)
+                                          (arg
+                                            (name t))
+                                          (arg
+                                            (name T))))))
+                                  (hole))
+                                (let
+                                  (name less_one)
+                                  (type
+                                    (call
+                                      (name Eq)
+                                      (arg
+                                        (call
+                                          (name sub)
+                                          (arg
+                                            (call
+                                              (name div)
+                                              (arg
+                                                (name t))
+                                              (arg
+                                                (name b))))
+                                          (arg
+                                            (number 1))))
+                                      (arg
+                                        (name w))))
+                                  (hole))
+                                (let
+                                  (name named)
+                                  (call
+                                    (name trans)
+                                    (arg
+                                      (name step))
+                                    (arg
+                                      (call
+                                        (name cong)
+                                        (arg
+                                          (lambda
+                                            (field_pat
+                                              (name n))
+                                            (body
+                                              (block
+                                                (tail
+                                                  (call
+                                                    (path
+                                                      (name Above)
+                                                      More)
+                                                    (arg
+                                                      (name n))
+                                                    (arg
+                                                      (name rest))))))))
+                                        (arg
+                                          (name less_one))))))
+                                (tail
+                                  (call
+                                    (name cast)
+                                    (arg value
+                                      (name there))
+                                    (arg Family
+                                      (lambda
+                                        (field_pat
+                                          (name a))
+                                        (body
+                                          (block
+                                            (tail
+                                              (call
+                                                (name Eq)
+                                                (arg
+                                                  (call
+                                                    (name mul)
+                                                    (arg
+                                                      (path
+                                                        (call
+                                                          (name above_fraction)
+                                                          (arg
+                                                            (name a)))
+                                                        top))
+                                                    (arg
+                                                      (name b))))
+                                                (arg
+                                                  (call
+                                                    (name mul)
+                                                    (arg
+                                                      (name t))
+                                                    (arg
+                                                      (path
+                                                        (call
+                                                          (name above_fraction)
+                                                          (arg
+                                                            (name a)))
+                                                        bottom))))))))))
+                                    (arg eq
+                                      (call
+                                        (name sym)
+                                        (arg
+                                          (name named))))))))))))))))))))))
+(def (pub) part_fraction_cross
+  (function
+    (binder t
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder above
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name t)))))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name mul)
+            (arg
+              (call
+                (name part_top)
+                (arg
+                  (call
+                    (name part_fraction)
+                    (arg
+                      (name t))
+                    (arg
+                      (name b))))))
+            (arg
+              (name b))))
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name t))
+            (arg
+              (call
+                (name part_bottom)
+                (arg
+                  (call
+                    (name part_fraction)
+                    (arg
+                      (name t))
+                    (arg
+                      (name b))))))))))
+    (body
+      (block
+        (let
+          (name known)
+          (call
+            (name div_rem)
+            (arg
+              (name b))
+            (arg
+              (name pos))
+            (arg a
+              (name t))))
+        (tail
+          (match
+            (call
+              (name rem)
+              (arg
+                (name t))
+              (arg
+                (name b)))
+            (branch
+              (ctor Zero)
+              (block
+                (let
+                  (name step)
+                  (call
+                    (name fraction_whole)
+                    (arg
+                      (name t))
+                    (arg
+                      (name b))
+                    (arg
+                      (hole))))
+                (tail
+                  (match
+                    (call
+                      (name div)
+                      (arg
+                        (name t))
+                      (arg
+                        (name b)))
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (let
+                          (name quotient)
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (call
+                                  (name div)
+                                  (arg
+                                    (name t))
+                                  (arg
+                                    (name b))))
+                              (arg
+                                (number 0))))
+                          (hole))
+                        (let
+                          (name times)
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name n))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name mul)
+                                        (arg
+                                          (name n))
+                                        (arg
+                                          (name b))))))))
+                            (arg
+                              (name quotient))))
+                        (tail
+                          (call
+                            (name absurd)))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name w))))
+                      (block
+                        (let
+                          (name quotient)
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (call
+                                  (name div)
+                                  (arg
+                                    (name t))
+                                  (arg
+                                    (name b))))
+                              (arg
+                                (call
+                                  (ctor Succ)
+                                  (arg
+                                    (name w))))))
+                          (hole))
+                        (let
+                          (name times)
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name n))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name mul)
+                                        (arg
+                                          (name n))
+                                        (arg
+                                          (name b))))))))
+                            (arg
+                              (name quotient))))
+                        (let
+                          (name less_one)
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (call
+                                  (name sub)
+                                  (arg
+                                    (call
+                                      (name div)
+                                      (arg
+                                        (name t))
+                                      (arg
+                                        (name b))))
+                                  (arg
+                                    (number 1))))
+                              (arg
+                                (name w))))
+                          (hole))
+                        (let
+                          (name named)
+                          (call
+                            (name trans)
+                            (arg
+                              (name step))
+                            (arg
+                              (call
+                                (name cong)
+                                (arg
+                                  (lambda
+                                    (field_pat
+                                      (name n))
+                                    (body
+                                      (block
+                                        (tail
+                                          (call
+                                            (path
+                                              (name Part)
+                                              Whole)
+                                            (arg
+                                              (name n))))))))
+                                (arg
+                                  (name less_one))))))
+                        (let
+                          (name there)
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (call
+                                  (name mul)
+                                  (arg
+                                    (call
+                                      (ctor Succ)
+                                      (arg
+                                        (name w))))
+                                  (arg
+                                    (name b))))
+                              (arg
+                                (call
+                                  (name mul)
+                                  (arg
+                                    (name t))
+                                  (arg
+                                    (number 1))))))
+                          (hole))
+                        (tail
+                          (call
+                            (name cast)
+                            (arg value
+                              (name there))
+                            (arg Family
+                              (lambda
+                                (field_pat
+                                  (name p))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name Eq)
+                                        (arg
+                                          (call
+                                            (name mul)
+                                            (arg
+                                              (call
+                                                (name part_top)
+                                                (arg
+                                                  (name p))))
+                                            (arg
+                                              (name b))))
+                                        (arg
+                                          (call
+                                            (name mul)
+                                            (arg
+                                              (name t))
+                                            (arg
+                                              (call
+                                                (name part_bottom)
+                                                (arg
+                                                  (name p))))))))))))
+                            (arg eq
+                              (call
+                                (name sym)
+                                (arg
+                                  (name named))))))))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name r))))
+              (block
+                (let
+                  (name step)
+                  (call
+                    (name fraction_frac)
+                    (arg
+                      (name t))
+                    (arg
+                      (name b))
+                    (arg
+                      (hole))
+                    (arg r
+                      (name r))))
+                (let
+                  (name rest)
+                  (call
+                    (name above_of)
+                    (arg
+                      (name b))
+                    (arg
+                      (name b))
+                    (arg
+                      (call
+                        (ctor Succ)
+                        (arg
+                          (name r))))))
+                (let
+                  (name T)
+                  (path
+                    (call
+                      (name above_fraction)
+                      (arg
+                        (name rest)))
+                    top))
+                (let
+                  (name B)
+                  (path
+                    (call
+                      (name above_fraction)
+                      (arg
+                        (name rest)))
+                    bottom))
+                (let
+                  (name inner)
+                  (call
+                    (name above_of_cross)
+                    (arg
+                      (name b))
+                    (arg
+                      (hole))
+                    (arg
+                      (path
+                        (name known)
+                        below))
+                    (arg
+                      (hole))
+                    (arg fuel
+                      (name b))
+                    (arg b
+                      (call
+                        (ctor Succ)
+                        (arg
+                          (name r))))))
+                (let
+                  (name q)
+                  (call
+                    (name div)
+                    (arg
+                      (name t))
+                    (arg
+                      (name b))))
+                (let
+                  (name spread)
+                  (call
+                    (name mul_add_left)
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (name q))
+                        (arg
+                          (name T))))
+                    (arg
+                      (name B))
+                    (arg
+                      (name b))))
+                (let
+                  (name one)
+                  (call
+                    (name mul_assoc)
+                    (arg
+                      (name q))
+                    (arg
+                      (name T))
+                    (arg
+                      (name b))))
+                (let
+                  (name two)
+                  (call
+                    (name mul_comm)
+                    (arg
+                      (name T))
+                    (arg
+                      (name b))))
+                (let
+                  (name three)
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name n))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name mul)
+                                (arg
+                                  (name q))
+                                (arg
+                                  (name n))))))))
+                    (arg
+                      (name two))))
+                (let
+                  (name four)
+                  (call
+                    (name mul_assoc)
+                    (arg
+                      (name q))
+                    (arg
+                      (name b))
+                    (arg
+                      (name T))))
+                (let
+                  (name split)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name add)
+                          (arg
+                            (call
+                              (name mul)
+                              (arg
+                                (name q))
+                              (arg
+                                (name b))))
+                          (arg
+                            (call
+                              (ctor Succ)
+                              (arg
+                                (name r))))))
+                      (arg
+                        (name t))))
+                  (hole))
+                (let
+                  (name whole)
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name n))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name mul)
+                                (arg
+                                  (name n))
+                                (arg
+                                  (name T))))))))
+                    (arg
+                      (name split))))
+                (let
+                  (name five)
+                  (call
+                    (name mul_add_left)
+                    (arg
+                      (call
+                        (name mul)
+                        (arg
+                          (name q))
+                        (arg
+                          (name b))))
+                    (arg
+                      (call
+                        (ctor Succ)
+                        (arg
+                          (name r))))
+                    (arg
+                      (name T))))
+                (let
+                  (name six)
+                  (call
+                    (name mul_comm)
+                    (arg
+                      (name B))
+                    (arg
+                      (name b))))
+                (let
+                  (name seven)
+                  (call
+                    (name mul_comm)
+                    (arg
+                      (call
+                        (ctor Succ)
+                        (arg
+                          (name r))))
+                    (arg
+                      (name T))))
+                (let
+                  (name there)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name mul)
+                          (arg
+                            (call
+                              (name add)
+                              (arg
+                                (call
+                                  (name mul)
+                                  (arg
+                                    (name q))
+                                  (arg
+                                    (name T))))
+                              (arg
+                                (name B))))
+                          (arg
+                            (name b))))
+                      (arg
+                        (call
+                          (name mul)
+                          (arg
+                            (name t))
+                          (arg
+                            (name T))))))
+                  (hole))
+                (tail
+                  (call
+                    (name cast)
+                    (arg value
+                      (name there))
+                    (arg Family
+                      (lambda
+                        (field_pat
+                          (name p))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name Eq)
+                                (arg
+                                  (call
+                                    (name mul)
+                                    (arg
+                                      (call
+                                        (name part_top)
+                                        (arg
+                                          (name p))))
+                                    (arg
+                                      (name b))))
+                                (arg
+                                  (call
+                                    (name mul)
+                                    (arg
+                                      (name t))
+                                    (arg
+                                      (call
+                                        (name part_bottom)
+                                        (arg
+                                          (name p))))))))))))
+                    (arg eq
+                      (call
+                        (name sym)
+                        (arg
+                          (name step))))))))))))))
+(def above_of_fuel
+  (function
+    (binder f
+      (type
+        (name Nat)))
+    (binder g
+      (type
+        (name Nat)))
+    (binder t
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name b)))))
+    (binder on_f
+      (type
+        (call
+          (name Le)
+          (arg
+            (name b))
+          (arg
+            (name f)))))
+    (binder on_g
+      (type
+        (call
+          (name Le)
+          (arg
+            (name b))
+          (arg
+            (name g)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name above_of)
+            (arg
+              (name f))
+            (arg
+              (name t))
+            (arg
+              (name b))))
+        (arg
+          (call
+            (name above_of)
+            (arg
+              (name g))
+            (arg
+              (name t))
+            (arg
+              (name b))))))
+    (body
+      (block
+        (tail
+          (match
+            (name f)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (call
+                    (name absurd)))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name f1))))
+              (block
+                (tail
+                  (match
+                    (name g)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (call
+                            (name absurd)))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name g1))))
+                      (block
+                        (let
+                          (name known)
+                          (call
+                            (name div_rem)
+                            (arg
+                              (name b))
+                            (arg
+                              (name pos))
+                            (arg a
+                              (name t))))
+                        (tail
+                          (match
+                            (call
+                              (name rem)
+                              (arg
+                                (name t))
+                              (arg
+                                (name b)))
+                            (branch
+                              (ctor Zero)
+                              (block
+                                (tail
+                                  (call
+                                    (name trans)
+                                    (arg
+                                      (call
+                                        (name above_of_last)
+                                        (arg
+                                          (name f1))
+                                        (arg
+                                          (name t))
+                                        (arg
+                                          (name b))
+                                        (arg
+                                          (hole))))
+                                    (arg
+                                      (call
+                                        (name sym)
+                                        (arg
+                                          (call
+                                            (name above_of_last)
+                                            (arg
+                                              (name g1))
+                                            (arg
+                                              (name t))
+                                            (arg
+                                              (name b))
+                                            (arg
+                                              (hole))))))))))
+                            (branch
+                              (ctor Succ
+                                (fields
+                                  (field_pat
+                                    (name r))))
+                              (block
+                                (let
+                                  (name inner)
+                                  (call
+                                    (self_fn)
+                                    (arg
+                                      (name b))
+                                    (arg
+                                      (hole))
+                                    (arg
+                                      (hole))
+                                    (arg
+                                      (hole))
+                                    (arg f
+                                      (name f1))
+                                    (arg g
+                                      (name g1))
+                                    (arg b
+                                      (call
+                                        (ctor Succ)
+                                        (arg
+                                          (name r))))))
+                                (tail
+                                  (call
+                                    (name trans)
+                                    (arg
+                                      (call
+                                        (name above_of_more)
+                                        (arg
+                                          (name f1))
+                                        (arg
+                                          (name t))
+                                        (arg
+                                          (name b))
+                                        (arg
+                                          (hole))
+                                        (arg r
+                                          (name r))))
+                                    (arg
+                                      (call
+                                        (name trans)
+                                        (arg
+                                          (call
+                                            (name cong)
+                                            (arg
+                                              (lambda
+                                                (field_pat
+                                                  (name a))
+                                                (body
+                                                  (block
+                                                    (tail
+                                                      (call
+                                                        (path
+                                                          (name Above)
+                                                          More)
+                                                        (arg
+                                                          (call
+                                                            (name sub)
+                                                            (arg
+                                                              (call
+                                                                (name div)
+                                                                (arg
+                                                                  (name t))
+                                                                (arg
+                                                                  (name b))))
+                                                            (arg
+                                                              (number 1))))
+                                                        (arg
+                                                          (name a))))))))
+                                            (arg
+                                              (name inner))))
+                                        (arg
+                                          (call
+                                            (name sym)
+                                            (arg
+                                              (call
+                                                (name above_of_more)
+                                                (arg
+                                                  (name g1))
+                                                (arg
+                                                  (name t))
+                                                (arg
+                                                  (name b))
+                                                (arg
+                                                  (hole))
+                                                (arg r
+                                                  (name r))))))))))))))))))))))))))
+(def scaled_left
+  (function
+    (binder k
+      (type
+        (name Nat)))
+    (binder t
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder r
+      (type
+        (name Nat)))
+    (binder factor
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name k)))))
+    (binder some
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name rem)
+              (arg
+                (name t))
+              (arg
+                (name b))))
+          (arg
+            (call
+              (ctor Succ)
+              (arg
+                (name r)))))))
+    (result
+      (call
+        (name Lt)
+        (arg
+          (number 0))
+        (arg
+          (call
+            (name mul)
+            (arg
+              (name k))
+            (arg
+              (call
+                (ctor Succ)
+                (arg
+                  (name r))))))))
+    (body
+      (block
+        (tail
+          (call
+            (name mul_pos)
+            (arg
+              (name k))
+            (arg
+              (call
+                (ctor Succ)
+                (arg
+                  (name r))))
+            (arg
+              (name factor))
+            (arg
+              (hole))))))))
+(def above_of_scale
+  (function
+    (binder f
+      (type
+        (name Nat)))
+    (binder k
+      (type
+        (name Nat)))
+    (binder t
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder factor
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name k)))))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name above_of)
+            (arg
+              (name f))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name k))
+                (arg
+                  (name t))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name k))
+                (arg
+                  (name b))))))
+        (arg
+          (call
+            (name above_of)
+            (arg
+              (name f))
+            (arg
+              (name t))
+            (arg
+              (name b))))))
+    (body
+      (block
+        (tail
+          (match
+            (name f)
+            (branch
+              (ctor Zero)
+              (block
+                (tail
+                  (ctor Refl))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name f1))))
+              (block
+                (let
+                  (name scaled)
+                  (call
+                    (name div_scale)
+                    (arg
+                      (name k))
+                    (arg
+                      (name t))
+                    (arg
+                      (name b))
+                    (arg
+                      (name factor))
+                    (arg
+                      (name pos))))
+                (let
+                  (name known)
+                  (call
+                    (name div_rem)
+                    (arg
+                      (name b))
+                    (arg
+                      (name pos))
+                    (arg a
+                      (name t))))
+                (tail
+                  (match
+                    (call
+                      (name rem)
+                      (arg
+                        (name t))
+                      (arg
+                        (name b)))
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (let
+                          (name none)
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (call
+                                  (name rem)
+                                  (arg
+                                    (name t))
+                                  (arg
+                                    (name b))))
+                              (arg
+                                (number 0))))
+                          (hole))
+                        (let
+                          (name times)
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name n))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name mul)
+                                        (arg
+                                          (name k))
+                                        (arg
+                                          (name n))))))))
+                            (arg
+                              (name none))))
+                        (tail
+                          (call
+                            (name trans)
+                            (arg
+                              (call
+                                (name above_of_last)
+                                (arg
+                                  (name f1))
+                                (arg
+                                  (call
+                                    (name mul)
+                                    (arg
+                                      (name k))
+                                    (arg
+                                      (name t))))
+                                (arg
+                                  (call
+                                    (name mul)
+                                    (arg
+                                      (name k))
+                                    (arg
+                                      (name b))))
+                                (arg
+                                  (hole))))
+                            (arg
+                              (call
+                                (name trans)
+                                (arg
+                                  (call
+                                    (name cong)
+                                    (arg
+                                      (lambda
+                                        (field_pat
+                                          (name n))
+                                        (body
+                                          (block
+                                            (tail
+                                              (call
+                                                (path
+                                                  (name Above)
+                                                  Last)
+                                                (arg
+                                                  (call
+                                                    (name sub)
+                                                    (arg
+                                                      (name n))
+                                                    (arg
+                                                      (number 2))))))))))
+                                    (arg
+                                      (path
+                                        (name scaled)
+                                        quotient))))
+                                (arg
+                                  (call
+                                    (name sym)
+                                    (arg
+                                      (call
+                                        (name above_of_last)
+                                        (arg
+                                          (name f1))
+                                        (arg
+                                          (name t))
+                                        (arg
+                                          (name b))
+                                        (arg
+                                          (hole))))))))))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name r))))
+                      (block
+                        (let
+                          (name some)
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (call
+                                  (name rem)
+                                  (arg
+                                    (name t))
+                                  (arg
+                                    (name b))))
+                              (arg
+                                (call
+                                  (ctor Succ)
+                                  (arg
+                                    (name r))))))
+                          (hole))
+                        (let
+                          (name times)
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name n))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (name mul)
+                                        (arg
+                                          (name k))
+                                        (arg
+                                          (name n))))))))
+                            (arg
+                              (name some))))
+                        (let
+                          (name big)
+                          (call
+                            (name scaled_left)
+                            (arg
+                              (name k))
+                            (arg
+                              (name t))
+                            (arg
+                              (name b))
+                            (arg
+                              (name factor))
+                            (arg
+                              (name some))))
+                        (tail
+                          (match
+                            (call
+                              (name mul)
+                              (arg
+                                (name k))
+                              (arg
+                                (call
+                                  (ctor Succ)
+                                  (arg
+                                    (name r)))))
+                            (branch
+                              (ctor Zero)
+                              (block
+                                (tail
+                                  (call
+                                    (name absurd)))))
+                            (branch
+                              (ctor Succ
+                                (fields
+                                  (field_pat
+                                    (name m))))
+                              (block
+                                (let
+                                  (name named)
+                                  (type
+                                    (call
+                                      (name Eq)
+                                      (arg
+                                        (call
+                                          (path
+                                            (name Nat)
+                                            Succ)
+                                          (arg
+                                            (name m))))
+                                      (arg
+                                        (call
+                                          (name mul)
+                                          (arg
+                                            (name k))
+                                          (arg
+                                            (call
+                                              (ctor Succ)
+                                              (arg
+                                                (name r))))))))
+                                  (hole))
+                                (let
+                                  (name inner)
+                                  (call
+                                    (self_fn)
+                                    (arg
+                                      (name f1))
+                                    (arg
+                                      (name k))
+                                    (arg
+                                      (name b))
+                                    (arg
+                                      (call
+                                        (ctor Succ)
+                                        (arg
+                                          (name r))))
+                                    (arg
+                                      (name factor))
+                                    (arg
+                                      (hole))))
+                                (tail
+                                  (call
+                                    (name trans)
+                                    (arg
+                                      (call
+                                        (name above_of_more)
+                                        (arg
+                                          (name f1))
+                                        (arg
+                                          (call
+                                            (name mul)
+                                            (arg
+                                              (name k))
+                                            (arg
+                                              (name t))))
+                                        (arg
+                                          (call
+                                            (name mul)
+                                            (arg
+                                              (name k))
+                                            (arg
+                                              (name b))))
+                                        (arg
+                                          (hole))
+                                        (arg r
+                                          (name m))))
+                                    (arg
+                                      (call
+                                        (name trans)
+                                        (arg
+                                          (call
+                                            (name cong)
+                                            (arg
+                                              (lambda
+                                                (field_pat
+                                                  (name a))
+                                                (body
+                                                  (block
+                                                    (tail
+                                                      (call
+                                                        (path
+                                                          (name Above)
+                                                          More)
+                                                        (arg
+                                                          (call
+                                                            (name sub)
+                                                            (arg
+                                                              (call
+                                                                (name div)
+                                                                (arg
+                                                                  (call
+                                                                    (name mul)
+                                                                    (arg
+                                                                      (name k))
+                                                                    (arg
+                                                                      (name t))))
+                                                                (arg
+                                                                  (call
+                                                                    (name mul)
+                                                                    (arg
+                                                                      (name k))
+                                                                    (arg
+                                                                      (name b))))))
+                                                            (arg
+                                                              (number 1))))
+                                                        (arg
+                                                          (name a))))))))
+                                            (arg
+                                              (call
+                                                (name trans)
+                                                (arg
+                                                  (call
+                                                    (name cong)
+                                                    (arg
+                                                      (lambda
+                                                        (field_pat
+                                                          (name n))
+                                                        (body
+                                                          (block
+                                                            (tail
+                                                              (call
+                                                                (name above_of)
+                                                                (arg
+                                                                  (name f1))
+                                                                (arg
+                                                                  (call
+                                                                    (name mul)
+                                                                    (arg
+                                                                      (name k))
+                                                                    (arg
+                                                                      (name b))))
+                                                                (arg
+                                                                  (name n))))))))
+                                                    (arg
+                                                      (name named))))
+                                                (arg
+                                                  (name inner))))))
+                                        (arg
+                                          (call
+                                            (name trans)
+                                            (arg
+                                              (call
+                                                (name cong)
+                                                (arg
+                                                  (lambda
+                                                    (field_pat
+                                                      (name n))
+                                                    (body
+                                                      (block
+                                                        (tail
+                                                          (call
+                                                            (path
+                                                              (name Above)
+                                                              More)
+                                                            (arg
+                                                              (call
+                                                                (name sub)
+                                                                (arg
+                                                                  (name n))
+                                                                (arg
+                                                                  (number 1))))
+                                                            (arg
+                                                              (call
+                                                                (name above_of)
+                                                                (arg
+                                                                  (name f1))
+                                                                (arg
+                                                                  (name b))
+                                                                (arg
+                                                                  (call
+                                                                    (ctor Succ)
+                                                                    (arg
+                                                                      (name r))))))))))))
+                                                (arg
+                                                  (path
+                                                    (name scaled)
+                                                    quotient))))
+                                            (arg
+                                              (call
+                                                (name sym)
+                                                (arg
+                                                  (call
+                                                    (name above_of_more)
+                                                    (arg
+                                                      (name f1))
+                                                    (arg
+                                                      (name t))
+                                                    (arg
+                                                      (name b))
+                                                    (arg
+                                                      (hole))
+                                                    (arg r
+                                                      (name r))))))))))))))))))))))))))))
+(def (pub) part_fraction_scale
+  (function
+    (binder k
+      (type
+        (name Nat)))
+    (binder t
+      (type
+        (name Nat)))
+    (binder b
+      (type
+        (name Nat)))
+    (binder factor
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name k)))))
+    (binder pos
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name part_fraction)
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name k))
+                (arg
+                  (name t))))
+            (arg
+              (call
+                (name mul)
+                (arg
+                  (name k))
+                (arg
+                  (name b))))))
+        (arg
+          (call
+            (name part_fraction)
+            (arg
+              (name t))
+            (arg
+              (name b))))))
+    (body
+      (block
+        (let
+          (name scaled)
+          (call
+            (name div_scale)
+            (arg
+              (name k))
+            (arg
+              (name t))
+            (arg
+              (name b))
+            (arg
+              (name factor))
+            (arg
+              (name pos))))
+        (let
+          (name known)
+          (call
+            (name div_rem)
+            (arg
+              (name b))
+            (arg
+              (name pos))
+            (arg a
+              (name t))))
+        (tail
+          (match
+            (call
+              (name rem)
+              (arg
+                (name t))
+              (arg
+                (name b)))
+            (branch
+              (ctor Zero)
+              (block
+                (let
+                  (name none)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name rem)
+                          (arg
+                            (name t))
+                          (arg
+                            (name b))))
+                      (arg
+                        (number 0))))
+                  (hole))
+                (let
+                  (name times)
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name n))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name mul)
+                                (arg
+                                  (name k))
+                                (arg
+                                  (name n))))))))
+                    (arg
+                      (name none))))
+                (tail
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name fraction_whole)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (name k))
+                            (arg
+                              (name t))))
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (name k))
+                            (arg
+                              (name b))))
+                        (arg
+                          (hole))))
+                    (arg
+                      (call
+                        (name trans)
+                        (arg
+                          (call
+                            (name cong)
+                            (arg
+                              (lambda
+                                (field_pat
+                                  (name n))
+                                (body
+                                  (block
+                                    (tail
+                                      (call
+                                        (path
+                                          (name Part)
+                                          Whole)
+                                        (arg
+                                          (call
+                                            (name sub)
+                                            (arg
+                                              (name n))
+                                            (arg
+                                              (number 1))))))))))
+                            (arg
+                              (path
+                                (name scaled)
+                                quotient))))
+                        (arg
+                          (call
+                            (name sym)
+                            (arg
+                              (call
+                                (name fraction_whole)
+                                (arg
+                                  (name t))
+                                (arg
+                                  (name b))
+                                (arg
+                                  (hole))))))))))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name r))))
+              (block
+                (let
+                  (name some)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name rem)
+                          (arg
+                            (name t))
+                          (arg
+                            (name b))))
+                      (arg
+                        (call
+                          (ctor Succ)
+                          (arg
+                            (name r))))))
+                  (hole))
+                (let
+                  (name times)
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name n))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name mul)
+                                (arg
+                                  (name k))
+                                (arg
+                                  (name n))))))))
+                    (arg
+                      (name some))))
+                (let
+                  (name big)
+                  (call
+                    (name scaled_left)
+                    (arg
+                      (name k))
+                    (arg
+                      (name t))
+                    (arg
+                      (name b))
+                    (arg
+                      (name factor))
+                    (arg
+                      (name some))))
+                (let
+                  (name one_le)
+                  (type
+                    (call
+                      (name Le)
+                      (arg
+                        (number 1))
+                      (arg
+                        (name k))))
+                  (hole))
+                (let
+                  (name at_least)
+                  (call
+                    (name mul_le_left)
+                    (arg
+                      (name b))
+                    (arg
+                      (name one_le))))
+                (tail
+                  (match
+                    (call
+                      (name mul)
+                      (arg
+                        (name k))
+                      (arg
+                        (call
+                          (ctor Succ)
+                          (arg
+                            (name r)))))
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (call
+                            (name absurd)))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name m))))
+                      (block
+                        (let
+                          (name named)
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (call
+                                  (path
+                                    (name Nat)
+                                    Succ)
+                                  (arg
+                                    (name m))))
+                              (arg
+                                (call
+                                  (name mul)
+                                  (arg
+                                    (name k))
+                                  (arg
+                                    (call
+                                      (ctor Succ)
+                                      (arg
+                                        (name r))))))))
+                          (hole))
+                        (let
+                          (name rest)
+                          (call
+                            (name trans)
+                            (arg
+                              (call
+                                (name cong)
+                                (arg
+                                  (lambda
+                                    (field_pat
+                                      (name n))
+                                    (body
+                                      (block
+                                        (tail
+                                          (call
+                                            (name above_of)
+                                            (arg
+                                              (call
+                                                (name mul)
+                                                (arg
+                                                  (name k))
+                                                (arg
+                                                  (name b))))
+                                            (arg
+                                              (call
+                                                (name mul)
+                                                (arg
+                                                  (name k))
+                                                (arg
+                                                  (name b))))
+                                            (arg
+                                              (name n))))))))
+                                (arg
+                                  (name named))))
+                            (arg
+                              (call
+                                (name trans)
+                                (arg
+                                  (call
+                                    (name above_of_scale)
+                                    (arg
+                                      (call
+                                        (name mul)
+                                        (arg
+                                          (name k))
+                                        (arg
+                                          (name b))))
+                                    (arg
+                                      (name k))
+                                    (arg
+                                      (name b))
+                                    (arg
+                                      (call
+                                        (ctor Succ)
+                                        (arg
+                                          (name r))))
+                                    (arg
+                                      (name factor))
+                                    (arg
+                                      (hole))))
+                                (arg
+                                  (call
+                                    (name above_of_fuel)
+                                    (arg
+                                      (name b))
+                                    (arg
+                                      (hole))
+                                    (arg
+                                      (hole))
+                                    (arg
+                                      (hole))
+                                    (arg f
+                                      (call
+                                        (name mul)
+                                        (arg
+                                          (name k))
+                                        (arg
+                                          (name b))))
+                                    (arg g
+                                      (name b))
+                                    (arg b
+                                      (call
+                                        (ctor Succ)
+                                        (arg
+                                          (name r))))))))))
+                        (tail
+                          (call
+                            (name trans)
+                            (arg
+                              (call
+                                (name fraction_frac)
+                                (arg
+                                  (call
+                                    (name mul)
+                                    (arg
+                                      (name k))
+                                    (arg
+                                      (name t))))
+                                (arg
+                                  (call
+                                    (name mul)
+                                    (arg
+                                      (name k))
+                                    (arg
+                                      (name b))))
+                                (arg
+                                  (hole))
+                                (arg r
+                                  (name m))))
+                            (arg
+                              (call
+                                (name trans)
+                                (arg
+                                  (call
+                                    (name cong)
+                                    (arg
+                                      (lambda
+                                        (field_pat
+                                          (name a))
+                                        (body
+                                          (block
+                                            (tail
+                                              (call
+                                                (path
+                                                  (name Part)
+                                                  Frac)
+                                                (arg
+                                                  (call
+                                                    (name div)
+                                                    (arg
+                                                      (call
+                                                        (name mul)
+                                                        (arg
+                                                          (name k))
+                                                        (arg
+                                                          (name t))))
+                                                    (arg
+                                                      (call
+                                                        (name mul)
+                                                        (arg
+                                                          (name k))
+                                                        (arg
+                                                          (name b))))))
+                                                (arg
+                                                  (name a))))))))
+                                    (arg
+                                      (name rest))))
+                                (arg
+                                  (call
+                                    (name trans)
+                                    (arg
+                                      (call
+                                        (name cong)
+                                        (arg
+                                          (lambda
+                                            (field_pat
+                                              (name n))
+                                            (body
+                                              (block
+                                                (tail
+                                                  (call
+                                                    (path
+                                                      (name Part)
+                                                      Frac)
+                                                    (arg
+                                                      (name n))
+                                                    (arg
+                                                      (call
+                                                        (name above_of)
+                                                        (arg
+                                                          (name b))
+                                                        (arg
+                                                          (name b))
+                                                        (arg
+                                                          (call
+                                                            (ctor Succ)
+                                                            (arg
+                                                              (name r))))))))))))
+                                        (arg
+                                          (path
+                                            (name scaled)
+                                            quotient))))
+                                    (arg
+                                      (call
+                                        (name sym)
+                                        (arg
+                                          (call
+                                            (name fraction_frac)
+                                            (arg
+                                              (name t))
+                                            (arg
+                                              (name b))
+                                            (arg
+                                              (hole))
+                                            (arg r
+                                              (name r))))))))))))))))))))))))
+(def above_of_above_fraction
+  (function
+    (binder a
+      (type
+        (name Above)))
+    (binder f
+      (type
+        (name Nat)))
+    (binder enough
+      (type
+        (call
+          (name Le)
+          (arg
+            (path
+              (call
+                (name above_fraction)
+                (arg
+                  (name a)))
+              bottom))
+          (arg
+            (name f)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name above_of)
+            (arg
+              (name f))
+            (arg
+              (path
+                (call
+                  (name above_fraction)
+                  (arg
+                    (name a)))
+                top))
+            (arg
+              (path
+                (call
+                  (name above_fraction)
+                  (arg
+                    (name a)))
+                bottom))))
+        (arg
+          (name a))))
+    (body
+      (block
+        (tail
+          (match
+            (name f)
+            (branch
+              (ctor Zero)
+              (block
+                (let
+                  (name inner)
+                  (call
+                    (name above_fraction_pos)
+                    (arg
+                      (name a))))
+                (tail
+                  (call
+                    (name absurd)))))
+            (branch
+              (ctor Succ
+                (fields
+                  (field_pat
+                    (name f1))))
+              (block
+                (tail
+                  (match
+                    (name a)
+                    (branch
+                      (ctor Last
+                        (fields
+                          (field_pat
+                            (name n))))
+                      (block
+                        (let
+                          (name whole)
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (call
+                                  (name sub)
+                                  (arg
+                                    (call
+                                      (name div)
+                                      (arg
+                                        (call
+                                          (name add)
+                                          (arg
+                                            (name n))
+                                          (arg
+                                            (number 2))))
+                                      (arg
+                                        (number 1))))
+                                  (arg
+                                    (number 2))))
+                              (arg
+                                (name n))))
+                          (hole))
+                        (tail
+                          (call
+                            (name trans)
+                            (arg
+                              (call
+                                (name above_of_last)
+                                (arg
+                                  (name f1))
+                                (arg
+                                  (call
+                                    (name add)
+                                    (arg
+                                      (name n))
+                                    (arg
+                                      (number 2))))
+                                (arg
+                                  (number 1))
+                                (arg
+                                  (hole))))
+                            (arg
+                              (call
+                                (name cong)
+                                (arg
+                                  (lambda
+                                    (field_pat
+                                      (name m))
+                                    (body
+                                      (block
+                                        (tail
+                                          (call
+                                            (path
+                                              (name Above)
+                                              Last)
+                                            (arg
+                                              (name m))))))))
+                                (arg
+                                  (name whole))))))))
+                    (branch
+                      (ctor More
+                        (fields
+                          (field_pat
+                            (name n))
+                          (field_pat
+                            (name rest))))
+                      (block
+                        (let
+                          (name inner)
+                          (call
+                            (name above_fraction_pos)
+                            (arg
+                              (name rest))))
+                        (let
+                          (name found)
+                          (call
+                            (name div_unique)
+                            (arg
+                              (path
+                                (call
+                                  (name above_fraction)
+                                  (arg
+                                    (name rest)))
+                                top))
+                            (arg
+                              (path
+                                (name inner)
+                                top))
+                            (arg
+                              (ctor Refl))
+                            (arg a
+                              (call
+                                (name add)
+                                (arg
+                                  (call
+                                    (name mul)
+                                    (arg
+                                      (call
+                                        (ctor Succ)
+                                        (arg
+                                          (name n))))
+                                    (arg
+                                      (path
+                                        (call
+                                          (name above_fraction)
+                                          (arg
+                                            (name rest)))
+                                        top))))
+                                (arg
+                                  (path
+                                    (call
+                                      (name above_fraction)
+                                      (arg
+                                        (name rest)))
+                                    bottom))))
+                            (arg q
+                              (call
+                                (ctor Succ)
+                                (arg
+                                  (name n))))
+                            (arg r
+                              (path
+                                (call
+                                  (name above_fraction)
+                                  (arg
+                                    (name rest)))
+                                bottom))))
+                        (tail
+                          (match
+                            (path
+                              (call
+                                (name above_fraction)
+                                (arg
+                                  (name rest)))
+                              bottom)
+                            (branch
+                              (ctor Zero)
+                              (block
+                                (tail
+                                  (call
+                                    (name absurd)))))
+                            (branch
+                              (ctor Succ
+                                (fields
+                                  (field_pat
+                                    (name b1))))
+                              (block
+                                (let
+                                  (name named)
+                                  (type
+                                    (call
+                                      (name Eq)
+                                      (arg
+                                        (path
+                                          (call
+                                            (name above_fraction)
+                                            (arg
+                                              (name rest)))
+                                          bottom))
+                                      (arg
+                                        (call
+                                          (ctor Succ)
+                                          (arg
+                                            (name b1))))))
+                                  (hole))
+                                (let
+                                  (name left)
+                                  (type
+                                    (call
+                                      (name Eq)
+                                      (arg
+                                        (call
+                                          (name rem)
+                                          (arg
+                                            (call
+                                              (name add)
+                                              (arg
+                                                (call
+                                                  (name mul)
+                                                  (arg
+                                                    (call
+                                                      (ctor Succ)
+                                                      (arg
+                                                        (name n))))
+                                                  (arg
+                                                    (path
+                                                      (call
+                                                        (name above_fraction)
+                                                        (arg
+                                                          (name rest)))
+                                                      top))))
+                                              (arg
+                                                (path
+                                                  (call
+                                                    (name above_fraction)
+                                                    (arg
+                                                      (name rest)))
+                                                  bottom))))
+                                          (arg
+                                            (path
+                                              (call
+                                                (name above_fraction)
+                                                (arg
+                                                  (name rest)))
+                                              top))))
+                                      (arg
+                                        (call
+                                          (ctor Succ)
+                                          (arg
+                                            (name b1))))))
+                                  (hole))
+                                (let
+                                  (name whole)
+                                  (type
+                                    (call
+                                      (name Eq)
+                                      (arg
+                                        (call
+                                          (name sub)
+                                          (arg
+                                            (call
+                                              (name div)
+                                              (arg
+                                                (call
+                                                  (name add)
+                                                  (arg
+                                                    (call
+                                                      (name mul)
+                                                      (arg
+                                                        (call
+                                                          (ctor Succ)
+                                                          (arg
+                                                            (name n))))
+                                                      (arg
+                                                        (path
+                                                          (call
+                                                            (name above_fraction)
+                                                            (arg
+                                                              (name rest)))
+                                                          top))))
+                                                  (arg
+                                                    (path
+                                                      (call
+                                                        (name above_fraction)
+                                                        (arg
+                                                          (name rest)))
+                                                      bottom))))
+                                              (arg
+                                                (path
+                                                  (call
+                                                    (name above_fraction)
+                                                    (arg
+                                                      (name rest)))
+                                                  top))))
+                                          (arg
+                                            (number 1))))
+                                      (arg
+                                        (name n))))
+                                  (hole))
+                                (let
+                                  (name back)
+                                  (call
+                                    (self_fn)
+                                    (arg
+                                      (hole))
+                                    (arg a
+                                      (name rest))
+                                    (arg f
+                                      (name f1))))
+                                (tail
+                                  (call
+                                    (name trans)
+                                    (arg
+                                      (call
+                                        (name above_of_more)
+                                        (arg
+                                          (name f1))
+                                        (arg
+                                          (call
+                                            (name add)
+                                            (arg
+                                              (call
+                                                (name mul)
+                                                (arg
+                                                  (call
+                                                    (ctor Succ)
+                                                    (arg
+                                                      (name n))))
+                                                (arg
+                                                  (path
+                                                    (call
+                                                      (name above_fraction)
+                                                      (arg
+                                                        (name rest)))
+                                                    top))))
+                                            (arg
+                                              (path
+                                                (call
+                                                  (name above_fraction)
+                                                  (arg
+                                                    (name rest)))
+                                                bottom))))
+                                        (arg
+                                          (path
+                                            (call
+                                              (name above_fraction)
+                                              (arg
+                                                (name rest)))
+                                            top))
+                                        (arg
+                                          (name left))
+                                        (arg r
+                                          (name b1))))
+                                    (arg
+                                      (call
+                                        (name trans)
+                                        (arg
+                                          (call
+                                            (name cong)
+                                            (arg
+                                              (lambda
+                                                (field_pat
+                                                  (name m))
+                                                (body
+                                                  (block
+                                                    (tail
+                                                      (call
+                                                        (path
+                                                          (name Above)
+                                                          More)
+                                                        (arg
+                                                          (name m))
+                                                        (arg
+                                                          (call
+                                                            (name above_of)
+                                                            (arg
+                                                              (name f1))
+                                                            (arg
+                                                              (path
+                                                                (call
+                                                                  (name above_fraction)
+                                                                  (arg
+                                                                    (name rest)))
+                                                                top))
+                                                            (arg
+                                                              (call
+                                                                (ctor Succ)
+                                                                (arg
+                                                                  (name b1))))))))))))
+                                            (arg
+                                              (name whole))))
+                                        (arg
+                                          (call
+                                            (name cong)
+                                            (arg
+                                              (lambda
+                                                (field_pat
+                                                  (name c))
+                                                (body
+                                                  (block
+                                                    (tail
+                                                      (call
+                                                        (path
+                                                          (name Above)
+                                                          More)
+                                                        (arg
+                                                          (name n))
+                                                        (arg
+                                                          (name c))))))))
+                                            (arg
+                                              (call
+                                                (name trans)
+                                                (arg
+                                                  (call
+                                                    (name cong)
+                                                    (arg
+                                                      (lambda
+                                                        (field_pat
+                                                          (name x))
+                                                        (body
+                                                          (block
+                                                            (tail
+                                                              (call
+                                                                (name above_of)
+                                                                (arg
+                                                                  (name f1))
+                                                                (arg
+                                                                  (path
+                                                                    (call
+                                                                      (name above_fraction)
+                                                                      (arg
+                                                                        (name rest)))
+                                                                    top))
+                                                                (arg
+                                                                  (name x))))))))
+                                                    (arg
+                                                      (call
+                                                        (name sym)
+                                                        (arg
+                                                          (name named))))))
+                                                (arg
+                                                  (name back))))))))))))))))))))))))))
+(def (pub) part_fraction_top_bottom
+  (function
+    (binder p
+      (type
+        (name Part)))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name part_fraction)
+            (arg
+              (call
+                (name part_top)
+                (arg
+                  (name p))))
+            (arg
+              (call
+                (name part_bottom)
+                (arg
+                  (name p))))))
+        (arg
+          (name p))))
+    (body
+      (block
+        (tail
+          (match
+            (name p)
+            (branch
+              (ctor Whole
+                (fields
+                  (field_pat
+                    (name n))))
+              (block
+                (let
+                  (name whole)
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (call
+                          (name sub)
+                          (arg
+                            (call
+                              (name div)
+                              (arg
+                                (call
+                                  (ctor Succ)
+                                  (arg
+                                    (name n))))
+                              (arg
+                                (number 1))))
+                          (arg
+                            (number 1))))
+                      (arg
+                        (name n))))
+                  (hole))
+                (tail
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name fraction_whole)
+                        (arg
+                          (call
+                            (ctor Succ)
+                            (arg
+                              (name n))))
+                        (arg
+                          (number 1))
+                        (arg
+                          (hole))))
+                    (arg
+                      (call
+                        (name cong)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name m))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (path
+                                      (name Part)
+                                      Whole)
+                                    (arg
+                                      (name m))))))))
+                        (arg
+                          (name whole))))))))
+            (branch
+              (ctor Frac
+                (fields
+                  (field_pat
+                    (name w))
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (name inner)
+                  (call
+                    (name above_fraction_pos)
+                    (arg
+                      (name rest))))
+                (let
+                  (name found)
+                  (call
+                    (name div_unique)
+                    (arg
+                      (path
+                        (call
+                          (name above_fraction)
+                          (arg
+                            (name rest)))
+                        top))
+                    (arg
+                      (path
+                        (name inner)
+                        top))
+                    (arg
+                      (ctor Refl))
+                    (arg a
+                      (call
+                        (name add)
+                        (arg
+                          (call
+                            (name mul)
+                            (arg
+                              (name w))
+                            (arg
+                              (path
+                                (call
+                                  (name above_fraction)
+                                  (arg
+                                    (name rest)))
+                                top))))
+                        (arg
+                          (path
+                            (call
+                              (name above_fraction)
+                              (arg
+                                (name rest)))
+                            bottom))))
+                    (arg q
+                      (name w))
+                    (arg r
+                      (path
+                        (call
+                          (name above_fraction)
+                          (arg
+                            (name rest)))
+                        bottom))))
+                (tail
+                  (match
+                    (path
+                      (call
+                        (name above_fraction)
+                        (arg
+                          (name rest)))
+                      bottom)
+                    (branch
+                      (ctor Zero)
+                      (block
+                        (tail
+                          (call
+                            (name absurd)))))
+                    (branch
+                      (ctor Succ
+                        (fields
+                          (field_pat
+                            (name b1))))
+                      (block
+                        (let
+                          (name named)
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (path
+                                  (call
+                                    (name above_fraction)
+                                    (arg
+                                      (name rest)))
+                                  bottom))
+                              (arg
+                                (call
+                                  (ctor Succ)
+                                  (arg
+                                    (name b1))))))
+                          (hole))
+                        (let
+                          (name left)
+                          (type
+                            (call
+                              (name Eq)
+                              (arg
+                                (call
+                                  (name rem)
+                                  (arg
+                                    (call
+                                      (name add)
+                                      (arg
+                                        (call
+                                          (name mul)
+                                          (arg
+                                            (name w))
+                                          (arg
+                                            (path
+                                              (call
+                                                (name above_fraction)
+                                                (arg
+                                                  (name rest)))
+                                              top))))
+                                      (arg
+                                        (path
+                                          (call
+                                            (name above_fraction)
+                                            (arg
+                                              (name rest)))
+                                          bottom))))
+                                  (arg
+                                    (path
+                                      (call
+                                        (name above_fraction)
+                                        (arg
+                                          (name rest)))
+                                      top))))
+                              (arg
+                                (call
+                                  (ctor Succ)
+                                  (arg
+                                    (name b1))))))
+                          (hole))
+                        (let
+                          (name back)
+                          (call
+                            (name above_of_above_fraction)
+                            (arg
+                              (hole))
+                            (arg a
+                              (name rest))
+                            (arg f
+                              (path
+                                (call
+                                  (name above_fraction)
+                                  (arg
+                                    (name rest)))
+                                top))))
+                        (tail
+                          (call
+                            (name trans)
+                            (arg
+                              (call
+                                (name fraction_frac)
+                                (arg
+                                  (call
+                                    (name add)
+                                    (arg
+                                      (call
+                                        (name mul)
+                                        (arg
+                                          (name w))
+                                        (arg
+                                          (path
+                                            (call
+                                              (name above_fraction)
+                                              (arg
+                                                (name rest)))
+                                            top))))
+                                    (arg
+                                      (path
+                                        (call
+                                          (name above_fraction)
+                                          (arg
+                                            (name rest)))
+                                        bottom))))
+                                (arg
+                                  (path
+                                    (call
+                                      (name above_fraction)
+                                      (arg
+                                        (name rest)))
+                                    top))
+                                (arg
+                                  (name left))
+                                (arg r
+                                  (name b1))))
+                            (arg
+                              (call
+                                (name trans)
+                                (arg
+                                  (call
+                                    (name cong)
+                                    (arg
+                                      (lambda
+                                        (field_pat
+                                          (name m))
+                                        (body
+                                          (block
+                                            (tail
+                                              (call
+                                                (path
+                                                  (name Part)
+                                                  Frac)
+                                                (arg
+                                                  (name m))
+                                                (arg
+                                                  (call
+                                                    (name above_of)
+                                                    (arg
+                                                      (path
+                                                        (call
+                                                          (name above_fraction)
+                                                          (arg
+                                                            (name rest)))
+                                                        top))
+                                                    (arg
+                                                      (path
+                                                        (call
+                                                          (name above_fraction)
+                                                          (arg
+                                                            (name rest)))
+                                                        top))
+                                                    (arg
+                                                      (call
+                                                        (ctor Succ)
+                                                        (arg
+                                                          (name b1))))))))))))
+                                    (arg
+                                      (path
+                                        (name found)
+                                        quotient))))
+                                (arg
+                                  (call
+                                    (name cong)
+                                    (arg
+                                      (lambda
+                                        (field_pat
+                                          (name c))
+                                        (body
+                                          (block
+                                            (tail
+                                              (call
+                                                (path
+                                                  (name Part)
+                                                  Frac)
+                                                (arg
+                                                  (name w))
+                                                (arg
+                                                  (name c))))))))
+                                    (arg
+                                      (call
+                                        (name trans)
+                                        (arg
+                                          (call
+                                            (name cong)
+                                            (arg
+                                              (lambda
+                                                (field_pat
+                                                  (name x))
+                                                (body
+                                                  (block
+                                                    (tail
+                                                      (call
+                                                        (name above_of)
+                                                        (arg
+                                                          (path
+                                                            (call
+                                                              (name above_fraction)
+                                                              (arg
+                                                                (name rest)))
+                                                            top))
+                                                        (arg
+                                                          (path
+                                                            (call
+                                                              (name above_fraction)
+                                                              (arg
+                                                                (name rest)))
+                                                            top))
+                                                        (arg
+                                                          (name x))))))))
+                                            (arg
+                                              (call
+                                                (name sym)
+                                                (arg
+                                                  (name named))))))
+                                        (arg
+                                          (name back))))))))))))))))))))))
+(def (pub) part_fraction_eq
+  (function
+    (binder t1
+      (type
+        (name Nat)))
+    (binder b1
+      (type
+        (name Nat)))
+    (binder t2
+      (type
+        (name Nat)))
+    (binder b2
+      (type
+        (name Nat)))
+    (binder pos1
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name b1)))))
+    (binder pos2
+      (type
+        (call
+          (name Lt)
+          (arg
+            (number 0))
+          (arg
+            (name b2)))))
+    (binder cross
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name mul)
+              (arg
+                (name t1))
+              (arg
+                (name b2))))
+          (arg
+            (call
+              (name mul)
+              (arg
+                (name t2))
+              (arg
+                (name b1)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name part_fraction)
+            (arg
+              (name t1))
+            (arg
+              (name b1))))
+        (arg
+          (call
+            (name part_fraction)
+            (arg
+              (name t2))
+            (arg
+              (name b2))))))
+    (body
+      (block
+        (let
+          (name first)
+          (call
+            (name part_fraction_scale)
+            (arg
+              (name b2))
+            (arg
+              (name t1))
+            (arg
+              (name b1))
+            (arg
+              (name pos2))
+            (arg
+              (name pos1))))
+        (let
+          (name second)
+          (call
+            (name part_fraction_scale)
+            (arg
+              (name b1))
+            (arg
+              (name t2))
+            (arg
+              (name b2))
+            (arg
+              (name pos1))
+            (arg
+              (name pos2))))
+        (let
+          (name one)
+          (call
+            (name mul_comm)
+            (arg
+              (name b2))
+            (arg
+              (name t1))))
+        (let
+          (name two)
+          (call
+            (name mul_comm)
+            (arg
+              (name b1))
+            (arg
+              (name t2))))
+        (let
+          (name tops)
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name mul)
+                  (arg
+                    (name b2))
+                  (arg
+                    (name t1))))
+              (arg
+                (call
+                  (name mul)
+                  (arg
+                    (name b1))
+                  (arg
+                    (name t2))))))
+          (hole))
+        (let
+          (name bottoms)
+          (call
+            (name mul_comm)
+            (arg
+              (name b2))
+            (arg
+              (name b1))))
+        (tail
+          (call
+            (name trans)
+            (arg
+              (call
+                (name sym)
+                (arg
+                  (name first))))
+            (arg
+              (call
+                (name trans)
+                (arg
+                  (call
+                    (name cong)
+                    (arg
+                      (lambda
+                        (field_pat
+                          (name n))
+                        (body
+                          (block
+                            (tail
+                              (call
+                                (name part_fraction)
+                                (arg
+                                  (name n))
+                                (arg
+                                  (call
+                                    (name mul)
+                                    (arg
+                                      (name b2))
+                                    (arg
+                                      (name b1))))))))))
+                    (arg
+                      (name tops))))
+                (arg
+                  (call
+                    (name trans)
+                    (arg
+                      (call
+                        (name cong)
+                        (arg
+                          (lambda
+                            (field_pat
+                              (name m))
+                            (body
+                              (block
+                                (tail
+                                  (call
+                                    (name part_fraction)
+                                    (arg
+                                      (call
+                                        (name mul)
+                                        (arg
+                                          (name b1))
+                                        (arg
+                                          (name t2))))
+                                    (arg
+                                      (name m))))))))
+                        (arg
+                          (name bottoms))))
+                    (arg
+                      (name second))))))))))))
 (extern (pub) Access
   (type
     (function

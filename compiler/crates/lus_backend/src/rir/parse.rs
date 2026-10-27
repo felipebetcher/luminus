@@ -234,9 +234,9 @@ use std::collections::BTreeMap;
 use super::verify::VARIANT_DEPTH_LIMIT;
 use super::{
     Block, CArg, CType, CheckedOp, Compare, CtorDef, DataDef, DataId, Datum, Declared, DeclaredId,
-    End, Export, FloatCompare, FloatTest, FuncId, Function, FunctionFacts, Inst, IntOp, Lay,
-    LayoutId, LeavesError, Op, Order, ParamFacts, Program, SignOp, StringId, StructDef, Symbol,
-    SymbolId, Ty, UnaryOp, ValueId, VariantDef, VariantId, WideOp,
+    End, Export, FloatArith, FloatCompare, FloatTest, FuncId, Function, FunctionFacts, Inst, IntOp,
+    Lay, LayoutId, LeavesError, Op, Order, ParamFacts, Program, SignOp, StringId, StructDef,
+    Symbol, SymbolId, Ty, UnaryOp, ValueId, VariantDef, VariantId, WideOp,
 };
 
 /// What is wrong with one line of a text program, and where.
@@ -905,6 +905,13 @@ enum RawOp {
         ty: Ty,
         a: Tagged,
         b: Option<Tagged>,
+    },
+    FloatArith {
+        op: FloatArith,
+        ty: Ty,
+        a: Tagged,
+        b: Option<Tagged>,
+        c: Option<Tagged>,
     },
     FloatTest {
         test: FloatTest,
@@ -1975,6 +1982,26 @@ fn read_op(line: &mut Line) -> Result<RawOp, TextError> {
                 false => None,
             };
             Ok(RawOp::FloatSign { op, ty, a, b })
+        }
+        "farith" => {
+            let at = line.pos();
+            let name = line.word()?;
+            let op = FloatArith::of_text(&name).ok_or_else(|| {
+                error(
+                    at,
+                    format!("`{name}` is no operation of arithmetic on floats"),
+                )
+            })?;
+            let ty = read_float_ty(line)?;
+            let a = line.tagged('v', "a value")?;
+            let mut more = Vec::new();
+            for _ in 1..op.operands() {
+                line.punct(",")?;
+                more.push(line.tagged('v', "a value")?);
+            }
+            let mut more = more.into_iter();
+            let (b, c) = (more.next(), more.next());
+            Ok(RawOp::FloatArith { op, ty, a, b, c })
         }
         "ftest" => {
             let at = line.pos();
@@ -3270,6 +3297,19 @@ fn resolve_op(raw: &RawOp, body: &Body<'_>, program: &Program, errors: &mut Erro
             a: body.value(*a, errors)?,
             b: match b {
                 Some(b) => Some(body.value(*b, errors)?),
+                None => None,
+            },
+        },
+        RawOp::FloatArith { op, ty, a, b, c } => Op::FloatArith {
+            op: *op,
+            ty: *ty,
+            a: body.value(*a, errors)?,
+            b: match b {
+                Some(b) => Some(body.value(*b, errors)?),
+                None => None,
+            },
+            c: match c {
+                Some(c) => Some(body.value(*c, errors)?),
                 None => None,
             },
         },

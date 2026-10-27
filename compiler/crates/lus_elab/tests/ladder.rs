@@ -32,7 +32,10 @@ const LADDER: &[(&str, &str)] = &[
     ),
     ("step4_nat", "Nat and its functions, up to bitwise"),
     ("step5_le", "Le, Lt, their lemmas and eq_nat"),
-    ("step6_acc", "Int, depth, Acc, acc_below, wf_nat"),
+    (
+        "step6_acc",
+        "the laws of mul, div and rem, Int and the laws of int_mul, depth, Acc, acc_below, wf_nat",
+    ),
     ("step7_lex", "Lex, lex_acc, wf_lex"),
     (
         "step8_list",

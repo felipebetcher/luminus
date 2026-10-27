@@ -288,6 +288,301 @@ fn rounded(precision: Precision, n: i128) -> u128 {
         - 2 * (1u128 << fraction)
 }
 
+/// The arithmetic of `floats.lus` over the bits of its operands, written
+/// again from its definitions: the value of a finite float as a fraction,
+/// `round_fraction` to the nearest, and the outcome of each operation by the
+/// rules of IEEE-754. `None` where the outcome is a NaN, which no literal
+/// stands for, and for any other operation.
+mod arithmetic {
+    use lus_core::float::{FloatOp, Precision};
+    use num_bigint::{BigInt, BigUint, Sign};
+
+    /// The constants of a precision: the bits of the fraction, of the
+    /// exponent, and the bias.
+    struct Format {
+        fraction: u64,
+        exponent: u64,
+        bias: u64,
+    }
+
+    impl Format {
+        fn of(precision: Precision) -> Format {
+            match precision {
+                Precision::Single => Format {
+                    fraction: 23,
+                    exponent: 8,
+                    bias: 127,
+                },
+                Precision::Double => Format {
+                    fraction: 52,
+                    exponent: 11,
+                    bias: 1023,
+                },
+            }
+        }
+
+        fn sign_place(&self) -> BigUint {
+            pow2(self.exponent + self.fraction)
+        }
+
+        fn top(&self) -> u64 {
+            (1u64 << self.exponent) - 1
+        }
+
+        fn point(&self) -> u64 {
+            self.bias + self.fraction
+        }
+    }
+
+    fn pow2(n: u64) -> BigUint {
+        BigUint::from(1u32) << n
+    }
+
+    #[derive(PartialEq, Eq, Clone, Copy)]
+    enum Class {
+        Nan,
+        Infinite,
+        Zero,
+        Subnormal,
+        Normal,
+    }
+
+    /// The sign bit, the exponent field and the fraction field.
+    fn fields(format: &Format, b: u128) -> (u64, u64, u128) {
+        let sign = u64::try_from(b >> (format.exponent + format.fraction)).unwrap_or(0);
+        let exponent =
+            u64::try_from((b >> format.fraction) & ((1u128 << format.exponent) - 1)).unwrap_or(0);
+        let fraction = b & ((1u128 << format.fraction) - 1);
+        (sign, exponent, fraction)
+    }
+
+    fn class(format: &Format, b: u128) -> Class {
+        let (_, exponent, fraction) = fields(format, b);
+        match (exponent, fraction) {
+            (0, 0) => Class::Zero,
+            (0, _) => Class::Subnormal,
+            (e, 0) if e == format.top() => Class::Infinite,
+            (e, _) if e == format.top() => Class::Nan,
+            _ => Class::Normal,
+        }
+    }
+
+    fn finite(class: Class) -> bool {
+        matches!(class, Class::Zero | Class::Subnormal | Class::Normal)
+    }
+
+    /// `value_top(b) / value_bottom(b)`.
+    fn value(format: &Format, b: u128) -> (BigInt, BigUint) {
+        let (sign, exponent, fraction) = fields(format, b);
+        let significand = match exponent {
+            0 => BigUint::from(fraction),
+            _ => BigUint::from(fraction) + pow2(format.fraction),
+        };
+        let scale = exponent.max(1);
+        let point = format.point();
+        let digits = significand * pow2(scale.saturating_sub(point));
+        let top = match sign {
+            0 => BigInt::from_biguint(Sign::Plus, digits),
+            _ => -BigInt::from_biguint(Sign::Plus, digits),
+        };
+        (top, pow2(point.saturating_sub(scale)))
+    }
+
+    fn length(n: &BigUint) -> u64 {
+        n.bits()
+    }
+
+    /// The exponent field of n / d above zero, before a carry.
+    fn field_of(format: &Format, n: &BigUint, d: &BigUint) -> u64 {
+        let (long, short) = (length(n), length(d));
+        let left = n * pow2(short.saturating_sub(long));
+        let right = d * pow2(long.saturating_sub(short));
+        let under = i64::from(left < right);
+        let log = i64::try_from(long).unwrap_or(i64::MAX)
+            - i64::try_from(short).unwrap_or(i64::MAX)
+            - under;
+        let field = log + i64::try_from(format.bias).unwrap_or(0);
+        u64::try_from(field.max(1)).unwrap_or(1)
+    }
+
+    /// The bits below the sign of n / d above zero, to the nearest.
+    fn round_magnitude(format: &Format, n: &BigUint, d: &BigUint) -> BigUint {
+        let field = field_of(format, n, d);
+        let point = format.point();
+        let top = n * pow2(point.saturating_sub(field));
+        let bottom = d * pow2(field.saturating_sub(point));
+        let q = &top / &bottom;
+        let r = &top % &bottom;
+        let twice = &r * 2u32;
+        let up = if twice > bottom {
+            BigUint::from(1u32)
+        } else if twice == bottom {
+            &q % 2u32
+        } else {
+            BigUint::ZERO
+        };
+        let bits = BigUint::from(field - 1) * pow2(format.fraction) + q + up;
+        let infinity = BigUint::from(format.top()) * pow2(format.fraction);
+        if bits >= infinity { infinity } else { bits }
+    }
+
+    /// `nearest(sign, n, d)`: the zero of `sign` where n is zero.
+    fn nearest(format: &Format, sign: u64, n: &BigInt, d: &BigUint) -> BigUint {
+        match n.sign() {
+            Sign::NoSign => BigUint::from(sign) * format.sign_place(),
+            Sign::Plus => round_magnitude(format, n.magnitude(), d),
+            Sign::Minus => format.sign_place() + round_magnitude(format, n.magnitude(), d),
+        }
+    }
+
+    fn infinity_of(format: &Format, sign: u64) -> BigUint {
+        BigUint::from(sign) * format.sign_place()
+            + BigUint::from(format.top()) * pow2(format.fraction)
+    }
+
+    fn sum(format: &Format, a: u128, b: u128) -> Option<BigUint> {
+        let (ca, cb) = (class(format, a), class(format, b));
+        let (sa, sb) = (fields(format, a).0, fields(format, b).0);
+        match (ca, cb) {
+            (Class::Nan, _) | (_, Class::Nan) => None,
+            (Class::Infinite, Class::Infinite) => (sa == sb).then(|| BigUint::from(a)),
+            (Class::Infinite, _) => Some(BigUint::from(a)),
+            (_, Class::Infinite) => Some(BigUint::from(b)),
+            _ => {
+                let ((ta, da), (tb, db)) = (value(format, a), value(format, b));
+                let n = ta * BigInt::from(db.clone()) + tb * BigInt::from(da.clone());
+                Some(nearest(format, sa * sb, &n, &(da * db)))
+            }
+        }
+    }
+
+    fn product(format: &Format, a: u128, b: u128) -> Option<BigUint> {
+        let (ca, cb) = (class(format, a), class(format, b));
+        let sign = (fields(format, a).0 + fields(format, b).0) % 2;
+        match (ca, cb) {
+            (Class::Nan, _) | (_, Class::Nan) => None,
+            (Class::Infinite, Class::Zero) | (Class::Zero, Class::Infinite) => None,
+            (Class::Infinite, _) | (_, Class::Infinite) => Some(infinity_of(format, sign)),
+            _ => {
+                let ((ta, da), (tb, db)) = (value(format, a), value(format, b));
+                Some(nearest(format, sign, &(ta * tb), &(da * db)))
+            }
+        }
+    }
+
+    fn quotient(format: &Format, a: u128, b: u128) -> Option<BigUint> {
+        let (ca, cb) = (class(format, a), class(format, b));
+        let sign = (fields(format, a).0 + fields(format, b).0) % 2;
+        match (ca, cb) {
+            (Class::Nan, _) | (_, Class::Nan) => None,
+            (Class::Infinite, Class::Infinite) | (Class::Zero, Class::Zero) => None,
+            (Class::Infinite, _) | (_, Class::Zero) => Some(infinity_of(format, sign)),
+            (_, Class::Infinite) | (Class::Zero, _) => {
+                Some(BigUint::from(sign) * format.sign_place())
+            }
+            _ => {
+                let ((ta, da), (tb, db)) = (value(format, a), value(format, b));
+                let top = ta * BigInt::from(db);
+                let top = match tb.sign() {
+                    Sign::Minus => -top,
+                    _ => top,
+                };
+                Some(nearest(format, sign, &top, &(da * tb.magnitude())))
+            }
+        }
+    }
+
+    /// The root of `x` below pow2(2k), rounded down, as `isqrt` computes it.
+    fn isqrt(k: u64, x: &BigUint) -> BigUint {
+        let mut root = BigUint::ZERO;
+        for at in (0..k).rev() {
+            let twice = &root * 2u32;
+            let next = &twice + 1u32;
+            root = if &next * &next <= (x >> (2 * at)) {
+                next
+            } else {
+                twice
+            };
+        }
+        root
+    }
+
+    fn root(format: &Format, a: u128) -> Option<BigUint> {
+        let (sign, exponent, _) = fields(format, a);
+        match class(format, a) {
+            Class::Nan => None,
+            Class::Zero => Some(BigUint::from(a)),
+            _ if sign == 1 => None,
+            Class::Infinite => Some(BigUint::from(a)),
+            _ => {
+                let (top, _) = value(format, a);
+                let _ = top;
+                let (_, _, fraction) = fields(format, a);
+                let significand = match exponent {
+                    0 => BigUint::from(fraction),
+                    _ => BigUint::from(fraction) + pow2(format.fraction),
+                };
+                let p = format.fraction + 1;
+                let point = i64::try_from(format.point()).unwrap_or(0);
+                let e = i64::try_from(exponent.max(1)).unwrap_or(0) - point;
+                let most = 2 * p - length(&significand);
+                let t = most
+                    - u64::try_from((e - i64::try_from(most).unwrap_or(0)).rem_euclid(2))
+                        .unwrap_or(0);
+                let x = &significand << t;
+                let q = isqrt(p, &x);
+                let rest = &x - &q * &q;
+                let kept = if rest > q { &q + 1u32 } else { q };
+                let f = (e - i64::try_from(t).unwrap_or(0)).div_euclid(2);
+                let field = u64::try_from(f + point - 1).unwrap_or(0);
+                Some(BigUint::from(field) * pow2(format.fraction) + kept)
+            }
+        }
+    }
+
+    fn fused(format: &Format, a: u128, b: u128, c: u128) -> Option<BigUint> {
+        let (ca, cb, cc) = (class(format, a), class(format, b), class(format, c));
+        let sign = (fields(format, a).0 + fields(format, b).0) % 2;
+        let product = match (ca, cb) {
+            (Class::Nan, _) | (_, Class::Nan) => return None,
+            (Class::Infinite, Class::Zero) | (Class::Zero, Class::Infinite) => return None,
+            (Class::Infinite, _) | (_, Class::Infinite) => Some(infinity_of(format, sign)),
+            _ => None,
+        };
+        if cc == Class::Nan {
+            return None;
+        }
+        if let Some(infinite) = product {
+            let infinite = u128::try_from(infinite).ok()?;
+            return sum(format, infinite, c);
+        }
+        if cc == Class::Infinite {
+            return Some(BigUint::from(c));
+        }
+        debug_assert!(finite(ca) && finite(cb) && finite(cc));
+        let ((ta, da), (tb, db), (tc, dc)) = (value(format, a), value(format, b), value(format, c));
+        let n = &ta * &tb * BigInt::from(dc.clone()) + tc * BigInt::from(&da * &db);
+        let sc = fields(format, c).0;
+        Some(nearest(format, sign * sc, &n, &(da * db * dc)))
+    }
+
+    /// The bits an operation of arithmetic gives of these operands.
+    pub fn outcome(op: FloatOp, precision: Precision, operands: &[u128]) -> Option<u128> {
+        let format = Format::of(precision);
+        let flip = |b: u128| b ^ (1u128 << (format.exponent + format.fraction));
+        let bits = match (op, operands) {
+            (FloatOp::Sum, [a, b]) => sum(&format, *a, *b),
+            (FloatOp::Difference, [a, b]) => sum(&format, *a, flip(*b)),
+            (FloatOp::Product, [a, b]) => product(&format, *a, *b),
+            (FloatOp::Quotient, [a, b]) => quotient(&format, *a, *b),
+            (FloatOp::SquareRoot, [a]) => root(&format, *a),
+            (FloatOp::FusedMultiplyAdd, [a, b, c]) => fused(&format, *a, *b, *c),
+            _ => None,
+        }?;
+        u128::try_from(bits).ok()
+    }
+}
+
 /// The operation `op`, the extern `id`, on `args`: on float literals, and
 /// on an integer literal for `from_integer`, the float or the integer it
 /// gives with `.Refl`. A float it gives is `from_bits(p, n).x` of its bits.
@@ -379,6 +674,39 @@ pub fn float<S: Terms>(
                 width: width(precision),
             };
             let Some(made) = made(kernel, key, bits_type, rounded(precision, value))? else {
+                return Ok(None);
+            };
+            made
+        }
+        FloatOp::Sum
+        | FloatOp::Difference
+        | FloatOp::Product
+        | FloatOp::Quotient
+        | FloatOp::SquareRoot
+        | FloatOp::FusedMultiplyAdd => {
+            let mut found: Option<Precision> = None;
+            let mut values = Vec::with_capacity(operands.len());
+            for operand in &operands {
+                let Some((precision, bits)) = float_literal(kernel, operand)? else {
+                    return Ok(None);
+                };
+                if found.is_some_and(|other| other != precision) {
+                    return Ok(None);
+                }
+                found = Some(precision);
+                values.push(u128::from(bits));
+            }
+            let (Some(precision), Some(key)) = (found, args.first()) else {
+                return Ok(None);
+            };
+            let Some(bits) = arithmetic::outcome(op, precision, &values) else {
+                return Ok(None);
+            };
+            let bits_type = IntegerType {
+                sign: Sign::Unsigned,
+                width: width(precision),
+            };
+            let Some(made) = made(kernel, key, bits_type, bits)? else {
                 return Ok(None);
             };
             made

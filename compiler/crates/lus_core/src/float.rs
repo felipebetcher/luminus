@@ -88,11 +88,23 @@ pub enum FloatOp {
     ToInteger,
     /// `from_integer(n)`: the nearest float, a tie to the even one.
     FromInteger,
+    /// `sum(a, b)`: `fadd`.
+    Sum,
+    /// `difference(a, b)`: `fsub`.
+    Difference,
+    /// `product(a, b)`: `fmul`.
+    Product,
+    /// `quotient(a, b)`: `fdiv`.
+    Quotient,
+    /// `square_root(x)`: `llvm.sqrt`.
+    SquareRoot,
+    /// `fused_multiply_add(a, b, c)`: `llvm.fma`, `a * b + c` rounded once.
+    FusedMultiplyAdd,
 }
 
 impl FloatOp {
     /// Every operation, in the order of [`Known::FLOATS`].
-    pub const ALL: [FloatOp; 15] = [
+    pub const ALL: [FloatOp; 21] = [
         FloatOp::ToBits,
         FloatOp::FromBits,
         FloatOp::Negate,
@@ -108,6 +120,12 @@ impl FloatOp {
         FloatOp::Equal,
         FloatOp::ToInteger,
         FloatOp::FromInteger,
+        FloatOp::Sum,
+        FloatOp::Difference,
+        FloatOp::Product,
+        FloatOp::Quotient,
+        FloatOp::SquareRoot,
+        FloatOp::FusedMultiplyAdd,
     ];
 
     /// Its extern in `floats.lus`, in the table of the library.
@@ -128,7 +146,15 @@ impl FloatOp {
     /// How many operands it takes after its keys.
     pub fn operands(self) -> usize {
         match self {
-            FloatOp::Copysign | FloatOp::Less | FloatOp::LessEqual | FloatOp::Equal => 2,
+            FloatOp::Copysign
+            | FloatOp::Less
+            | FloatOp::LessEqual
+            | FloatOp::Equal
+            | FloatOp::Sum
+            | FloatOp::Difference
+            | FloatOp::Product
+            | FloatOp::Quotient => 2,
+            FloatOp::FusedMultiplyAdd => 3,
             _ => 1,
         }
     }
@@ -325,6 +351,46 @@ pub fn from_integer(number: i128, precision: Precision) -> u64 {
     match precision {
         Precision::Single => u64::from((number as f32).to_bits()),
         Precision::Double => (number as f64).to_bits(),
+    }
+}
+
+/// What an operation of arithmetic gives of floats of these bits, as bits:
+/// computed with the floats of Rust, which round as IEEE-754 says in its
+/// default environment. `None` for any other operation and where the result
+/// is a NaN: which NaN is the target's, so no literal stands for it
+/// (`lang.md` 2.11).
+pub fn arithmetic(op: FloatOp, precision: Precision, operands: &[u64]) -> Option<u64> {
+    match precision {
+        Precision::Single => {
+            let at = |i: usize| -> Option<f32> {
+                operands
+                    .get(i)
+                    .map(|bits| f32::from_bits(u32::try_from(*bits).unwrap_or(0)))
+            };
+            let result = match op {
+                FloatOp::Sum => at(0)? + at(1)?,
+                FloatOp::Difference => at(0)? - at(1)?,
+                FloatOp::Product => at(0)? * at(1)?,
+                FloatOp::Quotient => at(0)? / at(1)?,
+                FloatOp::SquareRoot => at(0)?.sqrt(),
+                FloatOp::FusedMultiplyAdd => at(0)?.mul_add(at(1)?, at(2)?),
+                _ => return None,
+            };
+            (!result.is_nan()).then(|| u64::from(result.to_bits()))
+        }
+        Precision::Double => {
+            let at = |i: usize| operands.get(i).map(|bits| f64::from_bits(*bits));
+            let result = match op {
+                FloatOp::Sum => at(0)? + at(1)?,
+                FloatOp::Difference => at(0)? - at(1)?,
+                FloatOp::Product => at(0)? * at(1)?,
+                FloatOp::Quotient => at(0)? / at(1)?,
+                FloatOp::SquareRoot => at(0)?.sqrt(),
+                FloatOp::FusedMultiplyAdd => at(0)?.mul_add(at(1)?, at(2)?),
+                _ => return None,
+            };
+            (!result.is_nan()).then(|| result.to_bits())
+        }
     }
 }
 

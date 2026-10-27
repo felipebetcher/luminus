@@ -28,7 +28,7 @@ use lus_backend::rir::interp::{Steps, Strict, run_with};
 use lus_backend::rir::parse::parse_program;
 use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::{RirErrorKind, verify};
-use lus_backend::rir::{FloatCompare, FloatTest, Op, Program, SignOp, Ty};
+use lus_backend::rir::{FloatArith, FloatCompare, FloatTest, Op, Program, SignOp, Ty};
 
 // ---- running a program both ways ------------------------------------------------------
 
@@ -661,6 +661,176 @@ fn a_conversion_of_an_f32_saturates_and_rounds_to_even() {
     passes(conversion_program("f32"), "convert_f32");
 }
 
+/// What an operation of arithmetic gives, by the floats of Rust: the bits,
+/// or `None` for a NaN, whose sign and payload are the target's.
+fn arith_oracle(op: FloatArith, ty: &str, operands: &[u64]) -> Option<u64> {
+    let at = |i: usize| operands.get(i).copied().unwrap_or(0);
+    match ty {
+        "f32" => {
+            let x = |i: usize| f32::from_bits(at(i) as u32);
+            let found = match op {
+                FloatArith::Add => x(0) + x(1),
+                FloatArith::Sub => x(0) - x(1),
+                FloatArith::Mul => x(0) * x(1),
+                FloatArith::Div => x(0) / x(1),
+                FloatArith::Sqrt => x(0).sqrt(),
+                FloatArith::Fma => x(0).mul_add(x(1), x(2)),
+            };
+            (!found.is_nan()).then(|| u64::from(found.to_bits()))
+        }
+        _ => {
+            let x = |i: usize| f64::from_bits(at(i));
+            let found = match op {
+                FloatArith::Add => x(0) + x(1),
+                FloatArith::Sub => x(0) - x(1),
+                FloatArith::Mul => x(0) * x(1),
+                FloatArith::Div => x(0) / x(1),
+                FloatArith::Sqrt => x(0).sqrt(),
+                FloatArith::Fma => x(0).mul_add(x(1), x(2)),
+            };
+            (!found.is_nan()).then(|| found.to_bits())
+        }
+    }
+}
+
+/// Every operation of arithmetic on every sample, every pair, and every
+/// triple of the first samples for `fma`, each held to Rust: by its bits,
+/// and by its class where Rust gives a NaN.
+fn arith_program(ty: &str) -> Checks {
+    let mut checks = Checks::new();
+    checks
+        .functions
+        .push(decision_function("is_nan", ty, "ftest nan", false));
+    let all = samples(ty);
+    let values: Vec<String> = all
+        .iter()
+        .map(|bits| checks.opaque_float(ty, *bits))
+        .collect();
+    let expect = |checks: &mut Checks, op: FloatArith, operands: &[u64], names: &[&String]| {
+        let written: Vec<&str> = names.iter().map(|name| name.as_str()).collect();
+        let found = checks.value(&format!("farith {} {ty} {}", op.text(), written.join(", ")));
+        let what = format!("{} {operands:#x?}", op.text());
+        match arith_oracle(op, ty, operands) {
+            Some(bits) => checks.expect_float(what, ty, &found, bits),
+            None => {
+                let nan = checks.value(&format!("call is_nan({found})"));
+                checks.expect(what, "i64", &nan, 1);
+            }
+        }
+    };
+    for (a, x) in all.iter().zip(&values) {
+        expect(&mut checks, FloatArith::Sqrt, &[*a], &[x]);
+        for (b, y) in all.iter().zip(&values) {
+            for op in [
+                FloatArith::Add,
+                FloatArith::Sub,
+                FloatArith::Mul,
+                FloatArith::Div,
+            ] {
+                expect(&mut checks, op, &[*a, *b], &[x, y]);
+            }
+        }
+    }
+    let few = 12.min(all.len());
+    for i in 0..few {
+        for j in 0..few {
+            for k in 0..few {
+                let operands = [all[i], all[j], all[k]];
+                expect(
+                    &mut checks,
+                    FloatArith::Fma,
+                    &operands,
+                    &[&values[i], &values[j], &values[k]],
+                );
+            }
+        }
+    }
+    checks
+}
+
+#[test]
+fn the_arithmetic_of_an_f64_is_that_of_ieee_754() {
+    passes(arith_program("f64"), "arith_f64");
+}
+
+#[test]
+fn the_arithmetic_of_an_f32_is_that_of_ieee_754() {
+    passes(arith_program("f32"), "arith_f32");
+}
+
+/// The IR of `a * b + c` at both precisions: a separate `fmul` and `fadd`
+/// with no flag, so neither LLVM nor the code generator fuses them, and
+/// `llvm.fma` only where the program names it.
+#[test]
+fn a_product_and_a_sum_are_two_instructions_and_never_one_fma() {
+    for ty in ["f64", "f32"] {
+        let text = format!(
+            "function run(v0: {ty}, v1: {ty}, v2: {ty}) -> ({ty}) {{\n\
+             b0(v0: {ty}, v1: {ty}, v2: {ty}):\n\
+             \x20   v3 = farith fmul {ty} v0, v1\n\
+             \x20   v4 = farith fadd {ty} v3, v2\n\
+             \x20   return v4\n}}\n\n\
+             function fused(v0: {ty}, v1: {ty}, v2: {ty}) -> ({ty}) {{\n\
+             b0(v0: {ty}, v1: {ty}, v2: {ty}):\n\
+             \x20   v3 = farith fma {ty} v0, v1, v2\n\
+             \x20   return v3\n}}\n"
+        );
+        let program = read(&text);
+        let ir = match emit(&program, target(), EmitOptions { facts: true }) {
+            Ok(ir) => ir,
+            Err(error) => panic!("no LLVM IR: {error:?}"),
+        };
+        let body = |name: &str| -> Vec<String> {
+            let start = ir
+                .find(&format!("@f.{name}("))
+                .or_else(|| ir.find(&format!("@{name}(")))
+                .unwrap_or_else(|| panic!("no function `{name}` in:\n{ir}"));
+            let rest = &ir[start..];
+            let end = rest.find("\n}").unwrap_or(rest.len());
+            rest[..end]
+                .lines()
+                .map(str::trim)
+                .map(String::from)
+                .collect()
+        };
+        let kind = if ty == "f32" { "float" } else { "double" };
+        let run = body("run");
+        let product = run
+            .iter()
+            .position(|line| line.contains(&format!("= fmul {kind} %v0, %v1")));
+        let sum = run
+            .iter()
+            .position(|line| line.contains(&format!("= fadd {kind} %v3, %v2")));
+        assert!(
+            matches!((product, sum), (Some(p), Some(s)) if p < s),
+            "a separate fmul then fadd of {ty}:\n{}",
+            run.join("\n")
+        );
+        for flag in [
+            "contract", "fast", "reassoc", "afn", "nnan", "ninf", "nsz", "arcp",
+        ] {
+            assert!(
+                !run.iter()
+                    .any(|line| line.split_whitespace().any(|word| word == flag)),
+                "the flag `{flag}` on an instruction of {ty}:\n{}",
+                run.join("\n")
+            );
+        }
+        assert!(
+            !run.iter()
+                .any(|line| line.contains("llvm.fma") || line.contains("llvm.fmuladd")),
+            "a product and a sum fused:\n{}",
+            run.join("\n")
+        );
+        let suffix = if ty == "f32" { "f32" } else { "f64" };
+        assert!(
+            body("fused")
+                .iter()
+                .any(|line| line.contains(&format!("call {kind} @llvm.fma.{suffix}(")))
+        );
+    }
+}
+
 // ---- what the verifier refuses --------------------------------------------------------
 
 /// The errors of a program of one function, `run`, of these lines.
@@ -697,6 +867,7 @@ fn refused_at(params: &str, line: &str, ty: Ty) -> Vec<RirErrorKind> {
     let op = &mut program.functions[0].blocks[0].insts[0].op;
     match op {
         Op::FloatSign { ty: named, .. }
+        | Op::FloatArith { ty: named, .. }
         | Op::FloatTest { ty: named, .. }
         | Op::FloatCompare { ty: named, .. }
         | Op::FloatToInt { from: named, .. }
@@ -729,6 +900,8 @@ fn an_instruction_on_floats_takes_a_float_type() {
             "    v2 = fcompare olt f64 v0, v1 : Dec\n",
         ),
         ("v0: f64", "    v1 = fptoint signed f64 to i32 v0\n"),
+        ("v0: f64, v1: f64", "    v2 = farith fadd f64 v0, v1\n"),
+        ("v0: f64", "    v1 = farith sqrt f64 v0\n"),
         ("v0: i64", "    v1 = inttofp i64 to f64 v0\n"),
     ];
     for (params, line) in lines {

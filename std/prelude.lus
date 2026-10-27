@@ -1178,6 +1178,80 @@ pub int_mul_add = function (x: Int, y: Int, z: Int) -> Eq(int_mul(x, int_add(y, 
     _
 };
 
+// The two sides of associativity, each as a difference of four products of
+// three parts, which the laws of `mul` then match one by one.
+// A product of a product by an integer, as a difference over the parts of
+// the first product and of the integer.
+product_split = function (w: Int, z: Int, a: Nat, b: Nat, parts: Eq(w, int_diff(a, b)))
+    -> Eq(int_mul(w, z), int_diff(add(mul(a, int_plus(z)), mul(b, int_minus(z))), add(mul(a, int_minus(z)), mul(b, int_plus(z))))) {
+    trans(
+        cong(function (u) { int_mul(u, z) }, parts),
+        trans(
+            cong(function (v) { int_mul(int_diff(a, b), v) }, sym(int_split(x = z))),
+            int_mul_diff(a, b, int_plus(z), int_minus(z)),
+        ),
+    )
+};
+
+assoc_left = function (x: Int, y: Int, z: Int) -> Eq(
+    int_mul(int_mul(x, y), z),
+    int_diff(
+        add(
+            add(mul(mul(int_plus(x), int_plus(y)), int_plus(z)), mul(mul(int_minus(x), int_minus(y)), int_plus(z))),
+            add(mul(mul(int_plus(x), int_minus(y)), int_minus(z)), mul(mul(int_minus(x), int_plus(y)), int_minus(z))),
+        ),
+        add(
+            add(mul(mul(int_plus(x), int_plus(y)), int_minus(z)), mul(mul(int_minus(x), int_minus(y)), int_minus(z))),
+            add(mul(mul(int_plus(x), int_minus(y)), int_plus(z)), mul(mul(int_minus(x), int_plus(y)), int_plus(z))),
+        ),
+    ),
+) {
+    A = add(mul(int_plus(x), int_plus(y)), mul(int_minus(x), int_minus(y)));
+    B = add(mul(int_plus(x), int_minus(y)), mul(int_minus(x), int_plus(y)));
+    left = product_split(z, A, B, int_mul_split(x, y));
+    l1 = mul_add_left(mul(int_plus(x), int_plus(y)), mul(int_minus(x), int_minus(y)), int_plus(z));
+    l2 = mul_add_left(mul(int_plus(x), int_minus(y)), mul(int_minus(x), int_plus(y)), int_minus(z));
+    l3 = mul_add_left(mul(int_plus(x), int_plus(y)), mul(int_minus(x), int_minus(y)), int_minus(z));
+    l4 = mul_add_left(mul(int_plus(x), int_minus(y)), mul(int_minus(x), int_plus(y)), int_plus(z));
+    _
+};
+
+// An integer by a product, as a difference over the parts of the integer and
+// of the product.
+split_product = function (x: Int, w: Int, c: Nat, d: Nat, parts: Eq(w, int_diff(c, d)))
+    -> Eq(int_mul(x, w), int_diff(add(mul(int_plus(x), c), mul(int_minus(x), d)), add(mul(int_plus(x), d), mul(int_minus(x), c)))) {
+    trans(
+        cong(function (v) { int_mul(x, v) }, parts),
+        trans(
+            cong(function (u) { int_mul(u, int_diff(c, d)) }, sym(int_split(x = x))),
+            int_mul_diff(int_plus(x), int_minus(x), c, d),
+        ),
+    )
+};
+
+assoc_right = function (x: Int, y: Int, z: Int) -> Eq(
+    int_mul(x, int_mul(y, z)),
+    int_diff(
+        add(
+            add(mul(int_plus(x), mul(int_plus(y), int_plus(z))), mul(int_minus(x), mul(int_minus(y), int_plus(z)))),
+            add(mul(int_plus(x), mul(int_minus(y), int_minus(z))), mul(int_minus(x), mul(int_plus(y), int_minus(z)))),
+        ),
+        add(
+            add(mul(int_plus(x), mul(int_plus(y), int_minus(z))), mul(int_minus(x), mul(int_minus(y), int_minus(z)))),
+            add(mul(int_plus(x), mul(int_minus(y), int_plus(z))), mul(int_minus(x), mul(int_plus(y), int_plus(z)))),
+        ),
+    ),
+) {
+    C = add(mul(int_plus(y), int_plus(z)), mul(int_minus(y), int_minus(z)));
+    D = add(mul(int_plus(y), int_minus(z)), mul(int_minus(y), int_plus(z)));
+    right = split_product(x, C, D, int_mul_split(y, z));
+    r1 = mul_add_right(int_plus(x), mul(int_plus(y), int_plus(z)), mul(int_minus(y), int_minus(z)));
+    r2 = mul_add_right(int_minus(x), mul(int_plus(y), int_minus(z)), mul(int_minus(y), int_plus(z)));
+    r3 = mul_add_right(int_plus(x), mul(int_plus(y), int_minus(z)), mul(int_minus(y), int_plus(z)));
+    r4 = mul_add_right(int_minus(x), mul(int_plus(y), int_plus(z)), mul(int_minus(y), int_minus(z)));
+    _
+};
+
 pub int_mul_assoc = function (x: Int, y: Int, z: Int) -> Eq(int_mul(int_mul(x, y), z), int_mul(x, int_mul(y, z))) {
     px = int_plus(x);
     nx = int_minus(x);
@@ -1185,32 +1259,8 @@ pub int_mul_assoc = function (x: Int, y: Int, z: Int) -> Eq(int_mul(int_mul(x, y
     ny = int_minus(y);
     pz = int_plus(z);
     nz = int_minus(z);
-    A = add(mul(px, py), mul(nx, ny));
-    B = add(mul(px, ny), mul(nx, py));
-    C = add(mul(py, pz), mul(ny, nz));
-    D = add(mul(py, nz), mul(ny, pz));
-    left = trans(
-        cong(function (u) { int_mul(u, z) }, int_mul_split(x, y)),
-        trans(
-            cong(function (v) { int_mul(int_diff(A, B), v) }, sym(int_split(x = z))),
-            int_mul_diff(A, B, pz, nz),
-        ),
-    );
-    right = trans(
-        cong(function (v) { int_mul(x, v) }, int_mul_split(y, z)),
-        trans(
-            cong(function (u) { int_mul(u, int_diff(C, D)) }, sym(int_split(x = x))),
-            int_mul_diff(px, nx, C, D),
-        ),
-    );
-    l1 = mul_add_left(mul(px, py), mul(nx, ny), pz);
-    l2 = mul_add_left(mul(px, ny), mul(nx, py), nz);
-    l3 = mul_add_left(mul(px, py), mul(nx, ny), nz);
-    l4 = mul_add_left(mul(px, ny), mul(nx, py), pz);
-    r1 = mul_add_right(px, mul(py, pz), mul(ny, nz));
-    r2 = mul_add_right(nx, mul(py, nz), mul(ny, pz));
-    r3 = mul_add_right(px, mul(py, nz), mul(ny, pz));
-    r4 = mul_add_right(nx, mul(py, pz), mul(ny, nz));
+    left = assoc_left(x, y, z);
+    right = assoc_right(x, y, z);
     a1 = mul_assoc(px, py, pz);
     a2 = mul_assoc(nx, ny, pz);
     a3 = mul_assoc(px, ny, nz);

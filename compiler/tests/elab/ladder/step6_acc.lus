@@ -656,6 +656,196 @@ pub eq_nat = 0 function (a: Nat, b: Nat) -> Dec(Eq(a, b)) {
     }
 };
 
+// ---- Products and quotients -----------------------------------------------
+// The laws of `mul`, `div` and `rem` that a hole does not decide: a product
+// of two numbers that are not closed is an atom to it (lang.md 3.1), so a
+// proof over products names one of these and the hole reads the equation.
+
+pub mul_succ_right = function (a: Nat, b: Nat) -> Eq(mul(a, .Succ(b)), add(a, mul(a, b))) {
+    match a {
+        .Zero { .Refl }
+        .Succ(a1) {
+            rest = self(a1, b);
+            _
+        }
+    }
+};
+
+pub mul_comm = function (a: Nat, b: Nat) -> Eq(mul(a, b), mul(b, a)) {
+    match a {
+        .Zero { _ }
+        .Succ(a1) {
+            rest = self(a1, b);
+            step = mul_succ_right(b, a1);
+            _
+        }
+    }
+};
+
+pub mul_add_left = function (a: Nat, b: Nat, c: Nat) -> Eq(mul(add(a, b), c), add(mul(a, c), mul(b, c))) {
+    match a {
+        .Zero { .Refl }
+        .Succ(a1) {
+            rest = self(a1, b, c);
+            _
+        }
+    }
+};
+
+pub mul_add_right = function (a: Nat, b: Nat, c: Nat) -> Eq(mul(a, add(b, c)), add(mul(a, b), mul(a, c))) {
+    one = mul_comm(a, add(b, c));
+    two = mul_add_left(b, c, a);
+    three = mul_comm(b, a);
+    four = mul_comm(c, a);
+    _
+};
+
+pub mul_assoc = function (a: Nat, b: Nat, c: Nat) -> Eq(mul(mul(a, b), c), mul(a, mul(b, c))) {
+    match a {
+        .Zero { .Refl }
+        .Succ(a1) {
+            rest = self(a1, b, c);
+            step = mul_add_left(b, mul(a1, b), c);
+            _
+        }
+    }
+};
+
+// A product by more grows with it.
+pub mul_le_left = function (a: Nat, b: Nat, c: Nat, le: Le(a, b)) -> Le(mul(a, c), mul(b, c)) {
+    match le {
+        .LeRefl { .LeRefl }
+        .LeStep(rest) {
+            below = self(c, rest);
+            _
+        }
+    }
+};
+
+pub mul_lt_left = function (a: Nat, b: Nat, c: Nat, lt: Lt(a, b), pos: Lt(0, c)) -> Lt(mul(a, c), mul(b, c)) {
+    le: Le(mul(.Succ(a), c), mul(b, c)) = mul_le_left(c, lt);
+    _
+};
+
+// Of two products by one number above zero, the order is that of the other
+// factors.
+pub mul_le_cancel = function (a: Nat, b: Nat, c: Nat, le: Le(mul(a, c), mul(b, c)), pos: Lt(0, c)) -> Le(a, b) {
+    match a {
+        .Zero { le_zero() }
+        .Succ(a1) {
+            match b {
+                .Zero { absurd() }
+                .Succ(b1) {
+                    rest = self(c, _, pos);
+                    le_succ_both(rest)
+                }
+            }
+        }
+    }
+};
+
+pub mul_eq_cancel = function (a: Nat, b: Nat, c: Nat, same: Eq(mul(a, c), mul(b, c)), pos: Lt(0, c)) -> Eq(a, b) {
+    one: Le(a, b) = mul_le_cancel(c, _, pos);
+    two: Le(b, a) = mul_le_cancel(c, _, pos);
+    _
+};
+
+pub mul_pos = function (a: Nat, b: Nat, left: Lt(0, a), right: Lt(0, b)) -> Lt(0, mul(a, b)) {
+    match a {
+        .Zero { absurd() }
+        .Succ(a1) { _ }
+    }
+};
+
+// What div_count and rem_count keep: the units counted, `q` groups of d + 1
+// and d - u in the open group, and those of `a` still to count, are as many
+// at the end as at the start.
+count_same = function (a: Nat, d: Nat, q: Nat, u: Nat, within: Le(u, d)) -> (
+    same: Eq(
+        add(mul(div_count(a, d, q, u), .Succ(d)), sub(d, rem_count(a, d, u))),
+        add(add(mul(q, .Succ(d)), sub(d, u)), a),
+    ),
+    below: Le(rem_count(a, d, u), d),
+) {
+    match a {
+        .Zero { (.Refl, within) }
+        .Succ(a1) {
+            match u {
+                .Zero {
+                    rest = self(a1, .Succ(q), .LeRefl, d = d, u = d);
+                    (_, rest.below)
+                }
+                .Succ(u1) {
+                    rest = self(a1, q, le_of_succ_le(within));
+                    (_, rest.below)
+                }
+            }
+        }
+    }
+};
+
+// a is the quotient times b, and the remainder below b.
+pub div_rem = function (a: Nat, b: Nat, pos: Lt(0, b)) -> (
+    same: Eq(add(mul(div(a, b), b), rem(a, b)), a),
+    below: Lt(rem(a, b), b),
+) {
+    match b {
+        .Zero { absurd() }
+        .Succ(d) {
+            counted = count_same(a, 0, .LeRefl, d = d, u = d);
+            (_, _)
+        }
+    }
+};
+
+// The quotient and the remainder are the only two numbers that do so.
+pub div_unique = function (a: Nat, b: Nat, q: Nat, r: Nat, below: Lt(r, b), same: Eq(add(mul(q, b), r), a)) -> (
+    quotient: Eq(div(a, b), q),
+    remainder: Eq(rem(a, b), r),
+) {
+    known = div_rem(b, _, a = a);
+    match sub(div(a, b), q) {
+        .Zero {
+            match sub(q, div(a, b)) {
+                .Zero {
+                    quotient: Eq(div(a, b), q) = _;
+                    product = cong(function (n) { mul(n, b) }, quotient);
+                    (quotient, _)
+                }
+                .Succ(k) {
+                    ge: Le(.Succ(div(a, b)), q) = _;
+                    more = mul_le_left(b, ge);
+                    absurd()
+                }
+            }
+        }
+        .Succ(k) {
+            ge: Le(.Succ(q), div(a, b)) = _;
+            more = mul_le_left(b, ge);
+            absurd()
+        }
+    }
+};
+
+// A quotient reads only the ratio of the two numbers, and the remainder
+// grows with them.
+pub div_scale = function (k: Nat, t: Nat, b: Nat, factor: Lt(0, k), pos: Lt(0, b)) -> (
+    quotient: Eq(div(mul(k, t), mul(k, b)), div(t, b)),
+    remainder: Eq(rem(mul(k, t), mul(k, b)), mul(k, rem(t, b))),
+) {
+    known = div_rem(b, pos, a = t);
+    whole = cong(function (n) { mul(k, n) }, known.same);
+    spread = mul_add_right(k, mul(div(t, b), b), rem(t, b));
+    first = mul_assoc(div(t, b), k, b);
+    second = mul_comm(div(t, b), k);
+    third = cong(function (n) { mul(n, b) }, second);
+    fourth = mul_assoc(k, div(t, b), b);
+    small = mul_lt_left(rem(t, b), b, k, known.below, factor);
+    turn_small = mul_comm(rem(t, b), k);
+    turn_big = mul_comm(b, k);
+    div_unique(mul(k, b), _, _, a = mul(k, t), q = div(t, b), r = mul(k, rem(t, b)))
+};
+
 // ---- Integers --------------------------------------------------------------
 // Int is the integers of specification, as Nat is the natural numbers: the
 // value of a signed machine integer is an Int (machine.lus). It is of class
@@ -848,6 +1038,339 @@ pub magnitude_same = function (x: Int, least: IntLe(0, x)) -> Eq(Int.NonNeg(magn
     match x {
         .NonNeg(a) { .Refl }
         .Neg(p) { absurd() }
+    }
+};
+
+// ---- Products of integers ---------------------------------------------------
+// The laws of `int_mul` that a hole does not decide, as those of `mul` above.
+// Each integer is the difference of two natural numbers, and a product of two
+// differences is a difference of sums of products of natural numbers, which
+// the laws of `mul` rearrange.
+
+// The two natural numbers whose difference an integer is.
+int_plus = function (x: Int) -> Nat {
+    match x {
+        .NonNeg(a) { a }
+        .Neg(p) { 0 }
+    }
+};
+
+int_minus = function (x: Int) -> Nat {
+    match x {
+        .NonNeg(a) { 0 }
+        .Neg(p) { .Succ(p) }
+    }
+};
+
+int_split = function (x: Int) -> Eq(int_diff(int_plus(x), int_minus(x)), x) {
+    match x {
+        .NonNeg(a) { .Refl }
+        .Neg(p) { .Refl }
+    }
+};
+
+nonneg_mul_diff = function (a: Nat, c: Nat, d: Nat)
+    -> Eq(int_mul(.NonNeg(a), int_diff(c, d)), int_diff(mul(a, c), mul(a, d))) {
+    match d {
+        .Zero { _ }
+        .Succ(d1) {
+            match c {
+                .Zero { _ }
+                .Succ(c1) {
+                    rest = self(a, c1, d1);
+                    up = mul_succ_right(a, c1);
+                    down = mul_succ_right(a, d1);
+                    _
+                }
+            }
+        }
+    }
+};
+
+neg_mul_diff = function (b: Nat, c: Nat, d: Nat)
+    -> Eq(int_mul(.Neg(b), int_diff(c, d)), int_diff(mul(.Succ(b), d), mul(.Succ(b), c))) {
+    match d {
+        .Zero { _ }
+        .Succ(d1) {
+            match c {
+                .Zero { _ }
+                .Succ(c1) {
+                    rest = self(b, c1, d1);
+                    up = mul_succ_right(.Succ(b), c1);
+                    down = mul_succ_right(.Succ(b), d1);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// (a - b)(c - d) = (ac + bd) - (ad + bc).
+pub int_mul_diff = function (a: Nat, b: Nat, c: Nat, d: Nat)
+    -> Eq(int_mul(int_diff(a, b), int_diff(c, d)), int_diff(add(mul(a, c), mul(b, d)), add(mul(a, d), mul(b, c)))) {
+    match b {
+        .Zero {
+            known = nonneg_mul_diff(a, c, d);
+            _
+        }
+        .Succ(b1) {
+            match a {
+                .Zero {
+                    known = neg_mul_diff(b1, c, d);
+                    _
+                }
+                .Succ(a1) {
+                    rest = self(a1, b1, c, d);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// A product of two integers, as a difference over their two parts.
+int_mul_split = function (x: Int, y: Int) -> Eq(
+    int_mul(x, y),
+    int_diff(
+        add(mul(int_plus(x), int_plus(y)), mul(int_minus(x), int_minus(y))),
+        add(mul(int_plus(x), int_minus(y)), mul(int_minus(x), int_plus(y))),
+    ),
+) {
+    left = cong(function (u) { int_mul(u, y) }, sym(int_split(x = x)));
+    right = cong(function (v) { int_mul(int_diff(int_plus(x), int_minus(x)), v) }, sym(int_split(x = y)));
+    trans(left, trans(right, int_mul_diff(int_plus(x), int_minus(x), int_plus(y), int_minus(y))))
+};
+
+pub int_mul_comm = function (x: Int, y: Int) -> Eq(int_mul(x, y), int_mul(y, x)) {
+    left = int_mul_split(x, y);
+    right = int_mul_split(y, x);
+    one = mul_comm(int_plus(x), int_plus(y));
+    two = mul_comm(int_minus(x), int_minus(y));
+    three = mul_comm(int_plus(x), int_minus(y));
+    four = mul_comm(int_minus(x), int_plus(y));
+    _
+};
+
+pub int_mul_add = function (x: Int, y: Int, z: Int) -> Eq(int_mul(x, int_add(y, z)), int_add(int_mul(x, y), int_mul(x, z))) {
+    sx = int_split(x = x);
+    sy = int_split(x = y);
+    sz = int_split(x = z);
+    px = int_plus(x);
+    nx = int_minus(x);
+    py = int_plus(y);
+    ny = int_minus(y);
+    pz = int_plus(z);
+    nz = int_minus(z);
+    sum: Eq(int_add(y, z), int_diff(add(py, pz), add(ny, nz))) = _;
+    whole = trans(
+        cong(function (u) { int_mul(u, int_add(y, z)) }, sym(sx)),
+        trans(
+            cong(function (v) { int_mul(int_diff(px, nx), v) }, sum),
+            int_mul_diff(px, nx, add(py, pz), add(ny, nz)),
+        ),
+    );
+    xy = int_mul_split(x, y);
+    xz = int_mul_split(x, z);
+    one = mul_add_right(px, py, pz);
+    two = mul_add_right(nx, ny, nz);
+    three = mul_add_right(px, ny, nz);
+    four = mul_add_right(nx, py, pz);
+    _
+};
+
+// The two sides of associativity, each as a difference of four products of
+// three parts, which the laws of `mul` then match one by one.
+// A product of a product by an integer, as a difference over the parts of
+// the first product and of the integer.
+product_split = function (w: Int, z: Int, a: Nat, b: Nat, parts: Eq(w, int_diff(a, b)))
+    -> Eq(int_mul(w, z), int_diff(add(mul(a, int_plus(z)), mul(b, int_minus(z))), add(mul(a, int_minus(z)), mul(b, int_plus(z))))) {
+    trans(
+        cong(function (u) { int_mul(u, z) }, parts),
+        trans(
+            cong(function (v) { int_mul(int_diff(a, b), v) }, sym(int_split(x = z))),
+            int_mul_diff(a, b, int_plus(z), int_minus(z)),
+        ),
+    )
+};
+
+assoc_left = function (x: Int, y: Int, z: Int) -> Eq(
+    int_mul(int_mul(x, y), z),
+    int_diff(
+        add(
+            add(mul(mul(int_plus(x), int_plus(y)), int_plus(z)), mul(mul(int_minus(x), int_minus(y)), int_plus(z))),
+            add(mul(mul(int_plus(x), int_minus(y)), int_minus(z)), mul(mul(int_minus(x), int_plus(y)), int_minus(z))),
+        ),
+        add(
+            add(mul(mul(int_plus(x), int_plus(y)), int_minus(z)), mul(mul(int_minus(x), int_minus(y)), int_minus(z))),
+            add(mul(mul(int_plus(x), int_minus(y)), int_plus(z)), mul(mul(int_minus(x), int_plus(y)), int_plus(z))),
+        ),
+    ),
+) {
+    A = add(mul(int_plus(x), int_plus(y)), mul(int_minus(x), int_minus(y)));
+    B = add(mul(int_plus(x), int_minus(y)), mul(int_minus(x), int_plus(y)));
+    left = product_split(z, A, B, int_mul_split(x, y));
+    l1 = mul_add_left(mul(int_plus(x), int_plus(y)), mul(int_minus(x), int_minus(y)), int_plus(z));
+    l2 = mul_add_left(mul(int_plus(x), int_minus(y)), mul(int_minus(x), int_plus(y)), int_minus(z));
+    l3 = mul_add_left(mul(int_plus(x), int_plus(y)), mul(int_minus(x), int_minus(y)), int_minus(z));
+    l4 = mul_add_left(mul(int_plus(x), int_minus(y)), mul(int_minus(x), int_plus(y)), int_plus(z));
+    _
+};
+
+// An integer by a product, as a difference over the parts of the integer and
+// of the product.
+split_product = function (x: Int, w: Int, c: Nat, d: Nat, parts: Eq(w, int_diff(c, d)))
+    -> Eq(int_mul(x, w), int_diff(add(mul(int_plus(x), c), mul(int_minus(x), d)), add(mul(int_plus(x), d), mul(int_minus(x), c)))) {
+    trans(
+        cong(function (v) { int_mul(x, v) }, parts),
+        trans(
+            cong(function (u) { int_mul(u, int_diff(c, d)) }, sym(int_split(x = x))),
+            int_mul_diff(int_plus(x), int_minus(x), c, d),
+        ),
+    )
+};
+
+assoc_right = function (x: Int, y: Int, z: Int) -> Eq(
+    int_mul(x, int_mul(y, z)),
+    int_diff(
+        add(
+            add(mul(int_plus(x), mul(int_plus(y), int_plus(z))), mul(int_minus(x), mul(int_minus(y), int_plus(z)))),
+            add(mul(int_plus(x), mul(int_minus(y), int_minus(z))), mul(int_minus(x), mul(int_plus(y), int_minus(z)))),
+        ),
+        add(
+            add(mul(int_plus(x), mul(int_plus(y), int_minus(z))), mul(int_minus(x), mul(int_minus(y), int_minus(z)))),
+            add(mul(int_plus(x), mul(int_minus(y), int_plus(z))), mul(int_minus(x), mul(int_plus(y), int_plus(z)))),
+        ),
+    ),
+) {
+    C = add(mul(int_plus(y), int_plus(z)), mul(int_minus(y), int_minus(z)));
+    D = add(mul(int_plus(y), int_minus(z)), mul(int_minus(y), int_plus(z)));
+    right = split_product(x, C, D, int_mul_split(y, z));
+    r1 = mul_add_right(int_plus(x), mul(int_plus(y), int_plus(z)), mul(int_minus(y), int_minus(z)));
+    r2 = mul_add_right(int_minus(x), mul(int_plus(y), int_minus(z)), mul(int_minus(y), int_plus(z)));
+    r3 = mul_add_right(int_plus(x), mul(int_plus(y), int_minus(z)), mul(int_minus(y), int_plus(z)));
+    r4 = mul_add_right(int_minus(x), mul(int_plus(y), int_plus(z)), mul(int_minus(y), int_minus(z)));
+    _
+};
+
+pub int_mul_assoc = function (x: Int, y: Int, z: Int) -> Eq(int_mul(int_mul(x, y), z), int_mul(x, int_mul(y, z))) {
+    px = int_plus(x);
+    nx = int_minus(x);
+    py = int_plus(y);
+    ny = int_minus(y);
+    pz = int_plus(z);
+    nz = int_minus(z);
+    left = assoc_left(x, y, z);
+    right = assoc_right(x, y, z);
+    a1 = mul_assoc(px, py, pz);
+    a2 = mul_assoc(nx, ny, pz);
+    a3 = mul_assoc(px, ny, nz);
+    a4 = mul_assoc(nx, py, nz);
+    a5 = mul_assoc(px, py, nz);
+    a6 = mul_assoc(nx, ny, nz);
+    a7 = mul_assoc(px, ny, pz);
+    a8 = mul_assoc(nx, py, pz);
+    _
+};
+
+pub int_mul_add_left = function (x: Int, y: Int, z: Int)
+    -> Eq(int_mul(int_add(x, y), z), int_add(int_mul(x, z), int_mul(y, z))) {
+    one = int_mul_comm(int_add(x, y), z);
+    two = int_mul_add(z, x, y);
+    three = int_mul_comm(z, x);
+    four = int_mul_comm(z, y);
+    _
+};
+
+// (ab)(cd) = (ac)(bd).
+pub int_mul_swap = function (a: Int, b: Int, c: Int, d: Int)
+    -> Eq(int_mul(int_mul(a, b), int_mul(c, d)), int_mul(int_mul(a, c), int_mul(b, d))) {
+    one = int_mul_assoc(a, b, int_mul(c, d));
+    two = int_mul_assoc(b, c, d);
+    three = int_mul_comm(b, c);
+    four = cong(function (u) { int_mul(u, d) }, three);
+    five = int_mul_assoc(c, b, d);
+    six = int_mul_assoc(a, c, int_mul(b, d));
+    seven = cong(function (v) { int_mul(a, v) }, trans(sym(two), trans(four, five)));
+    trans(one, trans(seven, sym(six)))
+};
+
+// (ab)c = (ac)b.
+pub int_mul_right_comm = function (a: Int, b: Int, c: Int) -> Eq(int_mul(int_mul(a, b), c), int_mul(int_mul(a, c), b)) {
+    one = int_mul_assoc(a, b, c);
+    two = cong(function (v) { int_mul(a, v) }, int_mul_comm(b, c));
+    three = int_mul_assoc(a, c, b);
+    trans(one, trans(two, sym(three)))
+};
+
+// A product by a natural number keeps the order, and a product by one above
+// zero keeps it both ways.
+pub int_mul_le = function (x: Int, y: Int, k: Nat, le: IntLe(x, y)) -> IntLe(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))) {
+    sx = int_mul_split(x, .NonNeg(k));
+    sy = int_mul_split(y, .NonNeg(k));
+    px = int_plus(x);
+    nx = int_minus(x);
+    py = int_plus(y);
+    ny = int_minus(y);
+    x_parts = int_split(x = x);
+    y_parts = int_split(x = y);
+    sums: Le(add(px, ny), add(py, nx)) = _;
+    scaled = mul_le_left(k, sums);
+    one = mul_add_left(px, ny, k);
+    two = mul_add_left(py, nx, k);
+    _
+};
+
+pub int_mul_le_cancel = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), le: IntLe(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))))
+    -> IntLe(x, y) {
+    sx = int_mul_split(x, .NonNeg(k));
+    sy = int_mul_split(y, .NonNeg(k));
+    px = int_plus(x);
+    nx = int_minus(x);
+    py = int_plus(y);
+    ny = int_minus(y);
+    x_parts = int_split(x = x);
+    y_parts = int_split(x = y);
+    one = mul_add_left(px, ny, k);
+    two = mul_add_left(py, nx, k);
+    scaled: Le(mul(add(px, ny), k), mul(add(py, nx), k)) = _;
+    sums = mul_le_cancel(k, scaled, pos);
+    _
+};
+
+pub int_mul_lt = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), lt: IntLt(x, y))
+    -> IntLt(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))) {
+    step: IntLe(int_add(x, 1), y) = lt;
+    scaled = int_mul_le(int_add(x, 1), y, k, step);
+    spread = int_mul_add_left(x, 1, .NonNeg(k));
+    _
+};
+
+pub int_mul_lt_cancel = function (x: Int, y: Int, k: Nat, pos: Lt(0, k), lt: IntLt(int_mul(x, .NonNeg(k)), int_mul(y, .NonNeg(k))))
+    -> IntLt(x, y) {
+    match int_sub(y, x) {
+        .NonNeg(d) {
+            match d {
+                .Zero {
+                    same: Eq(y, x) = _;
+                    times = cong(function (u) { int_mul(u, .NonNeg(k)) }, same);
+                    absurd()
+                }
+                .Succ(e) { _ }
+            }
+        }
+        .Neg(d) {
+            le: IntLe(y, x) = _;
+            scaled = int_mul_le(y, x, k, le);
+            absurd()
+        }
+    }
+};
+
+// Whether one integer is at most another.
+pub int_le_dec = 0 function (x: Int, y: Int) -> Dec(IntLe(x, y)) {
+    match int_sub(y, x) {
+        .NonNeg(k) { .Yes }
+        .Neg(k) { .No(refutation = function (le) { absurd() }) }
     }
 };
 
