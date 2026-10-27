@@ -9,6 +9,7 @@
 *.v.d
 .*.aux
 .lia.cache
+.nra.cache
 .nia.cache
 .coq-native/
 Makefile.coq

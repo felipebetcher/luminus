@@ -1956,6 +1956,25 @@ fn float_call(
     }
 }
 
+/// The name of the field of the float `from_bits` gives, which a float
+/// literal projects: `x` of `from_bits(p, n).x` (`lang.md` 2.11).
+pub fn from_bits_field(cx: &Cx, precision: &Value) -> Result<Option<Name>, CoreError> {
+    let Some(from_bits) = cx.signature.builtins().global(Known::FloatsFromBits) else {
+        return Ok(None);
+    };
+    let Some(found) = crate::float::precision_at(cx, precision, 0)? else {
+        return Ok(None);
+    };
+    let args = Args::from([precision.clone(), literal_value(found.bits_type(), 0)]);
+    let Value::TupleTy(closure, _) = result_type(cx, from_bits, &args, 0)? else {
+        return Ok(None);
+    };
+    Ok(cx
+        .store
+        .telescope(closure.telescope)
+        .and_then(|binders| binders.first().map(|binder| binder.name)))
+}
+
 /// The float literal of these bits: the field `x` of `from_bits` of the
 /// precision `key` and the integer literal of the bits.
 fn float_literal(

@@ -190,15 +190,45 @@ impl Lexer<'_> {
 
     /// Takes a run of decimal digits. `12ab` is a number and then a name, and
     /// the parser decides what the two mean together.
+    ///
+    /// A point with a digit after it, and an exponent, `e` with a digit or a
+    /// sign and a digit after it, make the number a float literal: `1.5`,
+    /// `2.0e-3`, `1e10` (`lang.md` 2.11). A number right after a `.` stays
+    /// digits alone, so a path never reads as a fraction.
     fn number(&mut self) {
         let start = self.at;
+        self.digits();
+        let after_dot = self
+            .tokens
+            .last()
+            .is_some_and(|token| token.kind == TokenKind::Dot);
+        if after_dot {
+            self.push(TokenKind::Number, start);
+            return;
+        }
+        let digit_at = |lexer: &Self, at: usize| lexer.byte(at).is_some_and(|b| b.is_ascii_digit());
+        if self.byte(self.at) == Some(b'.') && digit_at(self, self.at + 1) {
+            self.at += 1;
+            self.digits();
+        }
+        if matches!(self.byte(self.at), Some(b'e' | b'E')) {
+            let sign = usize::from(matches!(self.byte(self.at + 1), Some(b'+' | b'-')));
+            if digit_at(self, self.at + 1 + sign) {
+                self.at += 1 + sign;
+                self.digits();
+            }
+        }
+        self.push(TokenKind::Number, start);
+    }
+
+    /// Takes a run of decimal digits, perhaps none.
+    fn digits(&mut self) {
         while let Some(byte) = self.byte(self.at) {
             if !byte.is_ascii_digit() {
                 break;
             }
             self.at += 1;
         }
-        self.push(TokenKind::Number, start);
     }
 
     /// Takes a name, which may turn out to be a reserved word or the hole.
@@ -684,6 +714,24 @@ mod tests {
     fn a_number_stops_at_a_letter() {
         // `12ab` is a number and then a name, which the parser reads.
         assert_eq!(clean("12ab"), vec![TokenKind::Number, TokenKind::Name]);
+        assert_eq!(clean("1.5"), vec![TokenKind::Number]);
+        assert_eq!(clean("2.0e-3"), vec![TokenKind::Number]);
+        assert_eq!(clean("1e10"), vec![TokenKind::Number]);
+        assert_eq!(
+            clean("1.x"),
+            vec![TokenKind::Number, TokenKind::Dot, TokenKind::Name]
+        );
+        assert_eq!(clean("1e"), vec![TokenKind::Number, TokenKind::Name]);
+        assert_eq!(
+            clean("p.0.1"),
+            vec![
+                TokenKind::Name,
+                TokenKind::Dot,
+                TokenKind::Number,
+                TokenKind::Dot,
+                TokenKind::Number
+            ]
+        );
         assert_eq!(texts("12ab"), vec!["12", "ab"]);
         assert_eq!(clean("0"), vec![TokenKind::Number]);
         assert_eq!(texts("007"), vec!["007"]);

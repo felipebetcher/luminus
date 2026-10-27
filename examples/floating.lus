@@ -5,16 +5,18 @@
 //   magnitude   abs                f64  the sign bit of the result is clear
 //   signed      copysign           f32  the sign bit is the one of `y`
 //   number      less               f64  a float before another is no NaN
-// `negate`, the tests, `less_equal`, `equal`, `to_integer` and
-// `from_integer` are used in `wrong`, on bits no checker knows, and several
-// of them on literals in `main`: on literals each that gives a float or an
-// integer computes, and its equation with it.
+//   no_number   difference         f64  an infinity less itself is a NaN
+//   mean        + /                f64  the operators, and a literal
+// `negate`, the tests, `less_equal`, `equal`, `to_integer`, `from_integer`,
+// the arithmetic and its operators are used in `wrong`, on bits no checker
+// knows, and several of them on literals in `main`: on literals each that
+// gives a float or an integer computes, and its equation with it.
 
 (Host, puts) = std.effects;
 (
     f32, f64, bits_of, bits_inj, to_bits, from_bits, sign_bit, class_of, Before, negate, abs,
     copysign, is_negative, is_nan, is_infinite, is_zero, is_subnormal, less, less_equal, equal,
-    to_integer, from_integer,
+    to_integer, from_integer, sum, difference, product, quotient, square_root, fused_multiply_add, Gives, difference_outcome,
 ) = std.floats;
 
 round_trip = function (x: f64) -> (y: f64, same: Eq(y, x)) {
@@ -41,6 +43,26 @@ number = function (a: f64, b: f64, before: Before(a, b))
     before.ordered.left
 };
 
+// An infinity less itself is a NaN, whatever the target makes of it: the
+// outcome of the difference says so, and no bits more.
+no_number = function (x: f64, infinite: Eq(bits_of(x), 9218868437227405312))
+    -> (y: f64, nan: Eq(class_of(.Double, bits_of(y)), .Nan)) {
+    (result = y, same = same) = difference(a = x, b = x);
+    (
+        y,
+        nan = cast(
+            value = same,
+            Family = function (b) { Gives(.Double, difference_outcome(.Double, b, b), bits_of(y)) },
+            eq = infinite,
+        ),
+    )
+};
+
+// The mean of two floats, as C writes it.
+mean = function (a: f64, b: f64) -> f64 {
+    { a + b } / 2.0
+};
+
 wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
     (x = x) = from_bits(bits = one, precision = .Double);
     (x = y) = from_bits(bits = nan, precision = .Double);
@@ -55,6 +77,18 @@ wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
     (n = truncated) = to_integer(x = minus, sign = .Signed, width = .W64);
     (x = made) = from_integer(n = count, precision = .Single);
     (bits = made_bits) = to_bits(x = made);
+    // 1 + 1, 1 * 1 - 1, 1 / 1, the root of 1, 1 * 1 + 1, and the mean of 1
+    // and 1, of a 1.0 no checker knows.
+    (result = two) = sum(a = x, b = x);
+    (result = zero) = difference(a = product(a = x, b = x).result, b = x);
+    (result = ratio) = quotient(a = x, b = x);
+    (result = root) = square_root(x = ratio);
+    (result = fused) = fused_multiply_add(a = x, b = x, c = x);
+    (bits = two_bits) = to_bits(x = two);
+    (bits = zero_bits) = to_bits(x = zero);
+    (bits = root_bits) = to_bits(x = root);
+    (bits = fused_bits) = to_bits(x = fused);
+    (bits = mean_bits) = to_bits(x = mean(a = x, b = x));
     match back_bits == 4607182418800017408 { .Yes { 0 } .No { 1 } }
         | match plus_bits == 4607182418800017408 { .Yes { 0 } .No { 2 } }
         | match sign_bits == 1 { .Yes { 0 } .No { 4 } }
@@ -75,6 +109,12 @@ wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
         }
         | match less_equal(a = x, b = y) { .Yes { 2048 } .No { 0 } }
         | match equal(a = x, b = x) { .Yes { 0 } .No { 4096 } }
+        | match two_bits == 4611686018427387904 { .Yes { 0 } .No { 8192 } }
+        | match zero_bits == 0 { .Yes { 0 } .No { 16384 } }
+        | match root_bits == 4607182418800017408 { .Yes { 0 } .No { 32768 } }
+        | match fused_bits == 4611686018427387904 { .Yes { 0 } .No { 65536 } }
+        | match mean_bits == 4607182418800017408 { .Yes { 0 } .No { 131072 } }
+        | match two < x { .Yes { 262144 } .No { 0 } }
 };
 
 main = function (host: Host) -> (host) {
@@ -90,6 +130,17 @@ main = function (host: Host) -> (host) {
     );
     // -2.0 is below zero, and an unsigned type saturates at its lowest value.
     saturated_low: Eq(nat(cut), 0) = _;
+    // A literal is the float nearest the decimal it writes, and the
+    // arithmetic on literals computes: 0.1 + 0.2 is the float after 0.3.
+    tenth: f64 = 0.1;
+    written: Eq(bits_of(tenth), 4591870180066957722) = _;
+    sum_of_tenths: f64 = const { 0.1 + 0.2 };
+    three_tenths: f64 = 0.3;
+    after: Eq(bits_of(sum_of_tenths), add(bits_of(three_tenths), 1)) = _;
+    third: f64 = const { 1.0 / 3.0 };
+    rounded_third: Eq(bits_of(third), 4599676419421066581) = _;
+    infinity: f64 = const { 1.0 / 0.0 };
+    infinite: Eq(bits_of(infinity), 9218868437227405312) = _;
 
     words: Array(u64, 2) = [4607182418800017408, 9221120237041090561];
     singles: Array(u32, 1) = [1];

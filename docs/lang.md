@@ -3685,7 +3685,7 @@ program, in the order they are declared. Everything else of this section is an
 ### 2.11 Literals
 
 A decimal literal is typed by the expected type: `Nat`, `Int`, an integer type
-whose sign and width are closed, or a `Part` (below). A literal that does not
+whose sign and width are closed, a float type, or a `Part` (below). A literal that does not
 fit its integer type is an error (LUS2015). No integer type is the default:
 a literal that nothing gives a type is LUS2002, "cannot infer". A literal whose
 type is an unknown where it stands waits for the end of its definition, as any
@@ -3893,6 +3893,24 @@ pub extern convert_wrap: function (
   the width of the target, or extended to it by the sign of the source. Its
   value is that of the source modulo `pow2` of the width.
 
+**Floats.** A literal with a point, a digit on each side of it, or an
+exponent, `e` or `E` and a decimal number with a sign or none, is a float
+literal: `2.0`, `1.5`, `-0.25`, `6.02e23`, `1e-9`. Its type is `f32` or
+`f64`, by the expected type, or `Float(precision)` with the precision a key,
+which makes it one literal for each value of the key, as an integer literal
+is of a sign or a width. It is the float nearest the decimal number it
+writes, a tie to the one whose last digit is even, and an infinity past the
+largest finite float, as IEEE-754 says of a conversion from decimal, so
+`0.1` is the `f64` of bits `4591870180066957722`, and `-0.0` has the sign
+bit set. It stands as `from_bits(bits = n, precision = p).x` of those bits,
+a value form (section 2.15), so the kernel reads a float literal as it
+reads `from_bits` of an integer literal, and nothing of the decimal. A
+literal with no point and no exponent is no float: where a float is
+expected, `2` is a type error, and `2.0` is the literal. A float literal
+where no float is expected is a type error too, and one whose type nothing
+gives is LUS2002, "cannot infer", as an integer literal is. A number right
+after a `.` is never a fraction: `pair.0.1` is a path.
+
 **Parts.** Where a `Part` is expected, `1` and `m/n`, with `m` and `n` two
 numbers that are not zero, are literals. `m/n` there is one literal and no
 operator, so it stands in a type (section 2.10). A zero in either place is an
@@ -4005,10 +4023,12 @@ refutation.
 
 ### 2.12 Operators
 
-Operators exist for machine integers, and `==` for two addresses. The table is
-fixed: no user type can use them and there is no overloading, so an operator is
-never a hidden call. Each one is sugar for an extern of `machine.lus`, and each
-of those is one instruction (section 5). How they bind is section 2.1.
+Operators exist for the numbers of the machine, the eight integer types and
+the two float types, and `==` for two addresses. The table is fixed: no user
+type can use them and there is no overloading, so an operator is never a
+hidden call. Each one is sugar for an extern of `machine.lus` or of
+`floats.lus`, and each of those is one instruction (section 5). How they bind
+is section 2.1.
 
 An operator takes two operands of one integer type, and it takes their sign and
 their width: the keys of its extern are found from the type of an operand, and
@@ -4054,6 +4074,21 @@ is a lemma.
 
 `*` is a mark where an operand starts and the product after an operand (section
 2.1). There is no unary minus (section 2.11).
+
+**Floats.** On two operands of one float type, `+`, `-`, `*` and `/` are
+`sum`, `difference`, `product` and `quotient` of `floats.lus`, and `<` and
+`==` are `less` and `equal`. The precision is the key of each, found from the
+type of an operand as the sign and the width are of an integer, and an
+operand with no type of its own, a float literal, takes the type of the
+other: `{ a + b } / 2.0`. None of them owes anything: each rounds, and is
+always defined (section 2.10). An arithmetic operator leaves its `Gives`
+fact as an operator on integers leaves its `Is`: of literals it computes, so
+`const { 1.0 / 2.0 }` is 0.5 with its equation. `<` and `==` give a
+`Dec(Before(a, b))` and a `Dec(Same(a, b))`, each `.No` where either is a
+NaN. `%`, `&`, `|`, `^`, `<<` and `>>` take integers alone: on a float they
+are a type error. `fused_multiply_add` and `square_root` are called by
+name, and no operator stands for one: `a * b + c` is a product and a sum,
+two roundings, never one fused.
 
 **Addresses.** `a == b` on two `Ref(T)` compares their numbers. Its value is a
 `Dec(Eq(address(at = a), address(at = b)))`, never a `Dec(Eq(a, b))`: two

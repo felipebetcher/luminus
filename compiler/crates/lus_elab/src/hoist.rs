@@ -1202,11 +1202,13 @@ fn operation_call(
     };
     let mut entries: Vec<(&str, Entry)> = Vec::with_capacity(4);
     let mut address = false;
+    let mut float = None;
     match typed {
         Some((name, operand, other_name, other)) => {
             let (term, ty) = crate::expr::infer(ctx, operand)?;
             address = operation == Operation::Eq && is_address(ctx, &ty)?;
-            if !address {
+            float = float_entries(ctx, &ty, &mut entries)?;
+            if !address && float.is_none() {
                 key_entries(ctx, &ty, &mut entries)?;
                 // A type that is known and is no integer type has no
                 // operator: the table is fixed.
@@ -1219,13 +1221,32 @@ fn operation_call(
         }
         None => {
             if let Some(asked) = asked {
-                key_entries(ctx, asked, &mut entries)?;
+                float = float_entries(ctx, asked, &mut entries)?;
+                if float.is_none() {
+                    key_entries(ctx, asked, &mut entries)?;
+                }
             }
             entries.push(("a", Entry::Expr(lhs)));
             entries.push(("b", Entry::Expr(rhs)));
         }
     }
     let builtins = *ctx.cx().signature().builtins();
+    // The operators of floats are those of their arithmetic and two of their
+    // comparisons (`lang.md` 2.12); the others take integers alone.
+    if float.is_some() {
+        let Some(known) = float_known(operation) else {
+            let operand = typed.map_or(lhs, |(_, operand, _, _)| operand);
+            let ty = crate::expr::infer(ctx, operand)?.1;
+            return Err(no_integer(ctx, operand, operation, &ty));
+        };
+        let Some(global) = builtins.global(known) else {
+            let written = operation.written();
+            let (name, module) = (known.name(), known.module());
+            let note = format!("`{written}` of floats is `{name}` of the module `{module}`");
+            return Err(operator::unknown_builtin(at, name, module, &note));
+        };
+        return crate::call::apply_named(ctx, global, &entries, origin, known.name());
+    }
     let (found, name, module) = match address {
         true => (builtins.global(Known::MemoryEqRef), "eq_ref", "memory"),
         false => (
@@ -1240,6 +1261,54 @@ fn operation_call(
         return Err(operator::unknown_builtin(at, name, module, &note));
     };
     crate::call::apply_named(ctx, global, &entries, origin, name)
+}
+
+/// The extern of `floats.lus` an operator on floats stands for.
+fn float_known(operation: Operation) -> Option<Known> {
+    match operation {
+        Operation::Add => Some(Known::FloatsSum),
+        Operation::Sub => Some(Known::FloatsDifference),
+        Operation::Mul => Some(Known::FloatsProduct),
+        Operation::Div => Some(Known::FloatsQuotient),
+        Operation::Lt => Some(Known::FloatsLess),
+        Operation::Eq => Some(Known::FloatsEqual),
+        _ => None,
+    }
+}
+
+/// The precision of a float type, as the value form it computes to, as the
+/// entry a call of an operation on floats gives its key by. `Some` of the
+/// precision where the type is a float type, `None` where it is none.
+fn float_entries(
+    ctx: &mut Ctx,
+    ty: &Value,
+    entries: &mut Vec<(&str, Entry)>,
+) -> Elab<Option<Value>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let Some(precision_type) = builtins.type_con(Known::FloatsPrecision) else {
+        return Ok(None);
+    };
+    let forced = ctx.force(ty)?;
+    if lus_core::float::float_at(ctx.cx(), &forced, 0)? == lus_core::float::Float::Other {
+        return Ok(None);
+    }
+    let Value::Rigid(_, spine) = forced else {
+        return Ok(None);
+    };
+    let Some(lus_core::value::Elim::App(args)) = spine.first() else {
+        return Ok(None);
+    };
+    let Some(precision) = args.first() else {
+        return Ok(None);
+    };
+    let precision = ctx.force(precision)?;
+    let term = ctx.quote(&precision)?;
+    let none = lus_core::value::Args::from(Vec::new());
+    entries.push((
+        "precision",
+        Entry::Term(term, Value::TypeCon(precision_type, none)),
+    ));
+    Ok(Some(precision))
 }
 
 /// The sign and the width of an integer type, each as the value form it
