@@ -564,20 +564,22 @@ above_of_above_fraction = function (a: Above, f: Nat, enough: Le(above_fraction(
                 }
                 .More(n, rest) {
                     inner = above_fraction_pos(rest);
-                    found = div_unique(above_fraction(rest).top, inner.top, .Refl, a = add(mul(.Succ(n), above_fraction(rest).top), above_fraction(rest).bottom), q = .Succ(n), r = above_fraction(rest).bottom);
-                    match above_fraction(rest).bottom {
+                    T = above_fraction(rest).top;
+                    B = above_fraction(rest).bottom;
+                    found = div_unique(T, inner.top, .Refl, a = add(mul(.Succ(n), T), B), q = .Succ(n), r = B);
+                    match B {
                         .Zero { absurd() }
                         .Succ(b1) {
-                            named: Eq(above_fraction(rest).bottom, .Succ(b1)) = _;
-                            left: Eq(rem(add(mul(.Succ(n), above_fraction(rest).top), above_fraction(rest).bottom), above_fraction(rest).top), .Succ(b1)) = _;
-                            whole: Eq(sub(div(add(mul(.Succ(n), above_fraction(rest).top), above_fraction(rest).bottom), above_fraction(rest).top), 1), n) = _;
+                            named: Eq(B, .Succ(b1)) = _;
+                            left: Eq(rem(add(mul(.Succ(n), T), B), T), .Succ(b1)) = _;
+                            whole: Eq(sub(div(add(mul(.Succ(n), T), B), T), 1), n) = _;
                             back = self(_, a = rest, f = f1);
                             trans(
-                                above_of_more(f1, add(mul(.Succ(n), above_fraction(rest).top), above_fraction(rest).bottom), above_fraction(rest).top, left, r = b1),
+                                above_of_more(f1, add(mul(.Succ(n), T), B), T, left, r = b1),
                                 trans(
-                                    cong(function (m) { Above.More(m, above_of(f1, above_fraction(rest).top, .Succ(b1))) }, whole),
+                                    cong(function (m) { Above.More(m, above_of(f1, T, .Succ(b1))) }, whole),
                                     cong(function (c) { Above.More(n, c) }, trans(
-                                        cong(function (x) { above_of(f1, above_fraction(rest).top, x) }, sym(named)),
+                                        cong(function (x) { above_of(f1, T, x) }, sym(named)),
                                         back,
                                     )),
                                 ),
@@ -599,19 +601,21 @@ pub part_fraction_top_bottom = function (p: Part) -> Eq(part_fraction(part_top(p
         }
         .Frac(w, rest) {
             inner = above_fraction_pos(rest);
-            found = div_unique(above_fraction(rest).top, inner.top, .Refl, a = add(mul(w, above_fraction(rest).top), above_fraction(rest).bottom), q = w, r = above_fraction(rest).bottom);
-            match above_fraction(rest).bottom {
+            T = above_fraction(rest).top;
+            B = above_fraction(rest).bottom;
+            found = div_unique(T, inner.top, .Refl, a = add(mul(w, T), B), q = w, r = B);
+            match B {
                 .Zero { absurd() }
                 .Succ(b1) {
-                    named: Eq(above_fraction(rest).bottom, .Succ(b1)) = _;
-                    left: Eq(rem(add(mul(w, above_fraction(rest).top), above_fraction(rest).bottom), above_fraction(rest).top), .Succ(b1)) = _;
-                    back = above_of_above_fraction(_, a = rest, f = above_fraction(rest).top);
+                    named: Eq(B, .Succ(b1)) = _;
+                    left: Eq(rem(add(mul(w, T), B), T), .Succ(b1)) = _;
+                    back = above_of_above_fraction(_, a = rest, f = T);
                     trans(
-                        fraction_frac(add(mul(w, above_fraction(rest).top), above_fraction(rest).bottom), above_fraction(rest).top, left, r = b1),
+                        fraction_frac(add(mul(w, T), B), T, left, r = b1),
                         trans(
-                            cong(function (m) { Part.Frac(m, above_of(above_fraction(rest).top, above_fraction(rest).top, .Succ(b1))) }, found.quotient),
+                            cong(function (m) { Part.Frac(m, above_of(T, T, .Succ(b1))) }, found.quotient),
                             cong(function (c) { Part.Frac(w, c) }, trans(
-                                cong(function (x) { above_of(above_fraction(rest).top, above_fraction(rest).top, x) }, sym(named)),
+                                cong(function (x) { above_of(T, T, x) }, sym(named)),
                                 back,
                             )),
                         ),
