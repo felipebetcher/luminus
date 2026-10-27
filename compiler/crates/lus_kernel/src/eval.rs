@@ -1577,6 +1577,10 @@ fn unfold_head<S: Terms>(
     heads: &[Option<GlobalId>],
 ) -> Result<Value, Refusal> {
     let mut value = value;
+    // The value asked about keeps its step, and the values the walk passes
+    // through do not: a walk that runs to the limit of steps would hold
+    // every one of them.
+    let mut asked = true;
     loop {
         if let ValueKind::Global(id, spine) = value.kind()
             && heads.contains(&Some(*id))
@@ -1584,7 +1588,13 @@ fn unfold_head<S: Terms>(
         {
             return Ok(value);
         }
-        match unfold_once(kernel, &value)? {
+        let next = if asked {
+            unfold_once(kernel, &value)?
+        } else {
+            step_through(kernel, &value)?
+        };
+        asked = false;
+        match next {
             Some(next) => value = next,
             None => return Ok(value),
         }
@@ -1611,6 +1621,18 @@ pub(crate) fn unfold_once<S: Terms>(
     let step = step_at_head(kernel, value)?;
     value.keep_step(step.as_ref());
     Ok(step)
+}
+
+/// What [`unfold_once`] gives, for a value a walk passes through: the step
+/// the value kept, or one taken now and not kept.
+pub(crate) fn step_through<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+) -> Result<Option<Value>, Refusal> {
+    match value.known_step() {
+        Some(known) => Ok(known),
+        None => step_at_head(kernel, value),
+    }
 }
 
 /// What [`unfold_once`] gives, computed.

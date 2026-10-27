@@ -774,7 +774,7 @@ fn held_by_name_at<S: Terms>(
         if let Some(named) = given_values(kernel, cx, &value)? {
             return Ok(Some(named));
         }
-        match crate::eval::unfold_once(kernel, &value)? {
+        match crate::eval::step_through(kernel, &value)? {
             Some(next) => value = next,
             None => break,
         }

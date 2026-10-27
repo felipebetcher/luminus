@@ -237,13 +237,13 @@ fn unfold_lazily<S: Terms>(
         };
         eval::step(kernel, Origin::CHECKER)?;
         if unfold_left {
-            match eval::unfold_once(kernel, &left)? {
+            match eval::step_through(kernel, &left)? {
                 Some(next) => left = next,
                 None => left_rests = true,
             }
         }
         if unfold_right {
-            match eval::unfold_once(kernel, &right)? {
+            match eval::step_through(kernel, &right)? {
                 Some(next) => right = next,
                 None => right_rests = true,
             }

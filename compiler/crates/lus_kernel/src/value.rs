@@ -1234,6 +1234,7 @@ impl Value {
         if nested < NESTED_DROPS {
             NESTED.set(nested.saturating_add(1));
             drop(std::mem::replace(&mut node.kind, EMPTIED));
+            drop(node.step.take());
             drop(node.normal.take());
             NESTED.set(nested);
             return;
