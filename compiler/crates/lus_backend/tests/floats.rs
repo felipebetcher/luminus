@@ -766,3 +766,28 @@ fn a_bitcast_is_between_a_float_and_the_integer_of_its_width() {
         "{found:?}"
     );
 }
+
+#[test]
+fn a_float_in_a_variant_in_memory_keeps_its_bits() {
+    let mut checks = Checks::new();
+    for ty in ["f32", "f64"] {
+        checks.functions.push(format!(
+            "variant Held_{ty} {{ some({ty}); none; }}\n\n\
+             function unwrap_{ty}(v0: Held_{ty}, v1: {ty}) -> ({ty}) {{\n\
+             b0(v0: Held_{ty}, v1: {ty}):\n    switch v0 {{ some => b1, none => b2 }}\n\
+             b1(v2: {ty}):\n    return v2\n\
+             b2():\n    return v1\n}}\n"
+        ));
+        let zero = checks.opaque_float(ty, 0);
+        for bits in samples(ty) {
+            let x = checks.opaque_float(ty, bits);
+            let held = checks.value(&format!("make Held_{ty}.some({x})"));
+            let cell = checks.value(&format!("slot Held_{ty}"));
+            checks.lines.push(format!("    store {cell}, {held}"));
+            let back = checks.value(&format!("load {cell} : Held_{ty}"));
+            let found = checks.value(&format!("call unwrap_{ty}({back}, {zero})"));
+            checks.expect_float(format!("{ty} {bits:#x} in memory"), ty, &found, bits);
+        }
+    }
+    passes(checks, "variant_in_memory");
+}

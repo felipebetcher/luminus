@@ -301,6 +301,15 @@ pub enum LowerError {
         /// The extern.
         declared: GlobalId,
     },
+    /// LUS6015: an argument or the result of an `extern` symbol holds a
+    /// vector. C has no vector type of its own, and the C ABI of each target
+    /// passes those of its compilers its own way (`lang.md` 5).
+    VectorToC {
+        /// The call.
+        origin: Origin,
+        /// The extern.
+        declared: GlobalId,
+    },
     /// LUS6014: a declared C function named where a function value is
     /// asked: its address has C's convention, and a function value has the
     /// program's (`lang.md` 5).

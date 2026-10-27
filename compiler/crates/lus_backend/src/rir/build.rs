@@ -10,7 +10,7 @@ use super::parse::MOST_ARRAY_DEPTH;
 use super::{
     Block, BlockId, CArg, CType, CtorDef, DataDef, DataId, Datum, Declared, DeclaredId, End,
     Export, FuncId, Function, FunctionFacts, Inst, Lay, LayoutId, Op, ParamFacts, Program,
-    StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId,
+    StringId, StructDef, Symbol, SymbolId, Ty, ValueId, VariantDef, VariantId, VectorTy,
 };
 
 /// What the builder refuses, and why.
@@ -154,11 +154,12 @@ fn check_depth(lay: &Lay) -> Result<(), BuildError> {
     Ok(())
 }
 
-/// True when the text form can write this name: a letter or `_`, then letters,
-/// digits and `_`, and not one of the words that name a type.
-pub fn is_name(name: &str) -> bool {
-    if matches!(
-        name,
+/// True for a word the text form reads as a type wherever it stands: a leaf,
+/// a word that marks one, or a vector, written as an integer type, `x` and
+/// digits, whatever the digits are.
+pub fn is_type_word(word: &str) -> bool {
+    matches!(
+        word,
         "i64"
             | "i32"
             | "i16"
@@ -172,7 +173,13 @@ pub fn is_name(name: &str) -> bool {
             | "const"
             | "signed"
             | "unaligned"
-    ) {
+    ) || VectorTy::of_text(word).is_some()
+}
+
+/// True when the text form can write this name: a letter or `_`, then letters,
+/// digits and `_`, and not one of the words that name a type.
+pub fn is_name(name: &str) -> bool {
+    if is_type_word(name) {
         return false;
     }
     let mut bytes = name.bytes();
@@ -1008,7 +1015,15 @@ fn check_op(program: &Program, op: &Op) -> Result<(), BuildError> {
         | Op::Bitcast { .. }
         | Op::FloatSign { .. }
         | Op::FloatToInt { .. }
-        | Op::IntToFloat { .. } => Ok(()),
+        | Op::IntToFloat { .. }
+        | Op::Splat { .. }
+        | Op::Extract { .. }
+        | Op::Insert { .. }
+        | Op::VectorInt { .. }
+        | Op::VectorUnary { .. }
+        | Op::VectorCompare { .. }
+        | Op::VectorSelect { .. }
+        | Op::VectorReduce { .. } => Ok(()),
         Op::FloatTest { dec, .. } | Op::FloatCompare { dec, .. } => check_variant(program, *dec),
         Op::IntChecked { option, .. } | Op::ConvertChecked { option, .. } => {
             check_variant(program, *option)

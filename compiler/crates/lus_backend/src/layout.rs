@@ -50,8 +50,15 @@ impl Target {
     /// The size and alignment of one scalar, or `None` for a variant, whose
     /// layout needs the program. An integer and a float have their width,
     /// and the alignment of each is its size on both targets (`lang.md` 5).
+    /// A vector is its lanes with no space between them, at an alignment of
+    /// its size on both targets: the natural alignment LLVM gives a vector
+    /// type its datalayout does not name, which neither target's does.
     pub fn scalar(self, ty: Ty) -> Option<SizeAlign> {
         let (arm64_apple, x86_64_linux) = match ty {
+            Ty::Vector(vector) => {
+                let size = vector.size();
+                (SizeAlign::new(size, size), SizeAlign::new(size, size))
+            }
             Ty::I64 | Ty::F64 => (SizeAlign::new(8, 8), SizeAlign::new(8, 8)),
             Ty::I32 | Ty::F32 => (SizeAlign::new(4, 4), SizeAlign::new(4, 4)),
             Ty::I16 => (SizeAlign::new(2, 2), SizeAlign::new(2, 2)),

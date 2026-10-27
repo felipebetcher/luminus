@@ -1189,6 +1189,7 @@ impl Leaves {
             Ty::I32 => "i32".to_string(),
             Ty::F32 => "f32".to_string(),
             Ty::F64 => "f64".to_string(),
+            Ty::Vector(vector) => vector.text(),
             Ty::Byte => "byte".to_string(),
             Ty::Ptr => "ptr".to_string(),
             Ty::Code => "code".to_string(),

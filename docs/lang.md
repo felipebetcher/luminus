@@ -9994,7 +9994,10 @@ definition and every tracked function. After that:
     (LUS6011). A float crosses in no way yet: a binder in the program or a
     result whose type holds a `Float`, on its own or in a field, is an
     error (LUS6012), and a program passes its bits, `to_bits` of it, or the
-    address of a cell that holds it. Tokens and erased
+    address of a cell that holds it. A vector crosses in no way: a binder
+    in the program or a result whose type holds a `Vector`, on its own or
+    in a field, is an error (LUS6015), and a program passes the address of
+    a cell that holds it. Tokens and erased
     binders are absent. So `extern fill: function (n: u64, buffer:
     Ref(Array(u64, nat(n))), old: 0 Array(u64, nat(n)), access:
     Access(buffer, old), value: u64) -> (access: Access(buffer, [value;
@@ -10473,6 +10476,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6012 | a float crosses to C | The call and the `extern`: "no float crosses to C yet: pass its bits, `to_bits` of it, or the address of a cell that holds it". |
 | LUS6013 | a C function with `...` takes what C does not pass there | The call, the `extern` and the binder: one after `...` narrower than 32 bits, "C promotes it to `int` before the call: write `u32` or `i32`"; a struct, "pass its address"; a token or a value of no size, "put it before `...`"; nothing that crosses before `...`; a struct before it or as the result (section 5). |
 | LUS6014 | a declared C function is used as a function value | The mention and the `extern`: "call it, or wrap the call in a function of the program" (section 5). |
+| LUS6015 | a vector crosses to C | The call and the `extern`: "no vector crosses to C: pass the address of a cell that holds it". |
 | LUS7001 | the kernel refuses a definition the checker accepted | The definition, the term the kernel stopped at, and why, in one sentence. The program is not wrong: this is a bug in the compiler, and the message says so and asks for the file. |
 | LUS9001 | retired | Was "this compiler cannot check this yet". The compiler checks every form of the language. |
 | LUS9002 | a term is too deep for the checker | The definition. The checker stops at a depth of 10,000 and never overflows its stack. It stops at 10,000,000 calls evaluated for one definition too: a function that calls itself twice at each step is not deep, and does not end in years. The depth of a type (section 3.6) is read through at most 256 formers nested and 10,000 in all. A definition the kernel cannot finish within its own limits of depth and steps is this error too, at the definition: no rule was broken, so it is no LUS7001. So is a request that the moves of one statement left unanswered at their limit of 64 (section 4.6): what the request would be with no move, and the note that says the limit was met. A hole of 3.1 or 3.2 that is not proved where a limit of its reading bit is this error too, at the hole: the goal, and a note for each limit (section 3.1). It shows no counterexample and no difference, since a limit never answers that a goal does not hold. The lowering stops at types nested 256 deep by value, and at a value of more than 4,096 leaves outside a cell: "keep it in a cell and pass its address". |

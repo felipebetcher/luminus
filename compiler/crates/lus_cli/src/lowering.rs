@@ -316,6 +316,16 @@ pub(crate) fn diagnostic(
             ),
         )
         .with_data("declared", Data::str(global_name(*declared))),
+        LowerError::VectorToC { origin, declared } => Diagnostic::new(
+            code,
+            at(*origin),
+            format!(
+                "`{}` takes or gives a vector, and no vector crosses to C: pass the address \
+                 of a cell that holds it",
+                global_name(*declared)
+            ),
+        )
+        .with_data("declared", Data::str(global_name(*declared))),
         LowerError::WrongMain {
             origin,
             found_text,
@@ -436,6 +446,7 @@ pub(crate) fn code_of(error: &LowerError) -> Code {
         LowerError::Variadic { .. } => codes::VARIADIC_TAKES_WHAT_C_DOES_NOT_PASS,
         LowerError::DeclaredAsValue { .. } => codes::C_FUNCTION_AS_A_VALUE,
         LowerError::FloatToC { .. } => codes::FLOAT_TO_C,
+        LowerError::VectorToC { .. } => codes::VECTOR_TO_C,
         LowerError::TooDeep { .. } => codes::TERM_TOO_DEEP,
         // A generic body that reads a binder no argument of class `0` erases
         // is one the checker should have refused: a defect, not the
@@ -546,6 +557,7 @@ fn c_type(ctype: CType) -> String {
         CType::Leaf(Ty::I8) => "i8".to_string(),
         CType::Leaf(Ty::F32) => "f32".to_string(),
         CType::Leaf(Ty::F64) => "f64".to_string(),
+        CType::Leaf(Ty::Vector(vector)) => vector.text(),
         CType::Leaf(Ty::Byte) => "byte".to_string(),
         CType::Leaf(Ty::Ptr) => "ptr".to_string(),
         CType::Leaf(Ty::Code) => "code".to_string(),
@@ -941,6 +953,13 @@ pub flip = function (b: Bit) -> Bit {
                     declared: GlobalId::new(0),
                 },
                 codes::FLOAT_TO_C,
+            ),
+            (
+                LowerError::VectorToC {
+                    origin: at,
+                    declared: GlobalId::new(0),
+                },
+                codes::VECTOR_TO_C,
             ),
             (LowerError::TooDeep { origin: at }, codes::TERM_TOO_DEEP),
             (
