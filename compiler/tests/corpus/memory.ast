@@ -4167,16 +4167,27 @@
                             (arg
                               (name rest))))
                         (let
+                          (name T)
+                          (path
+                            (call
+                              (name above_fraction)
+                              (arg
+                                (name rest)))
+                            top))
+                        (let
+                          (name B)
+                          (path
+                            (call
+                              (name above_fraction)
+                              (arg
+                                (name rest)))
+                            bottom))
+                        (let
                           (name found)
                           (call
                             (name div_unique)
                             (arg
-                              (path
-                                (call
-                                  (name above_fraction)
-                                  (arg
-                                    (name rest)))
-                                top))
+                              (name T))
                             (arg
                               (path
                                 (name inner)
@@ -4195,39 +4206,19 @@
                                         (arg
                                           (name n))))
                                     (arg
-                                      (path
-                                        (call
-                                          (name above_fraction)
-                                          (arg
-                                            (name rest)))
-                                        top))))
+                                      (name T))))
                                 (arg
-                                  (path
-                                    (call
-                                      (name above_fraction)
-                                      (arg
-                                        (name rest)))
-                                    bottom))))
+                                  (name B))))
                             (arg q
                               (call
                                 (ctor Succ)
                                 (arg
                                   (name n))))
                             (arg r
-                              (path
-                                (call
-                                  (name above_fraction)
-                                  (arg
-                                    (name rest)))
-                                bottom))))
+                              (name B))))
                         (tail
                           (match
-                            (path
-                              (call
-                                (name above_fraction)
-                                (arg
-                                  (name rest)))
-                              bottom)
+                            (name B)
                             (branch
                               (ctor Zero)
                               (block
@@ -4246,12 +4237,7 @@
                                     (call
                                       (name Eq)
                                       (arg
-                                        (path
-                                          (call
-                                            (name above_fraction)
-                                            (arg
-                                              (name rest)))
-                                          bottom))
+                                        (name B))
                                       (arg
                                         (call
                                           (ctor Succ)
@@ -4278,26 +4264,11 @@
                                                       (arg
                                                         (name n))))
                                                   (arg
-                                                    (path
-                                                      (call
-                                                        (name above_fraction)
-                                                        (arg
-                                                          (name rest)))
-                                                      top))))
+                                                    (name T))))
                                               (arg
-                                                (path
-                                                  (call
-                                                    (name above_fraction)
-                                                    (arg
-                                                      (name rest)))
-                                                  bottom))))
+                                                (name B))))
                                           (arg
-                                            (path
-                                              (call
-                                                (name above_fraction)
-                                                (arg
-                                                  (name rest)))
-                                              top))))
+                                            (name T))))
                                       (arg
                                         (call
                                           (ctor Succ)
@@ -4327,26 +4298,11 @@
                                                           (arg
                                                             (name n))))
                                                       (arg
-                                                        (path
-                                                          (call
-                                                            (name above_fraction)
-                                                            (arg
-                                                              (name rest)))
-                                                          top))))
+                                                        (name T))))
                                                   (arg
-                                                    (path
-                                                      (call
-                                                        (name above_fraction)
-                                                        (arg
-                                                          (name rest)))
-                                                      bottom))))
+                                                    (name B))))
                                               (arg
-                                                (path
-                                                  (call
-                                                    (name above_fraction)
-                                                    (arg
-                                                      (name rest)))
-                                                  top))))
+                                                (name T))))
                                           (arg
                                             (number 1))))
                                       (arg
@@ -4382,26 +4338,11 @@
                                                     (arg
                                                       (name n))))
                                                 (arg
-                                                  (path
-                                                    (call
-                                                      (name above_fraction)
-                                                      (arg
-                                                        (name rest)))
-                                                    top))))
+                                                  (name T))))
                                             (arg
-                                              (path
-                                                (call
-                                                  (name above_fraction)
-                                                  (arg
-                                                    (name rest)))
-                                                bottom))))
+                                              (name B))))
                                         (arg
-                                          (path
-                                            (call
-                                              (name above_fraction)
-                                              (arg
-                                                (name rest)))
-                                            top))
+                                          (name T))
                                         (arg
                                           (name left))
                                         (arg r
@@ -4431,12 +4372,7 @@
                                                             (arg
                                                               (name f1))
                                                             (arg
-                                                              (path
-                                                                (call
-                                                                  (name above_fraction)
-                                                                  (arg
-                                                                    (name rest)))
-                                                                top))
+                                                              (name T))
                                                             (arg
                                                               (call
                                                                 (ctor Succ)
@@ -4480,12 +4416,7 @@
                                                                 (arg
                                                                   (name f1))
                                                                 (arg
-                                                                  (path
-                                                                    (call
-                                                                      (name above_fraction)
-                                                                      (arg
-                                                                        (name rest)))
-                                                                    top))
+                                                                  (name T))
                                                                 (arg
                                                                   (name x))))))))
                                                     (arg
@@ -4600,16 +4531,27 @@
                     (arg
                       (name rest))))
                 (let
+                  (name T)
+                  (path
+                    (call
+                      (name above_fraction)
+                      (arg
+                        (name rest)))
+                    top))
+                (let
+                  (name B)
+                  (path
+                    (call
+                      (name above_fraction)
+                      (arg
+                        (name rest)))
+                    bottom))
+                (let
                   (name found)
                   (call
                     (name div_unique)
                     (arg
-                      (path
-                        (call
-                          (name above_fraction)
-                          (arg
-                            (name rest)))
-                        top))
+                      (name T))
                     (arg
                       (path
                         (name inner)
@@ -4625,36 +4567,16 @@
                             (arg
                               (name w))
                             (arg
-                              (path
-                                (call
-                                  (name above_fraction)
-                                  (arg
-                                    (name rest)))
-                                top))))
+                              (name T))))
                         (arg
-                          (path
-                            (call
-                              (name above_fraction)
-                              (arg
-                                (name rest)))
-                            bottom))))
+                          (name B))))
                     (arg q
                       (name w))
                     (arg r
-                      (path
-                        (call
-                          (name above_fraction)
-                          (arg
-                            (name rest)))
-                        bottom))))
+                      (name B))))
                 (tail
                   (match
-                    (path
-                      (call
-                        (name above_fraction)
-                        (arg
-                          (name rest)))
-                      bottom)
+                    (name B)
                     (branch
                       (ctor Zero)
                       (block
@@ -4673,12 +4595,7 @@
                             (call
                               (name Eq)
                               (arg
-                                (path
-                                  (call
-                                    (name above_fraction)
-                                    (arg
-                                      (name rest)))
-                                  bottom))
+                                (name B))
                               (arg
                                 (call
                                   (ctor Succ)
@@ -4702,26 +4619,11 @@
                                           (arg
                                             (name w))
                                           (arg
-                                            (path
-                                              (call
-                                                (name above_fraction)
-                                                (arg
-                                                  (name rest)))
-                                              top))))
+                                            (name T))))
                                       (arg
-                                        (path
-                                          (call
-                                            (name above_fraction)
-                                            (arg
-                                              (name rest)))
-                                          bottom))))
+                                        (name B))))
                                   (arg
-                                    (path
-                                      (call
-                                        (name above_fraction)
-                                        (arg
-                                          (name rest)))
-                                      top))))
+                                    (name T))))
                               (arg
                                 (call
                                   (ctor Succ)
@@ -4737,12 +4639,7 @@
                             (arg a
                               (name rest))
                             (arg f
-                              (path
-                                (call
-                                  (name above_fraction)
-                                  (arg
-                                    (name rest)))
-                                top))))
+                              (name T))))
                         (tail
                           (call
                             (name trans)
@@ -4758,26 +4655,11 @@
                                         (arg
                                           (name w))
                                         (arg
-                                          (path
-                                            (call
-                                              (name above_fraction)
-                                              (arg
-                                                (name rest)))
-                                            top))))
+                                          (name T))))
                                     (arg
-                                      (path
-                                        (call
-                                          (name above_fraction)
-                                          (arg
-                                            (name rest)))
-                                        bottom))))
+                                      (name B))))
                                 (arg
-                                  (path
-                                    (call
-                                      (name above_fraction)
-                                      (arg
-                                        (name rest)))
-                                    top))
+                                  (name T))
                                 (arg
                                   (name left))
                                 (arg r
@@ -4805,19 +4687,9 @@
                                                   (call
                                                     (name above_of)
                                                     (arg
-                                                      (path
-                                                        (call
-                                                          (name above_fraction)
-                                                          (arg
-                                                            (name rest)))
-                                                        top))
+                                                      (name T))
                                                     (arg
-                                                      (path
-                                                        (call
-                                                          (name above_fraction)
-                                                          (arg
-                                                            (name rest)))
-                                                        top))
+                                                      (name T))
                                                     (arg
                                                       (call
                                                         (ctor Succ)
@@ -4861,19 +4733,9 @@
                                                       (call
                                                         (name above_of)
                                                         (arg
-                                                          (path
-                                                            (call
-                                                              (name above_fraction)
-                                                              (arg
-                                                                (name rest)))
-                                                            top))
+                                                          (name T))
                                                         (arg
-                                                          (path
-                                                            (call
-                                                              (name above_fraction)
-                                                              (arg
-                                                                (name rest)))
-                                                            top))
+                                                          (name T))
                                                         (arg
                                                           (name x))))))))
                                             (arg
