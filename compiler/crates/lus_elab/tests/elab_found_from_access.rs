@@ -75,12 +75,7 @@ fn the_items_are_the_values_of_the_full_cells_of_a_local_array() {
          \x20   (total)\n\
          }};\n"
     ));
-    assert!(
-        out.dump
-            .contains("first(2, [a, b],"),
-        "{}",
-        out.dump
-    );
+    assert!(out.dump.contains("first(2, [a, b],"), "{}", out.dump);
 }
 
 /// An unknown applied to distinct bound variables is solved (`lang.md`
