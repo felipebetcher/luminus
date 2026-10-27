@@ -1272,6 +1272,7 @@ fn inductive(
         motive: shape.motive_term,
         branches: range,
         default: default_body,
+        on_a_binding: shape.named.is_some(),
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -1947,6 +1948,7 @@ pub(crate) fn open_token(
         motive,
         branches,
         default: None,
+        on_a_binding: false,
     });
     Ok(ctx.add(Term::Match(id), at))
 }
@@ -3320,6 +3322,7 @@ fn tuple(
         motive: shape.motive_term,
         branches: range,
         default,
+        on_a_binding: shape.named.is_some(),
     });
     Ok(ctx.add(Term::Match(id), at))
 }

@@ -120,6 +120,7 @@ fn match_at(
         motive,
         branches: range,
         default,
+        on_a_binding: false,
     });
     b.add_at(Term::Match(id), Origin(origin))
 }

@@ -2586,6 +2586,7 @@ fn stopped_answers(
             motive,
             branches,
             default: None,
+            on_a_binding: false,
         });
         Ok(Term::Match(id))
     };

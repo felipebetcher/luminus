@@ -601,8 +601,10 @@ fn rebind(
     };
     let data = cx.store().match_data(moved).ok_or(CoreError::BadId)?;
     let binding = cx.store_mut().add(Term::Var(lus_core::ids::Ix(0)), origin);
+    // The binding is the checker's, of a scrutinee that is no name.
     let on_binding = cx.store_mut().add_match(MatchData {
         scrutinee: binding,
+        on_a_binding: false,
         ..data
     });
     let body = cx.store_mut().add(Term::Match(on_binding), origin);
@@ -1624,6 +1626,7 @@ fn case_match(
             motive,
             branches,
             default: None,
+            on_a_binding: false,
         });
         Ok(ctx.add(Term::Match(id), origin))
     })?;

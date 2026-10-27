@@ -2016,6 +2016,7 @@ fn no_branch_on(
         motive,
         branches,
         default: None,
+        on_a_binding: false,
     });
     Ok(ctx.add(Term::Match(id), origin))
 }

@@ -2634,6 +2634,7 @@ fn decision_match(
         motive,
         branches,
         default: None,
+        on_a_binding: false,
     });
     Ok(cx.store_mut().add(Term::Match(id), Origin::CHECKER))
 }

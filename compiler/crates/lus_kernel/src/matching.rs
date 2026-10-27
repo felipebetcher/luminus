@@ -801,7 +801,12 @@ fn take_apart<S: Terms>(
     let mut bound = None;
     if binding {
         let value = whnf(kernel, scrutinee)?;
-        bound = Some([scrutinee.clone(), value.clone()]);
+        // Only a name the program bound has its value read as the
+        // constructor: the binding the checker makes of a scrutinee that is
+        // no name leaves the types in scope with that value (`lang.md` 2.6).
+        if data.on_a_binding {
+            bound = Some([scrutinee.clone(), value.clone()]);
+        }
         if tuple {
             if let ValueKind::Tuple(elements) = value.kind()
                 && elements.len() == length

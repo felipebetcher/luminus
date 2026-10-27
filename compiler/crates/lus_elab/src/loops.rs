@@ -2245,6 +2245,7 @@ fn open_fuel(
         motive,
         branches,
         default: None,
+        on_a_binding: false,
     });
     Ok(ctx.add(Term::Match(id), plan.origin))
 }
