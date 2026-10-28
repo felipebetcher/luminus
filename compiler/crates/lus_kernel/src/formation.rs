@@ -1024,21 +1024,37 @@ fn fit_heads<S: Terms>(
     Ok(true)
 }
 
-/// The arguments of two spines of applications, pair by pair; `None` when
-/// they differ in shape or hold anything but applications.
+/// The arguments of two spines of applications and projections, pair by
+/// pair; `None` when they differ in shape, project two fields, or hold a
+/// `match`. A projection of one field on both sides pairs nothing, so a fact
+/// on the former of a record, `function (at: Ref(U)) -> Objective(A.Owned(at,
+/// 1))`, fits that former applied (`lang.md` 3, "The `decided` term").
+///
+/// # Cost
+///
+/// Linear in the two spines, one clone per argument.
+///
+/// # Mirrors
+///
+/// `lus_core::check::nosize::covers_with`, which matches a fact of the form
+/// of a judgment against a part of a type.
+///
+/// # Called by
+///
+/// `fit_heads`, for two heads that are one variable or one global.
 fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
     if left.len() != right.len() {
         return None;
     }
     let mut pairs = Vec::new();
     for (left, right) in left.iter().zip(right) {
-        let (Elim::App(left), Elim::App(right)) = (left, right) else {
-            return None;
-        };
-        if left.len() != right.len() {
-            return None;
+        match (left, right) {
+            (Elim::App(left), Elim::App(right)) if left.len() == right.len() => {
+                pairs.extend(left.iter().cloned().zip(right.iter().cloned()));
+            }
+            (Elim::Proj(left), Elim::Proj(right)) if left == right => {}
+            _ => return None,
         }
-        pairs.extend(left.iter().cloned().zip(right.iter().cloned()));
     }
     Some(pairs)
 }
