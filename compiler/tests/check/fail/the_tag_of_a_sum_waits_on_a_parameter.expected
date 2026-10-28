@@ -1,0 +1,15 @@
+error[LUS2001]: type mismatch: expected `Eq(memory.size(Two(n, n)), 16)`, found `Eq(memory.size(Two(n, n)), memory.size(Two(n, n)))`
+  --> compiler/tests/check/fail/the_tag_of_a_sum_waits_on_a_parameter/main.lus:16:59
+   |
+16 | anywhere = function (n: Nat) -> Eq(size(Two(n, n)), 16) { .Refl };   //~ ERROR LUS2001
+   |                                                           ^^^^^
+   = expected: Eq(memory.size(Two(n, n)), 16)
+   = found: Eq(memory.size(Two(n, n)), memory.size(Two(n, n)))
+   = difference: at = argument 2, expected = 16, found = match layout(Two(n, n)) { Scalar(_, size, _'1) with (_'2: 0 Eq(layout(Two(n, n)), Scalar(_, size, _'1))) => size, Array(element, count) with (_: 0 Eq(layout(Two(n, n)), Array(element, count))) => mul(count, size_of(element)), Unaligned(inner) with (_: 0 Eq(layout(Two(n, n)), Unaligned(inner))) => size_of(inner), Record(_, size, _'1) with (_'2: 0 Eq(layout(Two(n, n)), Record(_, size, _'1))) => size, Field(_, _'1, _'2) with (_'3: 0 Eq(layout(Two(n, n)), Field(_, _'1, _'2))) => 0, Erased(_) with (_'1: 0 Eq(layout(Two(n, n)), Erased(_))) => 0, End with (_: 0 Eq(layout(Two(n, n)), End)) => 0, Tagged(_, _'1, size, _'2) with (_'3: 0 Eq(layout(Two(n, n)), Tagged(_, _'1, size, _'2))) => size, Untagged(_, size, _'1) with (_'2: 0 Eq(layout(Two(n, n)), Untagged(_, size, _'1))) => size, Choice(_, _'1) with (_'2: 0 Eq(layout(Two(n, n)), Choice(_, _'1))) => 0, Last(_) with (_'1: 0 Eq(layout(Two(n, n)), Last(_))) => 0, OneWord(_, _'1, _'2, _'3) with (_'4: 0 Eq(layout(Two(n, n)), OneWord(_, _'1, _'2, _'3))) => 8, }
+note: the equation section 3.4 could not prove: `Eq(memory.size(Two(n, n)), 16)`
+  --> compiler/tests/check/fail/the_tag_of_a_sum_waits_on_a_parameter/main.lus:16:59
+note: this hole has to prove `Eq(memory.size(Two(n, n)), 16)`, and these numbers break it
+  --> compiler/tests/check/fail/the_tag_of_a_sum_waits_on_a_parameter/main.lus:16:59
+note: counterexample: memory.size(Two(n, n)) = 0
+  --> compiler/tests/check/fail/the_tag_of_a_sum_waits_on_a_parameter/main.lus:16:59
+1 error

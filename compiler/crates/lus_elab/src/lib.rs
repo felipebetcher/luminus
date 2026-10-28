@@ -103,7 +103,7 @@ pub mod unify;
 pub use ctx::{Ctx, ErasedAs, Local, LocalKind, Opened, OpenedField, Position, SelfFunction};
 pub use error::{Elab, ElabError, NotCheckedBecause};
 pub use expr::{check, infer};
-pub use files::{DiskFiles, Files, Overlay, ReadError};
+pub use files::{DiskFiles, Files, Overlay, ReadError, target_module};
 pub use graph::{RootClash, load, root_clash};
 pub use holes::{Asked, Decide, FoundHole, ReportedHole};
 pub use items::collect;

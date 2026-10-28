@@ -1,0 +1,16 @@
+// The tag of `Two(n, n)` waits on `n` (lang.md 2.10, 3.3): `.A` and `.B`
+// unify at `n = 0`, and the type has a tag, sixteen bytes; at `n = 1` they
+// clash, and it has none, eight. Where `n` is a variable the unification
+// stops at `n` against `0`, so the layout is stuck and `size` is no number.
+
+(size) = std.memory;
+
+Two = type (n: Nat, k: Nat) {
+    A(x: u64): Self(n, n),
+    B(y: u64): Self(n, 0),
+};
+
+at_zero: Eq(size(Two(0, 0)), 16) = .Refl;
+at_one: Eq(size(Two(1, 1)), 8) = .Refl;
+
+anywhere = function (n: Nat) -> Eq(size(Two(n, n)), 16) { .Refl };   //~ ERROR LUS2001
