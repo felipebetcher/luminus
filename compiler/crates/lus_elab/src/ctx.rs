@@ -4647,7 +4647,7 @@ impl<'s> Ctx<'s> {
         // written with none in force (`lang.md` 2.6). Written with them, a local a branch defined would be its
         // definition, which holds in that branch alone, and the type is kept
         // for the binder outside it too.
-        let defs = self.cx.swap_defs(SavedDefs::default());
+        let defs = self.cx.swap_defs_only(SavedDefs::default());
         // Each variable goes to the binder of the abstraction that stands
         // for its local; one of a local the abstraction leaves out has no
         // index under the new binders.

@@ -624,6 +624,21 @@ impl Cx {
         }
     }
 
+    /// The same for the definitions alone: the names stay in force. A type
+    /// written under the binders of a metavariable reads a branch's
+    /// definition nowhere, and still writes a name where the binders have
+    /// it (`lang.md` 4.2).
+    ///
+    /// # Cost
+    ///
+    /// Constant: it swaps two vectors.
+    pub fn swap_defs_only(&mut self, defs: SavedDefs) -> SavedDefs {
+        SavedDefs {
+            defs: std::mem::replace(&mut self.defs, defs.defs),
+            names: Rc::clone(&self.names),
+        }
+    }
+
     /// What this variable is defined as, the innermost definition first. It is
     /// the one way to read a definition, so every read is counted here and a
     /// cache made over one knows it rests on it.
