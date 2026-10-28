@@ -754,3 +754,77 @@ The bodies are those of the sections above (`count` here starts at
   next step is a meta that stands for a term carrying the bindings it may
   name apart from the others, so it is read as its own scope and only the
   bindings are given values.
+
+## The push regression, found again
+
+The cause was not the metas that stand for a term of the source: on push
+50 no meta of that kind is read in another scope. It was `closed_type`,
+which wrote the closed type of a hole again from the tree at every
+decision, quoting the type of every binder each time (324077 of 1354192
+terms on push 50). A hole now keeps its closed type, written where its
+site is noted through the binder types `Ctx::closed_over` keeps once per
+scope, as every meta did before (3f6e1505).
+
+The binding-apart design was tried anyway: a meta that stands for a term
+reads its scope as a plain meta does, and a reading in another scope
+evaluates its solution with each binding written as its value. It broke
+`exact_in` of `std/bytes.lus` (LUS9002 in the objective walk): such a
+meta read as its own scope is a pattern, so `given_by` solved it with the
+argument's value, and `fit_exact(long)` came out with `long` written out.
+Reverted.
+
+| body | n | instructions before / now | peak MB | binders | entries | terms |
+|---|---|---|---|---|---|---|
+| push | 25 | 11.16e9 / 10.66e9 | 104 / 101 | 287706 / 132541 | 1639183 / 1201808 | 639236 / 567304 |
+| push | 50 | 13.32e9 / 12.42e9 | 160 / 139 | 510266 / 167176 | 2664342 / 1661817 | 862520 / 746136 |
+| push | 100 | 21.85e9 / 19.50e9 | 451 / 355 | 1340341 / 283901 | 7984008 / 4829308 | 2145738 / 1878679 |
+
+"now" includes the merge of the token index of `research/trace`.
+
+## What a run keeps
+
+`lus check --root std=std std examples`, one process, release, at
+3f6e1505 with the counters of the commit after it:
+
+| | count |
+|---|---:|
+| terms in the store | 1419074 |
+| terms the signature reaches | 226163 (16%) |
+| argument entries | 2982086 |
+| argument entries the signature reaches | 341559 (11%) |
+| telescope binders | 365935 |
+| telescope binders the signature reaches | 41183 (11%) |
+| metas | 30839 |
+| scope nodes | 28405 |
+| name nodes | 426 |
+| peak, whole run | 296 MB |
+| peak, the kernel off (elaboration and passes alone) | 250 MB |
+| the store itself (capacities of its tables, measured once) | 84 MB |
+
+Everything grows monotonically: after each definition the store, the
+metas and the scope nodes are what they were plus what it made, and
+85-90% of the store is reached by nothing a later reader reads. But the
+store is 84 MB of the 250 the elaboration peaks at, so dropping all of
+its dead part takes the whole run near 190 MB, not near the worst file.
+
+Letting the metas of a finished definition drop their environments,
+closed types and the types of their scope nodes (tried, not kept) moved
+the peak by 2 MB: the metas are not what is retained.
+
+The compaction the store needs, not done: at the end of a definition,
+copy what its globals, static cells and new types reach of the nodes and
+side tables made since the definition began (lets, matches, fixes,
+telescopes, term lists, branch lists, forms, decided holes and their
+evidence) into place from the definition's mark, and rewrite the
+signature entries through the map. `map_children` rebuilds a node through
+the store, but it reads side data from the store being cut, so the copy
+has to read a snapshot of the tail (`TermStore::delta_since` takes one)
+and write each kind of side data again itself. The pipeline is safe with
+it: its mark is at or before the definition's. What else holds the ids
+of a finished definition (`CheckInfo` by `LetId` and `FixId`, the table
+of closed computations) has to be read again.
+
+What the other 166 MB are is not measured: the allocator keeps what a
+definition freed, the signature is cloned for each piece handed to the
+kernel, and the ASTs of every module stay. A heap profile of the whole
+run is the next step before the compaction.
