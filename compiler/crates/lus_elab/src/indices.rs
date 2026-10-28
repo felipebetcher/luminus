@@ -59,12 +59,27 @@ pub(crate) fn name_the_indices(
     ctx.set_trace_seen(ctx.locals_len());
     let mut parts = Vec::new();
     for token in crate::tokens::unused_from(ctx, from)? {
+        // The moves of memory cut, mend and keep the content of an access as
+        // it is written, past the scope of any name (`lang.md` 2.10).
+        if is_access(ctx, &token.ty)? {
+            continue;
+        }
         collect(ctx, &token.ty, &mut parts, 0)?;
     }
     if parts.is_empty() {
         return Ok(None);
     }
     Ok(Some(name_parts(ctx, &parts, origin, body)?))
+}
+
+/// Whether a type is an `Access`.
+fn is_access(ctx: &Ctx, ty: &Value) -> Elab<bool> {
+    let access = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(lus_core::library::Known::MemoryAccess);
+    Ok(matches!(ctx.force(ty)?.call(), Some((id, _)) if Some(id) == access))
 }
 
 /// One part of a type that is named: its value and its type.
