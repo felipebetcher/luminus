@@ -1,0 +1,31 @@
+variant Which_i64_i64 { First(i64); Second(i64); }
+symbol exit(int)
+
+function main_dmain() -> () {
+b0():
+    v0 = const 7
+    v1 = slot i64
+    store v1, v0
+    v2 = call main_dpeek(v1)
+    v3 = make Which_i64_i64.First(v2)
+    v4 = call main_dcount__of(v3, v2)
+    callsymbol exit(v4)
+    unreachable
+}
+
+function main_dpeek(v0: ptr noalias readonly nonnull deref 8) -> (i64) total {
+b0(v0: ptr):
+    v1 = load v0 : i64
+    return v1
+}
+
+function main_dcount__of(v0: Which_i64_i64, v1: i64) -> (i64) total {
+b0(v0: Which_i64_i64, v1: i64):
+    switch v0 { First => b1, Second => b2 }
+b1(v2: i64):
+    return v1
+b2(v3: i64):
+    return v1
+}
+
+main = main_dmain

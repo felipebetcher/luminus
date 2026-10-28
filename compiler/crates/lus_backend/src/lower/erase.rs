@@ -721,7 +721,7 @@ fn open_with(
 
 /// The class of each field of a constructor under the parameters of its
 /// `type` as it declares them: each parameter and each field a variable,
-/// from the first level, typed by its declaration.
+/// typed by its declaration.
 ///
 /// # Cost
 ///
@@ -731,8 +731,12 @@ fn open_with(
 ///
 /// # Invariants
 ///
-/// The telescope of the parameters is closed, so the variables start at
-/// level 0 and [`class::Locals::Types`] reads them by level.
+/// The telescope of the parameters is closed, so its variables name nothing
+/// of the scope. They are opened past every local a branch defined
+/// ([`Cx::past_defs`]): a lowering inside a branch has those definitions in
+/// force, and a variable opened at the level of one would be read as that
+/// local (`lang.md` 2.6), as [`class::Locals::closed_in`] says of a closed
+/// type.
 ///
 /// # Called by
 ///
@@ -747,19 +751,28 @@ fn declared_classes(
         .telescope(params)
         .ok_or(CoreError::BadId)?
         .to_vec();
+    let base = cx.past_defs().0;
+    let at = |place: usize| Lvl(base.saturating_add(count(place)));
     let mut env = Env::empty();
     let mut types = Vec::with_capacity(declared.len().saturating_add(fields.len()));
     for binder in &declared {
         let ty = eval(cx, &env, binder.ty)?;
         types.push(force(cx, ty)?);
-        env = env.push(Value::var(Lvl(count(types.len().saturating_sub(1)))));
+        env = env.push(Value::var(at(types.len().saturating_sub(1))));
     }
     let mut classes = Vec::with_capacity(fields.len());
     for binder in fields {
         let ty = eval(cx, &env, binder.ty)?;
-        classes.push(class_of(cx, class::Locals::Types(&types), &ty)?);
+        let lookup = |level: Lvl| {
+            level
+                .0
+                .checked_sub(base)
+                .and_then(|place| types.get(place as usize).cloned())
+        };
+        let above = at(types.len());
+        classes.push(class_of(cx, class::Locals::Lookup(above, &lookup), &ty)?);
         types.push(force(cx, ty)?);
-        env = env.push(Value::var(Lvl(count(types.len().saturating_sub(1)))));
+        env = env.push(Value::var(at(types.len().saturating_sub(1))));
     }
     Ok(classes)
 }

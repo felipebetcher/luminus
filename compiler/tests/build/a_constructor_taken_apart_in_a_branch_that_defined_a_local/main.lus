@@ -1,0 +1,42 @@
+// A `Box` is taken apart inside a branch of a match on `which`. The match
+// defines the index `k` of `which`, a local below the box, as `.Some(1)`
+// (lang.md 2.6). The layout reads the class of each field of `Box` under its
+// parameters as `Box` declares them, and `full: Filled(before)` unfolds to a
+// reading of `before`. Those variables are opened past every local the branch
+// defined, so none of them is read as `k`.
+
+(Host, Exited, exit) = std.effects;
+(Ref, Access) = std.memory;
+
+Box = type (n: Nat) {
+    Box(count: u64, before: 0 Array(u8, n), full: Filled(before)),
+};
+
+Which = type (k: Option(Nat)) {
+    First(x: u64): Self(.Some(value = 1)),
+    Second(y: u64, m: Option(Nat)): Self(m),
+};
+
+count_of = function (n: Nat, k: Option(Nat), which: Which(k), box: Box(n)) -> u64 {
+    match which {
+        .First(x) {
+            .Box(count = got) = box;
+            got
+        }
+        .Second(y) {
+            .Box(count = got) = box;
+            got
+        }
+    }
+};
+
+peek = function (p: Ref(u64), old: 0 u64, r: Access(p, .Init(old), part = _)) -> (got: u64, r) {
+    (got = p.deref)
+};
+
+main = function (host: Host) -> Exited {
+    cell: u64 = 7;
+    (got = seven) = peek(p = cell.ref);
+    box: Box(0) = .Box(count = seven, before = []);
+    exit(status = count_of(which = .First(x = seven), box))
+};
