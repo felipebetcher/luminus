@@ -410,6 +410,17 @@ impl TermStore {
         count(self.terms.len())
     }
 
+    /// How many binders the telescopes of the store hold, all together.
+    pub fn binder_count(&self) -> u32 {
+        count(self.binders.len())
+    }
+
+    /// How many entries the lists of arguments and of fields hold, all
+    /// together.
+    pub fn term_list_count(&self) -> u32 {
+        count(self.term_lists.len())
+    }
+
     // ---- telescopes --------------------------------------------------------
 
     /// Adds a list of binders as neighbours and gives the id of the telescope.

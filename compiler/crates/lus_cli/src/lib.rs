@@ -361,6 +361,9 @@ fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx) {
             decisions.whole_scopes.get(),
         ),
         ("unfoldings", ctx.cx().forces()),
+        ("terms in the store", u64::from(ctx.cx().store().term_count())),
+        ("telescope binders", u64::from(ctx.cx().store().binder_count())),
+        ("argument entries", u64::from(ctx.cx().store().term_list_count())),
     ];
     for (name, count) in lines {
         let _ = writeln!(err, "count {name}: {count}");
