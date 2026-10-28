@@ -3278,6 +3278,32 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
         let path = path_text(ctx, candidate.root, &candidate.steps);
         (path, wanted, found)
     });
+    // An access at the address asked, at another type of the cell: the
+    // address of a view prints as the address it views, so the message says
+    // which type the access there has (`lang.md` 2.10).
+    let retyped = match (full && went.is_empty(), &ended, &recount) {
+        (true, None, None) => {
+            let mut found = None;
+            for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
+                if let Ok(Some(types)) = other_type(ctx, asked, &candidate.ty) {
+                    found = Some((path_text(ctx, candidate.root, &candidate.steps), types));
+                    break;
+                }
+            }
+            found
+        }
+        _ => None,
+    };
+    if let Some((path, (held, wanted))) = retyped {
+        let message = format!(
+            "no `{ty}` is in scope for {asks}: `{path}` is at that address with a cell of `{held}`, and the request asks a cell of `{wanted}`"
+        );
+        return ElabError::of(
+            Diagnostic::new(codes::NO_ACCESS_HERE, loc, message)
+                .with_data("binder", Data::str(name))
+                .with_data("request", Data::str(ty)),
+        );
+    }
     let message = match (went.is_empty(), ended, recount) {
         (true, None, Some((path, wanted, found))) => format!(
             "no `{ty}` is in scope for {asks}: `{path}` is at that address with `{found}` cells, and the request writes `{wanted}`; two counts are compared by computation, so the range is named with the count it is held with"
@@ -3328,6 +3354,34 @@ fn other_count(
         return Ok(None);
     };
     crate::moves::other_count(ctx, &wanted, &found, origin)
+}
+
+/// The types of the cell of `held` and of `asked`, two accesses at one
+/// address by conversion, where those types differ: a cell of a some-type
+/// and of its full type, or of the full type at two values. `None` otherwise.
+fn other_type(ctx: &mut Ctx, asked: &Value, held: &Value) -> Elab<Option<(String, String)>> {
+    let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
+        return Ok(None);
+    };
+    let (Some(wanted), Some(found)) = (
+        crate::memory::arguments_of(ctx, asked, access, 4)?,
+        crate::memory::arguments_of(ctx, held, access, 4)?,
+    ) else {
+        return Ok(None);
+    };
+    let (Some(wanted_at), Some(found_at)) = (wanted.get(1), found.get(1)) else {
+        return Ok(None);
+    };
+    if !crate::call::converts_as_is(ctx, wanted_at, found_at)?
+        || crate::call::converts_as_is(ctx, &wanted[0], &found[0])?
+    {
+        return Ok(None);
+    }
+    let names = ctx.names();
+    Ok(Some((
+        ctx.show(&found[0], &names),
+        ctx.show(&wanted[0], &names),
+    )))
 }
 
 /// LUS4020: several candidates answer a request (`lang.md` 4.6). The call
