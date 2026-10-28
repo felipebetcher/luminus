@@ -706,3 +706,40 @@ with no bytes, so a future left on the floor is the usage error of a token
 - `ad6cdd3e`: a field of no byte, `children: NoChildren`, moved out at run
   time was LUS9003 "the address of a field with no cell" in the backend. Its
   address is now the record's. Fixture `build/a_field_of_no_byte_is_moved_out`.
+
+## Step 3, by hand first (bc1720e6)
+
+`build/a_parent_runs_a_child_in_its_slot` is the shape the lowering will
+write, by hand: a parent task over `TaskCell(PCount, .PStart, Kids0)` with
+one slot `c0: Slot(F = naps, Later = Kept)`, awaiting the generated `naps`.
+It prints naps' two lines and "the parent ended with what naps gave", exit
+0, core and kernel agree. What it took, each now in the compiler:
+
+- `driver.Slot` and `driver.step_child`. A step of the child is called
+  through a function over `F: const Machine`: the record `naps` has no
+  layout (a `Type` field beside fields that mention it, LUS6002), and a key
+  is resolved where the program is built.
+- In a type, the address of a cell of a some-type, or of a field naming its
+  erased fields, stands at the full type the type names (lang.md 2.10, new
+  bullet; rationale 2.10). `Kids` names the child's fields through the
+  slot's address, and no token is in scope in a type to view it. The kernel
+  reads it the same way (`full_address`, `full_cell`, matching after
+  unfolding).
+- A view through a token at the full type: the access an empty cell was
+  taken to, or the shell its cut left. Where the empty slot is inside the
+  access to the record of slots, the view asks the cut first, and only a cut:
+  a view forgets and mends nothing.
+- 3.4 reads a call of a defined former whose body is stuck on a `match` as
+  the former at its arguments. In the branch of the step at the waiting
+  state, `kids: Kids(at, state)` is taken at `Kids(at, .PAwait(s))` by the
+  equation `init_same(read)`: the state read is the state of the cell, and
+  `state` cannot be replaced by a value naming `s`, bound after it. `got`
+  is cast the same way, with its family written.
+- Two workarounds the generated code will repeat, both compiler limits:
+  - the `apart` fact between the parent's result access and the child's is
+    stated in its own statement, `memory.apart(a, b, left, right)`: stated
+    by the search inside the building of the result, the branch merge gave
+    the parent's `slot` back beside the result that already held it
+    (LUS4001, used twice);
+  - `init_same`, two contents `.Init` equal only where the values are, is a
+    lemma of the program; the library has none.
