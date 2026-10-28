@@ -305,6 +305,172 @@ pub enum Expr {
     },
     /// `loop ...`.
     Loop(LoopId),
+    /// `async function ...`: the function it holds has points where it stops
+    /// and is resumed (`lang.md` 2.5). It stands only as the value of a
+    /// definition of the top level.
+    Async(ExprId),
+    /// `await e`: where the innermost async body stops until `e` is answered.
+    Await(ExprId),
+    /// One part of what the checker makes of an async function: the value of
+    /// a definition the parser writes beside the one of the program. The
+    /// function is not a child of it: it is the child of the definition the
+    /// program wrote.
+    Machine {
+        /// The `Async` node of the definition.
+        function: ExprId,
+        /// Which part.
+        part: MachinePart,
+    },
+    /// A term the checker made, by its number among the terms of the tree it
+    /// builds for a part of an async function. No file holds one.
+    Core(u32),
+}
+
+/// The most `await`s an async function holds, and the most fields the
+/// checker names in one state of it.
+pub const MACHINE_LIMIT: usize = 256;
+
+/// The parts of what the checker makes of an async function, each the value
+/// of a definition, in the order the definitions stand.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum MachinePart {
+    /// The body as a plain function, which hands each request to a function
+    /// it is given: the body as the program wrote it, checked as any body.
+    Plain,
+    /// Where the machine stopped, with what it keeps there in the program.
+    Frame,
+    /// What it keeps there that names what the driver keeps of a race.
+    Held,
+    /// The state: the frame and what is held.
+    State,
+    /// The type of its result.
+    Output,
+    /// What it waits for in each state.
+    Asks,
+    /// The step.
+    Step,
+}
+
+/// The names the checker writes in the trees it builds for an async
+/// function, beside the numbered ones of [`MachinePart::numbered`]: it reads
+/// the interner and never writes it, so the parser interns them all where an
+/// `async` stands. A name with a `#` is none a source can write.
+pub const MACHINE_NAMES: &[&str] = &[
+    "std",
+    "driver",
+    "memory",
+    "invariant",
+    "effects",
+    "Leaf",
+    "Request",
+    "Reply",
+    "Machine",
+    "StepOf",
+    "TaskCell",
+    "ThreadId",
+    "Mask",
+    "Host",
+    "Top",
+    "read",
+    "Option",
+    "None",
+    "Some",
+    "Unit",
+    "Eq",
+    "Type",
+    "Refl",
+    "Start",
+    "Replied",
+    "Wait",
+    "Done",
+    "Ok",
+    "State",
+    "Output",
+    "Asks",
+    "Needs",
+    "Cell",
+    "step",
+    "Later",
+    "Block",
+    "hold",
+    "kept",
+    "rest",
+    "get",
+    "same",
+    "reply",
+    "want",
+    "next",
+    "after",
+    "value",
+    "result",
+    "at",
+    "got",
+    "none",
+    "u",
+    "state",
+    "frame",
+    "held",
+    "first",
+    "thread",
+    "host",
+    "root",
+    "may",
+    "Later#",
+    "Block#",
+    "hold#",
+    "perform#",
+    "at#",
+    "got#",
+    "whole#",
+    "phase#",
+    "held#",
+    "read#",
+    "asked#",
+    "reply#",
+    "same#",
+    "none#",
+    "result#",
+    "frame#",
+];
+
+impl MachinePart {
+    /// The numbered names of [`MACHINE_NAMES`]: `Await1` for the state after
+    /// the first `await`, `reply#0` for the reply to the first, and `f#0`
+    /// for the first field the checker names, each to `MACHINE_LIMIT`.
+    pub fn numbered() -> impl Iterator<Item = String> {
+        (0..MACHINE_LIMIT).flat_map(|at| {
+            [
+                format!("Await{}", at + 1),
+                format!("reply#{at}"),
+                format!("f#{at}"),
+            ]
+        })
+    }
+
+    /// Every part, in the order of the definitions.
+    pub const ALL: [MachinePart; 7] = [
+        MachinePart::Plain,
+        MachinePart::Frame,
+        MachinePart::Held,
+        MachinePart::State,
+        MachinePart::Output,
+        MachinePart::Asks,
+        MachinePart::Step,
+    ];
+
+    /// The end of the name of the definition: `name#plain` for `name`. A
+    /// name of the source holds no `#`, so none is taken.
+    pub fn suffix(self) -> &'static str {
+        match self {
+            MachinePart::Plain => "#plain",
+            MachinePart::Frame => "#Frame",
+            MachinePart::Held => "#Held",
+            MachinePart::State => "#State",
+            MachinePart::Output => "#Output",
+            MachinePart::Asks => "#Asks",
+            MachinePart::Step => "#step",
+        }
+    }
 }
 
 /// One argument of a call, or one element of a tuple value. The name is there
@@ -782,11 +948,15 @@ impl Ast {
             | Expr::Str(_)
             | Expr::Hole
             | Expr::Given
-            | Expr::Ctor(_) => {}
+            | Expr::Ctor(_)
+            | Expr::Machine { .. }
+            | Expr::Core(_) => {}
             Expr::Marked { inner, .. }
             | Expr::Const(inner)
             | Expr::Deref(inner)
-            | Expr::AddressOf(inner) => out.expr(inner),
+            | Expr::AddressOf(inner)
+            | Expr::Async(inner)
+            | Expr::Await(inner) => out.expr(inner),
             Expr::Path { base, .. } => out.expr(base),
             Expr::Index { base, index } => {
                 out.expr(base);
@@ -1072,6 +1242,16 @@ impl AstBuilder {
         self.ast.stmt_span(id)
     }
 
+    /// The statement `id`, as it was given to [`Self::add_stmt`].
+    pub fn stmt(&self, id: StmtId) -> &Stmt {
+        self.ast.stmt(id)
+    }
+
+    /// The tree as it stands, to read what was added.
+    pub fn tree(&self) -> &Ast {
+        &self.ast
+    }
+
     /// Closes the tree on the statements of the file.
     pub fn finish(mut self, top: Range<StmtId>) -> Ast {
         self.ast.top = top;
@@ -1225,6 +1405,10 @@ mod tests {
                 Expr::Lambda { .. } => "lambda",
                 Expr::Match { .. } => "match",
                 Expr::Loop(_) => "loop",
+                Expr::Async(_) => "async",
+                Expr::Await(_) => "await",
+                Expr::Machine { .. } => "machine",
+                Expr::Core(_) => "core",
             },
             NodeId::Pat(id) => match ast.pat(id) {
                 Pat::Error => "pat error",
@@ -1244,7 +1428,7 @@ mod tests {
     }
 
     /// Every kind `kind` can give, but the missing step.
-    const KINDS: [&str; 47] = [
+    const KINDS: [&str; 51] = [
         "stmt error",
         "def",
         "extern",
@@ -1280,6 +1464,10 @@ mod tests {
         "lambda",
         "match",
         "loop",
+        "async",
+        "await",
+        "machine",
+        "core",
         "pat error",
         "wildcard",
         "pat name",
@@ -1596,7 +1784,20 @@ mod tests {
             value: module,
             exits: None,
         });
-        let top = t.builder.add_stmt_list(&[def, declared, names, unused]);
+        // The forms of an async function: the mark and `await`, and what the
+        // checker writes in the trees it builds, a part and a term.
+        let core = t.expr(Expr::Core(0));
+        let awaited = t.expr(Expr::Await(core));
+        let marked_async = t.expr(Expr::Async(awaited));
+        let asynced = t.stmt(Stmt::Expr(marked_async));
+        let part = t.expr(Expr::Machine {
+            function: marked_async,
+            part: MachinePart::Plain,
+        });
+        let machine = t.stmt(Stmt::Expr(part));
+        let top = t
+            .builder
+            .add_stmt_list(&[def, declared, names, unused, asynced, machine]);
         let ast = t.builder.finish(top);
         let added = ast.exprs.len()
             + ast.pats.len()

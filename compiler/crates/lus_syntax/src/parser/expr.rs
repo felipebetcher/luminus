@@ -5,7 +5,7 @@ use lus_diag::span::Span;
 
 use crate::ast::{
     Arg, BinOp, Binder, Branch, CtorDecl, Expr, ExprId, FunctionData, Ident, LoopData, LoopState,
-    Mark, Range, TypeDefData,
+    MACHINE_NAMES, MachinePart, Mark, Range, TypeDefData,
 };
 use crate::parser::pat::PatPlace;
 use crate::parser::{A_CONSTRUCTOR, AN_EXPRESSION, Bail, Parsed, Parser};
@@ -316,8 +316,33 @@ impl Parser<'_> {
             TokenKind::KwFunction => self.function(),
             TokenKind::KwMatch => self.match_expr(),
             TokenKind::KwLoop => self.loop_expr(),
+            TokenKind::KwAsync => self.async_function(),
+            TokenKind::KwAwait => self.nested(|parser| {
+                let start = parser.bump().span;
+                let inner = parser.operand()?;
+                let span = start.join(parser.builder.expr_span(inner));
+                Ok(parser.builder.add_expr(Expr::Await(inner), span))
+            }),
             _ => Err(self.syntax_error(&[AN_EXPRESSION])),
         }
+    }
+
+    /// `async function ...`: the mark goes before `function` alone, as
+    /// `tracked` does (`lang.md` 2.5).
+    fn async_function(&mut self) -> Parsed<ExprId> {
+        let start = self.bump().span;
+        for text in MACHINE_NAMES {
+            self.interner.intern(text);
+        }
+        for text in MachinePart::numbered() {
+            self.interner.intern(&text);
+        }
+        if !self.at_kind(TokenKind::KwFunction) {
+            return Err(self.syntax_error(&[TokenKind::KwFunction.describe()]));
+        }
+        let function = self.function()?;
+        let span = start.join(self.builder.expr_span(function));
+        Ok(self.builder.add_expr(Expr::Async(function), span))
     }
 
     /// True on a `-` with a number right after it, nothing between: where an

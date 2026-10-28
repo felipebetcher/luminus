@@ -1,0 +1,102 @@
+// An async function whose parameter and a binding live across two
+// `await`s: the state after each keeps them, and the result reads both
+// (lang.md 2.5).
+
+(Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(Machine, TaskCell, Instance, Handle, Task) = std.driver;
+(Duration) = std.system;
+(inline, Kept, Block) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+
+keeps = async function (count: u64) -> u64 {
+    half = count / 2;
+    .One(answer = .Sleep(result = slept)) = await .One(leaf = .Sleep(duration = short));
+    match slept {
+        .Ok { puts(text = "slept once"); }
+        .Error { puts(text = "the first sleep failed"); }
+    };
+    .One(answer = .Sleep(result = again)) = await .One(leaf = .Sleep(duration = short));
+    match again {
+        .Ok { puts(text = "slept twice"); }
+        .Error { puts(text = "the second sleep failed"); }
+    };
+    half % 3 + count % 7
+};
+
+spawn_on_inline = function (
+    F: const Machine,
+    first: 0 F.State(Kept),
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    host: Host,
+    cell: Ref(TaskCell(F.Output(Kept), first)),
+    state: Access(cell.state.ref, .Init(first)),
+    slot: Access(cell.result.ref, .Uninit),
+    word: Access(cell.ended.ref, .Bell(count = 0, waiter = 0)),
+    fresh: Eq(F.Asks(first, Later = Kept), .None),
+    plain: NoMask(F.State(Kept)),
+    objective: Objective(F.State(Kept)),
+    gives: NoMask(F.Output(Kept)(first)),
+) -> Result(
+    (
+        rt: Instance(inline, inst, thread),
+        on: Handle(inline, inst, 1),
+        root: Mask(thread, .Top),
+        may: Blocking,
+        host: Host,
+        task: Task(inline, inst, cell),
+    ),
+    Exited,
+) {
+    driver.spawn(
+        cell,
+        rt,
+        on,
+        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, first = first),
+        D = inline,
+        Asks = function (state) { F.Asks(state, Later = Kept) },
+        fresh = fresh,
+        plain = plain,
+        objective = objective,
+        gives = gives,
+    )
+};
+
+main = function (host: Host) -> Result((host: Host), Exited) {
+    open_heap();
+    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(keeps.Output(Kept), .State(frame = .Start(count = 10), held = .Unit))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    mut cell.state = .State(frame = .Start(count = 10), held = .Unit);
+    mut cell.ended = .Bell(count = 0, waiter = 0);
+    .Ok(value = (rt = spawned, on = handed, task = kept)) =
+        spawn_on_inline(rt = here, on = handle, cell, F = keeps, first = .State(frame = .Start(count = 10), held = .Unit), fresh = .Refl) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = reaped, left = ended)) = driver.reap(at = cell, on = handed, task = kept) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok = ended else { .Error { .Error(reason = exit(status = 1)) } };
+    // 10 / 2 is 5, 5 % 3 is 2, and 10 % 7 is 3.
+    match cell.result == 5 {
+        .Yes { puts(text = "the state kept the parameter and the binding"); }
+        .No { puts(text = "the state lost what lived across an await"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = spawned, on = reaped);
+    close_heap();
+    .Ok(value = { })
+};

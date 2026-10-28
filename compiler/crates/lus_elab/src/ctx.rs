@@ -1182,6 +1182,13 @@ pub struct Ctx<'s> {
     replaced: Vec<Replaced>,
     texts: Vec<String>,
     by_text: BTreeMap<String, Name>,
+    /// The tree the checker built for a part of an async function, read in
+    /// place of the module's while that part is elaborated, with its number
+    /// among such trees, which keeps its origins apart from the module's.
+    lowered: Option<(&'s Ast, u32, ExprId)>,
+    /// What the checker learned of each async function of the run, by its
+    /// module and its `async` node (`lang.md` 2.5).
+    machines: BTreeMap<(ModuleId, ExprId), crate::machine::Machine<'s>>,
 }
 
 impl<'s> Ctx<'s> {
@@ -1297,6 +1304,8 @@ impl<'s> Ctx<'s> {
             // The name zero is what a binding the checker made is written as.
             texts: vec!["_".to_string()],
             by_text: BTreeMap::new(),
+            lowered: None,
+            machines: BTreeMap::new(),
         };
         // The core tells a some-type by the name of its value
         // (`lang.md` 2.13).
@@ -1324,7 +1333,46 @@ impl<'s> Ctx<'s> {
     ///
     /// Constant: one lookup of the module in the session.
     pub fn ast(&self) -> Option<&'s Ast> {
+        if let Some((tree, _, _)) = self.lowered {
+            return Some(tree);
+        }
         self.session.module(self.module).map(|module| &module.ast)
+    }
+
+    /// Reads `tree` in place of the module's tree, and the module's tree
+    /// again with `None`: the tree of a part of an async function, its
+    /// number, and the value of the definition there, while that part is
+    /// elaborated (`lang.md` 2.5).
+    pub fn set_lowered(&mut self, tree: Option<(&'s Ast, u32, ExprId)>) {
+        self.lowered = tree;
+    }
+
+    /// The tree read in place of the module's, when one is, with its number.
+    pub fn lowered(&self) -> Option<(&'s Ast, u32)> {
+        self.lowered.map(|(tree, number, _)| (tree, number))
+    }
+
+    /// The value of the definition being elaborated from a tree read in
+    /// place of the module's.
+    pub fn lowered_value(&self) -> Option<ExprId> {
+        self.lowered.map(|(_, _, value)| value)
+    }
+
+    /// The module's own tree, whatever tree is read in its place.
+    pub fn module_ast(&self) -> Option<&'s Ast> {
+        self.session.module(self.module).map(|module| &module.ast)
+    }
+
+    /// What the checker learned of each async function of the run.
+    pub fn machines_mut(
+        &mut self,
+    ) -> &mut BTreeMap<(ModuleId, ExprId), crate::machine::Machine<'s>> {
+        &mut self.machines
+    }
+
+    /// The same, to read.
+    pub fn machines(&self) -> &BTreeMap<(ModuleId, ExprId), crate::machine::Machine<'s>> {
+        &self.machines
     }
 
     /// Goes on with another module, with no local in scope.
@@ -1683,7 +1731,7 @@ impl<'s> Ctx<'s> {
     /// makes one origin.
     pub fn origin_of_expr(&mut self, expr: ExprId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr));
-        let key = (self.module.index(), 0, index_of(expr.index()));
+        let key = (self.tree_key(), 0, index_of(expr.index()));
         self.origin(key, span)
     }
 
@@ -1696,7 +1744,7 @@ impl<'s> Ctx<'s> {
     /// makes one origin.
     pub fn origin_of_pat(&mut self, pat: PatId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.pat_span(pat));
-        let key = (self.module.index(), 1, index_of(pat.index()));
+        let key = (self.tree_key(), 1, index_of(pat.index()));
         self.origin(key, span)
     }
 
@@ -1709,7 +1757,7 @@ impl<'s> Ctx<'s> {
     /// makes one origin.
     pub fn origin_of_stmt(&mut self, stmt: StmtId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.stmt_span(stmt));
-        let key = (self.module.index(), 2, index_of(stmt.index()));
+        let key = (self.tree_key(), 2, index_of(stmt.index()));
         self.origin(key, span)
     }
 
@@ -1789,6 +1837,14 @@ impl<'s> Ctx<'s> {
     pub fn expr_loc(&self, expr: ExprId) -> Loc {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr));
         self.loc_of_span(span)
+    }
+
+    /// The first part of the key of an origin: the module, and above it the
+    /// number of the tree read in its place, so that a node of that tree and
+    /// a node of the module's with the same index are two places.
+    fn tree_key(&self) -> u32 {
+        let tree = self.lowered.map_or(0, |(_, number, _)| number);
+        self.module.index() | (tree << 16)
     }
 
     fn origin(&mut self, key: (u32, u8, u32), span: Span) -> Origin {

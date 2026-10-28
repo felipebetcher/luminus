@@ -3,7 +3,7 @@
 
 use lus_diag::span::Span;
 
-use crate::ast::{Expr, ExprId, Ident, Pat, Range, Stmt, StmtId};
+use crate::ast::{Expr, ExprId, Ident, MachinePart, Pat, Range, Stmt, StmtId};
 use crate::parser::cursor::Shape;
 use crate::parser::pat::PatPlace;
 use crate::parser::{
@@ -18,7 +18,9 @@ impl Parser<'_> {
         let mut stmts = Vec::new();
         while !self.at_kind(TokenKind::Eof) {
             let before = self.mark();
-            stmts.push(self.top_statement());
+            let stmt = self.top_statement();
+            self.machine_parts(stmt, &mut stmts);
+            stmts.push(stmt);
             // Nothing below can leave the parser where it was, but a statement
             // that took no token would loop for ever, so the cursor moves.
             if self.mark() == before {
@@ -26,6 +28,39 @@ impl Parser<'_> {
             }
         }
         self.builder.add_stmt_list(&stmts)
+    }
+
+    /// The definitions of the parts of the machine of an async function, put
+    /// before its own: `name#plain`, `name#Frame` and the rest of
+    /// [`MachinePart::ALL`], each bound to its part. The definition the
+    /// program wrote is the record of them, and the parts are in scope there.
+    fn machine_parts(&mut self, stmt: StmtId, stmts: &mut Vec<StmtId>) {
+        let Stmt::Def {
+            name,
+            value: Some(function),
+            ..
+        } = *self.builder.stmt(stmt)
+        else {
+            return;
+        };
+        if !matches!(self.builder.expr(function), Expr::Async(_)) {
+            return;
+        }
+        let span = self.builder.stmt_span(stmt);
+        let text = self.interner.get(name.sym).to_string();
+        for part in MachinePart::ALL {
+            let sym = self.interner.intern(&format!("{text}{}", part.suffix()));
+            let value = self
+                .builder
+                .add_expr(Expr::Machine { function, part }, name.span);
+            let def = Stmt::Def {
+                is_pub: false,
+                name: Ident::new(sym, name.span),
+                ty: None,
+                value: Some(value),
+            };
+            stmts.push(self.builder.add_stmt(def, span));
+        }
     }
 
     /// One statement of the top level, with its recovery.
@@ -443,6 +478,8 @@ fn starts_an_expression(kind: TokenKind) -> bool {
             | TokenKind::KwSelfType
             | TokenKind::KwConst
             | TokenKind::KwTracked
+            | TokenKind::KwAsync
+            | TokenKind::KwAwait
             | TokenKind::Name
             | TokenKind::Underscore
             | TokenKind::Number

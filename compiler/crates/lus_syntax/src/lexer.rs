@@ -604,6 +604,8 @@ mod tests {
             ("ref", TokenKind::KwRef),
             ("mut", TokenKind::KwMut),
             ("deref", TokenKind::KwDeref),
+            ("async", TokenKind::KwAsync),
+            ("await", TokenKind::KwAwait),
         ];
         for (word, kind) in words {
             assert_eq!(clean(word), vec![kind], "{word}");

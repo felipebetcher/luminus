@@ -74,6 +74,7 @@ pub mod lambda;
 mod literal;
 pub mod lookup;
 pub mod loops;
+pub mod machine;
 pub mod matching;
 pub mod measure;
 pub mod measure_search;

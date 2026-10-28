@@ -288,6 +288,18 @@ impl<'a> Printer<'a> {
             Expr::Const(inner) => self.wrap(level, "const", inner),
             Expr::Deref(inner) => self.wrap(level, "deref", inner),
             Expr::AddressOf(inner) => self.wrap(level, "address_of", inner),
+            Expr::Async(inner) => self.wrap(level, "async", inner),
+            Expr::Await(inner) => self.wrap(level, "await", inner),
+            Expr::Machine { part, .. } => {
+                self.open("machine");
+                self.word(part.suffix());
+                self.close();
+            }
+            Expr::Core(number) => {
+                self.open("core");
+                self.word(&number.to_string());
+                self.close();
+            }
             // Its binder prints it with the name. Anywhere else no parse
             // makes one.
             Expr::Given => self.leaf("given"),

@@ -449,6 +449,26 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         global,
     });
     let first_new_type = run.ctx.cx().signature().type_con_count();
+    // A part of an async function, or the record of them, is elaborated from
+    // the tree the checker builds for it (`lang.md` 2.5).
+    let lowered = match made {
+        Made::Defined(_, value) => machine_part(&run.ctx, value),
+        Made::Declared(..) => None,
+    };
+    let made = match lowered {
+        Some((function, part)) => match crate::machine::prepare(&mut run.ctx, function, part) {
+            Ok((tree, number, ty, value)) => {
+                run.ctx.set_lowered(Some((tree, number, value)));
+                Made::Defined(ty, value)
+            }
+            Err(error) => {
+                failed(run, item, &error, loc);
+                run.ctx.end_definition();
+                return;
+            }
+        },
+        None => made,
+    };
     let attempt = Attempt {
         item,
         name: text,
@@ -457,6 +477,7 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         first_new_type,
     };
     let outcome = until_it_ends(run, &attempt);
+    run.ctx.set_lowered(None);
     if let Err(error) = outcome {
         failed(run, item, &error, loc);
     } else if global.is_some() && matches!(attempt.made, Made::Defined(..)) {
@@ -494,6 +515,17 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         });
     }
     run.ctx.end_definition();
+}
+
+/// The async function and the part a definition's value stands for: a part
+/// the parser wrote a definition of, or the program's own definition, which
+/// is the record of the parts (`lang.md` 2.5).
+fn machine_part(ctx: &Ctx, value: ExprId) -> Option<(ExprId, crate::machine::Part)> {
+    match ctx.expr(value) {
+        Expr::Machine { function, part } => Some((function, crate::machine::Part::Of(part))),
+        Expr::Async(_) => Some((value, crate::machine::Part::Record)),
+        _ => None,
+    }
 }
 
 /// A definition that follows its forward declaration and turned out an

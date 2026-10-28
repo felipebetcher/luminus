@@ -854,6 +854,23 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         Expr::Loop(id) => {
             block::nested(ctx, expr, None, &mut |ctx| loops::infer_loop(ctx, expr, id))
         }
+        // An async function is the value of a definition of the top level,
+        // which the parser wrote the parts of (`lang.md` 2.5).
+        Expr::Async(_) | Expr::Machine { .. } => {
+            Err(ElabError::of(lus_diag::diagnostic::Diagnostic::new(
+                lus_diag::codes::STATEMENT_NOT_ALLOWED,
+                ctx.expr_loc(expr),
+                "an async function stands as the value of a definition of the top level"
+                    .to_string(),
+            )))
+        }
+        Expr::Await(request) => crate::machine::await_here(ctx, expr, request),
+        Expr::Core(number) => {
+            let term = crate::machine::core_here(ctx, expr, number)?;
+            let value = ctx.eval(term)?;
+            let ty = crate::machine::type_of_core(ctx, term, &value)?;
+            Ok((term, ty))
+        }
         // A file the parser could not read is not checked, so nothing reaches
         // this; it is here so that no input can make the checker panic.
         Expr::Error => Err(ElabError::never_reached(
