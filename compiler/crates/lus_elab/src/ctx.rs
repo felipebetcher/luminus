@@ -3543,11 +3543,23 @@ impl<'s> Ctx<'s> {
     /// applied to the variables of its scope, by level, and so is
     /// `Value::Flex(m, [])`.
     ///
+    /// A `Runtime` meta is announced to the unifier, which solves it only
+    /// under the local definitions that are in force here.
+    ///
+    /// # Cost
+    ///
+    /// One entry in the store of metas and one node for its term, plus a walk
+    /// of the type ([`lus_core::quote::quotable_over`]) with a logarithmic
+    /// look in the tree of scopes for each variable it names. It does not
+    /// grow with the scope. A meta read in another scope pays the size of
+    /// its scope there, where it is read; a meta that stands for a term of
+    /// the source pays it at every reading ([`Ctx::fresh_term_meta`]).
+    ///
     /// # Invariants
     ///
-    /// - A term `Term::Meta(m)` stands only where the levels below the depth
+    /// - A term [`Term::Meta`] stands only where the levels below the depth
     ///   of `m` are the binders of its scope. A term that moves those levels
-    ///   writes the meta as `Term::MetaIn(m, values)` first, with one value for
+    ///   writes the meta as [`Term::MetaIn`] first, with one value for
     ///   each level a solution may name ([`lus_core::meta::scope_written`]).
     /// - An environment reads the meta as itself where its lineage says it is
     ///   a scope the meta's scope is part of, then variables at their own
@@ -3564,18 +3576,6 @@ impl<'s> Ctx<'s> {
     ///   names a transparent binding that is no name, or a level past the
     ///   scope, is `BadId`, as a goal that cannot be stated over the locals
     ///   in scope is no goal (`lang.md` 3.4).
-    ///
-    /// A `Runtime` meta is announced to the unifier, which solves it only
-    /// under the local definitions that are in force here.
-    ///
-    /// # Cost
-    ///
-    /// One entry in the store of metas and one node for its term, plus a walk
-    /// of the type ([`lus_core::quote::quotable_over`]) with a logarithmic
-    /// look in the tree of scopes for each variable it names. It does not
-    /// grow with the scope. A meta read in another scope pays the size of
-    /// its scope there, where it is read; a meta that stands for a term of
-    /// the source pays it at every reading ([`Ctx::fresh_term_meta`]).
     ///
     /// # Called by
     ///
