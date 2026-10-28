@@ -153,12 +153,11 @@ pub struct Cx {
     /// The value each variable is a name for, shared with the saved
     /// definitions.
     names: Rc<Names>,
-    /// Whether a value is written as the name that stands for it. A hole is
-    /// decided with its hypotheses and its goal written out, since a
-    /// decision reads them as they are (`lang.md` 3.1).
-    names_off: Cell<u32>,
     /// How many runs of [`Cx::with_names`] are open.
     names_on: Cell<u32>,
+    /// The name not written while its own definition is: a definition is
+    /// written over the names before it, never with itself.
+    hidden: Cell<Option<Lvl>>,
     /// How many glued values were unfolded. It is a count and not a borrow, so
     /// a `Content` keeps `eval` on a shared reference.
     forces: Cell<u64>,
@@ -219,8 +218,8 @@ impl Cx {
             metas,
             defs: Vec::new(),
             names: Rc::new(Names::default()),
-            names_off: Cell::new(0),
             names_on: Cell::new(0),
+            hidden: Cell::new(None),
             forces: Cell::new(0),
             def_reads: Cell::new(0),
             def_asks: Cell::new(0),
@@ -486,19 +485,6 @@ impl Cx {
         self.names.by_level.get(level.0 as usize)?.as_ref()
     }
 
-    /// Runs `body` with every value written out, no name for it: what
-    /// decides a hole reads a type as it is (`lang.md` 3.1).
-    ///
-    /// # Cost
-    ///
-    /// That of `body`.
-    pub fn without_names<T>(&mut self, body: impl FnOnce(&mut Cx) -> T) -> T {
-        self.names_off.set(self.names_off.get().saturating_add(1));
-        let made = body(self);
-        self.names_off.set(self.names_off.get().saturating_sub(1));
-        made
-    }
-
     /// Runs `body` writing each value that a name in force stands for as
     /// the name (`lang.md` 4.2).
     ///
@@ -516,15 +502,24 @@ impl Cx {
         made
     }
 
-    /// Writes every value out from here until [`Cx::names_back`], which
-    /// each call of this one is paired with.
-    pub fn names_away(&self) {
-        self.names_off.set(self.names_off.get().saturating_add(1));
-    }
-
-    /// Ends one [`Cx::names_away`].
-    pub fn names_back(&self) {
-        self.names_off.set(self.names_off.get().saturating_sub(1));
+    /// Hides the name at `level` from [`Cx::named`], or none, and gives the
+    /// one hidden before, which the caller puts back: the definition of a
+    /// name is written over the names before it (`lang.md` 4.2).
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    ///
+    /// # Invariants
+    ///
+    /// One name at a time is hidden; each call is paired with one that
+    /// puts back what it gave.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::hypotheses::refinements`.
+    pub fn hide_name(&self, level: Option<Lvl>) -> Option<Lvl> {
+        self.hidden.replace(level)
     }
 
     /// Whether a variable is a name.
@@ -542,7 +537,7 @@ impl Cx {
     ///
     /// # Invariants
     ///
-    /// `None` while [`Cx::without_names`] or [`Cx::names_away`] is in force.
+    /// `None` for the name [`Cx::hide_name`] hides.
     ///
     /// # Called by
     ///
@@ -550,11 +545,11 @@ impl Cx {
     /// `lus_elab::unify::rename::rename`, `lus_elab::unify::spine_variable`,
     /// `lus_elab::indices::name_the_indices`.
     pub fn named(&self, value: &Value) -> Option<Lvl> {
-        if self.names_off.get() > 0 {
-            return None;
-        }
         let identity = value.identity()?;
         let level = *self.names.by_identity.get(&identity)?;
+        if self.hidden.get() == Some(level) {
+            return None;
+        }
         let kept = self.name_of(level)?;
         (kept.identity() == Some(identity)).then_some(level)
     }

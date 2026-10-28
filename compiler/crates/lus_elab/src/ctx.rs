@@ -3576,10 +3576,7 @@ impl<'s> Ctx<'s> {
     /// `crate::expr::check_form`, `crate::expr::infer`,
     /// `crate::memory::filled_proof`, `crate::memory::full_in_hand`.
     pub fn hole(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
-        // A hole is decided with every value written out (`lang.md` 3.1).
-        self.cx.names_away();
         let made = self.hole_written(ty, origin);
-        self.cx.names_back();
         made
     }
 
@@ -3900,8 +3897,8 @@ impl<'s> Ctx<'s> {
     ///
     /// # Cost
     ///
-    /// Builds a text key of the scope and the goal on every call, the goal by
-    /// its `Debug` form, which walks the value; looks it up in the answers kept
+    /// Builds a text key of the scope and the goal on every call, the goal
+    /// written with its names ([`Ctx::goal_text`]); looks it up in the answers kept
     /// for the definition; a goal asked before in the same scope is a lookup.
     /// Otherwise one [`Ctx::ask_once`]: one closed goal ([`Ctx::closed_over`]),
     /// one site (a copy of the scope), the decision with the stages `Alone` and
@@ -3936,10 +3933,7 @@ impl<'s> Ctx<'s> {
     /// `crate::memory::full_in_hand`, `crate::moves::proved`,
     /// `crate::moves::same_cell`.
     pub fn ask_quietly(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
-        // A hole is decided with every value written out (`lang.md` 3.1).
-        self.cx.names_away();
         let made = self.ask_quietly_written(goal, origin);
-        self.cx.names_back();
         made
     }
 
@@ -3951,15 +3945,16 @@ impl<'s> Ctx<'s> {
     /// caller that shows the error never reads one; a quiet caller reads
     /// the full answer where there is one.
     fn ask_as(&mut self, goal: &Value, origin: Origin, quiet: bool) -> Elab<Asked> {
+        let written = self.goal_text(goal)?;
         let full = format!(
-            "{}|{:?}|{}|{}|{:?}|{:?}|{:?}",
+            "{}|{:?}|{}|{}|{:?}|{:?}|{}",
             self.locals.len(),
             self.locals.last().map(|local| local.pushed),
             self.depth.0,
             self.token_uses.len(),
             self.cx.innermost_def(),
             origin,
-            goal
+            written
         );
         let key = match quiet {
             true => format!("quiet|{full}"),
@@ -3999,6 +3994,37 @@ impl<'s> Ctx<'s> {
         }
     }
 
+    /// A goal as text that tells it apart from any other in the same scope:
+    /// written with the names in force, and every argument shown. The terms
+    /// written for it are taken back.
+    ///
+    /// # Cost
+    ///
+    /// One [`Ctx::quote`] and one [`lus_core::print::print_term_with`]: the
+    /// size of the goal and of the names it reaches. A name stands for its
+    /// value, so an index built over the ones before it is one word, where
+    /// the value's own form writes each of them out at every place it is
+    /// shared.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::ask_as`].
+    fn goal_text(&mut self, goal: &Value) -> Elab<String> {
+        let mark = self.cx.store().mark();
+        let written = self.quote(goal).map(|term| {
+            let names = |name: Name| name.0.to_string();
+            lus_core::print::print_term_with(
+                self.cx.store(),
+                self.cx.signature(),
+                &names,
+                term,
+                lus_core::print::PrintOptions::verbose(),
+            )
+        });
+        self.cx.store_mut().rewind(mark);
+        written
+    }
+
     /// Decides one hole of the program before the end of its definition,
     /// when its type is fixed, and says whether it holds. One that was not
     /// decided with every hypothesis read is left for the end.
@@ -4036,10 +4062,7 @@ impl<'s> Ctx<'s> {
     ///
     /// `crate::cases::scrutinee_term`, `crate::tokens::same_argument`.
     pub fn decide_holes_in(&mut self, value: &Value) -> Elab<bool> {
-        // A hole is decided with every value written out (`lang.md` 3.1).
-        self.cx.names_away();
         let made = self.decide_holes_in_written(value);
-        self.cx.names_back();
         made
     }
 
@@ -4131,8 +4154,7 @@ impl<'s> Ctx<'s> {
                 .reporting(*reports_holes)
                 .keeping(hole_reads)
                 .searching(measures);
-            let solved = cx
-                .without_names(|cx| crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta));
+            let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
             self.enter_scope(here);
             if solved? {
                 return Ok(true);
@@ -4269,7 +4291,7 @@ impl<'s> Ctx<'s> {
             .staged(stages)
             .reading_on(binders)
             .searching(measures);
-        let answered = cx.without_names(|cx| holes.ask(cx, levels, closed, site));
+        let answered = holes.ask(cx, levels, closed, site);
         let binders = holes.take_binders();
         self.enter_scope(here);
         Ok((answered?, binders))
@@ -5038,7 +5060,7 @@ impl<'s> Ctx<'s> {
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads);
-        Ok(cx.without_names(|cx| holes.attempt(cx, levels, sites))?)
+        Ok(holes.attempt(cx, levels, sites)?)
     }
 
     /// The solution a metavariable made here takes to stand for a value of
@@ -5134,7 +5156,7 @@ impl<'s> Ctx<'s> {
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads);
-        let ended = cx.without_names(|cx| unifier.decide(cx, levels, &mut holes));
+        let ended = unifier.decide(cx, levels, &mut holes);
         // A hole that was not decided leaves its metavariable unsolved, so the
         // unifier answers `Unsolved` for the very hole that has a better error
         // of its own (`lang.md` section 3). The hole's error wins.
@@ -5249,8 +5271,7 @@ impl<'s> Ctx<'s> {
             }
             // A hole the core gave up on says nothing, and the error the
             // definition already has is the one reported.
-            if cx
-                .without_names(|cx| holes.solve(cx, levels, meta))
+            if holes.solve(cx, levels, meta)
                 .is_err()
             {
                 break;

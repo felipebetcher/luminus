@@ -1242,22 +1242,22 @@ pub(crate) fn fresh_env(count: Lvl) -> Env {
 /// `crate::ctx::Ctx::read_scope`, `crate::ctx::Ctx::ask_once`,
 /// `crate::ctx::Ctx::read_again_is`.
 pub fn refinements(ctx: &mut Ctx, site: &HoleSite) -> Vec<(Lvl, Value)> {
-    // A name is the definition of its binder too, written out: a decision
-    // reads the value a name stands for (`lang.md` 3.1, 4.2).
-    ctx.cx().names_away();
-    let found = refinements_written(ctx, site);
-    ctx.cx().names_back();
-    found
-}
-
-fn refinements_written(ctx: &mut Ctx, site: &HoleSite) -> Vec<(Lvl, Value)> {
     let mut found = Vec::new();
     for (at, level) in site.binders.iter().enumerate() {
-        let defined = ctx.cx().def(*level).cloned();
-        let Some(value) = defined.or_else(|| ctx.cx().name_of(*level).cloned()) else {
-            continue;
+        // A name is the definition of its binder too: one step, written
+        // over the names before it and never with itself, so a hole reads
+        // a long index as a name and its one equation (`lang.md` 3.1, 4.2).
+        let (value, named) = match ctx.cx().def(*level).cloned() {
+            Some(value) => (value, false),
+            None => match ctx.cx().name_of(*level).cloned() {
+                Some(value) => (value, true),
+                None => continue,
+            },
         };
-        let Some(term) = under_the_binders(ctx, site, &value) else {
+        let was = ctx.cx().hide_name(named.then_some(*level));
+        let term = under_the_binders(ctx, site, &value);
+        ctx.cx().hide_name(was);
+        let Some(term) = term else {
             continue;
         };
         let Some(moved) = value_of(ctx.cx(), site.arity, term) else {

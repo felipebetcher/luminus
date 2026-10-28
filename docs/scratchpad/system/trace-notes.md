@@ -398,3 +398,48 @@ the names before it, each would be one step, but a hole runs with names
 off from outside (`Ctx::hole`, `ask_quietly`, `decide_holes_in`).
 Undecided: hole decisions have to read names as definitions over the names
 before them, and stop writing values out.
+
+## Holes read names
+
+A hole now reads every name, as every other reader does. A name binder
+gives the refinements of a site its definition written over the names
+before it (`hypotheses::refinements`, with `Cx::hide_name` keeping the
+name off its own definition). `names_away`, `without_names` and the
+`names_off` counter are gone. `std/`, every example and the five fixtures
+check with this alone: no hole needed the decider to read through a name,
+so no fixture failed and none was added.
+
+The ask memo of `Ctx::ask_as` keyed a goal by its `Debug` text, which
+writes a value as a tree. Once the content of an access is named, each push
+of a `Vec` refers to the index before it more than once, so the key grew
+x4 per push: push 9 took 449 MB, push 10 went past 1 GB. The key is now the
+goal quoted with its names and printed verbose (`Ctx::goal_text`).
+
+Measured with a guard that kills the run past 1 GB or 60 s
+(`release`, one run each; base of the run, std included, about 9.5e9 for
+push, 1.0e9 for count):
+
+| body      | instructions | peak MB | statements | token requests | goals asked |
+|-----------|-------------:|--------:|-----------:|---------------:|------------:|
+| push 3    | 9.61e9 | 89  | 1813 | 383  | 282 |
+| push 12   | 9.94e9 | 94  | 1876 | 500  | 291 |
+| push 25   | 10.73e9 | 103 | 1967 | 669  | 304 |
+| push 50   | 13.78e9 | 156 | 2142 | 994  | 329 |
+| push 100  | 30.66e9 | 423 | 2492 | 1644 | 379 |
+| push 200  | stopped: memory over 1 GB | | | | |
+| exact 100 | 1.75e9 | 36 | 1808 | 146 | 61 |
+| exact 200 | 2.02e9 | 55 | 1908 | 246 | 61 |
+| count 100 | 1.10e9 | 28 | 1665 | 108 | 0 |
+| count 200 | 1.48e9 | 44 | 1765 | 208 | 0 |
+
+The counts are linear. Push above its base is 1.2e9, 4.2e9, 21.1e9 at 25,
+50, 100: 3.5 then 5.0 per doubling. The profile of push 100 puts it in the
+holes decided at the end of the definition (`Decide::arithmetic_hole` →
+`translate_held` → `Translation::read_hypotheses` → `Translation::name` →
+`converts_unsolved`): each hole reads every hypothesis of the scope
+(`ScopeRead::for_goal` starts from all), and naming each atom scans every
+atom before it with a conversion. One hole per push, so the cost is
+cubic. Reading only the hypotheses whose atoms the goal reaches would make
+it the goal plus what it reaches, but a goal would then no longer close
+from a contradiction among hypotheses it does not reach: that is a rule of
+`lang.md` 3.1, not a change of cost alone.
