@@ -2905,7 +2905,10 @@ impl Decide<'_> {
             }
             FilledWhy::Layout(part) => {
                 let part = self.show(cx, scope, part)?;
-                format!("the layout of `{part}`{stands} is not known, and it may hold an array")
+                format!(
+                    "the layout of `{part}`{stands} is not known: `Filled` of it does not \
+                     compute, and only a fact in scope gives it"
+                )
             }
         };
         let mut data = vec![("type", Data::str(of)), ("value", Data::str(shown.clone()))];

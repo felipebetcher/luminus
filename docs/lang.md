@@ -3170,7 +3170,7 @@ becomes data: no Luminus function reads the formers of a type (rule 3 of
 | a type of class `0` or `tracked`, `Type` | `.Record(.Erased(.End), 0, 1)`: no byte, and a field no byte holds |
 | a type of no constructor | `.Record(.End, 0, 1)`: no byte |
 | a tuple type, or a `type` of one constructor | `.Record` of its fields, each at its offset with its layout, with the size and the alignment of section 5 |
-| a `type` of several constructors whose parameters name no variable | `.Tagged`, `.OneWord` or `.Untagged` of the records of its constructors, or the `.Record` of the one that is built (section 5) |
+| a `type` of several constructors whose tag, fields and built constructors are decided whatever the variables (below) | `.Tagged`, `.OneWord` or `.Untagged` of the records of its constructors, or the `.Record` of the one that is built (section 5) |
 
 Conversion knows no local, so a record is laid out where the layout of each
 of its fields is known whatever the variables it names: `Vec(T)` of
@@ -3178,9 +3178,44 @@ of its fields is known whatever the variables it names: `Vec(T)` of
 laid out for every `T`. A field whose layout reads a variable, as a field of
 type `T` does, leaves the record stuck. A type names a variable in an
 argument, in a parameter of a `type`, in an element or a length, or in the
-type of a field of a tuple type. Whether a type of several constructors
-needs a tag is read by unification, which a variable may change once it has
-a value, so such a type is laid out only where its parameters name none. An
+type of a field of a tuple type.
+
+A type of several constructors asks three questions of its parameters, and
+it is laid out where each has the same answer whatever the variables they
+name:
+
+- whether two of its constructors need a tag (section 3.3). Their result
+  types are unified as 3.3 asks, with the fields of both as the only
+  unknowns: a variable of the parameters stands as it is. The answer is
+  decided where the unification clashes, where it ends with no equation
+  left open, and where the equation it stops at, with what it solved put
+  in, names no variable but the fields. An equation that names a variable
+  of the parameters and that no rule decides, as `n` against `0`, leaves the
+  type stuck: a value of the variable may decide it either way;
+- the layout of every field of every constructor, as for a record;
+- whether each constructor is built (section 5). It is decided where the type
+  of each of its fields, held at `0` or not, has a former at its head, a
+  `type`, a declared type, an array, a function type, a tuple type or a
+  sort, whose constructors no variable changes, or names no variable but the
+  fields before it. A field whose type is a type variable, an application of
+  one, or a call stuck on a variable leaves the type stuck: a value of the
+  variable may be a type of no constructor.
+
+In the first and the third question a value names a variable in every part
+of it, the indices of a `type` among them: a value of the variable may make
+two indices equal, and the unification go on past them. A function, a
+function type and a tuple type name what they were made under.
+
+`Option(Ref(T))` is one word for every `T`, and `Result(Ref(T), E)` of an
+`E` that is laid out is laid out for every `T`: the result types of their
+constructors are the same, and each field is known.
+`type (n: Nat, k: Nat) { A(x: u64): Self(n, n), B(y: u64): Self(n, 0) }`
+is stuck where `n` is a variable: at `n = 0` it has a tag, and at `n = 1`
+none. So is `type (T: Type) { A(x: 0 T), B(n: u64) }`: at a `T` of no
+constructor it is `B` alone, and elsewhere it has a tag. Where the parameters name no
+variable each answer is decided, and the type is laid out. A field in the
+program whose layout a variable gives, as `rest: Later(kept)` of `Request`
+in `driver.lus`, leaves its type stuck as it leaves a record. An
 index is erased and no layout reads it, so `layout(Pick(n))` of a `Pick`
 whose index leaves one constructor computes whatever `n` is. `layout` is
 stuck everywhere else: at a type variable, at an integer whose sign or width
@@ -5637,8 +5672,10 @@ reading amounts to, with the lemmas of the prelude:
   be known, is filled when every value of `items` is, read as `contents(items)`
   is read. It is the value a read of `c[i]` reaches, with `c` an array of
   arrays and `i` not known;
-- at a tuple type and at a `type`, a value written out is read field by
-  field, each field in the program at its type;
+- at a tuple type and at a `type` whose layout computes, a value written
+  out is read field by field, each field in the program at its type. Where
+  the layout is stuck (section 2.10), `Filled` does not compute, and only a
+  fact gives it;
 - at `Unaligned(U)`, `pack(x)` is read at `U`;
 - a fact in scope answers for what is not written: `Filled(v)` of that value,
   or of that list of cells, and `function (value: T) -> Filled(value)` of

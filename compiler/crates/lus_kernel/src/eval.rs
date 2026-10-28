@@ -200,8 +200,7 @@ impl Cache {
     /// # Called by
     ///
     /// [`placeholders`], `crate::typing::lam_type`,
-    /// `crate::typing::type_con_type`, [`crate::size::may_unify`],
-    /// `crate::arith::negation`.
+    /// `crate::typing::type_con_type`, `crate::arith::negation`.
     pub fn placeholders(&mut self, count: u32) -> Lvl {
         let first = FIRST_PLACEHOLDER.checked_add(self.placeholders);
         let next = self.placeholders.checked_add(count);
@@ -232,7 +231,8 @@ impl Cache {
 ///
 /// `crate::forms::cell_type`, `crate::forms::cut_type`,
 /// `crate::typing::ctor_type`, [`new_value`],
-/// `crate::arith::Translation::guarded_by`.
+/// `crate::arith::Translation::guarded_by`, `crate::size::unified`,
+/// `crate::size::built`.
 pub fn placeholders<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     count: u32,

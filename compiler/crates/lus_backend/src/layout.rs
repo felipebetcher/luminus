@@ -35,6 +35,15 @@ impl Target {
         }
     }
 
+    /// The constructor of `Target` in the module `std.target` that names this
+    /// machine (`lang.md` 6).
+    pub fn constructor(self) -> &'static str {
+        match self {
+            Target::Arm64Apple => "Arm64Apple",
+            Target::X8664Linux => "X86_64Linux",
+        }
+    }
+
     /// The target this compiler runs on, or `None` when it is neither of the
     /// two.
     pub fn host() -> Option<Target> {

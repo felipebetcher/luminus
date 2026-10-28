@@ -18,7 +18,7 @@ use lus_core::term::{SortClass, Unfold};
 use lus_decide::omega::{Decision, decide};
 use lus_kernel::arith::problem_of;
 use lus_kernel::eval::eval;
-use lus_kernel::size::{Layout, laid, no_byte};
+use lus_kernel::size::{Laid, Layout, closed_laid, laid, no_byte};
 use lus_kernel::typing::{Context, Local};
 use lus_kernel::value::Env;
 use lus_kernel::{Kernel, Refusal};
@@ -634,6 +634,24 @@ impl Machine {
 
     fn laid(&self, ty: TermId) -> Option<(u64, u64)> {
         self.laid_under(&[], ty)
+    }
+
+    /// The layout `layout(ty)` computes to in conversion, which knows no
+    /// local: `ty` is read under locals of the types `scope`, each closed,
+    /// and laid out under none.
+    fn closed_under(&self, scope: &[TermId], ty: TermId) -> Option<Laid> {
+        let info = self.fx.info();
+        let mut kernel = Kernel::new(&self.fx.b.store, &self.fx.b.signature, &info);
+        let mut cx = Context::new();
+        for &local in scope {
+            let ty = eval(&mut kernel, cx.env(), local).unwrap_or_else(|no| panic!("{no:?}"));
+            cx = cx.push(Local {
+                ty,
+                definition: None,
+            });
+        }
+        let found = eval(&mut kernel, cx.env(), ty).and_then(|ty| closed_laid(&mut kernel, &ty));
+        found.unwrap_or_else(|refusal| panic!("the layout refused with {refusal:?}"))
     }
 
     /// The problem the kernel reads `Eq(Nat, measured, number)` as, under
@@ -1252,4 +1270,150 @@ fn a_constructor_that_holds_a_type_of_no_constructor_is_never_built() {
     );
     let either = m.fx.b.type_con(ty);
     assert_eq!(m.laid(either), Some((16, 8)));
+}
+
+// ---- a type of several constructors over a variable (`lang.md` 2.10) ---------------
+
+/// The size and the alignment of a layout.
+fn numbers(laid: &Laid) -> (u64, u64) {
+    let Layout { size, align } = laid.numbers();
+    let number = |n: num_bigint::BigUint| {
+        u64::try_from(n).unwrap_or_else(|_| panic!("a layout past 64 bits"))
+    };
+    (number(size), number(align))
+}
+
+/// `Option = type (T: * Type) { None, Some(value: T) }`.
+fn option(m: &mut Machine) -> TypeConId {
+    let many = m.fx.b.sort_of(SortClass::Many);
+    let t = m.fx.erased("T", many);
+    let option = m.fx.b.declare_type("Option", &[t], &[]);
+    let _ = m.fx.b.declare_ctor(option, "None", &[], &[]);
+    let t = m.fx.var(0);
+    let value = m.fx.many("value", t);
+    let _ = m.fx.b.declare_ctor(option, "Some", &[value], &[]);
+    option
+}
+
+#[test]
+fn an_option_of_an_address_is_one_word_whatever_it_points_to() {
+    // Under `T: * Type`, `Option(Ref(T))`: the result types of `None` and
+    // `Some` are the same, and the field is an address whatever `T` is.
+    let mut m = Machine::new();
+    let option = option(&mut m);
+    let many = m.fx.b.sort_of(SortClass::Many);
+    let scope = [many];
+    let t = m.fx.var(0);
+    let at = m.reference(t);
+    let maybe = m.fx.type_app(option, &[at]);
+    let found = m.closed_under(&scope, maybe);
+    assert!(matches!(found, Some(Laid::OneWord { .. })), "{found:?}");
+    assert_eq!(found.as_ref().map(numbers), Some((8, 8)));
+    assert_eq!(m.laid_under(&scope, maybe), Some((8, 8)));
+    // And `size(Option(Ref(T)))` is `8` in conversion.
+    let measured = m.fx.call(m.size, &[maybe]);
+    let eight = m.fx.lit(8);
+    assert!(converts(&mut m, &scope, measured, eight));
+    // `Option(T)` is stuck: the layout of its field is not known.
+    let t = m.fx.var(0);
+    let open = m.fx.type_app(option, &[t]);
+    assert!(m.closed_under(&scope, open).is_none());
+}
+
+#[test]
+fn a_tag_that_a_variable_decides_leaves_the_type_stuck() {
+    // `Two = type (n: Nat, k: Nat) { A(x: u64): Self(n, n), B(y: u64):
+    // Self(n, 0) }`, with `k` an index: the result types meet at `n`
+    // against `0`, which a value of `n` decides either way.
+    let mut m = Machine::new();
+    let nat = m.fx.nat_ty();
+    let n = m.fx.erased("n", nat);
+    let nat = m.fx.nat_ty();
+    let k = m.fx.erased("k", nat);
+    let two = m.fx.b.declare_type("Two", &[n], &[k]);
+    let word = m.unsigned(3);
+    let x = m.fx.many("x", word);
+    let n_in_a = m.fx.var(1);
+    let _ = m.fx.b.declare_ctor(two, "A", &[x], &[n_in_a]);
+    let word = m.unsigned(3);
+    let y = m.fx.many("y", word);
+    let zero = m.fx.lit(0);
+    let _ = m.fx.b.declare_ctor(two, "B", &[y], &[zero]);
+    // Under `n: Nat`, `Two(n, n)` has no layout, in conversion or under the
+    // local.
+    let nat = m.fx.nat_ty();
+    let scope = [nat];
+    let n = m.fx.var(0);
+    let open = m.fx.type_app(two, &[n, n]);
+    assert!(m.closed_under(&scope, open).is_none());
+    assert_eq!(m.laid_under(&scope, open), None);
+    // At `n = 0` the two meet and take a tag; at `n = 1` they clash.
+    let zero = m.fx.lit(0);
+    let at_zero = m.fx.type_app(two, &[zero, zero]);
+    assert_eq!(
+        m.closed_under(&[], at_zero).as_ref().map(numbers),
+        Some((16, 8))
+    );
+    assert_eq!(m.laid(at_zero), Some((16, 8)));
+    let one = m.fx.lit(1);
+    let at_one = m.fx.type_app(two, &[one, one]);
+    assert_eq!(
+        m.closed_under(&[], at_one).as_ref().map(numbers),
+        Some((8, 8))
+    );
+    assert_eq!(m.laid(at_one), Some((8, 8)));
+}
+
+#[test]
+fn a_field_of_a_type_variable_leaves_whether_it_is_built_stuck() {
+    // `W = type (T: Type) { A(x: 0 T), B(n: u64) }`: at a `T` of no
+    // constructor `A` is never built and `W(T)` is `B` alone; at any other
+    // it has a tag.
+    let mut m = Machine::new();
+    let sort = m.fx.sort();
+    let t = m.fx.erased("T", sort);
+    let w = m.fx.b.declare_type("W", &[t], &[]);
+    let t = m.fx.var(0);
+    let x = m.fx.marked(Mark::Erased, "x", t);
+    let _ = m.fx.b.declare_ctor(w, "A", &[x], &[]);
+    let word = m.unsigned(3);
+    let n = m.fx.many("n", word);
+    let _ = m.fx.b.declare_ctor(w, "B", &[n], &[]);
+    // Under `T: Type`, `W(T)` has no layout.
+    let sort = m.fx.sort();
+    let scope = [sort];
+    let t = m.fx.var(0);
+    let open = m.fx.type_app(w, &[t]);
+    assert!(m.closed_under(&scope, open).is_none());
+    assert_eq!(m.laid_under(&scope, open), None);
+    // At a closed type with a constructor, a tag then a word.
+    let tok = plain_type(&mut m.fx, "Tok", &[&[]]);
+    let tok = m.fx.b.type_con(tok);
+    let at_tok = m.fx.type_app(w, &[tok]);
+    assert_eq!(
+        m.closed_under(&[], at_tok).as_ref().map(numbers),
+        Some((16, 8))
+    );
+    assert_eq!(m.laid(at_tok), Some((16, 8)));
+    // At a type of no constructor, `B` alone.
+    let none = plain_type(&mut m.fx, "None", &[]);
+    let none = m.fx.b.type_con(none);
+    let at_none = m.fx.type_app(w, &[none]);
+    assert_eq!(
+        m.closed_under(&[], at_none).as_ref().map(numbers),
+        Some((8, 8))
+    );
+    // A field whose type names a variable under a former is decided: under
+    // `T: * Type`, `Option(Ref(T))` laid out above has `Some(value: Ref(T))`,
+    // and `Option(Option(Ref(T)))` has a tag whatever `T` is.
+    let option = option(&mut m);
+    let many = m.fx.b.sort_of(SortClass::Many);
+    let t = m.fx.var(0);
+    let at = m.reference(t);
+    let inner = m.fx.type_app(option, &[at]);
+    let outer = m.fx.type_app(option, &[inner]);
+    assert_eq!(
+        m.closed_under(&[many], outer).as_ref().map(numbers),
+        Some((16, 8))
+    );
 }
