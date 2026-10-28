@@ -321,6 +321,31 @@ pub StepOf = function (
     )
 };
 
+// ---- Machines --------------------------------------------------------------
+// What the checker makes of an async function, the value of its name
+// (lang.md 2.5): its states, what it asks of the driver beside what every step
+// gets (nothing yet), the type of its result at the state it started with, the
+// cell it runs in, what it waits on in each state, and its step. Each is over
+// the driver's `Later`, which the body never names: a state holds a value of
+// it only erased, behind `hold`, which the driver gives where its `Later` is
+// known. A `Machine` is a key or nothing, as an `Allocator` is.
+
+pub Machine = * type {
+    pub Machine(
+        State: function (Later: function (kept: 0 Leaf) -> 1 Type) -> Type,
+        Needs: tracked Type,
+        Output: function (Later: function (kept: 0 Leaf) -> 1 Type) -> function (state: State(Later)) -> Type,
+        Cell: function (Later: function (kept: 0 Leaf) -> 1 Type) -> function (first: 0 State(Later)) -> Type,
+        Asks: 0 function (Later: function (kept: 0 Leaf) -> 1 Type, state: State(Later)) -> Option(Request(Later)),
+        step: function (
+            Block: function (thread: ThreadId) -> tracked Type,
+            Later: function (kept: 0 Leaf) -> 1 Type,
+            hold: function (kept: 0 Leaf, rest: 0 Later(kept)) -> (get: 0 function (u: Unit) -> Later(kept), same: Eq(get(.Unit), rest)),
+            first: 0 State(Later),
+        ) -> StepOf(Block, Output(Later), first, function (state) { Asks(state, Later = Later) }),
+    ),
+};
+
 // ---- Rights ----------------------------------------------------------------
 // The right to use an instance is a piece of a ghost state over its name: a
 // part of the whole, which a handle holds. Sharing a handle cuts its part in
