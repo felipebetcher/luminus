@@ -353,3 +353,48 @@ holds even with the names bound outside the moves of the statement. Two
 ways out:
 - the moves write their terms with names off, as the deciders do;
 - or the moves keep no term past the scope it was written in.
+
+## Measured by instructions, peak and counts (`release`, one run)
+
+At fb3b49c1, which 78e887dd restores. The ratio is to the point before;
+linear is 2.0 for twice the events and 1.5 for 1.5 times.
+
+`exact` (the written trace):
+
+| n    | instructions   | ratio | peak MB | ratio | statements | token requests | candidates | unfoldings |
+| ---- | -------------- | ----- | ------- | ----- | ---------- | -------------- | ---------- | ---------- |
+| 200  | 2,025,108,415  |       | 55      |       | 1908       | 246            | 455        | 38317      |
+| 400  | 2,995,959,667  | 1.48  | 116     | 2.11  | 2108       | 446            | 855        | 39917      |
+| 800  | 6,783,084,217  | 2.26  | 346     | 2.98  | 2508       | 846            | 1655       | 43117      |
+| 1200 | 13,137,181,261 | 1.94  | 736     | 2.13  | 2908       | 1246           | 2455       | 46317      |
+
+`count` (`Count(.Succ(n))`):
+
+| n    | instructions   | ratio | peak MB | ratio | token requests | candidates | unfoldings |
+| ---- | -------------- | ----- | ------- | ----- | -------------- | ---------- | ---------- |
+| 200  | 1,493,220,430  |       | 44      |       | 208            | 401        | 25738      |
+| 400  | 2,929,974,092  | 1.96  | 103     | 2.34  | 408            | 801        | 26138      |
+| 800  | 8,589,338,668  | 2.93  | 335     | 3.25  | 808            | 1601       | 26938      |
+| 1200 | 18,071,773,898 | 2.10  | 725     | 2.16  | 1208           | 2401       | 27738      |
+
+`push` (N pushes onto a `Vec`): 200 is 93,513,850,049 instructions and
+733 MB, with 2944 token requests, 6147 candidates, 479 goals and 418
+scopes read. 400, 800 and 1200 stop at LUS9002.
+
+Every count grows by a constant per event; goals and scopes read do not
+grow on `exact` and `count`. So no routine is called more often than the
+events. Each call costs more as the body grows: the token search reads
+every local, every checkpoint copies the uses and the other tables, and
+every meta abstracts over every local. Peak memory grows faster than the
+events, so something keeps O(scope) per statement alive. The first
+suspect is the shared table of names: a checkpoint shares it, and the next
+`set_name` copies it.
+
+The access content named (43c34424, reverted by 78e887dd): `exact` and
+`count` the same; `push` 3 is 8.8e9 instructions, and `push` 50 is 5.45e12
+instructions and 11.7 GB. A hole receives every name as the definition of
+its binder, written out in full (`hypotheses::refinements`). Written with
+the names before it, each would be one step, but a hole runs with names
+off from outside (`Ctx::hole`, `ask_quietly`, `decide_holes_in`).
+Undecided: hole decisions have to read names as definitions over the names
+before them, and stop writing values out.
