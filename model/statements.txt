@@ -103,7 +103,7 @@ invariants/weak.v vlwp_rel_revert_view_at 5eff7c84b8eb0110
 layout.v Array 9bef54eb80cc6100
 layout.v pieces a6c5e3219146e316
 machine.v copy_spec ceacd6f053ffd020
-numbers.v address_offset_0 ce52f0d60588d78d
+numbers.v address_offset 478ba490fa5c556a
 numbers.v address_spec 57dc20b8d26660de
 numbers.v align_word_spec ea2fec8fb58d8404
 numbers.v eq_ref_spec b4f6a621cee6d2d4

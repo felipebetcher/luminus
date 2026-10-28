@@ -412,14 +412,21 @@ pub extern address: function (T: Type, at: Ref(T)) -> u64;
 pub extern address_retype: function (T: Type, U: Type, at: Ref(T), fits: Le(size(U), size(T)))
     -> Eq(address(at = retype(at, U = U, fits = fits)), address(at));
 
-// The range of the first `k` cells of an array starts where the array does:
-// at offset 0 a range has the number of the array, whatever its count. It
-// is the arithmetic of offsets at 0, as `offset_whole` is at the whole count,
-// and only the number is said, since the two addresses are of two types. A
-// cut gives that range, so an allocator that carves a cell from the front of
-// a part of its block knows the cell's number, and so its alignment.
-pub extern address_offset_zero: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), k: Nat, within: Le(k, n))
-    -> Eq(address(at = at_offset(at, 0, count = k)), address(at));
+// A range of an array starts `i` cells after the array: its number is the
+// array's and `i` times the size of a cell, whatever its count. It is the
+// arithmetic of offsets on numbers, as `offset_of_offset` is on addresses,
+// and only the number is said, since the two addresses are of two types.
+// `within` keeps the range inside the array, so the sum is below 2^64. An
+// allocator that carves cells from one block knows each cell's number, so
+// its alignment, and that two cells at two offsets are two addresses.
+pub extern address_offset: function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    i: Nat,
+    k: Nat,
+    within: Le(add(i, k), n),
+) -> Eq(nat(address(at = at_offset(at, i, count = k))), add(nat(address(at)), mul(i, size(T))));
 
 // `a == b` on two addresses: one comparison of their numbers. Two addresses of
 // two allocations are never equal, whatever their numbers, so it decides

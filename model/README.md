@@ -234,7 +234,7 @@ no larger than a range of one, holds (`cell_fits`).
 | `retype_retype` | fact | `retype_retype` | `std/memory.v` | same | `first`, `second`, `both` |
 | `address` | instruction | `address_spec`, with `addr` | `numbers.v` | same | |
 | `address_retype` | fact | `address_retype` | `std/memory.v` | same | `fits` |
-| `address_offset_zero` | fact | `address_offset_0` | `numbers.v` | same | `within` |
+| `address_offset` | fact | `address_offset` | `numbers.v` | same | `within` |
 | `size_word` | instruction | `size_word_spec`, with `ty_size` | `numbers.v` | the size is below `2^64`, which the backend checks at the instance | |
 | `align_word` | instruction | `align_word_spec`, with `ty_align` | `numbers.v` | same | |
 | `eq_ref` | instruction | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | same | |

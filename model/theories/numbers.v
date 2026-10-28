@@ -53,10 +53,11 @@ Section numbers.
     Φ #(Z.of_nat (ty_align T)) ⊢ vlwp tid E #(Z.of_nat (ty_align T)) Φ.
   Proof. iIntros "H". iApply (vlwp_value _ _ _ (LitV _)). iExact "H". Qed.
 
-  (** [address_offset_zero]: the range of the first cells of an array is at
-      the address of the array, so it has its number, at any count. *)
-  Lemma address_offset_0 T l : addr (at_offset T l 0) = addr l.
-  Proof. by rewrite at_offset_0. Qed.
+  (** [address_offset]: the range that starts at the cell [from] of an
+      array is [from] cells after the array, at any count. *)
+  Lemma address_offset T l from :
+    addr (at_offset T l from) = (addr l + Z.of_nat (from * ty_size T))%Z.
+  Proof. by rewrite /at_offset addr_shift. Qed.
 
   (** [with_address]: the address of the same allocation whose number is
       [a]. The signature asks that [a] is not zero. The premise is not
