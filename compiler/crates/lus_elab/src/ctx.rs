@@ -320,6 +320,22 @@ pub struct Counts {
     pub sites: u64,
 }
 
+/// The decision of the holes left at the end of a definition, each try
+/// counted.
+struct AtEnd<'a, 'b>(&'a mut Decide<'b>);
+
+impl HoleSolver for AtEnd<'_, '_> {
+    fn solve(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        meta: MetaId,
+    ) -> Result<bool, lus_core::error::CoreError> {
+        lus_core::eval::Decisions::one(&cx.decisions().holes_at_end);
+        self.0.solve(cx, levels, meta)
+    }
+}
+
 /// One name in scope.
 ///
 /// # Invariants
@@ -5156,7 +5172,7 @@ impl<'s> Ctx<'s> {
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads);
-        let ended = unifier.decide(cx, levels, &mut holes);
+        let ended = unifier.decide(cx, levels, &mut AtEnd(&mut holes));
         // A hole that was not decided leaves its metavariable unsolved, so the
         // unifier answers `Unsolved` for the very hole that has a better error
         // of its own (`lang.md` section 3). The hole's error wins.

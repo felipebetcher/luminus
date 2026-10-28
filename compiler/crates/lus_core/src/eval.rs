@@ -51,6 +51,34 @@ pub struct DefStamp {
     number: u64,
 }
 
+/// The work the decisions of holes did, counted so that `--timings` reads a
+/// change to the checker as fewer of something. Cells, so a decision counts
+/// through `&Cx`.
+#[derive(Default)]
+pub struct Decisions {
+    /// Holes decided at the end of a definition, each try of one.
+    pub holes_at_end: Cell<u64>,
+    /// Hypotheses read into a problem of arithmetic (`lang.md` 3.1).
+    pub hypotheses_read: Cell<u64>,
+    /// Atoms of such a problem compared by conversion, to find whether one
+    /// was named before.
+    pub atoms_compared: Cell<u64>,
+    /// Goals read again under every hypothesis in scope, after the
+    /// hypotheses their atoms reach did not decide them.
+    pub whole_scopes: Cell<u64>,
+}
+
+impl Decisions {
+    /// Adds one to a count.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn one(count: &Cell<u64>) {
+        count.set(count.get().saturating_add(1));
+    }
+}
+
 /// The value each name stands for, by the level of its variable and by
 /// the identity of the value (`lang.md` 4.2). The values are kept, so an
 /// identity is never that of another value while it is here.
@@ -203,6 +231,8 @@ pub struct Cx {
     spares: crate::value::Spares,
     /// The pairs of terms found not to convert lately.
     apart: RefCell<crate::conv::Apart>,
+    /// The work of the decisions of holes, counted.
+    decisions: Decisions,
 }
 
 impl Cx {
@@ -234,6 +264,7 @@ impl Cx {
             quoted: crate::quote::Quoted::default(),
             spares: crate::value::Spares::default(),
             apart: RefCell::new(crate::conv::Apart::default()),
+            decisions: Decisions::default(),
         }
     }
 
@@ -774,6 +805,15 @@ impl Cx {
     /// and `--timings` will report it.
     pub fn forces(&self) -> u64 {
         self.forces.get()
+    }
+
+    /// The work of the decisions of holes, counted.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    pub fn decisions(&self) -> &Decisions {
+        &self.decisions
     }
 
     /// Counts one unfolding.

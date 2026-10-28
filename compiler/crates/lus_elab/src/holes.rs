@@ -57,7 +57,8 @@ use lus_core::conv::{Conv, ConvAt, ConvMode, NoSolving, convert, full_cells};
 use lus_core::depth::{NoMask, Reach, depth_of, no_mask, no_mask_of, reaches};
 use lus_core::error::CoreError;
 use lus_core::eval::{
-    Cx, SavedDefs, Unfolding, close_body, eval_at, force, force_at_with, open_telescope, project,
+    Cx, Decisions, SavedDefs, Unfolding, close_body, eval_at, force, force_at_with, open_telescope,
+    project,
 };
 use lus_core::filled::{Filled, Why as FilledWhy, filled, filled_of, known_of};
 use lus_core::ids::{
@@ -352,6 +353,10 @@ pub struct Decide<'a> {
     binders: RefCell<Option<Binders>>,
     /// The unknowns of the measures the checker is still searching.
     measures: Vec<MetaId>,
+    /// True while a goal is decided under the facts its variables reach
+    /// ([`Decide::ring`]): what is read of those facts is kept with that
+    /// scope alone, and never for the holes after it.
+    ringed: Cell<bool>,
 }
 
 /// The binders of a goal with their types, as the first stage of its
@@ -534,6 +539,7 @@ impl<'a> Decide<'a> {
             tries,
             stages: Stages::Both,
             binders: RefCell::new(None),
+            ringed: Cell::new(false),
             measures: Vec::new(),
         }
     }
@@ -790,7 +796,9 @@ impl Decide<'_> {
     /// the count of solutions and the rewrites of the store, so any solution or
     /// rewrite in between drops it and the scope is read again. Then come the steps
     /// of the contents and of the constructors ([`Decide::content_steps`],
-    /// [`Decide::constructor_steps`]) and one procedure for the kind of goal. For
+    /// [`Decide::constructor_steps`]) and one procedure for the kind of goal,
+    /// first under the facts the goal reaches ([`Decide::rings`]) and under
+    /// every fact only where those do not prove it. For
     /// arithmetic that is one translation of all the facts into a problem
     /// ([`lus_core::arith::translate::translate_kept`]) and one search
     /// ([`lus_decide::omega::decide_within`]) bounded by the budget; a goal that the
@@ -1396,6 +1404,34 @@ impl Decide<'_> {
                 }
             }
         }
+        // The goal is decided first under the facts its variables reach.
+        // More facts prove whatever fewer prove, so a proof found there is
+        // a proof under the scope; a goal it does not prove is decided under
+        // every fact, and its answer is that one (`lang.md` 3.1).
+        let rings = self.rings(cx, &scope)?;
+        let ringed_first = !rings.is_empty();
+        for mut ringed in rings {
+            let left = cx.work_left();
+            self.ringed.set(true);
+            let made = self.run_in(
+                cx,
+                levels,
+                closed,
+                parts,
+                site,
+                (&mut ringed, None, goal.clone(), hypotheses.clone()),
+            );
+            self.ringed.set(false);
+            if let Ok((Some(value), hole)) = made
+                && cx.work_left() > 0
+            {
+                return Ok((Some(value), hole));
+            }
+            cx.set_work(left);
+        }
+        if ringed_first {
+            Decisions::one(&cx.decisions().whole_scopes);
+        }
         let made = self.run_in(
             cx,
             levels,
@@ -1418,6 +1454,129 @@ impl Decide<'_> {
             ready.reading = scope.reading.clone();
         }
         made
+    }
+
+    /// The scopes a goal is decided under before the whole of its scope,
+    /// smallest first: the facts that mention a variable of the goal, then
+    /// every fact the goal reaches through a chain of facts that share a
+    /// variable. A definition in force is an equation between its variable
+    /// and those its value mentions, and is a link of such a chain. The
+    /// parameters of the goal are in each. Only a scope with more facts
+    /// than the one before and fewer than the whole is given; a goal that
+    /// mentions no variable, such as `Empty`, is given none.
+    ///
+    /// # Cost
+    ///
+    /// One quote and one walk of the goal, of each definition in force, and
+    /// of the type of each fact of the scope, written with the names in
+    /// force; then one pass over the facts for each step of the chains.
+    ///
+    /// # Invariants
+    ///
+    /// The facts of each are those of `scope`, in its order, and what was
+    /// read of its whole list is not in the copy.
+    ///
+    /// # Called by
+    ///
+    /// [`Decide::run`].
+    fn rings(&self, cx: &mut Cx, scope: &Scope) -> Result<Vec<Scope>, CoreError> {
+        let depth = scope.depth;
+        let goal = quote(cx, depth, &scope.goal, QuoteMode::Folded)?;
+        let mut reached = levels_named(cx, depth, goal)?;
+        if reached.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Each link is the set of variables one fact or one definition
+        // mentions; a definition mentions its own variable too.
+        let defs: Vec<Lvl> = cx.defs_in_force().map(|(level, _)| level).collect();
+        let mut links = Vec::with_capacity(defs.len());
+        for level in defs {
+            let Some(value) = cx.def(level).cloned() else {
+                continue;
+            };
+            let written = quote(cx, depth, &value, QuoteMode::Folded)?;
+            let mut named = levels_named(cx, depth, written)?;
+            named.insert(level);
+            links.push(named);
+        }
+        let mut of_facts = Vec::with_capacity(scope.held);
+        for fact in scope.facts.iter().take(scope.held) {
+            let written = quote(cx, depth, &fact.ty, QuoteMode::Folded)?;
+            of_facts.push(levels_named(cx, depth, written)?);
+        }
+        let meets = |named: &BTreeSet<Lvl>, reached: &BTreeSet<Lvl>| {
+            named.iter().any(|level| reached.contains(level))
+        };
+        // The definitions are read through first: they are what the goal
+        // is in the branch, and no fact.
+        let through_defs = |reached: &mut BTreeSet<Lvl>| loop {
+            let before = reached.len();
+            for named in &links {
+                if meets(named, reached) {
+                    reached.extend(named.iter().copied());
+                }
+            }
+            if reached.len() == before {
+                break;
+            }
+        };
+        through_defs(&mut reached);
+        let one_ring: Vec<bool> = of_facts
+            .iter()
+            .map(|named| meets(named, &reached))
+            .collect();
+        let mut chained = one_ring.clone();
+        loop {
+            let before = reached.len();
+            for (at, named) in of_facts.iter().enumerate() {
+                if chained.get(at) == Some(&true) {
+                    reached.extend(named.iter().copied());
+                }
+            }
+            through_defs(&mut reached);
+            for (at, named) in of_facts.iter().enumerate() {
+                if meets(named, &reached)
+                    && let Some(kept) = chained.get_mut(at)
+                {
+                    *kept = true;
+                }
+            }
+            if reached.len() == before {
+                break;
+            }
+        }
+        let mut made = Vec::new();
+        let mut last = 0;
+        for keep in [one_ring, chained] {
+            let count = keep.iter().filter(|kept| **kept).count();
+            if count == 0 || count <= last || count == scope.held {
+                continue;
+            }
+            last = count;
+            made.push(self.ringed_scope(scope, &keep));
+        }
+        Ok(made)
+    }
+
+    /// A copy of `scope` with the facts of its own that `keep` says and
+    /// every parameter of the goal, and nothing read of its facts.
+    fn ringed_scope(&self, scope: &Scope, keep: &[bool]) -> Scope {
+        let facts: Vec<Fact> = scope
+            .facts
+            .iter()
+            .enumerate()
+            .filter(|(at, _)| *at >= scope.held || keep.get(*at) == Some(&true))
+            .map(|(_, fact)| fact.clone())
+            .collect();
+        let held = keep.iter().filter(|kept| **kept).count();
+        let ringed = Scope {
+            facts,
+            held,
+            notes: RefCell::new(Vec::new()),
+            ..scope.clone()
+        };
+        ringed.read_again();
+        ringed
     }
 
     /// The first stage of a decision (see [`Stages`]): the goal under the
@@ -2020,7 +2179,7 @@ impl Decide<'_> {
         facts: &Facts,
     ) -> Result<Result<Translated, NotInFragment>, CoreError> {
         let read = read_of(scope, facts);
-        let Some(reads) = self.kept(cx) else {
+        let Some(reads) = self.kept(cx).filter(|_| !self.ringed.get()) else {
             return self.translate_in_scope(cx, levels, scope, goal, &read);
         };
         // A hypothesis is known by its local and by the term of its proof,

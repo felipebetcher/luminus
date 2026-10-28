@@ -342,6 +342,7 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
 /// of something.
 fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx) {
     let counts = ctx.counts();
+    let decisions = ctx.cx().decisions();
     let lines = [
         ("statements", counts.statements),
         ("moves", counts.moves),
@@ -352,6 +353,13 @@ fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx) {
         ("goals asked", counts.asks),
         ("goals remembered", counts.asks_remembered),
         ("scopes read", counts.sites),
+        ("holes decided at the end", decisions.holes_at_end.get()),
+        ("hypotheses read", decisions.hypotheses_read.get()),
+        ("atoms compared", decisions.atoms_compared.get()),
+        (
+            "goals read under every hypothesis",
+            decisions.whole_scopes.get(),
+        ),
         ("unfoldings", ctx.cx().forces()),
     ];
     for (name, count) in lines {

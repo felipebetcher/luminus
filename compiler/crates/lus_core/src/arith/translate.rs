@@ -46,7 +46,7 @@
 //! anything. A metavariable that is still unsolved therefore stands for a
 //! number nobody knows yet, which is an atom like any other.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::arith::certificate::{Certificate, EndAt, FactRef};
 use crate::arith::linear::{BigInt, Linear, Unknown, gcd};
@@ -55,7 +55,8 @@ use crate::arith::rational::Rational;
 use crate::conv::converts_unsolved;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
-    Cx, Unfolding, apply_at, close_body, force_at, force_at_with, global_value, open_telescope,
+    Cx, Decisions, Unfolding, apply_at, close_body, force_at, force_at_with, global_value,
+    open_telescope,
 };
 use crate::ids::{GlobalId, Lvl, TermId};
 use crate::integer::{IntegerType, Sign, Width, nat_at, sign_at, width_at};
@@ -65,7 +66,7 @@ use crate::nat::BigUint;
 use crate::quote::{QuoteMode, quote};
 use crate::signature::Builtins;
 use crate::strict::variables_named;
-use crate::value::{Args, Elim, Head, UnfoldHead, Value};
+use crate::value::{Args, Elim, Head, Identity, UnfoldHead, Value};
 
 /// A goal and its hypotheses read as a problem, with what the reading stands
 /// for.
@@ -698,6 +699,9 @@ struct Translation<'a> {
     marks: Vec<Mark>,
     /// The bound an unknown had before a later hypothesis narrowed it.
     narrowed: Vec<(usize, Option<Width>)>,
+    /// The first unknown of each kind and each list of arguments, by the
+    /// identities of the arguments. The values are those `named` keeps.
+    by_identity: HashMap<(Kind, Vec<Identity>), usize>,
 }
 
 impl<'a> Translation<'a> {
@@ -717,6 +721,7 @@ impl<'a> Translation<'a> {
             levels,
             marks: Vec::new(),
             narrowed: Vec::new(),
+            by_identity: HashMap::new(),
         }
     }
 
@@ -745,7 +750,25 @@ impl<'a> Translation<'a> {
         run.guarded_from = kept.guarded_from;
         run.marks = kept.marks;
         run.narrowed = kept.narrowed;
+        for at in 0..run.named.len() {
+            run.know(at);
+        }
         run
+    }
+
+    /// Enters the unknown at `at` in [`Translation::by_identity`], where no
+    /// unknown before it holds its key.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one read of the identity of each argument and one hash.
+    fn know(&mut self, at: usize) {
+        let Some(named) = self.named.get(at) else {
+            return;
+        };
+        if let Some(key) = identities(&named.args) {
+            self.by_identity.entry((named.kind, key)).or_insert(at);
+        }
     }
 
     /// The reading so far, to go on from.
@@ -830,6 +853,7 @@ impl<'a> Translation<'a> {
                 narrowed: self.narrowed.len(),
             });
             let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
+            Decisions::one(&cx.decisions().hypotheses_read);
             let Some(read) = self.read_prop(cx, ty)? else {
                 // A function type from one goal form to another is a
                 // guarded fact (`lang.md` 3.1). A local of any other type
@@ -1615,6 +1639,76 @@ impl<'a> Translation<'a> {
         args: &[Value],
         value: Value,
     ) -> Result<(Unknown, bool), CoreError> {
+        let Some(at) = self.named_before(cx, kind, args)? else {
+            let at = self.named.len();
+            let bounded = match kind {
+                Kind::Atom => self.nat_width(cx, &value)?,
+                _ => None,
+            };
+            self.named.push(Named {
+                kind,
+                args: args.to_vec(),
+                value,
+                bounded,
+            });
+            self.know(at);
+            let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
+            return Ok((Unknown(at), true));
+        };
+        let bounded = match kind {
+            Kind::Atom => self.nat_width(cx, &value)?,
+            _ => None,
+        };
+        if let Some(named) = self.named.get_mut(at) {
+            self.narrowed.push((at, named.bounded));
+            named.bounded = match (named.bounded, bounded) {
+                (Some(one), Some(other)) => Some(one.min(other)),
+                (one, other) => one.or(other),
+            };
+        }
+        let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
+        Ok((Unknown(at), false))
+    }
+
+    /// The first unknown of this kind whose arguments are convertible to
+    /// `args`. Arguments that are the very values of one named before are
+    /// found by their identities; only a list the table does not hold is
+    /// compared with each unknown before it.
+    ///
+    /// # Cost
+    ///
+    /// One hash where the table finds the arguments. Otherwise one
+    /// conversion of the arguments with those of each unknown of the same
+    /// kind and length, two for a product.
+    ///
+    /// # Invariants
+    ///
+    /// An unknown the table gives is the one the comparisons would give: an
+    /// unknown is only named where no unknown before it converts with it, so
+    /// none before the one with the same values does.
+    ///
+    /// # Called by
+    ///
+    /// [`Translation::name`].
+    fn named_before(
+        &mut self,
+        cx: &mut Cx,
+        kind: Kind,
+        args: &[Value],
+    ) -> Result<Option<usize>, CoreError> {
+        if let Some(mut key) = identities(args) {
+            if let Some(at) = self.by_identity.get(&(kind, key.clone())) {
+                return Ok(Some(*at));
+            }
+            // A product does not depend on the order of its two parts
+            // (`lang.md` 3.1).
+            if kind == Kind::Product {
+                key.reverse();
+                if let Some(at) = self.by_identity.get(&(kind, key)) {
+                    return Ok(Some(*at));
+                }
+            }
+        }
         for at in 0..self.named.len() {
             let Some(named) = self.named.get(at) else {
                 break;
@@ -1623,8 +1717,8 @@ impl<'a> Translation<'a> {
                 continue;
             }
             let mut theirs = named.args.clone();
+            Decisions::one(&cx.decisions().atoms_compared);
             let mut same = self.all_convertible(cx, args, &theirs)?;
-            // A product does not depend on the order of its two parts:
             // `part_of(p, q)` and `part_of(q, p)` are one unknown
             // (`lang.md` 3.1).
             if !same && kind == Kind::Product {
@@ -1632,33 +1726,10 @@ impl<'a> Translation<'a> {
                 same = self.all_convertible(cx, args, &theirs)?;
             }
             if same {
-                let bounded = match kind {
-                    Kind::Atom => self.nat_width(cx, &value)?,
-                    _ => None,
-                };
-                if let Some(named) = self.named.get_mut(at) {
-                    self.narrowed.push((at, named.bounded));
-                    named.bounded = match (named.bounded, bounded) {
-                        (Some(one), Some(other)) => Some(one.min(other)),
-                        (one, other) => one.or(other),
-                    };
-                }
-                let at = u32::try_from(at).map_err(|_| CoreError::TooDeep)?;
-                return Ok((Unknown(at), false));
+                return Ok(Some(at));
             }
         }
-        let at = u32::try_from(self.named.len()).map_err(|_| CoreError::TooDeep)?;
-        let bounded = match kind {
-            Kind::Atom => self.nat_width(cx, &value)?,
-            _ => None,
-        };
-        self.named.push(Named {
-            kind,
-            args: args.to_vec(),
-            value,
-            bounded,
-        });
-        Ok((Unknown(at), true))
+        Ok(None)
     }
 
     /// The term for a value that stands for an integer of either sign, and
@@ -2840,6 +2911,37 @@ fn shifted(term: &Linear, by: i64) -> Linear {
 /// An index of the problem as a number.
 fn count(index: usize) -> Result<u32, CoreError> {
     u32::try_from(index).map_err(|_| CoreError::TooDeep)
+}
+
+/// The identities of a list of arguments, each the identity of its value or,
+/// for a variable, a global or a constructor alone, what it is: `None`
+/// where one argument has neither, and is compared by conversion.
+///
+/// # Cost
+///
+/// Constant for each argument: it reads its tag and its shared parts one
+/// level down.
+///
+/// # Called by
+///
+/// `Translation::know`, `Translation::named_before`.
+fn identities(args: &[Value]) -> Option<Vec<Identity>> {
+    args.iter()
+        .map(|arg| {
+            arg.identity().or(match arg {
+                Value::Rigid(Head::Var(level), spine) if spine.is_empty() => {
+                    Some([usize::MAX, level.0 as usize, 0, 0, 0, 0])
+                }
+                Value::Rigid(Head::Global(id), spine) if spine.is_empty() => {
+                    Some([usize::MAX - 1, id.index() as usize, 0, 0, 0, 0])
+                }
+                Value::Ctor(id, args) if args.is_empty() => {
+                    Some([usize::MAX - 2, id.index() as usize, 0, 0, 0, 0])
+                }
+                _ => None,
+            })
+        })
+        .collect()
 }
 
 #[cfg(test)]

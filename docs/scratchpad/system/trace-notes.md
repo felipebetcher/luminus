@@ -443,3 +443,61 @@ cubic. Reading only the hypotheses whose atoms the goal reaches would make
 it the goal plus what it reaches, but a goal would then no longer close
 from a contradiction among hypotheses it does not reach: that is a rule of
 `lang.md` 3.1, not a change of cost alone.
+
+## The cube taken out of the holes
+
+Three counts were added to `--timings`: holes decided at the end of a
+definition (each try), hypotheses read into a problem of arithmetic, atoms
+compared by conversion when one is named; and a fourth, goals read under
+every hypothesis after the rings did not decide them.
+
+Before, at push 25/50/100: holes at the end 136/161/211 (linear),
+hypotheses read 9014/10994/18794 (quadratic), atoms compared
+54147/134647/759772 (cubic). Each hole read every hypothesis of its scope,
+and each atom new to the problem was compared with every unknown before it.
+
+`Translation::name` now finds an atom by the identities of its arguments
+first (`Translation::named_before`). In push it changes little: the atoms
+there are new ones, two for each push, and a new atom is still compared with
+every unknown before it.
+
+`Decide::rings`: a hole is decided first under the facts its goal reaches,
+then under all of them, which is the decision as it was. Two rings, each
+tried only where it is bigger than the one before and smaller than the
+scope: the facts that mention a variable of the goal, then every fact
+reached through a chain of facts that share a variable. A definition in
+force counts as an equation between its variable and those of its value.
+A goal that mentions no variable, `Empty`, reads every fact at once. One
+ring alone was too tight: in `std/prelude.lus` it missed `a < c` from
+`a < b` and `b < c`, and the facts of a variable a branch defines; the
+chained ring proves all of those.
+
+For compiler.md: a hole reads the hypotheses its goal reaches first, and
+all of them only if that fails.
+
+How often the whole scope is read after the rings (each file with what it
+imports): 427 times for goals that are not proved under the whole scope
+either, which a failure reads by rule (most are the probes of `std/vec`,
+80 in each file that imports it, and 5 shared by most files); 16 times
+for goals proved there: 2 in `std/arc.lus` (and `examples/arc_shared.lus`),
+which close by a contradiction among facts the goal does not reach, and
+the rest (`binary_search` 2, `counter` 1, `tagged` 8, `widths` 1) where
+one ring is too tight and the chain reaches the whole scope, so the second
+ring is skipped.
+
+| body       | instructions | peak MB | holes at end | hypotheses read | atoms compared | whole scope |
+|------------|-------------:|--------:|-----:|------:|------:|---:|
+| push 25    | 11.13e9 | 105 | 136 | 9563 | 42499 | 80 |
+| push 50    | 13.27e9 | 161 | 161 | 9638 | 42724 | 80 |
+| push 100   | 21.74e9 | 455 | 211 | 9788 | 43174 | 80 |
+| push 200   | stopped: memory over 1 GB | | | | | |
+| exact 200  | 2.03e9  | 54  | 68 | 599 | 1266 | 5 |
+| exact 1200 | 13.17e9 | 734 | 68 | 599 | 1266 | 5 |
+| count 200  | 1.48e9  | 44  | 24 | 79 | 226 | 0 |
+| count 1200 | 18.06e9 | 724 | 24 | 79 | 226 | 0 |
+
+Every count of the decisions is now linear in push and flat in exact and
+count. What is left is not in the decisions: instructions and the peak
+grow faster than any count (exact 200 to 1200, six times the statements:
+peak 54 to 734 MB). That is the tables of `Ctx`: the names table copied
+whole at each checkpoint, the token search over every local, the metas.
