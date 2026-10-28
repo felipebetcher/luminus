@@ -5271,9 +5271,7 @@ impl<'s> Ctx<'s> {
             }
             // A hole the core gave up on says nothing, and the error the
             // definition already has is the one reported.
-            if holes.solve(cx, levels, meta)
-                .is_err()
-            {
+            if holes.solve(cx, levels, meta).is_err() {
                 break;
             }
         }
