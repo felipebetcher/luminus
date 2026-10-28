@@ -80,12 +80,123 @@ impl Decisions {
 }
 
 /// The value each name stands for, by the level of its variable and by
-/// the identity of the value (`lang.md` 4.2). The values are kept, so an
-/// identity is never that of another value while it is here.
+/// the identity of the value (`lang.md` 4.2), in every state the names
+/// were in. Each name given and each name taken back is one node over the
+/// state before it, and a node is never changed, so a state is the node it
+/// ends at and a saved state is a number. The two tables are those of the
+/// state `at`; going to another state takes back the nodes from `at` to
+/// the state both come from and gives the nodes from there to the other.
+/// The values are kept, so an identity is never that of another value
+/// while it is here.
 #[derive(Clone, Default)]
 pub struct Names {
-    by_level: Vec<Option<Value>>,
+    nodes: Vec<NameNode>,
+    at: Option<u32>,
+    by_level: Vec<Option<u32>>,
     by_identity: std::collections::HashMap<crate::value::Identity, Lvl>,
+}
+
+/// A name given to the variable at `level`, or taken back where `value` is
+/// `None`, over the state `parent`, which is `depth - 1` nodes long. `before`
+/// is the node of that variable in force in `parent`.
+#[derive(Clone)]
+struct NameNode {
+    level: Lvl,
+    value: Option<Value>,
+    parent: Option<u32>,
+    depth: u32,
+    before: Option<u32>,
+}
+
+impl Names {
+    /// The node of the name in force for the variable at `level`.
+    fn in_force(&self, level: Lvl) -> Option<u32> {
+        *self.by_level.get(level.0 as usize)?
+    }
+
+    /// The value of a node, when it gives one.
+    fn value(&self, node: Option<u32>) -> Option<&Value> {
+        self.nodes.get(node? as usize)?.value.as_ref()
+    }
+
+    /// How many nodes a state is long.
+    fn depth(&self, state: Option<u32>) -> u32 {
+        state
+            .and_then(|node| self.nodes.get(node as usize))
+            .map_or(0, |node| node.depth)
+    }
+
+    /// Makes the variable at `level` stand for `value`, or for nothing, in
+    /// the two tables.
+    fn put(&mut self, level: Lvl, node: Option<u32>) {
+        let at = level.0 as usize;
+        if let Some(identity) = self.value(self.in_force(level)).and_then(Value::identity)
+            && self.by_identity.get(&identity) == Some(&level)
+        {
+            self.by_identity.remove(&identity);
+        }
+        if self.by_level.len() <= at {
+            self.by_level.resize(at + 1, None);
+        }
+        if let Some(slot) = self.by_level.get_mut(at) {
+            *slot = node.filter(|node| {
+                self.nodes
+                    .get(*node as usize)
+                    .is_some_and(|n| n.value.is_some())
+            });
+        }
+        if let Some(identity) = self.value(self.in_force(level)).and_then(Value::identity) {
+            self.by_identity.insert(identity, level);
+        }
+    }
+
+    /// Adds a node over the state `at` and goes to it.
+    fn push(&mut self, level: Lvl, value: Option<Value>) {
+        let node = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
+        let before = self.in_force(level);
+        self.nodes.push(NameNode {
+            level,
+            value,
+            parent: self.at,
+            depth: self.depth(self.at).saturating_add(1),
+            before,
+        });
+        self.put(level, Some(node));
+        self.at = Some(node);
+    }
+
+    /// Goes to `state`: takes back each node from `at` to the state both
+    /// come from, then gives each node from there to `state`.
+    fn go_to(&mut self, state: Option<u32>) {
+        let mut from = self.at;
+        let mut to = state;
+        let mut given = Vec::new();
+        while from != to {
+            if self.depth(from) >= self.depth(to) {
+                let Some(node) = from.and_then(|node| self.nodes.get(node as usize)) else {
+                    break;
+                };
+                let (level, before, parent) = (node.level, node.before, node.parent);
+                self.put(level, before);
+                from = parent;
+            } else {
+                let Some(node) = to.and_then(|node| self.nodes.get(node as usize)) else {
+                    break;
+                };
+                given.push(to);
+                to = node.parent;
+            }
+        }
+        for node in given.into_iter().rev() {
+            if let Some(level) = node
+                .and_then(|node| self.nodes.get(node as usize))
+                .map(|n| n.level)
+            {
+                self.put(level, node);
+            }
+        }
+        self.at = state;
+    }
 }
 
 /// The local definitions that were in force at one moment. An
@@ -100,10 +211,10 @@ pub struct Names {
 #[derive(Clone, Default)]
 pub struct SavedDefs {
     defs: Vec<Def>,
-    /// The names in force with them: a scope that is left and entered again
-    /// has its names back, and a level a later local takes has none. Shared,
-    /// since a waiting equation keeps a copy and a checkpoint copies those.
-    names: Rc<Names>,
+    /// The state of the names in force with them: a scope that is left and
+    /// entered again has its names back, and a level a later local takes
+    /// has none.
+    names: Option<u32>,
 }
 
 impl SavedDefs {
@@ -178,9 +289,9 @@ pub struct Cx {
     signature: Signature,
     metas: MetaStore,
     defs: Vec<Def>,
-    /// The value each variable is a name for, shared with the saved
-    /// definitions.
-    names: Rc<Names>,
+    /// The value each variable is a name for, in every state the saved
+    /// definitions keep.
+    names: Names,
     /// How many runs of [`Cx::with_names`] are open.
     names_on: Cell<u32>,
     /// The name not written while its own definition is: a definition is
@@ -247,7 +358,7 @@ impl Cx {
             signature,
             metas,
             defs: Vec::new(),
-            names: Rc::new(Names::default()),
+            names: Names::default(),
             names_on: Cell::new(0),
             hidden: Cell::new(None),
             forces: Cell::new(0),
@@ -456,8 +567,8 @@ impl Cx {
     ///
     /// # Cost
     ///
-    /// Constant (amortised), but for one copy of the table where a saved
-    /// stack of definitions still shares it: linear in the names then.
+    /// Constant (amortised): one node and one entry in each table. No state
+    /// a saved stack of definitions keeps is copied.
     ///
     /// # Invariants
     ///
@@ -468,17 +579,7 @@ impl Cx {
     ///
     /// `lus_elab::ctx::Ctx::push_named`.
     pub fn set_name(&mut self, level: Lvl, value: Value) {
-        let at = level.0 as usize;
-        let names = Rc::make_mut(&mut self.names);
-        if names.by_level.len() <= at {
-            names.by_level.resize(at + 1, None);
-        }
-        if let Some(identity) = value.identity() {
-            names.by_identity.insert(identity, level);
-        }
-        if let Some(slot) = names.by_level.get_mut(at) {
-            *slot = Some(value);
-        }
+        self.names.push(level, Some(value));
     }
 
     /// Drops the names of the variables at `level` and past it, which have
@@ -486,34 +587,25 @@ impl Cx {
     ///
     /// # Cost
     ///
-    /// Linear in the names dropped, and nothing where none is at or past
-    /// `level`; one copy of the table where a saved stack still shares it.
+    /// One look at each level at or past `level` the table has held, and one
+    /// node for each name dropped.
     ///
     /// # Called by
     ///
     /// `lus_elab::ctx::Ctx::truncate_locals`.
     pub fn drop_names_from(&mut self, level: Lvl) {
-        let at = level.0 as usize;
-        if self.names.by_level.len() <= at {
-            return;
+        let named: Vec<Lvl> = (level.0 as usize..self.names.by_level.len())
+            .filter(|at| self.names.by_level.get(*at).is_some_and(Option::is_some))
+            .filter_map(|at| u32::try_from(at).ok().map(Lvl))
+            .collect();
+        for level in named {
+            self.names.push(level, None);
         }
-        let names = Rc::make_mut(&mut self.names);
-        for (place, slot) in names.by_level.iter().enumerate().skip(at) {
-            if let Some(identity) = slot.as_ref().and_then(Value::identity)
-                && names
-                    .by_identity
-                    .get(&identity)
-                    .is_some_and(|found| found.0 as usize == place)
-            {
-                names.by_identity.remove(&identity);
-            }
-        }
-        names.by_level.truncate(at);
     }
 
     /// The value a variable is a name for.
     pub fn name_of(&self, level: Lvl) -> Option<&Value> {
-        self.names.by_level.get(level.0 as usize)?.as_ref()
+        self.names.value(self.names.in_force(level))
     }
 
     /// Runs `body` writing each value that a name in force stands for as
@@ -630,7 +722,7 @@ impl Cx {
         self.ask_defs();
         SavedDefs {
             defs: self.defs.clone(),
-            names: Rc::clone(&self.names),
+            names: self.names.at,
         }
     }
 
@@ -642,11 +734,15 @@ impl Cx {
     ///
     /// # Cost
     ///
-    /// Constant: it swaps two vectors and two shared tables of names.
+    /// It swaps two vectors, and goes from one state of the names to the
+    /// other: one step for each name given or taken back between the two
+    /// and the state both come from.
     pub fn swap_defs(&mut self, saved: SavedDefs) -> SavedDefs {
+        let names = self.names.at;
+        self.names.go_to(saved.names);
         SavedDefs {
             defs: std::mem::replace(&mut self.defs, saved.defs),
-            names: std::mem::replace(&mut self.names, saved.names),
+            names,
         }
     }
 
@@ -661,7 +757,7 @@ impl Cx {
     pub fn swap_defs_only(&mut self, defs: SavedDefs) -> SavedDefs {
         SavedDefs {
             defs: std::mem::replace(&mut self.defs, defs.defs),
-            names: Rc::clone(&self.names),
+            names: self.names.at,
         }
     }
 

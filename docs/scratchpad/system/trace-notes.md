@@ -501,3 +501,34 @@ count. What is left is not in the decisions: instructions and the peak
 grow faster than any count (exact 200 to 1200, six times the statements:
 peak 54 to 734 MB). That is the tables of `Ctx`: the names table copied
 whole at each checkpoint, the token search over every local, the metas.
+
+## The table of names, kept by state
+
+A saved stack of definitions held the table of names by `Rc`, and the
+first name given after a save copied the whole table: 40607 entries
+copied at exact 200, 1443607 at exact 1200. The table is now kept by state:
+each name given or taken back is one node over the state before it, never
+changed, and a saved state is the number of its last node. The by-level and
+by-identity tables are those of the current state; `swap_defs` goes to the
+other state through the state both come from (the rerooting of persistent
+arrays: Baker; Conchon and Filliâtre for union-find). Nothing is truncated
+at a rewind: a scope entered again (`Ctx::enter_scope`, a waiting
+equation) may give names in an older state while the newer one is saved,
+so no state can be dropped then.
+
+| body       | instructions | peak MB before | peak MB now |
+|------------|-------------:|------:|------:|
+| push 50    | 13.34e9 | 161 | 159 |
+| push 100   | 21.80e9 | 455 | 451 |
+| exact 200  | 2.02e9  | 54  | 50  |
+| exact 1200 | 12.98e9 | 734 | 541 |
+| count 200  | 1.47e9  | 44  | 38  |
+| count 1200 | 17.88e9 | 724 | 529 |
+
+What is left of the peak is the metas. Measured with a counter not kept:
+metas made 6231 and 8231 at exact 200 and 1200 (two per statement), and
+the binders summed over them 121172 and 2925172; push 50 and 100, 376465
+and 1103590. A meta is a `Pi` over every binder in scope and is applied to
+a spine of every local (`Ctx::fresh_meta`: "an unknown costs the number of
+binders in scope in new nodes, at every use"). So the metas are the
+quadratic part of the peak, and the next change.
