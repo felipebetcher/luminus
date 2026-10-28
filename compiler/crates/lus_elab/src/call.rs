@@ -219,6 +219,19 @@ fn call(
     }
     let origin = ctx.origin_of_expr(expr);
     let (fun, fun_ty) = infer(ctx, callee)?;
+    // The name of an async function is its machine, and a call of it builds
+    // its future: a call of `name#future` (`lang.md` 2.5).
+    let future = match ctx.cx().store().term(fun) {
+        Some(Term::Global(global)) => crate::machine::future_of(ctx, global),
+        _ => None,
+    };
+    let (fun, fun_ty) = match future {
+        Some(global) => {
+            let ty = crate::expr::global_type(ctx, global)?;
+            (ctx.add(Term::Global(global), origin), ty)
+        }
+        None => (fun, fun_ty),
+    };
     let Value::Pi(closure, _) = ctx.force(&fun_ty)? else {
         return Err(not_a_function(ctx, callee, &fun_ty));
     };

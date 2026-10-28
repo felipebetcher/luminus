@@ -366,6 +366,18 @@ pub Machine = * type {
     ),
 };
 
+// A call of an async function builds its future and runs nothing: the
+// arguments, and the token that says nothing ran (lang.md 2.5). `first` is the
+// arguments the future holds, found from the value. `Pending` has no bytes and
+// is a token, so a future left on the floor is the usage error of a token
+// (LUS4001): await it or give it to a driver. On an error path it is taken
+// apart as any record is, `.Future(state = s, pending = p) = fut; .Pending =
+// p;`, which ends the future and leaves the tokens of `s` to be used.
+pub Pending = tracked type (F: Machine) { pub Pending };
+pub Future = type (F: Machine, first: 0 F.Args) {
+    pub Future(state: F.Args, pending: Pending(F)),
+};
+
 // ---- Rights ----------------------------------------------------------------
 // The right to use an instance is a piece of a ghost state over its name: a
 // part of the whole, which a handle holds. Sharing a handle cuts its part in

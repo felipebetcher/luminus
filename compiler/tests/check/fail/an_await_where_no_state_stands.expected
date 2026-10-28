@@ -20,4 +20,5 @@ not checked: case.main.in_a_loop#Asks (mentions in_a_loop#plain)
 not checked: case.main.in_a_loop#start (mentions in_a_loop#plain)
 not checked: case.main.in_a_loop#step (mentions in_a_loop#plain)
 not checked: case.main.in_a_loop (mentions in_a_loop#plain)
+not checked: case.main.in_a_loop#future (mentions in_a_loop#plain)
 2 errors

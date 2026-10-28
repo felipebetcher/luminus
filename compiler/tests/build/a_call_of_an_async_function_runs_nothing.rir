@@ -1,0 +1,36 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the future holds its arguments, and nothing ran"
+string s1 = "the future holds other arguments"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 3
+    v1 = call main_dnap_x23_future(v0)
+    v2 = const 3
+    v3 = compare eq i64 v1, v2 : Dec
+    switch v3 { Yes => b1, No => b2 }
+b1():
+    v4 = string s0
+    v5 = callsymbol puts(v4)
+    jump b3()
+b2():
+    v6 = string s1
+    v7 = callsymbol puts(v6)
+    jump b3()
+b3():
+    call main_drest_x23_future()
+    return
+}
+
+function main_dnap_x23_future(v0: i64) -> (i64) total {
+b0(v0: i64):
+    return v0
+}
+
+function main_drest_x23_future() -> () total {
+b0():
+    return
+}
+
+main = main_dmain

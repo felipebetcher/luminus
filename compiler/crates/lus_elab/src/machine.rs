@@ -35,7 +35,7 @@ use std::rc::Rc;
 use lus_core::children::{Child, children, map_children};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::Cx;
-use lus_core::ids::{Ix, Lvl, Name, TermId};
+use lus_core::ids::{GlobalId, Ix, Lvl, Name, TermId};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::Term;
 use lus_core::value::Value;
@@ -2176,6 +2176,38 @@ fn plain_item(ctx: &Ctx, function: ExprId) -> Option<crate::items::ItemRef> {
     })
 }
 
+/// The global of `name#future` where `global` is `name`, the record of an
+/// async function: a call of the function is a call of it (`lang.md` 2.5).
+/// The parser writes that definition right after the record.
+///
+/// # Cost
+///
+/// Two lookups among the items of the module of `global`, and one comparison
+/// of names.
+///
+/// # Called by
+///
+/// `crate::call::call`.
+pub fn future_of(ctx: &Ctx, global: GlobalId) -> Option<GlobalId> {
+    let item = ctx.item_of_global(global)?;
+    let items = ctx.session().items(item.module);
+    let at = usize::try_from(item.index).ok()?;
+    let (record, next) = (items.get(at)?, items.get(at.checked_add(1)?)?);
+    let interner = &ctx.session().interner;
+    let wanted = format!(
+        "{}{}",
+        interner.get(record.name.sym),
+        MachinePart::Future.suffix()
+    );
+    if interner.get(next.name.sym) != wanted {
+        return None;
+    }
+    ctx.global_of_item(crate::items::ItemRef {
+        module: item.module,
+        index: item.index.checked_add(1)?,
+    })
+}
+
 /// What was seen, with every unknown replaced.
 fn zonk_seen(ctx: &mut Ctx, seen: Seen) -> Elab<Seen> {
     let mut locals = BTreeMap::new();
@@ -2273,7 +2305,62 @@ impl Lowering<'_, '_, '_, '_> {
         defs.insert(Part::Of(MachinePart::Step), (None, step));
         let (ty, record) = self.record(&names);
         defs.insert(Part::Record, (Some(ty), record));
+        let future = self.future_def(name, &params)?;
+        defs.insert(Part::Of(MachinePart::Future), (None, future));
         Ok(defs)
+    }
+
+    /// `name#future`, what a call of the function is: its parameters as the
+    /// program wrote them, and the future of the arguments, which runs
+    /// nothing (`lang.md` 2.5).
+    ///
+    /// ```text
+    /// function (params) -> std.driver.Future(name, (params)) {
+    ///     .Future(state = (params), pending = .Pending)
+    /// }
+    /// ```
+    fn future_def(&mut self, name: &str, params: &[Binder]) -> Elab<ExprId> {
+        let mut binders = Vec::with_capacity(params.len());
+        for binder in params {
+            binders.push(Binder {
+                name: binder.name,
+                ty: self.copy_expr(binder.ty)?,
+                default: None,
+            });
+        }
+        let record = self.tree.sym(name);
+        let record = self.tree.name_of(record);
+        let held = self.args_value(params);
+        let former = self.tree.path(&["std", "driver", "Future"]);
+        let list = [self.tree.arg(None, record), self.tree.arg(None, held)];
+        let ty = self.tree.call(former, &list);
+        let state = self.args_value(params);
+        let pending = self.tree.ctor("Pending");
+        let fields = [
+            self.tree.arg(Some("state"), state),
+            self.tree.arg(Some("pending"), pending),
+        ];
+        let made = self.tree.ctor("Future");
+        let value = self.tree.call(made, &fields);
+        let body = self.tree.block(&[], Some(value));
+        Ok(self.tree.function(&binders, Some(ty), Some(body)))
+    }
+
+    /// The arguments as a value of `name#Args`: the tuple of the parameters,
+    /// each a bare name, which is the field of its name, or `.Args` where
+    /// there are none.
+    fn args_value(&mut self, params: &[Binder]) -> ExprId {
+        if params.is_empty() {
+            return self.tree.ctor("Args");
+        }
+        let fields: Vec<Arg> = params
+            .iter()
+            .map(|binder| Arg {
+                name: None,
+                value: self.tree.name_of(binder.name.sym),
+            })
+            .collect();
+        self.tree.tuple(&fields)
     }
 
     // ---- the cut ---------------------------------------------------------------

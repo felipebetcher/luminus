@@ -1,0 +1,39 @@
+// A call of an async function builds its future and runs nothing: the
+// arguments and the token that says nothing ran (lang.md 2.5). Taking the
+// future apart ends it; the sleep in the body never happens.
+
+(Host, Exited, puts) = std.effects;
+(Duration) = std.system;
+(Future, Pending) = std.driver;
+driver = std.driver;
+
+nap = async function (times: u64) -> u64 {
+    .One(answer = .Sleep(result = slept)) = await driver.sleep(duration = .Duration(seconds = 0, nanoseconds = 1000000));
+    match slept {
+        .Ok { puts(text = "slept"); }
+        .Error { puts(text = "the sleep failed"); }
+    };
+    times
+};
+
+// With no parameters the future holds `.Args`.
+rest = async function () -> u64 {
+    .One(answer = .Sleep(result = slept)) = await driver.sleep(duration = .Duration(seconds = 0, nanoseconds = 1000000));
+    match slept {
+        .Ok { puts(text = "rested"); }
+        .Error { puts(text = "the rest failed"); }
+    };
+    1
+};
+
+main = function (host: Host) -> Result((host: Host), Exited) {
+    .Future(state = held, pending = p) = nap(times = 3);
+    .Pending = p;
+    match held.times == 3 {
+        .Yes { puts(text = "the future holds its arguments, and nothing ran"); }
+        .No { puts(text = "the future holds other arguments"); }
+    };
+    .Future(pending = other) = rest();
+    .Pending = other;
+    .Ok(value = { })
+};

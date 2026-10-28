@@ -353,6 +353,9 @@ pub enum MachinePart {
     Start,
     /// The step.
     Step,
+    /// What a call of the function is: the future of its arguments, which
+    /// runs nothing. It names the record, so it stands after it.
+    Future,
 }
 
 /// The names the checker writes in the trees it builds for an async
@@ -440,6 +443,9 @@ pub const MACHINE_NAMES: &[&str] = &[
     "args",
     "start",
     "objective",
+    "Future",
+    "Pending",
+    "pending",
 ];
 
 impl MachinePart {
@@ -473,6 +479,9 @@ impl MachinePart {
         MachinePart::Step,
     ];
 
+    /// The parts that stand after the definition the program wrote.
+    pub const AFTER: [MachinePart; 1] = [MachinePart::Future];
+
     /// The end of the name of the definition: `name#plain` for `name`. A
     /// name of the source holds no `#`, so none is taken.
     pub fn suffix(self) -> &'static str {
@@ -486,6 +495,7 @@ impl MachinePart {
             MachinePart::Asks => "#Asks",
             MachinePart::Start => "#start",
             MachinePart::Step => "#step",
+            MachinePart::Future => "#future",
         }
     }
 }
