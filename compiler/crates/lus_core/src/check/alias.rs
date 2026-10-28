@@ -54,6 +54,12 @@ pub struct Told {
 
 /// The answers found so far, by function and binder. One table serves a
 /// whole program: an answer never changes once it is found.
+///
+/// # Invariants
+///
+/// An entry is `None` while its function is being walked, so a function
+/// reached again through a cycle of calls reads the least answer. Once
+/// [`Table::told`] returns, every entry it made holds its final answer.
 #[derive(Default, Debug)]
 pub struct Table {
     found: HashMap<(GlobalId, u32), Option<Summary>>,
@@ -61,6 +67,10 @@ pub struct Table {
 
 impl Table {
     /// A table with nothing in it.
+    ///
+    /// # Cost
+    ///
+    /// Constant: an empty map.
     pub fn new() -> Table {
         Table::default()
     }
@@ -68,6 +78,22 @@ impl Table {
     /// What may be said of each binder of a definition, in order. A binder
     /// that is no `Ref`, and every binder of what is no function with a
     /// body, has nothing said of it.
+    ///
+    /// # Cost
+    ///
+    /// For each binder of type `Ref` not yet in the table, one walk of the
+    /// body of the function with [`Table::summary`], reading the terms as
+    /// they are written, once, and evaluating nothing. A call met in the walk
+    /// asks for the summary of the callee at the binder it passes the
+    /// address to, so a callee is walked once for each of its binders that
+    /// an address reaches, and never again: the answers are kept for the whole
+    /// program. A function reached again while it is walked is answered no
+    /// without a walk. Callees are followed up to `MAX_NESTING` deep. A
+    /// function with `r` `Ref` binders costs `r` walks of its body.
+    ///
+    /// # Invariants
+    ///
+    /// Reads `store` and `signature` and changes only the table.
     pub fn told(
         &mut self,
         store: &TermStore,

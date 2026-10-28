@@ -289,6 +289,33 @@ impl std::error::Error for CertificateError {}
 /// This is the trusted checker of `lang.md` 3.1. It reads the certificate and
 /// nothing else: what found it does not matter, and a certificate that does
 /// not fit is refused with the step it fails at.
+///
+/// # Cost
+///
+/// One [`Problem::check`] over the whole problem, then one pass over the
+/// certificate, a step at a time on a stack of its own: each step is read once
+/// and nothing recurses.
+///
+/// The facts in hand are one list for the whole walk. A branch cuts it back
+/// with `truncate` to the length the branch starts at, so a branch costs only
+/// what it derives, and a certificate that splits `n` times in a row costs no
+/// copy of the list. A step reads each fact it names with [`fact`], which
+/// copies that one fact. An `Add` step sums its `p` parts with [`Linear::add`],
+/// which copies and sorts both terms each time, so it costs `p` times the size
+/// of the growing sum. `Divide` and `Split` are one pass over the terms of
+/// their fact. The path of a step is built only for an error. A path past
+/// [`MAX_DEPTH`] steps is refused with `TooDeep`.
+///
+/// # Invariants
+///
+/// Reads the certificate and the problem and nothing else. The problem is
+/// checked first, so no step reads a term out of normal form or over an unknown
+/// the problem does not have.
+///
+/// # Mirrors
+///
+/// `lus_kernel::arith::check_certificate` checks this again: a certificate
+/// refutes the problem it is run on (`lang.md` 3.1).
 pub fn check(problem: &Problem, certificate: &Certificate) -> Result<(), CertificateError> {
     problem.check().map_err(CertificateError::BadProblem)?;
     let mut walk = Walk {

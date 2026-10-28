@@ -82,6 +82,15 @@ impl Value {
 
     /// The global a stuck value is stuck on and what waits on it, glued or
     /// not.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it reads the head and the spine of the one value and copies
+    /// nothing.
+    ///
+    /// # Called by
+    ///
+    /// [`Value::call`], `crate::strict::memory::call_of`.
     pub fn global_spine(&self) -> Option<(GlobalId, &[Elim])> {
         match self {
             Value::Rigid(Head::Global(id), spine) => Some((*id, spine)),
@@ -91,6 +100,10 @@ impl Value {
     }
 
     /// A global applied once to its arguments, glued or not.
+    ///
+    /// # Cost
+    ///
+    /// Constant, through [`Value::global_spine`].
     pub fn call(&self) -> Option<(GlobalId, &[Value])> {
         match self.global_spine()? {
             (id, [Elim::App(args)]) => Some((id, args)),
@@ -110,6 +123,22 @@ impl Value {
     /// The identity of the value, or `None` for one that holds no shared
     /// part and is written as one node: it is as cheap to quote again as to
     /// look up.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it reads the tag of the value and the addresses of the shared
+    /// parts it holds one level down, and never walks into them.
+    ///
+    /// # Invariants
+    ///
+    /// Two values with the same identity read the same only while one of them
+    /// is kept alive, because an address can be reused once its part is freed.
+    /// The tables of [`crate::quote::Quoted`] keep a copy of each value they
+    /// key on.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::quote::unsolved_metas`], `crate::quote::quote_kept`.
     pub(crate) fn identity(&self) -> Option<Identity> {
         let (tag, a, b, c, spine) = match self {
             Value::Rigid(Head::Var(_) | Head::Global(_) | Head::Decided(_), spine)
@@ -224,6 +253,17 @@ pub enum FormValue {
 impl FormValue {
     /// Every value the form holds, in the order it is written. A walk that
     /// looks for a variable or a meta reads these.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the number of parts the form holds, at most the parts of a
+    /// `Mend`: it builds a new vector and clones each value, a pointer copy per
+    /// part. Does not walk into the values.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::index_unify::occurs`], `crate::zonk::unsolved_in_value`,
+    /// `crate::conv::Conversion::forms`.
     pub fn values(&self) -> Vec<Value> {
         match self {
             FormValue::Bytes(_)
@@ -284,6 +324,16 @@ pub enum Former {
 impl Former {
     /// The former and the arguments of `forced`, a forced value, when it is
     /// a former applied to arguments.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it reads the head and the spine, and clones the shared
+    /// arguments as a pointer copy.
+    ///
+    /// # Called by
+    ///
+    /// [`Former::arguments`], `lus_elab::tokens::open_part`,
+    /// `lus_elab::moves::parted_of`.
     pub fn of(forced: &Value) -> Option<(Former, Args)> {
         match forced {
             Value::Rigid(Head::Global(id), spine) => match spine.as_slice() {
@@ -297,6 +347,10 @@ impl Former {
 
     /// The arguments of `forced`, a forced value, when it is this former
     /// applied to them.
+    ///
+    /// # Cost
+    ///
+    /// Constant, through [`Former::of`].
     pub fn arguments(self, forced: &Value) -> Option<Args> {
         match Former::of(forced) {
             Some((former, args)) if former == self => Some(args),
@@ -305,6 +359,10 @@ impl Former {
     }
 
     /// This former applied to `args`, as it stands once forced.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it builds the value of one call from the shared arguments.
     pub fn applied(self, args: Args) -> Value {
         match self {
             Former::Global(id) => Value::Rigid(Head::Global(id), Spine::one(Elim::App(args))),
@@ -345,6 +403,13 @@ pub enum Elim {
 /// Spines are short and copies are many, so this is the cheap side. Most
 /// spines hold one elimination, a call of a global, so that one is kept in
 /// place and costs no allocation of its own.
+///
+/// # Invariants
+///
+/// [`Run::None`] is an empty spine, [`Run::One`] has exactly one elimination
+/// and [`Run::Many`] two or more, in the order they are applied. Every way to
+/// build one ([`Spine::push`], [`Extend`], `From<Vec<Elim>>`) keeps that, so no
+/// `Many` holds fewer than two.
 #[derive(Clone, Default)]
 pub struct Spine(Run);
 
@@ -370,6 +435,11 @@ impl Spine {
     }
 
     /// The eliminations, the first one applied first.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it borrows the one elimination or the shared run, and copies
+    /// nothing.
     pub fn as_slice(&self) -> &[Elim] {
         match &self.0 {
             Run::None => &[],
@@ -391,6 +461,19 @@ impl Spine {
     }
 
     /// The spine with one more elimination after the others.
+    ///
+    /// # Cost
+    ///
+    /// Constant on an empty spine and on one with one elimination, where it
+    /// allocates the run of two. On a spine of two or more it builds a new run
+    /// and clones every elimination into it, a pointer copy for each: linear in
+    /// the length of the spine, with no sharing of the old run. A spine built
+    /// by `k` pushes costs the square of `k`; spines are short.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::apply_at`], [`crate::eval::project_at`],
+    /// [`crate::eval::match_value`].
     pub fn push(&mut self, elim: Elim) {
         self.extend(std::iter::once(elim));
     }
@@ -530,6 +613,17 @@ impl Closure {
 /// pushed, and that is how it is stored: each node is an environment of its
 /// own. Its `prev` is the environment it was pushed onto, which is also the
 /// first half of its tree, and the second half of its tree is `prev.next`.
+///
+/// # Invariants
+///
+/// Every node is the head of an environment of its own: `len` is the number of
+/// values of the environment it heads, `prev` is the environment it was pushed
+/// onto, and the trees follow the skew-binary sizes, only the first two of
+/// which may be equal. Nothing mutates a node once it is made, so a closure
+/// that kept an environment sees the same values for ever, and `address` of an
+/// environment is its identity while a copy lives. The one exception is
+/// [`Spares`], which takes a node back only when no copy of its environment is
+/// alive.
 #[derive(Clone, Default)]
 pub struct Env(Option<Rc<Node>>);
 
@@ -599,6 +693,10 @@ impl Env {
     }
 
     /// How many values it holds.
+    ///
+    /// # Cost
+    ///
+    /// Constant: the head node holds the length.
     pub fn len(&self) -> u32 {
         self.first().map_or(0, |node| node.len)
     }
@@ -610,6 +708,10 @@ impl Env {
 
     /// True when the two are one environment, not two that hold equal
     /// values: what is read in one is what is read in the other.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one pointer comparison, never a walk of the values.
     pub fn is_same(&self, other: &Env) -> bool {
         match (&self.0, &other.0) {
             (Some(one), Some(two)) => Rc::ptr_eq(one, two),
@@ -671,6 +773,11 @@ impl Env {
     }
 
     /// The type of the variable bound at a level, when it was said.
+    ///
+    /// # Cost
+    ///
+    /// One [`Env::slot`] walk: logarithmic in the number of blocks of the
+    /// environment.
     pub fn type_at(&self, level: Lvl) -> Option<&Value> {
         let back = self.len().checked_sub(1)?.checked_sub(level.0)?;
         let (node, back) = self.slot(Ix(back))?;
@@ -678,6 +785,11 @@ impl Env {
     }
 
     /// The value bound at a level, as it was pushed and without forcing it.
+    ///
+    /// # Cost
+    ///
+    /// One [`Env::lookup`]: logarithmic in the number of blocks of the
+    /// environment.
     pub fn at_level(&self, level: Lvl) -> Option<&Value> {
         let back = self.len().checked_sub(1)?.checked_sub(level.0)?;
         self.lookup(Ix(back))
@@ -686,6 +798,16 @@ impl Env {
     /// The environment with every value of `values`, the first one outermost.
     /// Two or more go in as one block, so the push costs the run and one
     /// node, however many values there are.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the number of values given, to collect them into one run, and
+    /// one node allocation, however many they are. No value is copied beyond a
+    /// pointer copy. Zero values or one go in with no run.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::close_body`].
     pub fn extend(&self, values: impl IntoIterator<Item = Value>) -> Env {
         let mut values = values.into_iter();
         match values.size_hint() {
@@ -706,6 +828,16 @@ impl Env {
     /// The same for a shared run of values, which goes in as one block: one
     /// allocation for the run, and no value copied. A run of none leaves the
     /// environment as it is.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one node allocation that shares the run, and no value is
+    /// copied. It reads at most the first two nodes of `self` to see whether
+    /// the trees join.
+    ///
+    /// # Called by
+    ///
+    /// [`Env::extend`], [`crate::eval::apply_fix`].
     pub fn extend_shared(&self, values: &Args) -> Env {
         if values.is_empty() {
             return self.clone();
@@ -715,6 +847,15 @@ impl Env {
 
     /// The shared run of `len` values whose outermost is at index `first`,
     /// when one block of the environment is exactly those values.
+    ///
+    /// # Cost
+    ///
+    /// One [`Env::slot`] walk: logarithmic in the number of blocks, and a
+    /// pointer copy of the run when it is found.
+    ///
+    /// # Called by
+    ///
+    /// `crate::eval::eval_list`.
     pub(crate) fn run_at(&self, first: Ix, len: usize) -> Option<Args> {
         let (node, back) = self.slot(first)?;
         match &node.held {
@@ -725,6 +866,11 @@ impl Env {
 
     /// What the variable at this index stands for, or `None` when the index
     /// reaches past the environment.
+    ///
+    /// # Cost
+    ///
+    /// One [`Env::slot`] walk: logarithmic in the number of blocks of the
+    /// environment, never linear in the number of values.
     pub fn lookup(&self, ix: Ix) -> Option<&Value> {
         let (node, back) = self.slot(ix)?;
         node.held.value(back)
@@ -788,6 +934,13 @@ impl fmt::Debug for Env {
 /// the call returned, emptied and kept for the next call. A call pushes its
 /// arguments as one node, and most calls leave no closure over it behind,
 /// so the allocation of one call serves the next.
+///
+/// # Invariants
+///
+/// A node kept in `nodes` holds nothing ([`Node::spare`]) and is owned by
+/// `Spares` alone, since [`Spares::keep`] stores it only when no other copy of
+/// its environment is alive. `kept` is the number of the first slots that
+/// hold one, and never passes [`Spares::MOST`].
 pub(crate) struct Spares {
     nodes: [Cell<Option<Rc<Node>>>; Spares::MOST],
     kept: Cell<usize>,
@@ -809,6 +962,15 @@ impl Spares {
     const MOST: usize = 16;
 
     /// [`Env::extend_shared`], in a node kept here when there is one.
+    ///
+    /// # Cost
+    ///
+    /// Constant: as [`Env::extend_shared`], with the node written into a kept
+    /// allocation when one is there and no other copy of it is held.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::apply_at`].
     pub(crate) fn extend_shared(&self, env: &Env, values: &Args) -> Env {
         if values.is_empty() {
             return env.clone();
@@ -837,6 +999,15 @@ impl Spares {
     /// Keeps the node `env` starts with when no other copy of `env` is
     /// alive, after dropping what it held. Nothing can read the node again
     /// or know its address: a copy would have been one more count.
+    ///
+    /// # Cost
+    ///
+    /// Constant, but dropping what the node held can free a chain of nodes that
+    /// nothing else holds, which costs one step for each of them.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::apply_at`].
     pub(crate) fn keep(&self, env: Env) {
         let Env(Some(mut node)) = env else {
             return;
@@ -922,6 +1093,14 @@ struct Glued {
 /// work that read none is kept for good, and one that read some is kept with
 /// the stamp of the innermost definition in force and used again only while
 /// that very definition is still there.
+///
+/// # Invariants
+///
+/// Every copy shares one cell. The cell holds a value only when the work that
+/// filled it was run, and then with the stamp of the local definition it
+/// read, if any; it is used again only while that definition is in force. The
+/// cell is taken and put back while it is read, so a work that asks for its
+/// own cell finds it empty and computes it again.
 #[derive(Clone)]
 pub struct Lazy {
     glued: Rc<Glued>,
@@ -929,6 +1108,10 @@ pub struct Lazy {
 
 impl Lazy {
     /// A value that `work` computes when someone first asks.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one allocation for the cell and its work. The work is not run.
     pub fn new(work: Work) -> Lazy {
         Lazy {
             glued: Rc::new(Glued {
@@ -939,6 +1122,10 @@ impl Lazy {
     }
 
     /// A value that is already there and rests on nothing.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one allocation, holding the value already computed.
     pub fn ready(value: Value) -> Lazy {
         Lazy {
             glued: Rc::new(Glued {
@@ -953,6 +1140,27 @@ impl Lazy {
 
     /// The value, computed now if the cell holds none that still stands. Every
     /// copy of this `Lazy` shares the answer.
+    ///
+    /// # Cost
+    ///
+    /// A [`Lazy::peek`] when the cell is full, which is constant and clones the
+    /// value as a pointer copy. Otherwise it runs the work once and keeps the
+    /// value: the cost of that evaluation, one [`crate::eval::eval_at`], one
+    /// [`crate::eval::apply_at`] and so on, as its `Work` names. A work that
+    /// read a local definition is kept only for as long as that definition
+    /// stands, so it runs again when the definition is gone and comes back. The
+    /// work of a chain of `Apply`, `Project` and `Match` forces the cell it is
+    /// made on first, so a call built on a call pays for each link once.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::eval::whnf` checks this again: a transparent global unfolds
+    /// to its body (`lang.md` 2.2).
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::callee_global`], [`crate::eval::force_written`],
+    /// [`crate::eval::local_value`], `crate::quote::quote_in`.
     pub fn get(&self, cx: &Cx, depth: u32) -> Result<Value, CoreError> {
         if let Some(value) = self.peek(cx) {
             return Ok(value);
@@ -1008,6 +1216,16 @@ impl Lazy {
     /// The value when it has been computed and still stands, and `None`
     /// otherwise. It is what lets a printer show a glued value without forcing
     /// it, and what says whether `get` has work to do.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it takes the cell and puts it back, and clones the value as a
+    /// pointer copy. When the value rests on a local definition it asks
+    /// [`crate::eval::Cx::def_is_live`], and counts the read.
+    ///
+    /// # Called by
+    ///
+    /// [`Lazy::get`], [`crate::eval::force_at`].
     pub fn peek(&self, cx: &Cx) -> Option<Value> {
         // The cell is taken and put back: a `Content` gives no reference to what it holds,
         // and a `RefCell` would fail if the work asked for this very value

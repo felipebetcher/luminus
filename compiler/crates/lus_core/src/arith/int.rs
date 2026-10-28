@@ -22,6 +22,13 @@ use crate::arith::linear;
 use crate::nat::BigUint;
 
 /// A whole number of any size.
+///
+/// # Invariants
+///
+/// A number that fits in an `i128` is always held as one: the big form never
+/// holds one. So one number has one form, and the derived equality, hash and
+/// order are the number's. Every constructor goes through [`Int::of_big`] or
+/// builds the small form directly.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Int(Repr);
 
@@ -46,6 +53,11 @@ impl Int {
     }
 
     /// The number as a `BigInt`.
+    ///
+    /// # Cost
+    ///
+    /// Copies the number: constant for a word, linear in its digits for a big
+    /// one.
     pub fn to_bigint(&self) -> BigInt {
         match &self.0 {
             Repr::Small(small) => BigInt::from(*small),
@@ -54,6 +66,11 @@ impl Int {
     }
 
     /// The absolute value as a natural number.
+    ///
+    /// # Cost
+    ///
+    /// Copies the magnitude: constant for a word, linear in its digits for a
+    /// big one.
     pub fn to_magnitude(&self) -> BigUint {
         match &self.0 {
             Repr::Small(small) => BigUint::from(small.unsigned_abs()),
@@ -67,6 +84,10 @@ impl Int {
     }
 
     /// True for a number above zero.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn is_positive(&self) -> bool {
         match &self.0 {
             Repr::Small(small) => *small > 0,
@@ -75,6 +96,10 @@ impl Int {
     }
 
     /// True for a number below zero.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn is_negative(&self) -> bool {
         match &self.0 {
             Repr::Small(small) => *small < 0,
@@ -88,6 +113,11 @@ impl Int {
     }
 
     /// The absolute value.
+    ///
+    /// # Cost
+    ///
+    /// Constant for a word. A big number is negated by a copy, linear in its
+    /// digits.
     pub fn abs(&self) -> Int {
         if self.is_negative() {
             -self
@@ -97,6 +127,11 @@ impl Int {
     }
 
     /// How the number sorts against `-other`, without making `-other`.
+    ///
+    /// # Cost
+    ///
+    /// Constant for two words. Otherwise it makes `-other` and compares, which
+    /// copies `other`: linear in its digits.
     pub fn cmp_negated(&self, other: &Int) -> Ordering {
         if let (Repr::Small(a), Repr::Small(b)) = (&self.0, &other.0) {
             return match b.checked_neg() {
@@ -110,6 +145,12 @@ impl Int {
 
     /// `self / by` rounded towards minus infinity, or `None` when `by` is
     /// zero.
+    ///
+    /// # Cost
+    ///
+    /// Constant for two words that do not overflow. Otherwise one division, one
+    /// multiplication and one subtraction on `BigInt`s, each at most quadratic
+    /// in the digits.
     pub fn div_floor(&self, by: &Int) -> Option<Int> {
         if by.is_zero() {
             return None;
@@ -131,6 +172,11 @@ impl Int {
     }
 
     /// True when `by` divides the number. Zero divides only zero.
+    ///
+    /// # Cost
+    ///
+    /// Constant for two words. Otherwise one remainder on `BigInt`s, which
+    /// copies both numbers.
     pub fn is_multiple_of(&self, by: &Int) -> bool {
         if by.is_zero() {
             return self.is_zero();
@@ -143,6 +189,13 @@ impl Int {
 
     /// The greatest common divisor of the two absolute values. It is the
     /// absolute value of `a` when `b` is zero, and zero when both are.
+    ///
+    /// # Cost
+    ///
+    /// Euclid's algorithm, one remainder per step and a number of steps
+    /// logarithmic in the smaller number. Two numbers that fit a `u64` run on
+    /// machine words, two that fit a `u128` on double words. Any other pair
+    /// goes through [`linear::gcd`], where each step allocates.
     pub fn gcd(a: &Int, b: &Int) -> Int {
         if let (Repr::Small(a), Repr::Small(b)) = (&a.0, &b.0) {
             let (mut a, mut b) = (a.unsigned_abs(), b.unsigned_abs());

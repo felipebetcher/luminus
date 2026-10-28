@@ -227,6 +227,16 @@ pub enum Why {
 }
 
 /// The `T` and the `bytes` of a type that is `Valid(T, bytes)`.
+///
+/// # Cost
+///
+/// One [`force_at`] of `ty`: its head is unfolded and its arguments are not
+/// walked. The two arguments are cloned, which shares them.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::valid_hole`,
+/// `lus_elab::holes::Decide::plain_array`.
 pub fn valid_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
     let Some(former) = cx.signature().builtins().type_con(Known::BytesValid) else {
         return Ok(None);
@@ -244,6 +254,15 @@ pub fn valid_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>,
 }
 
 /// The type `Kept(T, bytes, part)`.
+///
+/// # Cost
+///
+/// Constant time: it looks up the former of `Kept` and builds the type from
+/// three shared values.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::kept_hole`.
 pub fn kept_goal(
     cx: &mut Cx,
     (ty, bytes, part): (&Value, &Value, &Value),
@@ -265,6 +284,32 @@ pub fn kept_goal(
 /// `held` says, by level, which variables are held in the program: an array
 /// in hand is `n` values, so the bytes of one are full where its type asks
 /// (`lang.md` 2.10, 3.5).
+///
+/// # Cost
+///
+/// One reading of the type and the bytes, with nothing kept between calls. It
+/// lays out `ty` with one walk of the type, which clones the telescope of a
+/// record at each level and expands an array into one run of the layout for
+/// each cell, so a layout past [`MAX_RUNS`] runs is not decided. It forces the
+/// bytes once to see whether they are `to_bytes(value)`, and then converts the
+/// type of that value with `ty` in full, which is one [`convert_at`]. The bytes
+/// are then read as runs, a list as written, `append`, `replicate`, `contents`
+/// or `to_bytes`, at most [`MAX_RUNS`] runs and [`MAX_DEPTH`] steps deep, and
+/// `fit` compares the runs of the layout with the runs of the bytes once each,
+/// so it is linear in the two. A `Ref` it reads from the pieces of an address
+/// adds a [`Bound`] and no work. The caller calls it a second time with `long`
+/// set when the first answer is [`Valid::Length`], so that case costs two
+/// readings.
+///
+/// # Invariants
+///
+/// Never writes the context. `levels` only takes the edges that comparing two
+/// sorts records. It reads a type that stands under `locals` and the bytes
+/// under the same.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::valid_body`.
 pub fn valid(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -343,6 +388,22 @@ pub fn valid(
 /// `Valid` asks it. `part` stands under `locals` too, and so does each fact
 /// of `known`, which may say that `value` is filled. `held` is as `valid`
 /// reads it.
+///
+/// # Cost
+///
+/// As [`valid`], one layout of the type and one reading of the bytes, plus,
+/// when the bytes are `to_bytes(value)` at `ty`, one [`crate::filled::filled`]
+/// of that value, which walks the value and its type, and one conversion of the
+/// part with the whole. It does not ask the bound of an address.
+///
+/// # Invariants
+///
+/// Never writes the context. `known` is read for facts that say a value is
+/// filled, and `held` is read as [`valid`] reads it.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::kept_hole`.
 pub fn kept(
     cx: &mut Cx,
     levels: &mut LevelGraph,

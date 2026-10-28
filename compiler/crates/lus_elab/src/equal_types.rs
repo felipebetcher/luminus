@@ -116,6 +116,28 @@ pub enum Settled {
 /// A cast that still cannot be made leaves what it found: an equation that
 /// waits is the unifier's and reports itself, and anything else is the
 /// ordinary type mismatch.
+///
+/// # Cost
+///
+/// Puts the scope of the cast back and takes the scope that was, with
+/// [`Ctx::enter_scope`] twice, each of which clones the whole vector of locals of
+/// a scope. Then it forces both types, asks [`is_known`] of each (one walk of a
+/// type for unsolved unknowns), and calls [`try_cast`] once. A cast that is
+/// given up, or made, solves the unknown that stood for it with
+/// [`Ctx::solve_for`], which builds an environment of one variable for each
+/// local in scope and unifies once. So it costs the locals in scope, plus the
+/// cost of [`try_cast`]; a cast that waits again costs only the first part, and
+/// is asked again at the end of each call that may still fix its types.
+///
+/// # Invariants
+///
+/// The scope is put back on every path, on an error as on success, so the
+/// context is as it was. The unknown that stood for the value is solved in every
+/// case that gives [`Settled::Done`].
+///
+/// # Called by
+///
+/// `crate::ctx::Ctx::settle_casts`, `crate::call::drain_casts`.
 pub fn settle(ctx: &mut Ctx, cast: DeferredCast, when: Settle) -> Elab<Settled> {
     // The term a cast wraps, the family it builds and the equation it owes all
     // stand where the value was written, so the scope goes back on first: at
@@ -211,6 +233,34 @@ fn stands_as_written(ctx: &mut Ctx, cast: &DeferredCast) -> Elab<()> {
 /// ordinary type mismatch is the error: the two types are not one former, an
 /// argument that differs is a `Type`, a family is not a type by itself, or the
 /// prelude has no `cast`.
+///
+/// # Cost
+///
+/// Reads both types as a former applied to arguments, forcing each. Then
+/// `steps` works out every position before any equation is owed: one
+/// [`lus_core::conv::convert`] for each pair of arguments, and for each position
+/// that differs one evaluation of the type of its binder, one `depends_later` and
+/// one `family`. `depends_later` evaluates and converts the type of every later
+/// binder twice, so it is quadratic in the binders of a former when many
+/// positions differ. `family` quotes every other argument and the type of the
+/// position, and types the family with [`lus_core::check::typing::type_of`] over
+/// a copy of every local in scope, so it costs the arguments and the locals once
+/// for each position. After that, one [`Ctx::checkpoint`], which clones the
+/// scope and the unifier, and for each step one [`Ctx::hole_asked_by`], the
+/// search for the equation, which is the dominant cost, three [`Ctx::quote`] of
+/// whole types and one call of `cast`. The cost is linear in the positions that
+/// differ times the size of the arguments, plus the search for each equation.
+///
+/// # Invariants
+///
+/// Owes nothing until every position has a step: a position the walk gives up at
+/// leaves the checker as it found it. If an equation cannot be stated over the
+/// locals in scope, everything made since the checkpoint is rewound and the
+/// answer is [`Cast::Nothing`].
+///
+/// # Called by
+///
+/// [`crate::equal_types::settle_in_scope`], [`crate::expr::check_against`].
 pub fn try_cast(
     ctx: &mut Ctx,
     origin: Origin,
@@ -294,6 +344,18 @@ pub fn try_cast(
 /// The type of the argument of a type former at a place, under the
 /// arguments before it. `None` for a type that is no former applied to
 /// arguments.
+///
+/// # Cost
+///
+/// One [`Ctx::force`] of the type, one copy of the telescope of its former, and
+/// one [`Ctx::eval_in`] of the type of the binder at `place`, under the arguments
+/// before it. Linear in the binders of the former.
+///
+/// # Called by
+///
+/// [`crate::cases::by_case`], `crate::tokens::access_answers`,
+/// `crate::tokens::parted_answers`, `crate::tokens::same_argument`,
+/// `crate::moves::piece`.
 pub fn argument_type(ctx: &mut Ctx, ty: &Value, place: usize) -> Elab<Option<Value>> {
     let Some(found) = applied(ctx, ty)? else {
         return Ok(None);
@@ -307,6 +369,21 @@ pub fn argument_type(ctx: &mut Ctx, ty: &Value, place: usize) -> Elab<Option<Val
 /// argument at `place` replaced by `to`, where `proof` proves the two
 /// equal. It gives the term and its type. `None` where the checker makes no
 /// cast: the prelude has no `cast`, or the family is no type by itself.
+///
+/// # Cost
+///
+/// One [`Ctx::force`] of `found`, a copy of the telescope of its former, the
+/// evaluation of the type of the binder at `place`, `family` once (which quotes
+/// the other arguments and types the family over a copy of every local in scope),
+/// and three [`Ctx::quote`] of whole values for the call of `cast`. No search:
+/// the proof is in hand. Linear in the arguments of the former and the locals in
+/// scope.
+///
+/// # Called by
+///
+/// [`crate::moves::cast_token`], `crate::moves::cut`,
+/// `crate::moves::open_content`, `crate::cases::cast_to`,
+/// `crate::moves::piece_at`.
 pub fn cast_along(
     ctx: &mut Ctx,
     origin: Origin,
@@ -383,6 +460,22 @@ const CONTENT: usize = 2;
 /// argument of its type former holds: the length of an array stands in the
 /// type of its cell and in its address at once. `None` where the prelude
 /// has no `cast`.
+///
+/// # Cost
+///
+/// Three [`Ctx::quote`] of whole values for the call of `cast`, one local
+/// pushed and dropped while `family` writes the body, and one more quote of the
+/// body. Linear in the size of the three values and of the body the family
+/// gives; the family function is run once.
+///
+/// # Invariants
+///
+/// The local it pushes for the body of the family is dropped before it returns,
+/// on an error as on success.
+///
+/// # Called by
+///
+/// `crate::cases::token_in_case`, `crate::moves::cast_cells`.
 pub fn cast_over(
     ctx: &mut Ctx,
     origin: Origin,
@@ -588,6 +681,15 @@ fn the_family_is_no_type(ctx: &Ctx, binders: &[Binder], place: usize) -> String 
 /// Whether the two types are the same former applied to arguments, which is
 /// what 3.4 needs before it looks at anything else. A type that holds an
 /// unknown is not fixed yet, and the answer says so.
+///
+/// # Cost
+///
+/// Two [`Ctx::force`] of the types and a comparison of their formers: no walk of
+/// the arguments.
+///
+/// # Called by
+///
+/// [`crate::expr::check_against`], [`crate::expr::check_result`].
 pub fn same_former(ctx: &mut Ctx, found: &Value, expected: &Value) -> Elab<bool> {
     let (Some(left), Some(right)) = (applied(ctx, found)?, applied(ctx, expected)?) else {
         return Ok(false);
@@ -597,6 +699,19 @@ pub fn same_former(ctx: &mut Ctx, found: &Value, expected: &Value) -> Elab<bool>
 
 /// Whether a type holds no unsolved unknown, which is what "fully known" of
 /// `lang.md` 3.4 means.
+///
+/// # Cost
+///
+/// One walk of the whole type for unsolved unknowns, with
+/// [`crate::unify::mentioned_metas`], which reads the term that `quote` would
+/// write without writing it. It walks the type on every call; callers ask it of
+/// both types of each cast, each time a cast waits.
+///
+/// # Called by
+///
+/// [`crate::equal_types::settle_in_scope`], [`crate::expr::check_against`],
+/// [`crate::hypotheses::ScopeRead::of`], `crate::tokens::access_answers`,
+/// `crate::tokens::same_argument`.
 pub fn is_known(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
     let depth = ctx.depth();
     let (cx, _) = ctx.core_mut();

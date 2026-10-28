@@ -168,6 +168,13 @@ pub enum FunctionAt {
 
 /// What the walk of usage saw of one definition. A node it did not write
 /// down is erased or in a tracked function, and nothing in it runs.
+///
+/// # Invariants
+///
+/// Every map is keyed by the node it describes, so [`check`] finds a call,
+/// a `match`, a loop or a function by the node it reaches and skips what is
+/// not there. `any` is true only when an `Opened` that the rule holds was
+/// met; when it is false [`check`] reads nothing.
 #[derive(Clone, Debug, Default)]
 pub struct Seen {
     /// Each call, by its node.
@@ -196,6 +203,17 @@ pub struct Seen {
 /// that is a parameter, `kind: Kind`, is `.Atomic` at some call, so it
 /// follows the rule of `.Atomic` (`lang.md` 4.8). Only a kind that is
 /// another constructor, `.Local`, has no rule.
+///
+/// # Cost
+///
+/// One [`force_at`] of the type, and one more of its kind. Does not walk
+/// the type; usage calls it once for each type of a binder, a call or a
+/// result that it looks at.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::see_call`, `crate::check::usage::Walk::opened_in`,
+/// `crate::check::usage::Walk::see_function`.
 pub fn is_opened(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
     let builtins = *cx.signature().builtins();
     let Some(opened) = builtins.global(Known::InvariantOpened) else {
@@ -221,6 +239,28 @@ pub fn is_opened(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
 
 /// Follows the body of one definition in the order it runs, and gives every
 /// statement that breaks the rule.
+///
+/// # Cost
+///
+/// Nothing when the definition met no `Opened` that the rule holds. Else it
+/// follows the body once through [`Follow::term`], visiting a node of a
+/// block, a call or a branch once, and reading only what `seen` has
+/// written down. A `match` clones what is held once per branch, so its cost
+/// is the number of branches times the number of `Opened` held. Each call
+/// that takes an `Opened` converts its type against each one held, with
+/// [`convert_at`], until one is equal. An instruction under a
+/// `.Sequential(cells)` invariant converts the address against each cell of
+/// the list, with a [`force_at`] for each. A function that runs is followed
+/// from its own body with nothing held.
+///
+/// # Mirrors
+///
+/// `lus_kernel::atomic::check_atomic` checks this again: what stands while an
+/// atomic invariant is open (`lang.md` 4.8).
+///
+/// # Called by
+///
+/// `crate::check::usage::check_typed`.
 pub fn check(
     cx: &mut Cx,
     levels: &mut LevelGraph,

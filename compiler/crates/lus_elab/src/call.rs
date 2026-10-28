@@ -36,6 +36,12 @@ pub type Between<'a> = &'a mut dyn FnMut(&mut Ctx, &[Value]) -> Elab<()>;
 
 /// A list of binders and the environment their types are read in: what a
 /// call, a lambda, a tuple value or a constructor matches its arguments to.
+///
+/// # Invariants
+///
+/// `telescope` names binders whose types stand on `env` and on the binders
+/// before them. `results` is empty for a tuple, and for a function holds the one
+/// result term, under every binder.
 #[derive(Clone)]
 pub struct Binders {
     /// What the types of the binders stand on.
@@ -51,6 +57,19 @@ pub struct Binders {
 impl Binders {
     /// The environment under the first binders, given these values. An
     /// unknown that was solved to a variable is that variable.
+    ///
+    /// # Cost
+    ///
+    /// Forces each value that is an unknown once, then extends `env` by all of them:
+    /// linear in the number of values, and a new cell each call. A caller that asks
+    /// for the environment under each binder in turn ([`match_with`]) pays the
+    /// square of the number of binders.
+    ///
+    /// # Called by
+    ///
+    /// `crate::call::match_with`, `crate::call::binder_type`,
+    /// `crate::call::apply_binders`, `crate::cases::scrutinee_types`,
+    /// `crate::tuple::check_tuple`.
     pub fn under(&self, ctx: &Ctx, values: &[Value]) -> Elab<Env> {
         let mut forced = Vec::with_capacity(values.len());
         for value in values {
@@ -69,6 +88,15 @@ impl Binders {
     }
 
     /// The binders of a function type or of a tuple type.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it shares the environment.
+    ///
+    /// # Called by
+    ///
+    /// [`Binders::of_function`], `crate::cases::match_types`,
+    /// `crate::tokens::found_result`, `crate::tuple::check_tuple`.
     pub fn of(closure: &Closure) -> Binders {
         Binders {
             env: closure.env.clone(),
@@ -78,6 +106,15 @@ impl Binders {
     }
 
     /// The binders of a function type, with its result type.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it shares the environment.
+    ///
+    /// # Called by
+    ///
+    /// `crate::cases::scrutinee_types`, `crate::cases::match_types`,
+    /// [`call`], [`apply_named`].
     pub fn of_function(closure: &Closure) -> Binders {
         Binders {
             results: vec![closure.body],
@@ -88,6 +125,11 @@ impl Binders {
 
 /// What matching the arguments to a telescope gave: one term and one value for
 /// each binder, in declaration order.
+///
+/// # Invariants
+///
+/// `terms`, `values` and `given` have one entry for each binder of the telescope,
+/// in declaration order; `given` is `None` where the call left the binder out.
 pub struct Matched {
     /// The argument terms, the implicit ones too.
     pub terms: Vec<TermId>,
@@ -98,6 +140,19 @@ pub struct Matched {
 }
 
 /// `callee(args)` in `infer`.
+///
+/// # Cost
+///
+/// One [`infer`] of the callee and one [`match_entries`], which checks each
+/// argument once; the result type is read by closing the callee's `Pi` at the
+/// values. Then [`in_code`] asks `lus_core::eval::gives_a_new_value` of the
+/// call term, which evaluates it. When that says the call is no term, the call
+/// returns the error that makes the statement around it elaborate again (see
+/// [`crate::block::check_block`]).
+///
+/// # Called by
+///
+/// [`crate::expr::infer`].
 pub fn infer_call(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -109,6 +164,15 @@ pub fn infer_call(
 
 /// `callee(args)` in `check`: the expected type meets the result type before
 /// the arguments are checked, so that what it fixes is known.
+///
+/// # Cost
+///
+/// As [`infer_call`], and in addition the result type under the arguments is
+/// checked against `expected` before the arguments are, by one `check_result`.
+///
+/// # Called by
+///
+/// `crate::expr::check_form`.
 pub fn check_call(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -385,6 +449,15 @@ fn in_code(ctx: &mut Ctx, expr: ExprId, term: TermId) -> Elab<()> {
 
 /// LUS4021: a call that is no term written where nothing is counted, with
 /// the call and where it stands (rule 6 of `lang.md` 1.3).
+///
+/// # Cost
+///
+/// Copies the source text of the call, linear in its length, and makes one
+/// diagnostic.
+///
+/// # Called by
+///
+/// [`in_code`], `crate::block::bound_part_use`.
 pub(crate) fn action_not_in_code(ctx: &mut Ctx, expr: ExprId) -> ElabError {
     let loc = ctx.expr_loc(expr);
     let call = source_of(ctx, expr).unwrap_or_default();
@@ -406,6 +479,15 @@ pub(crate) fn action_not_in_code(ctx: &mut Ctx, expr: ExprId) -> ElabError {
 /// LUS4021: a call that is no term in the value of a top-level definition,
 /// which is the checker's: there is no code there for it to stand in
 /// (`lang.md` 2.2 and rule 6 of 1.3).
+///
+/// # Cost
+///
+/// Copies the source text of the call, linear in its length, and makes one
+/// diagnostic.
+///
+/// # Called by
+///
+/// `crate::hoist::once`.
 pub(crate) fn action_at_top_level(ctx: &mut Ctx, expr: ExprId) -> ElabError {
     let loc = ctx.expr_loc(expr);
     let call = source_of(ctx, expr).unwrap_or_default();
@@ -426,6 +508,15 @@ pub(crate) fn action_at_top_level(ctx: &mut Ctx, expr: ExprId) -> ElabError {
 
 /// `.Yes()`: a constructor whose entries are all left out is written bare,
 /// as `.None` is (`lang.md` 2.3).
+///
+/// # Cost
+///
+/// One lookup of the constructor and a scan of its fields, linear in their
+/// number.
+///
+/// # Called by
+///
+/// `crate::some::constructor`, [`call`].
 pub(crate) fn bare_constructor(
     ctx: &mut Ctx,
     ctor: lus_core::ids::CtorId,
@@ -549,6 +640,11 @@ fn calls_a_loop(ctx: &Ctx, callee: ExprId) -> bool {
 }
 
 /// How a call reads its entries, beyond the binders it matches them to.
+///
+/// # Invariants
+///
+/// `inside`, `constructor` and `tuple` are set by the caller that knows what is
+/// called; [`OneEntry`] is `No` unless `tuple` is.
 #[derive(Clone, Debug, Default)]
 pub struct Call {
     /// Whether what is called runs, which decides how its entries are
@@ -593,6 +689,15 @@ pub enum OneEntry {
 /// decided by the class of the constructor's type at its own parameters, as
 /// its roles were (`lang.md` 2.3 and 2.4): `.Yes(proof = p)` of a `* type`
 /// is a runtime callee's entry although every field is implicit.
+///
+/// # Cost
+///
+/// One [`match_entries`] over the fields of the constructor, after reading the
+/// class of its type former once.
+///
+/// # Called by
+///
+/// `crate::inductive::apply_constructor`.
 pub fn match_constructor(
     ctx: &mut Ctx,
     type_con: lus_core::ids::TypeConId,
@@ -621,6 +726,15 @@ pub fn match_constructor(
 /// written class is the callee of that class; otherwise a runtime field makes
 /// it a runtime callee, whose runtime fields are named (`lang.md` 2.3 and
 /// 2.13).
+///
+/// # Cost
+///
+/// One [`match_entries`] over the fields of the tuple type.
+///
+/// # Called by
+///
+/// `crate::tuple::check_tuple`, `crate::tokens::found_result`,
+/// `crate::tokens::build`.
 pub fn match_tuple(
     ctx: &mut Ctx,
     class: Option<lus_core::ids::Class>,
@@ -655,6 +769,26 @@ pub fn match_tuple(
 /// order of the declaration. An entry that takes its type from where it
 /// stands waits for the others. Last, a binder with a default that the call
 /// left out takes its default, checked against its type at this call.
+///
+/// # Cost
+///
+/// Reads the entries once ([`read_entries`]: a scan of the binders for each entry
+/// written by name, so linear in entries times binders). Then it makes one
+/// metavariable for each binder, and for each of them builds the environment
+/// under the binders before it ([`Binders::under`]) and evaluates its type, so the
+/// square of the number of binders. Each argument is checked once against its
+/// binder type ([`given_by`]) and made equal to its metavariable, and one that
+/// waits for the others is checked after them, still once. Eight more passes
+/// over the binders (the requests, the units, the defaults, the lengths, the
+/// holes, the keys, the classes and the final naming) each read the type of
+/// every binder again through `binder_type`, which rebuilds the environment of
+/// that binder from the values before it: each pass is quadratic in the binders.
+/// The cost of checking an argument is that of [`check`].
+///
+/// # Called by
+///
+/// [`match_leaving_out`], [`match_constructor`], [`match_tuple`],
+/// `crate::loops::state_arguments`, [`call`].
 pub fn match_entries(
     ctx: &mut Ctx,
     binders: &Binders,
@@ -671,6 +805,15 @@ pub fn match_entries(
 /// (`lang.md` 2.3): each positional binder is left out, and is a variable
 /// that comes into scope at its place and stays there, which the caller
 /// closes into the tuple type of some value of the former.
+///
+/// # Cost
+///
+/// As [`match_entries`], and in addition a [`Ctx::quote`] of the value of every
+/// binder, so linear in the size of those values.
+///
+/// # Called by
+///
+/// `crate::some::former`.
 pub fn match_leaving_out(
     ctx: &mut Ctx,
     binders: &Binders,
@@ -1160,6 +1303,12 @@ fn build_units(
 
 /// The default of an erased binder that a call left out, put off until the
 /// end of its statement (`lang.md` 2.3).
+///
+/// # Invariants
+///
+/// `list` and `metas` have one entry for each binder of the callee, and `at`
+/// indexes both; `scope` is the scope the call stood in, which
+/// [`put_in_defaults`] enters again before it reads the default.
 #[derive(Clone)]
 pub struct DeferredDefault {
     /// The scope the call stands in.
@@ -1183,6 +1332,14 @@ pub struct DeferredDefault {
 
 /// Whether a call whose requests a statement settles from `from` left a
 /// default to put in.
+///
+/// # Cost
+///
+/// A scan of the deferred defaults, linear in their number.
+///
+/// # Called by
+///
+/// `crate::tokens::settle`.
 pub fn defaults_wait(ctx: &Ctx, from: usize) -> bool {
     ctx.deferred_defaults().iter().any(|one| one.floor >= from)
 }
@@ -1190,6 +1347,16 @@ pub fn defaults_wait(ctx: &Ctx, from: usize) -> bool {
 /// The defaults of the calls whose requests a statement settles from
 /// `from`: each binder that nothing fixed takes its default, checked
 /// against its type at its call (`lang.md` 2.3).
+///
+/// # Cost
+///
+/// Splits the deferred defaults, linear in their number; for each one that is
+/// due, one `default_here` (the default term evaluated under the binders before
+/// it, so linear in the binders) and one unification.
+///
+/// # Called by
+///
+/// `crate::tokens::settle`.
 pub fn put_in_defaults(ctx: &mut Ctx, from: usize) -> Elab<()> {
     let (now, later): (Vec<DeferredDefault>, Vec<DeferredDefault>) = ctx
         .take_deferred_defaults()
@@ -1224,6 +1391,15 @@ pub fn put_in_defaults(ctx: &mut Ctx, from: usize) -> Elab<()> {
 
 /// The binders left out whose type waited: each that is `Unit` now is
 /// `.Unit` (`lang.md` 2.3).
+///
+/// # Cost
+///
+/// One force of the unknown and one of its type for each binder that waited,
+/// and a unification for each that is `Unit` now.
+///
+/// # Called by
+///
+/// `crate::literal::settle`.
 pub fn settle_units(ctx: &mut Ctx) -> Elab<()> {
     let Some(unit) = ctx.cx().signature().builtins().type_con(Known::PreludeUnit) else {
         return Ok(());
@@ -1407,6 +1583,10 @@ pub enum Entry {
 }
 
 /// What a call that the checker writes itself made.
+///
+/// # Invariants
+///
+/// `binders`, `values` and `types` have one entry for each binder, in order.
 #[derive(Clone)]
 pub struct Applied {
     /// The call, with every argument.
@@ -1423,6 +1603,16 @@ pub struct Applied {
 
 impl Applied {
     /// The argument of the binder of that name, and its type at this call.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the binders that reads the name of each as text, so linear in
+    /// their number, with a string made for each.
+    ///
+    /// # Called by
+    ///
+    /// `crate::memory::full`, `crate::memory::pending_full`,
+    /// `crate::memory::length_of_cells`.
     pub fn argument(&self, ctx: &Ctx, name: &str) -> Option<(Value, Value)> {
         let at = self
             .binders
@@ -1438,6 +1628,16 @@ impl Applied {
 /// by name, every other binder is left out, a token that is left out is a
 /// request asked where the call ends, and a proof that is left out is a hole
 /// (`lang.md` 2.3 and 4.6). `name` is how a message names the callee.
+///
+/// # Cost
+///
+/// One [`apply_binders`] and one closing of the function type at the values: the
+/// cost is that of [`apply_binders`].
+///
+/// # Called by
+///
+/// `crate::moves::as_bytes`, `crate::moves::around_cell`, `crate::moves::thaw`,
+/// `crate::moves::split`.
 pub fn apply_named(
     ctx: &mut Ctx,
     global: lus_core::ids::GlobalId,
@@ -1465,6 +1665,10 @@ pub fn apply_named(
 }
 
 /// What the binders of a telescope were given by [`apply_binders`].
+///
+/// # Invariants
+///
+/// `binders`, `terms`, `values` and `types` have one entry for each binder.
 pub struct Given {
     /// The binders, in order.
     pub binders: Vec<Binder>,
@@ -1481,6 +1685,19 @@ pub struct Given {
 /// that the checker writes (`lang.md` 4.6). The entries are given by name,
 /// every other binder is left out, a token that is left out is a request
 /// asked where the telescope ends, and a proof that is left out is a hole.
+///
+/// # Cost
+///
+/// For each binder, builds the environment under the ones before it and
+/// evaluates its type, so the square of the number of binders, and finds its
+/// entry by a scan of `entries`. Each entry given as an expression is checked
+/// once. Then the passes of [`match_entries`] that apply (the units, the
+/// requests, the lengths, the holes, the classes), each quadratic in the binders
+/// as there.
+///
+/// # Called by
+///
+/// [`apply_named`], `crate::moves::constructed`.
 pub fn apply_binders(
     ctx: &mut Ctx,
     binders: &Binders,
@@ -1714,6 +1931,16 @@ fn is_asked(binder: &Binder, call: &Call) -> bool {
 }
 
 /// Whether two types convert as they stand, with nothing solved.
+///
+/// # Cost
+///
+/// One [`lus_core::conv::convert`] of the two types, with nothing solved: the
+/// cost is conversion's, which reads both as far as they differ.
+///
+/// # Called by
+///
+/// `crate::moves::bytes_move`, `crate::facts::reading`,
+/// `crate::moves::cell_over_bytes`, `crate::moves::spelling`.
 pub(crate) fn converts_as_is(ctx: &mut Ctx, one: &Value, other: &Value) -> Elab<bool> {
     let at = lus_core::conv::ConvAt {
         depth: ctx.depth(),
@@ -2239,6 +2466,15 @@ fn runtime_hole(
 
 /// LUS2020: an entry that is not written as the callee asks, with the rule
 /// it broke (`lang.md` 2.3).
+///
+/// # Cost
+///
+/// Constant time: one diagnostic.
+///
+/// # Called by
+///
+/// `crate::names::module_entry`, `crate::matching::write_the_name`,
+/// `crate::matching::write_it_out`, [`bare_constructor`].
 pub(crate) fn entry_error(loc: Loc, entry: &str, message: String, rule: &str) -> ElabError {
     ElabError::of(
         Diagnostic::new(codes::ENTRY_NOT_WRITTEN_AS_ASKED, loc, message)
@@ -2248,6 +2484,14 @@ pub(crate) fn entry_error(loc: Loc, entry: &str, message: String, rule: &str) ->
 }
 
 /// LUS2009: a name that is no binder of what is called, with its binders.
+///
+/// # Cost
+///
+/// Reads the name of every binder as text, linear in their number.
+///
+/// # Called by
+///
+/// [`read_entries`].
 pub(crate) fn no_binder(
     ctx: &Ctx,
     at: Loc,
@@ -2629,6 +2873,15 @@ fn not_a_function(ctx: &mut Ctx, callee: ExprId, ty: &Value) -> ElabError {
 
 /// LUS2020: one binder given twice: an entry is written once
 /// (`lang.md` 2.3 and section 8).
+///
+/// # Cost
+///
+/// Reads the name of every implicit binder as text, linear in their number.
+///
+/// # Called by
+///
+/// `crate::matching::match_fields`, `crate::lambda::check_lambda`,
+/// [`read_entries`].
 pub(crate) fn given_twice(ctx: &Ctx, at: Loc, name: &str, list: &[Binder]) -> ElabError {
     ElabError::of(
         Diagnostic::new(
@@ -2653,6 +2906,15 @@ fn implicit_names(ctx: &Ctx, list: &[Binder]) -> Vec<Data> {
 /// LUS2008: too few or too many of what comes by position. `places` is what one
 /// of them is called where this is raised: an argument of a call, a parameter
 /// of a lambda, a field of a tuple.
+///
+/// # Cost
+///
+/// Reads the name of every explicit binder as text, linear in their number.
+///
+/// # Called by
+///
+/// `crate::matching::match_fields`, `crate::lambda::check_lambda`,
+/// [`read_entries`].
 pub(crate) fn wrong_count(
     ctx: &Ctx,
     at: Loc,

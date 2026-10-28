@@ -122,6 +122,10 @@ pub enum GoalKind {
 
 impl GoalKind {
     /// The code a hole of this kind reports when it is not decided.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a match on the kind.
     pub fn code(self) -> Code {
         match self {
             GoalKind::Arithmetic => codes::ARITHMETIC_HOLE_FAILS,
@@ -153,6 +157,10 @@ pub enum AskedBy {
 
 impl AskedBy {
     /// The word the structured form writes under `asked_by`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a match on the kind.
     pub fn name(self) -> &'static str {
         match self {
             AskedBy::Measure => "measure",
@@ -166,6 +174,10 @@ impl AskedBy {
     /// A cast keeps the line of its own goal: what a reader of the type
     /// mismatch needs is the equation and the counterexample, and those are
     /// what LUS3001 and LUS3002 already say (`lang.md` 3.4).
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a match on the kind.
     pub fn message(self) -> Option<&'static str> {
         match self {
             AskedBy::Measure => Some("the measure does not go down"),
@@ -175,6 +187,11 @@ impl AskedBy {
 }
 
 /// One hole the checker looked at, with what it decided.
+///
+/// # Called by
+///
+/// [`Decide::solve`], [`crate::ctx::Ctx::attempt_sites`],
+/// [`crate::ctx::Ctx::found_holes`].
 #[derive(Clone, Debug)]
 pub struct FoundHole {
     /// Where the hole is written.
@@ -283,6 +300,21 @@ pub struct HoleError {
 
 /// The solver of `lang.md` section 3: it decides every hole of a goal form
 /// and records the ones it cannot.
+///
+/// # Invariants
+///
+/// `found` only grows while a hole is decided, and [`Decide::attempt`] cuts it
+/// back to its length at the start. `by_origin` stands for the hole being
+/// decided and is emptied after each one. `binders` holds what the first stage
+/// of a goal read, for the second stage of that goal and for no other: a value
+/// kept there is used only if the solutions and the store stand as they did when
+/// it was read. `budget` is at most the budget the search itself allows.
+///
+/// # Called by
+///
+/// `crate::ctx::Ctx::decide_hole_turns`, `crate::ctx::Ctx::ask_at`,
+/// [`crate::ctx::Ctx::attempt_sites`], `crate::ctx::Ctx::decide_holes`,
+/// [`crate::ctx::Ctx::cast_before`].
 pub struct Decide<'a> {
     sites: &'a [HoleSite],
     found: &'a mut Vec<FoundHole>,
@@ -324,6 +356,12 @@ pub struct Decide<'a> {
 
 /// The binders of a goal with their types, as the first stage of its
 /// decision read them: the second stage reads the hypotheses into them.
+///
+/// # Invariants
+///
+/// `read` is the count of solutions and the rewrites of the store when the
+/// binders were read. They are used again only while both are the same, and
+/// only for a goal with as many binders.
 pub(crate) struct Binders {
     scope: Scope,
     /// The solutions and the store they were read under.
@@ -470,6 +508,10 @@ impl<'a> Decide<'a> {
     /// goals are printed with, and `base` the first metavariable of the
     /// definition, which the unknowns of a goal are numbered from. `tries`
     /// counts the uses of what is kept that are tried against a new read.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it builds the struct with empty lists and no cache.
     pub(crate) fn new(
         sites: &'a [HoleSite],
         found: &'a mut Vec<FoundHole>,
@@ -497,6 +539,10 @@ impl<'a> Decide<'a> {
     }
 
     /// The binders the first stage read of a goal it did not prove.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it moves the binders out of the cell and leaves it empty.
     pub(crate) fn take_binders(&self) -> Option<Binders> {
         self.binders.take()
     }
@@ -601,6 +647,10 @@ impl<'a> Decide<'a> {
 
     /// The same solver with a budget of work of the caller's own, where it
     /// is less than the one the search allows itself.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn within(mut self, budget: Option<u64>) -> Decide<'a> {
         if let Some(budget) = budget {
             self.budget = budget;
@@ -727,6 +777,39 @@ impl Decide<'_> {
     /// hypothesis whose proof mentions one is set aside: a proof found
     /// without it stands, and a goal not proved without it waits too, since
     /// the counterexample may break what that hypothesis will state.
+    ///
+    /// # Cost
+    ///
+    /// One [`unknown_read`] of the goal and of the types it reads, a walk of each
+    /// term, then [`Decide::decide`] once. That reads the scope: for each hypothesis
+    /// of the site it evaluates two terms with [`value_of`], writes the proof again
+    /// with every solution ([`Decide::solved_proof`]) and scans the proof and the
+    /// type for an unknown, so a goal costs the number and the size of the
+    /// hypotheses in scope. When the reads are kept ([`Decide::keeping`]) the scope
+    /// is read once for all the goals that share it; the key of a kept scope holds
+    /// the count of solutions and the rewrites of the store, so any solution or
+    /// rewrite in between drops it and the scope is read again. Then come the steps
+    /// of the contents and of the constructors ([`Decide::content_steps`],
+    /// [`Decide::constructor_steps`]) and one procedure for the kind of goal. For
+    /// arithmetic that is one translation of all the facts into a problem
+    /// ([`lus_core::arith::translate::translate_kept`]) and one search
+    /// ([`lus_decide::omega::decide_within`]) bounded by the budget; a goal that the
+    /// first reading does not prove reads the closure over the equalities in scope
+    /// and translates again. A proof is checked again with
+    /// [`lus_core::arith::certificate::check`]. A goal that is not proved is written
+    /// out: the goal and every hypothesis are quoted and printed.
+    ///
+    /// # Invariants
+    ///
+    /// Writes nothing into `found`. It leaves the definitions in force in `cx` as it
+    /// found them. The proof it gives is a function of the binders the goal is
+    /// closed over.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::ask_at`, which `crate::ctx::Ctx::ask_once` calls
+    /// twice for a goal the goal alone does not prove: once with the goal alone and
+    /// once with its scope.
     pub fn ask(
         &mut self,
         cx: &mut Cx,
@@ -792,6 +875,24 @@ impl Decide<'_> {
     /// A hole whose goal still holds an unknown is not looked at (the rule
     /// "When" of `lang.md` 3.1), so it rules nothing out here. It is decided
     /// with the others at the end, and its error is its own.
+    ///
+    /// # Cost
+    ///
+    /// One [`HoleSolver::solve`] for each of the sites, in order, until the first
+    /// that is not decided. Each is a whole decision as [`Decide::ask`] describes it
+    /// and also writes the hole out. Then one unsolve for each solution given, and a
+    /// cut of `found`. So it costs the sum of the decisions of the sites it reaches,
+    /// and the search for a measure runs it once for each candidate
+    /// (`lang.md` 2.14).
+    ///
+    /// # Invariants
+    ///
+    /// A trial: every meta it solved is unsolved again and `found` has the length it
+    /// had. It does not take back the terms it wrote in the store.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::ctx::Ctx::attempt_sites`].
     pub fn attempt(
         &mut self,
         cx: &mut Cx,
@@ -840,6 +941,20 @@ impl Decide<'_> {
 /// facts are `hypotheses`: the first group of the scope, then the atoms the
 /// closure of 3.2 proves equal in the reading of the goal with what comes
 /// before. Each is a term under those binders with the type it proves.
+///
+/// # Cost
+///
+/// Builds a scope from `locals` ([`Scope::of_hypotheses`] clones the type of
+/// every binder up to `depth`), then reads the numbers of the scope
+/// ([`Decide::numbers_of_the_scope`]), translates the goal under all the facts
+/// once ([`translate_goal`]) and, if that reads, asks the closure for the atoms
+/// it identifies ([`Decide::identified_atoms`]). So it is linear in the binders and
+/// the facts, plus the closure over their equalities. It runs for every
+/// condition of a step of the contents.
+///
+/// # Called by
+///
+/// [`Decide::content_steps`].
 pub(crate) fn made_hypotheses(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1013,6 +1128,16 @@ struct Read {
 }
 
 /// What a scope is known by (see [`Decide::scope_key`]).
+///
+/// # Invariants
+///
+/// Two keys are equal only when the read of the site, the names of the binders,
+/// the count of solutions, the rewrites of the store and the budget are all the
+/// same. A scope prepared under one key is used for a goal that has an equal one.
+///
+/// # Called by
+///
+/// [`Prepared`], [`crate::reads::Reads`].
 #[derive(Clone, PartialEq, Eq)]
 pub(crate) struct ScopeKey {
     read: (u64, [bool; 2]),
@@ -1023,6 +1148,16 @@ pub(crate) struct ScopeKey {
 }
 
 /// What the decision prepares of a scope once for every goal asked in it.
+///
+/// # Invariants
+///
+/// `base` is the scope as the site reads it with no goal in it, and `ready` is
+/// the scope after the steps, kept only for a goal that adds nothing to them. A
+/// `Prepared` is used only under an equal `key`.
+///
+/// # Called by
+///
+/// [`Decide::prepared_scope`], [`crate::reads::Reads::prepared`].
 pub(crate) struct Prepared {
     key: ScopeKey,
     /// The scope as the site reads it, before any goal is in it.
@@ -1034,6 +1169,8 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    /// The key the scope was prepared under (see [`Decide::scope_key`]): what a goal
+    /// has to equal for [`crate::reads::Reads`] to give it this scope.
     pub(crate) fn key(&self) -> &ScopeKey {
         &self.key
     }
@@ -5593,6 +5730,17 @@ fn field_names(cx: &Cx, ctor: CtorId) -> Result<Vec<Name>, CoreError> {
 
 /// Why a type has a size, as one sentence (`lang.md` 3.3). LUS3003 and
 /// LUS6001 both say it, with the names of the run.
+///
+/// # Cost
+///
+/// Walks the chain of reasons once, one call for each field it goes through, and
+/// writes one sentence. Each level puts the text of the level below inside its
+/// own, so the text is copied once for each level: quadratic in the depth of
+/// the chain at worst. It reads the signature for each name.
+///
+/// # Called by
+///
+/// [`Decide::why`], `crate::passes::shown_plainly`.
 pub(crate) fn why_it_has_a_size(
     cx: &Cx,
     text_of: &dyn Fn(Name) -> String,
@@ -6067,6 +6215,18 @@ fn key_terms(cx: &mut Cx, keys: &[CtorId]) -> Vec<TermId> {
 /// What `nat` takes before a value of this type, when the type is an
 /// unsigned integer type whose width is closed: the width (`lang.md` 2.11).
 /// `None` for any other type.
+///
+/// # Cost
+///
+/// One [`integer_at`], a force of the type, then [`nat_keys`]: constant after the
+/// force.
+///
+/// # Called by
+///
+/// [`Decide::numbers_that_differ`],
+/// [`Decide::numbers_of_literals`],
+/// `crate::memory::index_nat`, `crate::measure_search::states`,
+/// `crate::measure_search::width`.
 pub(crate) fn unsigned(cx: &Cx, ty: &Value) -> Result<Option<Vec<CtorId>>, CoreError> {
     Ok(match integer_at(cx, ty, 0)? {
         Integer::Closed(found) => nat_keys(cx, found),
@@ -6472,6 +6632,16 @@ fn is_closed_value(cx: &mut Cx, value: &Value) -> Result<bool, CoreError> {
 }
 
 /// Whether a type is `Nat`.
+///
+/// # Cost
+///
+/// One [`force_at_with`] of `ty`, unfolding: the head only.
+///
+/// # Called by
+///
+/// [`Decide::literal_equations`],
+/// [`Decide::closure_of`], [`typed_sort`],
+/// [`shape_of`], `crate::measure_search::states`.
 pub(crate) fn is_nat(cx: &mut Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at_with(cx, ty.clone(), 0, Unfolding::Yes)? {
         Value::TypeCon(id, args) => {
@@ -6710,6 +6880,17 @@ struct Closing {
 /// before it, and `None` when no such order exists. Each entry is a binder
 /// with the binders its type mentions. The scope's own order is kept wherever
 /// it holds: the binder of the lowest level that is ready goes next.
+///
+/// # Cost
+///
+/// At most one placement for each binder. Each looks through the whole table for
+/// the first entry not yet placed whose needs are all placed, and tests
+/// membership in `placed` by a linear search. For `n` binders and `m` mentions
+/// in all, that is `n³ + m·n²` at worst. The table is not copied.
+///
+/// # Called by
+///
+/// [`closing`].
 pub fn binder_order(mentions: &BTreeMap<Lvl, Vec<Lvl>>) -> Option<Vec<Lvl>> {
     let mut placed: Vec<Lvl> = Vec::with_capacity(mentions.len());
     while placed.len() < mentions.len() {
@@ -7681,6 +7862,21 @@ const MAX_TELESCOPES: u32 = 64;
 /// value of its parameters, so it is decided under them (`lang.md` section 3),
 /// and a proof stands in an erased position wherever it is written. This is
 /// what says so before the hole is made.
+///
+/// # Cost
+///
+/// One [`goal_kind`] of the type. When that is `None` and the type is a function
+/// type, it forces the type, closes its body once under fresh variables and
+/// asks again of the result, at most `MAX_TELESCOPES` (64) times. Each step is
+/// the head of the type, not a walk of it.
+///
+/// # Called by
+///
+/// [`parts_of_goal`], [`Decide::read_hypotheses`]
+/// (for the type of each binder when there is no site),
+/// `crate::ctx::Ctx::proves_a_proposition`, `crate::tokens::proposition`,
+/// `crate::moves::decided_now`, `crate::block::is_fact`,
+/// `crate::call::match_with`, `crate::call::pairs_before_requests`.
 pub(crate) fn decides_a_hole(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
     if let Some(kind) = goal_kind(cx, ty, 0) {
         return Some(kind);
@@ -7717,6 +7913,17 @@ pub(crate) fn decides_a_hole(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> 
 /// not one may not end, and this solver may not turn a hole that nothing
 /// solved into an error of the checker: the definition reports the error it
 /// really has, as it did before.
+///
+/// # Cost
+///
+/// Two forces of the head of the type, one without unfolding and one with, an
+/// [`int_order`] read of it, and some lookups: no walk of the type. A `Not` is
+/// looked through at most `MAX_NOT` (64) times, one force each.
+///
+/// # Called by
+///
+/// [`decides_a_hole`], `crate::ctx::Ctx::hole_under_parameters`,
+/// `crate::memory::facts_of`.
 pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
     if rec >= MAX_NOT {
         return None;
@@ -7784,6 +7991,15 @@ fn is_part_order(builtins: &Builtins, id: GlobalId) -> bool {
 /// `lang.md` 3.1 with no atom: what a hole of it decides is that the
 /// hypotheses contradict each other. Another type with no constructor is no
 /// goal form.
+///
+/// # Cost
+///
+/// Constant time: a match and a lookup.
+///
+/// # Called by
+///
+/// [`goal_kind`], [`search_hint`], [`translate_goal`], [`shape_of`],
+/// [`Decide::counterexample`].
 pub(crate) fn is_empty_type(cx: &Cx, forced: &Value) -> bool {
     match forced {
         Value::TypeCon(id, args) => {
@@ -8041,6 +8257,10 @@ fn global_call(value: &Value) -> Option<(GlobalId, Args)> {
 
 /// One hole as a report writes it: where it is, what it asks, the hypotheses
 /// that were in scope, and the error when it was not decided.
+///
+/// # Called by
+///
+/// [`reported`].
 #[derive(Clone, Debug)]
 pub struct ReportedHole {
     /// Where the hole is written.
@@ -8063,6 +8283,16 @@ impl ReportedHole {
 }
 
 /// Every hole a run looked at, in the order they were found.
+///
+/// # Cost
+///
+/// Clones the whole list of holes found, then writes one [`ReportedHole`] for
+/// each, which clones its goal and hypotheses and builds its diagnostic: linear
+/// in the holes and the text they hold.
+///
+/// # Called by
+///
+/// [`crate::passes::finish`], [`crate::dump::print_holes`].
 pub fn reported(ctx: &mut Ctx) -> Vec<ReportedHole> {
     let holes: Vec<FoundHole> = ctx.found_holes().to_vec();
     holes.iter().map(|hole| report(ctx, hole)).collect()
@@ -8082,11 +8312,28 @@ fn report(ctx: &mut Ctx, hole: &FoundHole) -> ReportedHole {
 
 /// Whether the error of a hole is a limit of the compiler, which says
 /// nothing of the program: its code starts with 9 (`lang.md` section 8).
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Called by
+///
+/// [`Decide::solve`], `crate::ctx::Ctx::ask_once`.
 pub(crate) fn is_a_limit(code: Code) -> bool {
     code.0 / 1000 == 9
 }
 
 /// The error of a hole the checker could not decide, at the place of the `_`.
+///
+/// # Cost
+///
+/// One clone of the message, of each datum and of each note: linear in the size
+/// of the error.
+///
+/// # Called by
+///
+/// [`report`], [`error_of`], `crate::ctx::Ctx::ask_once`.
 pub fn diagnostic(loc: Loc, error: &HoleError) -> Diagnostic {
     let mut made = Diagnostic::new(error.code, loc, error.message.clone());
     for (name, value) in &error.data {
@@ -8099,6 +8346,14 @@ pub fn diagnostic(loc: Loc, error: &HoleError) -> Diagnostic {
 }
 
 /// The error one hole of a definition reports, by its place in the run.
+///
+/// # Cost
+///
+/// One clone of the error of the hole, then [`diagnostic`]: linear in its text.
+///
+/// # Called by
+///
+/// `crate::error::Ctx::made`.
 pub(crate) fn error_of(ctx: &mut Ctx, at: u32) -> Option<Diagnostic> {
     let hole = ctx.found_holes().get(at as usize)?;
     let origin = hole.origin;

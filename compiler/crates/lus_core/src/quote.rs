@@ -44,11 +44,41 @@ pub enum QuoteMode {
 }
 
 /// The term of a value, in a context of `depth` binders.
+///
+/// # Cost
+///
+/// Writes the whole of `value` as a term: one [`quote_in`] pass over the value
+/// as a tree, adding one node to the store per node of the value. Under each
+/// `Lam`, `Pi` or `Fix` it opens the closure over fresh variables, which
+/// evaluates its body once ([`close_body`]), so the cost is the size of the
+/// normal form the value has under its binders, not of the term it came from.
+/// In `Unfolded` mode every node is forced first ([`force_at`]) and the whole
+/// is a full normal form. A value quoted before at the same depth and mode is
+/// given back from the table of [`Quoted`] without a walk, as long as the metas
+/// and the definitions it rested on have not changed. A solved meta is applied
+/// to its spine and quoted again as its solution.
+///
+/// # Called by
+///
+/// [`crate::conv::converts_unsolved`], [`crate::strict::write_back`],
+/// `lus_elab::ctx::Ctx::quote`, `lus_elab::holes::fixed`,
+/// `crate::valid_proof::Build::quote`.
 pub fn quote(cx: &mut Cx, depth: Lvl, value: &Value, mode: QuoteMode) -> Result<TermId, CoreError> {
     quote_kept(cx, depth, value, mode, 0)
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// One [`quote_in`] pass, as [`quote`] says: the whole value is written,
+/// through the same memo table.
+///
+/// # Called by
+///
+/// `lus_elab::unify::rename::Rename::form`, `crate::zonk::solution_of`,
+/// `crate::check::typing::lam_result`, `crate::check::tokens::cell_of`,
+/// `crate::check::nosize::Matcher::solved`.
 pub fn quote_at(
     cx: &mut Cx,
     depth: Lvl,
@@ -78,6 +108,16 @@ pub fn quote_at(
 /// is kept with the solutions or the definitions it was quoted under. A
 /// quote that read a local definition is not kept: what it rests on is in
 /// `Lazy::get`'s hands.
+///
+/// # Invariants
+///
+/// Every entry of `values`, `closed` and `unsolved` was made under the
+/// `Under` in `under`: when any of it changes, [`Quoted::now`] empties the
+/// three tables, so an entry is never read against a store, a rewind or a
+/// module it was not quoted under. An entry also holds a copy of its value,
+/// so the address its identity is made of stays in use. A quote that read a
+/// local definition is never entered. The tables only grow between two such
+/// changes; nothing here evicts an entry.
 #[derive(Default)]
 pub(crate) struct Quoted {
     under: Option<Under>,
@@ -94,6 +134,13 @@ pub(crate) struct Quoted {
 }
 
 /// What every term kept was quoted under.
+///
+/// # Invariants
+///
+/// Read from the store, the metas and the module on every quote
+/// ([`Cx::quote_under`]): `rewrites` and `removals` are counts, and a change
+/// to any of the three fields means a term kept under the old values may no
+/// longer be what quoting gives.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Under {
     pub(crate) rewrites: u64,
@@ -271,6 +318,20 @@ fn quote_kept(
 /// decided hole it names. A meta reached only through the solution of
 /// another counts, and a solved one does not. Nothing is written: the
 /// term is read off the value, or off the term a quote kept for it.
+///
+/// # Cost
+///
+/// When the value, or the term quoted for it, is in the tables it is a walk of
+/// that term ([`metas_of_term`]) plus a sort of the metas found; a kept scan
+/// costs a clone of its list. Otherwise one [`quote_in`] pass in the reading
+/// mode that writes no node: the cost of [`quote`] on the value without the
+/// store writes, with each decided hole's goal read once more. Each meta is
+/// reported once, so the sort is `n log n` in the metas found. While a reading
+/// of the metas is open it never uses the tables and always scans.
+///
+/// # Called by
+///
+/// `lus_elab::unify::mentioned_metas`.
 pub fn unsolved_metas(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<Vec<MetaId>, CoreError> {
     let mode = QuoteMode::Folded;
     let key = value
@@ -354,6 +415,16 @@ fn metas_of_term(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
 
 /// What quoting a value at `depth` would fail with, if anything, found with
 /// nothing written.
+///
+/// # Cost
+///
+/// One reading pass over the whole value, as [`quote`] reads it but writing
+/// nothing. It evaluates every closure body under fresh variables, so it costs
+/// as much time as quoting. It does not use the tables of [`Quoted`].
+///
+/// # Called by
+///
+/// `lus_elab::holes::mentions_one`.
 pub fn quotable(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<(), CoreError> {
     let read = quote_in(cx, Scan, Here, depth, value, QuoteMode::Folded, 0);
     cx.quoted_mut().scan = Scanned::default();
@@ -411,6 +482,20 @@ fn quote_closed<S: Sink>(
 /// context, or `None` for one that has none there. Writing the term where
 /// it stands and then moving it walks it twice, and writes again every
 /// node a variable is under.
+///
+/// # Cost
+///
+/// One [`quote_in`] pass, as [`quote`] says, with the variables written onto
+/// the new binders as `onto` says: `onto` is called once per occurrence of a
+/// variable of the context. The whole value is not looked up in the tables of
+/// [`Quoted`], since the term depends on `onto`; only the parts of a closure
+/// with an empty environment are kept, which name no variable of the context.
+/// It is the cost of writing the term once, where writing it with [`quote`]
+/// and then moving it would walk it twice.
+///
+/// # Called by
+///
+/// `lus_elab::ctx::Ctx::rename`.
 pub fn quote_onto(
     cx: &mut Cx,
     depth: Lvl,
@@ -641,6 +726,18 @@ fn quote_form<V: Vars, S: Sink>(
 /// build is typed as a `List` and is no value form of the array. The rule
 /// reaches into the fields of a constructor and of a tuple written out, at
 /// the type of each field.
+///
+/// # Cost
+///
+/// Quotes the value once through [`constant_in`]: forces the type and the
+/// value, and quotes each element or field, so one pass over the value. A list
+/// is read to its end in a loop, one [`force_at`] per cell; a field is quoted
+/// at its own type. The value itself is not looked up in the tables of
+/// [`Quoted`]; the parts of a closure inside it are, as in [`quote`].
+///
+/// # Called by
+///
+/// `lus_elab::memory::local_constant_value`.
 pub fn quote_constant(
     cx: &mut Cx,
     depth: Lvl,
@@ -859,6 +956,12 @@ impl Sink for Write {
 struct Scan;
 
 /// What a reading by [`Scan`] found so far.
+///
+/// # Invariants
+///
+/// Reset to its default before each reading that uses it: it holds the
+/// findings of the one reading that runs. `aside` counts the nested parts no
+/// comparison reads, and is back to 0 when the reading ends.
 #[derive(Default)]
 pub(crate) struct Scanned {
     metas: Vec<MetaId>,

@@ -54,6 +54,15 @@ impl Count {
     /// class. A position that is tracked counts as one that runs does. An
     /// excused count stays excused, since the path it stands on still never
     /// returns, whatever position it stands in.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match` on the two values.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::marks::Count::times` checks this again: a count of uses
+    /// inside a position of a class (`lang.md` 1.1).
     pub fn times(self, class: Class) -> Count {
         match (self, class) {
             (Count::Excused, _) => Count::Excused,
@@ -65,6 +74,10 @@ impl Count {
 
     /// Two branches of a `match`, leaf by leaf: the same count stays, two that
     /// differ give `Many` (`lang.md` 1.1 and 2.6).
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match` on the two counts.
     pub fn join(self, other: Count) -> Count {
         match (self, other) {
             (Count::Excused, any) | (any, Count::Excused) => any,
@@ -74,6 +87,10 @@ impl Count {
     }
 
     /// The greater of two counts: the one further from `Zero`.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match` on the two counts.
     pub fn greater(self, other: Count) -> Count {
         match (self, other) {
             (Count::Excused, any) | (any, Count::Excused) => any,
@@ -85,6 +102,19 @@ impl Count {
     /// Whether a variable of that limit takes this count: `0` needs `Zero`,
     /// `1` and `tracked` need `One`, at most one takes `Zero` or `One`, and
     /// `*` takes any (`lang.md` 1.1).
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match` on the limit.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::marks::Count::fits` checks this again: whether a binder of
+    /// a limit takes a count (`lang.md` 1.1).
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::usage::Walk::report_leaves`.
     pub fn fits(self, limit: Limit) -> bool {
         if self == Count::Excused {
             return true;
@@ -104,6 +134,10 @@ impl Count {
     }
 
     /// The words an error writes for a count.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match` on the count.
     pub fn text(self) -> &'static str {
         match self {
             Count::Zero => "0 times",
@@ -119,6 +153,12 @@ impl Count {
 impl std::ops::Add for Count {
     type Output = Count;
 
+    /// Two counts of one run, side by side.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::marks::Count::plus` checks this again: the sum of two
+    /// uses one after the other (`lang.md` 1.1).
     fn add(self, other: Count) -> Count {
         match (self, other) {
             (Count::Excused, any) | (any, Count::Excused) => any,
@@ -134,6 +174,20 @@ impl std::ops::Add for Count {
 /// tracked position inside a tracked one is tracked. Any other pair is
 /// counted `*`, whether or not it is in the program: a count of `*` fits
 /// only what is held at `*`.
+///
+/// # Cost
+///
+/// Constant: one `match` on the two classes.
+///
+/// # Mirrors
+///
+/// `lus_kernel::marks::times` checks this again: the position of what stands at
+/// one class inside a position of another (`lang.md` 1.1).
+///
+/// # Called by
+///
+/// `crate::check::usage::inside`, `crate::check::usage::Walk::counted`,
+/// `crate::check::usage::Walk::field_position`.
 pub fn class_times(left: Class, right: Class) -> Class {
     match (left, right) {
         (Class::Zero, _) | (_, Class::Zero) => Class::Zero,
@@ -150,6 +204,21 @@ pub fn class_times(left: Class, right: Class) -> Class {
 /// `tracked` in its turn, and every field of an erased value is erased.
 /// Building a value follows the same table, every cell of it: a field of
 /// class `1` in a value held at `*` is held at `1`, as the kernel holds it.
+///
+/// # Cost
+///
+/// Constant: one `match` on the two classes.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::held` checks this again: the class a field is held at
+/// inside a value of a given class (`lang.md` 2.4).
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::held`, `crate::check::usage::Walk::app`,
+/// `crate::check::usage::Walk::binding`,
+/// `crate::check::usage::Walk::branch`, [`crate::check::typing::held_at`].
 pub fn held_in(holder: Class, field: Class) -> Class {
     match (holder, field) {
         (Class::Zero, _) | (_, Class::Zero) => Class::Zero,
@@ -174,6 +243,12 @@ pub enum Limit {
 }
 
 impl From<Class> for Limit {
+    /// The limit of a binder held at `class`.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::marks::Limit::of` checks this again: the limit of a
+    /// binder of a class (`lang.md` 1.1).
     fn from(class: Class) -> Limit {
         match class {
             Class::Zero => Limit::Zero,
@@ -209,6 +284,11 @@ pub struct Blame {
 }
 
 /// The uses of one node of a tree: how many, and where they stand.
+///
+/// # Invariants
+///
+/// `blame` is `Some` only when `count` is `Many`. A `Uses` is never edited in
+/// place: each operation gives a new one, and clones the blame it keeps.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Uses {
     /// How many times.
@@ -227,6 +307,17 @@ impl Uses {
 
     /// One use at `at`, counted at `count`. `notes` are the places the error
     /// names when this one use is already too many.
+    ///
+    /// # Cost
+    ///
+    /// Constant, except that it copies `notes` when the count is `Many`: linear
+    /// in the number of notes, which a caller gives as a few fixed entries.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::usage::Walk::add_use`,
+    /// `crate::check::usage::Walk::close_refined`,
+    /// `crate::check::usage::Walk::count_captures`.
     pub fn once(count: Count, at: Origin, notes: &[(Origin, &'static str)]) -> Uses {
         Uses {
             count,
@@ -247,6 +338,19 @@ impl Uses {
     /// counted in: origins are made in elaboration order, which is source order
     /// inside one body, while the walk counts the body of a `Let` before its
     /// value.
+    ///
+    /// # Cost
+    ///
+    /// Constant in the counts. It clones one side whole when the other is
+    /// excused; otherwise it builds the list of related places of the error,
+    /// which holds what each side's blame already pointed at, with the
+    /// duplicates dropped by a scan, so it is quadratic in the number of
+    /// related places. Those are the notes of a few fixed uses, so the list
+    /// stays short, and nothing in it grows with the size of the program.
+    ///
+    /// # Called by
+    ///
+    /// [`Tree::combine`] through [`combine_uses`], for [`How::Add`].
     pub fn add(&self, other: &Uses) -> Uses {
         if let Some(kept) = self.beside_excused(other) {
             return kept;
@@ -304,6 +408,14 @@ impl Uses {
     /// the error stands. Two paths that disagree give `Many`, but the error
     /// then stands on the path that does not use the value, and there the
     /// count is `Zero` (`lang.md` 1.2: the error names the path).
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::usage::Walk::report_leaves`.
     pub fn shown(&self) -> Count {
         match &self.blame {
             Some(blame) if blame.made == Made::Join => Count::Zero,
@@ -319,6 +431,15 @@ impl Uses {
     /// Two branches of a `match`, each with where its body stands. The error of
     /// a disagreement stands where the value is not used, and names a place
     /// where it is, so the diagnostic can name the path.
+    ///
+    /// # Cost
+    ///
+    /// Constant in the counts; it clones the blame of one side, or builds a
+    /// blame with at most one related place.
+    ///
+    /// # Called by
+    ///
+    /// [`Tree::combine`] through [`combine_uses`], for [`How::Join`].
     pub fn join(&self, other: &Uses, left: Origin, right: Origin) -> Uses {
         if let Some(kept) = self.beside_excused(other) {
             return kept;
@@ -371,6 +492,14 @@ impl Uses {
 
     /// The greater of two counts. The trace of the greater side is the one
     /// kept.
+    ///
+    /// # Cost
+    ///
+    /// Constant in the counts; it clones the greater side.
+    ///
+    /// # Called by
+    ///
+    /// [`Tree::combine`] through [`combine_uses`], for [`How::Greater`].
     pub fn greater(&self, other: &Uses) -> Uses {
         if let Some(kept) = self.beside_excused(other) {
             return kept;
@@ -384,6 +513,15 @@ impl Uses {
 
     /// This count inside a position of that class. `notes` are the places
     /// the error names when the scaling is what made the count too many.
+    ///
+    /// # Cost
+    ///
+    /// Constant in the counts; it clones the blame it keeps, or copies `notes`
+    /// into a new one.
+    ///
+    /// # Called by
+    ///
+    /// [`Tree::times`].
     pub fn times(&self, class: Class, notes: &[(Origin, &'static str)]) -> Uses {
         let count = self.count.times(class);
         if matches!(count, Count::Zero | Count::Excused) {
@@ -497,6 +635,15 @@ pub enum How {
 
 /// The uses of one variable: a count for every field no path reached, and a
 /// tree for each field that a path did reach (`lang.md` 1.1 and 2.10).
+///
+/// # Invariants
+///
+/// `fields` is sorted by field number, with no number twice. A subtree holds
+/// totals, not increments: its counts already include everything the nodes
+/// above it carry, because a field met for the first time starts from a copy of
+/// the `rest` of its parent, and a use of a node as a whole is added to every
+/// node under it. So the count of a leaf is read at that leaf and never summed
+/// up the path.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct Tree {
     rest: Uses,
@@ -512,6 +659,10 @@ impl Tree {
     }
 
     /// A variable used only as a whole.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn whole(rest: Uses) -> Tree {
         Tree {
             rest,
@@ -531,6 +682,16 @@ impl Tree {
     }
 
     /// The subtree of one field, when a path reached it.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the fields of this node: linear in the number of fields a path
+    /// has reached here, which is at most the width of the record.
+    ///
+    /// # Called by
+    ///
+    /// [`Tree::total_at`], [`Tree::combine`],
+    /// `crate::check::usage::Walk::walk_leaves`.
     pub fn field(&self, at: u32) -> Option<&Tree> {
         self.fields
             .iter()
@@ -546,6 +707,19 @@ impl Tree {
     /// The uses of a path that control never gets past (`lang.md` 2.6): every
     /// node it left at `Zero` is excused, and every node it did use stands as
     /// it is.
+    ///
+    /// # Cost
+    ///
+    /// Walks the whole tree once and rebuilds it: a new vector of fields at
+    /// every node, and a clone of the uses of each node that is not at `Zero`.
+    /// Linear in the number of nodes. `crate::check::usage::excuse` calls it
+    /// once for each variable in scope, for each branch of a `match` that
+    /// control never gets past, so such a branch costs the sum of the sizes of
+    /// every tree in scope.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::usage::excuse`.
     pub fn excused(&self, rec: u32) -> Result<Tree, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
@@ -568,6 +742,11 @@ impl Tree {
 
     /// The count of a path, the fields it does not reach standing for the
     /// nearest node above them.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the length of the path times the fields scanned at each step.
+    /// Allocates nothing.
     pub fn total_at(&self, path: &[u32]) -> Count {
         let mut node = self;
         for step in path {
@@ -581,6 +760,25 @@ impl Tree {
 
     /// Adds uses at the node a path names, bringing the fields on the way into
     /// the tree.
+    ///
+    /// # Cost
+    ///
+    /// Goes down the path: at each step it clones the `rest` of the node, scans
+    /// the fields for the step, and inserts a new field in order when it is
+    /// absent, which shifts the later ones. At the end it adds the uses to the
+    /// node the path names and to every node under it with [`Tree::add_here`],
+    /// so a use of a variable as a whole, with an empty path, costs the size of
+    /// its whole tree. Nesting past [`MAX_DEPTH`] is `TooDeep`.
+    ///
+    /// # Invariants
+    ///
+    /// Keeps `fields` sorted. A field it brings in starts from the totals of
+    /// its parent.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::usage::Walk::add_use`,
+    /// `crate::check::usage::Walk::count_captures`.
     pub fn add_at(&mut self, path: &[u32], uses: &Uses, rec: u32) -> Result<(), CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
@@ -634,6 +832,17 @@ impl Tree {
     }
 
     /// The whole tree inside a position of that class.
+    ///
+    /// # Cost
+    ///
+    /// Walks the whole tree once and builds a new one, with [`Uses::times`] at
+    /// every node. Linear in the number of nodes.
+    /// `crate::check::usage::Walk::merge` calls it once for each variable in
+    /// scope every time a lambda, a local function or a loop body ends.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::usage::Walk::merge`.
     pub fn times(
         &self,
         class: Class,
@@ -656,6 +865,31 @@ impl Tree {
 
     /// Two trees put together, field by field. A field only one of them reached
     /// stands against what the other holds for the fields it did not reach.
+    ///
+    /// # Cost
+    ///
+    /// Walks both trees together once. At each node it collects the field
+    /// numbers of both sides (quadratic in the fields of that node, by a
+    /// `contains`), sorts them, and for each number clones the subtree of each
+    /// side that has it before it recurses into the clones. A node at depth `d`
+    /// is therefore cloned `d` times, so the cost is the size of the trees
+    /// times their depth. The trees of one variable are shallow, a record's
+    /// fields, so it is near linear in the size. The callers call it once for
+    /// each variable in scope: `crate::check::usage::Walk::merge` at the end
+    /// of each lambda, local function and loop body,
+    /// `crate::check::usage::Walk::branches` once per variable after the join
+    /// of a `match`, and `crate::check::usage::fold` once per variable per
+    /// branch after the first. A `match` of `b` branches in a scope of `w`
+    /// variables so costs `b * w` combines.
+    ///
+    /// # Invariants
+    ///
+    /// Never changes either tree. Nesting past [`MAX_DEPTH`] is `TooDeep`.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::usage::Walk::merge`,
+    /// `crate::check::usage::Walk::branches`, `crate::check::usage::fold`.
     pub fn combine(&self, other: &Tree, how: How, rec: u32) -> Result<Tree, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);

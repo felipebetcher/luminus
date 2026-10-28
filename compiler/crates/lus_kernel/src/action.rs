@@ -32,6 +32,34 @@ use crate::{Kernel, Refusal, Why, class, ending, forms, running};
 /// its body mentions a true entry where it runs. So a cycle of definitions that call each
 /// other is a cycle of actions only when one of them has a reason of its
 /// own.
+///
+/// # Cost
+///
+/// Reads the whole cycle of `id` through [`is_action`], not only `id`. For each
+/// member of the cycle it walks the body three times: [`running::mentions`]
+/// twice (once in [`called_by`], once in [`runs_loop_that_acts`]), each a walk
+/// of the body as a tree with no table of seen terms, and [`binds_cell_in`]
+/// once, a walk of the body with a table of seen terms. It also evaluates the
+/// type of each member and reads its class once. Then a fixpoint over the calls
+/// of the cycle: at most one round per member, each round scanning every
+/// member's callees. [`crate::check_rest`] calls this once per global, and
+/// every global of a cycle of `m` members redoes the work of all `m`, so a
+/// cycle costs `m` times the walk of its `m` bodies, the square of `m` bodies
+/// in all.
+///
+/// # Invariants
+///
+/// Sets `kernel.global` to `id`. Never writes the table of actions: it only
+/// compares the entry the signature holds with the answer.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::action::fill_actions`], the table of actions of rule 6 of
+/// `lang.md` 1.3.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_action<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cycles: &ending::Cycles,
@@ -115,6 +143,29 @@ fn acts_by_type<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<bo
 /// The kind of the global `id` of type `ty` (`lang.md` 1.2, 2.8): what may
 /// not end runs, a definition written `0 T` is erased, and any other is as
 /// its type says. Where the type leaves it open, the table of kinds says it.
+///
+/// # Cost
+///
+/// Constant time when the table of what may not end or the ghost flag decides.
+/// Otherwise one [`class::kind_by_type`] on `ty`, which opens the binders of
+/// the function type and reads the class of each, so linear in the binders of
+/// the type and the size of the types it reads. No cache: every call repeats
+/// it.
+///
+/// # Invariants
+///
+/// Reads `kernel.info`, which holds the kinds the earlier checks wrote; the
+/// entry of `id` is not read until the type leaves the kind open.
+///
+/// # Mirrors
+///
+/// `lus_core::check::erased::by_type`, the kind of a definition by its type,
+/// `lang.md` 1.2 and 2.8.
+///
+/// # Called by
+///
+/// [`acts_by_type`], `crate::atomic::Walk::global`,
+/// `crate::atomic::Walk::head`.
 pub(crate) fn kind_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
@@ -362,6 +413,35 @@ fn off_a_key<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, term: TermId) -> bo
 /// address. It is read off the term and what the loop closes over, wherever
 /// the loop is met: typing, evaluation and the strict evaluator ask the
 /// same of it, in any order.
+///
+/// # Cost
+///
+/// The first call for a loop reads its body once ([`read_loop_body`]: one walk
+/// of the body for a cell with a table of seen terms, and one
+/// [`running::mentions`], a walk of the body as a tree). The result is kept in
+/// `kernel.loop_bodies` by loop, so later calls skip it. Every call then reads
+/// each outside local the body names with [`computes_to_action`], one `whnf`
+/// per node of the value, and ends with [`loop_acts_by_type`], which reads the
+/// type of the loop again each time. [`crate::eval::apply`] asks it at every
+/// application of a loop with no state, and [`is_term`] at every call whose
+/// callee is a loop, so a loop in a hot position pays the type read each time.
+///
+/// # Invariants
+///
+/// The memo is by `FixId` only, with the number of locals of `env` fixed at the
+/// first call: a loop is met at one depth, so the number does not change.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::action::runs_an_action`], where a loop is read as a
+/// function called where it is written, `lang.md` 2.14 and rule 6 of 1.3. The
+/// core reads the type of the loop there and its body through the parts that
+/// run.
+///
+/// # Called by
+///
+/// [`is_term`], [`is_action_call`], [`crate::eval::apply`],
+/// `crate::strict::Machine::loop_acts`, `crate::typing::fix_type`.
 pub(crate) fn loop_acts_at<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: FixId,
@@ -402,6 +482,24 @@ pub(crate) fn loop_acts_at<S: Terms>(
 /// holds a token is (rule 6 of `lang.md` 1.3, 2.14). A type variable is of
 /// a class not known whatever its sort (rule 2), so the type is read in no
 /// context.
+///
+/// # Cost
+///
+/// Builds the type of the loop from its telescope and result, then reads it
+/// twice: [`class::kind_of_function`] opens the binders and reads the class of
+/// each and of the result, and [`class::takes_or_gives_once`] opens them again
+/// and reads them again. Linear in the states of the loop and the types they
+/// carry, with no cache. [`crate::running::mentions`] calls it for every loop
+/// it meets in a body, so a body with `k` loops pays this `k` times.
+///
+/// # Mirrors
+///
+/// `lus_core::check::action::loop_acts_by_type`, the loop read by its type as
+/// a function is, `lang.md` 2.14 and rule 6 of 1.3.
+///
+/// # Called by
+///
+/// [`loop_acts_at`], [`crate::running::mentions`].
 pub(crate) fn loop_acts_by_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: FixId,
@@ -476,6 +574,24 @@ fn held_at_zero<S: Terms>(
 /// actions. A function value held at `0` runs nothing: one of an erased or
 /// a tracked function type, which is of class `0` (1.2, 2.5), or one read
 /// off a local held at `0`.
+///
+/// # Cost
+///
+/// Constant when the position, the kind, the head or a local held at `0`
+/// decides: the last walks the chain of projections of `fun` once. Otherwise
+/// one [`class::takes_or_gives_once_in`] on `fun_ty`: a `whnf` of the type, and
+/// a read of the class of each binder and of the result. [`crate::typing`] asks
+/// it once per call it types.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::action::callee_acts`], a call through a parameter or a
+/// field of a key whose type takes or gives a value used once, rule 6 of
+/// `lang.md` 1.3.
+///
+/// # Called by
+///
+/// `crate::typing::app_type`.
 pub(crate) fn acts_through<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -515,6 +631,39 @@ fn off_a_local_held_at_zero<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, term
 /// function value that is not known is no term; a function held at `0` is
 /// closed, so a call through it is one. A constructor, a type former and a
 /// decided hole run nothing.
+///
+/// # Cost
+///
+/// Reads the head by its form: a constructor, a former or a decided hole costs
+/// nothing. A `lambda` or an unknown head runs [`holds_action`] over the head
+/// and [`crate::typing::is_closed`], each a walk of the head term (the first
+/// keeps a table of seen terms). Then it types the head again with
+/// [`crate::typing::type_of`] and takes its `whnf`. When the callee runs it
+/// opens the telescope and, for each argument, evaluates the argument with
+/// [`crate::eval::eval`], reads the class of the binder, and for a binder in
+/// the program that holds code runs [`crate::typing::is_closed`],
+/// [`computes_to_action`] and [`holds_action`] on it. So it is linear in the
+/// number of arguments, and each such argument is evaluated and walked up to
+/// three times. The arguments are evaluated here again although typing has
+/// already checked them: for `f(g(h(x)))` the innermost argument is evaluated
+/// once by each enclosing call that runs, so a chain of calls nested to depth
+/// `d` costs the square of `d`. Typing calls it once per call, and
+/// [`is_action_call`] once more when the call is bound.
+///
+/// # Invariants
+///
+/// The head was typed where the call stands, so reading its type again refuses
+/// nothing new. Never writes the store.
+///
+/// # Mirrors
+///
+/// [`lus_core::eval::call_is_term`], a call is a term when its callee is no
+/// action and every argument that holds a code address is closed and holds no
+/// action, rule 6 of `lang.md` 1.3.
+///
+/// # Called by
+///
+/// [`is_action_call`], `crate::typing::app_type`.
 pub(crate) fn is_term<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -609,6 +758,24 @@ pub(crate) fn is_term<S: Terms>(
 /// True when `term` is a call that is no term, or a built-in form of memory
 /// that makes or takes a token, which stands as such a call does (rule 6 of
 /// `lang.md` 1.3, 2.10).
+///
+/// # Cost
+///
+/// A form reads its flag. A loop with no state calls [`loop_acts_at`]. A call
+/// runs [`is_term`] once, with the cost of that routine. Anything else is
+/// constant.
+///
+/// # Mirrors
+///
+/// [`lus_core::eval::gives_a_new_value`], a call that is no term, or a form of
+/// memory that makes or takes a token, gives a new value, rule 6 of `lang.md`
+/// 1.3 and 2.7. The core walks lets, tuples, constructors and branches to find
+/// such a call; this reads one term only, and typing reaches the inner ones.
+///
+/// # Called by
+///
+/// [`value_of`], `crate::typing::let_body`,
+/// [`crate::typing::binding_scale_in`].
 pub(crate) fn is_action_call<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -636,6 +803,22 @@ pub(crate) fn is_action_call<S: Terms>(
 /// 1.3): a variable no other value shares, so two such calls are never the
 /// same value, whatever their arguments. Any other term is what it
 /// evaluates to.
+///
+/// # Cost
+///
+/// One [`is_action_call`], then either a fresh variable in constant time or one
+/// [`crate::eval::eval_kept`] of the term, whose cost is that of evaluating it.
+/// A call that is no term is not evaluated at all.
+///
+/// # Invariants
+///
+/// A call that is no term never gives the same value twice: each one takes a
+/// new variable from [`crate::eval::new_value`].
+///
+/// # Called by
+///
+/// [`crate::cells::array_content`], `crate::forms::sized_type`,
+/// `crate::typing::value_at`.
 pub(crate) fn value_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

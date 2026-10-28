@@ -64,6 +64,23 @@ pub struct Reach {
 ///
 /// `levels` takes the edges that comparing the parameters of a `type` with
 /// those it was met at records. A reach that does not end is `TooDeep`.
+///
+/// # Cost
+///
+/// One [`Walk::judge`] of `ty` with the rules of `depth`: it reads the whole
+/// formation of the type once, as [`Walk::judge`] says, and collects one
+/// [`Reach`] per `Mask`, `Trade` or atom it meets. A [`Reach`] clones the
+/// names of the variables and fields the part stands under. Clones `ty` once.
+///
+/// # Mirrors
+///
+/// `lus_kernel::depth::reaches` checks this again: the bounds of a Mask that a
+/// type reaches, in the order the type gives them (`lang.md` 3.6).
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::depth_hole`,
+/// `crate::arith::translate::Translation::depth_bounds`.
 pub fn reaches(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -80,6 +97,23 @@ pub fn reaches(
 /// answer is the mention. A family of types is read under its binders. A
 /// part that nothing computes is not a mention: it is asked of where the
 /// type is given.
+///
+/// # Cost
+///
+/// Forces `ty` once per lambda it is under, at most [`MAX_DEPTH`] of
+/// them, closing each body with fresh variables ([`close_body`], one per
+/// family). Then one [`Walk::judge`] with the rules of what a type mentions,
+/// which stops at the first `Mask` or `Opened`. A reach that does not end
+/// (`TooDeep`) is no mention and gives `None`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::formation::check_former_stored` checks this again: no field of
+/// a type stores a Mask or an Opened (`lang.md` 4.8).
+///
+/// # Called by
+///
+/// `lus_elab::top::never_stored`.
 pub fn stored(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -155,6 +189,23 @@ impl NoMask {
 /// mentions none when one of them says so at an instance (`lang.md`
 /// section 3).
 /// `levels` takes the edges that comparing two types records.
+///
+/// # Cost
+///
+/// One [`Walk::judge`] of `ty`, which stops at the first part that is not
+/// decided. For each type it meets, it asks every fact in `known` through
+/// [`Walk::said`]: a [`crate::check::nosize::covers_with`] per fact, so a type
+/// read costs the number of facts in scope times a conversion. Clones `ty`
+/// once.
+///
+/// # Mirrors
+///
+/// `lus_kernel::formation::no_mask` checks this again: a type mentions no Mask
+/// or Opened (`lang.md` 4.8).
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::no_mask_hole`.
 pub fn no_mask(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -168,6 +219,19 @@ pub fn no_mask(
 }
 
 /// The `S` of a type that is `NoMask(S)`.
+///
+/// # Cost
+///
+/// One [`argument_of`]: a forcing of `ty` and a look at its spine.
+///
+/// # Mirrors
+///
+/// `lus_kernel::formation::no_mask_of` checks this again: the S of a fact
+/// NoMask(S) (`lang.md` 4.8).
+///
+/// # Called by
+///
+/// `lus_elab::holes::shape_of`.
 pub fn no_mask_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
     argument_of(
         cx,
@@ -178,6 +242,15 @@ pub fn no_mask_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreEr
 }
 
 /// The `P` of a value that is `depth(P)`.
+///
+/// # Cost
+///
+/// One [`argument_of`]: a forcing of `value` and a look at its spine.
+///
+/// # Called by
+///
+/// `lus_elab::holes::shape_of`,
+/// `crate::arith::translate::Translation::depth_bounds`.
 pub fn depth_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
     argument_of(
         cx,

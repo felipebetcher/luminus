@@ -30,6 +30,10 @@ impl Precision {
     pub const ALL: [Precision; 2] = [Precision::Single, Precision::Double];
 
     /// The width of the bits: `width_of(precision)` of `floats.lus`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn width(self) -> Width {
         match self {
             Precision::Single => Width::W32,
@@ -38,6 +42,10 @@ impl Precision {
     }
 
     /// The unsigned integer type of the same bits.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn bits_type(self) -> IntegerType {
         IntegerType {
             sign: Sign::Unsigned,
@@ -46,6 +54,10 @@ impl Precision {
     }
 
     /// The name of its constructor in `floats.lus`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn name(self) -> &'static str {
         match self {
             Precision::Single => "Single",
@@ -118,6 +130,10 @@ impl FloatOp {
 
     /// How many keys it takes before its operands: the precision, and the
     /// sign and the width of the integer of a conversion.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn keys(self) -> usize {
         match self {
             FloatOp::ToInteger | FloatOp::FromInteger => 3,
@@ -126,6 +142,10 @@ impl FloatOp {
     }
 
     /// How many operands it takes after its keys.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn operands(self) -> usize {
         match self {
             FloatOp::Copysign | FloatOp::Less | FloatOp::LessEqual | FloatOp::Equal => 2,
@@ -146,6 +166,15 @@ pub enum Float {
 }
 
 /// Reads a type as a float type. The type is forced, and so is its key.
+///
+/// # Cost
+///
+/// Copies the whole [`crate::signature::Builtins`] table, then one [`force_at`]
+/// of the type and one [`precision_at`], which forces its key.
+///
+/// # Called by
+///
+/// `crate::layout::Walk::lay`.
 pub fn float_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Float, CoreError> {
     let builtins = *cx.signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
@@ -168,6 +197,20 @@ pub fn float_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Float, CoreError> {
 
 /// A key of `Float` read as a precision: the value is forced, and `None`
 /// when it is not one of the two constructors of `Precision`.
+///
+/// # Cost
+///
+/// Copies the whole [`crate::signature::Builtins`] table and makes one
+/// [`force_at`].
+///
+/// # Mirrors
+///
+/// `lus_kernel::floats::precision_of` checks this again: a key of Float read as
+/// a closed precision (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// [`float_at`], [`literal_at`], [`literal_call`], `crate::eval::float_call`.
 pub fn precision_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Precision>, CoreError> {
     let builtins = *cx.signature().builtins();
     Ok(precision_of(&builtins, &force_at(cx, value.clone(), rec)?))
@@ -190,6 +233,21 @@ fn precision_of(builtins: &Builtins, value: &Value) -> Option<Precision> {
 /// A float literal as its precision and its bits, when a forced value is
 /// one: the field `x` of `from_bits` of a closed precision and an integer
 /// literal.
+///
+/// # Cost
+///
+/// Copies the whole [`crate::signature::Builtins`] table, then one [`force_at`]
+/// of the value, one [`precision_at`] and one [`force_at`] of the bits: three
+/// forced values.
+///
+/// # Mirrors
+///
+/// `lus_kernel::floats::float_literal` checks this again: a float literal read
+/// as its precision and its bits (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// `crate::eval::builtin_call`, `crate::eval::float_call`.
 pub fn literal_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Precision, u64)>, CoreError> {
     let builtins = *cx.signature().builtins();
     let forced = force_at(cx, value.clone(), rec)?;
@@ -216,6 +274,23 @@ pub fn literal_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Precision,
 
 /// True when a value is `from_bits` of a closed precision and an integer
 /// literal, or the field `x` of one: what a float literal is.
+///
+/// # Cost
+///
+/// As [`literal_at`]: three forced values, one of the value, one of the key and
+/// one of the bits.
+///
+/// # Mirrors
+///
+/// `lus_kernel::floats::is_literal_call` checks this again: a value is
+/// from_bits of a precision and an integer literal of its width (`lang.md`
+/// 2.15).
+/// `lus_kernel::floats::is_literal` checks this again: a value is a float
+/// literal: the call or its field x (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// `crate::strict::Run::call_global`, `crate::strict::Run::project`.
 pub fn literal_call(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
     let builtins = *cx.signature().builtins();
     let forced = force_at(cx, value.clone(), rec)?;
@@ -244,6 +319,20 @@ pub fn literal_call(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError>
 /// True when a term is a float literal as it is written: `from_bits` of a
 /// constructor of `Precision` and an integer literal, or the field `x` of
 /// that call. It is a value form (`lang.md` 2.15).
+///
+/// # Cost
+///
+/// Constant time: it reads the projection, the call, its head and its two
+/// arguments in the store. It builds no value and reduces nothing.
+///
+/// # Mirrors
+///
+/// `lus_kernel::floats::is_literal_term` checks this again: a term as written
+/// is a float literal (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// `crate::check::closed::Walk::app`, `crate::check::usage::Walk::counted`.
 pub fn is_literal_term(cx: &Cx, term: crate::ids::TermId) -> bool {
     use crate::term::Term;
     let store = cx.store();
@@ -280,6 +369,14 @@ pub fn sign_mask(precision: Precision) -> u64 {
 
 /// What `negate`, `abs` and `copysign` give, on bits: each changes the sign
 /// bit alone.
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Called by
+///
+/// `crate::eval::float_call`.
 pub fn sign_op(op: FloatOp, precision: Precision, a: u64, b: u64) -> Option<u64> {
     let sign = sign_mask(precision);
     match op {
@@ -302,6 +399,15 @@ fn widened(precision: Precision, bits: u64) -> f64 {
 /// What `to_integer` gives of the float of these bits, as the bits of an
 /// integer of `ty`: rounded towards zero, saturated at the ends of the
 /// range of the type, and zero of a NaN (`lang.md` 2.11).
+///
+/// # Cost
+///
+/// Constant time: one conversion of a machine float and one reduction by the
+/// modulus.
+///
+/// # Called by
+///
+/// `crate::eval::float_call`.
 pub fn to_integer(precision: Precision, bits: u64, ty: IntegerType) -> u64 {
     let width = ty.width.bits();
     let (low, high) = match ty.sign {
@@ -319,6 +425,14 @@ pub fn to_integer(precision: Precision, bits: u64, ty: IntegerType) -> u64 {
 
 /// What `from_integer` gives of the integer `number`, as bits: the float of
 /// the precision nearest it, a tie to the one whose last digit is even.
+///
+/// # Cost
+///
+/// Constant time: one conversion of an `i128` to a machine float.
+///
+/// # Called by
+///
+/// `crate::eval::float_call`.
 pub fn from_integer(number: i128, precision: Precision) -> u64 {
     // A cast of Rust from an integer to a float rounds to the nearest, ties
     // to even, once.

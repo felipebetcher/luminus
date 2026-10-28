@@ -69,6 +69,14 @@ use crate::value::{Args, Elim, Head, UnfoldHead, Value};
 
 /// A goal and its hypotheses read as a problem, with what the reading stands
 /// for.
+///
+/// # Invariants
+///
+/// `unknowns` and `kinds` have one entry for each unknown of `problem`, in its
+/// order. `facts` has one entry for each fact of `problem.facts`, `differ_from`
+/// one for each of `problem.differ` and `guarded_from` one for each of
+/// `problem.guarded`. Every index in `goal` is a fact of `problem`. The problem
+/// has been through [`Problem::check`].
 #[derive(Clone, Debug)]
 pub struct Translated {
     /// The hypotheses and the negated goal.
@@ -104,6 +112,16 @@ impl Translated {
     /// The hypotheses a certificate names: those that stated a fact or a
     /// difference a step or an end of it reads, each by its place in the list
     /// the problem was read from (`lang.md` 3.1).
+    ///
+    /// # Cost
+    ///
+    /// One pass over the certificate, each step once, on a stack of its own.
+    /// Each fact a step names is one lookup in `facts`, and the answer is a
+    /// set.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::holes::Decide::refute_with`.
     pub fn named_by(&self, certificate: &Certificate) -> BTreeSet<u32> {
         let mut found = BTreeSet::new();
         let fact = |named: &FactRef, found: &mut BTreeSet<u32>| {
@@ -170,6 +188,11 @@ impl Translated {
     ///
     /// An atom of type `Int` is read as more than its own unknown, so its
     /// number is not the number of that unknown.
+    ///
+    /// # Cost
+    ///
+    /// One lookup of the kind and at most one addition and one shift: constant,
+    /// apart from the exact arithmetic on the value.
     pub fn value_of(&self, at: usize, values: &[Rational]) -> Option<Rational> {
         let own = values.get(at)?;
         match self.kinds.get(at)? {
@@ -217,6 +240,20 @@ pub enum NotInFragment {
 /// so they reach the one cycle check of the run (`lang.md` 1.4). They are the
 /// caller's, because a graph of its own would hold none of the levels the
 /// values name and every comparison that met a `Sort` would fail.
+///
+/// # Cost
+///
+/// [`translate_kept`] with nothing kept: every hypothesis and the goal are
+/// read.
+///
+/// # Mirrors
+///
+/// `lus_kernel::arith::problem_of` checks this again: a goal read as a problem
+/// under the facts in scope (`lang.md` 3.1).
+///
+/// # Called by
+///
+/// `lus_elab::holes::translate_goal`.
 pub fn translate(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -243,6 +280,33 @@ pub fn translate(
 /// what it holds past `keep`. The problem is the one [`translate`] reads:
 /// the kept reading is where reading the same hypotheses again would come
 /// to, so each hypothesis is read once (`lang.md` 3.1).
+///
+/// # Cost
+///
+/// Each hypothesis the kept reading does not hold is read once, in the order of
+/// the scope. [`Translation::read_prop`] forces the type, and each side of the
+/// proposition is walked once by [`Translation::term`], on a stack. A term no
+/// rule interprets is named by [`Translation::name`], which compares it by
+/// conversion, [`converts_unsolved`], with every earlier unknown of its kind:
+/// quadratic in the unknowns, one conversion for each pair.
+///
+/// It then copies the whole reading so far into `kept`, [`Translation::kept`],
+/// which clones every list of the reading: linear in what the first `keep`
+/// hypotheses read, once for each call. The rest of the hypotheses and the goal
+/// are read after it. [`Translation::state_built_in`] and
+/// [`Translation::finish`] end it with one pass over the unknowns and one
+/// [`Problem::check`] over the whole problem. A `kept` that holds the
+/// hypotheses saves reading them again, and not the copy or the final check.
+///
+/// # Invariants
+///
+/// Takes `kept` and leaves in it the reading of the first `keep` hypotheses, at
+/// this depth. A kept reading at another depth is dropped, and so is what it
+/// holds past `keep`.
+///
+/// # Called by
+///
+/// [`translate`], `lus_elab::holes::translate_goal`.
 pub fn translate_kept(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -276,6 +340,10 @@ pub fn translate_kept(
 ///
 /// Everything else is as [`translate`] reads it, so the facts are numbered as
 /// they would be under any goal, without the facts of a negated one.
+///
+/// # Cost
+///
+/// [`translate_empty_kept`] with nothing kept: every hypothesis is read.
 pub fn translate_empty(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -287,6 +355,16 @@ pub fn translate_empty(
 
 /// [`translate_empty`], going on from a kept reading of the first
 /// hypotheses as [`translate_kept`] does.
+///
+/// # Cost
+///
+/// As [`translate_kept`] for the hypotheses, with the same copy into `kept`,
+/// and no goal: [`Translation::state_built_in`] and [`Translation::finish`]
+/// follow the last hypothesis.
+///
+/// # Called by
+///
+/// [`translate_empty`], `lus_elab::holes::translate_goal`.
 pub fn translate_empty_kept(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -306,6 +384,16 @@ pub fn translate_empty_kept(
 /// under the same hypotheses, or under those and more after them, reads only
 /// what is new. It is the state of the reading once those hypotheses are
 /// read, with what each of them added, so that it can be cut back to fewer.
+///
+/// # Invariants
+///
+/// `marks` has one entry for each hypothesis read, and each records how long
+/// every list was before that hypothesis, so that cutting back to `count`
+/// hypotheses with [`Kept::truncate`] leaves exactly what reading those alone
+/// gives. `narrowed` holds the bounds that a later hypothesis changed, in the
+/// order of the changes, so that a cut can put them back. `facts` and
+/// `from_each` are as long as each other, and so are `differ` and
+/// `differ_from`.
 #[derive(Clone, Default)]
 pub struct Kept {
     /// How many binders every value stands under, once something is read.
@@ -343,6 +431,12 @@ impl Kept {
 
     /// Cuts the reading back to its first `count` hypotheses: what is left
     /// is what reading those alone gives.
+    ///
+    /// # Cost
+    ///
+    /// Puts back the narrowed bounds past the cut, newest first, truncates each
+    /// list, and filters `strict` and the guarded places with `retain`: linear
+    /// in what is cut and in the size of those two sets.
     pub fn truncate(&mut self, count: usize) {
         let Some(mark) = self.marks.get(count).copied() else {
             return;
@@ -379,6 +473,18 @@ impl Kept {
 /// and the goal is not proved.
 ///
 /// `None` when one of them is no such proposition.
+///
+/// # Cost
+///
+/// The hypotheses as [`translate_kept`] reads them, with nothing kept. Then
+/// each of `terms` is read as a proposition with [`Translation::read_prop`] and
+/// its side walked once. [`Translation::state_built_in`] and
+/// [`Translation::finish`] end it, so one [`Problem::check`] over the whole
+/// problem.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::leaves_read`.
 pub fn translate_terms(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -413,6 +519,11 @@ pub struct Reading(Mix);
 impl Reading {
     /// The number the term is under an assignment, or `None` when the
     /// assignment gives one of its unknowns none.
+    ///
+    /// # Cost
+    ///
+    /// One [`Rational::times`] and one [`Rational::add`] for each unknown the
+    /// term mentions.
     pub fn at(&self, values: &[Rational]) -> Option<Rational> {
         let mut total = self.0.constant.clone();
         for (Unknown(unknown), coefficient) in &self.0.terms {
@@ -424,6 +535,12 @@ impl Reading {
 
     /// `self - other` with whole coefficients: a difference of the problem
     /// says the two terms are not one number.
+    ///
+    /// # Cost
+    ///
+    /// Copies the terms of both readings, one [`Rational::add`] for each
+    /// unknown, then makes every coefficient whole by the common multiple of
+    /// the denominators.
     pub fn minus(&self, other: &Reading) -> Linear {
         self.0.minus(&other.0).whole()
     }
@@ -2552,6 +2669,17 @@ fn is_nat(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
 /// unfolded one call at a time instead, until the call is one of the two:
 /// `Less(sign, width, a, b)` of `machine.lus` at a signed type is
 /// `IntLt(int(a), int(b))` after one step.
+///
+/// # Cost
+///
+/// One [`force_at_with`] without unfolding. Then it unfolds one call at a time,
+/// one more [`force_at_with`] each, until the call is `IntLe` or `IntLt` or the
+/// type stops unfolding: at most `MAX_DEPTH` steps, past which it gives
+/// `TooDeep`.
+///
+/// # Called by
+///
+/// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
 pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, CoreError> {
     let builtins = *cx.signature().builtins();
     if builtins.global(Known::PreludeIntLe).is_none()
@@ -2581,6 +2709,14 @@ pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, Co
 
 /// True when this type is `Int` of the prelude, whose equations decided
 /// arithmetic reads (`lang.md` 3.1).
+///
+/// # Cost
+///
+/// One [`force_at`] of the type.
+///
+/// # Called by
+///
+/// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
 pub fn is_int(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at(cx, ty.clone(), 0)? {
         Value::TypeCon(id, args) => {
@@ -2592,6 +2728,14 @@ pub fn is_int(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreErro
 
 /// True when this type is `Part` of `memory.lus`, the type whose terms are
 /// read as rationals above zero (`lang.md` 3.1).
+///
+/// # Cost
+///
+/// One [`force_at`] of the type.
+///
+/// # Called by
+///
+/// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
 pub fn is_part(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
     Ok(match force_at(cx, ty.clone(), 0)? {
         Value::TypeCon(id, args) => {

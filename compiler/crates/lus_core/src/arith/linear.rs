@@ -27,6 +27,13 @@ pub struct Unknown(pub u32);
 ///
 /// The terms are sorted by unknown and no coefficient is zero. As a fact it
 /// means `constant + sum of terms >= 0`.
+///
+/// # Invariants
+///
+/// The terms are sorted by unknown, each unknown once, and no coefficient is
+/// zero. Every constructor keeps the shape. The fields are public so that a
+/// term can be read, and one written by hand is told by [`Linear::is_normal`].
+/// Two terms that mean the same thing are then the same value.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, Default)]
 pub struct Linear {
     /// The part with no unknown.
@@ -38,6 +45,12 @@ pub struct Linear {
 impl Linear {
     /// The term `constant + sum of terms`, sorted and with the zeroes and the
     /// repeated unknowns folded away.
+    ///
+    /// # Cost
+    ///
+    /// Sorts the terms, `n log n` in their number, then folds each run of one
+    /// unknown and drops the zeroes in one pass. It reuses the vector it is
+    /// given.
     pub fn new(constant: BigInt, terms: Vec<(Unknown, BigInt)>) -> Linear {
         let mut terms = terms;
         terms.sort_by_key(|(unknown, _)| *unknown);
@@ -61,6 +74,10 @@ impl Linear {
     }
 
     /// A term with no unknown.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn constant(constant: BigInt) -> Linear {
         Linear {
             constant,
@@ -70,6 +87,10 @@ impl Linear {
 
     /// The term `unknown`, with coefficient one. As a fact it is the `x >= 0`
     /// that every unknown of the integer sort carries (`lang.md` 3.1).
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one term is allocated.
     pub fn unknown(unknown: Unknown) -> Linear {
         Linear {
             constant: BigInt::ZERO,
@@ -88,6 +109,10 @@ impl Linear {
     /// The fields are public, so a term can be written by hand; what the
     /// trusted checker reads is put through this first, so that two terms
     /// that mean the same thing compare equal.
+    ///
+    /// # Cost
+    ///
+    /// One pass over the terms.
     pub fn is_normal(&self) -> bool {
         let mut last: Option<Unknown> = None;
         for (unknown, coefficient) in &self.terms {
@@ -100,6 +125,11 @@ impl Linear {
     }
 
     /// The coefficient of `unknown`, zero when the term does not mention it.
+    ///
+    /// # Cost
+    ///
+    /// A binary search over the terms, logarithmic in their number. It copies
+    /// the coefficient it finds.
     pub fn coefficient(&self, unknown: Unknown) -> BigInt {
         match self.terms.binary_search_by_key(&unknown, |(at, _)| *at) {
             Ok(index) => match self.terms.get(index) {
@@ -121,6 +151,19 @@ impl Linear {
     }
 
     /// `self + other`.
+    ///
+    /// # Cost
+    ///
+    /// Copies the terms of both into one vector and sorts it again with
+    /// [`Linear::new`]: `n log n` in the terms of both, and not a linear merge.
+    ///
+    /// [`crate::arith::certificate::check`] calls it once per part of an `Add`
+    /// step, on a sum that grows, so a step of `p` parts copies and sorts the
+    /// sum `p` times.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::arith::certificate::check`].
     pub fn add(&self, other: &Linear) -> Linear {
         let mut terms = Vec::with_capacity(self.terms.len() + other.terms.len());
         terms.extend(self.terms.iter().cloned());
@@ -129,6 +172,10 @@ impl Linear {
     }
 
     /// `-self`. A fact `t >= 0` and a fact `-t >= 0` together say `t = 0`.
+    ///
+    /// # Cost
+    ///
+    /// One pass over the terms, one copy of each coefficient.
     pub fn negate(&self) -> Linear {
         Linear {
             constant: -self.constant.clone(),
@@ -142,6 +189,11 @@ impl Linear {
 
     /// `self * by`. The multiplier is a natural number, so a fact stays a
     /// fact: multiplying `t >= 0` by a negative number would turn it around.
+    ///
+    /// # Cost
+    ///
+    /// One pass over the terms, one multiplication for each coefficient and one
+    /// for the constant. A multiplier of zero gives zero without a pass.
     pub fn scale(&self, by: &BigUint) -> Linear {
         if *by == BigUint::ZERO {
             return Linear::zero();
@@ -159,6 +211,11 @@ impl Linear {
 
     /// The value of the term under an assignment, or `None` when the
     /// assignment gives no value to one of its unknowns.
+    ///
+    /// # Cost
+    ///
+    /// One pass over the terms. It copies the value of each unknown it
+    /// mentions, and multiplies and adds on `BigInt`s.
     pub fn evaluate(&self, values: &[BigUint]) -> Option<BigInt> {
         let mut total = self.constant.clone();
         for (Unknown(unknown), coefficient) in &self.terms {
@@ -170,6 +227,11 @@ impl Linear {
 
     /// The value of the term under an assignment of rationals, or `None`
     /// when the assignment gives no value to one of its unknowns.
+    ///
+    /// # Cost
+    ///
+    /// One pass over the terms: one [`Rational::times`] and one
+    /// [`Rational::add`] for each, and each of those reduces by a gcd.
     pub fn evaluate_at(&self, values: &[Rational]) -> Option<Rational> {
         let mut total = Rational::from(self.constant.clone());
         for (Unknown(unknown), coefficient) in &self.terms {
@@ -181,6 +243,11 @@ impl Linear {
 
     /// The greatest common divisor of the coefficients, the constant left
     /// out. It is zero for a term with no unknown.
+    ///
+    /// # Cost
+    ///
+    /// One [`gcd`] for each coefficient: at most logarithmic in the
+    /// coefficient, for each.
     pub fn gcd(&self) -> BigUint {
         let mut factor = BigUint::ZERO;
         for (_, coefficient) in &self.terms {
@@ -196,6 +263,12 @@ impl Linear {
     /// fact `t >= 0` this is sound: the sum of the divided terms is a whole
     /// number, so it is at least the smallest whole number above
     /// `-constant / by`.
+    ///
+    /// # Cost
+    ///
+    /// One pass over the terms: one remainder and one division for each
+    /// coefficient, and one floored division for the constant. It stops at the
+    /// first coefficient the divisor does not divide.
     pub fn divide(&self, by: &BigUint) -> Option<Linear> {
         if *by == BigUint::ZERO {
             return None;
@@ -217,6 +290,12 @@ impl Linear {
 
 /// The greatest common divisor of two natural numbers. It is `a` when `b` is
 /// zero, and zero when both are.
+///
+/// # Cost
+///
+/// Euclid's algorithm: one remainder per step, and a number of steps
+/// logarithmic in the smaller number. Each step allocates, and both arguments
+/// are copied first.
 pub fn gcd(a: &BigUint, b: &BigUint) -> BigUint {
     let mut a = a.clone();
     let mut b = b.clone();

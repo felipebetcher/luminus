@@ -29,6 +29,30 @@ use crate::{Kernel, Refusal, Why};
 /// parameters, refusing with `Why::Positivity` at the field that breaks the
 /// rule: a field in which a type of the cycle of `id` is not strictly
 /// positive, or in which a parameter the table marks positive is not.
+///
+/// # Cost
+///
+/// One [`cycle_of`] for `id`, which reads every term that the fields of `id`
+/// mention and the bodies of the globals they mention, each term once, and
+/// numbers them in a graph for [`crate::level::strong_components`]. Then, for each
+/// field of each constructor, one [`Walker`] for the cycle and one for each
+/// parameter the table marks positive, so a field costs `1 + marked` walks. Each
+/// walk builds an environment of the parameters and the fields before the field
+/// (so a constructor of `f` fields builds `O(f^2)` variables in all), reads the
+/// field's type as a term and evaluates only at a head that must unfold, with
+/// [`crate::eval::whnf`]. [`Walker::occurs`] reads every part of a type again at
+/// each [`Walker::positive`] step: it asks whether anything occurs in the type
+/// before it takes it apart, so a type nested `d` deep is read `O(d)` times. The
+/// walker's table of which globals reach the cycle is new for each walk, so a
+/// global's body is walked again for each field and target.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::positivity::check`], strict positivity of `lang.md` 2.4.
+///
+/// # Called by
+///
+/// [`crate::check_rest`], [`crate::check_former`].
 pub fn check_positivity<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TypeConId,

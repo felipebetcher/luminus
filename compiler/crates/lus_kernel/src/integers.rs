@@ -31,6 +31,20 @@ use crate::value::{Elim, Env, Value, ValueKind};
 use crate::{Kernel, Refusal};
 
 /// The literal `value` computes to: its type and its bits.
+///
+/// # Cost
+///
+/// One [`whnf`] of `value`.
+///
+/// # Mirrors
+///
+/// [`lus_core::integer::literal_of`], an integer literal read as its type and
+/// its bits (`lang.md` 2.11). The core reads a value already forced.
+///
+/// # Called by
+///
+/// [`operands`], [`named_operands`], [`conversion_operands`],
+/// [`crate::floats::float_literal`], `crate::eval::compute`.
 pub fn literal<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -91,6 +105,11 @@ fn bits_in(ty: IntegerType, number: i128) -> Option<u64> {
 }
 
 /// The value of a literal as a number of specification.
+///
+/// # Mirrors
+///
+/// [`lus_core::integer::IntegerType::number_of`], the number the bits of a
+/// literal spell (`lang.md` 2.11).
 pub fn number(ty: IntegerType, bits: u64) -> BigInt {
     BigInt::from(value_of(ty, bits))
 }
@@ -98,6 +117,21 @@ pub fn number(ty: IntegerType, bits: u64) -> BigInt {
 /// A closed `Int`: `.NonNeg` of the number, or `.Neg` of the `Nat` before
 /// how far below zero it is, so every integer has one spelling (`lang.md`
 /// 2.11). `None` when the library declares no `Int`.
+///
+/// # Cost
+///
+/// Builds one constructor over one `Nat`. The number is copied once, linear in
+/// its bits.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::builtin_call`, where the integer of a literal has one
+/// spelling: one constructor for a number not below zero, and one for a
+/// negative number, over its magnitude less one (`lang.md` 2.11).
+///
+/// # Called by
+///
+/// `crate::eval::compute`.
 pub fn int_value<S: Terms>(kernel: &Kernel<'_, S>, number: &BigInt) -> Option<Value> {
     let builtins = kernel.signature.builtins();
     let (ctor, field) = match number.to_biguint() {
@@ -125,6 +159,15 @@ pub enum Bits {
 /// The operation `value` computes to, when it is a constructor of a type
 /// of three with no field: `.And`, `.Or` and `.Xor`, in that order
 /// (`lang.md` 2.11).
+///
+/// # Cost
+///
+/// One [`plain_ctor`]: one [`whnf`] and a lookup of the constructor in the
+/// signature.
+///
+/// # Called by
+///
+/// `crate::eval::compute`.
 pub fn bitwise_op<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -159,6 +202,19 @@ fn plain_ctor<S: Terms>(
 }
 
 /// The width `value` computes to, when it is a constructor of `Width`.
+///
+/// # Cost
+///
+/// One [`whnf`] of `value`, then a scan of the four widths.
+///
+/// # Mirrors
+///
+/// [`lus_core::integer::width_at`], a key read as a width (`lang.md` 2.11).
+///
+/// # Called by
+///
+/// [`keys_type`], [`keys_of`], [`conversion_operands`], [`named_operands`],
+/// `crate::arith::Translation::machine_int`.
 pub fn width_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -181,6 +237,14 @@ pub fn width_of<S: Terms>(
 
 /// The integer type whose keys `sign` and `width` compute to, when both are
 /// constructors.
+///
+/// # Cost
+///
+/// One [`sign_of`] and one [`width_of`]: two [`whnf`].
+///
+/// # Called by
+///
+/// [`crate::floats::float`].
 pub(crate) fn keys_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     sign: &Value,
@@ -193,6 +257,15 @@ pub(crate) fn keys_type<S: Terms>(
 }
 
 /// The bits of `number` in `ty`, or `None` when the type does not hold it.
+///
+/// # Mirrors
+///
+/// [`lus_core::integer::IntegerType::bits_of`], the bits of a number in a type
+/// that holds it (`lang.md` 2.11).
+///
+/// # Called by
+///
+/// [`crate::floats::float`].
 pub(crate) fn bits_of_number(ty: IntegerType, number: i128) -> Option<u64> {
     bits_in(ty, number)
 }
@@ -222,6 +295,23 @@ fn keys_of<S: Terms>(
 /// width, and two literals of the type of those keys. It gives the type
 /// and the two values, or `None` when an operand is no literal or is of
 /// another type.
+///
+/// # Cost
+///
+/// Two [`literal`], two [`whnf`], and when both are literals of one type one
+/// [`keys_of`], which is one [`whnf`] of the sign and one [`width_of`]. The
+/// values are read as `i128`, with no loop.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::two_literals`, the two literals of one type an operation
+/// takes (`lang.md` 2.12). The core does not compare the keys of the sign and
+/// the width with the type of the literals; this one does.
+///
+/// # Called by
+///
+/// [`operation`], [`wrapping`], [`checked`], [`paired_literal`],
+/// [`crate::eval::hole_type`].
 pub fn operands<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     args: &[Value],
@@ -287,6 +377,15 @@ fn computed(operation: Operation, ty: IntegerType, a: i128, b: i128) -> Option<u
 
 /// True when two values of `ty` break what `operation` owes, so that its
 /// checked form is `.Error` at them (`lang.md` 2.11, 2.15).
+///
+/// # Mirrors
+///
+/// [`lus_core::eval::owes_what_fails`], whether the literals break what an
+/// operation owes (`lang.md` 2.12).
+///
+/// # Called by
+///
+/// [`crate::eval::equation_hole`], [`crate::eval::hole_type`].
 pub(crate) fn misses(operation: Operation, ty: IntegerType, a: i128, b: i128) -> bool {
     computed(operation, ty, a, b).is_none()
 }
@@ -300,6 +399,24 @@ pub(crate) fn misses(operation: Operation, ty: IntegerType, a: i128, b: i128) ->
 /// holds is the decided hole of `Builtins.equations` for that answer,
 /// applied to the keys and the operands, which typing accepts on literals
 /// that satisfy it only. Two equal literals are `.Yes(.Refl)`.
+///
+/// # Cost
+///
+/// One [`operands`] and one [`crate::eval::result_type`]. Then a comparison
+/// builds its `Dec` with [`crate::eval::decide`], or with
+/// [`crate::eval::decide_same`] for equal literals, which is one [`whnf`] and
+/// one conversion. Any other operation builds `.Refl` with
+/// [`crate::eval::refl_pair`], one conversion of the equation. The arithmetic
+/// is on `i128` and takes constant time.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::operation_call`, the equation of an operation an operator
+/// stands for (`lang.md` 2.12).
+///
+/// # Called by
+///
+/// [`crate::eval::equation`].
 pub fn operation<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     operation: Operation,
@@ -336,6 +453,21 @@ pub fn operation<S: Terms>(
 /// the difference or the product, cut to the width, with `.Refl`
 /// (`lang.md` 2.11). It owes nothing, so two literals of one type always
 /// reduce.
+///
+/// # Cost
+///
+/// One [`operands`], one [`crate::eval::result_type`] and one
+/// [`crate::eval::refl_pair`], which converts the two sides of the equation.
+/// The arithmetic is on `i128` and takes constant time.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::wrapping_call`, the equation of a wrapping form (`lang.md`
+/// 2.11).
+///
+/// # Called by
+///
+/// [`crate::eval::equation`].
 pub fn wrapping<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     operation: Operation,
@@ -379,6 +511,23 @@ fn wrapped(operation: Operation, ty: IntegerType, a: i128, b: i128) -> Option<u6
 /// `.Error` holds is the decided hole of `Builtins.equations` for that form,
 /// applied to the keys and the operands, which typing accepts on literals
 /// that break what the operator owes only.
+///
+/// # Cost
+///
+/// One [`operands`], one [`crate::eval::result_type`] and one
+/// [`crate::eval::sum_or_not`], which reads the field types of the two
+/// constructors of the result. Then one [`crate::eval::refl_pair`], a
+/// conversion of the equation, for `.Ok`, or the hole for `.Error` from
+/// [`crate::eval::misses_hole`]. The arithmetic takes constant time.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::checked_call`, the equation of a checked form (`lang.md`
+/// 2.11).
+///
+/// # Called by
+///
+/// [`crate::eval::equation`].
 pub fn checked<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     operation: Operation,
@@ -419,6 +568,24 @@ pub fn checked<S: Terms>(
 /// stuck where it does not. `convert_wrap` is the value modulo `pow2` of
 /// the width of the target. `convert_checked` is `.Some` of what `convert`
 /// gives, and `.None` where the target does not hold the value.
+///
+/// # Cost
+///
+/// One [`conversion_operands`], which is one [`literal`], one [`keys_of`] and
+/// one [`sign_of`] and one [`width_of`], and one [`crate::eval::result_type`].
+/// Then one [`crate::eval::refl_pair`], a conversion of the equation.
+/// `convert_checked` also evaluates the field type of `.Some` with
+/// [`some_or_none`].
+///
+/// # Mirrors
+///
+/// `lus_core::eval::conversion_call`, the equation of a conversion (`lang.md`
+/// 2.11). The core does not compare the keys of the source with the type of the
+/// literal; this one does.
+///
+/// # Called by
+///
+/// [`crate::eval::equation`].
 pub fn conversion<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     conversion: eval::Conversion,
@@ -496,6 +663,16 @@ fn converted(conversion: eval::Conversion, to: IntegerType, value: i128) -> Opti
 /// `lt`, `eq`, a checked form and `convert_checked`, whose values are no
 /// such pair, when an argument is no literal, and where the literals break
 /// what the operation owes.
+///
+/// # Cost
+///
+/// One [`operands`], [`conversion_operands`] or [`named_operands`], by the
+/// form, and the arithmetic of the literal. It reads no result type and
+/// converts nothing.
+///
+/// # Called by
+///
+/// `crate::strict::paired`.
 pub fn paired_literal<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     which: eval::Machine,
@@ -526,6 +703,24 @@ pub fn paired_literal<S: Terms>(
 /// The named operation `named`, `id`, on `args`: the integers it gives,
 /// with `.Refl` (`lang.md` 2.11). Where a carry or a borrow is not 0 or 1
 /// the call has no equation.
+///
+/// # Cost
+///
+/// One [`named_operands`], one literal for each operand, at most four, and the
+/// keys. [`named_results`] loops over the bits of the width, at most 64, for
+/// `popcount`, `clz`, `ctz` and `bitreverse`. Then one
+/// [`crate::eval::result_type`] and one [`crate::eval::refl_tuple`], a
+/// conversion of the equation.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::named_call`, the equation of a named operation (`lang.md`
+/// 2.11). The core does not compare the keys with the type of the literals;
+/// this one does.
+///
+/// # Called by
+///
+/// [`crate::eval::equation`].
 pub fn named<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     named: Named,
@@ -655,6 +850,19 @@ fn named_results(named: Named, ty: IntegerType, values: &[i128]) -> Option<Vec<u
 }
 
 /// The sign `value` computes to, when it is a constructor of `Sign`.
+///
+/// # Cost
+///
+/// One [`whnf`] of `value`.
+///
+/// # Mirrors
+///
+/// [`lus_core::integer::sign_at`], a key read as a sign (`lang.md` 2.11).
+///
+/// # Called by
+///
+/// [`keys_type`], [`keys_of`], [`conversion_operands`],
+/// `crate::arith::Translation::machine_int`.
 pub fn sign_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,

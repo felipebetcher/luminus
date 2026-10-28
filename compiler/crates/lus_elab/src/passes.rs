@@ -216,6 +216,11 @@ fn types_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
 
 /// Recursion, what may not end, and usage with erasure, over the globals one
 /// module declared (`lang.md` 2.8, 1.1 and 1.2).
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::Cycles::of` checks this again: the globals split into
+/// cycles of mutual mention (`lang.md` 2.8).
 fn globals_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
     let ids: Vec<GlobalId> = (module.globals.0..module.globals.1)
         .map(GlobalId::new)

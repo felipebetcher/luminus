@@ -24,6 +24,16 @@ use crate::value::Value;
 /// The terms of the continued fraction of `top / bottom`, both above zero:
 /// the whole part, then each term of the rest. The last term is at least 2
 /// when there is more than one. `None` when either number is zero.
+///
+/// # Cost
+///
+/// The steps of Euclid's algorithm on the two numbers: a number of divisions
+/// logarithmic in the smaller, each linear to quadratic in the digits. It
+/// clones both numbers once and returns one number for each step.
+///
+/// # Called by
+///
+/// [`literal`], [`value_of`].
 pub fn spelling(top: &BigUint, bottom: &BigUint) -> Option<Vec<BigUint>> {
     if *top == BigUint::ZERO || *bottom == BigUint::ZERO {
         return None;
@@ -42,6 +52,16 @@ pub fn spelling(top: &BigUint, bottom: &BigUint) -> Option<Vec<BigUint>> {
 /// The literal `top / bottom` as a term of type `Part`: its spelling, built
 /// from the constructors of `memory.lus`. `None` when either number is zero
 /// or the library declares no `Part`.
+///
+/// # Cost
+///
+/// One [`spelling`], then one [`TermStore::add_nat`] and a few adds for each term
+/// of the fraction, so linear in the length of the continued fraction, which is
+/// logarithmic in the numbers. It never reads a term back.
+///
+/// # Called by
+///
+/// `lus_elab::memory::part_literal`, `crate::check::tokens::At::cell`.
 pub fn literal(
     store: &mut TermStore,
     builtins: &Builtins,
@@ -84,6 +104,15 @@ pub fn literal(
 
 /// The part `top / bottom` as a value: its spelling. `None` when either
 /// number is zero or the library declares no `Part`.
+///
+/// # Cost
+///
+/// One [`spelling`], then one constructor for each term of the fraction: linear in
+/// its length.
+///
+/// # Called by
+///
+/// [`of_rational`].
 pub fn value_of(builtins: &Builtins, top: &BigUint, bottom: &BigUint) -> Option<Value> {
     let (whole, frac, last, more) = (
         builtins.ctor(Known::MemoryPartCtorWhole)?,
@@ -107,6 +136,14 @@ pub fn value_of(builtins: &Builtins, top: &BigUint, bottom: &BigUint) -> Option<
 }
 
 /// The part a positive rational is, as a value.
+///
+/// # Cost
+///
+/// One [`value_of`] of the numerator and the denominator.
+///
+/// # Called by
+///
+/// [`computed`], `lus_elab::moves::rest_of`.
 pub fn of_rational(builtins: &Builtins, part: &Rational) -> Option<Value> {
     if !part.is_positive() {
         return None;
@@ -117,6 +154,17 @@ pub fn of_rational(builtins: &Builtins, part: &Rational) -> Option<Value> {
 /// A part as the literal it computes to when it is closed, and as it is
 /// written otherwise: the product of `1/2` and `1/2` is `1/4`, and the half
 /// of a variable stays the call, which 3.1 reads by its head.
+///
+/// # Cost
+///
+/// One [`value`], which forces the spelling, then one [`of_rational`] when it is
+/// closed. A part that is not closed is returned as given, after the same force.
+/// Linear in the length of the spelling, with rational arithmetic on numbers that
+/// grow with it.
+///
+/// # Called by
+///
+/// `crate::check::tokens::At::scaled`, `lus_elab::moves::split`.
 pub fn computed(cx: &Cx, part: Value, depth: u32) -> Result<Value, CoreError> {
     let builtins = *cx.signature().builtins();
     Ok(match value(cx, &part, depth)? {
@@ -128,6 +176,17 @@ pub fn computed(cx: &Cx, part: Value, depth: u32) -> Result<Value, CoreError> {
 /// The fraction a term is, top over bottom in lowest terms, when it is a
 /// spelling of a part written out with number literals: how the printer
 /// shows a part, `1/2` and `1`.
+///
+/// # Cost
+///
+/// Reads the spelling from the store once, term by term, and clones the
+/// arguments of each constructor it meets. Then it folds the continued fraction
+/// back: linear in its length, with arithmetic on numbers that grow with it. It
+/// forces nothing and evaluates nothing.
+///
+/// # Called by
+///
+/// `crate::print::Printer::call_leaving_out`, where a part is shown as a fraction.
 pub fn of_term(store: &TermStore, builtins: &Builtins, term: TermId) -> Option<(BigUint, BigUint)> {
     let ctor_call = |term: TermId| -> Option<(crate::ids::CtorId, Vec<TermId>)> {
         let Term::App(head, args) = store.term(term)? else {
@@ -185,6 +244,22 @@ pub fn of_term(store: &TermStore, builtins: &Builtins, term: TermId) -> Option<(
 
 /// The rational a value of type `Part` is, when it computes to a spelling
 /// whose numbers are all closed. `None` for any other value.
+///
+/// # Cost
+///
+/// One [`force_at`] for each constructor of the spelling and one [`number_of`]
+/// for each number in it, so linear in the length of the spelling times what
+/// those forces cost; the fold back is linear in its length, with rational
+/// arithmetic on numbers that grow with it. The value is cloned at each step.
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::part_fraction` checks this again: the rational a Part
+/// computes to, read from its continued fraction (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`computed`], `crate::arith::translate::part_shape`, `lus_elab::moves::rest_of`.
 pub fn value(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Rational>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(whole), Some(frac), Some(last), Some(more)) = (

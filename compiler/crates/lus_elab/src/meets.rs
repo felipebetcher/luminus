@@ -90,6 +90,11 @@ pub struct Open {
 impl Leaving {
     /// What the binder of the field or of the state writes: `tracked` on a
     /// type whose class alone does not say so (`lang.md` 1.2).
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::roles::class_here`] of the type of the token: the class of
+    /// a type, read under the types of the scope.
     pub fn written(&self, ctx: &Ctx) -> Elab<Written> {
         Ok(match crate::roles::class_here(ctx, &self.ty)? {
             Class4::Tracked => Written::None,
@@ -109,6 +114,15 @@ impl Leaving {
 
     /// The type of the token with each content that differs read from
     /// `contents`, in order.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the arguments of the type of the token: it copies them into a
+    /// new list and writes each content that differs.
+    ///
+    /// # Called by
+    ///
+    /// `crate::loops::carried_tuple`.
     pub fn with_contents(&self, contents: &[Value]) -> Value {
         let Value::Rigid(head, spine) = &self.ty else {
             return self.ty.clone();
@@ -143,6 +157,13 @@ pub enum Meet {
 }
 
 /// The first walk of a `match`.
+///
+/// # Invariants
+///
+/// `open` and `ends_around` have one entry for each token of `around`, in its
+/// order. `ends_left` has one entry for each token of the first path's `left`
+/// once that path is found. `branch` is the place of the branch being
+/// elaborated among the `entered` ones.
 pub struct Probe {
     /// The bodies of its branches.
     bodies: Vec<ExprId>,
@@ -209,17 +230,41 @@ pub struct Branches {
 }
 
 /// A loop that captures tokens: what its exits told so far.
+///
+/// # Invariants
+///
+/// `took` has one entry for each token the loop captured, in the order of the
+/// loop's frame.
 pub struct Turns {
     /// For each captured token, the first exit whose value took it.
     took: Vec<Option<Loc>>,
 }
 
 /// Whether a `match` here may have tokens to leave: some are in scope.
+///
+/// # Cost
+///
+/// One [`crate::tokens::unused`]: a scan of the locals in scope for tokens,
+/// with a text and a type for each one found, only to ask whether the list is
+/// empty.
+///
+/// # Called by
+///
+/// `crate::block::match_changes`.
 pub fn tokens_around(ctx: &mut Ctx) -> Elab<bool> {
     Ok(!tokens::unused(ctx)?.is_empty())
 }
 
 /// Starts the first walk of a `match` with those branch bodies.
+///
+/// # Cost
+///
+/// One [`crate::tokens::unused`] (a scan of the locals in scope for tokens) and
+/// a few lists the size of the tokens found.
+///
+/// # Called by
+///
+/// `crate::block::match_walk`.
 pub fn start_probe(ctx: &mut Ctx, bodies: Vec<ExprId>) -> Elab<()> {
     let around = tokens::unused(ctx)?;
     let probe = Probe {
@@ -243,6 +288,16 @@ pub fn start_probe(ctx: &mut Ctx, bodies: Vec<ExprId>) -> Elab<()> {
 /// Ends the first walk, before it is undone: the tokens the branches leave
 /// are the ones of its own the first path left, and each token around the
 /// `match` that some path used and the first one did not.
+///
+/// # Cost
+///
+/// Copies the uses of tokens noted since the walk began, and for each token
+/// around the `match` looks through them for a use that covers it: the tokens
+/// around times the uses. It clones each token the branches leave.
+///
+/// # Called by
+///
+/// `crate::block::match_walk`.
 pub fn end_probe(ctx: &mut Ctx) -> Option<Found> {
     let Some(Meet::Probe(probe)) = ctx.meets().pop() else {
         return None;
@@ -302,6 +357,14 @@ pub fn end_probe(ctx: &mut Ctx) -> Option<Found> {
 
 /// Starts the walk of a `match` whose branches are held to what the first
 /// walk found. `wraps` says whether they give a tuple.
+///
+/// # Cost
+///
+/// Constant: it pushes the walk, which owns what the first one found.
+///
+/// # Called by
+///
+/// `crate::block::in_front`.
 pub fn start_branches(
     ctx: &mut Ctx,
     bodies: Vec<ExprId>,
@@ -322,11 +385,27 @@ pub fn start_branches(
 }
 
 /// Ends that walk.
+///
+/// # Cost
+///
+/// Constant.
+///
+/// # Called by
+///
+/// `crate::block::in_front`.
 pub fn end_branches(ctx: &mut Ctx) {
     ctx.meets().pop();
 }
 
 /// Starts the body of a loop that captures that many tokens.
+///
+/// # Cost
+///
+/// Linear in the tokens the loop captures: one empty slot for each.
+///
+/// # Called by
+///
+/// `crate::loops::fix_term`.
 pub fn start_turns(ctx: &mut Ctx, tokens: usize) -> usize {
     ctx.meets().push(Meet::Turns(Turns {
         took: vec![None; tokens],
@@ -336,6 +415,14 @@ pub fn start_turns(ctx: &mut Ctx, tokens: usize) -> usize {
 
 /// Ends the body of the loop: for each captured token, the first exit
 /// whose value took it.
+///
+/// # Cost
+///
+/// Constant: it moves the list out.
+///
+/// # Called by
+///
+/// `crate::loops::fix_term`.
 pub fn end_turns(ctx: &mut Ctx) -> Vec<Option<Loc>> {
     match ctx.meets().pop() {
         Some(Meet::Turns(turns)) => turns.took,
@@ -347,6 +434,19 @@ pub fn end_turns(ctx: &mut Ctx) -> Vec<Option<Loc>> {
 /// branches leave: each expression in tail position of the body is the end
 /// of a path. `expected` is what the branch gives. True when a frame was
 /// entered, which [`leave_path`] leaves.
+///
+/// # Cost
+///
+/// Looks for the walk the body belongs to among the places where paths meet,
+/// from the innermost: linear in them, each a scan of its branch bodies. On
+/// a hit it copies the carried locals and the tokens the branches leave
+/// (`found.leaving`, whole), and, when the branches give a tuple, forces the
+/// expected type once and evaluates the type of its first field. Called once
+/// for every branch body of a `match` in front of a statement.
+///
+/// # Called by
+///
+/// `crate::block::check_block`, `crate::matching::body_of`.
 pub fn enter_path(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> Elab<bool> {
     let Some(body) = body else {
         return Ok(false);
@@ -406,6 +506,14 @@ pub fn enter_path(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> Elab
 }
 
 /// Leaves the body of a branch that [`enter_path`] entered.
+///
+/// # Cost
+///
+/// Constant.
+///
+/// # Called by
+///
+/// `crate::block::check_block`, `crate::matching::body_of`.
 pub fn leave_path(ctx: &mut Ctx) {
     ctx.exit_frames().pop();
 }
@@ -416,6 +524,17 @@ pub fn leave_path(ctx: &mut Ctx) {
 /// nothing of it. A loop that passes its tokens on to the path around it
 /// holds them to the same rule at its exits: the path asks what it leaves
 /// only after (`lang.md` 2.14).
+///
+/// # Cost
+///
+/// One [`crate::tokens::holds_a_part`] for each captured token: each forces and
+/// quotes the type, scans the locals in scope for candidates and asks each of
+/// them whether it answers. So an exit costs the tokens captured times a scan
+/// of the scope.
+///
+/// # Called by
+///
+/// `crate::loops::befores`.
 pub fn before_value(ctx: &mut Ctx, frame: &ExitFrame) -> Elab<Vec<bool>> {
     let turns = matches!(
         frame.meet.and_then(|at| ctx.meets().get(at)),
@@ -434,6 +553,24 @@ pub fn before_value(ctx: &mut Ctx, frame: &ExitFrame) -> Elab<Vec<bool>> {
 /// The end of a path, once its value is made: the tokens it gives beside
 /// that value, in the order of the frame, each asked of the tokens in
 /// scope (`lang.md` 4.6). A path that leaves another set is LUS4023.
+///
+/// # Cost
+///
+/// Depends on the place where paths meet the end stands at. In the first walk
+/// of a `match`, for each token around it and each one the first path left
+/// ([`held_at_this_end`]: one [`crate::tokens::holds`] and one scan of the
+/// scope for tokens in [`contents_that_differ`]) and one more scan for what is
+/// still held: a square of the tokens over the locals, at every path end. In
+/// a branch held to the first walk, one ask for each token left
+/// ([`ask_leaving`]: fresh unknowns, a scan of the scope, one
+/// [`Ctx::attempt`] of an equation, one [`crate::tokens::meet`]) and one scan
+/// of the scope for what is left over. At the exit of a loop, one
+/// [`crate::tokens::meet`] and one [`crate::tokens::holds_a_part`] for each
+/// captured token.
+///
+/// # Called by
+///
+/// `crate::loops::ends`.
 pub fn after_value(
     ctx: &mut Ctx,
     frame: &ExitFrame,
@@ -597,6 +734,21 @@ fn mark_mixed(open: &mut [Open], ends: &[(usize, bool)]) {
 /// values, and where the scrutinee is no variable, `.Init` of a field of the
 /// tuple of the `match` that holds the value. Any other content stays a
 /// field of the tuple.
+///
+/// # Cost
+///
+/// For each token the branches leave with contents that differ, and for each
+/// such content: one [`Ctx::checkpoint`] (a copy of the context that also
+/// drops the caches of the core), one [`init_of_each`], and one elaboration of
+/// the `match` of the source over what each branch left
+/// ([`crate::matching::run`], after inferring the scrutinee again), with one
+/// quote of a content for each branch; a failure is one [`Ctx::rewind`]. So a
+/// `match` in front of a statement costs a re-elaboration of its patterns for
+/// each differing content of each token.
+///
+/// # Called by
+///
+/// `crate::block::in_front`.
 pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> Elab<()> {
     let lus_syntax::ast::Expr::Match {
         scrutinee,
@@ -1114,6 +1266,16 @@ fn exit_of_loop(
 /// `tracked` field of it (`lang.md` 2.14): a value that holds a token is
 /// used once, of class `1` or `tracked` (rule 2 of `lang.md` 1.3). A type
 /// that is not known yet may be one.
+///
+/// # Cost
+///
+/// One [`Ctx::eval`] of the value, one lookup of its type
+/// ([`crate::memory::type_of_value`]), one [`crate::equal_types::is_known`]
+/// and one [`crate::roles::class_here`].
+///
+/// # Called by
+///
+/// `crate::loops::ends`.
 pub fn may_hold(ctx: &mut Ctx, value: TermId) -> Elab<bool> {
     let made = ctx.eval(value)?;
     let Some(ty) = crate::memory::type_of_value(ctx, &made) else {
@@ -1159,6 +1321,15 @@ fn passed_on_as_found(
 
 /// A `self` of a loop: each captured token is asked there with the type it
 /// had at the entry (`lang.md` 2.14).
+///
+/// # Cost
+///
+/// One [`crate::tokens::meet`]: it asks the token of the tokens in scope, as a
+/// call asks a found binder.
+///
+/// # Called by
+///
+/// `crate::loops::call_of_self`.
 pub fn at_self(ctx: &mut Ctx, token: &Leaving, origin: Origin) -> Elab<TermId> {
     match tokens::meet(ctx, &token.text, &token.ty, &[], origin)? {
         Met::Found(term) => Ok(term),

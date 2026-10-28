@@ -20,6 +20,15 @@ use crate::ids::{LevelId, Origin};
 const NONE: u32 = u32::MAX;
 
 /// One constraint between two levels, with the use that made it.
+///
+/// # Mirrors
+///
+/// `lus_kernel::level::Constraint` checks this again: one step between two
+/// levels, strict or not, with the place that asked for it (`lang.md` 1.4).
+///
+/// # Called by
+///
+/// [`LevelGraph::add_le`], [`LevelGraph::add_lt`], [`LevelGraph::add_eq`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct LevelEdge {
     /// The smaller side.
@@ -34,6 +43,20 @@ pub struct LevelEdge {
 
 /// A cycle of the graph that goes through a `<`, which is what makes a program
 /// fail with LUS2006. The elaborator maps each `Origin` back to a span.
+///
+/// # Invariants
+///
+/// `strict` is `edges[0]`. The edges close a walk: each starts where the one
+/// before it ends, and the last ends where the first starts.
+///
+/// # Mirrors
+///
+/// `lus_kernel::level::Cycle` checks this again: a cycle of the level graph
+/// through a strict step (`lang.md` 1.4).
+///
+/// # Called by
+///
+/// [`LevelGraph::check`].
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct LevelCycle {
     /// The `<` edge the cycle starts at. It is also `edges[0]`; it is kept
@@ -81,6 +104,22 @@ pub struct LevelMark {
 /// Levels are made by [`LevelGraph::fresh`], constraints by the `add_*`
 /// functions, and [`LevelGraph::check`] answers whether the program is
 /// accepted.
+///
+/// # Invariants
+///
+/// `out[l]` lists, in the order they were added, the places in `edges` of the
+/// constraints that leave level `l`; its length is the number of levels. Every
+/// place in `out` is below the length of `edges`. [`LevelGraph::rewind`] keeps
+/// both in step.
+///
+/// # Mirrors
+///
+/// `lus_kernel::level::Graph` checks this again: the graph of level constraints
+/// of a whole program (`lang.md` 1.4).
+///
+/// # Called by
+///
+/// `crate::conv::Conversion`, `lus_elab::ctx::Ctx`.
 #[derive(Default)]
 pub struct LevelGraph {
     /// Every constraint, in the order it was added.
@@ -98,6 +137,10 @@ impl LevelGraph {
     }
 
     /// A new level, under no constraint yet.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::fresh_level`, [`crate::check::typing::type_of_at`].
     pub fn fresh(&mut self) -> LevelId {
         let id = LevelId::new(count(self.out.len()));
         self.out.push(Vec::new());
@@ -107,6 +150,10 @@ impl LevelGraph {
     /// Records `a <= b`: a type at level `a` used where one at level `b` is
     /// expected. A level this graph did not make adds nothing and gives
     /// `CoreError::BadId`.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::level_le`.
     pub fn add_le(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Result<(), CoreError> {
         self.add(a, b, false, origin)
     }
@@ -114,6 +161,10 @@ impl LevelGraph {
     /// Records `a < b`: a type at level `a` used as a value of a type at level
     /// `b`. A level this graph did not make adds nothing and gives
     /// `CoreError::BadId`.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::level_lt`.
     pub fn add_lt(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Result<(), CoreError> {
         self.add(a, b, true, origin)
     }
@@ -121,6 +172,15 @@ impl LevelGraph {
     /// Records `a = b` as the two edges `a <= b` and `b <= a`, in that order.
     /// A level this graph did not make adds neither and gives
     /// `CoreError::BadId`.
+    ///
+    /// # Cost
+    ///
+    /// Reads both ends, then pushes two edges, one for each direction.
+    /// Constant time, amortised.
+    ///
+    /// # Called by
+    ///
+    /// `crate::conv::Conversion::flush`.
     pub fn add_eq(&mut self, a: LevelId, b: LevelId, origin: Origin) -> Result<(), CoreError> {
         // Both ends are read first, so a bad id never leaves half an equality
         // in the graph.
@@ -132,6 +192,14 @@ impl LevelGraph {
     }
 
     /// The point the graph stands at now, for [`LevelGraph::rewind`].
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it reads two lengths and copies nothing.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::checkpoint`, `crate::check::nosize::matched`.
     pub fn mark(&self) -> LevelMark {
         LevelMark {
             levels: self.out.len(),
@@ -142,6 +210,16 @@ impl LevelGraph {
     /// Takes back every level and every constraint added since `mark`. A
     /// comparison that only asks, and whose answer may be thrown away, leaves
     /// nothing behind this way, at the cost of what it added and no more.
+    ///
+    /// # Cost
+    ///
+    /// Pops one place per edge added since `mark`, so linear in the edges added
+    /// since, and constant when nothing was added. It never walks the edges before
+    /// the mark.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::go_back`, `crate::check::nosize::matched`.
     pub fn rewind(&mut self, mark: LevelMark) {
         if mark.edges >= self.edges.len() && mark.levels >= self.out.len() {
             return;
@@ -187,6 +265,27 @@ impl LevelGraph {
     /// the first such edge, and the length of the cycle, which is the shortest
     /// one. Which of several shortest paths closes it may differ, because the
     /// search follows the edges of a level in the order they were added.
+    ///
+    /// # Cost
+    ///
+    /// Calls [`components`] once over all the levels and all the edges, so linear in
+    /// the levels and the edges (each component is also sorted by number). A scan of
+    /// the edges finds the first `<` edge inside one component. Only when there is
+    /// one, a breadth first search inside that component finds the shortest path
+    /// back, linear in its levels and edges. It reads the whole graph on every
+    /// call; the elaborator calls it once per run.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::level::Graph::cycle` checks this again: the cycle through a
+    /// strict step that makes a program refused (`lang.md` 1.4).
+    /// `lus_kernel::level::check_levels` checks this again: a program is
+    /// accepted only when no level cycle goes through a strict step (`lang.md`
+    /// 1.4).
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::universe_cycle`.
     pub fn check(&self) -> Result<(), LevelCycle> {
         let component = self.components();
         let strict = self

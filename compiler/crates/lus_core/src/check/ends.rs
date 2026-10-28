@@ -24,6 +24,30 @@ use super::{CheckInfo, close_over_group};
 /// component of "the body of `a` mentions `b`", in definition order. The
 /// groups are run callees first, so a mention outside the group is read from
 /// the table as it stands.
+///
+/// # Cost
+///
+/// Hands the members with a body to [`close_over_group`], which runs rounds
+/// until a round raises nothing. A round calls [`term_may_not_end`] once on
+/// the body of each member not yet marked, so it walks those bodies whole.
+/// A member that is marked is skipped. Each round but the last marks at
+/// least one member, so the walks are at most the size of the bodies of the
+/// group times the number of its members; a group of one is walked once, and
+/// once more to see nothing changed.
+///
+/// # Invariants
+///
+/// The table only grows during the call: a member starts at no and only the
+/// walk raises it to yes, which is what lets [`close_over_group`] end.
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::check_ending` checks this again: the table of what may
+/// not end, least closed under mention (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// `lus_elab::passes::one_group`.
 pub fn fill_may_not_end(
     store: &TermStore,
     signature: &Signature,
@@ -65,6 +89,15 @@ pub fn fill_may_not_end(
 
 /// Whether the global may not end, as the table has it. A global the table
 /// does not reach yet is a no: a pass grows the table to the ids it has seen.
+///
+/// # Cost
+///
+/// Constant: one lookup in the table.
+///
+/// # Called by
+///
+/// [`fill_may_not_end`], [`crate::check::erased::check_group`],
+/// `crate::check::usage::Walk::no_address`.
 pub fn global_may_not_end(info: &CheckInfo, id: GlobalId) -> bool {
     info.may_not_end
         .get(id.index() as usize)
@@ -75,6 +108,22 @@ pub fn global_may_not_end(info: &CheckInfo, id: GlobalId) -> bool {
 /// Where the first `Opaque` `Fix` of the term stands, or the first mention of
 /// a global that may not end, in the order the term is written. This is what
 /// LUS5003 points back at.
+///
+/// # Cost
+///
+/// One call of [`term_may_not_end_at`] from depth 0: walks the term once,
+/// stopping at the first hit. Usage calls it on every erased position and on
+/// the value of a `Let`, so a term with erased positions nested in one
+/// another is walked once for each position that holds it.
+///
+/// # Mirrors
+///
+/// `lus_kernel::typing::may_not_end` checks this again: a term holds an
+/// unbounded loop or mentions a definition that may not end (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// [`fill_may_not_end`].
 pub fn term_may_not_end(
     store: &TermStore,
     signature: &Signature,
@@ -91,6 +140,28 @@ pub fn term_may_not_end(
 /// the parts of a node as they are written (`children`). The default of a
 /// binder is not read: it stands at a call that leaves the binder out, and
 /// is read there.
+///
+/// # Cost
+///
+/// Walks the term once in written order, reading each node with [`children`]
+/// and stopping at the first hit. Nothing is memoized: a shared subterm is
+/// walked once for every path that reaches it. Recursion is bounded by
+/// `MAX_DEPTH`.
+///
+/// # Invariants
+///
+/// Never evaluates and never writes to the store or the table.
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::mention_in` checks this again: a mention of what may
+/// not end in a position that has to end (`lang.md` 2.8).
+/// `lus_kernel::ending::loop_in` checks this again: an unbounded loop in a
+/// position that has to end (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// [`term_may_not_end`], `crate::check::usage::Walk::position_at`.
 pub fn term_may_not_end_at(
     store: &TermStore,
     signature: &Signature,
@@ -124,6 +195,17 @@ pub fn term_may_not_end_at(
 /// (`children::running_parts`): what the value computes when it runs. A
 /// binding whose value may not end this way is never erased away (`lang.md`
 /// 2.8); a loop in an erased position is LUS5003 and nothing else.
+///
+/// # Cost
+///
+/// Walks only the running parts of the term, once, reading each node with
+/// [`running_parts`], which allocates a vector per node; stops at the first
+/// hit. Types, motives and erased parameters are skipped. Nothing is
+/// memoized. Recursion is bounded by `MAX_DEPTH`.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::binding`, `crate::check::usage::Walk::ends`.
 pub fn runtime_may_not_end_at(
     store: &TermStore,
     signature: &Signature,

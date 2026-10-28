@@ -49,6 +49,12 @@ struct Facts {
 
 /// The table of what never reduces, by global, filled as it is asked. It
 /// keeps final answers only.
+///
+/// # Invariants
+///
+/// An entry is never changed once it is there, except by [`Table::clear`].
+/// A global whose answer rests on a definition with no body yet gets no
+/// entry, so it is worked out again at the next question.
 #[derive(Clone, Default, Debug)]
 pub struct Table {
     facts: BTreeMap<GlobalId, Facts>,
@@ -56,23 +62,53 @@ pub struct Table {
 
 impl Table {
     /// An empty table.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn new() -> Table {
         Table::default()
     }
 
     /// Forgets every answer: a body was set or changed.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the number of answers kept, which it drops. Every answer
+    /// is asked again afterwards, so a caller that clears the table for each
+    /// definition it sets makes the next question read every global it
+    /// reaches again.
     pub fn clear(&mut self) {
         self.facts.clear();
     }
 
     /// Whether the global may not end: its body holds an `unbounded` loop or
     /// mentions what may not end (`lang.md` 2.8).
+    ///
+    /// # Cost
+    ///
+    /// One [`Table::facts`]: a lookup when the answer is kept, else a walk of
+    /// the body of every global the question reaches that has no final
+    /// answer, each once, and rounds over those globals until the answers
+    /// stop growing.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::call::call`, `lus_elab::constant::run`.
     pub fn may_not_end(&mut self, cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
         Ok(self.facts(cx, id)?.may_not_end)
     }
 
     /// Whether the global never reduces: it is or mentions an `extern` with
     /// no equation or a definition that may not end.
+    ///
+    /// # Cost
+    ///
+    /// The same as [`Table::may_not_end`]: one [`Table::facts`].
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::closed::Walk::visit`.
     pub fn blocked(&mut self, cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
         Ok(self.facts(cx, id)?.blocked)
     }
@@ -214,6 +250,15 @@ struct Pending {
 /// not a `0 function` and not one of the externs the checker computes
 /// (`lang.md` 2.11 and 2.15), or a declared value of a class that runs,
 /// whose value only the linker knows.
+///
+/// # Cost
+///
+/// Evaluates and forces the declared type of the global once, then one
+/// [`class_of`] of it. Reads no body.
+///
+/// # Called by
+///
+/// [`Table::pending`].
 pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
     let builtins = cx.signature().builtins();
     if builtins.computed(id).is_some() {
@@ -290,6 +335,21 @@ pub struct Computation {
 /// memory, `.ref` of a constant, or the address of a field or of an
 /// element at a number inside one of those three. The linker resolves it:
 /// a symbol and a constant offset.
+///
+/// # Cost
+///
+/// Follows the chain of fields and `at_cell` indexes from the term down to
+/// its base, one node at a time, at most `MAX_DEPTH` steps. Evaluates
+/// nothing and allocates nothing.
+///
+/// # Mirrors
+///
+/// `lus_kernel::statics::is_address_form` checks this again: a term written as
+/// an address inside static memory is a value form (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::counted`, `lus_elab::memory::static_element`.
 pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
     let store = cx.store();
     let mut at = term;
@@ -331,6 +391,22 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
 /// The same of a value: an address inside static memory, as the checker
 /// computed it. A declared value or the name of a cell is a global with
 /// nothing applied, which is a value form already.
+///
+/// # Cost
+///
+/// Follows the chain of fields and `at_cell` calls of the value, at most
+/// `MAX_DEPTH` steps, with a [`force_at_with`] or a [`force_at`] for each
+/// step. It forces only the address along the chain and not the index
+/// beyond reading it as a number.
+///
+/// # Mirrors
+///
+/// `lus_kernel::statics::is_address_value` checks this again: a value that is
+/// an address inside static memory is a value form (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// `crate::strict::Run::form`.
 pub fn is_static_address_value(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
     use crate::value::{Elim, FormValue, Head, UnfoldHead};
     let at_cell = cx.signature().builtins().global(Known::MemoryAtCell);
@@ -425,6 +501,33 @@ impl Info {
 /// value stands in no scope; `runs` says whether it is itself in a runtime
 /// position, which a value of class `0` is not. `skip` names the origins of
 /// what `const` already gave a value.
+///
+/// # Cost
+///
+/// Walks the value once with [`Walk::visit`], visiting each node once, and
+/// evaluates as it goes. At every call it types the callee with
+/// [`type_of_at`], evaluates every argument with [`eval_at`] and classifies the
+/// binders of the callee; at every `match` it types the scrutinee; at every
+/// binding it evaluates the type and the value. A subterm found to be a
+/// closed computation is typed once more with [`type_of_at`] in
+/// [`Walk::finish`], except the body of a block just left, whose type the
+/// walk kept. An argument is therefore evaluated once for each call that
+/// encloses it, so a nest of calls `n` deep evaluates the innermost
+/// arguments `n` times; what that costs depends on [`eval_at`]. It asks
+/// [`Table::blocked`] of each global it meets, which reads a global's body
+/// only until the table holds a final answer for it, and
+/// `crate::check::erased::erased_by_type` of each.
+///
+/// # Mirrors
+///
+/// `lus_kernel::typing::is_closed` checks this again: a term that mentions no
+/// runtime variable is closed (`lang.md` 2.15).
+/// `lus_kernel::typing::is_value_form` checks this again: a term in which
+/// nothing computes is a value form (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// `lus_elab::constant::closed_computations`.
 pub fn closed_computations(
     cx: &mut Cx,
     levels: &mut LevelGraph,

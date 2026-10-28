@@ -10,6 +10,18 @@
 ///
 /// This is Tarjan's algorithm with a stack of its own, so a graph of
 /// thousands of nodes never goes deep on the machine stack.
+///
+/// # Cost
+///
+/// Visits every node and every edge once: linear in `count` plus the number of
+/// edges. Each component is sorted, so a component of `k` members costs `k log
+/// k`. It allocates the state of `count` nodes and one list per component. The
+/// stack is a vector, so a long chain costs memory and not machine stack.
+///
+/// # Called by
+///
+/// [`crate::level::LevelGraph::check`], `lus_elab::passes::types_of`,
+/// `lus_elab::passes::globals_of`.
 pub fn components(count: usize, edges: &[Vec<usize>]) -> Vec<Vec<usize>> {
     let mut state = Tarjan {
         index: vec![None; count],

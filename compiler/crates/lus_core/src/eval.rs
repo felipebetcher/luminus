@@ -54,6 +54,12 @@ pub struct DefStamp {
 /// The local definitions that were in force at one moment. An
 /// equation that waits keeps one, because its two values mean what they mean
 /// under these definitions and under no others.
+///
+/// # Invariants
+///
+/// `defs` is a stack as it stood: outermost first, each with the number it
+/// was pushed with, and no two numbers equal. [`Cx::swap_defs`] puts it back
+/// whole, so a [`DefStamp`] still names one stack only.
 #[derive(Clone, Default)]
 pub struct SavedDefs {
     defs: Vec<Def>,
@@ -74,6 +80,11 @@ impl SavedDefs {
     /// place: what held here still holds there, and `other` may know more. A
     /// definition is told by the number it was pushed with, so two pushes of
     /// one value are two definitions.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the smaller of the two stacks: one comparison of numbers per
+    /// definition, and no value is read.
     pub fn is_prefix_of(&self, other: &SavedDefs) -> bool {
         self.defs.len() <= other.defs.len()
             && self
@@ -109,6 +120,17 @@ struct Knowns {
 
 /// What evaluation reads: the terms, the top level, the metavariables, and the
 /// local definitions a `match` is in the middle of.
+///
+/// # Invariants
+///
+/// `defs` is a stack, and `next_number` only goes up, so a [`DefStamp`] names
+/// one definition at one place for good. `globals`, `quoted` and `apart` are
+/// memo tables: `globals` is emptied when the store is rewritten, the metas
+/// change or a layout is cut short ([`Cx::global_work`]), and all three are
+/// emptied by [`Cx::signature_mut`], since the signature is what they were
+/// computed from. The counters `forces`, `def_reads` and `def_asks` and the
+/// budget `work` are cells, so evaluation counts through `&Cx` and a read of
+/// a definition is a write the type does not show.
 #[derive(Default)]
 pub struct Cx {
     store: TermStore,
@@ -164,6 +186,10 @@ pub struct Cx {
 
 impl Cx {
     /// A context over what a run has built so far.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it moves the three parts in and starts every table empty.
     pub fn new(store: TermStore, signature: Signature, metas: MetaStore) -> Cx {
         Cx {
             store,
@@ -189,6 +215,16 @@ impl Cx {
 
     /// The name of the table a global is, when it is one: what
     /// `Builtins::known_of` says, read off a table kept by the global.
+    ///
+    /// # Cost
+    ///
+    /// Constant when the table kept by global is up to date. When the version
+    /// of the builtins changed since it was built, it rebuilds the table first:
+    /// one pass over every [`Known`] name.
+    ///
+    /// # Called by
+    ///
+    /// [`builtin_call`], [`force_borrowed`].
     pub fn known_of(&self, id: GlobalId) -> Option<Known> {
         let builtins = self.signature.builtins();
         let mut knowns = self.knowns.borrow_mut();
@@ -215,6 +251,10 @@ impl Cx {
     }
 
     /// What a quote rests on besides the value it quotes.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it reads three counters.
     pub(crate) fn quote_under(&self) -> crate::quote::Under {
         crate::quote::Under {
             rewrites: self.store.rewrites(),
@@ -257,6 +297,11 @@ impl Cx {
     /// back with [`Cx::leave_program`]. A variable nothing was said of is
     /// held at `0` for all evaluation knows, and a term that mentions it is
     /// closed.
+    ///
+    /// # Cost
+    ///
+    /// One [`Cx::leave_program`] and a push: linear in the variables of the
+    /// program in scope.
     pub fn hold_in_program(&mut self, level: Lvl) {
         // A binder takes the level of one that went out of scope.
         self.leave_program(level);
@@ -265,11 +310,19 @@ impl Cx {
 
     /// Forgets every variable of the program at `depth` and above: their
     /// scope ended.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the variables of the program in scope: it filters the list.
     pub fn leave_program(&mut self, depth: Lvl) {
         self.program.retain(|level| level.0 < depth.0);
     }
 
     /// Whether the variable at a level is a variable of the program.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the variables of the program in scope: it scans the list.
     pub fn in_program(&self, level: Lvl) -> bool {
         self.program.contains(&level)
     }
@@ -291,6 +344,20 @@ impl Cx {
 
     /// What is known about the top level, to declare more. Evaluation never
     /// changes it.
+    ///
+    /// # Cost
+    ///
+    /// Constant itself, but it drops every shared value of a global, every term
+    /// kept by [`crate::quote::Quoted`] and every pair kept by
+    /// [`crate::conv::Apart`] on each call, whether or not the caller changes
+    /// anything. The next evaluation of a global evaluates its body again. A
+    /// caller that takes it once per declaration pays that for each of them.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::zonk::zonk_type_con`], `lus_elab::ctx::Ctx::declare_global`,
+    /// `lus_elab::ctx::Ctx::checkpoint`, `lus_elab::ctx::Ctx::go_back`,
+    /// `lus_elab::top::define`.
     pub fn signature_mut(&mut self) -> &mut Signature {
         // The value of a global reads the bodies and types of others, the
         // constructors and the builtins, so any change can change it.
@@ -313,6 +380,10 @@ impl Cx {
     /// Gives a variable a definition while a branch is elaborated.
     /// A value made before this is still right afterwards, because its head is
     /// forced again whenever it matters.
+    ///
+    /// # Cost
+    ///
+    /// Constant (amortised): it takes the next number and pushes one entry.
     pub fn push_def(&mut self, level: Lvl, value: Value) {
         let number = self.next_number.get();
         self.next_number.set(number.saturating_add(1));
@@ -341,6 +412,11 @@ impl Cx {
     }
 
     /// A copy of the local definitions in force.
+    ///
+    /// # Cost
+    ///
+    /// Clones the whole stack of local definitions: linear in the number in
+    /// force, one pointer copy for each value. Counts as a look at the stack.
     pub fn save_defs(&self) -> SavedDefs {
         self.ask_defs();
         SavedDefs {
@@ -362,6 +438,13 @@ impl Cx {
     /// What this variable is defined as, the innermost definition first. It is
     /// the one way to read a definition, so every read is counted here and a
     /// cache made over one knows it rests on it.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the stack from the innermost definition: linear in the number
+    /// in force, at worst. It counts a look at the stack, and one read when it
+    /// finds one, which is what tells a cache that its value rests on a
+    /// definition. [`force_loop`] calls it for every variable it forces.
     pub fn def(&self, level: Lvl) -> Option<&Value> {
         self.ask_defs();
         let found = self.defs.iter().rev().find(|def| def.level == level)?;
@@ -373,6 +456,11 @@ impl Cx {
     /// `Lvl(0)` when none is in force. A closed type read with its binders
     /// opened from there names no defined variable, so what a branch said of
     /// a local is never read as said of a binder (`lang.md` 2.6).
+    ///
+    /// # Cost
+    ///
+    /// Linear in the number of local definitions in force: it takes the largest
+    /// level among them.
     pub fn past_defs(&self) -> Lvl {
         self.ask_defs();
         let past = self
@@ -452,6 +540,10 @@ impl Cx {
 
     /// The same, as a look that is not counted: the stamp a quote is kept
     /// with.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it reads the innermost definition.
     pub(crate) fn def_stamp(&self) -> Option<DefStamp> {
         let last = self.defs.last()?;
         Some(DefStamp {
@@ -462,6 +554,14 @@ impl Cx {
 
     /// True while that very definition is still on the stack: the same number
     /// at the same place.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one look at one place of the stack.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::value::Lazy::peek`].
     pub fn def_is_live(&self, stamp: DefStamp) -> bool {
         self.ask_defs();
         self.defs
@@ -531,11 +631,45 @@ impl Cx {
 // ---- evaluation ------------------------------------------------------------
 
 /// The value of a term in an environment.
+///
+/// # Cost
+///
+/// One [`eval_at`] from depth 0: see there.
 pub fn eval(cx: &Cx, env: &Env, term: TermId) -> Result<Value, CoreError> {
     eval_at(cx, env, term, 0)
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// Reads the term once, as a tree, and builds the value of each node it
+/// reaches. It is strict in the arguments of a call and in the value of a
+/// `Let`, which it evaluates once each ([`eval_list`], and
+/// [`gives_a_new_value`] per `Let`). It does not enter a binder: a `Lam`, a
+/// `Pi`, a `Fix` and a tuple type are closures over `env`, and their bodies are
+/// read when they are applied, so a function body is evaluated again at every
+/// call. A `Match` evaluates its scrutinee and then only the branch it takes
+/// ([`match_value`]); a stuck one keeps every branch unread. An `App` ends in
+/// one [`apply_at`], which may run a body. A global is the shared value of
+/// [`global_value`], computed once per run until the store, the metas or the
+/// signature change. Depth past [`MAX_DEPTH`] is `TooDeep`, and under a limit
+/// on the work each call is counted.
+///
+/// # Invariants
+///
+/// Reads the store and writes none of it; the only writes are to the counters
+/// and memo tables of `cx`, which are cells.
+///
+/// # Mirrors
+///
+/// `lus_kernel::eval::eval` checks this again: evaluation of a term under an
+/// environment (`lang.md` 2.3).
+///
+/// # Called by
+///
+/// [`eval`], [`apply_at`], [`close_body`], [`open_telescope`],
+/// [`crate::check::action::runs_an_action`].
 pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
@@ -676,6 +810,10 @@ fn form_parts(cx: &Cx, env: &Env, form: Form, depth: u32) -> Result<FormValue, C
 }
 
 /// A built-in form of memory as a value.
+///
+/// # Cost
+///
+/// Constant: one allocation of the form.
 pub fn form_value(form: FormValue) -> Value {
     Value::Rigid(Head::Form(Rc::new(form)), Spine::new())
 }
@@ -754,6 +892,22 @@ fn no_values() -> Args {
 /// of `lang.md` 1.3). A constant unfolds to its value form as a type names
 /// it, an array in it the list of its full cells (`lang.md` 2.10): a type
 /// keeps its name, and a step that needs what it holds unfolds it.
+///
+/// # Cost
+///
+/// Constant: it makes a glued value over the cell of the global, which is the
+/// same at every mention, so the body is evaluated at most once until what it
+/// rests on changes ([`Cx::signature_mut`], a solved meta, a rewrite of the
+/// store). It does not evaluate the body here.
+///
+/// # Mirrors
+///
+/// `lus_kernel::eval::unfoldable` checks this again: a global is glued to its
+/// body only when transparent, with a body, and no action (`lang.md` 1.3).
+///
+/// # Called by
+///
+/// [`eval_at`], [`builtin_call`].
 pub(crate) fn global_value(cx: &Cx, id: GlobalId) -> Result<Value, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     match (decl.body, decl.unfold) {
@@ -796,6 +950,16 @@ fn fix_value(cx: &Cx, id: FixId, env: &Env, depth: u32) -> Result<Value, CoreErr
 /// The body of a transparent local function with its arguments. The
 /// environment gets the binders and then the function itself, which is index
 /// zero in the body.
+///
+/// # Cost
+///
+/// One extension of the environment with the arguments and the function
+/// itself (constant, through [`Env::extend_shared`]) and one [`eval_at`] of the
+/// body: the cost of that evaluation, once per call of the function.
+///
+/// # Called by
+///
+/// `crate::value::Lazy::run`.
 pub(crate) fn apply_fix(
     cx: &Cx,
     id: FixId,
@@ -868,6 +1032,11 @@ fn ctor_value(cx: &Cx, id: CtorId, args: Args, depth: u32) -> Result<Value, Core
 /// is not run. Running it would be counting in unary: the body of `add`
 /// gives `succ` of a call of `add`, one layer for each unit of the first
 /// argument.
+///
+/// # Mirrors
+///
+/// `lus_kernel::eval::closed_number` checks this again: the closed number a
+/// value reads as (`lang.md` 2.11).
 fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, CoreError> {
     let mut layers = BigUint::ZERO;
     let mut current = value;
@@ -919,6 +1088,16 @@ fn glued_constant(value: &Value) -> bool {
 
 /// An argument of a builtin as a closed number, when it is one: forced, and
 /// then read by [`closed_number`], since a forced value may be `succ` of one.
+///
+/// # Cost
+///
+/// One [`force_at`] and one [`closed_number`], which forces layer by layer
+/// through `succ` and reads a call of a builtin on numbers: linear in the
+/// `succ` layers it meets, and in the bits of the numbers it adds.
+///
+/// # Called by
+///
+/// [`repeat_of`], [`cells_of`], [`builtin_call`].
 pub(crate) fn number_of(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, CoreError> {
     let forced = force_at(cx, value, depth)?;
     closed_number(cx, forced, depth)
@@ -927,6 +1106,16 @@ pub(crate) fn number_of(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigU
 /// The type, the count and the copy of a call `replicate(T, n, item)` with
 /// `n` a closed number, read as it is written: the call is not unfolded, so
 /// a long repeat is never its cells (`lang.md` 2.11).
+///
+/// # Cost
+///
+/// One [`force_at_with`] without unfolding and one [`number_of`] of the count.
+/// It reads the call as it is written: no cell is built, however long the
+/// repeat.
+///
+/// # Called by
+///
+/// [`cells_of`], [`builtin_call`], [`crate::index_unify::occurs`].
 pub fn repeat_of(
     cx: &Cx,
     value: &Value,
@@ -951,6 +1140,11 @@ pub fn repeat_of(
 
 /// A list read as it is written: a repeat of a closed count, with the
 /// writes at closed indices that `update` made over it, the last first.
+///
+/// # Invariants
+///
+/// `writes` holds each write in the order it was found, the last made first,
+/// so [`Cells::at`] takes the first match as the current content.
 pub struct Cells {
     /// How many cells the list has.
     pub count: BigUint,
@@ -963,6 +1157,10 @@ pub struct Cells {
 impl Cells {
     /// The content at a closed index: the last write there, or the copy,
     /// and `None` past the end, where `content_at` gives `.Uninit`.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the number of writes: it scans them for the index.
     pub fn at(&self, index: &BigUint) -> Option<Value> {
         if *index >= self.count {
             return None;
@@ -976,6 +1174,18 @@ impl Cells {
 /// list whose cells are read the same way, down to a repeat of a closed
 /// count (`lang.md` 2.11). No call is unfolded, so a long list with a write
 /// in it is never its cells.
+///
+/// # Cost
+///
+/// Walks the chain of `update` calls from the outermost write down to the
+/// repeat: one [`repeat_of`] and one [`force_at_with`] per write, one
+/// [`number_of`] per index, and one unit of the work budget per write. Linear
+/// in the number of writes over the repeat. It never builds a cell.
+///
+/// # Called by
+///
+/// [`builtin_call`], `lus_elab::memory::runs_apart`,
+/// `crate::check::atomic::Follow::admitted`.
 pub fn cells_of(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Cells>, CoreError> {
     let Some(update) = cx.signature.builtins().global(Known::PreludeUpdate) else {
         return Ok(repeat_of(cx, value, depth)?.map(|(_, count, item)| Cells {
@@ -1018,11 +1228,36 @@ pub fn cells_of(cx: &Cx, value: &Value, depth: u32) -> Result<Option<Cells>, Cor
 
 /// A function applied to every argument. The arguments are shared, so a
 /// caller with a `Vec` writes `Args::from(values)`.
+///
+/// # Cost
+///
+/// One [`apply_at`] from depth 0: see there.
 pub fn apply(cx: &Cx, fun: Value, args: Args) -> Result<Value, CoreError> {
     apply_at(cx, fun, args, 0)
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// Spends one unit of the work budget. On a `Lam` it checks the arity, extends
+/// the environment with the arguments in one node and evaluates the body once
+/// ([`eval_at`]): the cost of the body, at every call. On a stuck value it
+/// pushes the call on the spine, which copies a spine of two or more
+/// ([`crate::value::Spine::push`]); on a glued call it builds a new cell and
+/// does not run it. A call of a global with an empty spine first tries the
+/// builtin rules ([`builtin_call`]) and asks whether the arguments are closed
+/// ([`code_given`]), which forces the arguments that may hold a code address
+/// and reads the declared type of the global once, then keeps it.
+///
+/// # Mirrors
+///
+/// `lus_kernel::eval::apply` checks this again: the call of a value on its
+/// arguments (`lang.md` 2.3).
+///
+/// # Called by
+///
+/// [`apply`], [`apply_spine`], [`eval_at`].
 pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
@@ -1119,6 +1354,18 @@ pub fn apply_at(cx: &Cx, fun: Value, args: Args, depth: u32) -> Result<Value, Co
 ///
 /// An argument is closed when it mentions no variable of the program
 /// (`lang.md` 2.15), which [`Cx::hold_in_program`] says of a variable.
+///
+/// # Cost
+///
+/// Constant for an action. Otherwise [`code_given`]: it reads the declared
+/// binders of the global once, then keeps them, and runs [`code_in`] on each
+/// argument in a binder that may hold a code address.
+///
+/// # Mirrors
+///
+/// `lus_kernel::action::is_term` checks this again: a call is a term when its
+/// callee is no action and its code-holding arguments are closed and hold no
+/// action (`lang.md` 1.3).
 pub fn call_is_term(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<bool, CoreError> {
     if cx.signature.is_action(id) {
         return Ok(false);
@@ -1143,6 +1390,29 @@ fn arguments_are_known(
 /// a branch that does, a tuple or a constructor built of one (`lang.md` 2.7
 /// and rule 6 of 1.3). Such a binding has no definition: unfolding it would
 /// write the call again at each mention. The value is a term of `env`.
+///
+/// # Cost
+///
+/// Walks the whole value term as a tree (`Let`, tuple, constructor call,
+/// `Match` with each of its branches) and, at each leaf, reads the call: it
+/// may evaluate the callee ([`eval_at`]), force it, and run
+/// [`crate::check::action::runs_an_action`], a walk of its own. A `Let` is
+/// read on its value and then evaluated ([`eval_at`]) to read its body, so a
+/// `Let` nested in the value of another is evaluated here and again by the
+/// caller: the work multiplies with that nesting. [`eval_at`] calls it once
+/// for every `Let` it evaluates, so every `Let` pays one walk of its value
+/// at each evaluation of the `Let`, and a function body that has `Let`s pays
+/// it at every call.
+///
+/// # Mirrors
+///
+/// `lus_kernel::action::is_action_call` checks this again: a call that is no
+/// term gives a new value (`lang.md` 1.3).
+///
+/// # Called by
+///
+/// [`eval_at`], `lus_elab::block::nested`, `lus_elab::block::bring`,
+/// `lus_elab::matching::walk`.
 pub fn gives_a_new_value(cx: &Cx, env: &Env, value: TermId, depth: u32) -> Result<bool, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
@@ -1265,6 +1535,18 @@ fn call_gives_a_new_value(
 /// The definition a callee is, when it computes to the bare name of one: a
 /// field of an instance is the definition the instance was built with
 /// (`lang.md` 4.7). The name itself is not unfolded.
+///
+/// # Cost
+///
+/// One [`force_at_with`] without unfolding for each step along a path of
+/// fields on a definition, and one read of the glued definition for each. At
+/// most [`MAX_DEPTH`] steps; in practice the length of the path.
+///
+/// # Called by
+///
+/// `lus_elab::hoist::calls_an_action`, `lus_elab::hoist::runs_as_code`,
+/// `crate::check::action::Scan::call`, `crate::check::closed::Walk::app`,
+/// `crate::check::order::Walk::call`.
 pub fn callee_global(cx: &Cx, callee: Value, depth: u32) -> Result<Option<GlobalId>, CoreError> {
     let mut current = callee;
     for step in 0..MAX_DEPTH {
@@ -1289,6 +1571,14 @@ pub fn callee_global(cx: &Cx, callee: Value, depth: u32) -> Result<Option<Global
 
 /// What the arguments of a call of a global hold of code, in the binders
 /// that may hold a code address: the worst of them.
+///
+/// # Cost
+///
+/// Reads the declared type of `id` once to learn which binders may hold a code
+/// address, and keeps the answer in the signature, so the next call is a
+/// lookup. Then one [`code_in`] per argument in such a binder, which forces the
+/// argument and may walk the body of a function value
+/// ([`crate::check::action::runs_an_action`]).
 pub fn code_given(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<Code, CoreError> {
     code_given_by(cx, id, args, |arg| Ok(arg.clone()), depth)
 }
@@ -1296,6 +1586,15 @@ pub fn code_given(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<C
 /// The same for the arguments of a call as it is written, terms of `env`.
 /// Only an argument in a binder that may hold a code address is read, so
 /// only that one is evaluated.
+///
+/// # Cost
+///
+/// As [`code_given`], with each argument in a binder that may hold a code
+/// address evaluated here ([`eval_at`]) and the others never evaluated.
+///
+/// # Called by
+///
+/// `crate::check::action::Scan::call`.
 pub fn code_given_written(
     cx: &Cx,
     id: GlobalId,
@@ -1517,6 +1816,23 @@ fn numbers_now(
 /// The value of a call of a global the checker knows, when a rule of
 /// `lang.md` 2.11 or an equation of 2.15 fires on these arguments. The strict
 /// evaluator of `const` asks this before it looks at a body.
+///
+/// # Cost
+///
+/// One [`builtin_call`]: a look at which builtin `id` is, then the rule. A
+/// rule on numbers forces each argument and computes in binary
+/// ([`number_of`]), so the cost grows with the bits of the numbers and the
+/// `succ` layers read. The rules for lists of cells read a chain of writes
+/// ([`cells_of`]). The layout rules walk the type they are asked about.
+///
+/// # Mirrors
+///
+/// `lus_kernel::eval::literal_call` checks this again: the literal rules of the
+/// builtins on closed numbers (`lang.md` 2.11).
+///
+/// # Called by
+///
+/// `crate::strict::Run::call_global`.
 pub fn reduce_builtin(
     cx: &Cx,
     id: GlobalId,
@@ -1534,6 +1850,11 @@ pub fn reduce_builtin(
 /// steps. When a forced argument is no number, no rule fires and the caller
 /// unfolds the call as it would any other, with the arguments as they were
 /// written. When a builtin is not set, none of its rules fire.
+///
+/// # Mirrors
+///
+/// `lus_kernel::integers::int_value` checks this again: int of a literal has
+/// one spelling, .NonNeg(n) or .Neg(n - 1) (`lang.md` 2.11).
 fn builtin_call(
     cx: &Cx,
     id: GlobalId,
@@ -1732,6 +2053,11 @@ fn builtin_call(
 /// [`Equations`](crate::signature::Equations) applied to the literals. When an
 /// argument is no literal, or a type the rule needs is not the one
 /// `machine.lus` declares, no rule fires and the call stays stuck.
+///
+/// # Mirrors
+///
+/// `lus_kernel::eval::equation` checks this again: the equation of a machine
+/// extern on literals (`lang.md` 2.15).
 fn machine_call(
     cx: &Cx,
     id: GlobalId,
@@ -1757,6 +2083,11 @@ fn machine_call(
 /// is the literal of its bits, `from_bits(p, n).x`. `from_bits` has no rule:
 /// its call on a literal is what a float literal is. A test and a
 /// comparison have none either, and stay stuck.
+///
+/// # Mirrors
+///
+/// `lus_kernel::floats::float` checks this again: the equation of an operation
+/// of floats.lus on literals, with .Refl (`lang.md` 2.15).
 fn float_call(
     cx: &Cx,
     id: GlobalId,
@@ -1888,6 +2219,11 @@ fn float_literal(
 /// the operation owes, which is never read. Where what is owed does not
 /// hold, a result that does not fit, a divisor that is zero, a count that
 /// is not below the width, no rule fires and the call stays stuck.
+///
+/// # Mirrors
+///
+/// `lus_kernel::integers::operation` checks this again: the equation of an
+/// operation an operator stands for (`lang.md` 2.12).
 fn operation_call(
     cx: &Cx,
     id: GlobalId,
@@ -1928,6 +2264,11 @@ fn operation_call(
 /// The two operands of an operation of `machine.lus`, after its sign and its
 /// width, when both are literals of one integer type: the type and the bits
 /// of each.
+///
+/// # Mirrors
+///
+/// `lus_kernel::integers::operands` checks this again: the two literals of one
+/// type an operation takes (`lang.md` 2.12).
 fn two_literals(
     cx: &Cx,
     args: &[Value],
@@ -2010,6 +2351,21 @@ fn exact(ty: IntegerType, operation: Operation, a_bits: u64, b_bits: u64) -> Opt
 /// one type, and the result does not fit, the divisor is zero or the count
 /// is not below the width (`lang.md` 2.12). A conversion is the same on its
 /// one operand, a literal the target does not hold.
+///
+/// # Cost
+///
+/// One lookup of the builtin and, for an operation, the reading of its
+/// literal operands ([`force_at`] on each, a fixed number of them): constant
+/// in the size of the values apart from that forcing.
+///
+/// # Mirrors
+///
+/// `lus_kernel::integers::misses` checks this again: the literals break what an
+/// operation owes (`lang.md` 2.12).
+///
+/// # Called by
+///
+/// `crate::strict::Run::call_global`.
 pub fn owes_what_fails(
     cx: &Cx,
     id: GlobalId,
@@ -2041,6 +2397,11 @@ pub fn owes_what_fails(
 /// integer type it is the value modulo `pow2` of the width, with `.Refl` for
 /// its equation. `form` is its place among `add_wrap`, `sub_wrap` and
 /// `mul_wrap`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::integers::wrapping` checks this again: the equation of a
+/// wrapping form (`lang.md` 2.11).
 fn wrapping_call(
     cx: &Cx,
     id: GlobalId,
@@ -2067,6 +2428,11 @@ fn wrapping_call(
 /// integer type it is `.Ok` of what its operator gives where what the
 /// operator owes holds, and `.Error` of the refutation where it does not.
 /// `form` is its place among the seven of `Builtins::checked`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::integers::checked` checks this again: the equation of a checked
+/// form (`lang.md` 2.11).
 fn checked_call(
     cx: &Cx,
     id: GlobalId,
@@ -2209,6 +2575,11 @@ fn named_bits(ty: IntegerType, named: Named, operands: &[u64]) -> Option<Vec<u64
 /// integer type it is the integers it gives, with `.Refl` for its equation.
 /// Where a carry or a borrow is not 0 or 1 no rule fires and the call stays
 /// stuck.
+///
+/// # Mirrors
+///
+/// `lus_kernel::integers::named` checks this again: the equation of a named
+/// operation (`lang.md` 2.11).
 fn named_call(
     cx: &Cx,
     id: GlobalId,
@@ -2266,6 +2637,11 @@ fn converted(
 /// it, and stays stuck where it does not; `convert_checked` is `.Some` of it
 /// or `.None`; `convert_wrap` is the bits of the source, extended by its sign
 /// and cut to the width of the target. `form` is its place among the three.
+///
+/// # Mirrors
+///
+/// `lus_kernel::integers::conversion` checks this again: the equation of a
+/// conversion (`lang.md` 2.11).
 fn conversion_call(
     cx: &Cx,
     id: GlobalId,
@@ -2334,6 +2710,11 @@ enum Proof {
 
 /// The result type of a global applied to these arguments, as its declared
 /// type says, forced.
+///
+/// # Mirrors
+///
+/// `lus_kernel::eval::result_type` checks this again: the result type of an
+/// extern at its arguments (`lang.md` 2.15).
 fn result_type(cx: &Cx, id: GlobalId, args: &[Value], depth: u32) -> Result<Value, CoreError> {
     let decl = cx.signature.global(id).ok_or(CoreError::BadId)?;
     let ty = force_at(cx, eval_at(cx, &Env::empty(), decl.ty, depth)?, depth)?;
@@ -2354,6 +2735,20 @@ fn decided_proof(id: Option<DecidedId>, args: &[Value]) -> Option<Value> {
 }
 
 /// `.Refl` of an equality type, when the type is `Eq` of the prelude.
+///
+/// # Cost
+///
+/// One [`force_at`] of the type and a clone of its parameters: linear in the
+/// parameters of `Eq`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::eval::refl_of` checks this again: Refl of an equality whose
+/// sides convert (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// [`branch_proofs`], [`crate::check::nosize::by_computation`].
 pub(crate) fn refl_of(cx: &Cx, ty: &Value, depth: u32) -> Result<Option<Value>, CoreError> {
     let builtins = cx.signature.builtins();
     let Value::TypeCon(id, applied) = force_at(cx, ty.clone(), depth)? else {
@@ -2499,11 +2894,34 @@ fn decision(
 
 /// One field of a tuple or of a one-constructor value, by its number. The name
 /// rides along so that a stuck projection can be written back out.
+///
+/// # Cost
+///
+/// One [`project_at`] from depth 0.
 pub fn project(cx: &Cx, value: Value, field: u32, name: Name) -> Result<Value, CoreError> {
     project_at(cx, value, field, name, 0)
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// One [`see_through_local`] of the value, then constant for a tuple or a
+/// constructor (a lookup of the field; a constructor reads the signature once
+/// for its arity). A stuck value pushes the projection on its spine, which
+/// copies a spine of two or more; a glued value gets a new cell that is not
+/// run.
+///
+/// # Mirrors
+///
+/// `lus_kernel::eval::project` checks this again: the projection of a field
+/// from a tuple or a constructor (`lang.md` 2.13).
+///
+/// # Called by
+///
+/// [`project`], [`eval_at`], [`apply_spine`],
+/// `crate::check::typing::field_under`,
+/// `crate::check::usage::Walk::path_class`.
 pub fn project_at(
     cx: &Cx,
     value: Value,
@@ -2543,6 +2961,11 @@ pub fn project_at(
 /// How many parameters the type of this constructor takes, and how many
 /// fields the constructor itself takes. A constructor whose type the signature
 /// does not hold is a bad id and not a constructor of no parameters.
+///
+/// # Mirrors
+///
+/// `lus_kernel::eval::ctor_shape` checks this again: how many parameters and
+/// fields a constructor has (`lang.md` 2.4).
 fn ctor_arity(cx: &Cx, id: CtorId) -> Result<(usize, usize), CoreError> {
     let decl = cx.signature.ctor(id).ok_or(CoreError::BadId)?;
     let owner = cx
@@ -2575,6 +2998,24 @@ fn joined(first: &Args, second: &Args) -> Args {
 
 /// What a `match` does when its scrutinee arrives. A scrutinee that is stuck
 /// puts the `match` on its spine and leaves every branch unevaluated.
+///
+/// # Cost
+///
+/// One [`see_through_local`] of the scrutinee. A constructor, a number or a
+/// tuple takes its branch: the branch lookup is linear in the number of
+/// branches, and then one [`eval_at`] of the one body taken, after the
+/// hypotheses of the branch are proved ([`branch_proofs`], one [`eval_at`] and
+/// one [`refl_of`] each). The other branches are not read. A stuck scrutinee
+/// puts the `match` on its spine and reads no branch.
+///
+/// # Mirrors
+///
+/// `lus_kernel::eval::take_apart` checks this again: the branch a match takes
+/// on its scrutinee (`lang.md` 2.6).
+///
+/// # Called by
+///
+/// [`eval_at`], [`apply_spine`], `crate::value::Lazy::run`.
 pub fn match_value(
     cx: &Cx,
     scrutinee: Value,
@@ -2677,6 +3118,20 @@ fn take_branch(
 /// that reduced to the constructor is equal to it, and its indices are the
 /// constructor's, so each proof is `.Refl` of its `Eq` (`lang.md` 2.6). A
 /// hypothesis whose type is not an `Eq` is a term that cannot be.
+///
+/// # Cost
+///
+/// One [`eval_at`] and one [`refl_of`] per hypothesis of the branch, each under
+/// the ones before it.
+///
+/// # Mirrors
+///
+/// `lus_kernel::matching::proofs` checks this again: the proofs a branch gives
+/// its hypotheses (`lang.md` 2.6).
+///
+/// # Called by
+///
+/// [`take_branch`].
 pub(crate) fn branch_proofs(
     cx: &Cx,
     env: &Env,
@@ -2720,6 +3175,17 @@ pub enum Unfolding {
 /// The value forced as far as it is written: a glued call stays the call,
 /// and a glued constant, which takes no argument, is unfolded, since its
 /// name says nothing of what it is.
+///
+/// # Cost
+///
+/// One [`force_at_with`] without unfolding, and one read of the glued
+/// definition for each glued constant at the head, a chain at most
+/// [`MAX_DEPTH`] long: each link is the value of one definition.
+///
+/// # Called by
+///
+/// [`written_call`], `lus_elab::address::written`,
+/// `lus_elab::content::written`.
 pub fn force_written(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
     let mut current = value;
     for _ in 0..MAX_DEPTH {
@@ -2736,6 +3202,15 @@ pub fn force_written(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreErr
 /// The global a value calls and its arguments, as the call is written: a
 /// glued call is read before it unfolds, so a definition the library names,
 /// as `at_cell` and `bytes_of` are, is seen by its name.
+///
+/// # Cost
+///
+/// One [`force_written`], then a look at the head and the spine; it clones the
+/// shared arguments as a pointer copy.
+///
+/// # Called by
+///
+/// `lus_elab::address::call_of`.
 pub fn written_call(
     cx: &Cx,
     value: &Value,
@@ -2755,12 +3230,31 @@ pub fn written_call(
 /// The value in weak head normal form: glued values are unfolded, a solved
 /// meta is seen through, and a variable with a local definition is replaced by
 /// it.
+///
+/// # Cost
+///
+/// One [`force_at`] from depth 0.
 pub fn force(cx: &Cx, value: Value) -> Result<Value, CoreError> {
     force_at(cx, value, 0)
 }
 
 /// The same, counting from a depth a caller already reached. A chain of
 /// unfoldings that never ends stops at `MAX_DEPTH`.
+///
+/// # Cost
+///
+/// One [`force_loop`] that unfolds: it steps the head only, one turn per
+/// glued call, solved meta, defined variable or builtin rule at the head,
+/// running the work of each glued call once ([`crate::value::Lazy::get`]),
+/// and applies the spine that waited on it ([`apply_spine`]). The arguments
+/// are not walked. A value already forced costs one step. It never returns
+/// before the head is in weak head normal form, so a chain of unfoldings that
+/// does not end is `TooDeep` at [`MAX_DEPTH`].
+///
+/// # Called by
+///
+/// [`crate::walk::Walk::judge`], [`crate::quote::quote_constant`],
+/// [`number_of`], [`crate::conv::full_cells`], [`crate::walk::argument_of`].
 pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
     force_at_with(cx, value, depth, Unfolding::Yes)
 }
@@ -2768,6 +3262,16 @@ pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
 /// What a binding glued to its level stands for where it is read: the
 /// constructor a branch gave its level, or the value it was bound to
 /// (`lang.md` 2.6, 2.7).
+///
+/// # Cost
+///
+/// One [`Cx::def`] (a scan of the stack of definitions) and, when none is
+/// found, one [`crate::value::Lazy::get`] of the binding: the cost of that
+/// work the first time.
+///
+/// # Called by
+///
+/// [`see_through_local`], [`force_loop`], `lus_elab::expr::value_of`.
 pub fn local_value(cx: &Cx, level: Lvl, value: &Lazy, depth: u32) -> Result<Value, CoreError> {
     match cx.def(level) {
         Some(defined) => Ok(defined.clone()),
@@ -2778,6 +3282,15 @@ pub fn local_value(cx: &Cx, level: Lvl, value: &Lazy, depth: u32) -> Result<Valu
 /// The value with the glue of a binding taken off, read as
 /// [`local_value`] says; any other value as it is. An elimination reads a
 /// binding through it, so the glue stays on the binding alone.
+///
+/// # Cost
+///
+/// Constant for any value but a binding. For a binding, one [`local_value`]
+/// and one [`apply_spine`] of its spine.
+///
+/// # Called by
+///
+/// [`apply_at`], [`project_at`], [`match_value`], `crate::quote::quote_in`.
 pub fn see_through_local(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
     match value {
         Value::Unfold(UnfoldHead::Local(level), spine, work) => {
@@ -2789,6 +3302,13 @@ pub fn see_through_local(cx: &Cx, value: Value, depth: u32) -> Result<Value, Cor
 }
 
 /// The same, saying whether glued calls may be unfolded.
+///
+/// # Cost
+///
+/// One [`force_loop`] with the unfolding asked: as [`force_at`], but with
+/// [`Unfolding::No`] it does not run any glued call, so it stops at the first
+/// one and costs only the steps that see through metas, variables and
+/// builtin rules.
 pub fn force_at_with(
     cx: &Cx,
     value: Value,
@@ -2801,11 +3321,23 @@ pub fn force_at_with(
 /// The value in weak head normal form, as [`force_at`], where a list given
 /// for an array stays the form with the proof of its length: what quoting a
 /// normal form keeps, since a type names the proof (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// One [`force_loop`], as [`force_at`].
+///
+/// # Called by
+///
+/// `crate::quote::quote_in`.
 pub fn force_keeping_lengths(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
     force_loop(cx, value, depth, Unfolding::Yes, false)
 }
 
 /// [`force_keeping_lengths`], unfolding glued calls as `unfolding` says.
+///
+/// # Cost
+///
+/// One [`force_loop`], as [`force_at_with`].
 pub fn force_keeping_lengths_with(
     cx: &Cx,
     value: Value,
@@ -2819,6 +3351,16 @@ pub fn force_keeping_lengths_with(
 /// give it back as it is, which is most of the time, and the forced copy
 /// otherwise. What is read to tell is what the first turn of the loop
 /// reads.
+///
+/// # Cost
+///
+/// Constant when the value needs no forcing, which is most of the time: one
+/// look at the head, and the value is returned borrowed, with no clone. When
+/// it does, one [`force_loop`] on a clone, as [`force_at_with`] says.
+///
+/// # Called by
+///
+/// `crate::conv::Conversion::values`.
 pub fn force_borrowed<'a>(
     cx: &Cx,
     value: &'a Value,
@@ -2942,6 +3484,12 @@ fn solution(cx: &Cx, meta: MetaId) -> Option<Value> {
 
 /// One binder of a telescope, opened: its type is a value, under the values
 /// the binders before it were given.
+///
+/// # Invariants
+///
+/// `ty` and `default` are evaluated under the environment of the closure and
+/// the values of the binders before this one, so the values the telescope was
+/// opened with decide them.
 #[derive(Clone, Debug)]
 pub struct OpenBinder {
     /// How many times the name may be used at runtime, read off `written`
@@ -2968,6 +3516,19 @@ pub struct OpenBinder {
 /// elaborator walk a `Pi` or a `TupleTy` with this and never build an
 /// environment by hand. The values are what the binders stand for: fresh
 /// variables when two types are compared, real arguments in a call.
+///
+/// # Cost
+///
+/// One [`eval_at`] of the type and one of the default of each binder, under
+/// the environment extended by the values before it: linear in the binders
+/// and in the size of their types. It pushes one value per binder, one node
+/// each.
+///
+/// # Called by
+///
+/// [`crate::walk::Walk::parameters`],
+/// [`crate::check::typing::callee_binders_at`],
+/// `crate::check::usage::check_declared`, `crate::check::closed::Walk::visit`.
 pub fn open_telescope(
     cx: &Cx,
     closure: &Closure,
@@ -3015,6 +3576,16 @@ pub fn open_telescope(
 /// The closure of a `TupleTy` has no body of its own: its `body` is the tuple
 /// type it came from, so this gives that type again. A caller that walks a
 /// tuple type wants `open_telescope` alone.
+///
+/// # Cost
+///
+/// One extension of the closure's environment with `values` (one node) and
+/// one [`eval_at`] of the body: the cost of that evaluation.
+///
+/// # Called by
+///
+/// [`crate::walk::Walk::parameters`], [`crate::conv::decided_goal`],
+/// [`crate::check::typing::type_of_at`].
 pub fn close_body(
     cx: &Cx,
     closure: &Closure,
@@ -3026,6 +3597,16 @@ pub fn close_body(
 }
 
 /// Runs every elimination of a spine on a value, the first one first.
+///
+/// # Cost
+///
+/// One [`apply_at`], [`project_at`] or [`match_value`] per elimination of the
+/// spine, first to last: linear in the length of the spine, each step as that
+/// routine says.
+///
+/// # Called by
+///
+/// [`force_loop`], [`see_through_local`], `crate::quote::quote_in`.
 pub fn apply_spine(cx: &Cx, value: Value, spine: Spine, depth: u32) -> Result<Value, CoreError> {
     let mut current = value;
     for elim in spine {

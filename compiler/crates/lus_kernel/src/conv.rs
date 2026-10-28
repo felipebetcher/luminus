@@ -37,6 +37,39 @@ use crate::{Kernel, Refusal, Why};
 /// True when `left` and `right`, under `depth` variables, are convertible.
 /// It refuses only when a limit is reached (`Why::Limit`) or evaluation
 /// meets a term that cannot be (`Why::Malformed`, `Why::NoBranch`).
+///
+/// # Cost
+///
+/// Costs what the two values are: it compares them part by part, and stops at
+/// once where the two share one allocation. It keeps no table of pairs it found
+/// equal or different, so a part that stands twice in a value is compared twice.
+/// Two calls of one function are compared by their arguments, first in a mode that
+/// unfolds nothing and, where that cannot tell, in full; the call itself is
+/// unfolded only when that does not show them equal, and then the head of greater
+/// height goes first. So a pair of calls whose arguments differ costs one pass over
+/// the arguments and then the comparison of the unfolded bodies. Every comparison
+/// and every unfolding is a step against [`crate::eval::MAX_STEPS`] for the whole
+/// outermost call, and the next one is [`Why::Limit`]. When the answer is yes, the
+/// outermost call writes two level constraints for each pair of sorts it met, with
+/// [`crate::level::Graph::at_most`].
+///
+/// # Invariants
+///
+/// Leaves the level graph alone on `Ok(false)` and on an error: the equalities
+/// of levels found on the way are kept aside and written only when the
+/// outermost call says yes. Counts as one [`crate::eval::begin`] and one
+/// [`crate::eval::end`], so the steps of nested calls add up.
+///
+/// # Mirrors
+///
+/// [`lus_core::conv::convert`], definitional equality of two values by the rules
+/// of `lang.md` 2.10, with the levels of 1.4.
+///
+/// # Called by
+///
+/// `crate::typing::fits`, `crate::formation::Walk::again`,
+/// `crate::formation::says`, `crate::matching::unify_typed`,
+/// `crate::order::same_keys`.
 pub fn conv<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,

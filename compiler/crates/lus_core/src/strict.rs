@@ -134,6 +134,11 @@ impl From<CoreError> for Stop {
 
 /// The value form a strict evaluation gave, as a term, and how many steps it
 /// took.
+///
+/// # Invariants
+///
+/// `term` stands under the binders of the [`Scope`] it was made in, and
+/// `steps` is at most the `limit` of that scope.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Normal {
     /// The value form, under the binders of the scope.
@@ -144,6 +149,12 @@ pub struct Normal {
 
 /// Where a strict evaluation stands: the environment of its scope, the types
 /// of the variables of that scope, and which globals may not end.
+///
+/// # Invariants
+///
+/// `types` has one entry for each variable of `env`, by level, so a variable
+/// the run meets is always typed. The scope only borrows: a run never writes
+/// to it, and calls `may_not_end` at most once for each global it reads.
 pub struct Scope<'a> {
     /// What the variables of the scope stand for: a variable, or the value of
     /// a transparent binding.
@@ -158,6 +169,36 @@ pub struct Scope<'a> {
 
 /// Runs `term` strictly in the scope to a value form, and gives it with the
 /// number of steps it took (`lang.md` 2.15).
+///
+/// # Cost
+///
+/// One run: at most `scope.limit` reductions, each of which is one step, and
+/// past that [`Stop::CutShort`]. Between reductions a tail call is taken by
+/// iteration and the rest nests on the machine stack, at most
+/// [`NESTING_LIMIT`] deep. An erased part is not run; the lazy evaluator
+/// makes it once, when something reads it. The tables of the run (globals
+/// run, declared types, the variables a term names, the class of a type) are
+/// built empty on every call and dropped with it, so a caller that runs many
+/// terms pays for each global again. Then [`Run::value_form`] walks the value
+/// once, with a list of its own. The scope is cloned in constant time, since
+/// an [`Env`] is shared. The store is only read.
+///
+/// # Invariants
+///
+/// Never writes to the store: the value is given back as a value, not as a
+/// term. [`write_back`] writes it.
+///
+/// # Mirrors
+///
+/// `lus_kernel::strict::normalize` checks this again: the strict evaluation of
+/// a const (`lang.md` 2.15).
+/// `lus_kernel::strict::normalize_within` checks this again: the strict
+/// evaluation of a const within a limit (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// [`normalize`], `lus_elab::constant::run`,
+/// `lus_backend::lower::body::Lowering::closed_form`.
 pub fn evaluate(cx: &Cx, scope: &Scope<'_>, term: TermId) -> Result<(Value, u64), Stop> {
     let mut run = Run::new(cx, scope);
     let vars = Vars::over(scope.env.clone());
@@ -169,12 +210,39 @@ pub fn evaluate(cx: &Cx, scope: &Scope<'_>, term: TermId) -> Result<(Value, u64)
 
 /// Writes a value form back as a term under the binders of a scope of that
 /// many variables.
+///
+/// # Cost
+///
+/// One [`crate::quote::quote`] of the whole value in `Folded` mode, so the
+/// term is as large as the value, and a value that was quoted before at the
+/// same depth comes from the memo table of the quoter without a walk.
+///
+/// # Invariants
+///
+/// `depth` is the number of variables of the scope the value was run in.
+///
+/// # Called by
+///
+/// [`normalize`], `lus_elab::constant::settle_one`,
+/// `lus_elab::constant::check_key`,
+/// `lus_backend::lower::body::Lowering::closed_form`.
 pub fn write_back(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<TermId, Stop> {
     Ok(quote(cx, depth, value, QuoteMode::Folded)?)
 }
 
 /// Runs `term` strictly in the scope and writes its value form back as a
 /// term under the binders of the scope (`lang.md` 2.15).
+///
+/// # Cost
+///
+/// One [`evaluate`], then one [`write_back`] of its value: the cost of the run
+/// plus the size of the value form it gave.
+///
+/// # Called by
+///
+/// Only the tests: `lus_elab::constant::run`, `lus_elab::constant::settle_one`
+/// and `lus_backend::lower::body::Lowering::closed_form` call [`evaluate`] and
+/// [`write_back`] apart, since they keep the value in between.
 pub fn normalize(cx: &mut Cx, scope: &Scope<'_>, term: TermId) -> Result<Normal, Stop> {
     let (value, steps) = evaluate(cx, scope, term)?;
     let term = write_back(cx, Lvl(scope.env.len()), &value)?;
@@ -563,6 +631,11 @@ impl<'c, 's> Run<'c, 's> {
     /// True when `term` is a call of an action, a call that is no term: it
     /// runs where it is written, whatever its binder (rule 6 of `lang.md`
     /// 1.3, 2.15).
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::strict::cells::Machine::acts` checks this again: a call
+    /// that is no term runs where it is written (`lang.md` 1.3).
     fn acts(&self, term: TermId) -> bool {
         let store = self.cx.store();
         let Some(Term::App(fun, _)) = store.term(term) else {
@@ -1967,6 +2040,18 @@ impl Parts {
 
 /// The variables a term names, by their index where the term stands: the
 /// ones it does not bind itself.
+///
+/// # Cost
+///
+/// One walk of the term, as [`free_variables`] does: each node is read once
+/// for each number of binders it stands under, and a node that is a leaf is
+/// not entered. The cost is the size of the term as a graph, so a part shared
+/// in the store is read once. Its caller writes the type of an entry back
+/// and calls this on it, once for each entry the record leaves out.
+///
+/// # Called by
+///
+/// `crate::check::tokens::Record::left_out`.
 pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
     free_variables(cx, vec![(term, 0)]).map_err(|stop| match stop {
         Stop::Core(error) => error,
@@ -1982,6 +2067,23 @@ pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
 ///
 /// The answer rests on the terms of the `match` alone, so the store keeps
 /// it until one of them changes.
+///
+/// # Cost
+///
+/// A hit in the store is one lookup. A miss walks the motive, the branches and
+/// the catch-all once, as [`free_variables`] does, and keeps the set, so each
+/// `match` is walked once while its terms stand. [`crate::conv`] asks for it
+/// at every comparison of two stuck `match`es, which is then one lookup.
+/// after the first.
+///
+/// # Invariants
+///
+/// The set is shared, not copied: callers read it through the
+/// [`std::sync::Arc`].
+///
+/// # Called by
+///
+/// `crate::conv::Conversion::named_envs`, `crate::index_unify::in_spine`.
 pub(crate) fn match_names(
     cx: &Cx,
     id: MatchId,
@@ -2011,6 +2113,19 @@ fn roots(cx: &Cx, node: Term) -> Result<Vec<(TermId, u32)>, CoreError> {
 
 /// Every lambda inside a term, the term itself included: its telescope, its
 /// body, how many binders of the term it stands under, and its place.
+///
+/// # Cost
+///
+/// One walk of the term, each node read once for each number of binders it
+/// stands under, and every node is entered, leaves included. It builds a list
+/// as long as the number of lambdas. Its caller calls it for each branch it
+/// cannot open and for each type, motive or memory form it meets, on the whole
+/// of that term, so a lambda that stands in a term the caller reaches again
+/// from an enclosing one is walked once for each of them.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::facts_under`.
 pub(crate) fn lambdas_in(
     cx: &Cx,
     term: TermId,
@@ -2053,6 +2168,12 @@ type HeldPaths = Option<BTreeSet<Vec<Step>>>;
 /// and the number of locals it is applied to: the paths of each local. The
 /// goal of a hole is closed, so this is the same wherever the hole stands,
 /// and a hole nested in the goals of others is read once.
+///
+/// # Invariants
+///
+/// An entry is keyed by the hole and the count of locals it is applied to, and
+/// is made once: it is the same wherever the hole stands, so the table is
+/// never invalidated and may be kept across calls of [`mentions_outside`].
 #[derive(Default)]
 pub(crate) struct HolePaths(BTreeMap<(crate::ids::DecidedId, usize), Option<Rc<[HeldPaths]>>>);
 
@@ -2062,6 +2183,19 @@ pub(crate) struct HolePaths(BTreeMap<(crate::ids::DecidedId, usize), Option<Rc<[
 /// it. A path `v.f` names the field and not all of `v` (`lang.md` 2.10).
 /// Every mention counts, the ones inside a type and inside an erased
 /// argument too.
+///
+/// # Cost
+///
+/// One walk of `body`, each node read once for each number of binders it
+/// stands under. At each application of a decided hole it reads the goal and
+/// the hypotheses of that hole once, and `holes` keeps the answer, so a hole is
+/// read once for all the calls that share the table. The depth of holes nested
+/// in holes is limited by [`MAX_DEPTH`]. The paths of one variable are each
+/// kept, so the answer is as large as the number of distinct paths named.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::facts_mentioned`.
 pub(crate) fn mentions_outside(
     cx: &Cx,
     body: TermId,
@@ -2236,6 +2370,16 @@ fn paths_of_hole(
 /// a variable that a term names is not. `None` for any other term, and for a
 /// goal that has parameters of its own, whose hypotheses may stand under
 /// them.
+///
+/// # Cost
+///
+/// One walk of the goal and the hypotheses of the hole, as [`free_variables`]
+/// does, and a vector of one flag for each local. Nothing is kept: a caller
+/// that asks for the same hole again walks it again.
+///
+/// # Called by
+///
+/// `lus_decide::closed::names`.
 pub fn decided_reads(cx: &Cx, term: TermId) -> Result<Option<Vec<bool>>, CoreError> {
     let store = cx.store();
     let Some(Term::App(fun, args)) = store.term(term) else {
@@ -2276,6 +2420,20 @@ pub fn decided_reads(cx: &Cx, term: TermId) -> Result<Option<Vec<bool>>, CoreErr
 
 /// The variables a term names, each by its index where the term stands. A
 /// variable it does not name is one no reading of the term looks up.
+///
+/// # Cost
+///
+/// One walk of the term, as [`free_variables`] does: the size of the term as a
+/// graph, with a part shared under the same binders read once. Nothing is kept
+/// between calls, so a caller that calls it for each variable of a context on
+/// that variable's type walks each type once, and one that calls it for each
+/// hole walks the goal of each hole.
+///
+/// # Called by
+///
+/// `lus_elab::constant::settle_now`, `lus_elab::facts::levels_of`,
+/// `lus_elab::holes::levels_named`, `lus_elab::holes::mentioned_by_each`,
+/// `lus_elab::holes::unknown_read`, `lus_decide::contents::named`.
 pub fn variables_named(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
     free_variables(cx, vec![(term, 0)]).map_err(|stop| match stop {
         Stop::Core(error) => error,
