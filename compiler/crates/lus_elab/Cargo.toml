@@ -21,6 +21,8 @@ lus_syntax = { workspace = true }
 lus_testkit = { workspace = true, optional = true }
 
 [dev-dependencies]
+# The tests name the machine of `std.target` as the command does.
+lus_backend = { workspace = true }
 lus_core = { workspace = true, features = ["testing"] }
 lus_kernel = { workspace = true }
 lus_testkit = { workspace = true }

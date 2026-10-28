@@ -2,6 +2,7 @@
 //! root, the order, and the two errors of the graph. Every one but the last
 //! builds its files in memory.
 
+use lus_backend::layout::Target;
 use lus_diag::diagnostic::{Data, Diagnostic};
 use lus_diag::span::FileId;
 
@@ -901,21 +902,16 @@ fn the_roots_are_kept_by_name_in_the_order_they_were_given() {
     );
 }
 
-/// The module `std.target` that a run writes for this machine under the
-/// library at `library`, as the command writes it (`lang.md` 6): no
-/// directory holds it, so a test that reads the library from the disk gives
-/// it over the disk.
+/// The module `std.target` that a run writes under the library at
+/// `library`, for this machine or `arm64-apple`, as the command does
+/// (`lang.md` 6): no directory holds it, so a test that reads the library
+/// from the disk gives it over the disk.
 pub(crate) fn target_over_disk(library: &str) -> crate::files::Overlay<'static> {
-    let machine = match cfg!(target_arch = "aarch64") {
-        true => "Arm64Apple",
-        false => "X86_64Linux",
-    };
+    let machine = Target::host().unwrap_or(Target::Arm64Apple);
     crate::files::Overlay {
         below: &DiskFiles,
         path: format!("{library}/target.lus"),
-        text: format!(
-            "pub Target = * type {{ pub Arm64Apple, pub X86_64Linux }};\n\npub target: Target = .{machine};\n"
-        ),
+        text: crate::files::target_module(machine.constructor()),
     }
 }
 
