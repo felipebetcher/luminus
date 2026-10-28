@@ -305,7 +305,7 @@ impl TermStore {
     ///
     /// # Called by
     ///
-    /// `lus_elab::ctx::Ctx::meta_over`.
+    /// `lus_elab::ctx::Ctx::meta_in_scope`.
     pub fn add_apart(&mut self, term: Term, origin: Origin) -> TermId {
         let id = TermId::new(count(self.terms.len()));
         self.terms.push(term);
@@ -945,6 +945,10 @@ impl TermStore {
                 }
                 Term::TupleTy(telescope, _) => {
                     self.reach_telescope(telescope, reached, delta, &mut todo);
+                }
+                Term::MetaIn(meta, list) => {
+                    let held = self.reach_list(list, false, reached, delta, &mut todo);
+                    copied = Term::MetaIn(meta, held.unwrap_or(list));
                 }
                 Term::App(head, list) | Term::Tuple(head, list) | Term::List(head, list) => {
                     todo.push(head);
@@ -1800,6 +1804,7 @@ fn node_hash(term: Term, origin: Origin) -> u64 {
         }
         Term::Const(written, value) => (22, pair(written.index(), value.index()), 0),
         Term::Form(id) => (23, id.index().into(), 0),
+        Term::MetaIn(id, args) => (24, id.index().into(), range(args)),
     };
     let mixed = fold(
         first ^ 0x243f_6a88_85a3_08d3,

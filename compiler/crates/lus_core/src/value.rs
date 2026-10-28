@@ -29,6 +29,7 @@ use crate::eval::{self, Cx, DefStamp};
 use crate::ids::{Class, CtorId, DecidedId, FixId, GlobalId, Ix, LetId, LevelId, Lvl, MatchId};
 use crate::ids::{MetaId, Name, StrId, TelescopeId, TermId, TypeConId};
 use crate::integer::IntegerType;
+use crate::meta::ScopeId;
 use crate::nat::BigUint;
 use crate::term::{PiClass, SortClass};
 
@@ -395,6 +396,12 @@ pub enum Elim {
     /// branches need. The branches are not evaluated until a constructor
     /// arrives.
     Match(MatchId, Env),
+    /// The values of the scope of the meta at the head, where it is read in
+    /// another scope: one for each level its solution may name, the
+    /// outermost first (`lang.md` 2.3). It is only ever the first
+    /// elimination of a `Flex`; a `Flex` with none reads its scope as it was
+    /// where it was made.
+    Scope(Args),
 }
 
 /// The eliminations that wait on a stuck value, the first one applied first.
@@ -457,6 +464,7 @@ impl Spine {
             Run::One(Elim::App(args)) => (1, args.as_ptr().addr()),
             Run::One(Elim::Proj(field, name)) => (2 | (*field as usize) << 2, name.0 as usize),
             Run::One(Elim::Match(id, env)) => (3 | (id.index() as usize) << 2, env.address()),
+            Run::One(Elim::Scope(args)) => (5, args.as_ptr().addr()),
             Run::Many(elims) => (4, elims.as_ptr().addr()),
         }
     }
@@ -625,8 +633,23 @@ impl Closure {
 /// environment is its identity while a copy lives. The one exception is
 /// [`Spares`], which takes a node back only when no copy of its environment is
 /// alive.
+///
+/// `lineage` of a node says, when it is known, which scope the environment
+/// is: the values the elaborator gave the binders of the scope ending at a
+/// node of the tree of scopes ([`crate::meta::ScopeId`]), then a run of
+/// variables each at its own level. A metavariable made in a scope on that
+/// path reads its scope here as it was ([`Env::lineage`]).
 #[derive(Clone, Default)]
 pub struct Env(Option<Rc<Node>>);
+
+/// Which scope an environment is: the values the elaborator gave the
+/// binders of the scope ending at `top`, none where `top` is `None`, then
+/// `vars` variables, each at its own level.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Lineage {
+    pub top: Option<ScopeId>,
+    pub vars: u32,
+}
 
 /// One block of the list, and the root of the first tree of the environment
 /// it heads.
@@ -634,6 +657,8 @@ struct Node {
     held: Held,
     /// How many values the environment this node heads holds.
     len: u32,
+    /// Which scope the environment is, when it is known.
+    lineage: Option<Lineage>,
     /// How many values the tree rooted here holds.
     count: u32,
     /// How many blocks the tree rooted here holds: `2^k - 1`.
@@ -744,6 +769,49 @@ impl Env {
         self.cons(Held::One(value, Some(Rc::new(ty))))
     }
 
+    /// The environment with the value the elaborator gives the binder of
+    /// the node `scope` of the tree of scopes, whose parent is `parent`.
+    /// Where this environment is the scope of `parent`, the new one is the
+    /// scope of `scope`.
+    ///
+    /// # Cost
+    ///
+    /// As [`Env::push`]: one node.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::push`.
+    pub fn push_in_scope(
+        &self,
+        value: Value,
+        ty: Option<Value>,
+        (scope, parent): (ScopeId, Option<ScopeId>),
+    ) -> Env {
+        let held = Held::One(value, ty.map(Rc::new));
+        let lineage = match self.lineage() {
+            Some(Lineage { top, vars: 0 }) if top == parent => Some(Lineage {
+                top: Some(scope),
+                vars: 0,
+            }),
+            _ => self.lineage_after(&held),
+        };
+        Env(Some(Rc::new(self.node_with(held, lineage))))
+    }
+
+    /// Which scope the environment is, when it is known: a metavariable
+    /// made in a scope on that path reads its scope here as it was
+    /// (`lang.md` 2.3).
+    ///
+    /// # Cost
+    ///
+    /// Constant: the head node keeps it.
+    pub fn lineage(&self) -> Option<Lineage> {
+        match self.first() {
+            Some(node) => node.lineage,
+            None => Some(Lineage { top: None, vars: 0 }),
+        }
+    }
+
     /// The push itself: when the first two trees have one size, the new block
     /// joins them into a tree of twice that size and one more; otherwise it
     /// is a tree of one in front.
@@ -751,8 +819,37 @@ impl Env {
         Env(Some(Rc::new(self.node(held))))
     }
 
+    /// Which scope the environment is once `held` is pushed with no node of
+    /// the tree of scopes: one more variable of the run, where each value of
+    /// `held` is the variable of its own level, and not known otherwise.
+    fn lineage_after(&self, held: &Held) -> Option<Lineage> {
+        let Lineage { top, vars } = self.lineage()?;
+        let len = self.len();
+        let itself = |at: u32, value: &Value| {
+            matches!(value, Value::Rigid(Head::Var(level), spine)
+                if level.0 == at && spine.is_empty())
+        };
+        let all = match held {
+            Held::One(value, _) => itself(len, value),
+            Held::Many(values) => values
+                .iter()
+                .zip(len..)
+                .all(|(value, at)| itself(at, value)),
+        };
+        all.then(|| Lineage {
+            top,
+            vars: vars.saturating_add(held.len()),
+        })
+    }
+
     /// The node that heads this environment with `held` pushed onto it.
     fn node(&self, held: Held) -> Node {
+        let lineage = self.lineage_after(&held);
+        self.node_with(held, lineage)
+    }
+
+    /// The same, of a known lineage.
+    fn node_with(&self, held: Held, lineage: Option<Lineage>) -> Node {
         let own = held.len();
         let joined = self.first().and_then(|first| {
             let second = first.next.first()?;
@@ -766,6 +863,7 @@ impl Env {
         Node {
             held,
             len: self.len().saturating_add(own),
+            lineage,
             count: below.saturating_add(own),
             size,
             prev: self.clone(),
@@ -1029,6 +1127,7 @@ impl Node {
         Node {
             held: Held::One(Value::Integer(IntegerType::U64, 0), None),
             len: 0,
+            lineage: None,
             count: 0,
             size: 0,
             prev: Env::empty(),

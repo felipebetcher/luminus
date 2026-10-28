@@ -236,6 +236,7 @@ pub fn each_child<S: Terms + ?Sized>(
         | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => {}
+        Term::MetaIn(_, args) => terms(out, args),
         Term::Pi(telescope, result, _) | Term::Lam(telescope, result) => {
             let count = telescope_children(store, telescope, 0, out)?;
             out(Child::under(result, count));
@@ -355,6 +356,7 @@ fn with_children(
         | Term::Integer(..)
         | Term::Str(_)
         | Term::Decided(_) => node,
+        Term::MetaIn(meta, args) => Term::MetaIn(meta, terms_with(store, args.len(), &mut next)?),
         Term::Pi(telescope, _, class) => {
             let telescope = telescope_with(store, telescope, &mut next)?;
             Term::Pi(telescope, next()?, class)
@@ -512,6 +514,7 @@ pub fn running_parts<S: Terms + ?Sized>(
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
+        | Term::MetaIn(..)
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::Integer(..)

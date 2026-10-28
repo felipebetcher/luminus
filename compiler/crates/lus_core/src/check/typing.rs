@@ -342,7 +342,7 @@ pub fn type_of_at(
         Term::Ctor(id) => ctor_type(cx, id, next),
         // No metavariable should reach the core, so one here is a malformed
         // term rather than a term with a type.
-        Term::Meta(_) => Err(CoreError::BadId),
+        Term::Meta(_) | Term::MetaIn(..) => Err(CoreError::BadId),
         // The level of the sort is inferred by the universe rules
         // (`lang.md` 1.4), so a fresh one is right and cheap here.
         Term::Sort(..) | Term::TupleTy(_, _) | Term::Pi(..) => {

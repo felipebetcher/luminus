@@ -3156,7 +3156,12 @@ impl Write {
         if by == 0 {
             return Ok(term);
         }
-        Ok(lus_core::weaken::weaken(ctx.cx_mut(), term, by)?)
+        Ok(lus_core::weaken::weaken(
+            ctx.cx_mut(),
+            term,
+            self.depth,
+            by,
+        )?)
     }
 
     /// The entry `value`.

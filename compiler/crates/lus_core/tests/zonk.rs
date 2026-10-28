@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use lus_core::error::CoreError;
 use lus_core::eval::{Cx, eval};
 use lus_core::ids::{CtorId, Ix, LevelId, Lvl, Mark, MetaId, Origin};
-use lus_core::ids::{TelescopeId, TermId, TypeConId};
+use lus_core::ids::{Name, TelescopeId, TermId, TypeConId};
 use lus_core::meta::MetaMode;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Range, SortClass, Term, Unfold};
@@ -33,17 +33,42 @@ fn context(depth: u32) -> Env {
 
 /// A meta with a solution. Metas are made in order, so the one made first is
 /// `?0`, which `Builder::meta(0)` writes; the number is asserted here so that a
-/// test that builds its terms in another order fails at once.
+/// test that builds its terms in another order fails at once. Its scope is
+/// the fewest binders the solution can be written under: a meta alone reads
+/// the levels of its scope as those where it stands.
 fn solve_next(cx: &mut Cx, number: u32, solution: Value) -> MetaId {
-    let meta = fresh_next(cx, number);
-    assert!(cx.metas_mut().solve(meta, solution).is_ok());
+    let depth = (0..64)
+        .find(|depth| lus_core::quote::quotable(cx, Lvl(*depth), &solution).is_ok())
+        .unwrap_or(0);
+    let meta = fresh_in(cx, number, depth);
+    assert!(lus_core::meta::solve_with_value(cx, meta, solution).is_ok());
     meta
 }
 
-/// A meta with no solution, the same way.
+/// A meta with no solution, the same way, of an empty scope.
 fn fresh_next(cx: &mut Cx, number: u32) -> MetaId {
+    fresh_in(cx, number, 0)
+}
+
+/// A meta made under `depth` binders, each a variable.
+fn fresh_in(cx: &mut Cx, number: u32, depth: u32) -> MetaId {
     let ty = Value::Sort(LevelId::new(0), SortClass::Any);
-    let meta = cx.metas_mut().fresh(ty, MetaMode::Runtime, Origin::CHECKER);
+    let mut node = None;
+    for _ in 0..depth {
+        node = Some(
+            cx.metas_mut()
+                .push_scope(node, Name(0), ty.clone(), Mark::Many, true),
+        );
+    }
+    let scope = lus_core::meta::MetaScope {
+        node,
+        depth: Lvl(depth),
+        env: context(depth),
+        defined: false,
+    };
+    let meta = cx
+        .metas_mut()
+        .fresh_in(ty, MetaMode::Runtime, Origin::CHECKER, scope);
     assert_eq!(meta.index(), number, "the metas were made in another order");
     meta
 }
@@ -319,11 +344,9 @@ fn a_meta_solved_by_another_solved_meta_comes_out_solved() {
     // solution, however many of them stand in a row.
     let outer = fresh_next(&mut cx, 1);
     let solution = f.value(&cx, one);
-    assert!(cx.metas_mut().solve(outer, solution).is_ok());
+    assert!(lus_core::meta::solve_with_value(&mut cx, outer, solution).is_ok());
     assert!(
-        cx.metas_mut()
-            .solve(inner, Value::Flex(outer, Spine::new()))
-            .is_ok()
+        lus_core::meta::solve_with_value(&mut cx, inner, Value::Flex(outer, Spine::new())).is_ok()
     );
     assert_eq!(f.zonked(&mut cx, 0, term), "succ(zero)");
 }
@@ -383,7 +406,7 @@ fn an_unsolved_meta_inside_a_solution_is_found_through_it() {
     let solved = fresh_next(&mut cx, 0);
     let open = fresh_next(&mut cx, 1);
     let inside = Value::Ctor(f.succ, Args::from(vec![Value::Flex(open, Spine::new())]));
-    assert!(cx.metas_mut().solve(solved, inside).is_ok());
+    assert!(lus_core::meta::solve_with_value(&mut cx, solved, inside).is_ok());
     assert_eq!(has_unsolved_meta(&cx, term), Some(open));
 }
 
@@ -926,6 +949,12 @@ fn metas_of_term(cx: &Cx, term: TermId, found: &mut Vec<MetaId>) {
         | Term::Integer(..)
         | Term::Str(_) => {}
         Term::Meta(meta) => found.push(meta),
+        Term::MetaIn(meta, args) => {
+            found.push(meta);
+            for &argument in &cx.store().terms(args).to_vec() {
+                metas_of_term(cx, argument, found);
+            }
+        }
         Term::App(fun, args) => {
             metas_of_term(cx, fun, found);
             for &argument in &cx.store().terms(args).to_vec() {

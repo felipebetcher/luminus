@@ -763,7 +763,7 @@ fn force_sees_through_a_solved_meta() {
     assert_eq!(p.show(&mut cx, &stuck, QuoteMode::Folded), "?0(3)");
 
     // Once it is solved, forcing applies the solution to the spine.
-    assert!(cx.metas_mut().solve(meta, solution).is_ok());
+    assert!(lus_core::meta::solve_with_value(&mut cx, meta, solution).is_ok());
     let forced = ok(force(&cx, value.clone()));
     assert_eq!(p.show(&mut cx, &forced, QuoteMode::Folded), "3");
 
@@ -774,7 +774,7 @@ fn force_sees_through_a_solved_meta() {
 
     // A meta is solved once only.
     assert_eq!(
-        cx.metas_mut().solve(meta, Value::Nat(big(4))).err(),
+        lus_core::meta::solve_with_value(&mut cx, meta, Value::Nat(big(4))).err(),
         Some(CoreError::AlreadySolved)
     );
 }

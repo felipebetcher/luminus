@@ -1211,7 +1211,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
                 self.mention(id, at)?;
                 Ok(Flow::empty())
             }
-            Term::Meta(_) => Err(self.refuse(at, Why::Meta)),
+            Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
             // Types are erased (`lang.md` 1.3), and so is a proof.
             Term::TypeCon(_)
             | Term::Sort(..)

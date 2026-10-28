@@ -303,7 +303,7 @@ fn with_a_solved_meta() -> (Cx, TermId, MetaId) {
     let three = Value::Integer(IntegerType::U64, 3);
     let (store, signature, _) = cx.into_parts();
     cx = Cx::new(store, signature, metas);
-    ok(cx.metas_mut().solve(meta, three));
+    ok(lus_core::meta::solve_with_value(&mut cx, meta, three));
     (cx, term, meta)
 }
 

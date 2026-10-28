@@ -891,7 +891,7 @@ impl<'a> Translation<'a> {
         // The result is read under the parameter, and says nothing of it.
         let under = Lvl(self.depth.0.checked_add(1).ok_or(CoreError::TooDeep)?);
         let written = quote(cx, under, &result, QuoteMode::Folded)?;
-        if variables_named(cx, written)?.contains(&0) {
+        if variables_named(cx, written, under)?.contains(&0) {
             return Ok(());
         }
         let (Some(guard), Some(result)) =
@@ -1498,7 +1498,10 @@ impl<'a> Translation<'a> {
             }
             let under = Lvl(self.depth.0.saturating_add(inner));
             let term = quote(cx, under, &reach.bound, QuoteMode::Folded)?;
-            if variables_named(cx, term)?.iter().any(|ix| *ix < inner) {
+            if variables_named(cx, term, under)?
+                .iter()
+                .any(|ix| *ix < inner)
+            {
                 return Ok(None);
             }
         }

@@ -6,7 +6,7 @@
 
 use lus_core::conv::Step;
 use lus_core::error::CoreError;
-use lus_core::eval::{Unfolding, close_body, force_at_with};
+use lus_core::eval::{Unfolding, force_at_with};
 use lus_core::ids::{Lvl, MetaId, Name, Origin, TermId};
 use lus_core::print::{Hooks, InferredMarks, PrintOptions, print_open_pair};
 use lus_core::print::{print_open_term_hooked, print_open_term_in};
@@ -327,32 +327,15 @@ impl Ctx<'_> {
         format!("?{number}")
     }
 
-    /// The type the hole itself has: the result of the metavariable's `Pi`
-    /// under the locals it is a function of, and not that `Pi`
-    /// (`lang.md` section 8). For `add(a, _)` in a function of six
-    /// parameters it is `Nat`, not a function type of six binders.
+    /// The type the hole itself has, written in the scope the metavariable
+    /// was made in, under the names of its locals (`lang.md` section 8). For
+    /// `add(a, _)` in a function of six parameters it is `Nat`.
     fn hole_type(&mut self, meta: MetaId) -> String {
         let Some(ty) = self.cx().metas().ty(meta).cloned() else {
             return "?".to_string();
         };
-        let Value::Pi(closure, _) = ty else {
-            // A metavariable made where no local was in scope is its type.
-            return self.show(&ty, &[]);
-        };
-        let count = self.cx().store().telescope_len(closure.telescope);
-        let names: Vec<Name> = self
-            .cx()
-            .store()
-            .telescope(closure.telescope)
-            .unwrap_or(&[])
-            .iter()
-            .map(|binder| binder.name)
-            .collect();
-        let values: Vec<Value> = (0..count).map(|at| Value::var(Lvl(at))).collect();
-        let Ok(result) = close_body(self.cx(), &closure, &values, 0) else {
-            return "?".to_string();
-        };
-        self.show(&result, &names)
+        let names = self.cx().metas().scope_names(meta);
+        self.show(&ty, &names)
     }
 
     /// What a form that takes its type from where it is used answers when the

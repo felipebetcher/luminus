@@ -1091,7 +1091,7 @@ pub fn enter_branch(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> El
         .store()
         .telescope(fields.telescope)
         .and_then(|list| list.first().map(|binder| binder.ty))
-        .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?;
+        .ok_or(ElabError::Core(CoreError::BadId))?;
     let value = ctx.eval_in(&fields.env, first)?;
     let frame = TupleFrame {
         block: body,
@@ -1137,7 +1137,7 @@ pub fn in_front_value(ctx: &mut Ctx, block: ExprId) -> Elab<Option<(TermId, Valu
     let origin = ctx.origin_of_expr(block);
     let ix = level
         .to_index(ctx.depth())
-        .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?;
+        .ok_or(ElabError::Core(CoreError::BadId))?;
     let var = ctx.add(Term::Var(ix), origin);
     let name = ctx.no_name();
     Ok(Some((ctx.add(Term::Proj(var, 0, name), origin), ty)))
@@ -1166,7 +1166,7 @@ pub fn bound_part_use(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value
     let origin = ctx.origin_of_expr(expr);
     let ix = level
         .to_index(ctx.depth())
-        .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?;
+        .ok_or(ElabError::Core(CoreError::BadId))?;
     Ok(Some((ctx.add(Term::Var(ix), origin), ty)))
 }
 
@@ -1189,7 +1189,7 @@ pub fn bound_part_use(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value
 pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<Option<Value>> {
     use lus_core::value::{Elim, Head, Spine};
     if rec >= lus_core::error::MAX_DEPTH {
-        return Err(ElabError::Core(lus_core::error::CoreError::TooDeep));
+        return Err(ElabError::Core(CoreError::TooDeep));
     }
     // A call of a global whose arguments are settled is settled as it is
     // written. Unfolding it would only write its value out, and a content
@@ -1269,7 +1269,7 @@ fn settled_match(ctx: &mut Ctx, value: &Value, depth: Lvl) -> Elab<Option<Value>
     if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some() {
         return Ok(None);
     }
-    for ix in lus_core::strict::variables_named(ctx.cx(), term)? {
+    for ix in lus_core::strict::variables_named(ctx.cx(), term, here)? {
         let below = here
             .0
             .checked_sub(ix.saturating_add(1))
@@ -1542,7 +1542,7 @@ fn written_outside(
                     .iter()
                     .find(|local| local.kind.binds() && local.level == level)
                     .map(|local| local.ty.clone())
-                    .ok_or(ElabError::Core(lus_core::error::CoreError::BadId))?;
+                    .ok_or(ElabError::Core(CoreError::BadId))?;
                 (ty, Value::var(level), None)
             }
         };

@@ -274,7 +274,8 @@ fn rebound(ctx: &mut Ctx, written: TermId) -> Elab<TermId> {
         return Ok(written);
     }
     let name = ctx.no_name();
-    Ok(rebind(ctx.cx_mut(), written, (&types, name), 0)?)
+    let depth = ctx.depth();
+    Ok(rebind(ctx.cx_mut(), written, (&types, name), depth, 0)?)
 }
 
 /// Where a walk of a written term stands: the values of the binders in
@@ -559,14 +560,15 @@ fn scrutinee_type(ctx: &mut Ctx, inside: &Inside, data: &MatchData) -> Elab<Opti
     Ok(None)
 }
 
-/// `term` with each `match` of `types` on a binding of its scrutinee,
-/// `let s: T = e; match s`: the `match` moves under the binding, and its
-/// scrutinee is the binding. Inner ones first, so an outer binding moves
-/// them with the rest.
+/// `term`, which stands under `depth` binders, with each `match` of `types`
+/// on a binding of its scrutinee, `let s: T = e; match s`: the `match` moves
+/// under the binding, and its scrutinee is the binding. Inner ones first, so
+/// an outer binding moves them with the rest.
 fn rebind(
     cx: &mut lus_core::eval::Cx,
     term: TermId,
     (types, name): (&BTreeMap<MatchId, TermId>, Name),
+    depth: Lvl,
     rec: u32,
 ) -> Result<TermId, CoreError> {
     if rec >= MAX_READ * MAX_READ {
@@ -575,7 +577,8 @@ fn rebind(
     let node = cx.store().term(term).ok_or(CoreError::BadId)?;
     let origin = cx.store().origin(term).ok_or(CoreError::BadId)?;
     let mapped = lus_core::children::map_children(cx, node, &mut |cx, child| {
-        rebind(cx, child.term, (types, name), rec.saturating_add(1))
+        let under = Lvl(depth.0.saturating_add(child.binders));
+        rebind(cx, child.term, (types, name), under, rec.saturating_add(1))
     })?;
     let made = match mapped {
         Some(node) => cx.store_mut().add(node, origin),
@@ -595,7 +598,7 @@ fn rebind(
         .match_data(now)
         .ok_or(CoreError::BadId)?
         .scrutinee;
-    let moved = lus_core::weaken::weaken(cx, made, 1)?;
+    let moved = lus_core::weaken::weaken(cx, made, depth, 1)?;
     let Some(Term::Match(moved)) = cx.store().term(moved) else {
         return Err(CoreError::Malformed);
     };
@@ -750,7 +753,7 @@ fn stable(value: &Value, rec: u32) -> bool {
     let all = |values: &[Value]| values.iter().all(|value| stable(value, next));
     let spine_stable = |spine: &[Elim]| {
         spine.iter().all(|elim| match elim {
-            Elim::App(args) => all(args),
+            Elim::App(args) | Elim::Scope(args) => all(args),
             Elim::Proj(..) => true,
             Elim::Match(..) => false,
         })

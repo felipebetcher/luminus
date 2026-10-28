@@ -1556,6 +1556,8 @@ impl<'a, 'f> Walk<'a, 'f> {
         };
         for (at, elim) in spine.iter().enumerate() {
             ty = match elim {
+                // Only a meta reads a scope, and a rigid head has none.
+                Elim::Scope(_) => return Ok(self.taken(Class4::One)),
                 Elim::App(args) => match force_at(self.cx, ty, rec)? {
                     Value::Pi(closure, _) => close_body(self.cx, &closure, args, rec)?,
                     _ => return Ok(self.taken(Class4::One)),

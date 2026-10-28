@@ -549,7 +549,7 @@ fn eval_term<S: Terms>(
         Term::Global(id) => global_value(kernel, id),
         Term::TypeCon(id) => Value::new(ValueKind::TypeCon(id, Few::new())),
         Term::Ctor(id) => make_ctor(kernel, id, Few::new(), at)?,
-        Term::Meta(_) => return Err(kernel.refuse(at, Why::Meta)),
+        Term::Meta(_) | Term::MetaIn(..) => return Err(kernel.refuse(at, Why::Meta)),
         Term::Sort(level, class) => {
             Value::new(ValueKind::Sort(kernel.levels.of_core(level), class))
         }

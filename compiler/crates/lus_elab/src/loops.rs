@@ -1515,10 +1515,11 @@ pub(crate) fn value_first(
     let ty = ctx.quote(value_ty)?;
     let mut terms = Vec::with_capacity(rest.len() + 1);
     terms.push(ctx.add(Term::Var(lus_core::ids::Ix(0)), origin));
+    let depth = ctx.depth();
     for term in rest {
-        terms.push(lus_core::weaken::weaken(ctx.cx_mut(), *term, 1)?);
+        terms.push(lus_core::weaken::weaken(ctx.cx_mut(), *term, depth, 1)?);
     }
-    let tuple_ty = lus_core::weaken::weaken(ctx.cx_mut(), tuple_ty, 1)?;
+    let tuple_ty = lus_core::weaken::weaken(ctx.cx_mut(), tuple_ty, depth, 1)?;
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     let body = ctx.add(Term::Tuple(tuple_ty, range), origin);
     let id = ctx.cx_mut().store_mut().add_let(LetData {

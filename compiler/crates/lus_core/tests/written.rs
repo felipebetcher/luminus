@@ -385,7 +385,7 @@ fn zonking_reaches_a_meta_in_a_hypothesis_and_in_a_default() {
         Origin::CHECKER,
     );
     let solution = ok(eval(&cx, &Env::empty(), p.nat_ty));
-    assert!(cx.metas_mut().solve(meta, solution).is_ok());
+    assert!(lus_core::meta::solve_with_value(&mut cx, meta, solution).is_ok());
     let zonked = ok(zonk(&mut cx, Lvl(1), term));
     let text = lus_core::print::print_open_term(
         cx.store(),

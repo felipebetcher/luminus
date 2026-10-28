@@ -672,11 +672,12 @@ impl HoleSolver for Decide<'_> {
         levels: &mut LevelGraph,
         meta: MetaId,
     ) -> Result<bool, CoreError> {
-        let Some(ty) = cx.metas().ty(meta).cloned() else {
+        if cx.metas().ty(meta).is_none() {
             return Ok(false);
-        };
-        // A meta is a function of the locals the hole stood under, so its type
-        // is one `Pi` over them and those are the binders to peel.
+        }
+        // The goal is read closed: the `Pi` over the locals of the scope of
+        // the meta a solution may name, and those are the binders to peel.
+        let ty = lus_core::meta::closed_type(cx, meta)?;
         let arity = match &ty {
             Value::Pi(closure, _) => cx.store().telescope_len(closure.telescope),
             _ => 0,
@@ -703,9 +704,12 @@ impl HoleSolver for Decide<'_> {
         });
         let mine = site.filter(|site| same_scope(cx, site, meta, arity));
         let (decided, hole) = self.decide(cx, levels, closed, &parts, mine, true)?;
+        // What is decided is a function of the binders of the goal, and the
+        // meta takes it applied to them where it was made.
         let solved = match decided {
             Some(value) => {
-                cx.metas_mut().solve(meta, value)?;
+                let value = lus_core::meta::opened(cx, meta, value)?;
+                lus_core::meta::solve_with_value(cx, meta, value)?;
                 true
             }
             None => false,
@@ -7172,7 +7176,7 @@ fn env_of(values: &[Value]) -> Env {
 
 /// The levels a term at `depth` names, from the indices it names them by.
 fn levels_named(cx: &Cx, depth: Lvl, term: TermId) -> Result<BTreeSet<Lvl>, CoreError> {
-    Ok(variables_named(cx, term)?
+    Ok(variables_named(cx, term, depth)?
         .into_iter()
         .filter_map(|ix| depth.0.checked_sub(ix.saturating_add(1)).map(Lvl))
         .collect())
@@ -7271,7 +7275,7 @@ fn mentioned_by_each(
     // A local the term does not name is never looked up, so reading the
     // term gives one answer for all of those: it is asked once for them,
     // and once for each local the term names.
-    let named: Option<Vec<Lvl>> = match variables_named(cx, term) {
+    let named: Option<Vec<Lvl>> = match variables_named(cx, term, depth) {
         Ok(found) => Some(
             found
                 .into_iter()
@@ -7370,7 +7374,7 @@ fn unknown_read(
     }
     let depth = u32::try_from(types.len()).unwrap_or(u32::MAX);
     let level_of = |under: u32, ix: u32| under.checked_sub(ix.saturating_add(1));
-    let mut todo: Vec<u32> = variables_named(cx, goal)?
+    let mut todo: Vec<u32> = variables_named(cx, goal, Lvl(depth))?
         .into_iter()
         .filter_map(|ix| level_of(depth, ix))
         .collect();
@@ -7390,7 +7394,7 @@ fn unknown_read(
             return Ok(Some(unknown));
         }
         todo.extend(
-            variables_named(cx, ty)?
+            variables_named(cx, ty, Lvl(level))?
                 .into_iter()
                 .filter_map(|ix| level_of(level, ix)),
         );
@@ -7902,19 +7906,22 @@ fn same_scope(cx: &Cx, site: &HoleSite, meta: MetaId, arity: u32) -> bool {
     if made == meta {
         return true;
     }
-    let Ok(Value::Flex(found, spine)) = force(cx, applied_to_its_binders(cx, made)) else {
+    let Ok(Value::Flex(found, spine)) = force(cx, Value::Flex(made, Spine::new())) else {
         return false;
     };
     if found != meta {
         return false;
     }
+    // Each meta reads the levels of its scope a solution may name, so the
+    // two take the same binders when those levels are the same.
+    let binders = cx.metas().kept(made);
     match spine.as_slice() {
-        [] => arity == 0,
-        [Elim::App(args)] => {
-            args.len() == arity as usize
-                && args.iter().enumerate().all(|(at, value)| {
+        [] => *cx.metas().kept(meta) == *binders,
+        [Elim::Scope(args)] => {
+            args.len() == binders.len()
+                && args.iter().zip(binders.iter()).all(|(value, at)| {
                     matches!(value, Value::Rigid(Head::Var(level), rest)
-                        if rest.is_empty() && level.0 as usize == at)
+                        if rest.is_empty() && level == at)
                 })
         }
         _ => false,
@@ -7929,24 +7936,9 @@ fn resolves_to_meta(cx: &Cx, site: MetaId, meta: MetaId) -> bool {
         return true;
     }
     matches!(
-        force(cx, applied_to_its_binders(cx, site)),
+        force(cx, Value::Flex(site, Spine::new())),
         Ok(Value::Flex(found, _)) if found == meta
     )
-}
-
-/// A metavariable applied to the binders it is a function of.
-fn applied_to_its_binders(cx: &Cx, meta: MetaId) -> Value {
-    let arity = match cx.metas().ty(meta) {
-        Some(Value::Pi(closure, _)) => cx.store().telescope_len(closure.telescope),
-        _ => 0,
-    };
-    let args: Vec<Value> = (0..arity).map(|at| Value::var(Lvl(at))).collect();
-    let spine = if args.is_empty() {
-        Vec::new()
-    } else {
-        vec![Elim::App(Args::from(args))]
-    };
-    Value::Flex(meta, Spine::from(spine))
 }
 
 /// A goal taken apart: the locals it stands under, the type of each of them,

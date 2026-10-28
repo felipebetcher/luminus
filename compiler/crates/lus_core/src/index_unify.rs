@@ -302,7 +302,7 @@ fn written_without(cx: &Cx, level: Lvl, value: &Value, rec: u32) -> Result<bool,
     let spine_without = |spine: &Spine| -> Result<bool, CoreError> {
         for elim in spine {
             let clear = match elim {
-                Elim::App(args) => all(args)?,
+                Elim::App(args) | Elim::Scope(args) => all(args)?,
                 Elim::Proj(_, _) => true,
                 Elim::Match(..) => false,
             };
@@ -630,13 +630,15 @@ fn in_spine(cx: &Cx, level: Lvl, depth: Lvl, spine: &Spine, rec: u32) -> Result<
     let mut answer = Occurs::Absent;
     for elim in spine {
         answer = match elim {
-            Elim::App(args) => answer.and(in_values(cx, level, depth, args, false, rec)?),
+            Elim::App(args) | Elim::Scope(args) => {
+                answer.and(in_values(cx, level, depth, args, false, rec)?)
+            }
             Elim::Proj(_, _) => answer,
             // The branches of a stuck `match` are terms, not values, and the
             // environment it waits with is what could hold the variable: the
             // entries its terms name, and no other.
             Elim::Match(id, env) => {
-                let named = crate::strict::match_names(cx, *id)?;
+                let named = crate::strict::match_names(cx, *id, env.level())?;
                 let read: Vec<Value> = named
                     .iter()
                     .filter_map(|ix| env.lookup(Ix(*ix)).cloned())

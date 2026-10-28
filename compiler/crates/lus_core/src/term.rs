@@ -111,8 +111,13 @@ pub enum Term {
     /// A constructor. It is applied with `App`, and bare when it has no fields
     /// and its type has no parameters.
     Ctor(CtorId),
-    /// An unknown the elaborator has not solved yet.
+    /// An unknown the elaborator has not solved yet, applied to the
+    /// variables of the scope it was made in. It stands where the levels of
+    /// that scope are the variables of that scope (`lang.md` 2.3).
     Meta(MetaId),
+    /// An unknown read in another scope than its own: the values of the
+    /// levels of its scope a solution may name, the outermost first.
+    MetaIn(MetaId, Range<TermId>),
     /// `Type` at a level, and the types it admits by their class
     /// (`lang.md` 1.4): `* Type` holds the types of class `*` only.
     Sort(LevelId, SortClass),

@@ -251,6 +251,7 @@ pub(crate) fn parts_into<S: Terms>(
         | Term::TypeCon(_)
         | Term::Ctor(_)
         | Term::Meta(_)
+        | Term::MetaIn(..)
         | Term::Sort(..)
         | Term::Nat(_)
         | Term::Integer(..)

@@ -1148,7 +1148,7 @@ fn a_field_of_an_unsolved_type_is_not_kept() {
     assert_eq!(closed_class(&cx, ty), Class4::One);
     assert_eq!(cx.signature().class_formula(holder), None);
     let solution = ok(eval(&cx, &Env::empty(), word_ty));
-    ok(cx.metas_mut().solve(meta, solution));
+    ok(lus_core::meta::solve_with_value(&mut cx, meta, solution));
     assert_eq!(closed_class(&cx, ty), Class4::Many);
 }
 

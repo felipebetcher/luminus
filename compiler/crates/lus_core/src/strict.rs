@@ -325,6 +325,11 @@ impl Vars {
         self.top.as_ref().map_or(0, |node| node.len)
     }
 
+    /// How many binders a term read here stands under.
+    fn depth(&self) -> Lvl {
+        Lvl(self.base.len().saturating_add(self.bound()))
+    }
+
     fn push(&self, slot: Slot) -> Vars {
         Vars {
             base: self.base.clone(),
@@ -429,7 +434,7 @@ struct Run<'c, 's> {
     /// The declared type of each global read, forced.
     types: BTreeMap<GlobalId, Value>,
     /// The variables each term names, by index at the term.
-    free: BTreeMap<TermId, Rc<[u32]>>,
+    free: BTreeMap<(TermId, Lvl), Rc<[u32]>>,
     /// The class of a binder of a type, for a type whose head says it or
     /// that names no variable.
     heads: BTreeMap<TermId, Class>,
@@ -493,7 +498,7 @@ impl<'c, 's> Run<'c, 's> {
         if vars.top.is_none() {
             return Ok(vars.base.clone());
         }
-        let free = self.free(term)?;
+        let free = self.free(term, vars.depth())?;
         self.env_with(vars, &free)
     }
 
@@ -536,7 +541,7 @@ impl<'c, 's> Run<'c, 's> {
                 todo.pop();
                 continue;
             }
-            let free = self.free(next.term)?;
+            let free = self.free(next.term, next.vars.depth())?;
             let before = todo.len();
             for &ix in free.iter() {
                 if let Some(Held::Delayed(earlier)) = next.vars.get(ix)
@@ -576,15 +581,15 @@ impl<'c, 's> Run<'c, 's> {
     }
 
     /// The variables `term` names, by their index where the term stands,
-    /// in order.
-    fn free(&mut self, term: TermId) -> Result<Rc<[u32]>, Stop> {
-        if let Some(found) = self.free.get(&term) {
+    /// under `depth` binders, in order.
+    fn free(&mut self, term: TermId, depth: Lvl) -> Result<Rc<[u32]>, Stop> {
+        if let Some(found) = self.free.get(&(term, depth)) {
             return Ok(Rc::clone(found));
         }
-        let found: Rc<[u32]> = free_variables(self.cx, vec![(term, 0)])?
+        let found: Rc<[u32]> = free_variables(self.cx, vec![(term, 0)], depth)?
             .into_iter()
             .collect();
-        self.free.insert(term, Rc::clone(&found));
+        self.free.insert((term, depth), Rc::clone(&found));
         Ok(found)
     }
 
@@ -680,7 +685,9 @@ impl<'c, 's> Run<'c, 's> {
         // A type that names no variable is the same value wherever it is
         // read, and so is its class: `Integer(Unsigned, W64)`, whose head
         // is a `match` on the width, is read once.
-        if found.is_none() && self.free(ty)?.is_empty() {
+        // A meta names its scope, which no depth reaches here, so a type
+        // with one is never read as closed.
+        if found.is_none() && self.free(ty, Lvl(u32::MAX))?.is_empty() {
             let value = eval::eval(self.cx, &Env::empty(), ty)?;
             found = Some(class_of(self.cx, Locals::closed_in(self.cx), &value)?.counts_as());
         }
@@ -988,6 +995,7 @@ impl<'c, 's> Run<'c, 's> {
                 Term::Ctor(_)
                 | Term::TypeCon(_)
                 | Term::Meta(_)
+                | Term::MetaIn(..)
                 | Term::Sort(..)
                 | Term::Pi(..)
                 | Term::Lam(..)
@@ -1699,10 +1707,8 @@ impl<'c, 's> Run<'c, 's> {
                     }
                     return Ok(value);
                 }
-                Value::Flex(meta, spine) => match self.cx.metas().lookup(meta).cloned() {
-                    Some(solution) => {
-                        current = eval::apply_spine(self.cx, solution, spine, 0)?;
-                    }
+                Value::Flex(meta, spine) => match eval::solved(self.cx, meta, &spine, 0)? {
+                    Some(value) => current = value,
                     None => return Ok(Value::Flex(meta, spine)),
                 },
                 Value::Rigid(Head::Var(level), spine) => {
@@ -1729,6 +1735,9 @@ impl<'c, 's> Run<'c, 's> {
     /// One elimination of a spine, run strictly.
     fn eliminate(&mut self, value: Value, elim: Elim) -> Result<Value, Stop> {
         match elim {
+            // The values of a scope only follow a meta, and a solved meta is
+            // read with them before any elimination.
+            Elim::Scope(_) => Err(Stop::Core(CoreError::Malformed)),
             Elim::App(args) => {
                 let slots = args.iter().cloned().map(Slot::Ready).collect();
                 let mut next = self.apply_tail(value, slots)?;
@@ -1928,7 +1937,7 @@ impl<'c, 's> Run<'c, 's> {
     /// its environment that its binders or its body name.
     fn captures_of_lambda(&mut self, closure: &Closure, todo: &mut Vec<Look>) -> Result<(), Stop> {
         let lambda = Term::Lam(closure.telescope, closure.body);
-        let free = free_variables(self.cx, roots(self.cx, lambda)?)?;
+        let free = free_variables(self.cx, roots(self.cx, lambda)?, closure.env.level())?;
         for ix in free {
             let value = closure
                 .env
@@ -1947,7 +1956,7 @@ impl<'c, 's> Run<'c, 's> {
         made_in: &Env,
         todo: &mut Vec<Look>,
     ) -> Result<(), Stop> {
-        let free = free_variables(self.cx, roots(self.cx, Term::Fix(id))?)?;
+        let free = free_variables(self.cx, roots(self.cx, Term::Fix(id))?, made_in.level())?;
         for ix in free {
             let value = made_in.lookup(crate::ids::Ix(ix)).ok_or(CoreError::BadId)?;
             todo.push(Look::Captured(value.clone()));
@@ -2055,15 +2064,16 @@ impl Parts {
 ///
 /// `crate::check::tokens::Record::left_out`.
 pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
-    free_variables(cx, vec![(term, 0)]).map_err(|stop| match stop {
+    // The core holds no meta, so no part names a scope it does not write.
+    free_variables(cx, vec![(term, 0)], Lvl(0)).map_err(|stop| match stop {
         Stop::Core(error) => error,
         Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
     })
 }
 
 /// The variables a stuck `match` names in the environment it waits with,
-/// by their index there: the ones its motive, its branches and its
-/// catch-all name. The scrutinee is not among them: it is the value the
+/// of `depth` values, by their index there: the ones its motive, its
+/// branches and its catch-all name. The scrutinee is not among them: it is the value the
 /// `match` waits on. An entry of the environment that none of them names is
 /// one no branch ever reads.
 ///
@@ -2089,16 +2099,19 @@ pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
 pub(crate) fn match_names(
     cx: &Cx,
     id: MatchId,
+    depth: Lvl,
 ) -> Result<std::sync::Arc<BTreeSet<u32>>, CoreError> {
     if let Some(named) = cx.store().match_names(id) {
         return Ok(named);
     }
     let parts = roots(cx, Term::Match(id))?;
     let named =
-        free_variables(cx, parts.into_iter().skip(1).collect()).map_err(|stop| match stop {
-            Stop::Core(error) => error,
-            Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
-        })?;
+        free_variables(cx, parts.into_iter().skip(1).collect(), depth).map_err(
+            |stop| match stop {
+                Stop::Core(error) => error,
+                Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
+            },
+        )?;
     let named = std::sync::Arc::new(named);
     cx.store().keep_match_names(id, named.clone());
     Ok(named)
@@ -2401,7 +2414,8 @@ pub fn decided_reads(cx: &Cx, term: TermId) -> Result<Option<Vec<bool>>, CoreErr
         return Ok(None);
     }
     let named = |roots: Vec<(TermId, u32)>| {
-        free_variables(cx, roots).map_err(|stop| match stop {
+        // The goal of a decided hole is closed.
+        free_variables(cx, roots, Lvl(0)).map_err(|stop| match stop {
             Stop::Core(error) => error,
             Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
         })
@@ -2420,8 +2434,9 @@ pub fn decided_reads(cx: &Cx, term: TermId) -> Result<Option<Vec<bool>>, CoreErr
     Ok(Some(read))
 }
 
-/// The variables a term names, each by its index where the term stands. A
-/// variable it does not name is one no reading of the term looks up.
+/// The variables a term that stands under `depth` binders names, each by
+/// its index there. A variable it does not name is one no reading of the
+/// term looks up.
 ///
 /// # Cost
 ///
@@ -2436,21 +2451,30 @@ pub fn decided_reads(cx: &Cx, term: TermId) -> Result<Option<Vec<bool>>, CoreErr
 /// `lus_elab::constant::settle_now`, `lus_elab::facts::levels_of`,
 /// `lus_elab::holes::levels_named`, `lus_elab::holes::mentioned_by_each`,
 /// `lus_elab::holes::unknown_read`, `lus_decide::contents::named`.
-pub fn variables_named(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
-    free_variables(cx, vec![(term, 0)]).map_err(|stop| match stop {
+pub fn variables_named(cx: &Cx, term: TermId, depth: Lvl) -> Result<BTreeSet<u32>, CoreError> {
+    free_variables(cx, vec![(term, 0)], depth).map_err(|stop| match stop {
         Stop::Core(error) => error,
         Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
     })
 }
 
 /// The variables that the terms `roots` name, each with how many binders it
-/// stands under, by their index where the roots stand. The walk keeps its own list, and a part shared under the same
-/// binders is read once.
-fn free_variables(cx: &Cx, roots: Vec<(TermId, u32)>) -> Result<BTreeSet<u32>, Stop> {
+/// stands under, by their index where the roots stand, under `depth`
+/// binders. The walk keeps its own list, and a part shared under the same
+/// binders is read once. A meta names each level of its scope a solution
+/// may name, which is below `depth` or bound by the roots (`lang.md` 2.3).
+fn free_variables(cx: &Cx, roots: Vec<(TermId, u32)>, depth: Lvl) -> Result<BTreeSet<u32>, Stop> {
     let mut found = BTreeSet::new();
     let note = |ix: u32, under: u32, found: &mut BTreeSet<u32>| {
         if let Some(free) = ix.checked_sub(under) {
             found.insert(free);
+        }
+    };
+    let scope = |meta: MetaId, found: &mut BTreeSet<u32>| {
+        for level in cx.metas().kept(meta).iter() {
+            if let Some(ix) = level.to_index(depth) {
+                found.insert(ix.0);
+            }
         }
     };
     let mut todo = roots;
@@ -2467,6 +2491,9 @@ fn free_variables(cx: &Cx, roots: Vec<(TermId, u32)>) -> Result<BTreeSet<u32>, S
         for &(ix, past) in &parts.vars {
             note(ix, under.saturating_add(past), &mut found);
         }
+        if let Some(Term::Meta(meta)) = cx.store().term(term) {
+            scope(meta, &mut found);
+        }
         for child in &parts.terms {
             let under = under.saturating_add(child.binders);
             // A leaf, a node `each_child` gives no child, names at most
@@ -2474,11 +2501,11 @@ fn free_variables(cx: &Cx, roots: Vec<(TermId, u32)>) -> Result<BTreeSet<u32>, S
             // `seen`.
             match cx.store().term(child.term) {
                 Some(Term::Var(ix)) => note(ix.0, under, &mut found),
+                Some(Term::Meta(meta)) => scope(meta, &mut found),
                 Some(
                     Term::Global(_)
                     | Term::TypeCon(_)
                     | Term::Ctor(_)
-                    | Term::Meta(_)
                     | Term::Sort(..)
                     | Term::Nat(_)
                     | Term::Integer(..)

@@ -15,7 +15,7 @@ use lus_core::integer::IntegerType;
 use lus_core::print::PrintOptions;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{Binder as CoreBinder, Term, Written};
-use lus_core::value::{Elim, Value};
+use lus_core::value::Value;
 use lus_elab::ctx::Ctx;
 use lus_syntax::ast::{Ast, Binder, Expr, ExprId, Stmt};
 use lus_syntax::intern::{Interner, Symbol};
@@ -1026,8 +1026,8 @@ fn the_dump_of_a_small_file_is_pinned() {
 fn a_meta_is_a_function_of_every_bound_local_a_match_defined_ones_too() {
     // `n` is a parameter, `p` mentions it, and `k` is
     // bound after `p`. A `match` makes `n` equal to `succ(k)`. A meta made
-    // here is a function of all three, so the type of `p` is written under a
-    // binder that is there, and nothing is out of scope.
+    // here reads all three as its scope, so the type of `p` is written under
+    // a binder that is there, and nothing is out of scope.
     let session = elab_lib::session(&[("main.lus", "")]);
     let mut ctx = Ctx::new(&session);
     let level = ctx.fresh_level();
@@ -1049,13 +1049,15 @@ fn a_meta_is_a_function_of_every_bound_local_a_match_defined_ones_too() {
     let Value::Flex(meta, spine) = &value else {
         panic!("a meta stands for itself");
     };
-    let Some(Elim::App(args)) = spine.first() else {
-        panic!("it is applied to the locals");
-    };
-    assert_eq!(args.len(), 3, "every `Bound` local is an argument");
-    // Its type is one `Pi` over the three, and it is closed: quoting it under
-    // no binder is what says so.
-    let ty = ctx.cx().metas().ty(*meta).cloned().expect("the type");
+    assert!(spine.is_empty(), "it reads its own scope");
+    assert_eq!(
+        ctx.cx().metas().kept(*meta).len(),
+        3,
+        "every `Bound` local is a level a solution may name"
+    );
+    // Its type as a closed type is one `Pi` over the three, and it is
+    // closed: quoting it under no binder is what says so.
+    let ty = lus_core::meta::closed_type(ctx.cx_mut(), *meta).expect("the type");
     let Value::Pi(closure, _) = &ty else {
         panic!("the type of a meta with arguments is a `Pi`");
     };
@@ -1065,12 +1067,9 @@ fn a_meta_is_a_function_of_every_bound_local_a_match_defined_ones_too() {
         ctx.print_with(written, &[], PrintOptions::verbose()),
         "function (n: Type, p: n, k: Type) -> Type"
     );
-    // The term is the meta applied to the three variables.
+    // The term is the meta alone: its scope is the three variables.
     let names = ctx.names();
-    assert_eq!(
-        ctx.print_with(term, &names, PrintOptions::verbose()),
-        "?0(n, p, k)"
-    );
+    assert_eq!(ctx.print_with(term, &names, PrintOptions::verbose()), "?0");
 }
 
 #[test]
@@ -1097,8 +1096,8 @@ fn an_equation_that_only_waits_is_cannot_infer_with_that_equation() {
     // `Eq` is a `type`, so an equation between two of its instances is one
     // equation for each argument; a declared function would not be taken
     // apart, since two calls of it may be equal on different arguments.
-    // `cong` is given `_` for `f`, and `?f(x)(x)` is no pattern: the context
-    // of the metavariable already holds `x`, so applying it to `x` repeats a
+    // `cong` is given `_` for `f`, and `?f(x)` is no pattern: the scope of
+    // the metavariable already holds `x`, so applying it to `x` repeats a
     // variable. The equation waits to the end, which is not a mismatch: it is
     // LUS2002 for the unknown, with the equations that wait on it
     // (`lang.md` 2.3). A call of `cong` writes `f`.
@@ -1118,9 +1117,9 @@ fn an_equation_that_only_waits_is_cannot_infer_with_that_equation() {
     let waiting = out.field("waiting");
     assert_eq!(waiting.len(), 2, "one for each side of the equality");
     for equation in &waiting {
-        // The unknown is applied to the context and then to the
-        // argument, so `x` comes twice and no rule can solve it.
-        assert!(equation.ends_with("(x)(x)` = `h(x)`"), "{equation}");
+        // The unknown reads `x` in its scope and is then applied to it, so
+        // `x` comes twice and no rule can solve it.
+        assert!(equation.ends_with("(x)` = `h(x)`"), "{equation}");
     }
     assert!(!out.only().notes.is_empty(), "each equation has its place");
 }

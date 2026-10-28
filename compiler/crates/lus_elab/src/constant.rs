@@ -63,7 +63,7 @@ pub fn settle_now(ctx: &mut Ctx, site: &ConstSite) -> Elab<bool> {
     let depth = ctx.depth();
     let term = zonk(ctx.cx_mut(), depth, site.term)?;
     if lus_core::zonk::has_unsolved_meta(ctx.cx(), term).is_some()
-        || !strict::variables_named(ctx.cx(), term)?.is_empty()
+        || !strict::variables_named(ctx.cx(), term, depth)?.is_empty()
     {
         return Ok(false);
     }
@@ -955,6 +955,11 @@ pub(crate) fn runtime_variable(ctx: &mut Ctx, term: TermId) -> Elab<Option<Lvl>>
 /// it.
 fn parts(ctx: &Ctx, node: Term) -> Vec<(TermId, u32)> {
     let store = ctx.cx().store();
+    if let Term::MetaIn(meta, _) = node
+        && !ctx.cx().metas().is_solved(meta)
+    {
+        return Vec::new();
+    }
     if let Term::App(fun, _) = node {
         // A decided hole is applied to every binder of its scope by
         // construction; what it proves is closed on its own (`lang.md`

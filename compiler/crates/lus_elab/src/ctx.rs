@@ -18,13 +18,13 @@ use lus_core::ids::{CtorId, GlobalId, Lvl, Mark, Origin, TypeConId};
 use lus_core::ids::{LevelId, MetaId, Name, TelescopeId, TermId};
 use lus_core::level::{LevelGraph, LevelMark};
 use lus_core::library::Known;
-use lus_core::meta::{MetaMark, MetaMode};
+use lus_core::meta::{MetaMark, MetaMode, MetaScope, ScopeId};
 use lus_core::print::PrintScope;
 use lus_core::quote::{QuoteMode, quote, quote_onto};
 use lus_core::signature::{GlobalDecl, GlobalKind, SignatureMark};
 use lus_core::store::StoreMark;
 use lus_core::term::{Binder, FixKind, PiClass, SortClass, Term, Unfold, Written};
-use lus_core::value::{Args, Closure, Elim, Env, Spine, Value};
+use lus_core::value::{Closure, Elim, Env, Spine, Value};
 use lus_diag::span::{Loc, Span};
 use lus_syntax::ast::{Arg, Ast, Binder as AstBinder, Expr, ExprId, FunctionData, FunctionId};
 use lus_syntax::ast::{Pat, PatId, Range, Stmt, StmtId, TypeDefId};
@@ -395,6 +395,9 @@ pub struct Local {
     /// Which local of the run this is: each one that comes into scope takes
     /// the next number, and a copy of a scope keeps the numbers.
     pushed: u64,
+    /// Its node in the tree of scopes, when it binds: a meta made after it
+    /// refers to the scope through the node of the innermost binder.
+    scope: Option<ScopeId>,
     /// The tokens the search of `lang.md` 4.6 found under this local, once
     /// it read them. It goes where the local goes: a copy of the scope made
     /// before the read does not have it, so going back to that copy forgets
@@ -1643,6 +1646,11 @@ impl<'s> Ctx<'s> {
         self.scope_edits += 1;
         if let Some(local) = self.last_local_mut() {
             local.mark = Some(Mark::Erased);
+            if let Some(node) = local.scope {
+                self.cx
+                    .metas_mut()
+                    .amend_scope(node, Some(Mark::Erased), false);
+            }
         }
     }
 
@@ -2011,6 +2019,7 @@ impl<'s> Ctx<'s> {
             once,
             env_before: self.env.clone(),
             pushed: 0,
+            scope: None,
             kept: crate::tokens::Kept::default(),
             written_at: None,
         });
@@ -2145,6 +2154,7 @@ impl<'s> Ctx<'s> {
             once,
             env_before: self.env.clone(),
             pushed: 0,
+            scope: None,
             kept: crate::tokens::Kept::default(),
             written_at: None,
         });
@@ -2187,6 +2197,7 @@ impl<'s> Ctx<'s> {
             once: false,
             env_before: self.env.clone(),
             pushed: 0,
+            scope: None,
             kept: crate::tokens::Kept::default(),
             written_at: None,
         });
@@ -2230,6 +2241,7 @@ impl<'s> Ctx<'s> {
             once: false,
             env_before: self.env.clone(),
             pushed: 0,
+            scope: None,
             kept: crate::tokens::Kept::default(),
             written_at: None,
         });
@@ -2266,6 +2278,7 @@ impl<'s> Ctx<'s> {
             once: false,
             env_before: self.env.clone(),
             pushed: 0,
+            scope: None,
             kept: crate::tokens::Kept::default(),
             written_at: None,
         });
@@ -2547,7 +2560,24 @@ impl<'s> Ctx<'s> {
         let level = self.push_defined(None, name, ty, value.clone());
         self.mark_erased();
         self.cx.set_name(level, value);
+        if let Some(node) = self.locals.last().and_then(|local| local.scope) {
+            self.cx.metas_mut().amend_scope(node, None, true);
+        }
         level
+    }
+
+    /// The node of the innermost binder in scope, `None` with none.
+    ///
+    /// # Cost
+    ///
+    /// A walk back over the locals that bind nothing at the end of the
+    /// scope, which are names of modules: constant in practice.
+    fn scope_node(&self) -> Option<ScopeId> {
+        self.locals
+            .iter()
+            .rev()
+            .find(|local| local.kind.binds())
+            .and_then(|local| local.scope)
     }
 
     /// The scope as it stands here, but for the locals, which a checkpoint
@@ -3389,13 +3419,30 @@ impl<'s> Ctx<'s> {
         self.pushes = self.pushes.saturating_add(1);
         local.pushed = self.pushes;
         if local.kind.binds() {
+            // A transparent binding is in the environment as its value, so
+            // no value holds its variable and no solution names it.
+            let kept = !matches!(local.kind, LocalKind::Defined(_));
+            let parent = self.scope_node();
+            let node = self.cx.metas_mut().push_scope(
+                parent,
+                local.name,
+                local.ty.clone(),
+                local.mark.unwrap_or(Mark::Many),
+                kept,
+            );
+            local.scope = Some(node);
             // The environment keeps the type of a variable: a call through
-            // it is read by that type (rule 6 of `lang.md` 1.3).
+            // it is read by that type (rule 6 of `lang.md` 1.3). It is the
+            // scope of the node, which a meta made in it reads as it was.
             self.env = match &local.kind {
-                LocalKind::Defined(value) => self.env.push(value.clone()),
-                _ => self
-                    .env
-                    .push_typed(Value::var(local.level), local.ty.clone()),
+                LocalKind::Defined(value) => {
+                    self.env.push_in_scope(value.clone(), None, (node, parent))
+                }
+                _ => self.env.push_in_scope(
+                    Value::var(local.level),
+                    Some(local.ty.clone()),
+                    (node, parent),
+                ),
             };
             self.depth = Lvl(self.depth.0.saturating_add(1));
             if local.in_program {
@@ -3454,20 +3501,48 @@ impl<'s> Ctx<'s> {
 
     // ---- metavariables -----------------------------------------------------
 
-    /// A fresh metavariable of that type, as a function of the `Bound` locals
-    /// in scope, applied to them at once. A `Runtime` one is
-    /// announced to the unifier, which solves it only under the local
-    /// definitions that are in force here.
+    /// A fresh metavariable of that type, made in the scope as it stands.
+    ///
+    /// The meta refers to its scope and copies none of it (`lang.md` 2.3). It
+    /// keeps the node of the innermost binder in the tree of scopes, the
+    /// depth, and the environment as it stands, each shared; its type is
+    /// written in the scope, at its levels. `Term::Meta(m)` alone is the meta
+    /// applied to the variables of its scope, by level, and so is
+    /// `Value::Flex(m, [])`.
+    ///
+    /// # Invariants
+    ///
+    /// - A term `Term::Meta(m)` stands only where the levels below the depth
+    ///   of `m` are the binders of its scope. A term that moves those levels
+    ///   writes the meta as `Term::MetaIn(m, values)` first, with one value for
+    ///   each level a solution may name ([`lus_core::meta::scope_written`]).
+    /// - An environment reads the meta as itself where its lineage says it is
+    ///   a scope the meta's scope is part of, then variables at their own
+    ///   level over bound binders ([`lus_core::meta::MetaStore::reads_own_scope`]),
+    ///   or where each level a solution may name holds what the scope gave it.
+    ///   Anywhere else, a local function applied to real arguments most
+    ///   often, it is read with the values that environment gives those
+    ///   levels ([`lus_core::value::Elim::Scope`]).
+    /// - A solution is a value of the scope and a term at its depth; the value
+    ///   is the term evaluated in the environment the meta was made in. No
+    ///   lambda is built over the scope. A reader that wants the type as a
+    ///   `Pi` writes it from the tree ([`lus_core::meta::closed_type`]).
+    /// - The type names only the levels a solution may name: a type that
+    ///   names a transparent binding that is no name, or a level past the
+    ///   scope, is `BadId`, as a goal that cannot be stated over the locals
+    ///   in scope is no goal (`lang.md` 3.4).
+    ///
+    /// A `Runtime` meta is announced to the unifier, which solves it only
+    /// under the local definitions that are in force here.
     ///
     /// # Cost
     ///
-    /// Makes the unknown as a function of every `Bound` local in scope: one
-    /// [`Ctx::abstraction`] (linear in the locals), one [`Ctx::closed_over`] (a
-    /// `Pi` over those binders: one renaming of the type of each, kept while no
-    /// solution changes, and a walk of it for unsolved metas when it is made),
-    /// one evaluation of the closed type, and one `Var` node and one argument
-    /// for each binder. So an unknown costs the number of binders in scope in
-    /// new nodes, at every use. A runtime one is announced to the unifier.
+    /// One entry in the store of metas and one node for its term, plus a walk
+    /// of the type ([`lus_core::quote::quotable_over`]) with a logarithmic
+    /// look in the tree of scopes for each variable it names. It does not
+    /// grow with the scope. A meta read in another scope pays the size of
+    /// its scope there, where it is read; a meta that stands for a term of
+    /// the source pays it at every reading ([`Ctx::fresh_term_meta`]).
     ///
     /// # Called by
     ///
@@ -3475,48 +3550,98 @@ impl<'s> Ctx<'s> {
     /// `crate::memory::ends`, `crate::tokens::request_here`,
     /// [`Ctx::hole_asked_by`].
     pub fn fresh_meta(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
-        let abstraction = self.abstraction();
-        self.meta_over(abstraction, ty, origin)
+        self.meta_in_scope(ty, origin, false)
     }
 
-    /// The same, as a function of every binder in scope, a transparent binding
-    /// among them: what an unknown that stands for a term of the source needs
-    /// (`lang.md` 3.4).
+    /// A fresh metavariable made here, whose solution may name every binder
+    /// in scope when `defined`, a transparent binding among them.
+    fn meta_in_scope(
+        &mut self,
+        ty: &Value,
+        origin: Origin,
+        defined: bool,
+    ) -> Elab<(TermId, Value)> {
+        let node = self.scope_node();
+        // A scope whose binders are not the variables of the environment,
+        // in the middle of a move, has no meta of its own: no level of the
+        // binders would read as the local it is.
+        let top = self
+            .locals
+            .iter()
+            .rev()
+            .find(|local| local.kind.binds())
+            .map_or(0, |local| local.level.0.saturating_add(1));
+        if top != self.depth.0 {
+            return Err(ElabError::Core(CoreError::BadId));
+        }
+        // The type is stated over the binders a solution may name: one that
+        // names another is no type of an unknown here, as a goal that cannot
+        // be stated over the locals in scope is none (`lang.md` 3.4).
+        let depth = self.depth;
+        lus_core::quote::quotable_over(&mut self.cx, depth, ty, (node, defined))?;
+        let scope = MetaScope {
+            node,
+            depth: self.depth,
+            env: self.env.clone(),
+            defined,
+        };
+        let mode = self.position.mode();
+        let meta = self
+            .cx
+            .metas_mut()
+            .fresh_in(ty.clone(), mode, origin, scope);
+        if mode == MetaMode::Runtime {
+            let Ctx { cx, unifier, .. } = self;
+            unifier.made_runtime(cx, meta);
+        }
+        // The node given back may be written over with what solves the
+        // unknown at this place, so it is shared with no other.
+        let node = self.cx.store_mut().add_apart(Term::Meta(meta), origin);
+        if !defined {
+            return Ok((node, Value::Flex(meta, Spine::new())));
+        }
+        // One that stands for a term of the source is given each binder as
+        // the variable it is, a binding among them, so that a solution names
+        // the binding (`lang.md` 3.4). Wherever it is read again it is given
+        // what the environment there holds.
+        let scope: Vec<Value> = self
+            .locals
+            .iter()
+            .filter(|local| local.kind.binds())
+            .map(|local| {
+                self.cx
+                    .name_of(local.level)
+                    .cloned()
+                    .unwrap_or_else(|| Value::var(local.level))
+            })
+            .collect();
+        Ok((
+            node,
+            Value::Flex(meta, Spine::one(Elim::Scope(scope.into()))),
+        ))
+    }
+
+    /// The same, for an unknown that stands for a term of the source
+    /// (`lang.md` 3.4): its solution may name every binder in scope, a
+    /// transparent binding among them. A solution that names `x` of
+    /// `x = e;` keeps the binding, and one that cannot name it holds `e`
+    /// again, which is the value written twice.
     ///
     /// # Cost
     ///
-    /// As [`Ctx::fresh_meta`], over every binder in scope, a transparent
-    /// binding among them.
+    /// As [`Ctx::fresh_meta`].
     ///
     /// # Called by
     ///
     /// `crate::expr::defer`, `crate::expr::constant`,
     /// `crate::expr::computed_value`, `crate::literal::deferred`.
     pub fn fresh_term_meta(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
-        let abstraction = self.abstraction_of_a_term();
-        self.meta_over(abstraction, ty, origin)
-    }
-
-    fn meta_over(
-        &mut self,
-        abstraction: Abstraction,
-        ty: &Value,
-        origin: Origin,
-    ) -> Elab<(TermId, Value)> {
-        let closed = self.closed_over(&abstraction, ty, origin)?;
-        let ty = self.eval_in(&Env::empty(), closed)?;
-        let mode = self.position.mode();
-        let meta = self.cx.metas_mut().fresh(ty, mode, origin);
-        if mode == MetaMode::Runtime {
-            let Ctx { cx, unifier, .. } = self;
-            unifier.made_runtime(cx, meta);
-        }
-        self.applied(meta, &abstraction.levels, origin)
+        self.meta_in_scope(ty, origin, true)
     }
 
     /// A type of the scope as a closed type: the `Pi` over the binders of an
-    /// abstraction to it. It is the type of a metavariable made here, and the
-    /// goal of a hole as it is decided (`lang.md` section 3).
+    /// abstraction to it. It is the goal of a hole as it is decided where it
+    /// is asked (`lang.md` section 3).
     fn closed_over(
         &mut self,
         abstraction: &Abstraction,
@@ -3533,8 +3658,8 @@ impl<'s> Ctx<'s> {
             let place = Lvl(u32::try_from(at).unwrap_or(u32::MAX));
             let local = self.locals.get(index).ok_or(CoreError::BadId)?;
             let (pushed, name, mark) = (local.pushed, local.name, local.mark);
-            // Every unknown made in a scope stands under the binders of
-            // that scope, so the type of each is written once.
+            // Every goal asked in a scope stands under the binders of that
+            // scope, so the type of each is written once.
             let now = (self.cx.metas().changes(), self.cx.store().rewrites());
             let ty = match self.binder_types.get(&pushed) {
                 Some((known, ty, open)) if *known == at && open.is_none_or(|was| was == now) => *ty,
@@ -4548,43 +4673,10 @@ impl<'s> Ctx<'s> {
         locals
     }
 
-    /// The term and the value of `?m` applied to the variables it is a
-    /// function of.
-    fn applied(&mut self, meta: MetaId, levels: &[Lvl], origin: Origin) -> Elab<(TermId, Value)> {
-        // The node given back may be written over with what solves the
-        // unknown at this place, so it is shared with no other.
-        if levels.is_empty() {
-            let node = self.cx.store_mut().add_apart(Term::Meta(meta), origin);
-            return Ok((node, Value::Flex(meta, Spine::new())));
-        }
-        let head = self.add(Term::Meta(meta), origin);
-        let mut terms = Vec::with_capacity(levels.len());
-        let mut values = Vec::with_capacity(levels.len());
-        for level in levels {
-            let Some(ix) = level.to_index(self.depth) else {
-                return Err(ElabError::Core(CoreError::BadId));
-            };
-            terms.push(self.add(Term::Var(ix), origin));
-            // A name stands for its value, which is what the meta is applied
-            // to (`lang.md` 4.2).
-            values.push(
-                self.cx
-                    .name_of(*level)
-                    .cloned()
-                    .unwrap_or_else(|| Value::var(*level)),
-            );
-        }
-        let range = self.cx.store_mut().add_terms(&terms);
-        let term = self
-            .cx
-            .store_mut()
-            .add_apart(Term::App(head, range), origin);
-        let args: Args = values.into();
-        Ok((term, Value::Flex(meta, Spine::one(Elim::App(args)))))
-    }
-
-    /// The levels a metavariable made here is a function of, and the
-    /// environment that moves a value onto its binders.
+    /// The levels a goal closed here is a function of, and the environment
+    /// that moves a value onto its binders: the levels of the scope a
+    /// solution of a meta made here may name, as
+    /// [`lus_core::meta::MetaStore::kept`] gives them.
     ///
     /// # Cost
     ///
@@ -4593,31 +4685,8 @@ impl<'s> Ctx<'s> {
     ///
     /// # Called by
     ///
-    /// [`Ctx::fresh_meta`], [`Ctx::note_hole_site`], [`Ctx::ask_once`],
-    /// [`Ctx::solution_here`].
+    /// [`Ctx::note_hole_site`], [`Ctx::ask_once`].
     pub(crate) fn abstraction(&self) -> Abstraction {
-        self.abstraction_of(false)
-    }
-
-    /// The same over every binder in scope, a transparent binding among them.
-    ///
-    /// It is what an unknown that stands for a term the source wrote needs: a
-    /// solution that names `x` of `x = e;` keeps the binding, and one that
-    /// cannot name it holds `e` again, which is the value written twice.
-    ///
-    /// # Cost
-    ///
-    /// As [`Ctx::abstraction`]: one pass over the locals, an environment of as
-    /// many values as there are binders.
-    ///
-    /// # Called by
-    ///
-    /// [`Ctx::fresh_term_meta`].
-    pub(crate) fn abstraction_of_a_term(&self) -> Abstraction {
-        self.abstraction_of(true)
-    }
-
-    fn abstraction_of(&self, with_defined: bool) -> Abstraction {
         let mut levels = Vec::new();
         let mut values = Vec::with_capacity(self.locals.len());
         for local in &self.locals {
@@ -4635,7 +4704,7 @@ impl<'s> Ctx<'s> {
             // and the meta is applied to the value it stands for
             // (`lang.md` 4.2).
             let named = matches!(local.kind, LocalKind::Defined(_)) && self.cx.is_name(local.level);
-            if (with_defined || named) && matches!(local.kind, LocalKind::Defined(_))
+            if named
                 || matches!(
                     local.kind,
                     LocalKind::Bound
@@ -5080,35 +5149,27 @@ impl<'s> Ctx<'s> {
     }
 
     /// The solution a metavariable made here takes to stand for a value of
-    /// this scope: the value written under the binders of the metavariable.
+    /// this scope: the value written in the scope of the metavariable, and
+    /// the same as a term there.
     ///
     /// It is worked out where the scope stands and kept, so that the value
     /// can be given to the metavariable later, when the scope is gone.
     ///
     /// # Cost
     ///
-    /// One [`Ctx::abstraction`], one renaming of the whole value onto the
-    /// binders of the metavariable ([`lus_core::quote::quote_onto`]), one
-    /// evaluation of the body, and a force of the type of the metavariable.
+    /// One renaming of the whole value into the scope of the metavariable
+    /// ([`crate::unify::written_in_scope`]), and an evaluation of what it
+    /// wrote where the value could not stand as it is.
     ///
     /// # Called by
     ///
     /// `crate::measure_search::candidates`.
-    pub fn solution_here(&mut self, meta: MetaId, value: &Value) -> Elab<Value> {
-        let abstraction = self.abstraction();
-        let arity = Lvl(u32::try_from(abstraction.levels.len()).unwrap_or(u32::MAX));
-        let body = self.rename(value, &abstraction, arity)?;
-        if abstraction.levels.is_empty() {
-            return self.eval_in(&Env::empty(), body);
+    pub fn solution_here(&mut self, meta: MetaId, value: &Value) -> Elab<(Value, TermId)> {
+        let depth = self.depth;
+        match crate::unify::written_in_scope(&mut self.cx, meta, depth, value)? {
+            Some(written) => Ok(written),
+            None => Err(ElabError::Core(CoreError::Malformed)),
         }
-        let ty = self.cx.metas().ty(meta).cloned().ok_or(CoreError::BadId)?;
-        let Value::Pi(closure, _) = force(&self.cx, ty)? else {
-            return Err(ElabError::Core(CoreError::Malformed));
-        };
-        if self.cx.store().telescope_len(closure.telescope) != arity.0 {
-            return Err(ElabError::Core(CoreError::Malformed));
-        }
-        Ok(Value::Lam(Closure { body, ..closure }))
     }
 
     /// Tries every waiting equation again and takes the pinned step of

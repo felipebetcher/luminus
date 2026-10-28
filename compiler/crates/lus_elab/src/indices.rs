@@ -183,10 +183,10 @@ fn written(ctx: &Ctx, value: &Value) -> Elab<Value> {
         let Value::Flex(meta, spine) = &now else {
             return Ok(now);
         };
-        let Some(solution) = ctx.cx().metas().lookup(*meta) else {
+        let Some(solved) = lus_core::eval::solved(ctx.cx(), *meta, spine, 0)? else {
             return Ok(now);
         };
-        now = lus_core::eval::apply_spine(ctx.cx(), solution.clone(), spine.clone(), 0)?;
+        now = solved;
     }
     Ok(now)
 }

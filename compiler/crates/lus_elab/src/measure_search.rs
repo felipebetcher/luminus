@@ -60,8 +60,9 @@ pub struct Candidate {
     pub text: String,
     /// The measure, under the binders of the loop's head.
     pub term: TermId,
-    /// The solution of the unknown that stands for the measure.
-    solution: Value,
+    /// The solution of the unknown that stands for the measure, written in
+    /// its scope, and the same as a term there.
+    solution: (Value, TermId),
 }
 
 /// The search for the measure of one recursion.
@@ -178,9 +179,8 @@ fn stand_ins(ctx: &mut Ctx, searches: &[Search], at: usize) -> Elab<Vec<MetaId>>
         let Some(first) = search.candidates.first() else {
             continue;
         };
-        ctx.cx_mut()
-            .metas_mut()
-            .solve(search.meta, first.solution.clone())?;
+        let (value, term) = first.solution.clone();
+        ctx.cx_mut().metas_mut().solve(search.meta, value, term)?;
         given.push(search.meta);
     }
     Ok(given)
@@ -195,9 +195,8 @@ fn choose(ctx: &mut Ctx, search: &Search) -> Elab<()> {
     // first such one is the answer where no candidate holds.
     let mut at_a_limit = None;
     for candidate in &search.candidates {
-        ctx.cx_mut()
-            .metas_mut()
-            .solve(search.meta, candidate.solution.clone())?;
+        let (value, term) = candidate.solution.clone();
+        ctx.cx_mut().metas_mut().solve(search.meta, value, term)?;
         let Some(hole) = ctx.attempt_sites(&search.sites)? else {
             return Ok(());
         };

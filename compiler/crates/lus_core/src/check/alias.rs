@@ -580,6 +580,7 @@ impl Walk<'_> {
             | Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)
+            | Term::MetaIn(..)
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..)

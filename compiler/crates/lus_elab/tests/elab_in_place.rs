@@ -313,8 +313,8 @@ fn run_with(text: &str, in_place: bool, budget: Option<u64>) -> Out {
             };
             asked.push((line, answer));
         }
-        // A hole stands in the core as its unknown applied to the binders in
-        // scope, and reads as its proof once the unknown is solved.
+        // A hole reads as its unknown given the binders of its site as the
+        // values of its scope, and as its proof once the unknown is solved.
         let mut filled = Vec::new();
         let sites: Vec<_> = ctx
             .hole_sites()
@@ -326,18 +326,12 @@ fn run_with(text: &str, in_place: bool, budget: Option<u64>) -> Out {
                 continue;
             };
             let store = ctx.cx_mut().store_mut();
-            let head = store.add(Term::Meta(meta), origin);
             let args: Vec<TermId> = (0..arity.0)
                 .rev()
                 .map(|ix| store.add(Term::Var(Ix(ix)), origin))
                 .collect();
-            let term = match args.is_empty() {
-                true => head,
-                false => {
-                    let args = store.add_terms(&args);
-                    store.add(Term::App(head, args), origin)
-                }
-            };
+            let args = store.add_terms(&args);
+            let term = store.add(Term::MetaIn(meta, args), origin);
             let Ok(term) = zonk(ctx.cx_mut(), arity, term) else {
                 continue;
             };

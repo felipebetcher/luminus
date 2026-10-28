@@ -480,7 +480,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             // (`lang.md` 2.15).
             Term::Const(_, form) => self.walk(cx, form, scale, state),
             Term::Proj(base, _, _) => self.walk(cx, base, scale, state),
-            Term::Meta(_) => Err(self.refuse(at, Why::Meta)),
+            Term::Meta(_) | Term::MetaIn(..) => Err(self.refuse(at, Why::Meta)),
             // A name, a literal, a type and a proof run nothing.
             Term::Var(_)
             | Term::Global(_)

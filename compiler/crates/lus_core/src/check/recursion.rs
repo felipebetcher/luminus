@@ -1498,7 +1498,7 @@ impl<'a> Walk<'a> {
                 // A piece of function type applied is a piece; the parameter
                 // itself applied is not.
                 Elim::App(_) => rank.applied(),
-                Elim::Match(..) => Rank::PLAIN,
+                Elim::Match(..) | Elim::Scope(_) => Rank::PLAIN,
             };
         }
         rank

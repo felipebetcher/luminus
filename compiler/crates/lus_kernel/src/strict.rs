@@ -786,7 +786,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                 Some(value) => return self.forced(value.clone()),
                 None => return Err(self.malformed(at)),
             },
-            Term::Meta(_) => return Err(self.kernel.refuse(at, Why::Meta)),
+            Term::Meta(_) | Term::MetaIn(..) => return Err(self.kernel.refuse(at, Why::Meta)),
             Term::App(fun, args) => {
                 self.push(Frame::Fun {
                     args,

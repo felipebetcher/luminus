@@ -286,6 +286,7 @@ impl Shared {
                         Elim::App(args) => [2, Rc::as_ptr(args).addr(), 0],
                         Elim::Proj(field, _) => [3, *field as usize, 0],
                         Elim::Match(id, env) => [4, id.index() as usize, env.address()],
+                        Elim::Scope(args) => [7, Rc::as_ptr(args).addr(), 0],
                     });
                 }
                 key
@@ -653,7 +654,7 @@ impl Run<'_> {
     fn occurs_in_spine(&self, spine: &Spine, at: At) -> Result<Option<Hit>, CoreError> {
         for elim in spine {
             let found = match elim {
-                Elim::App(args) => self.occurs_in_all(args, at)?,
+                Elim::App(args) | Elim::Scope(args) => self.occurs_in_all(args, at)?,
                 Elim::Proj(_, _) => None,
                 Elim::Match(id, env) => self.occurs_in_match(*id, env, at)?,
             };

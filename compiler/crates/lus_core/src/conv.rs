@@ -948,9 +948,14 @@ impl Conversion<'_> {
             (left, right)
             && left_meta == right_meta
         {
-            let attempt = self.attempt(at, |run, at| {
-                run.spines(at, (left, right), left_spine, right_spine)
-            })?;
+            // A meta that reads its own scope is compared with one that
+            // reads another by the values of the two scopes.
+            let (mine, theirs) = (
+                with_scope(self.cx, *left_meta, left_spine, right_spine),
+                with_scope(self.cx, *left_meta, right_spine, left_spine),
+            );
+            let attempt =
+                self.attempt(at, |run, at| run.spines(at, (left, right), &mine, &theirs))?;
             if attempt.is_equal() {
                 return Ok(Conv::Equal);
             }
@@ -1438,7 +1443,7 @@ impl Conversion<'_> {
         let mut places = Places::default();
         for (left, right) in left.iter().zip(right.iter()) {
             let answer = match (left, right) {
-                (Elim::App(left), Elim::App(right)) => {
+                (Elim::App(left), Elim::App(right)) | (Elim::Scope(left), Elim::Scope(right)) => {
                     self.list(at, here, (left, right), Step::Argument)?
                 }
                 (Elim::Proj(left, _), Elim::Proj(right, _)) => {
@@ -1498,7 +1503,7 @@ impl Conversion<'_> {
         if left.len() != right.len() {
             return Ok(self.different(here.0, here.1));
         }
-        let named = crate::strict::match_names(self.cx, id)?;
+        let named = crate::strict::match_names(self.cx, id, left.level())?;
         let mut places = Places::default();
         for &place in named.iter() {
             let (Some(left), Some(right)) = (left.lookup(Ix(place)), right.lookup(Ix(place)))
@@ -1978,6 +1983,27 @@ fn holds_unknown(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
             _ => false,
         },
     )
+}
+
+/// The spine of a meta with the values of its scope written out, where
+/// `other`, the spine of the same meta on the other side, has them and it
+/// does not: each level a solution may name stands for itself (`lang.md`
+/// 2.3). Otherwise the spine as it is.
+///
+/// # Cost
+///
+/// Constant, or one value for each level a solution may name where the
+/// values are written out.
+fn with_scope(cx: &Cx, meta: MetaId, spine: &Spine, other: &Spine) -> Spine {
+    let scoped = |spine: &Spine| matches!(spine.first(), Some(Elim::Scope(_)));
+    if scoped(spine) || !scoped(other) {
+        return spine.clone();
+    }
+    let kept = cx.metas().kept(meta);
+    let args: Vec<Value> = kept.iter().map(|level| Value::var(*level)).collect();
+    let mut elims = vec![Elim::Scope(args.into())];
+    elims.extend(spine.iter().cloned());
+    Spine::from(elims)
 }
 
 #[cfg(test)]

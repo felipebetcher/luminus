@@ -25,7 +25,7 @@ use crate::children::branch_fields;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::force_at_with;
 use crate::eval::open_telescope;
-use crate::eval::{Cx, DefStamp, Unfolding, apply_spine, close_body, eval_at, force_at};
+use crate::eval::{Cx, DefStamp, Unfolding, close_body, eval_at, force_at};
 use crate::ids::{DecidedId, FixId, FormId, IdHash, Ix, LetId, Lvl, MatchId, MetaId, NatId};
 use crate::ids::{Origin, TelescopeId, TermId};
 use crate::library::Known;
@@ -395,6 +395,14 @@ fn metas_of_term(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
                 found.push(meta);
             }
         }
+        Term::MetaIn(meta, args) => {
+            if !cx.metas().is_solved(meta) {
+                found.push(meta);
+            }
+            for &arg in cx.store().terms(args).to_vec().iter() {
+                metas_of_term(cx, arg, next, found);
+            }
+        }
         Term::Decided(id) => {
             if let Some(data) = cx.store().decided(id) {
                 metas_of_term(cx, data.goal, next, found);
@@ -427,6 +435,34 @@ fn metas_of_term(cx: &Cx, term: TermId, rec: u32, found: &mut Vec<MetaId>) {
 /// `lus_elab::holes::mentions_one`.
 pub fn quotable(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<(), CoreError> {
     let read = quote_in(cx, Scan, Here, depth, value, QuoteMode::Folded, 0);
+    cx.quoted_mut().scan = Scanned::default();
+    read.map(|_| ())
+}
+
+/// What quoting a value at `depth` would fail with where only the levels a
+/// meta made over the scope ending at `node` may name are named, found with
+/// nothing written: whether the value can be stated over those binders.
+///
+/// # Cost
+///
+/// As [`quotable`], with one [`crate::meta::MetaStore::scope_keeps`] for
+/// each variable met.
+///
+/// # Called by
+///
+/// `lus_elab::ctx::Ctx::fresh_meta`.
+pub fn quotable_over(
+    cx: &mut Cx,
+    depth: Lvl,
+    value: &Value,
+    (node, defined): (Option<crate::meta::ScopeId>, bool),
+) -> Result<(), CoreError> {
+    let vars = Stated {
+        node,
+        defined,
+        scope: depth,
+    };
+    let read = quote_in(cx, Scan, vars, depth, value, QuoteMode::Folded, 0);
     cx.quoted_mut().scan = Scanned::default();
     read.map(|_| ())
 }
@@ -517,6 +553,42 @@ trait Vars: Copy {
     /// The index of the variable at `level` under `depth` binders, which
     /// are those of the context and those the term opened since.
     fn index(self, level: Lvl, depth: Lvl) -> Option<Ix>;
+
+    /// True when each level below `scope` is written as itself under
+    /// `depth` binders, so a meta of that scope is written alone.
+    fn keeps_below(self, scope: Lvl, depth: Lvl) -> bool;
+
+    /// The same as [`Vars::index`], where the answer may read the store of
+    /// metas.
+    fn index_in(self, _cx: &Cx, level: Lvl, depth: Lvl) -> Option<Ix> {
+        self.index(level, depth)
+    }
+}
+
+/// Every variable is one of the context, and a variable of the scope of
+/// the context is written only where a meta made over the scope ending at
+/// `node` may name it: whether a value can be stated over those binders.
+#[derive(Clone, Copy)]
+struct Stated {
+    node: Option<crate::meta::ScopeId>,
+    defined: bool,
+    scope: Lvl,
+}
+
+impl Vars for Stated {
+    fn index(self, level: Lvl, depth: Lvl) -> Option<Ix> {
+        level.to_index(depth)
+    }
+
+    fn keeps_below(self, scope: Lvl, depth: Lvl) -> bool {
+        scope.0 <= depth.0
+    }
+
+    fn index_in(self, cx: &Cx, level: Lvl, depth: Lvl) -> Option<Ix> {
+        let kept =
+            level.0 >= self.scope.0 || cx.metas().scope_keeps(self.node, level, self.defined);
+        kept.then(|| level.to_index(depth)).flatten()
+    }
 }
 
 /// Every variable is one of the context the term stands in.
@@ -526,6 +598,10 @@ struct Here;
 impl Vars for Here {
     fn index(self, level: Lvl, depth: Lvl) -> Option<Ix> {
         level.to_index(depth)
+    }
+
+    fn keeps_below(self, scope: Lvl, depth: Lvl) -> bool {
+        scope.0 <= depth.0
     }
 }
 
@@ -547,6 +623,10 @@ impl Vars for Onto<'_> {
         let Ix(outer) = (self.onto)(level)?.to_index(self.to)?;
         outer.checked_add(inside).map(Ix)
     }
+
+    fn keeps_below(self, _: Lvl, _: Lvl) -> bool {
+        false
+    }
 }
 
 /// The term of a value under `depth` binders, its variables written as
@@ -567,7 +647,7 @@ fn quote_in<V: Vars, S: Sink>(
     // A value that a name stands for is written as the name where the name
     // is in scope, so a long index is written once (`lang.md` 4.2).
     if let Some(level) = cx.named(value)
-        && let Some(ix) = vars.index(level, depth)
+        && let Some(ix) = vars.index_in(cx, level, depth)
     {
         // A term written with a name holds only where the name is in force,
         // so no cache keeps it.
@@ -585,7 +665,7 @@ fn quote_in<V: Vars, S: Sink>(
         Value::Rigid(head, spine) => {
             let base = match head {
                 Head::Var(level) => {
-                    let ix = vars.index(*level, depth).ok_or(CoreError::BadId)?;
+                    let ix = vars.index_in(cx, *level, depth).ok_or(CoreError::BadId)?;
                     sink.term(cx, Term::Var(ix))
                 }
                 Head::Global(id) => sink.term(cx, Term::Global(*id)),
@@ -605,14 +685,11 @@ fn quote_in<V: Vars, S: Sink>(
         // A solved meta is written as its solution in either mode: `?n` is not
         // a term anything downstream can read, and the elaborator replaces
         // every solved meta before a body is set.
-        Value::Flex(meta, spine) => match cx.metas().lookup(*meta).cloned() {
-            Some(solution) => {
-                let value = apply_spine(cx, solution, spine.clone(), rec)?;
-                quote_in(cx, sink, vars, depth, &value, mode, next)
-            }
+        Value::Flex(meta, spine) => match crate::eval::solved(cx, *meta, spine, rec)? {
+            Some(value) => quote_in(cx, sink, vars, depth, &value, mode, next),
             None => {
-                let base = sink.term(cx, Term::Meta(*meta));
-                quote_spine(cx, sink, vars, depth, base, spine, mode, next)
+                let (base, rest) = quote_meta(cx, sink, vars, depth, *meta, spine, mode, next)?;
+                quote_spine(cx, sink, vars, depth, base, &rest, mode, next)
             }
         },
         // A binding is quoted as what it stands for: no term names it.
@@ -674,6 +751,50 @@ fn quote_in<V: Vars, S: Sink>(
             Ok(sink.term(cx, Term::Array(elem, len)))
         }
     }
+}
+
+/// An unsolved meta written where its value stands, and what waits on it
+/// after the values of its scope. Where the variables of its scope are
+/// those of the context, it is the meta alone; elsewhere it is the meta
+/// with the values of its scope written out (`lang.md` 2.3).
+///
+/// # Cost
+///
+/// Constant where the meta reads its own scope. Otherwise one term for each
+/// level of its scope a solution may name, or one quote of each value the
+/// spine gives them.
+#[allow(clippy::too_many_arguments)]
+fn quote_meta<V: Vars, S: Sink>(
+    cx: &mut Cx,
+    sink: S,
+    vars: V,
+    depth: Lvl,
+    meta: MetaId,
+    spine: &Spine,
+    mode: QuoteMode,
+    rec: u32,
+) -> Result<(TermId, Spine), CoreError> {
+    let (args, rest) = match spine.as_slice() {
+        [Elim::Scope(args), rest @ ..] => (Some(args), Spine::from(rest.to_vec())),
+        _ => (None, spine.clone()),
+    };
+    let scope = cx.metas().depth(meta);
+    let range = match args {
+        None if vars.keeps_below(scope, depth) => {
+            return Ok((sink.term(cx, Term::Meta(meta)), rest));
+        }
+        None => {
+            let kept = cx.metas().kept(meta);
+            let mut terms = Vec::with_capacity(kept.len());
+            for level in kept.iter() {
+                let ix = vars.index_in(cx, *level, depth).ok_or(CoreError::BadId)?;
+                terms.push(sink.term(cx, Term::Var(ix)));
+            }
+            sink.terms(cx, &terms)
+        }
+        Some(args) => quote_terms(cx, sink, vars, depth, args, mode, rec)?,
+    };
+    Ok((sink.term(cx, Term::MetaIn(meta, range)), rest))
 }
 
 /// A built-in form of memory written back, part by part.
@@ -987,7 +1108,7 @@ impl Sink for Scan {
         let scan = &mut cx.quoted_mut().scan;
         if scan.aside == 0 {
             match term {
-                Term::Meta(meta) => scan.metas.push(meta),
+                Term::Meta(meta) | Term::MetaIn(meta, _) => scan.metas.push(meta),
                 Term::Decided(id) => scan.decided.push(id),
                 _ => {}
             }
@@ -1117,6 +1238,9 @@ fn quote_spine<V: Vars, S: Sink>(
             Elim::Match(id, env) => {
                 quote_match(cx, sink, vars, depth, current, *id, env, mode, rec)?
             }
+            // The values of a scope only follow a meta, which `quote_meta`
+            // writes with them.
+            Elim::Scope(_) => return Err(CoreError::Malformed),
         };
     }
     Ok(current)
@@ -1458,9 +1582,8 @@ mod tests {
         let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         let ty = Value::Integer(IntegerType::U64, 0);
         let other = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let solved = cx
-            .metas_mut()
-            .solve(other, Value::Integer(IntegerType::U64, 2));
+        let solved =
+            crate::meta::solve_with_value(&mut cx, other, Value::Integer(IntegerType::U64, 2));
         assert!(solved.is_ok());
         let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         assert!(again.is_ok());
@@ -1474,17 +1597,15 @@ mod tests {
         let solved = cx
             .metas_mut()
             .fresh(ty.clone(), MetaMode::Erased, Origin::CHECKER);
-        let given = cx
-            .metas_mut()
-            .solve(solved, Value::Integer(IntegerType::U64, 2));
+        let given =
+            crate::meta::solve_with_value(&mut cx, solved, Value::Integer(IntegerType::U64, 2));
         assert!(given.is_ok());
         let args: Rc<[Value]> = Rc::from([Value::Flex(solved, Spine::new())]);
         let value = Value::Ctor(crate::ids::CtorId::new(0), args);
         let first = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         let other = cx.metas_mut().fresh(ty, MetaMode::Erased, Origin::CHECKER);
-        let given = cx
-            .metas_mut()
-            .solve(other, Value::Integer(IntegerType::U64, 3));
+        let given =
+            crate::meta::solve_with_value(&mut cx, other, Value::Integer(IntegerType::U64, 3));
         assert!(given.is_ok());
         let again = quote(&mut cx, Lvl(0), &value, QuoteMode::Folded);
         assert!(first.is_ok());
@@ -1544,7 +1665,7 @@ mod tests {
             telescope: cx.store_mut().add_telescope(&[binder]),
             body: two,
         });
-        assert!(cx.metas_mut().solve(meta, solution).is_ok());
+        assert!(crate::meta::solve_with_value(&mut cx, meta, solution).is_ok());
         assert_eq!(unsolved_metas(&mut cx, Lvl(0), &value), Ok(Vec::new()));
     }
 

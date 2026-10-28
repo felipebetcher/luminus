@@ -677,7 +677,8 @@ impl<'a> Printer<'a> {
             Term::Global(id) => self.global_name(id),
             Term::TypeCon(id) => self.type_con_name(id),
             Term::Ctor(id) => self.ctor_name(id),
-            Term::Meta(id) => {
+            // The scope a meta reads is part of the meta, and is not shown.
+            Term::Meta(id) | Term::MetaIn(id, _) => {
                 let _ = write!(self.out, "?{}", self.meta_number(id));
             }
             // Levels are inferred and never written in the source, so the

@@ -2385,7 +2385,7 @@ fn hypotheses_at(ctx: &mut Ctx, owed: &[Owed], at: Loc, refined: bool) -> Elab<V
         let (term, ty) = match one.written {
             Some((path, depth)) if !has_a_term_of_its_own(ctx, &one.left)? => {
                 let by = ctx.depth().0.checked_sub(depth.0).ok_or(CoreError::BadId)?;
-                let left = lus_core::weaken::weaken(ctx.cx_mut(), path, by)?;
+                let left = lus_core::weaken::weaken(ctx.cx_mut(), path, depth, by)?;
                 let parts = [ctx.quote(&one.ty)?, left, ctx.quote(&one.right)?];
                 let head = ctx.add(Term::TypeCon(eq), Origin::CHECKER);
                 let parts = ctx.cx_mut().store_mut().add_terms(&parts);
@@ -2662,10 +2662,25 @@ impl Inline<'_> {
                 Term::Const(written, value)
             }
             Term::Var(ix) => return Ok(Some(self.var(ctx, ix, depth, mode, origin)?)),
+            // A meta made before the binder reads no level that moves.
+            Term::Meta(meta) if ctx.cx().metas().depth(meta).0 <= self.level.0 => {
+                return Ok(Some(term));
+            }
+            // One made after it reads levels that move, so the variables of
+            // its scope are written out and moved (`lang.md` 2.3).
+            Term::Meta(meta) => {
+                let written = lus_core::meta::scope_written(ctx.cx_mut(), meta, depth)?;
+                return self.term(ctx, written, depth, mode, next);
+            }
+            Term::MetaIn(meta, args) => {
+                let Some(args) = self.terms(ctx, args, depth, mode, next)? else {
+                    return Ok(None);
+                };
+                Term::MetaIn(meta, args)
+            }
             Term::Global(_)
             | Term::TypeCon(_)
             | Term::Ctor(_)
-            | Term::Meta(_)
             | Term::Sort(..)
             | Term::Nat(_)
             | Term::Integer(..)
@@ -3880,8 +3895,9 @@ fn cannot_infer_index(
 ) -> ElabError {
     let loc = ctx.loc(origin);
     let ty = ctx.cx().metas().ty(meta).cloned();
+    let names = ctx.cx().metas().scope_names(meta);
     let text = match ty {
-        Some(ty) => ctx.show(&ty, &[]),
+        Some(ty) => ctx.show(&ty, &names),
         None => "?".to_string(),
     };
     let equation = format!("`{left}` = `{right}`");

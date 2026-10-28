@@ -198,7 +198,7 @@ impl FlexHandler for SolveIdentity {
             .store_mut()
             .add(Term::Lam(telescope, body), Origin::CHECKER);
         let solution = eval(cx, &Env::empty(), lam)?;
-        cx.metas_mut().solve(meta, solution)?;
+        lus_core::meta::solve_with_value(cx, meta, solution)?;
         self.solved.push(meta);
         Ok(Some(Conv::Equal))
     }
@@ -234,7 +234,7 @@ impl FlexHandler for SolveBare {
         if at.mode == ConvMode::Rigid || !flexible.1.is_empty() {
             return Ok(None);
         }
-        cx.metas_mut().solve(flexible.0, other.clone())?;
+        lus_core::meta::solve_with_value(cx, flexible.0, other.clone())?;
         Ok(Some(Conv::Equal))
     }
 }

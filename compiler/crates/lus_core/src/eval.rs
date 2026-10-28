@@ -1048,7 +1048,11 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         Term::Ctor(id) => ctor_value(cx, id, no_values(), next),
         // A solved meta is seen through by `force`, not here: the folded form
         // is what printing and the first attempt of conversion want.
-        Term::Meta(id) => Ok(Value::Flex(id, Spine::new())),
+        Term::Meta(id) => meta_value(cx, env, id),
+        Term::MetaIn(id, args) => {
+            let values = eval_list(cx, env, cx.store.terms(args), next)?;
+            Ok(Value::Flex(id, Spine::one(Elim::Scope(values))))
+        }
         Term::Sort(level, class) => Ok(Value::Sort(level, class)),
         Term::Pi(telescope, body, class) => Ok(Value::Pi(
             Closure {
@@ -3817,8 +3821,8 @@ fn force_loop(
                 }
                 current = work.get(cx, step)?;
             }
-            Value::Flex(meta, spine) => match solution(cx, meta) {
-                Some(value) => current = apply_spine(cx, value, spine, step)?,
+            Value::Flex(meta, spine) => match solved(cx, meta, &spine, step)? {
+                Some(value) => current = value,
                 None => return Ok(Value::Flex(meta, spine)),
             },
             Value::Rigid(Head::Var(level), spine) => match cx.def_or_name(level).cloned() {
@@ -3852,9 +3856,132 @@ fn force_loop(
     }
 }
 
-/// The solution of a meta, when it has one.
-fn solution(cx: &Cx, meta: MetaId) -> Option<Value> {
-    cx.metas.lookup(meta).cloned()
+/// A meta where `env` stands: the meta alone where `env` gives its scope
+/// the values it had where it was made, and otherwise the meta with the
+/// values `env` gives the levels a solution may name (`lang.md` 2.3).
+///
+/// # Cost
+///
+/// Logarithmic in the depth of the scope where `env` is known to be a scope
+/// the meta's scope is part of ([`MetaStore::reads_own_scope`]). Otherwise
+/// one [`MetaStore::kept`] and one look in `env` for each level a solution
+/// may name: linear in the scope of the meta.
+///
+/// # Called by
+///
+/// [`eval_at`].
+fn meta_value(cx: &Cx, env: &Env, meta: MetaId) -> Result<Value, CoreError> {
+    // A meta the store does not hold has no scope to read: it is itself.
+    let Some(scope) = cx.metas.scope(meta) else {
+        return Ok(Value::Flex(meta, Spine::new()));
+    };
+    if cx.metas.reads_own_scope(meta, env) {
+        return Ok(Value::Flex(meta, Spine::new()));
+    }
+    let kept = cx.metas.kept(meta);
+    let made_in = &scope.env;
+    let mut values = Vec::with_capacity(kept.len());
+    let mut same = true;
+    for level in kept.iter() {
+        let value = env.at_level(*level).ok_or(CoreError::BadId)?;
+        // A level stands for itself where `env` gives it what the scope
+        // gave it: the variable, or the very value of a name.
+        same &= match (value, made_in.at_level(*level)) {
+            (Value::Rigid(Head::Var(at), spine), _) if spine.is_empty() => {
+                at == level
+                    && matches!(made_in.at_level(*level),
+                        Some(Value::Rigid(Head::Var(was), rest)) if was == level && rest.is_empty())
+            }
+            (value, Some(given)) => {
+                value.identity().is_some() && value.identity() == given.identity()
+            }
+            _ => false,
+        };
+        values.push(value.clone());
+    }
+    // Each level a solution may name stands for itself, so the meta reads
+    // its scope as it was; but for one whose solution names a binding,
+    // whose value here is the variable and not what the scope gave it.
+    if same && !cx.metas.names_definitions(meta) {
+        return Ok(Value::Flex(meta, Spine::new()));
+    }
+    Ok(Value::Flex(meta, Spine::one(Elim::Scope(values.into()))))
+}
+
+/// What a meta and the eliminations that wait on it stand for, once the
+/// meta is solved; `None` while it is not. A meta that reads another scope
+/// than its own ([`Elim::Scope`]) is its solution with each variable it may
+/// name given the value of the scope.
+///
+/// # Cost
+///
+/// One look at the solution and one [`apply_spine`]. A meta that reads
+/// another scope evaluates the term of its solution once, under an
+/// environment of the depth of its scope: linear in that depth and in the
+/// solution.
+///
+/// # Called by
+///
+/// [`force_loop`], `crate::quote::quote_in`, [`crate::zonk::zonk_at`],
+/// `crate::strict::Run::whnf`, `lus_elab::unify::rename::rename`.
+pub fn solved(
+    cx: &Cx,
+    meta: MetaId,
+    spine: &Spine,
+    depth: u32,
+) -> Result<Option<Value>, CoreError> {
+    let Some(solution) = cx.metas.lookup(meta).cloned() else {
+        return Ok(None);
+    };
+    let (value, rest) = match spine.as_slice() {
+        [Elim::Scope(args), rest @ ..] => (substitute(cx, meta, args, depth)?, rest),
+        all => (solution, all),
+    };
+    if rest.is_empty() {
+        return Ok(Some(value));
+    }
+    Ok(Some(apply_spine(
+        cx,
+        value,
+        Spine::from(rest.to_vec()),
+        depth,
+    )?))
+}
+
+/// The solution of a meta with each level it may name given the value in
+/// `args`, in the order of [`MetaStore::kept`]. Every other level of its
+/// scope keeps the value it had where the meta was made: a solution never
+/// names it.
+///
+/// # Cost
+///
+/// One environment of the depth of the scope, built from the one the meta
+/// was made in, and one [`eval_at`] of the term of the solution under it.
+fn substitute(cx: &Cx, meta: MetaId, args: &Args, depth: u32) -> Result<Value, CoreError> {
+    let term = cx.metas.solution_term(meta).ok_or(CoreError::BadId)?;
+    let scope = cx.metas.scope(meta).ok_or(CoreError::BadId)?;
+    let kept = cx.metas.kept(meta);
+    if kept.len() != args.len() {
+        return Err(CoreError::Malformed);
+    }
+    let mut given = kept.iter().zip(args.iter()).peekable();
+    let mut values = Vec::with_capacity(scope.depth.0 as usize);
+    for level in 0..scope.depth.0 {
+        let value = match given.peek() {
+            Some((at, value)) if at.0 == level => {
+                let value = (*value).clone();
+                given.next();
+                value
+            }
+            _ => scope
+                .env
+                .at_level(Lvl(level))
+                .cloned()
+                .ok_or(CoreError::BadId)?,
+        };
+        values.push(value);
+    }
+    eval_at(cx, &Env::empty().extend(values), term, depth)
 }
 
 /// One binder of a telescope, opened: its type is a value, under the values
@@ -3989,6 +4116,9 @@ pub fn apply_spine(cx: &Cx, value: Value, spine: Spine, depth: u32) -> Result<Va
             Elim::App(args) => apply_at(cx, current, args, depth)?,
             Elim::Proj(field, name) => project_at(cx, current, field, name, depth)?,
             Elim::Match(id, env) => match_value(cx, current, id, env, depth)?,
+            // The values of a scope only follow a meta, which `solved`
+            // reads before the rest.
+            Elim::Scope(_) => return Err(CoreError::Malformed),
         };
     }
     Ok(current)

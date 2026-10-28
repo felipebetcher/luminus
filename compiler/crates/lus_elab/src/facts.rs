@@ -787,7 +787,7 @@ pub(crate) fn levels_of(ctx: &mut Ctx, values: &[Value]) -> Elab<Vec<Lvl>> {
     let mut found = Vec::new();
     for value in values {
         let term = ctx.quote(value)?;
-        for ix in variables_named(ctx.cx(), term)? {
+        for ix in variables_named(ctx.cx(), term, depth)? {
             if let Some(level) = Lvl::of_index(depth, lus_core::ids::Ix(ix)) {
                 found.push(level);
             }

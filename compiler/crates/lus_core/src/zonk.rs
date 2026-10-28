@@ -7,12 +7,14 @@
 //! `Let` and run every `match` whose scrutinee is known, and the body is what
 //! gets compiled, so nothing but a meta node is evaluated here.
 //!
-//! A meta node is a `Meta(m)`, or an `App(Meta(m), args)`, whose meta is
-//! solved. It is evaluated under a fresh variable for each binder it stands
-//! under and quoted back in `Folded` mode, which is what applies the solution
-//! to the arguments. A solved meta inside that solution comes out solved too,
-//! because quoting writes a solved meta as its solution. An unsolved meta stays
-//! as it is, with its arguments zonked.
+//! A meta node is a `Meta(m)`, a `MetaIn(m, scope)`, or a call headed by
+//! one, whose meta is solved. `Meta(m)` stands where the levels of its scope
+//! are its own, so it is its solution quoted where it stands. The others are
+//! evaluated under a fresh variable for each binder they stand under and
+//! quoted back in `Folded` mode, which is what gives the solution its scope
+//! and its arguments. A solved meta inside that solution comes out solved
+//! too, because quoting writes a solved meta as its solution. An unsolved
+//! meta stays as it is, with its arguments zonked.
 //!
 //! A subterm with no solved meta in it is given back as the id it was. Most of
 //! a definition has no meta at all, and copying it would double the store.
@@ -95,10 +97,15 @@ pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId
         | Term::Nat(_)
         | Term::Integer(..)
         | Term::Str(_) => Ok(term),
-        Term::Meta(meta) if cx.metas().is_solved(meta) => solution_of(cx, depth, term, rec),
+        Term::Meta(meta) | Term::MetaIn(meta, _) if cx.metas().is_solved(meta) => {
+            solution_of(cx, depth, term, rec)
+        }
         // The solution is applied to the arguments by evaluating the call
         // itself, so a solved meta at the head takes the whole node.
-        Term::App(fun, _) if matches!(cx.store().term(fun), Some(Term::Meta(meta)) if cx.metas().is_solved(meta)) => {
+        Term::App(fun, _)
+            if matches!(cx.store().term(fun),
+                Some(Term::Meta(meta) | Term::MetaIn(meta, _)) if cx.metas().is_solved(meta)) =>
+        {
             solution_of(cx, depth, term, rec)
         }
         // The goal of a decided hole is closed, so it is zonked under no
@@ -456,6 +463,11 @@ fn unsolved_in_term(cx: &Cx, term: TermId, rec: u32) -> Option<MetaId> {
             Some(solution) => unsolved_in_value(cx, solution, next),
             None => Some(meta),
         },
+        Term::MetaIn(meta, args) => match cx.metas().lookup(meta) {
+            Some(solution) => unsolved_in_value(cx, solution, next)
+                .or_else(|| unsolved_in_terms(cx, cx.store().terms(args), next)),
+            None => Some(meta),
+        },
         // The goal of a decided hole is part of the term: a goal with an
         // unknown left in it is a hole nothing settled.
         Term::Decided(id) => {
@@ -601,7 +613,7 @@ fn unsolved_in_env(cx: &Cx, env: &Env, rec: u32) -> Option<MetaId> {
 /// The first unsolved meta in the eliminations that wait on a stuck value.
 fn unsolved_in_spine(cx: &Cx, spine: &Spine, rec: u32) -> Option<MetaId> {
     spine.iter().find_map(|elim| match elim {
-        Elim::App(args) => unsolved_in_values(cx, args, rec),
+        Elim::App(args) | Elim::Scope(args) => unsolved_in_values(cx, args, rec),
         Elim::Proj(_, _) => None,
         Elim::Match(id, env) => {
             let data = cx.store().match_data(*id)?;

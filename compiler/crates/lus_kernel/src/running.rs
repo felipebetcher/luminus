@@ -248,6 +248,7 @@ pub(crate) fn mentions<S: Terms>(
             Term::TypeCon(_)
             | Term::Ctor(_)
             | Term::Meta(_)
+            | Term::MetaIn(..)
             | Term::Sort(..)
             | Term::Pi(..)
             | Term::TupleTy(..)

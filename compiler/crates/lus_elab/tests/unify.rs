@@ -216,7 +216,7 @@ impl Run {
             .store_mut()
             .add(Term::Lam(telescope, body), Origin::CHECKER);
         let value = ok(eval(&self.cx, &Env::empty(), lam));
-        ok(self.cx.metas_mut().solve(meta, value));
+        ok(lus_core::meta::solve_with_value(&mut self.cx, meta, value));
     }
 }
 

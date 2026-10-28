@@ -179,7 +179,8 @@ pub fn cast(
     let mut run = Run { cx, levels, scope };
     let mut chained = args;
     for arg in &mut chained {
-        *arg = chain(&mut run, *arg)?;
+        let written = scopes_written(&mut run, *arg)?;
+        *arg = chain(&mut run, written)?;
     }
     cast_in(&mut run, cast, chained, origin)
 }
@@ -198,7 +199,8 @@ pub fn cong(
     let mut run = Run { cx, levels, scope };
     let mut chained = args;
     for arg in &mut chained {
-        *arg = chain(&mut run, *arg)?;
+        let written = scopes_written(&mut run, *arg)?;
+        *arg = chain(&mut run, written)?;
     }
     cong_in(&mut run, cong, chained, origin)
 }
@@ -213,7 +215,15 @@ pub fn closed_proof(
     proof: TermId,
 ) -> Result<TermId, CoreError> {
     let mut run = Run { cx, levels, scope };
-    chain(&mut run, proof)
+    let written = scopes_written(&mut run, proof)?;
+    chain(&mut run, written)
+}
+
+/// The term with each meta that reads its own scope written with the
+/// variables of that scope (`lang.md` 2.3): what a meta reads is then
+/// arguments the closing moves, as it moves those of a call.
+fn scopes_written(run: &mut Run<'_>, term: TermId) -> Core<TermId> {
+    lus_core::weaken::rename(run.cx, term, run.scope.depth, &mut Ok)
 }
 
 /// The proof with the calls of its chain closed.
@@ -347,13 +357,13 @@ fn calls_typed(
         return Ok(());
     };
     match node {
+        // An unknown is given the values of its scope as they stand: the
+        // rewrite moves them as they are.
+        Term::MetaIn(..) => Ok(()),
         Term::App(fun, args) => {
-            // A decided hole or an unknown is applied to the scope as it
-            // stands: the rewrite moves its arguments as they are.
-            if matches!(
-                run.cx.store().term(fun),
-                Some(Term::Decided(_) | Term::Meta(_))
-            ) {
+            // A decided hole is applied to the scope as it stands: the
+            // rewrite moves its arguments as they are.
+            if matches!(run.cx.store().term(fun), Some(Term::Decided(_))) {
                 return Ok(());
             }
             let args = run.cx.store().terms(args).to_vec();
@@ -1021,14 +1031,14 @@ impl Rewrite<'_> {
                 }
                 self.children(run, term, node, under, swap)
             }
-            // A hole taken stands for the whole application, and so does an
-            // unknown: what its solution names is not known yet, so it is
-            // taken whole or not at all. Its arguments read nothing taken, and
-            // only move.
-            Term::App(fun, _) => {
-                let atom = match run.cx.store().term(fun) {
-                    Some(Term::Decided(_)) => Atom::Hole(term, under),
-                    Some(Term::Meta(_)) => Atom::Meta(term, under),
+            // A hole taken stands for the whole application, and an unknown
+            // for itself with the values of its scope: what its solution
+            // names is not known yet, so it is taken whole or not at all. Its
+            // arguments read nothing taken, and only move.
+            Term::App(..) | Term::MetaIn(..) => {
+                let atom = match (node, node_head(run.cx.store(), node)) {
+                    (Term::MetaIn(..), _) => Atom::Meta(term, under),
+                    (_, Some(Term::Decided(_))) => Atom::Hole(term, under),
                     _ => return self.children(run, term, node, under, swap),
                 };
                 if swap && let Some(k) = self.index.get(&atom) {
@@ -1128,16 +1138,14 @@ fn atom_type(run: &mut Run<'_>, atom: &Atom) -> Core<Option<Value>> {
         Atom::Meta(..) => {
             let term = atom_term(run, atom, Origin::CHECKER)?;
             let store = run.cx.store();
-            let Some(Term::App(head, args)) = store.term(term) else {
-                return Ok(None);
-            };
-            let Some(Term::Meta(meta)) = store.term(head) else {
+            let Some(Term::MetaIn(meta, args)) = store.term(term) else {
                 return Ok(None);
             };
             let args = store.terms(args).to_vec();
-            let Some(ty) = run.cx.metas().ty(meta).cloned() else {
+            if run.cx.metas().ty(meta).is_none() {
                 return Ok(None);
-            };
+            }
+            let ty = lus_core::meta::closed_type(run.cx, meta)?;
             let Value::Pi(closure, _) = force(run.cx, ty)? else {
                 return Ok(None);
             };
@@ -1269,51 +1277,48 @@ fn names(cx: &Cx, term: TermId, under: u32, depth: Lvl) -> Named {
             Term::Let(_) | Term::Match(_) | Term::Fix(_) | Term::Form(_) => {
                 named.opaque = true;
             }
-            Term::App(fun, args) => match store.term(fun) {
-                Some(Term::Decided(_)) => {
-                    let Some(read) = decided_reads(cx, at).ok().flatten() else {
-                        named.opaque = true;
+            Term::App(fun, args) if matches!(store.term(fun), Some(Term::Decided(_))) => {
+                let Some(read) = decided_reads(cx, at).ok().flatten() else {
+                    named.opaque = true;
+                    continue;
+                };
+                let mut reads = BTreeSet::new();
+                for (arg, read) in store.terms(args).iter().zip(read) {
+                    if !read {
                         continue;
-                    };
-                    let mut reads = BTreeSet::new();
-                    for (arg, read) in store.terms(args).iter().zip(read) {
-                        if !read {
-                            continue;
-                        }
-                        let inner = names(cx, *arg, under, depth);
-                        reads.extend(inner.paths);
-                        for (_, more) in inner.holes {
-                            reads.extend(more);
-                        }
-                        named.opaque |= inner.opaque;
                     }
-                    named
-                        .holes
-                        .entry(Atom::Hole(at, under))
-                        .or_default()
-                        .extend(reads);
-                    continue;
-                }
-                Some(Term::Meta(_)) => {
-                    // An unknown may come to name any of its arguments.
-                    let mut reads = BTreeSet::new();
-                    for arg in store.terms(args) {
-                        let inner = names(cx, *arg, under, depth);
-                        reads.extend(inner.paths);
-                        for (_, more) in inner.holes {
-                            reads.extend(more);
-                        }
-                        named.opaque |= inner.opaque;
+                    let inner = names(cx, *arg, under, depth);
+                    reads.extend(inner.paths);
+                    for (_, more) in inner.holes {
+                        reads.extend(more);
                     }
-                    named
-                        .holes
-                        .entry(Atom::Meta(at, under))
-                        .or_default()
-                        .extend(reads);
-                    continue;
+                    named.opaque |= inner.opaque;
                 }
-                _ => {}
-            },
+                named
+                    .holes
+                    .entry(Atom::Hole(at, under))
+                    .or_default()
+                    .extend(reads);
+                continue;
+            }
+            Term::MetaIn(_, args) => {
+                // An unknown may come to name any value of its scope.
+                let mut reads = BTreeSet::new();
+                for arg in store.terms(args) {
+                    let inner = names(cx, *arg, under, depth);
+                    reads.extend(inner.paths);
+                    for (_, more) in inner.holes {
+                        reads.extend(more);
+                    }
+                    named.opaque |= inner.opaque;
+                }
+                named
+                    .holes
+                    .entry(Atom::Meta(at, under))
+                    .or_default()
+                    .extend(reads);
+                continue;
+            }
             _ => {}
         }
         let Ok(parts) = children(store, signature, node) else {
@@ -1325,4 +1330,11 @@ fn names(cx: &Cx, term: TermId, under: u32, depth: Lvl) -> Named {
         }
     }
     named
+}
+/// The head of a call, the node itself for anything else.
+fn node_head(store: &lus_core::store::TermStore, node: Term) -> Option<Term> {
+    match node {
+        Term::App(fun, _) => store.term(fun),
+        other => Some(other),
+    }
 }
