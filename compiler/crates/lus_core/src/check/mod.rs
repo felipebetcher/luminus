@@ -28,6 +28,11 @@ use nosize::SizeReason;
 
 /// What the passes inferred about a run. Each list is indexed by the id its
 /// comment names, and a pass grows it to the ids it has seen.
+///
+/// # Invariants
+///
+/// Each list is indexed by an id of the program and may be shorter than the
+/// number of ids until a pass grows it; a pass never shrinks a list.
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub struct CheckInfo {
     /// The class of each `Let`, by `LetId`, as the mark it stands for: the
@@ -63,6 +68,27 @@ pub struct CheckInfo {
 /// fact or never gets it, so it is not read again; `grows` reads one and
 /// says whether its answer grew. An answer only grows, so a round that
 /// changes something grows one answer at least, and the rounds end.
+///
+/// # Cost
+///
+/// Each round calls `settled` once per member and `grows` once per member that
+/// is not settled, so a round reads each unsettled body once. A round that
+/// changes nothing ends it. Every other round makes an answer grow, and an
+/// answer only grows, so a boolean fact per member ends in at most `members +
+/// 1` rounds: a group of `n` members may read `n` bodies `n` times, quadratic
+/// in the group in the worst case. The group is one definition or one cycle of
+/// forward declarations, so it is small where no mutual recursion is written.
+///
+/// # Invariants
+///
+/// `grows` must only add to the table, never take away, or the loop may not
+/// end. The table is not copied between rounds.
+///
+/// # Called by
+///
+/// [`crate::check::action::fill_actions`],
+/// [`crate::check::ends::fill_may_not_end`],
+/// [`crate::check::closed::Table::facts`].
 pub(crate) fn close_over_group<T, E>(
     table: &mut T,
     members: usize,
@@ -159,6 +185,10 @@ pub enum CheckCode {
 
 impl CheckCode {
     /// The number of the code, as `lang.md` section 8 and `lus_diag` have it.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match` on the code.
     pub fn number(self) -> u16 {
         match self {
             CheckCode::MarkMissing | CheckCode::ChosenOnNoDefinition => 2018,
@@ -213,6 +243,12 @@ pub enum Datum {
 /// An error of a pass. `data` is what `lang.md` section 8 says the code
 /// shows, by key, in the order it is to be shown; `related` is other places
 /// the message points at, each with what it is.
+///
+/// # Invariants
+///
+/// `data` is in the order the diagnostic shows it. An error built with
+/// [`CheckError::new`] has no data, no related place, no note, and neither
+/// `scope` nor `under`; the builders below add one each.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct CheckError {
     /// Where the error stands.
@@ -238,6 +274,11 @@ pub struct CheckError {
 
 impl CheckError {
     /// An error with nothing to show yet.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it builds six empty vectors and options, and allocates
+    /// nothing.
     pub fn new(origin: Origin, code: CheckCode) -> CheckError {
         CheckError {
             origin,

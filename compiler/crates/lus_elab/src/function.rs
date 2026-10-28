@@ -1050,6 +1050,11 @@ fn before_the_type(ctx: &mut Ctx, prefix: &Prefix) -> Elab<()> {
 /// fits a type of class `*`, `tracked` fits a type of class `1` and a
 /// `0 type` whose fields may be used once, and `*` fits no type but `Type`
 /// and `type`. A type of a class not known takes `1` and `tracked`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::check_written` checks this again: the mark before a
+/// binder's type against the class of the type (`lang.md` 1.2).
 pub fn mark_on(ctx: &mut Ctx, prefix: &Prefix, ty: &Value, class: Class4) -> Elab<Written> {
     let Some((mark, at)) = prefix.mark else {
         return Ok(Written::None);

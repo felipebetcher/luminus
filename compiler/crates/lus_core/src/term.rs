@@ -10,6 +10,13 @@ use crate::integer::IntegerType;
 
 /// A run of neighbours in one side vector of the store. It is four bytes for
 /// the first and four for the count, and the type says what it points at.
+///
+/// # Invariants
+///
+/// `start` and `len` index one side vector of the store, the one `T` names: a
+/// reader gives the slice `start..start + len` of it, and an empty slice when
+/// the run lies outside. A run stays valid until the store is rewound below
+/// its end. It is `Copy` whatever `T` is.
 pub struct Range<T> {
     /// The index of the first one.
     pub start: u32,
@@ -20,6 +27,10 @@ pub struct Range<T> {
 
 impl<T> Range<T> {
     /// The run of `len` neighbours that begins at `start`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn new(start: u32, len: u32) -> Self {
         Range {
             start,
@@ -240,6 +251,14 @@ pub const CELL_FRAME: u32 = 2;
 impl Form {
     /// True for a form that makes or takes a token, and so gives a new
     /// value each time it stands (rule 6 of `lang.md` 1.3).
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one match on the form.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::action::path_type`, `crate::check::action::runs`.
     pub fn acts(self) -> bool {
         matches!(
             self,
@@ -253,6 +272,12 @@ impl Form {
 /// The goal is a closed type, so the term stands wherever it is put. A hole
 /// that stood under locals is decided as a function of them: the goal is then
 /// the `Pi` over those locals and the term is applied to them.
+///
+/// # Invariants
+///
+/// `goal` is closed, so the term stands under any context. `hypotheses` is empty
+/// and `certificate` is `None` until the checker decides the hole; the
+/// hypotheses are in the order the certificate numbers them.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct DecidedData {
     /// What the hole proves, closed.
@@ -288,6 +313,10 @@ pub enum SortClass {
 impl SortClass {
     /// How the class is written in front of `Type`. Bare `Type` writes
     /// nothing.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a match on the class.
     pub fn as_str(self) -> &'static str {
         match self {
             SortClass::Any => "",
@@ -331,6 +360,10 @@ pub enum Written {
 impl Written {
     /// The written mark that stands for a mark inferred on a binder, which is
     /// what binders carry until marks live on types alone.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a match on the mark.
     pub fn from_mark(mark: Mark) -> Written {
         match mark {
             Mark::Erased => Written::Ghost,
@@ -342,6 +375,10 @@ impl Written {
 
     /// The mark a binder with this written mark counts at, the inverse of
     /// `from_mark`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a match on the written mark.
     pub fn to_mark(self) -> Mark {
         match self {
             Written::Ghost => Mark::Erased,
@@ -371,6 +408,12 @@ pub enum Role {
 
 /// One binder of a telescope. In a telescope the type of binder `i` is under
 /// binders `0..i`.
+///
+/// # Invariants
+///
+/// In a telescope the `ty` of binder `i` stands under binders `0..i`, and
+/// `default` stands under the same binders as `ty`. Conversion reads `ty`,
+/// `written` and `implicit` and ignores `role` and `default`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Binder {
     /// The name, for printing only.
@@ -394,6 +437,10 @@ pub struct Binder {
 impl Binder {
     /// A binder with nothing written but its mark and whether it is implicit:
     /// no key and no default. Its role follows from `implicit`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn new(name: Name, ty: TermId, written: Written, implicit: bool) -> Binder {
         Binder {
             name,
@@ -412,6 +459,11 @@ impl Binder {
 
     /// The same binder with another type, everything else kept: what a binder
     /// becomes when its type is written again in another scope.
+    ///
+    /// # Invariants
+    ///
+    /// Keeps `default` as it was: the caller writes the default again when the
+    /// binder moves to another scope, as [`Binder::with_default`] does.
     pub fn with_ty(self, ty: TermId) -> Binder {
         Binder { ty, ..self }
     }
@@ -425,12 +477,20 @@ impl Binder {
 
     /// The mark the passes count this binder at, read off what is written.
     /// Every pass reads it here until each counts by the class of the type.
+    ///
+    /// # Called by
+    ///
+    /// `crate::eval::take_branch`, `lus_elab::lambda::binders`.
     pub fn mark_shim(&self) -> Mark {
         self.written.to_mark()
     }
 }
 
 /// The parts of a `Let`. They sit aside so that `Term` stays at sixteen bytes.
+///
+/// # Invariants
+///
+/// `value` stands in the context of the `Let`, and `body` under the binding.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct LetData {
     /// The name, for printing only.
@@ -448,6 +508,12 @@ pub struct LetData {
 /// A `match`. It is one level deep and its motive is written out.
 /// It is the match of Agda's internal syntax and not an eliminator, so the
 /// motive has one binder only.
+///
+/// # Invariants
+///
+/// `branches` holds only the constructors that can fit, in declaration order.
+/// `motive` stands under one binder, the scrutinee. When `type_con` is `None`
+/// the scrutinee is a tuple and there is one branch.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct MatchData {
     /// What is taken apart.
@@ -468,6 +534,11 @@ pub struct MatchData {
 }
 
 /// One branch of a `match`.
+///
+/// # Invariants
+///
+/// `body` stands under every field of the constructor in order, then under every
+/// hypothesis of `hypotheses`.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct BranchData {
     /// The constructor this branch takes. `None` for the tuple branch.
@@ -496,6 +567,11 @@ pub enum FixKind {
 }
 
 /// A local function that may call itself.
+///
+/// # Invariants
+///
+/// `body` stands under the binders of `telescope` and then under the function
+/// itself, which is index 0.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct FixData {
     /// The name it calls itself by, for printing only.

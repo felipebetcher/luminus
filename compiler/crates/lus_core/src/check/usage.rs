@@ -111,6 +111,14 @@ pub struct UsageError {
 impl UsageError {
     /// The name this error is about when it is a mention of an erased
     /// definition, whose cause the error shows (`lang.md` 1.2).
+    ///
+    /// # Cost
+    ///
+    /// One scan of the data of the error, linear in the few entries it shows.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::erased::with_cause`.
     pub fn erased_definition(&self) -> Option<GlobalId> {
         if self.kind != Some(ErasedKind::ErasedDefinition) {
             return None;
@@ -188,6 +196,48 @@ const FACT_FIELDS: u32 = 3;
 /// and `loop_marks` from the classes it finds, growing both to the ids it
 /// meets. The errors come in the order of the walk; the driver sorts them by
 /// span.
+///
+/// # Cost
+///
+/// One walk of the body with `crate::check::usage::Walk::count`, then one pass
+/// of `crate::check::atomic::check` over it. The walk visits each node once,
+/// and each node pays for more than the visit:
+///
+/// - A call types its callee with [`type_of_at`] and evaluates every argument
+///   whole with `eval_at` before it counts that argument, which evaluates its
+///   own arguments again; a call nested `d` deep in arguments is evaluated `d`
+///   times.
+/// - A binding evaluates its type and its value whole, unless the value is a
+///   call that gives a new value, and walks the value with
+///   `binds_a_new_value`; when the binding is held at `0` it walks it again
+///   with `runtime_may_not_end_at`.
+/// - A term at scale `0` is not counted, and is read three times instead: for
+///   what may not end, for a lambda that captures a fact, and for a call that
+///   is no term.
+/// - Each variable that leaves scope is checked leaf by leaf: its slot, tree
+///   included, is cloned and every leaf of the tree is walked, with a class
+///   walk of each field type.
+/// - A lambda, a local function, a loop and each branch of a `match` count
+///   their body apart. They take the tree of every variable in scope and merge
+///   it back with [`crate::check::count::Tree::times`] and
+///   [`crate::check::count::Tree::combine`] once per variable in scope, so such
+///   a body costs the number of variables in scope as well as its own size. A
+///   `match` of `b` branches in a scope of `w` variables costs `b * w`
+///   combines, and each hypothesis of a branch clones the whole [`Locals`].
+/// - A lambda also reads its whole body with `mentions_outside` for the facts
+///   it captures, so lambdas nested to depth `d` read the innermost body `d`
+///   times.
+///
+/// The cost is therefore not linear in the size of the body: it is the size
+/// times the variables in scope at the places that join trees, plus the nesting
+/// terms above. A term nested past [`MAX_DEPTH`] is `TooDeep`.
+///
+/// # Invariants
+///
+/// Never changes a term; the types it asks of [`type_of_at`] write nodes to the
+/// store. Writes `let_marks` and `loop_marks` of `info`, growing them to the
+/// ids it meets. No variable is left in scope or in the program when it
+/// returns.
 pub fn check_body(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -201,6 +251,23 @@ pub fn check_body(
 /// declared type too: the type says whether the function is tracked, and at
 /// which class its result is held (`lang.md` 1.2). A global with no body
 /// has nothing to count, and only its type is read: [`check_declared`].
+///
+/// # Cost
+///
+/// For a global with a body, one [`check_body`] on it, whose cost is above; the
+/// declared type is evaluated once with `eval_at`. For a global with no body,
+/// it opens the telescope of the declared type once with
+/// `crate::check::usage::Walk::open_telescope` and reads the result as an
+/// erased position: linear in the binders and the type.
+///
+/// # Mirrors
+///
+/// `lus_kernel::marks::check_marks` checks this again: the uses of every binder
+/// counted against the class it is held at (`lang.md` 1.1).
+///
+/// # Called by
+///
+/// [`crate::check::erased::check_group`].
 pub fn check_global(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -254,6 +321,17 @@ fn check_declared(
 /// LUS4028 in the body of an erased definition. Nothing of it is counted,
 /// but a lambda in it is a function value, and a lemma may give one: it
 /// captures no fact that is not objective there either (`lang.md` 2.5).
+///
+/// # Cost
+///
+/// One walk of the body with `crate::check::usage::Walk::facts_in`, which goes
+/// under every binder with its type and reads each lambda and local function
+/// once with `mentions_outside`; nothing is counted. Lambdas nested to depth
+/// `d` read the innermost body `d` times.
+///
+/// # Called by
+///
+/// [`crate::check::erased::check_group`].
 pub fn captures_in_erased(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -880,6 +958,11 @@ impl<'a> Walk<'a> {
     /// A use of what the cell of a local gives: by a field, and of the
     /// frame mark by the end of the cell only (`lang.md` 2.10). Anything
     /// else is LUS4001, reported here, and counted as the use it is.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::forms::frame_mark_ends` checks this again: the frame mark
+    /// of a cell is used once, by the end of the cell only (`lang.md` 2.10).
     fn cell_use(&mut self, path: &Path, level: Lvl) {
         let is_cell = self
             .slots
@@ -1698,6 +1781,15 @@ impl<'a> Walk<'a> {
     /// class of its type is `1` or `tracked`, the value used once that the
     /// value returns is dropped, which is the error of `lang.md` 1.1 at the
     /// binding (`lang.md` 2.7).
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::held::bindings_of_main` checks this again: the tokens main
+    /// holds from its first statement (`lang.md` 4.2).
+    /// `lus_kernel::typing::binding_scale` checks this again: the scale a
+    /// binding's value is counted at (`lang.md` 2.7).
+    /// `lus_kernel::typing::binding_scale_in` checks this again: the scale a
+    /// binding's value is counted at, in a tracked position (`lang.md` 2.7).
     fn binding(
         &mut self,
         id: LetId,
@@ -2050,6 +2142,11 @@ impl<'a> Walk<'a> {
     /// `Mask(invariant.first, .Top)`, a `Blocking`, the access to a cell of
     /// static memory, or a tuple of nothing else: what a call that gives one
     /// back gives (`lang.md` 4.2 and 4.8).
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::held::may_leave` checks this again: the tokens main may
+    /// leave at its closing brace (`lang.md` 4.2).
     fn is_first_root(&mut self, base: &Value, ty: &Value, rec: u32) -> Result<bool, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);

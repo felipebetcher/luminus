@@ -70,6 +70,10 @@ enum Answer {
 
 impl Class4 {
     /// The answer that is this class.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn of(class: Class) -> Class4 {
         match class {
             Class::Tracked => Class4::Tracked,
@@ -112,6 +116,16 @@ impl Class4 {
     /// the program when a part is, and used once when a part is (`lang.md`
     /// 2.4). So `1` is above every class, and `*` beside `tracked` gives
     /// `1`. A part not known leaves its answer open.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Mirrors
+    ///
+    /// [`lus_core::class::Class4::join`], the class of a whole made of two
+    /// parts, `lang.md` 2.4. The kernel keeps two more answers than the core
+    /// does, so its table has cases the core's has not.
     pub fn join(self, other: Class4) -> Class4 {
         let (in_program, used_once) = self.answers();
         let (other_in_program, other_used_once) = other.answers();
@@ -131,6 +145,15 @@ impl Class4 {
     /// The class a use is counted at: what is not known counts as `1`, and
     /// as `tracked` when it is not in the program whatever it is (`lang.md`
     /// 1.3, rule 2).
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Mirrors
+    ///
+    /// [`lus_core::class::Class4::counts_as`], the class a use is counted at
+    /// when the class is not known, rule 2 of `lang.md` 1.3.
     pub fn counted(self) -> Class {
         match self {
             Class4::Zero => Class::Zero,
@@ -142,6 +165,10 @@ impl Class4 {
 
     /// The class when it is known: the rules give it whatever the type
     /// variables stand for (`lang.md` 1.3, rule 2).
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn known(self) -> Option<Class> {
         match self {
             Class4::Zero => Some(Class::Zero),
@@ -156,6 +183,12 @@ impl Class4 {
     /// the rules give that it is used once whatever its type variables stand
     /// for. Its class is known to be `1` or `tracked`, or a field of it is
     /// of such a type and its own class is not known.
+    ///
+    /// # Mirrors
+    ///
+    /// [`lus_core::class::known_class_of`], the class a type has with no
+    /// variable deciding it, which is what "known to be used once" reads,
+    /// `lang.md` 1.2 and rule 2 of 1.3.
     pub fn known_once(self) -> bool {
         self.answers().1 == Answer::Yes
     }
@@ -172,6 +205,20 @@ impl Class4 {
 /// held at its own class. In a value held `tracked` nothing is in the
 /// program: a `*` field is only mentioned, and a `1` field is held `tracked`
 /// in its turn. Every field of an erased value is erased.
+///
+/// # Cost
+///
+/// Constant time: one case of a table.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::count::held_in`], the table of `lang.md` 2.4.
+///
+/// # Called by
+///
+/// `crate::atomic::Walk::call`, `crate::marks::Walk::holds`,
+/// `crate::marks::Walk::count_term`, `crate::marks::Walk::held_by`,
+/// [`crate::typing::binding_scale_in`].
 pub fn held(whole: Class, field: Class) -> Class {
     match (whole, field) {
         (Class::Zero, _) | (_, Class::Zero) => Class::Zero,
@@ -187,6 +234,20 @@ pub fn held(whole: Class, field: Class) -> Class {
 /// those of class `0`, and `Type` every type. A class not known is a member
 /// by the class it counts as, and the type that stands for it is checked
 /// where that type is given.
+///
+/// # Cost
+///
+/// Constant time: one case of a table.
+///
+/// # Mirrors
+///
+/// [`lus_core::class::fits`], membership of a type in a sort of a class, rule 2
+/// of `lang.md` 1.3. The kernel has two more answers than the core, and places
+/// them in the sorts of the classes they count as; the core has neither.
+///
+/// # Called by
+///
+/// `crate::typing::class_fits_step`.
 pub fn fits(class: Class4, sort: SortClass) -> bool {
     match sort {
         SortClass::Any => true,
@@ -295,6 +356,22 @@ fn of_mark<S: Terms>(
 /// value, `tracked T` owns it out of the program where `T` is used once,
 /// `1 T` uses it once, and with nothing written the binder has the class of
 /// its type.
+///
+/// # Cost
+///
+/// Reads the mark first. A mark of `0` or `1` is constant. A mark of `tracked`
+/// is one [`class_of`] of `ty`, and a second one, [`class_held`], when the type
+/// is of class `0`. With no mark it is one [`class_of`]. Its cost is that of
+/// the walk of `ty` there.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::typing::class_at`], the class a binder is declared of
+/// from its mark and its type, `lang.md` 1.2.
+///
+/// # Called by
+///
+/// [`counting`].
 pub fn declared<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -310,6 +387,21 @@ pub fn declared<S: Terms>(
 /// The class a binder whose type is `ty` counts at, under what is written at
 /// the head of its type (`lang.md` 1.2): the class it is declared of, where
 /// a class not known counts as rule 2 of 1.3 says.
+///
+/// # Cost
+///
+/// One [`declared`], so one or two reads of the type by [`class_of`].
+///
+/// # Mirrors
+///
+/// [`lus_core::check::typing::class_at`], the class a binder counts at,
+/// `lang.md` 1.2; a class not known counts as rule 2 of 1.3 says.
+///
+/// # Called by
+///
+/// [`crate::action::is_term`], `crate::atomic::Walk::passes_opened`,
+/// `crate::atomic::Walk::gives_cells`, `crate::atomic::Walk::gives_in`,
+/// `crate::atomic::Walk::open_state`, `crate::atomic::Walk::looped`.
 pub fn counting<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -323,6 +415,23 @@ pub fn counting<S: Terms>(
 /// (`lang.md` 2.4). Inside a value held `tracked` a field of a `0 type` has
 /// the class its own fields give: the mark before `type` only sets the class
 /// of a binder that writes nothing.
+///
+/// # Cost
+///
+/// One read of the class of `ty`: [`class_held`] when `whole` is `tracked` and
+/// nothing is written, else the cost of [`declared`]. Then a table lookup in
+/// [`held`].
+///
+/// # Mirrors
+///
+/// [`lus_core::check::typing::held_at`], the class a field is held at inside a
+/// value held at the class of its holder, `lang.md` 2.4.
+///
+/// # Called by
+///
+/// `crate::atomic::Walk::walk_term`, `crate::atomic::Walk::built`,
+/// `crate::forms::record_of`, `crate::marks::Walk::held_by`,
+/// `crate::marks::Walk::open_branch`, `crate::marks::Walk::open_fields`.
 pub fn field_held<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -352,6 +461,24 @@ pub fn acts(class: Class4) -> bool {
 /// the type says already is no error of the core, and the only mark a type
 /// cannot have is `1 T` on a type that is not in the program: `T` has to be
 /// of class `*` or `1` there. `tracked T` and `0 T` fit every type.
+///
+/// # Cost
+///
+/// Constant, but for the mark `1`, which reads the class of `ty` with one
+/// [`class_of`].
+///
+/// # Mirrors
+///
+/// `lus_elab::function::mark_on`, the mark in front of a binder's type against
+/// the class of the type, `lang.md` 1.2. The elaborator reads the type before
+/// substitution and refuses the once mark on a type known to be used once; the
+/// kernel reads instances too, so it has to accept that mark on a type whose
+/// class is once at an instance.
+///
+/// # Called by
+///
+/// `crate::typing::open_binder`, `crate::typing::app_type`,
+/// `crate::typing::let_body`.
 pub fn check_written<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -378,6 +505,36 @@ pub fn check_written<S: Terms>(
 /// locals and nothing else of `cx`, so the last answer is kept with the type
 /// and the context it was found for: a call asks it of the type of an
 /// argument to count the argument, and again to read the value given.
+///
+/// # Cost
+///
+/// Reads the type by its head: one `whnf` per node it reaches, going down tuple
+/// fields, the binders and the result of a function type, the element of an
+/// array and the arguments of a type former. The class formula of a former is
+/// computed once and kept in `kernel.formulas`; each use of it reads the class
+/// of the arguments the formula names. A `match` that does not reduce is read
+/// branch by branch, and a branch that holds the same `match` again is read a
+/// second time. A call of a definition declared to give a `0 Type` or a `*
+/// Type` is not unfolded. The last answer is kept by the identity of the type
+/// and of the list of locals, so asking again for the same type in the same
+/// locals is constant, but asking for two types in turn reads each one every
+/// time.
+///
+/// # Invariants
+///
+/// Reads the types of the locals of `cx` and nothing else of it. Keeps one
+/// answer in `kernel.last_class`, and replaces it on every miss.
+///
+/// # Mirrors
+///
+/// [`lus_core::class::class_of`], the class of a type, rule 2 of `lang.md` 1.3
+/// and 2.4. The core gives five answers where the kernel gives seven.
+///
+/// # Called by
+///
+/// `crate::action::holds_action`, [`crate::cells::array_type`],
+/// `crate::cells::named_at`, `crate::cells::held_by_name_at`,
+/// `crate::cells::given_values`, [`crate::formation::Walk::read_type`].
 pub fn class_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -396,6 +553,22 @@ pub fn class_of<S: Terms>(
 
 /// The class of the type `ty` as a value held `tracked` reads it (`lang.md`
 /// 2.4): a `0 type` in it has the class its fields give.
+///
+/// # Cost
+///
+/// As [`class_of`], with every `0 type` read by its fields, so it walks the
+/// fields of such a type that [`class_of`] takes as `0` at once. It keeps no
+/// answer: each call walks. The formulas it uses are kept apart from those of
+/// [`class_of`], by former and by this reading.
+///
+/// # Mirrors
+///
+/// [`lus_core::class::class_held_tracked`], the class of a type as a value held
+/// without a position in the program reads it, `lang.md` 2.4.
+///
+/// # Called by
+///
+/// [`of_mark`], [`field_held`].
 pub fn class_held<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -471,6 +644,25 @@ fn is_sort<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Ref
 /// such a result counts as `1`, and `0 function` is how that function is
 /// erased. `None` for a type that is no function type and whose class is not
 /// known.
+///
+/// # Cost
+///
+/// Walks the chain of curried function types once. For each one it takes the
+/// `whnf`, reads the class of every binder (one [`class_of`] each, until one is
+/// known to be used once), opens the binders again, which evaluates each binder
+/// type a second time, and takes the `whnf` of the result to see whether it is
+/// a sort. At the end it reads the class of the last result. So it is linear in
+/// the number of curried binders, each with the cost of a [`class_of`] on its
+/// type. Nothing is kept.
+///
+/// # Mirrors
+///
+/// `lus_core::check::erased::by_type`, the kind of a definition by its type,
+/// `lang.md` 1.2 and 2.5.
+///
+/// # Called by
+///
+/// [`crate::action::kind_of`], `crate::marks::Walk::global`.
 pub fn kind_by_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -486,6 +678,19 @@ pub fn kind_by_type<S: Terms>(
 /// (`lang.md` 1.2, 2.5): `Some(true)` when it is, `Some(false)` when it runs
 /// or is tracked, and `None` when the class of what it finally gives is not
 /// known.
+///
+/// # Cost
+///
+/// As [`kind_by_type`]: it is the same walk, read as a yes or a no.
+///
+/// # Mirrors
+///
+/// `lus_core::check::erased::erased_by_type`, whether the type of a
+/// definition makes it erased, `lang.md` 1.2 and 2.5.
+///
+/// # Called by
+///
+/// `crate::marks::Walk::mention`.
 pub fn erased_by_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -498,6 +703,26 @@ pub fn erased_by_type<S: Terms>(
 
 /// The kind of the function type `ty`, whose variables are the locals of
 /// `cx` (`lang.md` 1.2, 2.5); `None` when `ty` is no function type.
+///
+/// # Cost
+///
+/// One `whnf` of `ty`, then the kind of the one function type: it opens the
+/// binders and the result (evaluating each binder type), takes the `whnf` of
+/// the result, and then reads the class of each binder with [`class_of`], which
+/// evaluates each binder type a second time, and of the result once. Linear in
+/// the binders of the one function type, and the cost of the class reads on
+/// them. Nothing is kept.
+///
+/// # Mirrors
+///
+/// `lus_core::check::erased::by_type`, the kind of a function type, `lang.md`
+/// 1.2 and 2.5.
+///
+/// # Called by
+///
+/// [`crate::action::loop_acts_by_type`], `crate::action::held_at_zero`,
+/// [`crate::action::is_term`], `crate::atomic::Walk::head`,
+/// [`kind_of_global`], [`crate::formation::Walk::function`].
 pub fn kind_of_function<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -514,6 +739,27 @@ pub fn kind_of_function<S: Terms>(
 
 /// The kind of the type of the global `id`, as [`kind_of_function`] finds
 /// it. The type is closed, so the kind is found once, in the empty context.
+///
+/// # Cost
+///
+/// Constant after the first call for a global: the answer is kept in
+/// `kernel.function_kinds` by global. The first call evaluates the declared
+/// type and runs [`kind_of_function`] on it once.
+///
+/// # Invariants
+///
+/// The type of a global is closed, so the kind is the same in every context and
+/// the table is never cleared by a check.
+///
+/// # Mirrors
+///
+/// `lus_core::check::erased::by_type`, the kind of a declared function,
+/// `lang.md` 1.2 and 2.5.
+///
+/// # Called by
+///
+/// [`crate::action::is_term`], `crate::cells::given_values`,
+/// `crate::typing::app_type`.
 pub fn kind_of_global<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
@@ -534,6 +780,21 @@ pub fn kind_of_global<S: Terms>(
 /// True when the function type `ty`, written `0 function`, would be erased
 /// with nothing written: the mark says what the result says already
 /// (`lang.md` 1.2).
+///
+/// # Cost
+///
+/// One `whnf` of `ty`, and for a `0 function` one [`kind_of_function`]-like
+/// read of the function type: it opens the binders and the result, reads the
+/// class of each binder and of the result, with the same cost.
+///
+/// # Mirrors
+///
+/// `lus_core::check::erased::says_nothing`, where a function marked erased
+/// that its result already erases is refused, `lang.md` 1.2.
+///
+/// # Called by
+///
+/// `crate::typing::zero_function`.
 pub fn erased_unwritten<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -551,6 +812,19 @@ pub fn erased_unwritten<S: Terms>(
 /// of a type known to be used once (rule 6 of `lang.md` 1.3): a
 /// function of that type takes or gives a value used once. False for a type
 /// that is no function type.
+///
+/// # Cost
+///
+/// One [`takes_or_gives_once_in`] in the empty context.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::action::acts_by_type`], whether a function of the type
+/// takes or gives a value used once, rule 6 of `lang.md` 1.3.
+///
+/// # Called by
+///
+/// `crate::action::acts_by_type`, [`crate::action::loop_acts_by_type`].
 pub fn takes_or_gives_once<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -560,6 +834,25 @@ pub fn takes_or_gives_once<S: Terms>(
 
 /// [`takes_or_gives_once`] for a function type whose variables are the
 /// locals of `cx`.
+///
+/// # Cost
+///
+/// One `whnf` of `ty`. Then it reads the class of each binder, stopping at the
+/// first that is known to be used once, and, when none is, opens the binders
+/// again (evaluating each binder type a second time) and reads the class of the
+/// result. Linear in the binders of that one function type; the curried
+/// function types after the first are not walked.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::action::acts_by_type`], the same question for a type
+/// under variables, rule 6 of `lang.md` 1.3. The core walks every curried
+/// function type; this reads the first one only.
+///
+/// # Called by
+///
+/// [`crate::action::acts_through`], [`crate::action::is_term`],
+/// [`takes_or_gives_once`], [`crate::formation::Walk::function`].
 pub fn takes_or_gives_once_in<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -583,6 +876,22 @@ pub fn takes_or_gives_once_in<S: Terms>(
 /// function type that runs, or a tuple type, a `type` or an array with a
 /// field in the program whose type holds one (`lang.md` 2.5, rule 6 of 1.3).
 /// A type variable holds none.
+///
+/// # Cost
+///
+/// One [`crate::formation::Walk::read`] of the type under the judgment that no
+/// code is held. It walks the type and stops at the first part that holds some;
+/// the number of types it reads is bounded by a fixed limit, after which it
+/// refuses.
+///
+/// # Mirrors
+///
+/// [`lus_core::class::holds_code_address`], whether a value of the type may
+/// hold a code address, `lang.md` 2.5 and rule 6 of 1.3.
+///
+/// # Called by
+///
+/// [`crate::action::is_term`].
 pub fn holds_code<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -594,6 +903,17 @@ pub fn holds_code<S: Terms>(
 /// True when a value of the type `ty` may hold an action by its type: `ty`
 /// is a function type that runs or is tracked and takes or gives a value
 /// used once, or has such a field in the program (rule 6 of `lang.md` 1.3).
+///
+/// # Cost
+///
+/// One [`crate::formation::Walk::read`] of the type under the judgment that no
+/// action is held. It walks the type and stops at the first part that holds
+/// one; the number of types it reads is bounded by a fixed limit, after which
+/// it refuses.
+///
+/// # Called by
+///
+/// `crate::action::holds_action`.
 pub fn may_hold_action<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -605,6 +925,18 @@ pub fn may_hold_action<S: Terms>(
 /// Goes under the binders of a telescope: each is a local of its type, a
 /// variable of the next level. It gives the context with them in scope and
 /// their variables.
+///
+/// # Cost
+///
+/// Linear in the binders of the telescope: one evaluation of each binder type
+/// and one more local pushed on the context. The context shares its list of
+/// locals with the one it came from, so a push does not copy it.
+///
+/// # Called by
+///
+/// `crate::atomic::Walk::passes_opened`,
+/// `crate::atomic::Walk::gives_cells`, `crate::atomic::Walk::gives_in`,
+/// [`by_type`], [`takes_or_gives_once_in`], [`check_declared`].
 pub fn open_binders<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -635,6 +967,20 @@ pub(crate) type Waiting = (MatchId, Vec<(Context, Value)>);
 /// that looks at a type reads such a `match` branch by branch (`lang.md`
 /// 3.6, 3.8). `None` for any other type, and where the type of what the
 /// `match` takes apart is not read.
+///
+/// # Cost
+///
+/// Reads the type of what the `match` takes apart by walking its spine: one
+/// `whnf` per elimination, and an application or a projection of the value for
+/// each. Then it opens each branch, its fields and its hypotheses, and
+/// evaluates the body of every branch and of the catch-all. So it is linear in
+/// the spine plus, over the branches, the fields and the size of what the body
+/// evaluates to. Nothing is kept: the next call for the same type does it
+/// again.
+///
+/// # Called by
+///
+/// [`crate::formation::Walk::read_type`].
 pub(crate) fn waiting_match<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -669,6 +1015,24 @@ pub(crate) fn waiting_match<S: Terms>(
 /// class not known, which counts as used once. A field of class `0` is no
 /// field in the program, so a `* type` whose fields give the class `0` is
 /// accepted.
+///
+/// # Cost
+///
+/// Constant for a type former that does not declare class `*`. For one that
+/// does, it opens the parameters and then, for each field of each constructor,
+/// evaluates the type of the field and builds its class formula (a walk of the
+/// field type, like [`class_of`]) and evaluates it with the parameters as
+/// variables. So it is one walk of every field type of the former, once per
+/// check of the former.
+///
+/// # Mirrors
+///
+/// `lus_elab::inductive::declared_class`, the class written before the keyword
+/// of a type former against the structural one, `lang.md` 2.4.
+///
+/// # Called by
+///
+/// `crate::typing::check_type_con_parts`.
 pub fn check_declared<S: Terms>(kernel: &mut Kernel<'_, S>, id: TypeConId) -> Result<(), Refusal> {
     let Some(decl) = kernel.signature.type_con(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));

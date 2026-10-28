@@ -20,6 +20,18 @@ use crate::ids::{Ix, TermId};
 use crate::term::Term;
 
 /// A copy of `term` that stands under `by` more binders than `term` does.
+///
+/// # Cost
+///
+/// Free when `by` is 0. Otherwise one [`rename`] walk: it visits every node
+/// of `term` as a tree, a node shared in the store once per place it is
+/// read from, and adds one node to the store per node that changes. There
+/// is no memo table.
+///
+/// # Called by
+///
+/// `lus_elab::loops::value_first`, `lus_elab::matching::hypotheses_at`,
+/// `lus_elab::memory::Write::here`, `lus_elab::cases::rebind`.
 pub fn weaken(cx: &mut Cx, term: TermId, by: u32) -> Result<TermId, CoreError> {
     if by == 0 {
         return Ok(term);
@@ -37,6 +49,18 @@ pub fn weaken(cx: &mut Cx, term: TermId, by: u32) -> Result<TermId, CoreError> {
 /// renamed as `map` says, by its index as the term sees it. A variable of a
 /// binder inside the term stays. It is what moving a term onto other
 /// binders comes to, with nothing evaluated on the way.
+///
+/// # Cost
+///
+/// Walks the whole of `term` once as a tree: a node shared in the store is
+/// visited once per place it is read from, with no memo table. Calls `map`
+/// once per occurrence of a variable of the outer scope, and adds to the
+/// store one node per node that changes, through [`map_children`]. A
+/// subterm with nothing renamed is given back as it was, without a new node.
+///
+/// # Called by
+///
+/// [`weaken`].
 pub fn rename(
     cx: &mut Cx,
     term: TermId,

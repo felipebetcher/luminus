@@ -211,6 +211,14 @@ impl FlexHandler for NoSolving {
 /// comparison read stands: the solutions, the nodes of the store, the local
 /// definitions in force and the module whose constructors are seen. A
 /// level never makes two values differ, so the levels are not read.
+///
+/// # Invariants
+///
+/// `pairs` holds only pairs found apart under `under`: when what a comparison
+/// reads has changed since (the solutions, the store, the definitions in force,
+/// the module), the next [`note_apart`] empties `pairs` before it adds one,
+/// and [`known_apart`] answers `false` for every pair until then. The table
+/// only grows between two such changes.
 #[derive(Default)]
 pub struct Apart {
     under: Option<ApartUnder>,
@@ -243,6 +251,23 @@ impl ApartUnder {
 /// running out of depth is an error. Two values found apart are kept as
 /// written, so the next reading of the same goal does not compare them
 /// again.
+///
+/// # Cost
+///
+/// Quotes both values in `Folded` mode on every call, a whole-value
+/// [`crate::quote::quote`] each (each memoised in [`crate::quote::Quoted`]
+/// only for a value that has an identity), then one table lookup. If the pair
+/// is not known apart it runs one [`convert`] in `Full` mode with
+/// [`NoSolving`], and on an answer that is not `Equal` adds the pair to the
+/// table. So a call that finds the pair known apart costs two quotes and no
+/// comparison, and a call on a new pair costs two quotes and one comparison.
+/// The arithmetic translation asks it, argument by argument, of each unknown
+/// it names against every unknown it named before, so a reading of `n`
+/// unknowns calls it up to `n` squared times and quotes twice each time.
+///
+/// # Called by
+///
+/// `crate::arith::translate::Translation::convertible`.
 pub fn converts_unsolved(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -307,6 +332,22 @@ fn note_apart(cx: &Cx, depth: Lvl, left: TermId, right: TermId) {
 /// nothing. The cycle is looked for once at the end of the run, so conversion
 /// never fails on a level. `flex` is asked about every unsolved metavariable;
 /// pass [`NoSolving`] to compare without solving anything.
+///
+/// # Cost
+///
+/// One [`convert_at`] from depth 0 of the recursion: see there for what it
+/// walks.
+///
+/// # Mirrors
+///
+/// `lus_kernel::conv::conv` checks this again: definitional equality of two
+/// values, eta for functions and none for tuples (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`converts_unsolved`], `lus_elab::unify::Unifier::unify`,
+/// `lus_elab::call::converts_as_is`, `lus_elab::block::agreed`,
+/// `lus_elab::holes::Decide::proves_at`.
 pub fn convert(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -319,6 +360,35 @@ pub fn convert(
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// One traversal of the two values at once, forcing each node as it is reached
+/// ([`force_borrowed`]) and going under binders by opening closures over fresh
+/// variables. Linear in the size of the two values when the heads agree and
+/// nothing needs unfolding. A pair of glued calls of one head is compared up to
+/// three ways: a speculative walk of the spines with nothing unfolded (`Rigid`,
+/// which starts no speculation of its own), then in `Full` mode a second walk
+/// of the arguments when no unknown is among them, then the two unfolded by one
+/// side at a time and compared again. Down a path of nested calls of the same
+/// head the speculative walk re-reads the arguments once per level, so the work
+/// is bounded by twice the comparison of the unfolded forms, plus that
+/// re-reading. Every place of a spine, a telescope or the branches of a `match`
+/// is looked at before the answer is given (`Different` wins over `Stuck`). A
+/// comparison that meets an unsolved meta calls the handler `flex` once; a
+/// `Sort` against a `Sort` is added to a pending list that goes to `levels` in
+/// one pass only on `Equal`. The `Different` answer copies the path and the
+/// names under which it was found. Recursion past [`MAX_DEPTH`] is `TooDeep`.
+///
+/// # Invariants
+///
+/// Reads the store and the signature, and writes through `cx` only what `flex`
+/// does. Nothing is left in `levels` unless the answer is `Equal`.
+///
+/// # Called by
+///
+/// [`convert`], [`crate::walk::Walk::same`],
+/// `lus_elab::matching::same_type`, `lus_elab::matching::fits_its_binders`.
 pub fn convert_at(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1674,6 +1744,17 @@ impl Places {
 /// as it stands, and one decided under binders has the result of its `Pi` at
 /// the arguments. `None` when something else waits on the hole, or when the
 /// arguments are not those of its binders.
+///
+/// # Cost
+///
+/// Evaluates the stored goal of the hole from the empty environment on every
+/// call ([`eval_at`]), with no cache. Given arguments, it forces the result to
+/// a `Pi` and closes its body over them: one [`force_at`] and one
+/// [`close_body`], with the cost of that evaluation.
+///
+/// # Called by
+///
+/// [`crate::index_unify::occurs`], `crate::conv::Conversion::shapes`.
 pub fn decided_goal(
     cx: &Cx,
     id: DecidedId,
@@ -1764,6 +1845,18 @@ fn index(place: usize) -> u32 {
 /// `.Init`, and `None` for any other list. `contents` is injective, so it
 /// is the one list whose `contents` the value is (`lang.md` 2.3). A tail
 /// that is itself a call of `contents` gives the list it is called with.
+///
+/// # Cost
+///
+/// Walks the list cell by cell: two [`force_at`] for each cell (the cell and
+/// its content), and clones the head and the value of each. At the end it
+/// builds the whole list of values again as new constructor nodes. Linear in
+/// the length of the list, on every call. A comparison asks it of one side
+/// whenever the other is `contents` of an unknown.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::under_contents`.
 pub fn full_cells(cx: &Cx, list: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
     let builtins = *cx.signature().builtins();
     let (Some(nil), Some(cons), Some(init)) = (

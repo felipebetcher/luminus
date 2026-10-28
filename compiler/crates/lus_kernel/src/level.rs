@@ -15,6 +15,10 @@ use crate::{Kernel, Refusal, Why};
 pub struct Level(pub u32);
 
 /// One constraint between two levels, with the place that asked for it.
+///
+/// # Mirrors
+///
+/// [`lus_core::level::LevelEdge`], the edge of `lang.md` 1.4.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Constraint {
     /// The level that is below.
@@ -31,6 +35,18 @@ pub struct Constraint {
 
 /// The level graph of one run of the kernel. There is no level polymorphism,
 /// so a level of the core is one node at every use.
+///
+/// # Invariants
+///
+/// Every [`Level`] in `constraints` and in `of_core` is below `nodes`, except
+/// what a constraint names that [`Graph::fresh`] never made, which
+/// [`Graph::cycle`] counts anyway. `constraints` is only ever appended to, and
+/// its order is the order of the recorded steps: [`Graph::cycle`] reads prefixes
+/// of it.
+///
+/// # Mirrors
+///
+/// [`lus_core::level::LevelGraph`], the level graph of `lang.md` 1.4.
 #[derive(Clone, Debug, Default)]
 pub struct Graph {
     /// How many nodes there are. A node is its number.
@@ -43,12 +59,20 @@ pub struct Graph {
 
 impl Graph {
     /// A graph with no node.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: allocates nothing.
     pub fn new() -> Self {
         Graph::default()
     }
 
     /// A node of its own, such as the level of a `Pi` or of `Sort(l)` as a
     /// type.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn fresh(&mut self) -> Level {
         let level = Level(self.nodes);
         self.nodes = self.nodes.saturating_add(1);
@@ -56,6 +80,17 @@ impl Graph {
     }
 
     /// The node of a level of the core. The same level is the same node.
+    ///
+    /// # Cost
+    ///
+    /// One lookup in a map keyed by core level, so logarithmic in the number of
+    /// core levels seen; the first use of a level also calls [`Graph::fresh`]
+    /// and inserts.
+    ///
+    /// # Called by
+    ///
+    /// `crate::eval::eval_term`, `crate::typing::type_con_type`,
+    /// `crate::typing::type_of_term`, `crate::typing::check_type_con_parts`.
     pub fn of_core(&mut self, id: LevelId) -> Level {
         if let Some(level) = self.of_core.get(&id) {
             return *level;
@@ -66,6 +101,15 @@ impl Graph {
     }
 
     /// Records `lower < upper`, asked for by `origin` in the check of `global`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: appends one [`Constraint`]. Nothing is checked here;
+    /// [`Graph::cycle`] does it once for the whole run.
+    ///
+    /// # Called by
+    ///
+    /// `crate::typing::type_of_term`.
     pub fn less(&mut self, lower: Level, upper: Level, global: GlobalId, origin: Origin) {
         self.constraints.push(Constraint {
             lower,
@@ -78,6 +122,16 @@ impl Graph {
 
     /// Records `lower <= upper`, asked for by `origin` in the check of
     /// `global`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: appends one [`Constraint`]. Nothing is checked here;
+    /// [`Graph::cycle`] does it once for the whole run.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::conv::conv`], `crate::typing::fits`,
+    /// `crate::typing::sort_above`, `crate::typing::check_type_con_parts`.
     pub fn at_most(&mut self, lower: Level, upper: Level, global: GlobalId, origin: Origin) {
         self.constraints.push(Constraint {
             lower,
@@ -93,6 +147,11 @@ impl Graph {
     /// least the level of each binder and of the result (`lang.md` 1.4). No
     /// constraint holds it down from above, so it stands for the least upper
     /// bound: a cycle through it is a cycle through one of its inputs.
+    ///
+    /// # Cost
+    ///
+    /// One [`Graph::fresh`] and one [`Graph::at_most`] per input, so linear in the
+    /// number of inputs.
     pub fn max(&mut self, inputs: &[Level], global: GlobalId, origin: Origin) -> Level {
         let level = self.fresh();
         for input in inputs {
@@ -110,6 +169,26 @@ impl Graph {
     /// `None` when the levels can be given numbers. It is found in the
     /// shortest run of constraints, from the first recorded, that holds one,
     /// so the last constraint of that run is the step that closes it.
+    ///
+    /// # Cost
+    ///
+    /// Builds the successor lists of the graph and runs [`strong_components`] over
+    /// them once for all the constraints, then once more for each step of a binary
+    /// search over the prefixes of the constraints, so about `log2(C) + 1` passes
+    /// for `C` constraints. Each pass is linear in the nodes and constraints it
+    /// reads: it allocates a list per node, and finds the cycle of the first strict
+    /// step inside one component by a breadth-first search kept to that component.
+    /// The answer is `None` after the first pass when there is no cycle, which is
+    /// the common case.
+    ///
+    /// # Mirrors
+    ///
+    /// [`lus_core::level::LevelGraph::check`], the cycle through a strict step of
+    /// `lang.md` 1.4.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::level::check_levels`].
     pub fn cycle(&self) -> Option<Cycle> {
         let all = self.constraints.len();
         let mut found = self.cycle_among(all)?;
@@ -175,6 +254,15 @@ impl Graph {
 }
 
 /// A cycle of the level graph that goes through a strict step.
+///
+/// # Invariants
+///
+/// `nodes` starts at the lower end of `strict` and holds each node of the cycle
+/// once.
+///
+/// # Mirrors
+///
+/// [`lus_core::level::LevelCycle`], the cycle of `lang.md` 1.4.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Cycle {
     /// The constraint that closes the cycle: the last of the shortest run of
@@ -239,6 +327,17 @@ fn path_within(
 /// component it reaches. The walk starts from the nodes in order and visits
 /// successors in the order given, so the numbers depend on nothing else. It
 /// keeps its own stack, since a chain of definitions can be long.
+///
+/// # Cost
+///
+/// Linear in the nodes plus the edges: each node is entered once and each edge
+/// read once, with a stack of its own and no recursion on the Rust stack. Writes
+/// four vectors of one slot per node.
+///
+/// # Called by
+///
+/// [`crate::level::Graph::cycle_among`], `crate::positivity::cycle_of`,
+/// [`crate::ending::Cycles::of`].
 pub(crate) fn strong_components(successors: &[Vec<u32>]) -> Vec<u32> {
     const UNSEEN: u32 = u32::MAX;
     let count = successors.len();
@@ -319,6 +418,21 @@ fn set<T>(slots: &mut [T], at: usize, value: T) {
 /// with `Why::Universe` when a cycle goes through a strict step (`lang.md`
 /// 1.4). The refusal names the global and the term that asked for the
 /// constraint that closes the cycle; `Graph::cycle` gives its nodes.
+///
+/// # Cost
+///
+/// One [`Graph::cycle`] over every constraint the run recorded: about
+/// `log2(C) + 1` linear passes when there is a cycle and one when there is none.
+/// It is called once for a program, after every global is checked.
+///
+/// # Mirrors
+///
+/// [`lus_core::level::LevelGraph::check`], the cycle through a strict step of
+/// `lang.md` 1.4.
+///
+/// # Called by
+///
+/// [`crate::Checking::finish`].
 pub fn check_levels<S: Terms>(kernel: &Kernel<'_, S>) -> Result<(), Refusal> {
     match kernel.levels.cycle() {
         None => Ok(()),

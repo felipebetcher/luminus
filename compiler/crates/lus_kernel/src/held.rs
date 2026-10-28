@@ -61,6 +61,10 @@ impl Held {
     }
 
     /// The refusal of a token of this kind where it may not stand.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn why(self) -> Why {
         match self {
             Held::Root => Why::Root,
@@ -85,6 +89,17 @@ impl Held {
     /// `Blocking`, an access at a cell of static memory, whatever it holds
     /// and whatever the part, or a `Device`, whatever its address and its
     /// part.
+    ///
+    /// # Cost
+    ///
+    /// One test of the kind. The `Mask` costs one [`conv`] against a type built for
+    /// the test; a `Blocking` one [`whnf`] of the type; an access costs two
+    /// [`whnf`], one of the type and one of its address; a `Device` costs one
+    /// [`whnf`] of the type.
+    ///
+    /// # Called by
+    ///
+    /// `crate::marks::Walk::count_term`.
     pub fn is_bound_type<S: Terms>(
         self,
         kernel: &mut Kernel<'_, S>,
@@ -163,9 +178,26 @@ fn bound_at_start<S: Terms>(
         .collect())
 }
 
-/// The bindings at the start of `main` in the global `id`, each with the
-/// kind of token it binds: inside the body of each, `main` may leave a
+/// The bindings at the start of the body of `main` in the global `id`, each
+/// with the kind of token it binds: inside the body of each, `main` may leave a
 /// token of that kind.
+///
+/// # Cost
+///
+/// Reads the start of `main` once for each of the three kinds, so three times
+/// the cost of one reading: an [`eval`] of the type of the parameter, one
+/// [`conv`] against `Host`, and a walk of the leading bindings. A global that is
+/// not `main` returns before the [`eval`]. The reading is not kept between the
+/// kinds.
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::binding`, the tokens the entry function holds
+/// from its first statement, `lang.md` 4.2.
+///
+/// # Called by
+///
+/// `crate::marks::Walk::global`.
 pub fn bindings_of_main<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
@@ -252,6 +284,22 @@ fn is_device<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
 /// leave at its `}` (`lang.md` 4.2): the `Mask` and the `Blocking` of the
 /// first thread, which end with the thread; a token at an address inside a
 /// cell of static memory; or a `Device`. A cell and a register do not end.
+///
+/// # Cost
+///
+/// Up to four tests in turn: a [`conv`] for the `Mask`, one [`whnf`] for a
+/// `Blocking`, then for an address inside static memory one [`whnf`] of the
+/// type and one for each step outwards from the address to its cell, linear in
+/// the nesting of the address, then one [`whnf`] for a `Device`.
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::is_first_root`, the tokens the entry function
+/// may leave at its closing brace, `lang.md` 4.2.
+///
+/// # Called by
+///
+/// `crate::marks::Walk::may_be_left`.
 pub fn may_leave<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -399,6 +447,21 @@ fn only_bound<S: Terms>(
 /// that its type and its body mention a token only as the value of a
 /// binding at the start of `main`, once (`lang.md` 2.2, 2.15, 4.2, 4.8).
 /// `former` is the type former the global is bound to, if any.
+///
+/// # Cost
+///
+/// One walk over every distinct term of the type and the body to find the
+/// globals they mention, then, for each of the three kinds, the checks of the
+/// declaration ([`crate::statics::check_cell`] or the one of a `Device`), the
+/// start of `main` read again, and, only when the global mentions a token of
+/// the kind or its maker, one more walk over every distinct term. So at most
+/// four walks of the global, linear in its size each. It clears the cache of the
+/// kernel after each kind, so what one kind evaluated is evaluated again by the
+/// next. The type former, when there is one, adds [`check_former_held`].
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_held<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
@@ -547,6 +610,16 @@ fn check_device<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<()
 /// `main` and nowhere else (`lang.md` 4.2), and a former is not `main`: its
 /// parameters and indices, and the fields and indices of its constructors,
 /// are read.
+///
+/// # Cost
+///
+/// Three walks, one for each kind of token, each over every distinct term of
+/// the parameters, the indices, and the fields and indices of the constructors
+/// of the former; so linear in the size of the former, three times.
+///
+/// # Called by
+///
+/// [`check_held`], [`crate::check_former`].
 pub fn check_former_held<S: Terms>(kernel: &Kernel<'_, S>, id: TypeConId) -> Result<(), Refusal> {
     let Some(found) = former_terms(kernel.store, kernel.signature, id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));

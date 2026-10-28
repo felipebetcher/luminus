@@ -82,6 +82,23 @@ fn next_stamp() -> u64 {
 /// A binder of a `Lam`, of a `Fix` or of a branch is a variable; a `Let` is
 /// transparent, so the environment holds its value and a use of it computes
 /// (`lang.md` 2.2).
+///
+/// # Invariants
+///
+/// `entries` has one entry per binder, the outermost first, so the binder at
+/// level `l` is `entries[l]`. `env` has one value per entry, in the same order,
+/// and each entry keeps the environment as it was before its binder, so that
+/// [`Locals::truncate`] puts it back with one pointer copy. Every push takes a
+/// stamp no other push has taken.
+///
+/// Cloning a `Locals` copies the vector of entries, linear in the scope; the
+/// types and values in it are shared. `crate::check::usage::Walk::branch`
+/// clones it once per hypothesis of a branch.
+///
+/// # Mirrors
+///
+/// `lus_kernel::typing::Context` checks this again: the locals a term stands
+/// under, each with its type and its definition (`lang.md` 1.3).
 #[derive(Clone, Default, Debug)]
 pub struct Locals {
     /// One for each level, the outermost first.
@@ -93,38 +110,45 @@ pub struct Locals {
 
 impl Locals {
     /// A scope with no binder in it, which is where a closed term stands.
+    ///
     pub fn new() -> Locals {
         Locals::default()
     }
 
     /// How many binders are in scope, which is what a caller gives back to
     /// [`Locals::truncate`].
+    ///
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
     /// True when no binder is in scope.
+    ///
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
     /// How many binders are in scope, as a de Bruijn level: the level the next
     /// binder takes.
+    ///
     pub fn depth(&self) -> Lvl {
         Lvl(count(self.entries.len()))
     }
 
     /// What the binders in scope stand for.
+    ///
     pub fn env(&self) -> &Env {
         &self.env
     }
 
     /// The type of the binder at a level, or `None` when no binder is there.
+    ///
     pub fn ty(&self, level: Lvl) -> Option<&Value> {
         self.entries.get(level.0 as usize).map(|entry| &entry.ty)
     }
 
     /// What the binder at a level is bound to, when a `Let` bound it.
+    ///
     pub fn definition(&self, level: Lvl) -> Option<&Value> {
         self.entries.get(level.0 as usize)?.value.as_ref()
     }
@@ -133,12 +157,23 @@ impl Locals {
     /// while it stays in scope, a copy of the scope keeps it too, and a
     /// binder pushed later at the same level has another one: what was
     /// worked out from its type is good while the number is the same.
+    ///
     pub fn stamp(&self, level: Lvl) -> Option<u64> {
         Some(self.entries.get(level.0 as usize)?.stamp)
     }
 
     /// Brings a variable into scope and gives its level: a parameter, a field
     /// of a branch, the self name of a local function.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it pushes one entry, shares the type and the environment, and
+    /// pushes one value on the environment.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::usage::Walk::push_binder`,
+    /// [`crate::check::typing::enter_branch_at`].
     pub fn push_bound(&mut self, ty: Value) -> Lvl {
         let level = self.depth();
         // The environment keeps the type too: a call through the variable
@@ -159,6 +194,14 @@ impl Locals {
     /// unfolds to that value, and inside a branch that takes it apart to
     /// the constructor of the branch, in every value that read it
     /// (`lang.md` 2.6).
+    ///
+    /// # Cost
+    ///
+    /// Constant: as [`Locals::push_bound`], with the value shared.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::usage::Walk::push_binding`, [`push_let`].
     pub fn push_defined(&mut self, ty: Value, value: Value) -> Lvl {
         let level = self.depth();
         self.entries.push(Entry {
@@ -174,6 +217,15 @@ impl Locals {
 
     /// Leaves a scope: every binder past `len` goes away, and the environment
     /// is the one that stood before the first of them.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the number of binders dropped; the environment is restored in
+    /// one pointer copy.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::usage::Walk::shrink`, [`leave_branch`], [`type_of_at`].
     pub fn truncate(&mut self, len: usize) {
         if self.entries.len() <= len {
             return;
@@ -192,6 +244,15 @@ impl Locals {
 /// It writes the types it has to build into the store, and index unification
 /// inside [`enter_branch`] records level edges, which is why it takes the
 /// context and the level graph to change.
+///
+/// # Cost
+///
+/// One [`type_of_at`] at depth 0: see it.
+///
+/// # Mirrors
+///
+/// `lus_kernel::typing::type_of` checks this again: the type of a term under
+/// the binders it stands in (`lang.md` 1.3).
 pub fn type_of(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -204,6 +265,36 @@ pub fn type_of(
 /// The same, counting from a depth a caller already reached. A pass that walks
 /// a term and asks for types as it goes uses this, so that one count bounds
 /// the whole stack.
+///
+/// # Cost
+///
+/// Follows the part of the term that gives its type and reads nothing else. A
+/// `Var` is one lookup; a `Global` evaluates its declared type once. An `App`
+/// types its callee, forces it, evaluates every argument whole with `eval_at`,
+/// and closes the result once, so what it costs grows with the size of the
+/// arguments and not with their number. A `Let` evaluates its type and its
+/// value and then types its body, so a block is walked down its whole chain of
+/// bindings on each call. A `Lam` types its body under its binders, quotes the
+/// result with [`quote_at`] and writes a new `Pi` into the store, on each call.
+/// A `Match` types its scrutinee and evaluates the scrutinee and the motive;
+/// its branches are not read. A `Proj` types and evaluates its base. A list, an
+/// array or a repeat checks the element type and each item against it, with
+/// [`of_type`]. A built-in form of memory is typed by
+/// [`crate::check::tokens::form_type`]. Nothing is cached, so the same question
+/// asked twice is worked twice. Nesting past [`MAX_DEPTH`] is `TooDeep`.
+///
+/// # Invariants
+///
+/// `locals` is left as it was found: a `Let` or a `Lam` pushes binders and
+/// takes them back on every path. The store grows by the nodes of the types it
+/// writes. `levels` grows by one fresh level for each sort it types.
+///
+/// # Called by
+///
+/// [`type_of`], `crate::check::usage::Walk::app`,
+/// `crate::check::usage::Walk::match_on`,
+/// `crate::check::usage::Walk::moves_tokens`,
+/// `crate::check::tokens::At::mend`, `lus_elab::moves::as_value`.
 pub fn type_of_at(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -432,6 +523,17 @@ fn sized_type(
 /// whose value is a call that is no term has none: its name is a new value
 /// that only its type speaks of, and nothing unfolds it (`lang.md` 2.7 and
 /// rule 6 of 1.3). The value is a term under the binders of `locals`.
+///
+/// # Cost
+///
+/// One [`crate::check::action::binds_a_new_value`] walk of `value`, which
+/// reads a block, a branch, a tuple or the arguments of a constructor at any
+/// depth and evaluates each value it passes. Then either one [`class_at`] of
+/// the type, or one `eval_at` of the whole value, and one push.
+///
+/// # Called by
+///
+/// [`type_of_at`].
 pub fn push_let(
     cx: &mut Cx,
     locals: &mut Locals,
@@ -682,6 +784,24 @@ fn form_of_type(
 
 /// Checks that a term has the type `expected`, by conversion: a list
 /// literal fits an array of its length (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// For a list or a repeat written against an array type, one [`of_type`] per
+/// item and one conversion of the length. Otherwise one [`type_of_at`] of the
+/// term and up to three conversions of the type it found against `expected`:
+/// the type itself, as the content of an array (which asks [`has_length`]), and
+/// as an array standing for its content. Each conversion is one [`convert_at`]
+/// of the two types.
+///
+/// # Invariants
+///
+/// Never solves a meta; the conversions run with nothing to solve.
+///
+/// # Called by
+///
+/// [`type_of_at`], `crate::check::tokens::At::closed_value`,
+/// `lus_elab::function::is_const_of_type`.
 pub(crate) fn of_type(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -750,6 +870,17 @@ fn is_content_of_array(
 /// with `len`, or a local in scope is an `Eq` between the two; and so for
 /// `length` of the list as it stands, which is what a proof in scope is
 /// most often about.
+///
+/// # Cost
+///
+/// Up to two decided equalities, each one conversion and then a scan of every
+/// binder in scope: it forces the type of each, and for each `Eq` among them it
+/// converts up to four times. Before the first it reads the list with
+/// [`content_length`].
+///
+/// # Called by
+///
+/// [`of_type`], `lus_elab::memory::has_the_length`.
 pub fn has_length(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -778,6 +909,20 @@ pub fn has_length(
 /// of type `Array(T, m)`, whose content has `m` items. `take` and `drop`
 /// truncate, as `sub` does. Anything else is `length` of it. `None` in a
 /// library that lacks the function of the prelude a reading needs.
+///
+/// # Cost
+///
+/// Walks the written `.Cons` cells of the list, forcing each tail once, then
+/// reads what the list ends in by the equations of the prelude: one recursive
+/// call for `append` (two), `take`, `drop`, `update`, `set_nth` and `contents`.
+/// A term that none of those names is quoted whole with [`quote_at`] and typed
+/// with [`type_of_at`] to read the length of an array. So it is linear in the
+/// cells written and the builders nested, plus one quote and one typing of the
+/// last list it cannot read.
+///
+/// # Called by
+///
+/// [`has_length`], `lus_elab::memory::has_the_length`.
 pub fn content_length(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1108,6 +1253,25 @@ fn decided_equal(
 /// in them decided equal: the two convert, or an
 /// `Eq` in scope says so (`lang.md` 3.1). Two types that convert have one
 /// layout. Both types stand under the binders of `locals`.
+///
+/// # Cost
+///
+/// One walk of both types together, each node first compared with
+/// [`convert_at`], so a deep type is compared again at each level it is read
+/// at. For each erased parameter of a type former that it has to decide it
+/// reads every field of every constructor of the former twice, under fresh
+/// variables (the walk stops on a type it is already reading). So its cost
+/// grows with the product of the erased parameters and the fields of the
+/// formers the types name, and each step is a conversion and a class walk.
+/// Array lengths are decided with [`has_length`]'s scan of the scope.
+///
+/// # Invariants
+///
+/// `locals` is left as it was found.
+///
+/// # Called by
+///
+/// `lus_elab::block::fits`.
 pub fn same_layout(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1475,6 +1639,10 @@ fn is_erased(cx: &Cx, locals: &Locals, binder: &Binder, ty: &Value) -> Result<bo
 /// to its own parameters, so no index is refined. A constructor that refines
 /// one says more about the value than a projection gives back, and the
 /// elaborator declines the same path (`lus_elab/src/path.rs`).
+///
+/// # Cost
+///
+/// One [`field_type_at`] at depth 0.
 pub fn field_type(
     cx: &Cx,
     base: &Value,
@@ -1485,6 +1653,21 @@ pub fn field_type(
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// Forces the type of the base once, copies the binders of its record (linear
+/// in the number of fields), and projects the value of every field before the
+/// one asked for to build the environment its type stands in. So one call is
+/// linear in the number of the field plus the width of the record, and a path
+/// of `k` fields costs `k` such calls.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::path_class`,
+/// `crate::check::usage::Walk::walk_leaves`,
+/// `crate::check::usage::Walk::path_type`,
+/// `crate::check::action::path_type`, `lus_elab::cases::split_by_case`.
 pub fn field_type_at(
     cx: &Cx,
     base: &Value,
@@ -1566,6 +1749,22 @@ fn field_under(
 /// there and holds nothing used once, and otherwise the class of `T`, where
 /// a class that is not known counts as `1`. `ty` stands under the
 /// binders of `locals`.
+///
+/// # Cost
+///
+/// One [`class_above`] with nothing above: see it.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::declared` checks this again: the class a binder is
+/// declared of from its mark and its type (`lang.md` 1.2).
+/// `lus_kernel::class::counting` checks this again: the class a binder counts
+/// at, an unknown class counting as one (`lang.md` 1.2).
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::held`, `crate::check::usage::Walk::app`,
+/// `crate::check::usage::Walk::binding`, [`callee_binders_at`].
 pub fn class_at(
     cx: &Cx,
     locals: &Locals,
@@ -1578,6 +1777,17 @@ pub fn class_at(
 /// The same, for a type that stands under the binders of `locals` and then
 /// under variables whose types are `above`, the first at the level just past
 /// `locals`.
+///
+/// # Cost
+///
+/// A mark written `0` or `1` answers at once. Otherwise one class walk of `ty`
+/// with [`class_of`], or [`class_held_tracked`] for a `tracked` mark; the walk
+/// reads the type of a variable through a closure that clones it out of
+/// `locals`.
+///
+/// # Called by
+///
+/// [`class_at`], `crate::check::tokens::Record::classes`.
 pub fn class_above(
     cx: &Cx,
     locals: &Locals,
@@ -1620,6 +1830,22 @@ pub fn class_above(
 /// type is a `0 type` as what the fields of that type give, so that the tail
 /// of a list of tokens holds its tokens too. An argument of a constructor is
 /// counted at the same class where the value is built.
+///
+/// # Cost
+///
+/// One class walk of `ty`, [`class_held_tracked`] for a field with no mark in a
+/// value held `tracked` and [`class_at`] otherwise.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::field_held` checks this again: the class a field is held
+/// at inside a value of a given class (`lang.md` 2.4).
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::path_class`,
+/// `crate::check::usage::Walk::walk_leaves`,
+/// `crate::check::usage::Walk::branch`, [`ctor_branch`].
 pub fn held_at(
     cx: &Cx,
     locals: &Locals,
@@ -1643,6 +1869,10 @@ pub fn held_at(
 /// whose type mentions an earlier one has the class of its instance
 /// (`lang.md` 1.3, rule 2). The callee's type and the arguments stand under
 /// the binders of `locals`.
+///
+/// # Cost
+///
+/// One [`callee_binders_at`] at depth 0: see it.
 pub fn callee_binders(
     cx: &Cx,
     locals: &Locals,
@@ -1655,6 +1885,16 @@ pub fn callee_binders(
 /// The same, counting from a depth a caller already reached: the type of a
 /// callee that stands under binders was found at that depth, and forcing it
 /// here is one step more and not a walk of its own.
+///
+/// # Cost
+///
+/// Forces the callee type once, opens its telescope on the arguments with
+/// [`open_telescope`] (each binder type evaluated once), and then calls
+/// [`class_at`] once per binder: one class walk of each binder type.
+///
+/// # Called by
+///
+/// [`callee_binders`], `crate::check::closed::Walk::app`.
 pub fn callee_binders_at(
     cx: &Cx,
     locals: &Locals,
@@ -1680,6 +1920,13 @@ pub fn callee_binders_at(
 
 /// What [`enter_branch`] pushed, so that [`leave_branch`] takes back exactly
 /// that.
+///
+/// # Invariants
+///
+/// `fields` and `marks` have the same length and order: the mark written on
+/// each field is the one at the same place. `hypotheses` are the levels after
+/// the fields. `defs` and `locals` are the sizes [`leave_branch`] cuts the
+/// context and the scope back to; nothing else is undone.
 #[derive(Clone, Debug)]
 pub struct Entered {
     /// How many local definitions the context held before the branch.
@@ -1734,6 +1981,10 @@ pub struct Entered {
 /// A catch-all is not a branch: `default` stands under no binder and takes no
 /// definition (`lang.md` 2.6), so a caller types it where the
 /// `match` itself stands.
+///
+/// # Cost
+///
+/// One [`enter_branch_at`] at depth 0: see it.
 pub fn enter_branch(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1747,6 +1998,40 @@ pub fn enter_branch(
 /// The same, counting from a depth a caller already reached. A pass that types
 /// the branches of a `match` it met deep inside a term uses this, so that one
 /// count bounds the whole stack.
+///
+/// # Cost
+///
+/// Types and evaluates the scrutinee once, takes the class of its type, and
+/// brings in each field: its type is evaluated once and its class is one class
+/// walk ([`held_at`]). For a constructor it then evaluates three terms for each
+/// index and unifies the equations of the indices one at a time with
+/// [`unify_indices_at`], splitting two applications of one constructor into
+/// their fields first, so it is linear in the size of the values compared plus
+/// what the unification costs. The hypotheses are read once, and a second time
+/// when the first reading is not what is owed; each is typed with
+/// [`type_of_at`] and evaluated, and checked against what is owed with up to
+/// three conversions.
+///
+/// # Invariants
+///
+/// On `Ok` the fields and hypotheses stay pushed on `locals`, and the
+/// definitions the branch teaches stay in `cx`, until [`leave_branch`] is
+/// called with the result. On an error nothing is left pushed.
+///
+/// # Mirrors
+///
+/// `lus_kernel::matching::branch_scope` checks this again: the scope of a
+/// branch that takes the scrutinee apart (`lang.md` 2.6).
+/// `lus_kernel::matching::open_branch` checks this again: the scope of a branch
+/// for a walk over a checked body (`lang.md` 2.6).
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::branch`,
+/// `crate::check::usage::Walk::close_refined`,
+/// `crate::check::usage::Walk::facts_under`,
+/// `crate::check::closed::Walk::matching`,
+/// `crate::check::recursion::Walk::replay`, `lus_elab::matching::body_of`.
 pub fn enter_branch_at(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1778,6 +2063,17 @@ pub fn enter_branch_at(
 
 /// Leaves a branch: every local definition and every binder it pushed goes
 /// away, and the scope is the one the `match` stands in.
+///
+/// # Cost
+///
+/// Linear in the number of binders and definitions the branch pushed.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::branch`,
+/// `crate::check::usage::Walk::close_refined`,
+/// `crate::check::usage::Walk::facts_under`,
+/// `crate::check::closed::Walk::matching`, `lus_elab::block::check_block`.
 pub fn leave_branch(cx: &mut Cx, locals: &mut Locals, entered: Entered) {
     cx.truncate_defs(entered.defs);
     locals.truncate(entered.locals);
@@ -2216,6 +2512,24 @@ fn sides_typed(
 /// This is the check where `lang.md` asks a value of a type of what is
 /// given: the content of a mend (2.10) and the arguments of the functions
 /// of a read and a write.
+///
+/// # Cost
+///
+/// For a constructor applied to arguments or a tuple, it evaluates every
+/// argument whole, opens the telescope, and recurses on each argument against
+/// its binder type; and then, at every level, it types the term with
+/// [`type_of_at`] and converts the type with `expected`. A constructor nested
+/// `d` deep is therefore evaluated again at each of its `d` levels. A sort or
+/// an array type answers at once.
+///
+/// # Mirrors
+///
+/// `lus_kernel::typing::check` checks this again: a term is a value of the type
+/// its place states, field by field (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::app`, `crate::check::tokens::At::mend`.
 pub fn typed_against(
     cx: &mut Cx,
     levels: &mut LevelGraph,

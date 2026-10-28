@@ -18,6 +18,21 @@ use crate::value::{Args, Closure, Elim, Env, Head, UnfoldHead, Value};
 /// The value of the constant `id` as a type reads it: `value`, its value
 /// form, named at its type. A function names nothing, and neither does a
 /// value whose type holds no array.
+///
+/// # Cost
+///
+/// Evaluates the type of the global once, then walks `value` through that type
+/// once, in [`named`]: an array forces its list spine and names each element;
+/// a record or a tuple evaluates each field type under the fields before it. So
+/// it is linear in the cells of the value that sit under an array, a record or a
+/// tuple, times the cost of the forces and evaluations it makes. A function, or
+/// a type that holds no array, returns the value untouched after the type is
+/// evaluated. The result is kept by the [`crate::value::Lazy`] that asked, so a
+/// global is named once.
+///
+/// # Called by
+///
+/// [`crate::value::Lazy::run`].
 pub(crate) fn named_constant(
     cx: &Cx,
     id: GlobalId,
@@ -42,6 +57,11 @@ pub(crate) fn named_constant(
 
 /// `value` named at `ty`, or `None` when it stands as it is: a type with no
 /// array in it names nothing, and a list of contents is one already.
+///
+/// # Mirrors
+///
+/// `lus_kernel::cells::named` checks this again: a value as a type names it
+/// (`lang.md` 2.10).
 fn named(cx: &Cx, ty: &Value, value: &Value, depth: u32) -> Result<Option<Value>, CoreError> {
     if depth >= MAX_DEPTH {
         return Err(CoreError::TooDeep);

@@ -63,6 +63,21 @@ impl From<Blocked> for RenameError {
 ///
 /// The variables of `spine` are distinct and in the order the meta is applied
 /// to them, so the variable at place `i` becomes the binder at level `i`.
+///
+/// # Cost
+///
+/// One walk of `value` ([`Rename::value`]), which reads each part once, builds
+/// the map of the spine, and writes a term for each part: linear in the size of
+/// the value as quote reads it. A solved meta in it is applied to its solution and
+/// that is walked too. A glued call is written folded first; when a check
+/// (the occurs check or the scope check) refuses it, it is unfolded and walked
+/// again, so a call that fails the check is read twice, and calls nested in
+/// calls multiply that. Nothing is kept between calls: each solution is renamed
+/// from scratch.
+///
+/// # Called by
+///
+/// `crate::unify::Solver::solve`.
 pub fn rename(
     cx: &mut Cx,
     meta: MetaId,

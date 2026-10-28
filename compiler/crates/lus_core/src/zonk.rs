@@ -35,11 +35,50 @@ use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value
 
 /// A copy of `term`, which stands under `depth` variables, with every solved
 /// metavariable replaced by its solution and nothing else changed.
+///
+/// # Cost
+///
+/// One [`zonk_at`] from the root: walks the whole of `term` as a tree on every
+/// call, even when no meta is solved in it, and a node shared in the store is
+/// walked once per place it is read from. The only memo is the one on a decided
+/// hole, which keeps its zonked form for as long as the metas do not change.
+/// The elaborator calls it once per definition it settles and once per
+/// hypothesis a hole reads, so a definition is walked again for each of them.
+///
+/// # Called by
+///
+/// `lus_elab::top::zonked`, `lus_elab::constant::settle_one`,
+/// `lus_elab::inductive::type_body`, `lus_elab::holes::Decide::solved_proof`,
+/// `lus_elab::function::infer_function_of_class`.
 pub fn zonk(cx: &mut Cx, depth: Lvl, term: TermId) -> Result<TermId, CoreError> {
     zonk_at(cx, depth, term, 0)
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// Walks the whole of `term` once as a tree, through [`map_children`]: no memo
+/// table, so a shared node is read once per place. Nodes with no solved meta
+/// in them add nothing to the store and come back as the same id. At each
+/// solved meta node, or call headed by one, it does three things: builds an
+/// environment of one fresh variable per binder in scope (linear in `depth`),
+/// runs [`eval_at`] on the node, and runs [`quote_at`] on the value in `Folded`
+/// mode, which quotes the whole solution; then it zonks what that wrote, once
+/// more. So a solved meta costs the size of its solution plus `depth`, at
+/// each place it occurs. A decided hole is zonked once for each state of the
+/// metas, through the memo of the store.
+///
+/// # Invariants
+///
+/// `depth` is the number of variables `term` stands under, and `rec` counts
+/// the nesting so far: past [`MAX_DEPTH`] it is `TooDeep`. Never changes a
+/// node that holds no solved meta.
+///
+/// # Called by
+///
+/// [`zonk`], [`zonk_telescope_at`], [`zonk_terms_at`], [`solution_of`],
+/// [`zonk_decided`].
 pub fn zonk_at(cx: &mut Cx, depth: Lvl, term: TermId, rec: u32) -> Result<TermId, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
@@ -127,6 +166,16 @@ fn zonk_decided(cx: &mut Cx, id: DecidedId, rec: u32) -> Result<DecidedId, CoreE
 /// binder `i` is read under `depth + i` binders, and so is its default.
 /// Everything else of a binder is kept, and the same id comes back when no
 /// binder changed.
+///
+/// # Cost
+///
+/// One [`zonk_telescope_at`]: clones the binders once and calls [`zonk_at`]
+/// once for the type of each binder and once for each default, each walking
+/// that term whole. Adds a telescope to the store only when a binder changed.
+///
+/// # Called by
+///
+/// [`zonk_type_con`], [`zonk_ctor`].
 pub fn zonk_telescope(
     cx: &mut Cx,
     depth: Lvl,
@@ -136,6 +185,17 @@ pub fn zonk_telescope(
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// Clones the vector of binders, then one [`zonk_at`] per binder type and per
+/// default, each a walk of that whole term. Linear in the total size of the
+/// types and defaults of the telescope. Adds a telescope only when a binder
+/// changed.
+///
+/// # Called by
+///
+/// [`zonk_telescope`].
 pub fn zonk_telescope_at(
     cx: &mut Cx,
     depth: Lvl,
@@ -198,6 +258,16 @@ fn proof_binders(cx: &Cx, goal: TermId) -> Lvl {
 /// The same for a list of terms that all stand under `depth` variables: the
 /// result indices of a constructor are one. The same range comes back when no
 /// term changed.
+///
+/// # Cost
+///
+/// One [`zonk_terms_at`]: a [`zonk_at`] per term of the range, each a walk of
+/// that whole term, and a clone of the range into a vector. Adds a range to
+/// the store only when some term changed.
+///
+/// # Called by
+///
+/// [`zonk_type_con`], [`zonk_ctor`].
 pub fn zonk_terms(
     cx: &mut Cx,
     depth: Lvl,
@@ -207,6 +277,15 @@ pub fn zonk_terms(
 }
 
 /// The same, counting from a depth a caller already reached.
+///
+/// # Cost
+///
+/// Clones the range into a vector and calls [`zonk_at`] once per term, each a
+/// walk of that whole term. Linear in the total size of the terms.
+///
+/// # Called by
+///
+/// [`zonk_terms`], [`zonk_decided`].
 pub fn zonk_terms_at(
     cx: &mut Cx,
     depth: Lvl,
@@ -240,6 +319,18 @@ pub fn zonk_terms_at(
 /// The parameters stand under nothing, the indices under the parameters, the
 /// fields of a constructor under the parameters, and its result indices under
 /// the parameters and the fields. Only what changed is written back.
+///
+/// # Cost
+///
+/// Zonks everything the declaration stores, once: [`zonk_telescope`] of the
+/// parameters and of the indices, and for each constructor one of its fields
+/// and one [`zonk_terms`] of its result indices. Every type in them is walked
+/// whole, as [`zonk_at`] says. It writes back to the signature only what
+/// changed.
+///
+/// # Called by
+///
+/// `lus_elab::top::zonk_new_types`.
 pub fn zonk_type_con(cx: &mut Cx, id: TypeConId) -> Result<(), CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     let (params, indices) = (decl.params, decl.indices);
@@ -278,6 +369,24 @@ fn zonk_ctor(cx: &mut Cx, id: CtorId, under_params: Lvl) -> Result<(), CoreError
 /// The first unsolved metavariable of a term, looking through the solved ones
 /// into their solutions, or `None` when every meta it reaches is solved. It is
 /// what says whether a definition still has a hole (LUS2002).
+///
+/// # Cost
+///
+/// Walks `term` as a tree until it meets the first unsolved meta, so a term
+/// with none is walked whole, and one with an early meta stops early. At a
+/// solved meta it goes into the solution as a value, through closures and
+/// their environments, with no table of what it has seen: a value shared by
+/// many places is read once per place. A global on a head is not entered, and
+/// nothing is added to the store. The elaborator asks it of a goal and again of
+/// its body and of each binder type (`lus_elab::holes::Decide::not_fixed`), and
+/// of every hypothesis a hole reads, so a goal is walked a few times per
+/// attempt.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::not_fixed`, `lus_elab::holes::unknown_read`,
+/// `lus_elab::constant::settle_now`, `lus_elab::top::define`,
+/// `lus_elab::matching::written`.
 pub fn has_unsolved_meta(cx: &Cx, term: TermId) -> Option<MetaId> {
     unsolved_in_term(cx, term, 0)
 }

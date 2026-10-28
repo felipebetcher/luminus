@@ -89,6 +89,15 @@ pub enum Class4 {
 impl Class4 {
     /// The class a count is made at: an unknown class counts as `1`, since
     /// what is not known is treated as owned.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one match.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::class::Class4::counted` checks this again: the class a use
+    /// is counted at when the class is not known (`lang.md` 1.3).
     pub fn counts_as(self) -> Class {
         match self {
             Class4::Zero => Class::Zero,
@@ -102,6 +111,15 @@ impl Class4 {
     /// every class. A token beside bytes, or beside a part of unknown class,
     /// which counts as `1`, is `1`. An unknown class, which may be `1`, is
     /// above `*`, and `0` adds nothing.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one match on the two classes.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::class::Class4::join` checks this again: the class of a
+    /// whole made of two parts (`lang.md` 2.4).
     pub fn join(self, other: Class4) -> Class4 {
         match (self, other) {
             (Class4::One, _) | (_, Class4::One) => Class4::One,
@@ -159,6 +177,15 @@ pub enum ClassFormula {
 /// `tracked Type` those of class `tracked` or `0`, the types that are not,
 /// and `* Type` those of class `*`. An unknown class is taken as `1`: it is
 /// what a type variable of bare `Type` is.
+///
+/// # Cost
+///
+/// Constant: one match.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::fits` checks this again: a type belongs to a sort of a
+/// given class (`lang.md` 1.3).
 pub fn fits(class: Class4, sort: SortClass) -> bool {
     match sort {
         SortClass::Any => true,
@@ -182,6 +209,10 @@ impl Locals<'_> {
     /// No variable: the type is closed, and its binders are opened from the
     /// first level. It is for a reader that runs with no definition of a
     /// branch in force; any other takes [`Locals::closed_in`].
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub fn closed() -> Locals<'static> {
         Locals::Types(&[])
     }
@@ -190,11 +221,20 @@ impl Locals<'_> {
     /// the type are opened past every local a branch defined. A closed type
     /// is read inside a branch too, and a binder opened at the level of a
     /// local the branch defined would be read as that local (`lang.md` 2.6).
+    ///
+    /// # Cost
+    ///
+    /// Constant: reads the depth the checker is past the local definitions of a
+    /// branch.
     pub fn closed_in(cx: &Cx) -> Locals<'static> {
         Locals::Lookup(cx.past_defs(), &no_local)
     }
 
     /// How many variables there are.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
     pub(crate) fn depth(&self) -> u32 {
         match self {
             Locals::Types(types) => count(types.len()),
@@ -203,6 +243,11 @@ impl Locals<'_> {
     }
 
     /// The type of the variable at this level.
+    ///
+    /// # Cost
+    ///
+    /// Constant for [`Locals::Types`]: one clone of the type, which shares it. For
+    /// [`Locals::Lookup`] it is one call of the caller's lookup.
     pub(crate) fn type_of(&self, level: Lvl) -> Option<Value> {
         match self {
             Locals::Types(types) => types.get(level.0 as usize).cloned(),
@@ -219,6 +264,34 @@ fn no_local(_: Lvl) -> Option<Value> {
 /// The class of a type that stands under `locals`. The type is forced
 /// first, so a definition that returns a type has the class of what it
 /// returns.
+///
+/// # Cost
+///
+/// One [`Walk::class`] of the type, which forces it and reads its head. A
+/// function type opens its binders and reads the result once, and each
+/// binder's type once when the result does not settle the class. A tuple type
+/// reads each field once. A type former reads its [`ClassFormula`], kept in
+/// the signature, and applies it to the arguments it names, one class per
+/// argument used. When the former is not yet in the signature its formula is
+/// computed once with [`structural`] and kept, which can be a fixed point over
+/// every former it reaches. A former of more than one constructor that is not
+/// in the program yet is also asked [`needs_tag`], which unifies the result
+/// indices of every pair of its constructors. A stuck `match` reads the class
+/// of each branch body, with [`branch_bodies`] evaluating each one. A variable
+/// or a declared global evaluates the type it stands at and walks the `Pi`s
+/// of its spine. The type is cloned once. Asked of every binder by each count,
+/// so a function of `n` binders costs `n` of these walks.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::class_of` checks this again: the class of a type
+/// (`lang.md` 1.3).
+///
+/// # Called by
+///
+/// `crate::valid::Walk::class`, `crate::layout::Walk::class`,
+/// `crate::filled::Types::class`, `crate::walk::Walk::class`,
+/// [`known_class_of`].
 pub fn class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     let found = walk.class(ty.clone(), 0)?;
@@ -229,6 +302,24 @@ pub fn class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreE
 /// Whether the former `id` at the arguments `args`, under `locals`, needs a
 /// tag (`lang.md` 3.3): it has more than one constructor whose result types
 /// may unify.
+///
+/// # Cost
+///
+/// One [`Walk::needs_tag`]: for each constructor it evaluates the result indices
+/// under the arguments, then unifies them with those of each constructor before
+/// it, so a former of `c` constructors costs `c * (c - 1) / 2` unifications of
+/// the index lists, each stopping at the first equation that no rule fits.
+/// Nothing is kept: [`class_of`] asks it once for each application of such a
+/// former that is not already in the program.
+///
+/// # Mirrors
+///
+/// `lus_kernel::size::untagged` checks this again: a type of several
+/// constructors needs a tag when two result types may unify (`lang.md` 3.3).
+///
+/// # Called by
+///
+/// `crate::layout::Walk::former`, `crate::check::usage::Walk::no_tag`.
 pub fn needs_tag(
     cx: &Cx,
     locals: Locals<'_>,
@@ -259,6 +350,16 @@ pub struct Misfit {
 /// `match` that does not reduce belongs to the sort when each of its
 /// branches does (`lang.md` 1.4): it is checked branch by branch, and the
 /// branch the sort does not hold is what is given.
+///
+/// # Cost
+///
+/// One [`Walk::misfit`] of the type: one [`class_of`] of it, and for a `match`
+/// that does not reduce one [`class_of`] of each branch body, with
+/// [`branch_bodies`] evaluating each. The type is cloned once.
+///
+/// # Called by
+///
+/// `lus_elab::top::check_classes`.
 pub fn misfit(
     cx: &Cx,
     locals: Locals<'_>,
@@ -275,6 +376,21 @@ pub fn misfit(
 /// so `Thread(R)`, `Heap` and a `type` with such a field are known to be
 /// used once, and a bare `T` is not. It is what "declared of class `1` or
 /// `tracked`" reads (`lang.md` 1.2).
+///
+/// # Cost
+///
+/// The same walk as [`class_of`], with the flag that skips what is not known:
+/// a variable or a call that does not reduce is not looked up, so it is cheaper
+/// than [`class_of`] on a type that holds one.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::Class4::known_once` checks this again: a type is known
+/// to be used once whatever its type variables stand for (`lang.md` 1.2).
+///
+/// # Called by
+///
+/// `crate::check::erased::used_once_under`, `lus_elab::roles::known_once`.
 pub fn known_class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     walk.known = true;
@@ -287,6 +403,21 @@ pub fn known_class_of(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class, 
 /// written; a field is no such binder there, so the type has the class its
 /// own fields give, at every depth: the tail of a `List(Entry)` held
 /// `tracked` holds its tokens as the head does.
+///
+/// # Cost
+///
+/// The same walk as [`class_of`], reading each `0 type` by its fields: the
+/// structural formula of a former is kept in a table of its own, so a former
+/// is read once and its formula applied to the arguments afterwards.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::class_held` checks this again: the class of a type as a
+/// value held tracked reads it (`lang.md` 2.4).
+///
+/// # Called by
+///
+/// [`crate::check::typing::class_above`], [`crate::check::typing::held_at`].
 pub fn class_held_tracked(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Class4, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     walk.held = true;
@@ -299,6 +430,22 @@ pub fn class_held_tracked(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Cla
 /// field in the program that may hold one (`lang.md` 2.5). A type variable
 /// and a declared type hold none that is known. It is what rule 6 of
 /// `lang.md` 1.3 reads to know which arguments of a call have to be closed.
+///
+/// # Cost
+///
+/// One [`Walk::holds_code`] of the type: forces it and, for a tuple type, a
+/// `type` or an array, reads each field once. A type seen again on the walk
+/// is read once, by the list of formers the walk stands inside. Each field is
+/// evaluated and classified with [`class_of`] where it is not written `0`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::holds_code` checks this again: a value of a type may
+/// hold a code address (`lang.md` 2.5).
+///
+/// # Called by
+///
+/// `crate::eval::code_binders`.
 pub fn holds_code_address(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<bool, CoreError> {
     let mut walk = Walk::new(cx, locals, None);
     let mut seen = Vec::new();
@@ -308,6 +455,13 @@ pub fn holds_code_address(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<boo
 /// The class formula of a type former: its declared class, or the
 /// structural one. It is computed once and kept in the signature until a
 /// former changes.
+///
+/// # Cost
+///
+/// A lookup when the former declares a class or its formula is kept in the
+/// signature. Otherwise one [`structural`], which is a fixed point over the
+/// former and every former its fields reach, and is kept afterwards unless it
+/// read something that may still change.
 pub fn formula(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     if let Some(class) = decl.class {
@@ -328,6 +482,19 @@ pub fn formula(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
 /// former is applied, since whether two constructors unify is read at the
 /// arguments. It is the fixed point over every former whose class is not
 /// known yet, and each of those is kept in the signature.
+///
+/// # Cost
+///
+/// A fixed point: rounds until no guess rises, at most `MAX_DEPTH` of them, each
+/// reading every field of every constructor of every former in the guess,
+/// with one `Walk` per former. A former that mentions itself or another is
+/// added to the guesses once. Each round evaluates the type of each field again.
+/// The formulas it computed are kept in the signature unless one read an
+/// unknown of the elaborator, a global with no body yet or a name not set.
+///
+/// # Called by
+///
+/// [`formula`], `lus_elab::roles::structural_class`.
 pub fn structural(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
     structural_as(cx, id, false, false)
 }
@@ -1152,6 +1319,11 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// Equal is read on what the rules read, constructors, numbers and
     /// variables: two other terms that only compute to one value are an
     /// equation no rule fits, which keeps a tag.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::size::may_unify` checks this again: the result indices of
+    /// two constructors unify or may unify (`lang.md` 2.6).
     fn may_unify(
         &self,
         left: &[Value],
@@ -1713,6 +1885,17 @@ pub(crate) struct Body {
 /// The body of each branch of a `match`, and of its catch-all, each under
 /// fresh variables for the fields of its constructor and then for its
 /// hypotheses (`lang.md` 2.6), the first at `level`.
+///
+/// # Cost
+///
+/// One [`eval_at`] of the body of each branch, and of the catch-all, under the
+/// environment of the `match` extended with fresh variables; the telescope of
+/// the fields of each constructor is read once. Allocates a vector of the
+/// branches.
+///
+/// # Called by
+///
+/// `crate::walk::Walk::branches`, [`Walk::branches`].
 pub(crate) fn branch_bodies(
     cx: &Cx,
     level: Lvl,

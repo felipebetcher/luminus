@@ -174,6 +174,20 @@ struct Opened {
 
 /// One walk over a type. The variables below `outer.depth()` are the
 /// caller's; the ones above are what the walk opened.
+///
+/// # Invariants
+///
+/// The level of the next variable is `outer.depth() + inner.len()`: `inner`
+/// holds one entry per variable the walk opened, outermost first, and a part
+/// that opens variables truncates it back to where it began when it returns.
+/// An error leaves the stacks as they stood, and the walk is not read after
+/// it. `formers` and `matches` never hold more than [`MAX_FORMERS`] entries,
+/// and `read` never passes [`MAX_FORMERS_READ`]: one more is `TooDeep`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::formation::Walk` checks this again: the walk over the formation
+/// of a type that depth, Splits, Objective and NoMask share (`lang.md` 3.6).
 pub(crate) struct Walk<'a, R> {
     pub(crate) cx: &'a mut Cx,
     pub(crate) levels: &'a mut LevelGraph,
@@ -194,6 +208,18 @@ pub(crate) struct Walk<'a, R> {
 }
 
 impl<'a, R: Rules> Walk<'a, R> {
+    /// A walk over types that stand under `outer`, with empty stacks of its own
+    /// and the rules `rules`.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it moves its arguments into a value with four empty vectors.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::depth::reaches`], [`crate::depth::stored`],
+    /// [`crate::depth::no_mask`], [`crate::objective::objective`],
+    /// [`crate::check::nosize::no_size_at`].
     pub(crate) fn new(
         cx: &'a mut Cx,
         levels: &'a mut LevelGraph,
@@ -219,16 +245,38 @@ impl<'a, R: Rules> Walk<'a, R> {
     }
 
     /// The names of the variables the walk opened, the outermost first.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the variables the walk opened: it collects their names into a
+    /// new vector.
     pub(crate) fn under(&self) -> Vec<Name> {
         self.inner.iter().filter_map(|opened| opened.name).collect()
     }
 
     /// The fields the walk is inside of, the outermost first.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the depth of the fields the walk is inside of: it clones the
+    /// vector of their names.
     pub(crate) fn path(&self) -> Vec<Name> {
         self.path.clone()
     }
 
     /// The class of a type where the walk stands.
+    ///
+    /// # Cost
+    ///
+    /// One [`class_of`] of `ty`, with a closure that looks a variable up in the
+    /// caller's locals or in `inner`. The cost is that of [`class_of`]; the
+    /// walk adds a clone of the type of a variable per lookup.
+    ///
+    /// # Called by
+    ///
+    /// `crate::depth::Depth::function`, `crate::objective::Judge::declared`,
+    /// `crate::check::nosize::is_runtime`,
+    /// `crate::check::chosen::Holds::function`.
     pub(crate) fn class(&self, ty: &Value) -> Result<Class4, CoreError> {
         let outer = self.outer.depth();
         let lookup = |level: Lvl| match level.0.checked_sub(outer) {
@@ -243,6 +291,15 @@ impl<'a, R: Rules> Walk<'a, R> {
 
     /// Whether two values are the same by conversion where the walk stands,
     /// with nothing solved.
+    ///
+    /// # Cost
+    ///
+    /// One [`convert_at`] of the two values at full mode with nothing solved:
+    /// the cost of conversion, in the sizes of the two values.
+    ///
+    /// # Called by
+    ///
+    /// [`Walk::is_self`], [`Walk::branches`].
     pub(crate) fn same(&mut self, one: &Value, other: &Value, rec: u32) -> Result<bool, CoreError> {
         let at = ConvAt {
             depth: self.level(),
@@ -255,6 +312,16 @@ impl<'a, R: Rules> Walk<'a, R> {
 
     /// Whether one of `facts`, each `former(X)` or a function type that ends
     /// in one, says it of `ty` where the walk stands (`lang.md` section 3).
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::check::nosize::covers_with`] per fact in `facts`, until one
+    /// says it. Linear in the number of facts in scope, each a conversion.
+    ///
+    /// # Called by
+    ///
+    /// `crate::depth::Mentions::fact`, `crate::objective::Judge::fact`,
+    /// `crate::check::nosize::Parts::fact`.
     pub(crate) fn said(
         &mut self,
         former: Option<GlobalId>,
@@ -273,6 +340,14 @@ impl<'a, R: Rules> Walk<'a, R> {
     }
 
     /// Opens one variable for what comes after it.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it pushes one entry on `inner`.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::depth::stored`].
     pub(crate) fn open(&mut self, name: Option<Name>, ty: Option<Value>) -> Value {
         let var = Value::var(self.level());
         self.inner.push(Opened { ty, name });
@@ -280,6 +355,39 @@ impl<'a, R: Rules> Walk<'a, R> {
     }
 
     /// Reads one part of the type.
+    ///
+    /// # Cost
+    ///
+    /// Reads the formation of `ty` once, as a tree. It forces `ty` with
+    /// [`force_at`], and then recurses into each part: a `type` constructor by
+    /// constructor, each field evaluated with [`eval_at`] and read in turn, a
+    /// function type at each binder and its result, a stuck `match` branch by
+    /// branch. A `type` met again at the same parameters ends there, and the
+    /// test is [`Walk::is_self`], one [`Walk::same`] per parameter against each
+    /// `type` of that former the walk stands inside. All the applications of
+    /// `type`s read in one walk are at most [`MAX_FORMERS_READ`], and at most
+    /// [`MAX_FORMERS`] are open at once; one more is `TooDeep`. A walk of a
+    /// `type` that holds itself at other parameters therefore costs up to that
+    /// limit in applications, each with its fields, and a judgment that stops
+    /// at the first answer that does not go on may read far less. Nesting past
+    /// [`MAX_DEPTH`] is `TooDeep`.
+    ///
+    /// # Invariants
+    ///
+    /// Pushes and pops `formers`, `matches`, `path` and `inner` in pairs: on
+    /// `Ok` they stand as they did on entry.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::formation::Walk::read` checks this again: read the
+    /// formation of a type once, a former met again at the same parameters adds
+    /// nothing (`lang.md` 3.6).
+    ///
+    /// # Called by
+    ///
+    /// [`crate::depth::reaches`], [`crate::depth::no_mask`],
+    /// [`crate::objective::objective`], [`crate::check::nosize::no_size_at`],
+    /// `crate::check::chosen::holds_chosen`.
     pub(crate) fn judge(&mut self, ty: Value, rec: u32) -> Result<R::Answer, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
@@ -584,6 +692,19 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// The arguments of a declared former that are types, each read, and
     /// those that are families of types, each read under its parameters.
     /// `Some` is the answer of the first the walk does not go on after.
+    ///
+    /// # Cost
+    ///
+    /// Evaluates and forces the declared type of `id`, opens its telescope
+    /// against `args`, and for each argument whose type is a sort or a family
+    /// of types calls [`Walk::judge`] once. A family is read under fresh
+    /// variables: one [`close_body`] and one [`apply_at`] per binder of the
+    /// family, at most [`MAX_DEPTH`] levels of function types. So it is one
+    /// `judge` per argument that is a type, each the cost of reading that type.
+    ///
+    /// # Called by
+    ///
+    /// `crate::depth::Depth::declared`, `crate::depth::Mentions::declared`.
     pub(crate) fn parameters(
         &mut self,
         id: GlobalId,
@@ -636,6 +757,17 @@ impl<'a, R: Rules> Walk<'a, R> {
 
 /// The `X` of a value that is `F(X)`, for the declared former `F` of one
 /// parameter: what a fact of that form in scope speaks of.
+///
+/// # Cost
+///
+/// One [`crate::eval::force_at_with`] of `value` without unfolding, and a
+/// [`force_at`] of it when it is not the former already. It reads the spine:
+/// constant after the forcing.
+///
+/// # Called by
+///
+/// [`crate::depth::no_mask_of`], [`crate::depth::depth_of`],
+/// [`crate::objective::objective_of`], `crate::check::nosize::open_hypothesis`.
 pub(crate) fn argument_of(
     cx: &Cx,
     former: Option<GlobalId>,

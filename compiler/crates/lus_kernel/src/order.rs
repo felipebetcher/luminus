@@ -36,6 +36,17 @@ use crate::{Kernel, Refusal, Why, matching};
 const INSTANCES: usize = 65_536;
 
 /// A call of a global with keys, where it runs, as typing met it.
+///
+/// # Invariants
+///
+/// `keys` holds one value for each binder of `callee` that is a key, in the order
+/// of the binders, and is not empty. Typing records it where the call runs, so a
+/// call in an erased position is not here.
+///
+/// # Mirrors
+///
+/// `lus_core::check::order::Walk::call`, which judges the same call with its
+/// keys for `lang.md` 4.10.
 #[derive(Clone, Debug)]
 pub struct KeyCall {
     /// The global called.
@@ -59,6 +70,28 @@ enum Order {
 
 /// Checks the orders the calls of the global `id` give, and those of every
 /// instance its calls reach with their keys closed (`Why::Order`).
+///
+/// # Cost
+///
+/// One [`check_calls`] over the key calls typing recorded in `id`: for each one
+/// whose keys rest on no key of `id`, a walk of the instances it reaches, each
+/// instance of a global with its keys read once, up to 65 536 instances
+/// ([`INSTANCES`]) before [`Why::Limit`]. An instance asks
+/// [`crate::conv::conv`] to compare its keys with every instance of that global
+/// read before it, so a walk of `n` instances of one global is quadratic in
+/// `n`. A global the run did not type is typed here, by
+/// [`crate::typing::check_global`], the first time a walk reaches it. The walk
+/// keeps no table between calls: two globals that reach the same instance each
+/// read it. Clears the caches before and after.
+///
+/// # Mirrors
+///
+/// `lus_core::check::order::check_global`, the orders of `lang.md` 4.10 at each
+/// call and each instance it reaches.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_orders<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();

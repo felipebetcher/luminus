@@ -75,6 +75,14 @@ pub(crate) struct Parts<'a> {
 /// A path with each range folded into the steps after it: a cell of a
 /// range is a cell of the array, and a range of a range a range of it. A
 /// range is then the last step or none.
+///
+/// # Cost
+///
+/// One pass over the path, linear in its length, and one new vector.
+///
+/// # Called by
+///
+/// [`Memory::get_place`], [`Memory::put_place`].
 pub(crate) fn folded(path: &[Step]) -> Result<Vec<Step>, Fault> {
     let mut out: Vec<Step> = Vec::with_capacity(path.len());
     for &step in path {
@@ -237,6 +245,18 @@ impl Content {
     }
 
     /// Moves every value the content holds into `out`.
+    ///
+    /// # Cost
+    ///
+    /// Visits every node of the content once, with a list of its own and no
+    /// recursion, so linear in the number of nodes; each value is moved, not cloned.
+    ///
+    /// # Called by
+    ///
+    /// [`Memory::values_into`], `crate::strict::cells::Machine::end`,
+    /// `crate::strict::cells::Machine::memory_call`,
+    /// `crate::strict::cells::Machine::place_call`,
+    /// `crate::strict::heap::Machine::resize`.
     pub(crate) fn values_into(self, out: &mut Vec<Value>) {
         let mut todo: Vec<Content> = vec![self];
         while let Some(content) = todo.pop() {
@@ -266,6 +286,13 @@ pub(crate) enum Fault {
 }
 
 /// The cells alive.
+///
+/// # Invariants
+///
+/// `slots` is the sum of the slots of the contents in `cells`, and never goes
+/// past [`MAX_SLOTS`]: every change of a content goes through [`Memory::resize`]
+/// or [`Memory::put_place`], which count the difference. Every address in `frames`
+/// names a cell in `cells`.
 #[derive(Debug, Default)]
 pub(crate) struct Memory {
     /// The content of each cell, by its address.
@@ -294,6 +321,21 @@ impl Memory {
     }
 
     /// A new cell at `at`, empty, which the frame mark `frame` ends.
+    ///
+    /// # Cost
+    ///
+    /// Two lookups and two inserts in the maps of cells and frames, logarithmic in
+    /// the number of cells alive.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::new_cell`, the cell of a local and the frame mark that
+    /// ends it, `lang.md` 2.10.
+    ///
+    /// # Called by
+    ///
+    /// `crate::strict::cells::Machine::cell`, `crate::strict::heap::Machine::allocate`,
+    /// `crate::strict::heap::Machine::resize`.
     pub(crate) fn open(&mut self, at: Lvl, frame: Lvl) -> Result<(), Fault> {
         if self.cells.contains_key(&at) || self.frames.contains_key(&frame) {
             return Err(Fault::Wrong);
@@ -306,6 +348,15 @@ impl Memory {
 
     /// A new cell at `at`, holding `content`, that no mark ends: it lives
     /// as long as the run.
+    ///
+    /// # Cost
+    ///
+    /// Counts the slots of `content` by walking it once, so linear in its nodes,
+    /// and one insert, logarithmic in the number of cells alive.
+    ///
+    /// # Called by
+    ///
+    /// `crate::strict::cells::Machine::place_call`.
     pub(crate) fn open_unmarked(&mut self, at: Lvl, content: Content) -> Result<(), Fault> {
         if self.cells.contains_key(&at) {
             return Err(Fault::Wrong);
@@ -316,6 +367,23 @@ impl Memory {
     }
 
     /// What the place at `path` inside the cell at `at` holds.
+    ///
+    /// # Cost
+    ///
+    /// Clones the whole content of the cell before it reads, a deep copy of every
+    /// node of an array or a record (a value inside is shared), so linear in the size
+    /// of the cell on every call, however small the place; then one step of
+    /// [`part_of`] for each step of the path, each cloning the part it reaches. A
+    /// read of one cell of an array of `n` costs `n`; `n` reads cost the square.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::read_place`, what a place inside a cell holds,
+    /// `lang.md` 2.15.
+    ///
+    /// # Called by
+    ///
+    /// `crate::strict::cells::Machine::get_place`.
     pub(crate) fn get_place(
         &self,
         at: Lvl,
@@ -332,6 +400,25 @@ impl Memory {
 
     /// Puts `content` at the place at `path` inside the cell at `at`, and
     /// gives what that place held. A range takes the cells of an array.
+    ///
+    /// # Cost
+    ///
+    /// One step of [`part_in`] down the path, which on the first write inside a value
+    /// takes the value apart into its parts (a list into its items, a record into its
+    /// fields, an empty array cell into `len` empty cells), linear in what it spreads
+    /// and bounded by [`MAX_SLOTS`]. Then it walks the slots of the content replaced
+    /// and of the content put, linear in their nodes, so a write of a whole array
+    /// costs its length. A range splices its cells: linear in the range and the
+    /// cells moved after it.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::write_place`, the write of a value at a place inside a
+    /// cell, `lang.md` 2.15.
+    ///
+    /// # Called by
+    ///
+    /// `crate::strict::cells::Machine::put_place`.
     pub(crate) fn put_place(
         &mut self,
         at: Lvl,
@@ -390,6 +477,21 @@ impl Memory {
     }
 
     /// Ends the cell of the frame mark `frame`, and gives what it held.
+    ///
+    /// # Cost
+    ///
+    /// Two removals, logarithmic in the number of cells, and one walk of the slots
+    /// of the content, linear in its nodes.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::end_frame`, the end of the cell of a local by its frame
+    /// mark, `lang.md` 2.10.
+    ///
+    /// # Called by
+    ///
+    /// `crate::strict::cells::Machine::end`, `crate::strict::heap::Machine::heap_call`,
+    /// `crate::strict::heap::Machine::resize`.
     pub(crate) fn close(&mut self, frame: Lvl) -> Result<Content, Fault> {
         let at = self.frames.remove(&frame).ok_or(Fault::Wrong)?;
         let content = self.cells.remove(&at).ok_or(Fault::Wrong)?;
@@ -398,11 +500,27 @@ impl Memory {
     }
 
     /// What the cell at `at` holds.
+    ///
+    /// # Cost
+    ///
+    /// One lookup, logarithmic in the number of cells alive. Nothing is cloned.
+    ///
+    /// # Called by
+    ///
+    /// [`Memory::get_place`], [`Memory::put`].
     pub(crate) fn get(&self, at: Lvl) -> Result<&Content, Fault> {
         self.cells.get(&at).ok_or(Fault::Wrong)
     }
 
     /// Puts `content` in the cell at `at`, and gives what it held.
+    ///
+    /// # Cost
+    ///
+    /// Walks the slots of the old and of the new content, linear in their nodes.
+    ///
+    /// # Called by
+    ///
+    /// `crate::strict::heap::Machine::allocate`, `crate::strict::heap::Machine::resize`.
     pub(crate) fn put(&mut self, at: Lvl, content: Content) -> Result<Content, Fault> {
         let fewer = self.get(at)?.slots();
         self.resize(fewer, content.slots())?;
@@ -411,6 +529,15 @@ impl Memory {
     }
 
     /// Moves every value of every cell alive into `out`, and leaves no cell.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the number of nodes of every cell alive: one
+    /// [`Content::values_into`] for each cell.
+    ///
+    /// # Called by
+    ///
+    /// `crate::strict::Machine::drop`.
     pub(crate) fn values_into(&mut self, out: &mut Vec<Value>) {
         for (_, content) in std::mem::take(&mut self.cells) {
             content.values_into(out);

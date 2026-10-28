@@ -21,6 +21,31 @@ use crate::items::ItemRef;
 /// Declares the cell that the value of a definition makes. `term` is that
 /// value, a call of `memory.static` with every unknown written out, and `ty`
 /// is its type, `Ref(T)`.
+///
+/// # Cost
+///
+/// Reads the value of `term` once: it evaluates the held type and the value with
+/// [`Ctx::eval_in`], names the content with [`crate::content::as_named`] (a walk
+/// of the value), and builds the type of the access. It quotes the declared type
+/// and the type of the access, and zonks each, so it walks both types as trees
+/// with [`lus_core::zonk::zonk`], which walks the whole term on every call. It
+/// calls each of those once per cell, so the cost is linear in the sizes of the
+/// type and of the value the cell starts with.
+///
+/// # Invariants
+///
+/// Declares two globals for each cell and never one for a cell it was given
+/// before: the name when no declared type made it, and always the access. The
+/// access has no name a program can write, so two cells never share an access.
+///
+/// # Mirrors
+///
+/// `lus_kernel::statics::check_cell` checks this again: a cell of static memory
+/// is a name of type Ref(T) with its whole access (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// `crate::top::define`.
 pub fn define(ctx: &mut Ctx, item: ItemRef, name: Name, term: TermId, ty: &Value) -> Elab<()> {
     let malformed = || ElabError::Core(CoreError::Malformed);
     let builtins = *ctx.cx().signature().builtins();
@@ -102,6 +127,16 @@ pub fn define(ctx: &mut Ctx, item: ItemRef, name: Name, term: TermId, ty: &Value
 /// Part 1, as the declaration of `Access` writes the part a call leaves out.
 /// The same of any former whose last binder is its part: of a `type`, the
 /// last of its parameters.
+///
+/// # Cost
+///
+/// One lookup of the declaration, one walk down its binders to the last, and one
+/// [`Ctx::eval_in`] of the default of that binder, which mentions no binder
+/// before it. Constant in the program.
+///
+/// # Called by
+///
+/// [`crate::devices::declare`], [`crate::statics::define`].
 pub(crate) fn whole_part(ctx: &mut Ctx, former: Former) -> Elab<Value> {
     let bad = || ElabError::Core(CoreError::BadId);
     let signature = ctx.cx().signature();
@@ -128,6 +163,25 @@ pub(crate) fn whole_part(ctx: &mut Ctx, former: Former) -> Elab<Value> {
 /// The body of `main` with the access to every cell of static memory in
 /// scope from its first statement, with no name (`lang.md` 4.2): one binding
 /// for each around the body, which the search finds by its type.
+///
+/// # Cost
+///
+/// Walks every cell of static memory the program has, not only the ones `body`
+/// names: it evaluates the type of each access with [`Ctx::eval_in`], pushes a
+/// local for each, and then wraps the term `body` gives in one `Let` for each,
+/// innermost last. Linear in the number of cells, once for each call;
+/// [`crate::function::infer_function_of_class`] calls it once for `main`. It runs
+/// `body` once.
+///
+/// # Invariants
+///
+/// The locals it pushes are dropped before it returns, on an error as on
+/// success, so the context is as it was. The accesses are bound in the order the
+/// signature lists the cells.
+///
+/// # Called by
+///
+/// [`crate::function::infer_function_of_class`].
 pub fn under_accesses(
     ctx: &mut Ctx,
     origin: Origin,

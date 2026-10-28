@@ -132,6 +132,31 @@ enum ByType {
 /// works erased. The answer is, in the order of the group, the errors to
 /// report for each global: none for one that is not erased with no error, or
 /// for one that turned out erased.
+///
+/// # Cost
+///
+/// Reads the type of each member a few times, each with an [`eval_at`] and a
+/// walk of its `Pi`s through `Reading`: [`by_type`], and, by what the type
+/// says, [`says_nothing`] and [`unmarked`], [`ghost_constant`] or
+/// [`declared_size`], which asks the driver's `no_size`. Then it counts the
+/// body of each member once with [`check_global`], and for a member that
+/// turned out erased walks its body once more with [`captures_in_erased`]
+/// and with [`action_in_erased`], which is one [`call_in_erased`]. For each
+/// member that runs it also walks the body once more with
+/// [`crate::check::order::check_global`], and it runs [`with_cause`] once per
+/// error found. A definition's body is therefore walked up to three times, by
+/// three different passes, each linear in the body; nothing is shared between
+/// them.
+///
+/// # Invariants
+///
+/// Writes the kind of every member before it counts any body, so a member
+/// of a cycle reads the kind of another by its type alone. Only grows
+/// `info.orders`.
+///
+/// # Called by
+///
+/// `lus_elab::passes::one_group`.
 pub fn check_group(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -306,6 +331,17 @@ fn action_in_erased(cx: &Cx, id: GlobalId) -> Result<Option<CheckError>, CoreErr
 /// one whose result is of class `0` or a type and that takes nothing used
 /// once (`lang.md` 2.2, 2.5). Such a global has no address, so it is never
 /// a value at runtime.
+///
+/// # Cost
+///
+/// Evaluates and forces the declared type once, then one [`class_of`] of
+/// it. Reads no body. Usage asks it once for each mention of a global in a
+/// runtime position, so the type of a global that is mentioned `k` times is
+/// evaluated `k` times.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::no_address`, `crate::check::usage::Walk::runs`.
 pub fn is_zero_function(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
     let decl = cx.signature().global(id).ok_or(CoreError::BadId)?;
     let ty = force_at(cx, eval_at(cx, &Env::empty(), decl.ty, 0)?, 0)?;
@@ -416,6 +452,17 @@ fn ghost_constant(cx: &Cx, ty: TermId) -> Result<Option<Cause>, CoreError> {
 /// The type is closed, and it is read inside a branch too, where a local
 /// function is declared: its binders are opened past every local a branch
 /// defined, so that none is read as that local (`lang.md` 2.6).
+///
+/// # Mirrors
+///
+/// `lus_kernel::action::kind_of` checks this again: the kind of a definition
+/// from its type (`lang.md` 1.2).
+/// `lus_kernel::class::kind_by_type` checks this again: the kind of a
+/// definition from its type (`lang.md` 1.2).
+/// `lus_kernel::class::kind_of_function` checks this again: the kind of a
+/// function type (`lang.md` 1.2).
+/// `lus_kernel::class::kind_of_global` checks this again: the kind of a
+/// declared function (`lang.md` 1.2).
 fn by_type(cx: &Cx, ty: TermId) -> Result<ByType, CoreError> {
     by_type_written(cx, ty, true)
 }
@@ -483,11 +530,40 @@ fn by_type_written(cx: &Cx, ty: TermId, zero: bool) -> Result<ByType, CoreError>
 }
 
 /// Whether the type of a definition makes it erased (`lang.md` 1.2).
+///
+/// # Cost
+///
+/// One [`by_type`]: evaluates the type, then reads each `Pi` of a curried
+/// type, asking the class of each binder, until one settles the kind. Reads
+/// no body. [`crate::check::action::fill_actions`] calls it once per member,
+/// and [`crate::check::closed::closed_computations`] once per global it
+/// meets in a term, so a global mentioned `k` times has its type read `k`
+/// times.
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::erased_by_type` checks this again: whether the type of a
+/// definition makes it erased (`lang.md` 1.2).
+///
+/// # Called by
+///
+/// [`crate::check::action::fill_actions`],
+/// `crate::check::action::erased_arguments`,
+/// `crate::check::closed::Walk::visit`.
 pub(super) fn erased_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
     Ok(matches!(by_type(cx, ty)?, ByType::Erased(_)))
 }
 
-/// [`used_once`], with the types of the variables as a caller has them.
+/// [`super::function_type::Reading::used_once`], with the types of the variables as a caller has them.
+///
+/// # Cost
+///
+/// One [`known_class_of`] of the type when nothing is written on the binder,
+/// else constant. Does not walk the type beyond what that does.
+///
+/// # Called by
+///
+/// `crate::check::function_type::Reading::used_once`.
 pub(super) fn used_once_under(
     cx: &Cx,
     locals: class::Locals<'_>,
@@ -510,6 +586,11 @@ pub(super) fn used_once_under(
 /// LUS2018 for a `0 function` that its result erases already: its result is
 /// a type, or is of class `0` with no binder declared used once, so the mark
 /// says nothing (`lang.md` 1.2).
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::erased_unwritten` checks this again: a function marked
+/// erased that its result already erases is refused (`lang.md` 1.2).
 fn says_nothing(cx: &Cx, ty: TermId) -> Result<Option<CheckError>, CoreError> {
     let value = eval_at(cx, &Env::empty(), ty, 0)?;
     let Value::Pi(_, PiClass::Zero) = force_at(cx, value, 0)? else {

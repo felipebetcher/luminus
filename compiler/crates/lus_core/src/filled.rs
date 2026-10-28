@@ -54,6 +54,15 @@ pub enum Filled {
 }
 
 /// Where a reading stopped, and why.
+///
+/// # Invariants
+///
+/// `path` lists the fields the reading entered, outermost first, and `cell` is
+/// the place of the cell it stopped at only when that place is known.
+///
+/// # Called by
+///
+/// [`filled`].
 #[derive(Clone, Debug)]
 pub struct Stops {
     /// The fields the reading went into, the outermost first.
@@ -90,6 +99,15 @@ pub enum Known {
 }
 
 /// The `T` and the `value` of a type that is `Filled(T, value)`.
+///
+/// # Cost
+///
+/// One [`force_at_with`] of `ty` without unfolding, and a read of its spine.
+/// Nothing is walked.
+///
+/// # Called by
+///
+/// [`known_of`], `lus_elab::holes::shape_of`.
 pub fn filled_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
     let Some(former) = cx
         .signature()
@@ -120,6 +138,17 @@ pub fn filled_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>
 /// What a hypothesis of this type says, when it is `Filled(T, value)` or
 /// `function (value: T) -> Filled(T, value)`, with `proof`, the hypothesis.
 /// It stands under `depth` binders.
+///
+/// # Cost
+///
+/// One [`filled_of`] of `ty`. For a function type it also forces `ty`, evaluates
+/// the type of the binder, closes the body once under a fresh variable, and calls
+/// [`filled_of`] and [`force_at`] on the result. No part of a value is walked.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::filled_hole`, `lus_elab::holes::Decide::kept_hole`:
+/// once for each fact in scope.
 pub fn known_of(
     cx: &Cx,
     depth: Lvl,
@@ -162,6 +191,22 @@ pub fn known_of(
 ///
 /// `held` says, by level, which variables are held in the program: a value
 /// in hand is filled, whatever its type (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// First one evaluation of `Filled` of `ty` and `value`, forced, which runs the
+/// layout of the type in the prelude. If that does not settle it, one reading of
+/// the value at the type. The reading visits each part of the value that is
+/// written out. At every part it calls [`holds_array`], which walks the type of
+/// that part whole, so a type is walked again at each part below it and a deep
+/// value costs its depth times the size of its type. It also makes two
+/// conversions for each fact in `known`, and one [`in_hand`]. A list of cells is
+/// read at most [`MAX_CELLS`] steps, and each cell is read in turn. The
+/// reading is bounded by [`MAX_DEPTH`].
+///
+/// # Called by
+///
+/// [`crate::valid::kept`], `lus_elab::holes::Decide::filled_hole`.
 pub fn filled(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -233,6 +278,20 @@ fn by_computation(cx: &Cx, ty: &Value, value: &Value) -> Result<Option<Value>, C
 
 /// Whether a type that stands under `locals` holds an array at any depth,
 /// in a field in the program. `None` where its layout is not known.
+///
+/// # Cost
+///
+/// Walks the type once, whole: each field of each constructor of a `type`, each
+/// field of a tuple type, evaluating the type of each field with [`eval_at`] and
+/// asking its class with [`class_of`]. A `type` met again is compared by
+/// conversion with the one it was met at, one conversion for each argument. It
+/// stops at the first array. The walk is bounded by [`MAX_DEPTH`], and it keeps
+/// no table, so a type that shares a part is walked once for each way to reach
+/// it.
+///
+/// # Called by
+///
+/// [`filled`], for every part of the value it reads.
 pub fn holds_array(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -439,6 +498,26 @@ fn constant_type(cx: &Cx, id: GlobalId, rec: u32) -> Result<Option<Value>, CoreE
 /// variable held in the program, as `held` says by level, a top-level
 /// constant, a call that is given values, or a field in the program of
 /// one. An array in hand is `n` values, so every cell of it is full.
+///
+/// # Cost
+///
+/// One [`force_at_with`] of the head. A call of a function adds, for the
+/// function, an evaluation of its type and of the type of each binder, a
+/// class for each binder, and one [`in_hand`] for each argument that stands for a
+/// binder held in the program, so it recurses over the arguments. A projection
+/// adds one force of the type, an evaluation of the type of the field, and one
+/// projection for each field before it, so a path to field `k` costs `k` projections
+/// for each step. It never reads the value apart from its head, its arguments and
+/// its projections.
+///
+/// # Mirrors
+///
+/// `lus_kernel::cells::in_hand` checks this again: a value the program has in
+/// hand (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`filled`], `crate::valid::Judge::value_runs`.
 pub fn in_hand(
     cx: &Cx,
     locals: Locals<'_>,

@@ -75,6 +75,10 @@ impl NoSize {
     }
 
     /// Why the type has a size, or `None` when it has none.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one match, no clone.
     pub fn reason(&self) -> Option<&SizeReason> {
         match self {
             NoSize::Yes => None,
@@ -148,6 +152,20 @@ impl Eq for UnifyingCtors {}
 ///
 /// `levels` takes the edges that comparing two sorts records, as index
 /// unification asks for them (`lang.md` 2.6).
+///
+/// # Cost
+///
+/// One [`no_size_at`] from depth 0: clones the type once and judges it with
+/// one walk, `crate::walk::Walk::judge`, which reads each field of a `type`
+/// under its parameters and stops at the first answer that has a size.
+/// A hypothesis in `known` is tried against each type the walk reaches, with
+/// one [`covers_with`] each. For each `type` it reads, every pair of its
+/// constructors is unified once, [`results_unify`], so a `type` of `c`
+/// constructors costs `c` times `c - 1` over two index unifications.
+///
+/// # Called by
+///
+/// `lus_elab::passes::one_group`, [`no_size_at`].
 pub fn no_size(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -161,6 +179,15 @@ pub fn no_size(
 
 /// The same, counting from a depth a caller already reached. A type nested
 /// deeper than `MAX_DEPTH` is an error and never a crash.
+///
+/// # Cost
+///
+/// The same as [`no_size`]: one `crate::walk::Walk::judge` of the type, with
+/// a clone of it.
+///
+/// # Called by
+///
+/// [`no_size`].
 pub fn no_size_at(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -352,6 +379,10 @@ impl Rules for Size<'_> {
 /// first-order matching of `S` against `ty` finds, with the parameters as the
 /// only unknowns, once the instance built from what it found is equal to `ty`
 /// by conversion.
+///
+/// # Cost
+///
+/// One [`matched`], which see.
 pub fn covers(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -368,6 +399,14 @@ pub fn covers(
 /// `NoSize`, `Splits`, `Objective` or `NoMask`. A fact of its form is
 /// `former(X)`, or a function type that ends in one, read at the instance
 /// matching finds (`lang.md` section 3).
+///
+/// # Cost
+///
+/// One [`matched`], which see.
+///
+/// # Called by
+///
+/// `crate::walk::Walk::said`.
 pub fn covers_with(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -382,6 +421,16 @@ pub fn covers_with(
 /// The proof that `ty` has no size which a hypothesis `proof` of type
 /// `hypothesis` gives, where it covers `ty`: the hypothesis applied to the
 /// arguments matching found, one list at a time.
+///
+/// # Cost
+///
+/// One [`matched`], then one `apply` of the proof for each parameter list
+/// of the hypothesis. Nothing is kept: the elaborator asks it once per
+/// hypothesis in scope when it fills a hole.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::no_size_hole`.
 pub fn covered_by(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -411,6 +460,18 @@ type Matched = (Vec<u32>, Vec<Value>);
 
 /// The arguments at which a hypothesis of the judgment `former` covers `ty`,
 /// with the lengths of its parameter lists, as [`covers`] finds them.
+///
+/// # Cost
+///
+/// One [`open_hypothesis`], which walks the parameter lists once. When the
+/// hypothesis has unknowns, one [`Matcher::pattern`] of the subject against
+/// the type: at each node of the pattern it asks [`Matcher::mentions_an_unknown`],
+/// which calls `occurs` over the whole part once per unknown, so the match
+/// costs the size of the pattern times the number of unknowns times the size
+/// of a part. Then [`Matcher::solved`], one [`quote_at`] of each solution, and
+/// one [`instance`]. It ends with one conversion, [`equal`], of the type
+/// with what the solutions build. The level graph is rewound after the
+/// match, so what the match recorded is lost on purpose.
 fn matched(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -468,6 +529,17 @@ fn matched(
 
 /// Whether a type is a hypothesis about sizes: `NoSize(X)`, or a function
 /// type whose result is one, through any number of parameter lists.
+///
+/// # Cost
+///
+/// One [`is_fact_of`]: opens the parameter lists of the type once, a
+/// [`force_at`] and a [`close_body`] for each.
+///
+/// # Called by
+///
+/// `crate::check::erased::declared_size`,
+/// `lus_elab::holes::Decide::no_size_hole`,
+/// `lus_elab::holes::Decide::no_size_facts`.
 pub fn is_hypothesis(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
     is_fact_of(
         cx,
@@ -480,6 +552,19 @@ pub fn is_hypothesis(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
 /// Whether a type is a fact of the form of the judgment `former`: `former(X)`,
 /// or a function type whose result is one, through any number of parameter
 /// lists (`lang.md` section 3).
+///
+/// # Cost
+///
+/// One [`open_hypothesis`]: a [`force_at`] and a [`close_body`] for each
+/// parameter list of the type, bounded by `MAX_DEPTH` lists. Does not match
+/// anything.
+///
+/// # Called by
+///
+/// [`is_hypothesis`], `crate::check::usage::Walk::objective_facts_of`,
+/// `lus_elab::holes::Decide::objective_hole`,
+/// `lus_elab::holes::Decide::no_mask_hole`,
+/// `lus_elab::holes::Decide::splits_hole`.
 pub fn is_fact_of(
     cx: &Cx,
     former: Option<GlobalId>,
@@ -594,6 +679,17 @@ fn instance(
 
 /// The proof of `NoSize(ty)` where the size of `ty` computes to `0`:
 /// `.Refl` (`lang.md` 3.3).
+///
+/// # Cost
+///
+/// Applies `NoSize` to the type and forces the goal and its size, which
+/// is the computation of the size of the type; then one
+/// `crate::eval::refl_of`. The cost is the cost of reducing that size to a
+/// number.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::no_size_hole`.
 pub fn by_computation(cx: &Cx, ty: &Value) -> Result<Option<Value>, CoreError> {
     let Some(no_size) = cx.signature().builtins().global(Known::PreludeNoSize) else {
         return Ok(None);
@@ -856,6 +952,10 @@ fn integer(cx: &Cx, ty: &Value, id: GlobalId, rec: u32) -> Result<NoSize, CoreEr
 /// Whether a declared type has a size of its own (`lang.md` 2.2, 3.3): an
 /// integer, a float, a `Byte`, a `Ref` or a `Thread`, of the declared types whose
 /// layout section 5 states.
+///
+/// # Cost
+///
+/// Constant: one call of [`crate::layout::declared`].
 pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
     use crate::layout::Declared;
     matches!(
@@ -870,6 +970,11 @@ pub fn in_table(cx: &Cx, id: GlobalId) -> bool {
 /// it and its type of class `1` or `*` at this instance (`lang.md` 1.3, rule
 /// 2). A field written `tracked` or of class `tracked` is a token, which is
 /// not. A class that is not known counts as `1`, which is there.
+///
+/// # Mirrors
+///
+/// `lus_kernel::size::is_erased` checks this again: a field held at 0 or
+/// tracked is not in the program that runs (`lang.md` 1.3).
 fn is_runtime(walk: &Walk<'_, Size<'_>>, written: Written, ty: &Value) -> Result<bool, CoreError> {
     match written {
         Written::Ghost | Written::Tracked => Ok(false),
@@ -1021,6 +1126,23 @@ pub enum NoPart {
 /// former at all the same parameters. A function type and a sort hold no
 /// token. A `match` that does not reduce splits when each of its branches
 /// does. A type variable splits when its sort is `* Type` or `0 Type`.
+///
+/// # Cost
+///
+/// Clones `known` and the type, then one `crate::walk::Walk::judge` of the
+/// type, which reads each field of a `type` under its parameters and stops at
+/// the first part that does not split. Each hypothesis in `known` is tried
+/// against each type the walk reaches, through `crate::walk::Walk::said`, a
+/// conversion each; `known` is cloned again at every such try.
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::splits` checks this again: every token a content of the
+/// type holds has a part (`lang.md` 3.7).
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::splits_hole`.
 pub fn splits(
     cx: &mut Cx,
     levels: &mut LevelGraph,

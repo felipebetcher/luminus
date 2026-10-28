@@ -27,6 +27,19 @@ use crate::{Kernel, Refusal, Why, class};
 /// True when the type `ty`, under the locals of `cx`, has no byte: its
 /// layout, read with the classes of those locals, is known and of size 0
 /// (`lang.md` 3.3). A value of it holds no tag.
+///
+/// # Cost
+///
+/// One [`laid`] of `ty`. It reads the whole layout of the type, to the budget
+/// of [`laid`], to find only whether its size is 0.
+///
+/// # Mirrors
+///
+/// [`lus_core::layout::no_byte`], whether a type has no byte (`lang.md` 3.3).
+///
+/// # Called by
+///
+/// `crate::marks::Walk::count_match`.
 pub fn no_byte<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -38,6 +51,21 @@ pub fn no_byte<S: Terms>(
 /// True when a field or a binder of type `ty`, with `written` at the head of
 /// its type, is not in the program that runs: it is held at `0` or
 /// `tracked` (`lang.md` 1.1).
+///
+/// # Cost
+///
+/// One [`crate::class::counting`], which reads the class of the type.
+///
+/// # Mirrors
+///
+/// `lus_core::check::nosize::is_runtime`, whether a field is there at runtime:
+/// held at zero, or tracked, is not (`lang.md` 1.3, rule 2).
+///
+/// # Called by
+///
+/// `crate::arith::open_goal`, [`crate::cells::in_hand`],
+/// `crate::cells::given_values`, `crate::matching::bind_fields`,
+/// [`record_layout`].
 pub fn is_erased<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -53,6 +81,22 @@ pub fn is_erased<S: Terms>(
 /// True when `ty` is a `type` of several constructors that needs no tag
 /// (`lang.md` 3.3): no two of their result types unify, so its bytes tell
 /// no constructor (section 5).
+///
+/// # Cost
+///
+/// One [`whnf`] of `ty` and one [`constructors`], then [`may_unify`] for each
+/// pair of constructors until one pair unifies. A type that needs no tag costs
+/// every pair: for `c` constructors, `c(c - 1) / 2` unifications, each of the
+/// cost given at [`may_unify`].
+///
+/// # Mirrors
+///
+/// [`lus_core::class::needs_tag`], whether a type of several constructors needs
+/// a tag: this is true when the core says it does not (`lang.md` 3.3).
+///
+/// # Called by
+///
+/// `crate::marks::Walk::count_match`.
 pub fn untagged<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -81,6 +125,34 @@ pub fn untagged<S: Terms>(
 /// Whether the result types of two constructors unify, as `lang.md` 2.6 asks
 /// it, with the fields of both as the only variables. An equation left open
 /// counts as "may unify".
+///
+/// # Cost
+///
+/// Two [`ctor_fields`], which copy the fields of each constructor, one
+/// [`crate::matching::result_indices`] for each of the two, and one
+/// [`crate::matching::unify`] of one equation for each result index.
+/// Unification substitutes the solution so far into both sides of each
+/// equation, takes the weak head normal form of each side and converts them, so
+/// it walks the whole value of each index once for each equation before it. The
+/// number of its steps is bounded by `MAX_STEPS`, past which it refuses with
+/// [`Why::Limit`].
+///
+/// # Invariants
+///
+/// Takes fresh placeholders for the fields of both constructors, which no other
+/// value names.
+///
+/// # Mirrors
+///
+/// `lus_core::class::Walk::may_unify`, whether the result indices of two
+/// constructors unify, as `lang.md` 2.6 asks. The core reads equality on
+/// constructors, numbers and variables only, and leaves any other equation
+/// open. This one takes the weak head normal form of each side and converts, so
+/// a side that computes to a constructor can clash here and stay open there.
+///
+/// # Called by
+///
+/// [`untagged`], `crate::class::Walk::needs_tag`.
 pub(crate) fn may_unify<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -109,6 +181,14 @@ pub(crate) fn may_unify<S: Terms>(
 }
 
 /// The fields of a constructor.
+///
+/// # Cost
+///
+/// Copies the list of fields: linear in their number.
+///
+/// # Called by
+///
+/// [`may_unify`], [`ctor_types`], `crate::cells::named_at`.
 pub(crate) fn ctor_fields<S: Terms>(
     kernel: &Kernel<'_, S>,
     ctor: CtorId,
@@ -193,6 +273,23 @@ pub enum Laid {
 
 impl Laid {
     /// Its size and its alignment.
+    ///
+    /// # Cost
+    ///
+    /// Copies the pair of a scalar, a record or a tagged type. An array
+    /// multiplies the numbers of its element by its count, and an `Unaligned`
+    /// takes the size of what it holds, so the walk goes down a chain of arrays
+    /// and `Unaligned` only, as deep as it is nested, and never into the fields
+    /// of a record.
+    ///
+    /// # Mirrors
+    ///
+    /// [`lus_core::layout::Laid::size`] and [`lus_core::layout::Laid::align`],
+    /// the size and the alignment of a layout (`lang.md` section 5).
+    ///
+    /// # Called by
+    ///
+    /// [`no_byte`], [`record_layout`], [`several`], [`built_alone`].
     pub fn numbers(&self) -> Layout {
         match self {
             Laid::Scalar(_, numbers)
@@ -274,6 +371,11 @@ fn declared(signature: &Signature, id: GlobalId) -> Option<Declared> {
 
 /// True when section 5 states the layout of the declared type `id`: a
 /// declaration of class `*` or `1` is one of these or is refused.
+///
+/// # Mirrors
+///
+/// [`lus_core::layout::declared`], whether section 5 states the layout of a
+/// declared type (`lang.md` 2.2).
 pub fn laid_out(signature: &Signature, id: GlobalId) -> bool {
     declared(signature, id).is_some()
 }
@@ -285,6 +387,18 @@ const DECLARED_DEPTH: usize = 256;
 /// `*` or `1` whose layout section 5 does not state (LUS6009, `lang.md` 2.2):
 /// a value of it would be in the program with bytes nobody knows. The class
 /// is the sort its type gives, under every binder of a former.
+///
+/// # Cost
+///
+/// Evaluates the declared type of `id` once. Then it goes under the binders of
+/// that type, one [`crate::eval::binder_count`], one [`crate::eval::open`] and
+/// one [`whnf`] for each list of binders, at most `DECLARED_DEPTH` lists, 256,
+/// past which it refuses with [`Why::Limit`]. A declaration that is not an
+/// extern, or is in the table, costs nothing more.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_table<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let Some(decl) = kernel.signature.global(id) else {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
@@ -328,6 +442,22 @@ pub fn check_table<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result
 ///
 /// A declared type that is asked inside its own layout holds itself, and
 /// has none.
+///
+/// # Cost
+///
+/// One [`whnf`] of `ty`. An array and an `Unaligned` give a call of `layout` on
+/// what they hold, in constant time. Any other type costs one [`closed_laid`],
+/// to its budget, and then one pass over the layout it found to write it as a
+/// value.
+///
+/// # Mirrors
+///
+/// [`lus_core::layout::value`], the layout of a type as conversion computes it
+/// (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// `crate::eval::layout_rule`.
 pub(crate) fn layout_value<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -366,6 +496,25 @@ pub(crate) fn layout_value<S: Terms>(
 /// of its fields in the program, read by projection, so it computes on a
 /// value that is not written. A type of several constructors computes on a
 /// constructor alone: which one it is, and its record.
+///
+/// # Cost
+///
+/// One [`whnf`] of `ty`. An array and an `Unaligned` are constant time. Any
+/// other type costs one [`closed_laid`], to its budget, and one [`fields_of`],
+/// which evaluates the type of each field and projects each field of the value:
+/// linear in the fields. A type of several constructors also wraps the record
+/// once for each constructor before the one chosen, and each wrapper writes the
+/// layouts of the constructors after it, so it is quadratic in the number of
+/// constructors.
+///
+/// # Mirrors
+///
+/// [`lus_core::layout::rep`], a value seen through the layout of its type, as
+/// conversion computes it (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// `crate::eval::layout_rule`.
 pub(crate) fn rep_value<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -640,6 +789,34 @@ impl Reps {
 /// the call is stuck, or at a type that has no layout. Its fields are read
 /// under no local. What the backend compares its own layouts with
 /// (`lang.md` section 5).
+///
+/// # Cost
+///
+/// One [`whnf`] of `ty`, then one [`lay`] with a budget of its own: at most
+/// `LAYOUT_TYPES`, 4096, types read, to a depth of `LAYOUT_DEPTH`, 64. Past
+/// either it gives `None`. Each type read costs one [`whnf`] and one class,
+/// [`crate::class::class_of`]. A record costs one [`crate::class::counting`]
+/// for each field. A type of several constructors costs [`names_a_variable`]
+/// over its parameters and [`may_unify`] for each pair of constructors, so it
+/// is quadratic in the constructors. The budget is for the call: a caller that
+/// asks of many types pays it for each.
+///
+/// # Invariants
+///
+/// Leaves `kernel.sizing` and `kernel.laying` as they were, on a refusal as
+/// well. A type that is asked again inside its own layout holds itself, and has
+/// none.
+///
+/// # Mirrors
+///
+/// `lus_core::layout::closed_laid`, the layout of a type with every number
+/// known, under no local (`lang.md` section 5). The core stops at the depth it
+/// allows a term and has no count of types read.
+///
+/// # Called by
+///
+/// [`layout_value`], [`rep_value`], [`crate::layouts`],
+/// `crate::arith::Translation::size`.
 pub fn closed_laid<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
@@ -738,6 +915,21 @@ fn names_a_variable<S: Terms>(
 /// The layout of the type `ty` under the locals of `cx`, by the rules of
 /// `lang.md` section 5, with every number of it known: `None` where it has
 /// none, or where a number of it is not known.
+///
+/// # Cost
+///
+/// One [`lay`] with a budget of its own: at most 4096 types read, to a depth of
+/// 64. Each type read costs what [`closed_laid`] says. Nothing is kept: the
+/// same type asked twice is read twice.
+///
+/// # Mirrors
+///
+/// [`lus_core::layout::laid`], the layout of a type with every number known
+/// (`lang.md` section 5).
+///
+/// # Called by
+///
+/// [`no_byte`].
 pub fn laid<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -920,6 +1112,15 @@ pub(crate) type Constructors = (Vec<Value>, Vec<CtorId>);
 
 /// The parameters and the constructors of the type `id` applied to `args`.
 /// `None` when the former is short of arguments.
+///
+/// # Cost
+///
+/// Copies the parameters and the constructor ids: linear in their number.
+///
+/// # Called by
+///
+/// [`untagged`], [`built_alone`], [`fields_of`], [`lay`],
+/// `crate::cells::named_at`.
 pub(crate) fn constructors<S: Terms>(
     kernel: &Kernel<'_, S>,
     id: TypeConId,
@@ -940,6 +1141,16 @@ pub(crate) fn constructors<S: Terms>(
 
 /// The fields of the constructor `ctor` of a type at the parameters
 /// `params`, and the type of each, read under the fields before it.
+///
+/// # Cost
+///
+/// One [`ctor_fields`] and one [`crate::eval::eval`] of the type of each field,
+/// under the parameters and the variables of the fields before it: linear in
+/// the fields.
+///
+/// # Called by
+///
+/// [`built_alone`], [`lay`], [`several`], [`crate::cells::in_hand`].
 pub(crate) fn ctor_types<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -960,6 +1171,22 @@ pub(crate) fn ctor_types<S: Terms>(
 /// Whether `ty` is a type of several constructors of which every one but one
 /// has a field of a type of no constructor: that one is the only value there
 /// is, laid out alone (`lang.md` section 5), and nothing tells it apart.
+///
+/// # Cost
+///
+/// One [`whnf`] of `ty` and one [`constructors`], then for each constructor one
+/// [`ctor_types`] and one [`holds_nothing`], which is one [`whnf`] for each
+/// field type until one has no constructor: constructors times fields.
+///
+/// # Mirrors
+///
+/// [`lus_core::layout::built_alone`], the one constructor a type is laid out as
+/// when the others have a field of a type of no constructor (`lang.md` section
+/// 5).
+///
+/// # Called by
+///
+/// `crate::marks::Walk::count_match`.
 pub(crate) fn built_alone<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1197,6 +1424,20 @@ fn record_layout<S: Terms>(
 
 /// The least multiple of `by` that is at least `offset`. An alignment is
 /// never zero.
+///
+/// # Cost
+///
+/// One remainder and at most one sum, on numbers of any size: linear in their
+/// bits.
+///
+/// # Mirrors
+///
+/// `lus_core::layout::round_up`, the offset rounded up to a multiple of the
+/// alignment (`lang.md` section 5).
+///
+/// # Called by
+///
+/// [`several`], [`record_layout`].
 pub(crate) fn rounded_up(offset: &BigUint, by: &BigUint) -> BigUint {
     let over = offset % by;
     if over == BigUint::ZERO {

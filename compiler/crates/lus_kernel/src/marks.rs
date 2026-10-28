@@ -51,6 +51,40 @@ use crate::{Kernel, Refusal, Why, statics};
 /// Checks the uses of every binder of the global `id` against the classes of
 /// their types (`Why::Marks`, `Why::Capture`), and its entry in the table of
 /// erased definitions (`Why::ErasedUse`, `Why::ErasedMatch`, `Why::Erased`).
+///
+/// # Cost
+///
+/// One walk of the body of `id`, as a tree: a term shared in the store is
+/// counted once for each place it stands, since the walk keeps no table of seen
+/// terms. At each node the uses are kept as a map from variable to a tree of
+/// uses, and every sequence of terms (the statements of a block, the arguments
+/// of a call) adds two such maps, and every `match` joins one per branch, so a
+/// node costs the number of variables its parts use, and a block of `n`
+/// statements that use `v` variables costs `n * v` in all. Each binder pushed
+/// onto the scope clones the list of how the locals are bound, so a chain of
+/// `d` nested bindings costs `d` squared there. The type of every binding is
+/// evaluated, and so is the value of every binding and every argument of every
+/// call: for `f(g(h(x)))` the innermost argument is evaluated once by each
+/// enclosing call, so a chain of calls nested to depth `d` costs `d` squared.
+/// Each term it passes asks [`class::counting`], which reads the type of a
+/// binder with [`class::class_of`]. Every tracked function typing met in the
+/// global is counted apart, and each node of the body is compared with the list
+/// of them, so the walk costs the nodes times the number of tracked functions
+/// of the global. The cache of values is cleared before and after.
+///
+/// # Invariants
+///
+/// Sets `kernel.global` to `id`. Never writes the store or the table of kinds:
+/// it reads `kernel.info` as the earlier checks left it.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::usage::check_global`], the uses of every binder against
+/// the class it is held at, `lang.md` 1.1 to 1.3, 2.5 and 2.10.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_marks<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
@@ -74,6 +108,19 @@ pub enum Count {
 
 impl Count {
     /// The count of two uses one after the other: the sum of `lang.md` 1.1.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::check::count::Count::add`, the sum of two uses one after
+    /// the other, `lang.md` 1.1.
+    ///
+    /// # Called by
+    ///
+    /// [`Uses::add`].
     pub fn plus(self, other: Count) -> Count {
         match (self, other) {
             (Count::Zero, count) | (count, Count::Zero) => count,
@@ -84,6 +131,20 @@ impl Count {
     /// The count of this use in a position of class `class`: the product of
     /// `lang.md` 1.1. A use in a position that is tracked counts as one in a
     /// position that runs.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Mirrors
+    ///
+    /// [`lus_core::check::count::Count::times`], the product of `lang.md` 1.1.
+    /// The core has a count for a path that never returns; the kernel keeps
+    /// those paths in a second set of counts instead.
+    ///
+    /// # Called by
+    ///
+    /// [`Uses::times`], [`Count::at`].
     pub fn times(self, class: Class) -> Count {
         match (self, class) {
             (Count::Zero, _) | (_, Class::Zero) => Count::Zero,
@@ -94,6 +155,20 @@ impl Count {
 
     /// True when a binder whose uses have the limit `limit` may be used this
     /// many times.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Mirrors
+    ///
+    /// [`lus_core::check::count::Count::fits`], whether a binder takes the
+    /// count, `lang.md` 1.1. The core also has the limit of at most one and the
+    /// count of a path that never returns.
+    ///
+    /// # Called by
+    ///
+    /// Only the tests: [`misfit`] reads the limit of a leaf itself.
     pub fn fits(self, limit: Limit) -> bool {
         match limit {
             Limit::Zero => self == Count::Zero,
@@ -123,6 +198,20 @@ pub enum Limit {
 
 impl Limit {
     /// The limit of a binder of class `class`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Mirrors
+    ///
+    /// [`lus_core::check::count::Limit::from`], the limit of a binder of a
+    /// class, `lang.md` 1.1. The core has a fourth limit, at most one, which
+    /// the kernel does not have.
+    ///
+    /// # Called by
+    ///
+    /// [`Walk::count_term`], [`Walk::check_binders`].
     pub fn of(class: Class) -> Limit {
         match class {
             Class::Zero => Limit::Zero,
@@ -148,6 +237,21 @@ impl Limit {
 /// nothing is in the program: what a binder of class `*` is given there is
 /// only mentioned, and the rest is tracked (2.4). Inside one counted `*`
 /// every use is counted `*`.
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::count::class_times`], the product of two positions,
+/// `lang.md` 1.1 and 2.4. The two disagree on a position held at the class of
+/// many uses inside one that is tracked: this gives the erased class, the core
+/// the class of many uses.
+///
+/// # Called by
+///
+/// [`Walk::count_term`], [`Walk::count_app`], [`Walk::count_loop`].
 pub fn times(left: Class, right: Class) -> Class {
     match (left, right) {
         (Class::Zero, _) | (_, Class::Zero) | (Class::Tracked, Class::Many) => Class::Zero,
@@ -955,7 +1059,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         flow
     }
 
-    /// [`count`] of a term that stands as `stands` says.
+    /// [`Self::count`] of a term that stands as `stands` says.
     fn count_at_end(
         &mut self,
         scope: &Scope,
@@ -979,7 +1083,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
         }
     }
 
-    /// [`count`] of the value a body ends in, where the result of its
+    /// [`Self::count`] of the value a body ends in, where the result of its
     /// function is of class `0` (`lang.md` 1.2): through bindings and
     /// branches the statements are counted, and the value they end in is
     /// erased. What is no value, a loop or a call, runs and is counted.

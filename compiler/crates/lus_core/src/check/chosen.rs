@@ -99,6 +99,25 @@ impl Chosen {
 /// (`lang.md` 2.15): a key, or a binder whose type is a sort or a function
 /// type that ends in one. `ty` is the type of the binder where it stands,
 /// past `depth` variables.
+///
+/// # Cost
+///
+/// A key answers at once. Otherwise it forces `ty` once with [`force_at`], then
+/// goes one `Pi` at a time down a function type: for each it allocates a vector
+/// of fresh variables as wide as the telescope, evaluates the result with
+/// [`close_body`] and forces it. The loop stops at the first type that is not a
+/// `Pi`, and past [`MAX_DEPTH`] `Pi`s it is `TooDeep`. It is linear in the
+/// number of binders on the curried path plus what those evaluations cost, and
+/// it does not read inside the binders' own types.
+///
+/// # Invariants
+///
+/// Never writes to the store. `depth` must be the number of variables `ty`
+/// stands under, since the fresh variables it opens start there.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::no_choice`, [`chosen_in`].
 pub(crate) fn chosen(
     cx: &Cx,
     binder: &Binder,
@@ -135,6 +154,13 @@ pub(crate) fn chosen(
 /// The first binder of a function type that is chosen at compile time, with
 /// what it is. A `0 function` and a tracked function have none: they are
 /// never compiled.
+///
+/// # Mirrors
+///
+/// `lus_kernel::formation::chooses` checks this again: whether a binder of a
+/// function that runs is chosen at compile time (`lang.md` 2.15).
+/// `lus_kernel::formation::chosen` checks this again: which binders of a
+/// function that runs are chosen at compile time (`lang.md` 2.15).
 fn chosen_in(
     cx: &Cx,
     closure: &Closure,
@@ -164,6 +190,13 @@ fn chosen_in(
 }
 
 /// A function type with a binder chosen at compile time, found inside a type.
+///
+/// # Invariants
+///
+/// `path` names the fields the function type stands in, outermost first, and is
+/// empty when the type held is the function type itself. `binder` is a binder
+/// of that function type as its telescope declares it, so its `ty` is a term
+/// under the binders before it, not under the place the type was found.
 #[derive(Clone, Debug)]
 pub(crate) struct Held {
     /// That binder, as the function type declares it.
@@ -177,6 +210,7 @@ pub(crate) struct Held {
 
 impl Held {
     /// The type of that binder, as the function type declares it.
+    ///
     pub(crate) fn binder_type(&self) -> TermId {
         self.binder.ty
     }
@@ -191,6 +225,35 @@ impl Held {
 /// is judged where its own definition binds it. A declared type and a type
 /// variable hold nothing the type says. A type that the walk cannot read to
 /// its end is not refused: nothing found there is no error.
+///
+/// # Cost
+///
+/// Reads the formation of `ty` once with [`Walk::judge`], and stops at the
+/// first function type that holds a choice. At each function type it meets that
+/// is not of class `0` it calls [`Walk::class`] on it, a class walk of the
+/// whole function type, and then [`chosen_in`], which evaluates the type of
+/// each binder with [`eval_at`] and calls [`chosen`] on it until one is chosen.
+/// A function type of class `0` is not read inside. A type nested past
+/// [`MAX_DEPTH`] is not an error: the answer is `None`.
+///
+/// `crate::check::usage::Walk::holds_no_choice` calls it once per binder,
+/// once per result and once per field a pattern binds, in the program, so each
+/// type written in a signature or a pattern is read once for each place it
+/// stands.
+///
+/// # Invariants
+///
+/// Never changes a term. `locals` gives the types of the variables `ty` stands
+/// under; `levels` grows only as [`Walk`] grows it when it reads the types.
+///
+/// # Mirrors
+///
+/// `lus_kernel::formation::holds_choice` checks this again: a value of the type
+/// holds a function type with a binder chosen at compile time (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::holds_no_choice`.
 pub(crate) fn holds_chosen(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -262,6 +325,14 @@ impl Rules for Holds {
 
 /// LUS2018 at a binder of a lambda or a local function that runs, which is
 /// chosen at compile time. `at` is where its type stands.
+///
+/// # Cost
+///
+/// Constant: it builds one [`CheckError`] with two entries of data.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::no_choice`.
 pub(crate) fn on_no_definition(at: Origin, binder: &Binder, what: Chosen) -> CheckError {
     CheckError::new(at, CheckCode::ChosenOnNoDefinition)
         .with("type", Datum::Term(binder.ty))
@@ -272,6 +343,15 @@ pub(crate) fn on_no_definition(at: Origin, binder: &Binder, what: Chosen) -> Che
 /// function type with a binder chosen at compile time. `at` is where that
 /// type stands, `ty` the type as the source writes it when it does, and
 /// `inner` where the type of the binder of the function type stands.
+///
+/// # Cost
+///
+/// Linear in the length of the path of `held`, which it copies into the field
+/// entry of the error; nothing is evaluated.
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::holds_no_choice`.
 pub(crate) fn in_the_program(
     at: Origin,
     ty: Option<TermId>,

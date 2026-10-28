@@ -76,6 +76,18 @@ const WORD: u32 = 8;
 
 impl Laid {
     /// Its size in bytes, padding included.
+    ///
+    /// # Cost
+    ///
+    /// Copies the stored size. An array multiplies the size of its element by
+    /// its count, and an `Unaligned` asks what it holds, so it goes down a
+    /// chain of arrays and `Unaligned` only, as deep as they nest, and never
+    /// into the fields of a record.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::size::Laid::numbers` checks this again: the size of a
+    /// layout (`lang.md` 5).
     pub fn size(&self) -> BigUint {
         match self {
             Laid::Scalar(_, bytes) => BigUint::from(*bytes),
@@ -89,6 +101,17 @@ impl Laid {
     }
 
     /// Its alignment in bytes.
+    ///
+    /// # Cost
+    ///
+    /// Copies the stored alignment. An array asks its element and an
+    /// `Unaligned` is 1, so it goes down a chain of arrays only and never into
+    /// the fields of a record.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::size::Laid::numbers` checks this again: the alignment of a
+    /// layout (`lang.md` 5).
     pub fn align(&self) -> BigUint {
         match self {
             Laid::Scalar(_, bytes) => BigUint::from(*bytes),
@@ -148,6 +171,11 @@ enum Holds {
 }
 
 /// The rounding of `offset` up to the next multiple of `align`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::size::rounded_up` checks this again: an offset rounded up to a
+/// multiple of the alignment (`lang.md` 5).
 fn round_up(offset: &BigUint, align: &BigUint) -> BigUint {
     let rest = offset % align;
     if rest == BigUint::ZERO {
@@ -174,6 +202,19 @@ pub enum Declared {
 }
 
 /// Which declared type of section 5 the global `id` is.
+///
+/// # Cost
+///
+/// Compares `id` with each of the eight declared types in turn: constant time.
+///
+/// # Mirrors
+///
+/// `lus_kernel::size::laid_out` checks this again: section 5 states the layout
+/// of a declared type (`lang.md` 2.2).
+///
+/// # Called by
+///
+/// [`crate::check::nosize::in_table`], `crate::valid::Walk::layout`.
 pub fn declared(cx: &Cx, id: GlobalId) -> Option<Declared> {
     let builtins = cx.signature().builtins();
     [
@@ -197,6 +238,26 @@ pub fn declared(cx: &Cx, id: GlobalId) -> Option<Declared> {
 /// The layout of a declared type reads the types of its fields, and one of
 /// them may ask the layout of the type itself. Such a type holds itself and
 /// has no layout, so the call asked inside its own layout is stuck.
+///
+/// # Cost
+///
+/// One [`force_at`] of `of`. A local, an array and an `Unaligned` are answered
+/// in constant time: the last two give a call of `layout` on what they hold.
+/// Any other type costs one [`closed_laid`], and then one pass over the layout
+/// it found to write it as a value.
+///
+/// # Invariants
+///
+/// Leaves `cx.sizing` as it found it, as [`closed_laid`] does.
+///
+/// # Mirrors
+///
+/// `lus_kernel::size::layout_value` checks this again: layout(ty) as conversion
+/// computes it (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// `crate::eval::builtin_call`.
 pub fn value(cx: &Cx, of: &Value, depth: u32) -> Result<Option<Value>, CoreError> {
     let forced = force_at(cx, of.clone(), depth)?;
     // A local has no type in a closed layout, so its class is not known
@@ -241,6 +302,32 @@ pub fn value(cx: &Cx, of: &Value, depth: u32) -> Result<Option<Value>, CoreError
 /// whose layout reads one is not known, and the call is stuck; a type of
 /// several constructors is laid out only where its parameters name no
 /// variable, since whether it needs a tag is read by unification.
+///
+/// # Cost
+///
+/// One [`Walk::lay`] with no count of the types it reads: only the depth of the
+/// walk is bounded, by `MAX_DEPTH`. Each type read costs one [`force_at`], one
+/// [`integer_at`] and one [`float_at`], which force the type again at their own
+/// keys, and a class, [`crate::class::class_of`]. A record costs one
+/// [`eval_at`] for each field. A type of several constructors with parameters
+/// that name no variable also costs [`crate::class::needs_tag`], which is
+/// pairwise over its constructors and so quadratic in them, and
+/// [`built_alone`], which is constructors times fields.
+///
+/// # Invariants
+///
+/// Pushes the former of the type on `cx.sizing` and pops it, an error included,
+/// so a type that is asked again inside its own layout holds itself and has
+/// none.
+///
+/// # Mirrors
+///
+/// `lus_kernel::size::closed_laid` checks this again: the layout of a type with
+/// every number known, under no local (`lang.md` 5).
+///
+/// # Called by
+///
+/// [`value`], [`rep`].
 pub(crate) fn closed_laid(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreError> {
     let former = match forced {
         Value::TypeCon(id, _) => Some(*id),
@@ -273,6 +360,24 @@ pub(crate) fn closed_laid(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreE
 /// program, each `rep` of its projection, so it computes on a value that is
 /// not written. A type of several constructors computes on a constructor
 /// alone: which one it is, and its record.
+///
+/// # Cost
+///
+/// One [`force_at`] of `of`. An array and an `Unaligned` are constant time. Any
+/// other type costs one [`closed_laid`], then [`record_fields`] or
+/// [`ctor_fields_of`], which is one [`eval_at`] and one projection for each
+/// field. A type of several constructors wraps the record once for each
+/// constructor before the chosen one, and each wrapper writes the layouts of
+/// the constructors after it, so it is quadratic in the constructors.
+///
+/// # Mirrors
+///
+/// `lus_kernel::size::rep_value` checks this again: rep(ty, value) as
+/// conversion computes it (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// `crate::eval::builtin_call`.
 pub fn rep(cx: &Cx, of: &Value, value: &Value, depth: u32) -> Result<Option<Value>, CoreError> {
     let (Some(writer), Some(reps)) = (Writer::new(cx), Reps::new(cx)) else {
         return Ok(None);
@@ -651,6 +756,21 @@ fn closed(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
 
 /// The layout of a type that stands under `locals`, with every number of it
 /// known, or `None`.
+///
+/// # Cost
+///
+/// One [`Walk::lay`] with no memo: the same type asked twice is read twice.
+/// Each type read costs what [`closed_laid`] says, and the depth of the walk is
+/// bounded by `MAX_DEPTH`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::size::laid` checks this again: the layout of a type under the
+/// locals of a context (`lang.md` 5).
+///
+/// # Called by
+///
+/// [`no_byte`], [`size_align`], `crate::valid::Walk::former`.
 pub fn laid(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Option<Laid>, CoreError> {
     let mut walk = Walk {
         outer: locals,
@@ -664,12 +784,34 @@ pub fn laid(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Option<Laid>, Cor
 /// Whether a type that stands under `locals` has no byte: its layout, read
 /// with the classes of those locals, is known and of size 0 (`lang.md` 3.3).
 /// A value of it holds no tag.
+///
+/// # Cost
+///
+/// One [`laid`], which reads the whole layout of the type to find only whether
+/// its size is 0.
+///
+/// # Mirrors
+///
+/// `lus_kernel::size::no_byte` checks this again: a type has no byte: its
+/// layout is known and of size 0 (`lang.md` 3.3).
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::no_tag`.
 pub fn no_byte(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<bool, CoreError> {
     Ok(laid(cx, locals, ty)?.is_some_and(|laid| laid.size() == BigUint::ZERO))
 }
 
 /// The size and the alignment of a type that stands under `locals`, where
 /// its layout is known.
+///
+/// # Cost
+///
+/// One [`laid`].
+///
+/// # Called by
+///
+/// `crate::valid::Walk::target`, `crate::valid::Judge::bound`.
 pub fn size_align(
     cx: &Cx,
     locals: Locals<'_>,
@@ -958,6 +1100,21 @@ impl Walk<'_> {
 /// record with no tag (`lang.md` section 5). `None` where it has one
 /// constructor, or two or more that may be built. `args` are its
 /// parameters, then its indices, and `depth` the binders they stand under.
+///
+/// # Cost
+///
+/// For each constructor, one [`eval_at`] of each field type in order and one
+/// [`force_at`] of it, until one field has no constructor: constructors times
+/// fields.
+///
+/// # Mirrors
+///
+/// `lus_kernel::size::built_alone` checks this again: the one constructor a
+/// type is laid out as when the others are never built (`lang.md` 5).
+///
+/// # Called by
+///
+/// [`Walk::former`], `crate::check::usage::Walk::no_tag`.
 pub fn built_alone(
     cx: &Cx,
     id: TypeConId,
@@ -1037,6 +1194,14 @@ fn several(records: Vec<Laid>, tagged: bool) -> Laid {
 }
 
 /// The fields of a constructor.
+///
+/// # Cost
+///
+/// Copies the fields of the constructor: linear in their number.
+///
+/// # Called by
+///
+/// [`Walk::former`], `crate::valid::Walk::former`.
 pub(crate) fn ctor_fields(cx: &Cx, ctor: CtorId) -> Result<Vec<Binder>, CoreError> {
     let fields = cx
         .signature()

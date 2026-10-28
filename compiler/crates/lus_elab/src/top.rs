@@ -65,6 +65,13 @@ pub struct Defined {
 /// order, so these ranges put the definitions of a run in the order the
 /// passes over the core need: what is mentioned is declared before what
 /// mentions it.
+///
+/// # Invariants
+///
+/// `globals` and `type_cons` are half-open ranges of ids, `first` to one past
+/// the last, and are empty when the module declared none. Ids are handed out in
+/// order, so the ranges of two modules never overlap, and a module's range
+/// comes after the ranges of the modules it imports.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Declared {
     /// The module.
@@ -79,16 +86,32 @@ pub struct Declared {
 /// each by the expression that writes it (`lang.md` 2.14). The same sources
 /// name the same expressions, so a run of them may start from what another
 /// run found.
+///
+/// # Invariants
+///
+/// The recursions of one item are in the order of the statement that makes them.
+/// The same sources name the same expressions, so a run may start from the fuels
+/// of another run of them.
 #[derive(Clone, Default, PartialEq, Eq, Debug)]
 pub struct Fuels(BTreeMap<ItemRef, Vec<SourceExpr>>);
 
 impl Fuels {
     /// How many recursions were given a fuel.
+    ///
+    /// # Cost
+    ///
+    /// Adds up the lists of every item that has fuels: linear in those items,
+    /// on every call.
     pub fn len(&self) -> usize {
         self.0.values().map(Vec::len).sum()
     }
 
     /// True when no recursion was given a fuel.
+    ///
+    /// # Cost
+    ///
+    /// One [`Fuels::len`], so linear in the items that have fuels even where
+    /// the first one would answer.
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
@@ -96,6 +119,15 @@ impl Fuels {
 
 /// What one run of the elaborator leaves: the errors, what was not checked,
 /// and everything the dump needs.
+///
+/// # Invariants
+///
+/// `definitions` has one entry for each item that has a global, in the order of
+/// the modules and then of the statements: a forward declaration and its
+/// definition are one entry, made where the declaration stands. `declared` has
+/// one entry for each module that was checked, in the order of the modules, and
+/// its ranges cover the ids of `definitions`. `failed` holds the items that
+/// gave an error, and each item gives at most one (`lang.md` section 8).
 pub struct Elaboration<'s> {
     ctx: Ctx<'s>,
     diagnostics: Vec<Diagnostic>,
@@ -189,6 +221,11 @@ impl<'s> Elaboration<'s> {
 pub type Left<'a, 's> = dyn FnMut(&mut Elaboration<'s>, &Declared, bool) + 'a;
 
 /// Elaborates every module of a session that is checked.
+///
+/// # Cost
+///
+/// One [`elaborate_with`] with nothing to prepare: the cost of elaborating the
+/// whole program.
 pub fn elaborate(session: &Session) -> Elaboration<'_> {
     elaborate_with(session, |_| {})
 }
@@ -199,6 +236,25 @@ pub fn elaborate(session: &Session) -> Elaboration<'_> {
 /// is how something the source has no words for yet reaches a name: the run
 /// still checks what the source says about the item and keeps the global that
 /// is there.
+///
+/// # Cost
+///
+/// Elaborates every module that is checked, each item once and in source order,
+/// and then checks the levels of the whole run once and the `pub` signatures
+/// once. An item is taken back and elaborated again for each recursion the
+/// structural check refuses and gives a fuel (`lang.md` 2.14), so a statement
+/// costs its elaboration times the attempts it makes. Each item also scans the
+/// list of definitions made so far to see whether it has an entry, so the items
+/// of a program cost their number squared there. A definition that follows its
+/// forward declaration and turns out an action while another definition
+/// mentions it is found by walking the body of every other definition made so
+/// far, and the whole run is made again from the start with that fact known: at
+/// most once for each such forward declaration, since actions only grow. The
+/// diagnostics are sorted at the end.
+///
+/// # Called by
+///
+/// [`elaborate`], and the driver of the command line.
 pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaboration<'_> {
     elaborate_all(session, Fuels::default(), prepare, &mut |_, _, _| {})
 }
@@ -211,6 +267,16 @@ pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaborat
 /// declaration waits: its body comes with a later statement of its module,
 /// which may change the signature until then. A run made again from the
 /// start (see [`elaborate_all`]) hands its first module again.
+///
+/// # Cost
+///
+/// As [`elaborate_with`], and `left` is called once for each statement and once
+/// for each module, with the run so far; what `left` does is added to each. A
+/// run made again from the start hands its first module again.
+///
+/// # Called by
+///
+/// The driver of the command line.
 pub fn elaborate_each<'s>(session: &'s Session, left: &mut Left<'_, 's>) -> Elaboration<'s> {
     elaborate_all(session, Fuels::default(), |_| {}, left)
 }
@@ -219,12 +285,22 @@ pub fn elaborate_each<'s>(session: &'s Session, left: &mut Left<'_, 's>) -> Elab
 /// fuels another run of the same sources found for it. A run that finds no
 /// more has nothing to take back, and makes what a run that took its
 /// attempts back made.
+///
+/// # Cost
+///
+/// One clone of the fuels given, and then as [`elaborate_with`]: a run that
+/// starts from the fuels another run found has no recursion to take back, so
+/// each statement is elaborated once.
 pub fn elaborate_from<'s>(session: &'s Session, fuels: &Fuels) -> Elaboration<'s> {
     elaborate_all(session, fuels.clone(), |_| {}, &mut |_, _, _| {})
 }
 
 /// [`elaborate_from`], with the context set up by `prepare` first, as
 /// [`elaborate_with`] does.
+///
+/// # Cost
+///
+/// As [`elaborate_from`], with the context set up by `prepare` first.
 pub fn elaborate_from_with<'s>(
     session: &'s Session,
     fuels: &Fuels,
@@ -1231,6 +1307,14 @@ fn check_classes(ctx: &mut Ctx) -> Elab<()> {
 
 /// What LUS2019 says of a binder written `1` whose type at a call is not in
 /// the program (`lang.md` 1.2).
+///
+/// # Cost
+///
+/// Constant time: one format.
+///
+/// # Called by
+///
+/// `crate::call::note_class_checks`, [`crate::top::check_classes`].
 pub(crate) fn marked_misfit(binder: &str, ty: &str, class: &str) -> String {
     format!(
         "`{binder}` is written `1`, so its type is in the program at each call, and here it is `{ty}`, of class `{class}`"
@@ -1242,8 +1326,20 @@ const NEVER_STORED: &str =
     "a mask or an open invariant is a binder or a result of a function, and nothing else";
 
 /// LUS4025: a type that is kept mentions a `Mask` or an `Opened`, which are
-/// binders and results of functions and nothing else (`lang.md` 4.8). `scope` is the types and the names of the variables
-/// `ty` stands under, and `kept` says where it is kept.
+/// binders and results of functions and nothing else (`lang.md` 4.8). `scope`
+/// is the types and the names of the variables `ty` stands under, and `kept`
+/// says where it is kept.
+///
+/// # Cost
+///
+/// One [`lus_core::depth::stored`] of the type: it forces the type once for each
+/// lambda it is under and then makes one walk of its formation that stops at the
+/// first `Mask` or `Opened`. Where it finds one, it prints the type twice with
+/// [`Ctx::show_under`], which is linear in the size of the type.
+///
+/// # Called by
+///
+/// `crate::inductive::constructor`.
 pub fn never_stored(
     ctx: &mut Ctx,
     scope: (&[Value], &[Name]),
@@ -1505,6 +1601,17 @@ pub enum Builtin {
 /// definition being elaborated is, when it is one: a name of the file of
 /// `std/` the table gives, and of no other file (`lang.md` 2.9 and 2.11).
 /// Gives the name of the table when it was one.
+///
+/// # Cost
+///
+/// One lookup of the name in the table of the library, logarithmic in the table,
+/// and one [`note_known`] when the name is there. Nothing for a definition that
+/// is not in a file of `std/`.
+///
+/// # Called by
+///
+/// [`crate::top::declare`], [`crate::top::define`],
+/// `crate::inductive::builtins`.
 pub fn note_builtin(ctx: &mut Ctx, what: Builtin) -> Option<Known> {
     let definition = ctx.definition().copied()?;
     let known = {
@@ -1523,6 +1630,17 @@ pub fn note_builtin(ctx: &mut Ctx, what: Builtin) -> Option<Known> {
 /// Says to the signature that the library declared `known` as `found`, and
 /// notes what the elaborator reads of it beside the builtins. False, and
 /// nothing is noted, when `found` is not of the kind the table gives.
+///
+/// # Cost
+///
+/// One write to the table of builtins, and for a name of the library that says
+/// more, a constant number of writes to the signature. A name of the `machine`
+/// file also makes a few decided holes and terms for its equations
+/// (`lang.md` 2.15), as many as the extern has parts of its result.
+///
+/// # Called by
+///
+/// [`note_builtin`], `crate::inductive::builtins`.
 pub fn note_known(ctx: &mut Ctx, known: Known, found: Found) -> bool {
     let of_its_kind = matches!(
         (known.kind(), found),

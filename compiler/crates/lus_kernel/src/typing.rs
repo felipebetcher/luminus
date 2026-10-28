@@ -40,6 +40,11 @@ use crate::{
 /// One local in scope: its type, and its value when it is defined, as a
 /// `let` is or as a `match` defines the variables its unification bound
 /// (`lang.md` 2.6). A local has the class of its type, so it carries none.
+///
+/// # Invariants
+///
+/// `definition`, when it is there, is a value of the type `ty` in the context
+/// the local is pushed to.
 #[derive(Clone, Debug)]
 pub struct Local {
     /// The type of the local.
@@ -237,6 +242,19 @@ impl Entries {
 
 /// The locals in scope, the first bound first, and the kind of position the
 /// walk stands in. A local's de Bruijn level is its place in the list.
+///
+/// # Invariants
+///
+/// `env` holds one value for each local, the last bound first: the definition of
+/// a local that has one, else the variable of its level. So `env` and the entries
+/// have the same length, and the level of a local is its place in them. Two
+/// contexts made from one another share their list of entries, and a change of
+/// position, of `opens` or of `asked` copies none of them. `push` clears `opens`
+/// and `asked`, which belong to the one function about to be typed.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::typing::Locals`], the locals a term stands under.
 #[derive(Clone, Debug, Default)]
 pub struct Context {
     entries: Entries,
@@ -264,6 +282,18 @@ impl Context {
     /// This context with one more local, bound last. A local that a term in
     /// an erased position binds, a parameter of a lambda there among them,
     /// is held at `0` (`lang.md` 1.1).
+    ///
+    /// # Cost
+    ///
+    /// One link on the shared list of entries and one on `env`: constant time. The
+    /// push that fills a chunk of eight entries copies those eight and the list of
+    /// chunks, `depth / 8` links; no other entry is copied.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::typing::Context::push_as`], `crate::formation::Walk::fields`,
+    /// `crate::forms::record_of`, `crate::matching::refine`,
+    /// [`crate::typing::checked_type`].
     pub fn push(&self, local: Local) -> Self {
         let value = match &local.definition {
             Some(value) => value.clone(),
@@ -289,6 +319,14 @@ impl Context {
 
     /// True when the two contexts hold one list of locals: the same entries,
     /// not equal ones. One made from the other by a change of position does.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: compares the pointers of the lists, not their entries.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::class::class_of`].
     pub(crate) fn same_locals(&self, other: &Context) -> bool {
         self.entries.same(&other.entries)
     }
@@ -300,6 +338,19 @@ impl Context {
 
     /// This context with one more local, bound last, that stands to the rule
     /// of closed terms as `closedness` says.
+    ///
+    /// # Cost
+    ///
+    /// One [`Context::push`] and one edit of the last entry, which copies that
+    /// link (or, when the push filled a chunk, that chunk and the list of
+    /// chunks): constant time but for the push that fills a chunk, as
+    /// [`Context::push`] says.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::typing::open_binder`], [`crate::typing::let_body`],
+    /// [`crate::typing::fix_type`], [`crate::matching::open_branch`],
+    /// `crate::matching::bind_fields`.
     pub fn push_as(&self, local: Local, closedness: Closedness) -> Self {
         let mut cx = self.push(local);
         if let Some(last) = cx.entries.last_mut() {
@@ -310,6 +361,18 @@ impl Context {
 
     /// The same context, with its last local held at `0` (`lang.md` 1.2):
     /// it names no value the program has in hand.
+    ///
+    /// # Cost
+    ///
+    /// One edit of the last entry: constant time when it is among the last seven;
+    /// when it just filled a chunk, the edit copies that chunk and the list of
+    /// `depth / 8` chunks, since the entries are shared with the context this one
+    /// was made from.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::typing::let_body`], `crate::matching::bind_fields`,
+    /// `crate::arith::open_goal`.
     pub(crate) fn last_held_at_zero(mut self) -> Self {
         if let Some(last) = self.entries.last_mut() {
             last.zero = true;
@@ -319,6 +382,15 @@ impl Context {
 
     /// The same context, with its last local held `tracked` (`lang.md` 1.2,
     /// 2.4): it is out of the program.
+    ///
+    /// # Cost
+    ///
+    /// One edit of the last entry, as [`Context::last_held_at_zero`].
+    ///
+    /// # Called by
+    ///
+    /// [`crate::typing::open_binder`], [`crate::typing::let_body`],
+    /// `crate::matching::bind_fields`.
     pub(crate) fn last_held_tracked(mut self) -> Self {
         if let Some(last) = self.entries.last_mut() {
             last.tracked = true;
@@ -329,6 +401,14 @@ impl Context {
     /// The same context, with its last local the name of a loop that is no
     /// action, in the body of that loop: a call of it is a term (`lang.md`
     /// 2.14, rule 6 of 1.3).
+    ///
+    /// # Cost
+    ///
+    /// One edit of the last entry, as [`Context::last_held_at_zero`].
+    ///
+    /// # Called by
+    ///
+    /// [`crate::typing::fix_type`].
     pub(crate) fn last_names_loop(mut self) -> Self {
         if let Some(last) = self.entries.last_mut() {
             last.names_loop = true;
@@ -363,6 +443,16 @@ impl Context {
     /// `0`, no key's closed stand-in, no erased function's parameter, and a
     /// type that is in the program (`lang.md` 1.2, 2.10). Its value is then
     /// one the program has in hand.
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::class::class_of`] of the type of the local, which keeps its
+    /// last answer, so the same type under the same locals again is free; and,
+    /// when the local has a definition, one [`crate::cells::in_hand`] of it.
+    ///
+    /// # Called by
+    ///
+    /// `crate::cells::held_by_name_at`.
     pub(crate) fn held_in_program<S: Terms>(
         &self,
         kernel: &mut Kernel<'_, S>,
@@ -403,6 +493,19 @@ impl Context {
     /// terms as the one at the same level of `other` does, and naming a
     /// loop where that one does: what a context read again under new
     /// definitions keeps.
+    ///
+    /// # Cost
+    ///
+    /// Reads two entries for each local of the shorter context, so linear in
+    /// the depth on every call, and copies an entry only where the two differ;
+    /// the first copy also copies the list of `depth / 8` chunks.
+    /// `crate::matching::refine` calls it once for each branch of a `match`,
+    /// after it has rebuilt every local of the context, so a `match` of `b`
+    /// branches under `d` locals costs `b` times `d` here.
+    ///
+    /// # Called by
+    ///
+    /// `crate::matching::refine`.
     pub fn closedness_of(&self, other: &Context) -> Self {
         let mut cx = self.clone();
         for at in 0..cx.entries.len.min(other.entries.len) {
@@ -431,6 +534,18 @@ impl Context {
 
     /// This context, with the locals at `levels` marked as defined by a
     /// branch, as [`Context::refined`] reads them.
+    ///
+    /// # Cost
+    ///
+    /// Clones the context (shared) and edits one entry for each level it is
+    /// given: the first edit copies the list of `depth / 8` chunks, and each
+    /// edit copies one chunk of eight entries or at most seven links. Linear in
+    /// the number of levels given, with `depth / 8` once.
+    ///
+    /// # Called by
+    ///
+    /// `crate::matching::refine`, [`crate::matching::open_branch`],
+    /// `crate::matching::bind_fields`.
     pub(crate) fn with_refined(&self, levels: impl IntoIterator<Item = Lvl>) -> Self {
         let mut cx = self.clone();
         for lvl in levels {
@@ -469,6 +584,10 @@ impl Context {
     }
 
     /// The same locals, in a position of that kind.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: shares the entries and the environment.
     pub fn with_position(&self, position: Position) -> Self {
         Context {
             position,
@@ -486,6 +605,15 @@ impl Context {
     /// `tracked`, and as this one is otherwise. In a tracked position nothing
     /// is in the program, so what a binder of class `*` is given there is
     /// only mentioned.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: shares the entries and the environment.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::typing::app_type`], [`crate::typing::let_body`],
+    /// [`crate::typing::tuple_type`].
     pub fn under(&self, class: Class) -> Self {
         match (self.position, class) {
             (_, Class::Zero) | (Position::Tracked, Class::Many) => self.erased(),
@@ -496,6 +624,15 @@ impl Context {
 
     /// The class a value built in this position is held at (`lang.md` 2.4):
     /// its fields are held as the fields of a value of that class are.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::typing::app_type`], [`crate::typing::tuple_type`],
+    /// `crate::matching::bind_fields`.
     pub fn holding(&self) -> Class {
         match self.position {
             Position::Runtime => Class::One,
@@ -511,6 +648,15 @@ impl Context {
 
     /// The same locals, as the body of a tracked function stands: in a
     /// tracked position, where no code is (`lang.md` 2.5).
+    ///
+    /// # Cost
+    ///
+    /// Constant time: shares the entries and the environment.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::typing::lam_type`], [`crate::typing::fix_type`],
+    /// [`crate::typing::check_global_parts`].
     pub fn tracked_function(&self) -> Self {
         Context {
             position: Position::Tracked,
@@ -524,6 +670,14 @@ impl Context {
     /// is. A context read again under new definitions starts from it, so
     /// that a branch of a tracked function is still the body of one
     /// (`lang.md` 2.5).
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a context with no local.
+    ///
+    /// # Called by
+    ///
+    /// `crate::matching::refine`.
     pub(crate) fn emptied(&self) -> Self {
         Context {
             position: self.position,
@@ -554,6 +708,15 @@ impl Context {
 
     /// The same locals, with the local at `lvl` standing to the rule of
     /// closed terms as `closedness` says.
+    ///
+    /// # Cost
+    ///
+    /// Clones the context (shared) and edits one entry: copies the list of
+    /// `depth / 8` chunks and one chunk of eight entries, or at most seven links.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::typing::held_by_kind`], `crate::marks::Walk::open_state`.
     pub(crate) fn with_closedness(&self, lvl: Lvl, closedness: Closedness) -> Self {
         let mut cx = self.clone();
         if let Some(entry) = cx.entries.get_mut(lvl.0 as usize) {
@@ -570,6 +733,16 @@ fn place<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Origin {
 
 /// The type of the name a `Fix` written in `cx` calls itself by: the
 /// function type of its binders to its result.
+///
+/// # Cost
+///
+/// Constant time: one lookup of the `Fix` and one clone of the environment.
+///
+/// # Called by
+///
+/// `crate::atomic::Walk::function`, `crate::atomic::Walk::looped`,
+/// `crate::marks::Walk::count_function`, `crate::marks::Walk::count_loop`,
+/// [`crate::typing::checked_type`].
 pub(crate) fn self_type<S: Terms>(
     kernel: &Kernel<'_, S>,
     cx: &Context,
@@ -589,6 +762,17 @@ pub(crate) fn self_type<S: Terms>(
 
 /// The type of the name a `Fix` calls itself by, under `env`, the scope it
 /// stands in: its binders and its result, of the kind `class` says.
+///
+/// # Cost
+///
+/// Constant time: clones the environment twice.
+///
+/// # Called by
+///
+/// [`crate::action::loop_acts_by_type`],
+/// `crate::class::Walk::local_function`,
+/// [`crate::typing::class_fits_step`], [`crate::typing::fix_type`],
+/// [`crate::typing::self_type`].
 pub(crate) fn self_name_type(
     env: &Env,
     telescope: TelescopeId,
@@ -608,6 +792,22 @@ pub(crate) fn self_name_type(
 /// The type of a term in `cx` that typing checked already, for a walk over
 /// a checked body. The common heads are read directly, so that nothing is
 /// checked twice; the rest asks `type_of`.
+///
+/// # Cost
+///
+/// Reads the type off the term without checking it again: a variable or a global
+/// is one lookup; a call is one `checked_type` of its head, one
+/// [`crate::eval::whnf`], one [`crate::eval::eval`] for each argument and one
+/// [`crate::eval::open`]; a binding evaluates its type and value and goes on to
+/// its body; a `match` evaluates its scrutinee and its motive. Any other head asks
+/// [`type_of`], which checks the term again. A walk that calls it at every node of
+/// a body evaluates the arguments of a call once for each call that encloses it,
+/// so a chain of `n` nested calls costs the square of `n`.
+///
+/// # Called by
+///
+/// `crate::marks::Walk::count_function`, `crate::marks::Walk::count_match`,
+/// `crate::marks::Walk::head_function`, `crate::atomic::Walk::matched`.
 pub(crate) fn checked_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -682,6 +882,35 @@ pub(crate) fn checked_type<S: Terms>(
 }
 
 /// The type of `term` in `cx`, after its subterms are checked.
+///
+/// # Cost
+///
+/// Visits each subterm once, one level deeper each time, so linear in the size
+/// of the term, plus what each node adds. A call checks each argument with
+/// [`check`] and evaluates it again with [`crate::eval::eval`] for its value,
+/// so an argument is walked once more by every call that encloses it: a chain
+/// of `n` nested calls costs the square of `n`. Where a local is in scope, a
+/// lambda and a local function walk their whole body for what they capture, and
+/// read the facts of the locals they name (kept for the global, so each local
+/// once); a lambda nested in `n` others is walked `n` times. A `Pi` evaluates
+/// its own type once to read its kind. A binding checks its value, evaluates
+/// its type and value, and asks [`binding_scale`]; a binding of the cell of a
+/// local walks the rest of its block with [`crate::forms::frame_mark_ends`]. A
+/// form is typed by [`crate::forms::type_of_form`], which reads its whole
+/// record. The levels it meets are written to the level graph, one constraint
+/// each.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::typing::type_of`], the type of a term under the binders it
+/// stands in (`lang.md` 1.3). The core reads the type a term declares and does not
+/// check its arguments; this checks every part.
+///
+/// # Called by
+///
+/// [`crate::typing::check_asked`], [`crate::typing::app_type`],
+/// [`crate::typing::is_type`], [`crate::forms::type_of_form`],
+/// [`crate::action::is_term`].
 pub fn type_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -824,6 +1053,27 @@ fn type_of_term<S: Terms>(
 /// literal or a repeat checked against an `Array` is a value of it by its
 /// length, and in an erased position so is a list of contents of that length
 /// (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// One [`type_of`] of `term`, which is where the walk of the term costs, then one
+/// [`crate::eval::whnf`] of each of the two types and one [`crate::conv::conv`] of
+/// them. Where the expected type is an array, a list, a repeat or a function
+/// written in place, it first looks at the term to see how it stands there: a
+/// function written in place has its class read down its whole chain of binders
+/// and bodies, and the sorts it asks of a `match` are noted by a walk down the
+/// same chain, once for each function nested in it. Nothing is kept between calls.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::typing::typed_against`], that a term is a value of the type
+/// its place states (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`crate::typing::check_in`], [`crate::typing::app_type`],
+/// `crate::matching::ctor_branch`, `crate::forms::closed_value_type`,
+/// `crate::arith::prove_goal`.
 pub fn check<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1228,6 +1478,16 @@ fn fits<S: Terms>(
 
 /// The level of `term` as a type: its type is a `Sort` (`Why::Mismatch`
 /// else).
+///
+/// # Cost
+///
+/// One [`type_of`] of `term` and one [`crate::eval::whnf`] of the result.
+///
+/// # Called by
+///
+/// [`crate::typing::type_of_term`], [`crate::typing::open_binder`],
+/// [`crate::typing::app_type`], `crate::forms::closed_value_type`,
+/// [`crate::statics::check_cell`].
 pub(crate) fn is_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1519,6 +1779,16 @@ fn gives_const<S: Terms>(kernel: &Kernel<'_, S>, telescope: TelescopeId) -> bool
 
 /// A global's declared type, evaluated closed. A definition with no body yet
 /// is `Why::NoBody`; an `extern` and an `axiom` have none by nature.
+///
+/// # Cost
+///
+/// One lookup of the declaration; the type is evaluated at the first mention in
+/// the run and kept, so every other mention clones a value.
+///
+/// # Called by
+///
+/// [`crate::typing::type_of_term`], `crate::forms::constant_type`,
+/// `crate::strict::Machine::call_global`.
 pub(crate) fn global_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: GlobalId,
@@ -1954,6 +2224,12 @@ fn facts_in_scope<S: Terms>(
 /// one body share the type of a local, so the lambdas of a scope read each
 /// local once. The type is kept with its facts, so its address is not reused
 /// while the entry lives.
+///
+/// # Invariants
+///
+/// `by_local` holds what was read in the check of `global` only, and is emptied
+/// when another global is checked. Each entry keeps the type it was read from, so
+/// the address in its key is not reused while the entry is there.
 #[derive(Default)]
 pub(crate) struct LocalFacts {
     /// The global whose locals these are.
@@ -2500,6 +2776,19 @@ fn let_body<S: Terms>(
 /// the call stands in code whatever the class of what it gives, as `pinned
 /// = memory.freeze(at = table);` does (rule 6 of 1.3). Written `0`, the
 /// binding is erased, and the call is refused there.
+///
+/// # Cost
+///
+/// One [`binding_scale_in`].
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::binding`, the scale a binding's value is counted
+/// at (`lang.md` 2.7).
+///
+/// # Called by
+///
+/// [`crate::typing::let_body`].
 pub fn binding_scale<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -2515,6 +2804,23 @@ pub fn binding_scale<S: Terms>(
 /// position when `tracked` says so: nothing is in the program there, so a
 /// binder declared `*` is held at `0` (`lang.md` 2.4). `in_code` says whether
 /// the value is a call that is no term, when the caller knows it.
+///
+/// # Cost
+///
+/// One [`crate::class::counting`] of the binder's type. For a binding of class
+/// `0` it also asks [`crate::action::is_action_call`] of the value, when the caller
+/// does not know, and, if that says no, [`may_not_end`] of the value, which walks
+/// the whole value term. Otherwise it follows the value down its projections only.
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::binding`, the scale a binding's value is counted
+/// at (`lang.md` 2.7).
+///
+/// # Called by
+///
+/// `crate::marks::Walk::count_term`, `crate::atomic::Walk::walk_term`,
+/// [`crate::typing::binding_scale`].
 pub fn binding_scale_in<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -2573,6 +2879,22 @@ fn flows_in<S: Terms>(kernel: &Kernel<'_, S>, value: TermId) -> bool {
 /// True when a term holds an `unbounded` loop or mentions a definition that
 /// may not end (`lang.md` 2.8: a mention is enough). A term the store does
 /// not hold counts as one that may not end.
+///
+/// # Cost
+///
+/// Walks the term with a stack of its own, each distinct subterm once (a set of the
+/// terms seen), and stops at the first mention; so linear in the distinct subterms
+/// under `term`. The set is new for each call: a caller that asks it for the value
+/// of each binding of a block walks each value, and the values nest.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::term_may_not_end`], what may not end (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// `crate::marks::Walk::count_term`, `crate::running::erased_binding`,
+/// [`crate::typing::binding_scale_in`].
 pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
     let store = kernel.store;
     let table = &kernel.info.may_not_end;
@@ -2608,6 +2930,27 @@ pub(crate) fn may_not_end<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> boo
 /// local function are none; a binding is closed when its value is, and a name
 /// a pattern binds when its scrutinee is. The parts of a decided hole are
 /// closed on their own. A term the store does not hold is not closed.
+///
+/// # Cost
+///
+/// Walks `term` as a tree with a stack of its own, so a subterm shared in two
+/// places is read at each; the locals it names are read once each (a set of the
+/// levels met). For each local that is neither closed nor a key it asks
+/// [`crate::class::class_of`] of its type, and it follows a binding into the
+/// value it names. `crate::action::is_term` calls it on the head and on each
+/// key argument of a call, and typing on each key argument, next to
+/// [`is_value_form`] on the same term, so a key given a large term is walked by
+/// each of them.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::closed::closed_computations`], what mentions no runtime
+/// variable (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// [`crate::action::is_term`], [`crate::typing::app_type`],
+/// [`crate::typing::const_at`].
 pub fn is_closed<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -2837,6 +3180,25 @@ pub enum Forms {
 /// function (a lambda, a local function), a global, or a type; and what
 /// `forms` adds. An erased part is not looked at: a value form drops it. A
 /// term the store does not hold is none.
+///
+/// # Cost
+///
+/// Walks the term as a tree with a stack of its own, so a subterm shared in two
+/// places is read at each, and goes under no binder. Each node asks
+/// [`crate::statics::is_address_form`] and [`crate::floats::is_literal_term`]. A
+/// constructor or a tuple reads its telescope with [`crate::eval::binders`] and
+/// asks [`crate::class::class_of`] of each binder's type to find the parts that
+/// run; each local named is read once.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::closed::closed_computations`], what is a value form
+/// (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// [`crate::typing::app_type`], [`crate::typing::const_at`],
+/// `crate::forms::closed_value_type`, [`crate::statics::check_cell`].
 pub fn is_value_form<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -2953,6 +3315,14 @@ pub fn is_value_form<S: Terms>(
 
 /// The telescope of a constructor's type: the parameters of its former, read
 /// as erased, then its fields (`lang.md` 2.3).
+///
+/// # Cost
+///
+/// Constant time: two lookups in the signature.
+///
+/// # Called by
+///
+/// `crate::running::erased_args`, [`crate::typing::is_value_form`].
 pub(crate) fn ctor_telescope<S: Terms>(kernel: &Kernel<'_, S>, ctor: CtorId) -> Option<Telescope> {
     let decl = kernel.signature.ctor(ctor)?;
     let owner = kernel.signature.type_con(decl.type_con)?;
@@ -3319,6 +3689,14 @@ fn goal_is_type<S: Terms>(kernel: &mut Kernel<'_, S>, goal: TermId) -> Result<()
 /// the ones before it, and holds the context under them. The goal of a hole
 /// is a `Pi` over the locals in scope at the hole (`lang.md` 3.1), so the
 /// holes of one scope share its binders, and each binder is typed once.
+///
+/// # Invariants
+///
+/// `contexts` holds the root first, the empty erased context, and one more for each
+/// node of `children`, which maps a node and a binder to the node under it. The
+/// tree is emptied when the global, whether evidence is typed, whether
+/// certificates are read, or the sorts asked of `match`es change, since what was
+/// found depended on them.
 #[derive(Default)]
 pub(crate) struct Scopes {
     /// What typing a binder reads besides the binder: the global being
@@ -3422,6 +3800,18 @@ fn scope_opened<S: Terms>(kernel: &Kernel<'_, S>, goal: TermId) -> usize {
 /// `Why::NoBody`. The body stands in an erased position when the table of
 /// kinds says the global is erased, and as the body of a tracked function
 /// when it says the global is tracked.
+///
+/// # Cost
+///
+/// Clears the caches before and after. One [`is_type`] of the declared type, one
+/// [`crate::eval::eval`] of it, and one [`check`] of the body against it, so the
+/// cost of [`check`] on the whole body, once for each global. The orders pass types
+/// a global outside the run that a walk reaches, once, at the same cost.
+///
+/// # Called by
+///
+/// [`crate::check_types`], `crate::order::calls_of`,
+/// [`crate::arith::readings_of`].
 pub fn check_global<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();
@@ -3458,6 +3848,18 @@ fn check_global_parts<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Res
 /// types, its level is at least the level of every field of every
 /// constructor (`lang.md` 1.4), and the class written in front of it fits
 /// its fields (2.4). The parameters do not count toward the level.
+///
+/// # Cost
+///
+/// Clears the caches before and after. Opens the parameters, the indices and the
+/// fields of each constructor as telescopes of types, one [`is_type`] per binder,
+/// and writes one level constraint per field; then one
+/// [`crate::class::check_declared`]. Linear in the binders of the former and its
+/// constructors, and the cost of typing each binder's type.
+///
+/// # Called by
+///
+/// [`crate::check_types`], [`crate::check_former`].
 pub fn check_type_con<S: Terms>(kernel: &mut Kernel<'_, S>, id: TypeConId) -> Result<(), Refusal> {
     kernel.cache.clear();
     let checked = check_type_con_parts(kernel, id);
@@ -3514,6 +3916,18 @@ fn check_type_con_parts<S: Terms>(
 /// Checks one constructor: its fields are a telescope under the parameters of
 /// its type, and its result indices check against the index telescope, each
 /// with the earlier ones in it.
+///
+/// # Cost
+///
+/// Clears the caches before and after. Opens the parameters and the fields as
+/// telescopes of types, one [`is_type`] per binder, then for each result index
+/// one [`crate::eval::binder_type`], one [`check`] and one
+/// [`crate::eval::eval`]. Linear in the binders and result indices of the
+/// constructor, and the cost of typing each.
+///
+/// # Called by
+///
+/// [`crate::check_types`], [`crate::check_former`].
 pub fn check_ctor<S: Terms>(kernel: &mut Kernel<'_, S>, id: CtorId) -> Result<(), Refusal> {
     kernel.cache.clear();
     let checked = check_ctor_parts(kernel, id);

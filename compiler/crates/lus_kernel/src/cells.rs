@@ -31,6 +31,16 @@ fn nat_type<S: Terms>(kernel: &Kernel<'_, S>, at: Origin) -> Result<Value, Refus
 
 /// The type of `Array(elem, len)`: `elem` is a type of class `1` or `*`, and
 /// `len` is a `Nat` (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// One [`is_type`] and one [`eval`] of `elem`, one [`class::class_of`] of its
+/// value, and one [`check`] of `len` against `Nat`: each of the terms is checked
+/// once, and the cost is that of those calls.
+///
+/// # Called by
+///
+/// `crate::typing::type_of_term`.
 pub(crate) fn array_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -49,6 +59,15 @@ pub(crate) fn array_type<S: Terms>(
 }
 
 /// The type of `[a, b]`: a `List` of `elem`.
+///
+/// # Cost
+///
+/// One [`is_type`] and one [`eval`] of `elem`, then one [`check`] of each item
+/// against it: linear in the number of items, plus the cost of each check.
+///
+/// # Called by
+///
+/// `crate::typing::type_of_term`.
 pub(crate) fn list_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -65,6 +84,15 @@ pub(crate) fn list_type<S: Terms>(
 }
 
 /// The type of `[item; count]`: a `List` of `elem`, with `count` a `Nat`.
+///
+/// # Cost
+///
+/// One [`is_type`] and one [`eval`] of `elem`, one [`check`] of `item` and one of
+/// `count`.
+///
+/// # Called by
+///
+/// `crate::typing::type_of_term`.
 pub(crate) fn repeat_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -86,6 +114,22 @@ pub(crate) fn repeat_type<S: Terms>(
 /// of the array when its element type converts with `T` and the number of
 /// its items, or its count, converts with `n` (`lang.md` 2.10); otherwise it
 /// is a `List`, typed as one.
+///
+/// # Cost
+///
+/// Copies the list of items, then one [`whnf`] of `expected`, one [`is_type`],
+/// [`eval`] and [`conv`] of the element type, one [`check`] of each item
+/// against `T` (linear in the number of items) and one [`conv`] of the length
+/// with `n`.
+///
+/// # Mirrors
+///
+/// `lus_elab::expr::check_array`, an array literal against an array type,
+/// `lang.md` 2.10.
+///
+/// # Called by
+///
+/// `crate::typing::check_in`.
 pub(crate) fn array_value<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -138,6 +182,25 @@ pub(crate) fn array_value<S: Terms>(
 /// other value stands as it is: a list of contents given for an array is
 /// that list already, and a name in hand, a constant's too, is the list of
 /// its full cells.
+///
+/// # Cost
+///
+/// Walks the whole value written out on every call, with nothing kept: a list
+/// literal is read cell by cell, one [`whnf`] and one naming of the element for
+/// each, up to `MAX_ITEMS` (65536) cells before it refuses with [`Why::Limit`];
+/// a record or a tuple evaluates the type of each field under the fields before
+/// it ([`binder_type`], so quadratic in the fields); and each element that is
+/// itself an array, a record or a tuple is walked the same way. A value of a type
+/// that holds no array costs one [`whnf`] of the type and one class.
+///
+/// # Mirrors
+///
+/// `lus_core::named::named`, a value as a type names it, `lang.md` 2.10.
+///
+/// # Called by
+///
+/// `crate::forms::type_of_form`, `crate::typing::read_held_paths`,
+/// `crate::typing::value_at`, `crate::statics::check_cell`.
 pub(crate) fn named<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -433,13 +496,33 @@ pub(crate) enum Stands {
 /// and says whether `term` was one. There an array is the list of the
 /// contents of its cells, a `List(Content(T))` of length `n` (`lang.md`
 /// 2.10): a term of that type stands for the array when its length is
-/// decided equal to `n`. The length is read by [`list_length`], and the
+/// decided equal to `n`. The length is the prelude `length` of the list,
+/// decided by [`length_decided`], and the
 /// equality goes to conversion and then to the arithmetic of 3.1 with the
 /// facts in scope. A list whose length is not decided is `Why::Mismatch`.
 ///
 /// Any other term does not stand for the array: one of another type, one in
 /// a position that runs or is tracked, where a list of class `0` is no
 /// array.
+///
+/// # Cost
+///
+/// Types the whole term with [`type_of`], one [`whnf`] of the type and of its
+/// cell, one [`conv`] of the element type, and evaluates the term once
+/// ([`crate::action::value_of`]). Deciding the length costs one [`conv`], then,
+/// for each of the two directions of the equality, one [`conv`] for each local in
+/// scope; and when that fails one call of [`arith::decides`]. So a call is
+/// linear in the number of locals, and the typing of the term is done again
+/// by the caller when this says it is not a list of contents.
+///
+/// # Mirrors
+///
+/// `lus_elab::expr::array_of_length`, a list that stands for an array has its
+/// length, `lang.md` 2.10.
+///
+/// # Called by
+///
+/// `crate::typing::check_in`.
 pub(crate) fn array_content<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -525,6 +608,15 @@ pub(crate) fn array_content<S: Terms>(
 ///
 /// Any other term does not stand for the list, and none does in a position
 /// that runs or is tracked.
+///
+/// # Cost
+///
+/// Two [`whnf`] of the expected type, one [`type_of`] of the whole term, one
+/// [`whnf`] of that type and one [`conv`] of the element types.
+///
+/// # Called by
+///
+/// `crate::typing::check_in`.
 pub(crate) fn content_list<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -651,6 +743,26 @@ fn decided_equal<S: Terms>(
 /// variable held in the program, the value a call that is no term gave, a
 /// top-level constant, a call that is a term and is given values, or a
 /// field in the program of one.
+///
+/// # Cost
+///
+/// One reading of the head by `held_by_name`, which unfolds the head one step at
+/// a time until it meets a constant or a call that is given values; a call of a
+/// function adds a [`binders`] and one [`binder_type`] per binder, and an
+/// [`in_hand`] on each argument that stands for a binder held in the program, so
+/// it recurses over the arguments. Each projection of the spine costs one
+/// [`whnf`] of the type of what holds it and, for a tuple, a [`binder_type`] and a
+/// [`crate::eval::project`] for every field before it, so quadratic in the fields
+/// of the record.
+///
+/// # Mirrors
+///
+/// `lus_core::filled::in_hand`, a value the program has in hand, `lang.md` 2.10.
+///
+/// # Called by
+///
+/// `crate::typing::app_type`, `crate::typing::Context::held_in_program`,
+/// `crate::matching::held_at_zero`.
 pub(crate) fn in_hand<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

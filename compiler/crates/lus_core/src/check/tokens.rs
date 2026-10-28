@@ -131,6 +131,10 @@ pub enum Refused {
 
 impl Refused {
     /// The row of `lang.md` section 8 the refusal is.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match` on the refusal.
     pub fn code(self) -> CheckCode {
         match self {
             Refused::NotInProgram | Refused::NoCell(_) => CheckCode::NoPlace,
@@ -145,6 +149,14 @@ impl Refused {
     }
 
     /// What the refusal says.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match` on the refusal, giving a fixed text.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::memory::field_has_a_cell`.
     pub fn text(self) -> &'static str {
         match self {
             Refused::NotInProgram => {
@@ -182,6 +194,10 @@ impl Refused {
     }
 
     /// The field the refusal is about, when it is about one.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one `match` on the refusal.
     pub fn field(self) -> Option<u32> {
         match self {
             Refused::NoCell(field)
@@ -194,6 +210,15 @@ impl Refused {
     }
 
     /// The refusal as the error of a pass, at the place the form stands.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it builds one [`CheckError`] with at most one datum and the
+    /// note.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::usage::Walk::judge`.
     pub fn error(self, origin: Origin) -> CheckError {
         let error = CheckError::new(origin, self.code());
         let error = match self.field() {
@@ -275,6 +300,16 @@ fn arguments(
 }
 
 /// `Ref(ty)`, the type of the address of a cell of `ty`.
+///
+/// # Cost
+///
+/// One [`apply_at`] of the global `Ref` to the type. The type is shared, not
+/// copied, so the cost does not grow with its size.
+///
+/// # Called by
+///
+/// [`crate::check::typing::type_of_at`], `lus_elab::memory::ref_of`,
+/// `lus_elab::operator::string`.
 pub fn ref_of(cx: &Cx, ty: Value, rec: u32) -> Result<Value, CoreError> {
     let former = cx
         .signature()
@@ -286,6 +321,15 @@ pub fn ref_of(cx: &Cx, ty: Value, rec: u32) -> Result<Value, CoreError> {
 
 /// What an address of this type points to: `T` for a `Ref(T)`, and `None`
 /// for any other type.
+///
+/// # Cost
+///
+/// One [`force_at`] of the type, and a match on the head against `Ref`.
+///
+/// # Called by
+///
+/// `crate::check::tokens::At::frame`, `crate::check::tokens::At::field`,
+/// `crate::check::tokens::At::mend`, `lus_elab::memory::pointee`.
 pub fn pointee(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
     let Some(former) = cx.signature().builtins().global(Known::MemoryRef) else {
         return Ok(None);
@@ -332,6 +376,17 @@ impl Token {
 }
 
 /// The part 1, the whole: `.Whole(0)` (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// Constant: it builds the constructor `.Whole(0)`, with one lookup in the
+/// signature.
+///
+/// # Called by
+///
+/// `crate::valid::kept`, `lus_elab::memory::ends`,
+/// `lus_elab::memory::is_whole`, `lus_elab::moves::mend`,
+/// `lus_elab::facts::asked_of_pair`.
 pub fn whole(cx: &Cx) -> Result<Value, CoreError> {
     let whole = cx
         .signature()
@@ -422,6 +477,23 @@ struct Record {
 /// named `self`, and every other field is erased. No field of the source
 /// has that name, so a tuple type written by hand, `(k: 0 u64, v: Point)`,
 /// is a record whatever its marks.
+///
+/// # Cost
+///
+/// Constant: the name of the last binder against the name the signature keeps
+/// for a some-type, then [`leaves_out`].
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::is_some_type` checks this again: the binders of a tuple
+/// type are those of a some-type (`lang.md` 2.13).
+///
+/// # Called by
+///
+/// `crate::conv::Conversion::shapes`, `crate::check::tokens::record_of`,
+/// `lus_elab::memory::value_written`, `lus_elab::memory::params_asked`,
+/// `lus_elab::moves::packed_as_asked`, `lus_elab::moves::constructed`,
+/// `lus_elab::names::some_type_former`.
 pub fn is_some_type(cx: &Cx, binders: &[Binder]) -> bool {
     let Some(value) = cx.signature().builtins().some_value else {
         return false;
@@ -432,6 +504,14 @@ pub fn is_some_type(cx: &Cx, binders: &[Binder]) -> bool {
 /// True for binders that have the marks of a some-type: every field is
 /// written `0` but the last. The marks alone do not tell one: a tuple type
 /// written by hand may have them, and [`is_some_type`] reads the name.
+///
+/// # Cost
+///
+/// One scan of the binders, linear in their number; it reads marks only.
+///
+/// # Called by
+///
+/// [`is_some_type`].
 pub fn leaves_out(binders: &[Binder]) -> bool {
     match binders.split_last() {
         Some((last, left)) => {
@@ -445,6 +525,18 @@ pub fn leaves_out(binders: &[Binder]) -> bool {
 
 /// The one constructor of the record a cell of this type holds, read
 /// through a some-type, or `None` when it holds no record.
+///
+/// # Cost
+///
+/// One loop turn for each some-type the cell's type is read through, at most
+/// [`MAX_DEPTH`]. A turn forces the type with [`force_at`], copies the binders
+/// of its tuple type, pushes one variable for each binder left out, and
+/// evaluates the type of the last binder once with [`eval_at`]. It is linear in
+/// the number of binders over the some-types nested.
+///
+/// # Called by
+///
+/// `crate::check::tokens::At::sees_record`.
 pub fn record_ctor(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<CtorId>, CoreError> {
     let mut current = ty.clone();
     for _ in 0..MAX_DEPTH {
@@ -1540,6 +1632,36 @@ impl At<'_> {
 
 /// The type of a built-in form of memory under the binders of `locals`, or
 /// why it is refused there.
+///
+/// # Cost
+///
+/// One rule for the form, over the terms it holds, each typed with
+/// [`type_of_at`] and compared with [`convert_at`] where the rule asks. What a
+/// rule reads of a record is the whole of it: `record_of` evaluates the type of
+/// every field, and `crate::check::tokens::Record::classes` walks the class of
+/// each. The rules of a cut, a mend and an address of a field also compute the
+/// type of the cell of each field in the program with `cell_of`, which reads
+/// the record twice and quotes the types of the fields it names; so cutting or
+/// mending a record of `n` fields reads the record at least `n` times,
+/// quadratic in `n`. A mend adds one [`typed_against`] of the content and one
+/// conversion for each field. `Cell`, `Frame` and the literal forms type one or
+/// two terms and take a class. Writes the nodes of the types it builds into the
+/// store.
+///
+/// # Invariants
+///
+/// `locals` is left as it was found. A refusal is data, `Err(Refused)` inside
+/// `Ok`; a form built wrong is a `CoreError`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::type_of_form` checks this again: the type of a built-in
+/// form of memory, read off its parts (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`crate::check::typing::type_of_at`], `crate::check::usage::Walk::judge`,
+/// `lus_elab::memory::form_judged`.
 pub fn form_type(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1599,6 +1721,18 @@ pub struct CutPiece {
 /// What the cut of a token of type `access`, an `Access` to a record, gives
 /// for each field that is not erased, in order, under the binders of
 /// `locals`. It is what a mend to that content takes after the shell.
+///
+/// # Cost
+///
+/// One cut of the access: the record read under fresh variables, once more
+/// under the content when it is `.Init`, a class walk for each field, and
+/// `cell_of` for each field in the program, quadratic in the number of fields
+/// as [`form_type`] says. Then it computes `cell_of` a second time for each
+/// cell piece to count what the type leaves out, so a cell piece is read twice.
+///
+/// # Called by
+///
+/// `lus_elab::moves::pieces_of`.
 pub fn cut_pieces(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1656,6 +1790,16 @@ pub fn cut_pieces(
 /// gives for each field in the program, in order, under the binders of
 /// `locals`: the number of the field, its name and the `Device` of its
 /// cell. It is what the mend of the record takes.
+///
+/// # Cost
+///
+/// The record read once under fresh variables, a class walk for each field, and
+/// `cell_of` for each field in the program: quadratic in the number of fields,
+/// as [`form_type`] says.
+///
+/// # Called by
+///
+/// `lus_elab::moves::pieces_of`.
 pub fn device_pieces(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1686,6 +1830,16 @@ pub fn device_pieces(
 /// holds, under `depth` variables: the type of the field, or the tuple type
 /// of what it names and of the field. `None` when the cell holds no record,
 /// or one with no such field.
+///
+/// # Cost
+///
+/// The record read once under fresh variables, and then `cell_of` for the one
+/// field: the record read twice more, and the types of the entries the field
+/// names quoted once each.
+///
+/// # Called by
+///
+/// `lus_elab::memory::with_place`.
 pub fn cell_type(
     cx: &mut Cx,
     depth: Lvl,
@@ -1707,6 +1861,16 @@ pub fn cell_type(
 /// them, so the type of its cell is the some-type [`cell_type`] gives, and
 /// the field is the value of it. `false` when the cell holds no record, or
 /// one with no such field.
+///
+/// # Cost
+///
+/// The record read once under fresh variables, and then the entries the type of
+/// the field names, each quoted once with [`quote_at`] and walked once for the
+/// names it holds.
+///
+/// # Called by
+///
+/// `lus_elab::memory::with_place`.
 pub fn names_others(
     cx: &mut Cx,
     depth: Lvl,
