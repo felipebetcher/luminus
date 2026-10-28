@@ -77,7 +77,8 @@ race = async function () -> u64 {
 
 spawn_on_inline = function (
     F: const Machine,
-    first: 0 F.State(Kept),
+    args: 0 F.Args,
+    first: 0 F.State(Kept, args),
     inst: Name,
     thread: ThreadId,
     rt: Instance(inline, inst, thread),
@@ -85,14 +86,15 @@ spawn_on_inline = function (
     root: Mask(thread, .Top),
     may: Blocking,
     host: Host,
-    cell: Ref(TaskCell(F.Output(Kept), first)),
+    held: Objective(F.Args),
+    cell: Ref(TaskCell(function (state) { F.Output(args) }, first)),
     state: Access(cell.state.ref, .Init(first)),
     slot: Access(cell.result.ref, .Uninit),
     word: Access(cell.ended.ref, .Bell(count = 0, waiter = 0)),
-    fresh: Eq(F.Asks(first, Later = Kept), .None),
-    plain: NoMask(F.State(Kept)),
-    objective: Objective(F.State(Kept)),
-    gives: NoMask(F.Output(Kept)(first)),
+    fresh: Eq(F.Asks(args, first, Later = Kept), .None),
+    plain: NoMask(F.State(Kept, args)),
+    objective: Objective(F.State(Kept, args)),
+    gives: NoMask(F.Output(args)),
 ) -> Result(
     (
         rt: Instance(inline, inst, thread),
@@ -108,9 +110,9 @@ spawn_on_inline = function (
         cell,
         rt,
         on,
-        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, first = first),
+        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, first = first),
         D = inline,
-        Asks = function (state) { F.Asks(state, Later = Kept) },
+        Asks = function (state) { F.Asks(args, state, Later = Kept) },
         fresh = fresh,
         plain = plain,
         objective = objective,
@@ -128,13 +130,13 @@ sleep_twice = function (
     heap: Heap,
     host: Host,
 ) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host), Exited) {
-    .Some(value = (at = sleeper)) = memory.alloc(T = TaskCell(naps.Output(Kept), .State(frame = .Start, held = .Unit))).made else {
+    .Some(value = (at = sleeper)) = memory.alloc(T = naps.Cell(Kept, .Args, naps.start(args = .Args, Later = Kept))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    mut sleeper.state = .State(frame = .Start, held = .Unit);
+    mut sleeper.state = const naps.start(args = .Args, Later = Kept);
     mut sleeper.ended = .Bell(count = 0, waiter = 0);
     .Ok(value = (rt = spawned, on = handed, task = napped)) =
-        spawn_on_inline(rt, on, cell = sleeper, F = naps, first = .State(frame = .Start, held = .Unit), fresh = .Refl) else {
+        spawn_on_inline(rt, on, cell = sleeper, F = naps, args = .Args, first = naps.start(args = .Args, Later = Kept), fresh = .Refl) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (on = reaped, left = woke)) = driver.reap(at = sleeper, on = handed, task = napped) else {
@@ -159,13 +161,13 @@ race_two = function (
     heap: Heap,
     host: Host,
 ) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host), Exited) {
-    .Some(value = (at = racer)) = memory.alloc(T = TaskCell(race.Output(Kept), .State(frame = .Start, held = .Unit))).made else {
+    .Some(value = (at = racer)) = memory.alloc(T = race.Cell(Kept, .Args, race.start(args = .Args, Later = Kept))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    mut racer.state = .State(frame = .Start, held = .Unit);
+    mut racer.state = const race.start(args = .Args, Later = Kept);
     mut racer.ended = .Bell(count = 0, waiter = 0);
     .Ok(value = (rt = spawned, on = handed, task = raced)) =
-        spawn_on_inline(rt, on, cell = racer, F = race, first = .State(frame = .Start, held = .Unit), fresh = .Refl) else {
+        spawn_on_inline(rt, on, cell = racer, F = race, args = .Args, first = race.start(args = .Args, Later = Kept), fresh = .Refl) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (on = reaped, left = ended)) = driver.reap(at = racer, on = handed, task = raced) else {

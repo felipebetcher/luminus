@@ -1644,7 +1644,17 @@ struct Lowering<'g, 'a, 'c, 's> {
     waiting: Vec<usize>,
     /// The level of `Later#` in the plain function.
     later: Option<u32>,
+    /// The parameters of the function, and their levels in the plain
+    /// function, where they follow `Later#` and `Block#`.
+    params: Vec<Symbol>,
+    param_levels: Vec<u32>,
+    /// Whether a field of the frame is used once, which the state is then.
+    frame_runs_once: bool,
 }
+
+/// The first field number of the equations of the parameters in what a
+/// state holds: `f#224` and after.
+const EQS: usize = MACHINE_LIMIT - MACHINE_LIMIT / 8;
 
 /// The parts other than the plain function, from what it showed at each
 /// `await`.
@@ -1709,6 +1719,7 @@ fn build_parts<'s>(
         .ok_or_else(|| never(ctx, function, "an async function with no name"))?;
     let mut tree = Gen::new(src, interner, src.expr_span(function), fallback);
     let name_text = item_name(ctx, function);
+    let data_params: Vec<Binder> = src.binders(data.params).to_vec();
     let mut lowering = Lowering {
         tree: &mut tree,
         ctx,
@@ -1721,6 +1732,11 @@ fn build_parts<'s>(
         conts: BTreeMap::new(),
         waiting: Vec::new(),
         later,
+        params: data_params.iter().map(|binder| binder.name.sym).collect(),
+        param_levels: (0..data_params.len())
+            .map(|at| u32::try_from(at + 2).unwrap_or(u32::MAX))
+            .collect(),
+        frame_runs_once: false,
     };
     let defs = lowering.parts(&name_text, &data, body, result)?;
     let (tree, cores) = tree.finish(&[]);
@@ -1865,17 +1881,6 @@ impl Lowering<'_, '_, '_, '_> {
         let src = self.tree.src;
         let params: Vec<Binder> = src.binders(data.params).to_vec();
         let param_syms: Vec<Symbol> = params.iter().map(|binder| binder.name.sym).collect();
-        // The result names no parameter: the type of the slot is read at the
-        // state the task started with, which a later state does not hold.
-        let mut mentioned = BTreeSet::new();
-        names_in(src, lus_syntax::ast::NodeId::Expr(result), &mut mentioned);
-        if param_syms.iter().any(|sym| mentioned.contains(sym)) {
-            return Err(not_kept(
-                self.ctx,
-                result,
-                "the result of an async function names no parameter: a step writes it at a state that does not hold them".to_string(),
-            ));
-        }
         let names = PartNames::new(self.tree, name);
 
         // The step: the start, then each state reached, as they are reached.
@@ -1904,6 +1909,8 @@ impl Lowering<'_, '_, '_, '_> {
             .map(|(at, (_, stop, _))| (*at, stop.clone()))
             .collect();
         let mut defs = BTreeMap::new();
+        let args = self.args_def(&params)?;
+        defs.insert(Part::Of(MachinePart::Args), (None, args));
         let frame = self.frame_def(&params, &stops)?;
         defs.insert(Part::Of(MachinePart::Frame), (None, frame));
         let held = self.held_def(&names, &param_syms, &stops)?;
@@ -1914,6 +1921,8 @@ impl Lowering<'_, '_, '_, '_> {
         defs.insert(Part::Of(MachinePart::Output), (None, output));
         let asks = self.asks_def(&names, &param_syms, &stops)?;
         defs.insert(Part::Of(MachinePart::Asks), (None, asks));
+        let start = self.start_def(&names);
+        defs.insert(Part::Of(MachinePart::Start), (None, start));
         let step = self.step_def(&names, step_branches);
         defs.insert(Part::Of(MachinePart::Step), (None, step));
         let (ty, record) = self.record(&names);
@@ -1945,6 +1954,11 @@ impl Lowering<'_, '_, '_, '_> {
         }]);
         let got = self.tree.name("got#");
         out.push(self.tree.let_stmt(start, None, got, Some(exits)));
+        // Each parameter is the argument the task started with.
+        for index in 0..params.len() {
+            let eq = format!("f#{}", index + EQS);
+            out.push(self.held_refl(&eq));
+        }
         let (stmts, tail) = block_parts(self.tree.src, body);
         let tail = self.lower(
             &stmts,
@@ -1954,6 +1968,14 @@ impl Lowering<'_, '_, '_, '_> {
         )?;
         let body = self.tree.block(&out, Some(tail));
         Ok((pat, body))
+    }
+
+    /// `.Refl = held#.field;`: an equation of what is held, matched.
+    fn held_refl(&mut self, field: &str) -> StmtId {
+        let refl = self.tree.pat_ctor("Refl", &[]);
+        let held = self.tree.name("held#");
+        let value = self.tree.field(held, field);
+        self.tree.let_stmt(refl, None, value, None)
     }
 
     /// `.Refl = name;`.
@@ -2275,19 +2297,6 @@ fn shape(src: &Ast, stmt: StmtId) -> Shape {
     }
 }
 
-/// Every name a node mentions, as written.
-fn names_in(src: &Ast, node: lus_syntax::ast::NodeId, out: &mut BTreeSet<Symbol>) {
-    let mut todo = vec![node];
-    while let Some(node) = todo.pop() {
-        if let lus_syntax::ast::NodeId::Expr(id) = node
-            && let Expr::Name(name) = *src.expr(id)
-        {
-            out.insert(name.sym);
-        }
-        todo.extend(src.children(node));
-    }
-}
-
 impl Lowering<'_, '_, '_, '_> {
     /// The number of an `await` of the program.
     fn number(&self, node: ExprId) -> Elab<usize> {
@@ -2403,20 +2412,29 @@ impl Lowering<'_, '_, '_, '_> {
         } else {
             self.tree.call(ctor, &first)
         };
-        let held_value = if held.is_empty() {
+        // What is held of a race, by the functions `hold` gave, and each
+        // parameter kept equal to the argument it is.
+        let mut entries: Vec<Arg> = held
+            .iter()
+            .map(|(field, get)| {
+                let value = self.tree.name_of(*get);
+                Arg {
+                    name: Some(Ident::new(*field, self.tree.span)),
+                    value,
+                }
+            })
+            .collect();
+        for (_, _, eq) in self.param_eqs(stop) {
+            let value = self.tree.ctor("Refl");
+            entries.push(Arg {
+                name: Some(Ident::new(eq, self.tree.span)),
+                value,
+            });
+        }
+        let held_value = if entries.is_empty() {
             self.tree.ctor("Unit")
         } else {
-            let args: Vec<Arg> = held
-                .iter()
-                .map(|(field, get)| {
-                    let value = self.tree.name_of(*get);
-                    Arg {
-                        name: Some(Ident::new(*field, self.tree.span)),
-                        value,
-                    }
-                })
-                .collect();
-            self.tree.tuple(&args)
+            self.tree.tuple(&entries)
         };
         let args = [
             self.tree.arg(Some("frame"), frame),
@@ -2482,6 +2500,10 @@ impl Lowering<'_, '_, '_, '_> {
         let got = self.tree.name("got#");
         out.push(self.tree.let_stmt(replied, None, got, Some(exits)));
         out.push(self.refl("asked#"));
+        for (_, _, eq) in self.param_eqs(&stop) {
+            let eq = self.text(eq).to_string();
+            out.push(self.held_refl(&eq));
+        }
         let reply = self.tree.name(&reply_name);
         let tail = match cont.binding {
             Binding::Let(pat, ty, exits) => {
@@ -3034,6 +3056,8 @@ impl Free<'_> {
 
 /// The names of the definitions of the parts of one async function.
 struct PartNames {
+    args: Symbol,
+    start: Symbol,
     frame: Symbol,
     held: Symbol,
     state: Symbol,
@@ -3046,6 +3070,8 @@ impl PartNames {
     fn new(tree: &Gen, name: &str) -> Self {
         let of = |part: MachinePart| tree.sym(&format!("{name}{}", part.suffix()));
         PartNames {
+            args: of(MachinePart::Args),
+            start: of(MachinePart::Start),
             frame: of(MachinePart::Frame),
             held: of(MachinePart::Held),
             state: of(MachinePart::State),
@@ -3170,9 +3196,65 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(self.tree.type_def(mark, &[], &ctors))
     }
 
+    /// `name#Args`: the parameters as a tuple type; with none, a type of one
+    /// constructor `.Args`, of class `*`, so that the step erases it as it
+    /// erases any arguments (`lang.md` 1.2).
+    fn args_def(&mut self, params: &[Binder]) -> Elab<ExprId> {
+        if params.is_empty() {
+            let name = self.tree.sym("Args");
+            return Ok(self
+                .tree
+                .type_def(Some(Mark::Many), &[], &[(name, Vec::new())]));
+        }
+        let mut fields = Vec::with_capacity(params.len());
+        for binder in params {
+            fields.push(Binder {
+                name: binder.name,
+                ty: self.copy_expr(binder.ty)?,
+                default: None,
+            });
+        }
+        Ok(self.tree.tuple_type(&fields))
+    }
+
+    /// The equations of the parameters a state keeps to the arguments the
+    /// task started with: of each, the field of the frame, the name the
+    /// program reads it by, and the field of the equation in what is held.
+    fn param_eqs(&self, stop: &Stop) -> Vec<(Symbol, Symbol, Symbol)> {
+        let mut out = Vec::new();
+        for field in &stop.fields {
+            let Some(index) = self
+                .param_levels
+                .iter()
+                .position(|level| *level == field.level)
+            else {
+                continue;
+            };
+            let (Some(user), Some(param)) = (field.user, self.params.get(index)) else {
+                continue;
+            };
+            let eq = self.tree.sym(&format!("f#{}", out.len() + EQS));
+            out.push((field.field, *param, eq));
+            let _ = user;
+        }
+        out
+    }
+
+    /// `Eq(value, args#.param)`.
+    fn eq_to_args(&mut self, value: Symbol, param: Symbol) -> ExprId {
+        let eq = self.tree.name("Eq");
+        let value = self.tree.name_of(value);
+        let args = self.tree.name("args#");
+        let field = Ident::new(param, self.tree.span);
+        let projected = self.tree.expr(Expr::Path { base: args, field });
+        let list = [self.tree.arg(None, value), self.tree.arg(None, projected)];
+        self.tree.call(eq, &list)
+    }
+
     /// `name#Held`: of each state of the frame, the tuple of what it holds of
     /// a race, erased, each a function of `Unit` that gives a value of the
-    /// driver's `Later`.
+    /// driver's `Later`, and the equation of each parameter it keeps to the
+    /// argument the task started with.
     fn held_def(
         &mut self,
         names: &PartNames,
@@ -3180,9 +3262,11 @@ impl Lowering<'_, '_, '_, '_> {
         stops: &[(usize, Stop)],
     ) -> Elab<ExprId> {
         let later = later_type(self.tree);
+        let args_ty = self.tree.name_of(names.args);
         let frame_ty = self.tree.name_of(names.frame);
         let binders = [
             self.tree.binder(LATER, later),
+            self.tree.binder("args#", args_ty),
             self.tree.binder("frame", frame_ty),
         ];
         let start_fields: Vec<(Symbol, PatId)> = params
@@ -3190,15 +3274,21 @@ impl Lowering<'_, '_, '_, '_> {
             .map(|sym| (*sym, self.tree.pat_name(*sym)))
             .collect();
         let start = self.tree.pat_ctor("Start", &start_fields);
-        let unit = self.tree.name("Unit");
-        let mut branches = vec![(start, self.tree.block(&[], Some(unit)))];
+        let mut eqs = Vec::new();
+        for (index, param) in params.iter().enumerate() {
+            let ty = self.eq_to_args(*param, *param);
+            let field = self.tree.sym(&format!("f#{}", index + EQS));
+            eqs.push(self.tree.binder_of(field, ty));
+        }
+        let start_held = self.tuple_or_unit(&eqs);
+        let mut branches = vec![(start, self.tree.block(&[], Some(start_held)))];
         for at in 0..self.numbers.len() {
             let ctor = format!("Await{}", at + 1);
             let stop = stops
                 .iter()
                 .find(|(number, _)| *number == at)
                 .map(|(_, stop)| stop.clone());
-            let Some(stop) = stop.filter(|stop| !stop.kept.is_empty()) else {
+            let Some(stop) = stop else {
                 let pat = self.tree.pat_ctor(&ctor, &[]);
                 let unit = self.tree.name("Unit");
                 branches.push((pat, self.tree.block(&[], Some(unit))));
@@ -3223,8 +3313,12 @@ impl Lowering<'_, '_, '_, '_> {
                 let thunk = self.tree.marked(Mark::Zero, thunk);
                 held.push(self.tree.binder_of(kept.field, thunk));
             }
-            let tuple = self.tree.tuple_type(&held);
-            branches.push((pat, self.tree.block(&[], Some(tuple))));
+            for (field, param, eq) in self.param_eqs(&stop) {
+                let ty = self.eq_to_args(field, param);
+                held.push(self.tree.binder_of(eq, ty));
+            }
+            let held = self.tuple_or_unit(&held);
+            branches.push((pat, self.tree.block(&[], Some(held))));
         }
         let frame = self.tree.name("frame");
         let body = self.tree.matching(frame, &branches);
@@ -3234,16 +3328,32 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(self.tree.function(&binders, Some(sort), Some(body)))
     }
 
-    /// `name#State`: the frame and what is held, over the driver's `Later`.
+    /// The tuple type of these fields, or `Unit` with none.
+    fn tuple_or_unit(&mut self, fields: &[Binder]) -> ExprId {
+        if fields.is_empty() {
+            self.tree.name("Unit")
+        } else {
+            self.tree.tuple_type(fields)
+        }
+    }
+
+    /// `name#State`: the frame and what is held, over the driver's `Later`
+    /// and the arguments the task started with.
     fn state_def(&mut self, names: &PartNames, stops: &[(usize, Stop)]) -> Elab<ExprId> {
         let later = later_type(self.tree);
-        let params = [self.tree.binder(LATER, later)];
+        let args_ty = self.tree.name_of(names.args);
+        let params = [
+            self.tree.binder(LATER, later),
+            self.tree.binder("args#", args_ty),
+        ];
         let frame_ty = self.tree.name_of(names.frame);
         let held = self.tree.name_of(names.held);
         let later_name = self.tree.name(LATER);
+        let args_name = self.tree.name("args#");
         let frame_name = self.tree.name("frame");
         let args = [
             self.tree.arg(None, later_name),
+            self.tree.arg(None, args_name),
             self.tree.arg(None, frame_name),
         ];
         let held_ty = self.tree.call(held, &args);
@@ -3252,35 +3362,53 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.binder("held", held_ty),
         ];
         let state = self.tree.sym("State");
-        let once = stops.iter().any(|(_, stop)| {
-            stop.fields
-                .iter()
-                .any(|field| matches!(field.how, How::Kept(Held::Once | Held::Token)))
-        });
+        let once = self.frame_runs_once
+            || stops.iter().any(|(_, stop)| {
+                stop.fields
+                    .iter()
+                    .any(|field| matches!(field.how, How::Kept(Held::Once | Held::Token)))
+            });
         let mark = (!once).then_some(Mark::Many);
         Ok(self.tree.type_def(mark, &params, &[(state, fields)]))
     }
 
-    /// `name#State(Later#)`.
+    /// `name#State(Later#, args#)`.
     fn state_of_later(&mut self, names: &PartNames) -> ExprId {
         let state = self.tree.name_of(names.state);
         let later = self.tree.name(LATER);
-        let arg = self.tree.arg(None, later);
-        self.tree.call(state, &[arg])
+        let args = self.tree.name("args#");
+        let list = [self.tree.arg(None, later), self.tree.arg(None, args)];
+        self.tree.call(state, &list)
     }
 
-    /// `name#Output`: the type of the result, at every state.
+    /// `args#: 0 name#Args` where the arguments are erased, and `args#:
+    /// name#Args` elsewhere.
+    fn args_binder(&mut self, names: &PartNames, erased: bool) -> Binder {
+        let ty = self.tree.name_of(names.args);
+        let ty = if erased {
+            self.tree.marked(Mark::Zero, ty)
+        } else {
+            ty
+        };
+        self.tree.binder("args#", ty)
+    }
+
+    /// `name#Output`: the type of the result at the arguments, each
+    /// parameter it names read off them.
     fn output_def(&mut self, names: &PartNames, result: ExprId) -> Elab<ExprId> {
-        let later = later_type(self.tree);
-        let state = self.state_of_later(names);
-        let binders = [
-            self.tree.binder(LATER, later),
-            self.tree.binder("state", state),
-        ];
+        let args = self.args_binder(names, false);
         let sort = self.tree.expr(Expr::Type);
+        let mut stmts = Vec::new();
+        for param in self.params.clone() {
+            let pat = self.tree.pat_name(param);
+            let base = self.tree.name("args#");
+            let field = Ident::new(param, self.tree.span);
+            let value = self.tree.expr(Expr::Path { base, field });
+            stmts.push(self.tree.let_stmt(pat, None, value, None));
+        }
         let result = self.copy_expr(result)?;
-        let body = self.tree.block(&[], Some(result));
-        Ok(self.tree.function(&binders, Some(sort), Some(body)))
+        let body = self.tree.block(&stmts, Some(result));
+        Ok(self.tree.function(&[args], Some(sort), Some(body)))
     }
 
     /// `name#Asks`: of each state, the request it waits on, rebuilt from what
@@ -3292,9 +3420,11 @@ impl Lowering<'_, '_, '_, '_> {
         stops: &[(usize, Stop)],
     ) -> Elab<ExprId> {
         let later = later_type(self.tree);
+        let args = self.args_binder(names, false);
         let state = self.state_of_later(names);
         let binders = [
             self.tree.binder(LATER, later),
+            args,
             self.tree.binder("state", state),
         ];
         let option = self.tree.name("Option");
@@ -3352,26 +3482,74 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(self.tree.marked(Mark::Zero, function))
     }
 
-    /// `name#step`: given the driver's `Block` and `Later`, its `hold`, and
-    /// the state the task started with, the step, a function of the type
-    /// `StepOf` of `std.driver`.
+    /// `name#start`: the state a task starts in, the arguments moved into the
+    /// frame, each equal to itself.
+    fn start_def(&mut self, names: &PartNames) -> ExprId {
+        let later = later_type(self.tree);
+        let args = self.args_binder(names, false);
+        let binders = [self.tree.binder(LATER, later), args];
+        let result = self.state_of_later(names);
+        let mut fields = Vec::new();
+        let mut eqs = Vec::new();
+        for (index, param) in self.params.clone().into_iter().enumerate() {
+            let base = self.tree.name("args#");
+            let field = Ident::new(param, self.tree.span);
+            let value = self.tree.expr(Expr::Path { base, field });
+            fields.push(Arg {
+                name: Some(field),
+                value,
+            });
+            let eq = self.tree.sym(&format!("f#{}", index + EQS));
+            let refl = self.tree.ctor("Refl");
+            eqs.push(Arg {
+                name: Some(Ident::new(eq, self.tree.span)),
+                value: refl,
+            });
+        }
+        let start = self.tree.ctor("Start");
+        let frame = if fields.is_empty() {
+            start
+        } else {
+            self.tree.call(start, &fields)
+        };
+        let held = if eqs.is_empty() {
+            self.tree.ctor("Unit")
+        } else {
+            self.tree.tuple(&eqs)
+        };
+        let args = [
+            self.tree.arg(Some("frame"), frame),
+            self.tree.arg(Some("held"), held),
+        ];
+        let state = self.tree.ctor("State");
+        let value = self.tree.call(state, &args);
+        let body = self.tree.block(&[], Some(value));
+        self.tree.function(&binders, Some(result), Some(body))
+    }
+
+    /// `name#step`: given the driver's `Block` and `Later`, its `hold`, the
+    /// arguments and the state the task started with, the step, a function
+    /// of the type `StepOf` of `std.driver`. The type of the result is the
+    /// same at every state: it is read off the arguments.
     fn step_def(&mut self, names: &PartNames, branches: Vec<(PatId, ExprId)>) -> ExprId {
         let block = block_type(self.tree);
         let later = later_type(self.tree);
         let hold = hold_type(self.tree);
+        let args = self.args_binder(names, true);
         let state = self.state_of_later(names);
         let first = self.tree.marked(Mark::Zero, state);
         let binders = [
             self.tree.binder(BLOCK, block),
             self.tree.binder(LATER, later),
             self.tree.binder(HOLD, hold),
+            args,
             self.tree.binder("first", first),
         ];
         let step_of = self.tree.path(&["std", "driver", "StepOf"]);
         let block_name = self.tree.name(BLOCK);
-        let output = self.at_state(names.output);
+        let output = self.output_of_args(names);
         let first_name = self.tree.name("first");
-        let asks = self.at_state(names.asks);
+        let asks = self.asks_at_state(names, LATER, "args#");
         let args = [
             self.tree.arg(None, block_name),
             self.tree.arg(None, output),
@@ -3421,16 +3599,30 @@ impl Lowering<'_, '_, '_, '_> {
         self.tree.function(&binders, Some(result), Some(lambda))
     }
 
-    /// `function (state) { name(state, Later# = Later#) }`.
-    fn at_state(&mut self, name: Symbol) -> ExprId {
-        let head = self.tree.name_of(name);
+    /// `function (state) { name#Output(args#) }`: the type of the result,
+    /// whatever the state.
+    fn output_of_args(&mut self, names: &PartNames) -> ExprId {
+        let head = self.tree.name_of(names.output);
+        let args = self.tree.name("args#");
+        let arg = self.tree.arg(None, args);
+        let call = self.tree.call(head, &[arg]);
+        let body = self.tree.block(&[], Some(call));
+        let pat = self.tree.pat_named("state");
+        self.tree.lambda(&[(None, pat)], body)
+    }
+
+    /// `function (state) { name#Asks(state, Later# = later, args# = args) }`.
+    fn asks_at_state(&mut self, names: &PartNames, later: &str, args: &str) -> ExprId {
+        let head = self.tree.name_of(names.asks);
         let state = self.tree.name("state");
-        let later = self.tree.name(LATER);
-        let args = [
+        let later_name = self.tree.name(later);
+        let args_name = self.tree.name(args);
+        let list = [
             self.tree.arg(None, state),
-            self.tree.arg(Some(LATER), later),
+            self.tree.arg(Some(LATER), later_name),
+            self.tree.arg(Some("args#"), args_name),
         ];
-        let call = self.tree.call(head, &args);
+        let call = self.tree.call(head, &list);
         let body = self.tree.block(&[], Some(call));
         let pat = self.tree.pat_named("state");
         self.tree.lambda(&[(None, pat)], body)
@@ -3441,36 +3633,89 @@ impl Lowering<'_, '_, '_, '_> {
     fn record(&mut self, names: &PartNames) -> (ExprId, ExprId) {
         let ty = self.tree.path(&["std", "driver", "Machine"]);
         let step = self.tree.name_of(names.step);
-        // `State = function (Later) { name#State(Later) }`
-        let later_pat = self.tree.pat_named("Later");
-        let state = self.tree.name_of(names.state);
-        let later = self.tree.name("Later");
-        let arg = self.tree.arg(None, later);
-        let state_call = self.tree.call(state, &[arg]);
-        let body = self.tree.block(&[], Some(state_call));
-        let state_fn = self.tree.lambda(&[(None, later_pat)], body);
+        let args_ty = self.tree.name_of(names.args);
+        // `State = function (Later, args) { name#State(Later, args) }`
+        let state = {
+            let head = self.tree.name_of(names.state);
+            let later = self.tree.name("Later");
+            let args = self.tree.name("args");
+            let list = [self.tree.arg(None, later), self.tree.arg(None, args)];
+            let call = self.tree.call(head, &list);
+            let body = self.tree.block(&[], Some(call));
+            let later_pat = self.tree.pat_named("Later");
+            let args_pat = self.tree.pat_named("args");
+            self.tree
+                .lambda(&[(None, later_pat), (None, args_pat)], body)
+        };
         let needs = self.tree.name("Unit");
-        let output = self.later_lambda(names.output);
-        let cell = self.cell_lambda(names.output);
-        // `Asks = function (state, Later = Later) { name#Asks(state, Later# = Later) }`
-        let head = self.tree.name_of(names.asks);
-        let state_name = self.tree.name("state");
-        let later = self.tree.name("Later");
-        let args = [
-            self.tree.arg(None, state_name),
-            self.tree.arg(Some(LATER), later),
-        ];
-        let call = self.tree.call(head, &args);
-        let body = self.tree.block(&[], Some(call));
-        let state_pat = self.tree.pat_named("state");
-        let later_pat = self.tree.pat_named("Later");
-        let asks = self
-            .tree
-            .lambda(&[(None, state_pat), (Some("Later"), later_pat)], body);
+        // `Output = function (args) { name#Output(args) }`
+        let output = {
+            let head = self.tree.name_of(names.output);
+            let args = self.tree.name("args");
+            let arg = self.tree.arg(None, args);
+            let call = self.tree.call(head, &[arg]);
+            let body = self.tree.block(&[], Some(call));
+            let args_pat = self.tree.pat_named("args");
+            self.tree.lambda(&[(None, args_pat)], body)
+        };
+        // `Cell = function (Later, args, first) { std.driver.TaskCell(function (state) { name#Output(args) }, first) }`
+        let cell = {
+            let head = self.tree.name_of(names.output);
+            let args = self.tree.name("args");
+            let arg = self.tree.arg(None, args);
+            let call = self.tree.call(head, &[arg]);
+            let body = self.tree.block(&[], Some(call));
+            let state_pat = self.tree.pat_named("state");
+            let family = self.tree.lambda(&[(None, state_pat)], body);
+            let cell = self.tree.path(&["std", "driver", "TaskCell"]);
+            let first = self.tree.name("first");
+            let list = [self.tree.arg(None, family), self.tree.arg(None, first)];
+            let cell = self.tree.call(cell, &list);
+            let body = self.tree.block(&[], Some(cell));
+            let later_pat = self.tree.pat_named("Later");
+            let args_pat = self.tree.pat_named("args");
+            let first_pat = self.tree.pat_named("first");
+            self.tree.lambda(
+                &[(None, later_pat), (None, args_pat), (None, first_pat)],
+                body,
+            )
+        };
+        // `Asks = function (args, state, Later = Later) { name#Asks(state, Later# = Later, args# = args) }`
+        let asks = {
+            let head = self.tree.name_of(names.asks);
+            let state_name = self.tree.name("state");
+            let later = self.tree.name("Later");
+            let args = self.tree.name("args");
+            let list = [
+                self.tree.arg(None, state_name),
+                self.tree.arg(Some(LATER), later),
+                self.tree.arg(Some("args#"), args),
+            ];
+            let call = self.tree.call(head, &list);
+            let body = self.tree.block(&[], Some(call));
+            let state_pat = self.tree.pat_named("state");
+            let later_pat = self.tree.pat_named("Later");
+            let args_pat = self.tree.pat_named("args");
+            self.tree.lambda(
+                &[
+                    (None, args_pat),
+                    (None, state_pat),
+                    (Some("Later"), later_pat),
+                ],
+                body,
+            )
+        };
+        // `start` is the top-level function itself: a lambda that runs takes
+        // no family binder such as `Later` (`lang.md` 2.5).
+        let start = self.tree.name_of(names.start);
+        // That the arguments are objective, which a step's type asks of what
+        // its lambdas capture (`lang.md` 3.8), the checker finds.
         let ctor = self.tree.ctor("Machine");
         let args = [
+            self.tree.arg(Some("start"), start),
             self.tree.arg(Some("step"), step),
-            self.tree.arg(Some("State"), state_fn),
+            self.tree.arg(Some("Args"), args_ty),
+            self.tree.arg(Some("State"), state),
             self.tree.arg(Some("Needs"), needs),
             self.tree.arg(Some("Output"), output),
             self.tree.arg(Some("Cell"), cell),
@@ -3478,50 +3723,6 @@ impl Lowering<'_, '_, '_, '_> {
         ];
         let value = self.tree.call(ctor, &args);
         (ty, value)
-    }
-
-    /// `function (Later) { function (state) { name(state, Later# = Later) } }`.
-    fn later_lambda(&mut self, name: Symbol) -> ExprId {
-        let head = self.tree.name_of(name);
-        let state = self.tree.name("state");
-        let later = self.tree.name("Later");
-        let args = [
-            self.tree.arg(None, state),
-            self.tree.arg(Some(LATER), later),
-        ];
-        let call = self.tree.call(head, &args);
-        let body = self.tree.block(&[], Some(call));
-        let state_pat = self.tree.pat_named("state");
-        let inner = self.tree.lambda(&[(None, state_pat)], body);
-        let inner = self.tree.block(&[], Some(inner));
-        let later_pat = self.tree.pat_named("Later");
-        self.tree.lambda(&[(None, later_pat)], inner)
-    }
-
-    /// `function (Later) { function (first) { std.driver.TaskCell(function
-    /// (state) { output(state, Later# = Later) }, first) } }`.
-    fn cell_lambda(&mut self, output: Symbol) -> ExprId {
-        let head = self.tree.name_of(output);
-        let state = self.tree.name("state");
-        let later = self.tree.name("Later");
-        let args = [
-            self.tree.arg(None, state),
-            self.tree.arg(Some(LATER), later),
-        ];
-        let call = self.tree.call(head, &args);
-        let body = self.tree.block(&[], Some(call));
-        let state_pat = self.tree.pat_named("state");
-        let family = self.tree.lambda(&[(None, state_pat)], body);
-        let cell = self.tree.path(&["std", "driver", "TaskCell"]);
-        let first = self.tree.name("first");
-        let args = [self.tree.arg(None, family), self.tree.arg(None, first)];
-        let cell = self.tree.call(cell, &args);
-        let body = self.tree.block(&[], Some(cell));
-        let first_pat = self.tree.pat_named("first");
-        let inner = self.tree.lambda(&[(None, first_pat)], body);
-        let inner = self.tree.block(&[], Some(inner));
-        let later_pat = self.tree.pat_named("Later");
-        self.tree.lambda(&[(None, later_pat)], inner)
     }
 }
 

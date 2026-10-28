@@ -11,11 +11,13 @@ error[LUS0005]: a statement that is not allowed here: an `await` stands as the v
 18 |         .One(answer = .Sleep(result = slept)) = await .One(leaf = .Sleep(duration = short));   //~ ERROR LUS0005
    |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = place: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` that is one: in a loop, a lambda or an expression no state of the machine can stand
+not checked: case.main.in_a_loop#Args (mentions in_a_loop#plain)
 not checked: case.main.in_a_loop#Frame (mentions in_a_loop#plain)
 not checked: case.main.in_a_loop#Held (mentions in_a_loop#plain)
 not checked: case.main.in_a_loop#State (mentions in_a_loop#plain)
 not checked: case.main.in_a_loop#Output (mentions in_a_loop#plain)
 not checked: case.main.in_a_loop#Asks (mentions in_a_loop#plain)
+not checked: case.main.in_a_loop#start (mentions in_a_loop#plain)
 not checked: case.main.in_a_loop#step (mentions in_a_loop#plain)
 not checked: case.main.in_a_loop (mentions in_a_loop#plain)
 2 errors

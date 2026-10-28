@@ -337,6 +337,8 @@ pub enum MachinePart {
     /// The body as a plain function, which hands each request to a function
     /// it is given: the body as the program wrote it, checked as any body.
     Plain,
+    /// The parameters, as a tuple: what a future holds.
+    Args,
     /// Where the machine stopped, with what it keeps there in the program.
     Frame,
     /// What it keeps there that names what the driver keeps of a race.
@@ -347,6 +349,8 @@ pub enum MachinePart {
     Output,
     /// What it waits for in each state.
     Asks,
+    /// The state it starts in, made of its arguments.
+    Start,
     /// The step.
     Step,
 }
@@ -431,6 +435,11 @@ pub const MACHINE_NAMES: &[&str] = &[
     "none#",
     "result#",
     "frame#",
+    "args#",
+    "Args",
+    "args",
+    "start",
+    "objective",
 ];
 
 impl MachinePart {
@@ -452,13 +461,15 @@ impl MachinePart {
     }
 
     /// Every part, in the order of the definitions.
-    pub const ALL: [MachinePart; 7] = [
+    pub const ALL: [MachinePart; 9] = [
         MachinePart::Plain,
+        MachinePart::Args,
         MachinePart::Frame,
         MachinePart::Held,
         MachinePart::State,
         MachinePart::Output,
         MachinePart::Asks,
+        MachinePart::Start,
         MachinePart::Step,
     ];
 
@@ -467,11 +478,13 @@ impl MachinePart {
     pub fn suffix(self) -> &'static str {
         match self {
             MachinePart::Plain => "#plain",
+            MachinePart::Args => "#Args",
             MachinePart::Frame => "#Frame",
             MachinePart::Held => "#Held",
             MachinePart::State => "#State",
             MachinePart::Output => "#Output",
             MachinePart::Asks => "#Asks",
+            MachinePart::Start => "#start",
             MachinePart::Step => "#step",
         }
     }

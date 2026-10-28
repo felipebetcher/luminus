@@ -1,6 +1,7 @@
 // An async function whose parameter and a binding live across two
-// `await`s: the state after each keeps them, and the result reads both
-// (lang.md 2.5).
+// `await`s: the state after each keeps them, and the result reads both. And
+// one whose result names its parameter: the type of the result is read off
+// the arguments the task started with, at every state (lang.md 2.5).
 
 (Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Heap) = std.memory;
@@ -29,9 +30,20 @@ keeps = async function (count: u64) -> u64 {
     half % 3 + count % 7
 };
 
+// The value it gives is its argument, and its type says so.
+echoes = async function (count: u64) -> (value: u64, same: Eq(value, count)) {
+    .One(answer = .Sleep(result = slept)) = await driver.sleep(duration = short);
+    match slept {
+        .Ok { puts(text = "slept before the echo"); }
+        .Error { puts(text = "the sleep before the echo failed"); }
+    };
+    (value = count, same = .Refl)
+};
+
 spawn_on_inline = function (
     F: const Machine,
-    first: 0 F.State(Kept),
+    args: 0 F.Args,
+    first: 0 F.State(Kept, args),
     inst: Name,
     thread: ThreadId,
     rt: Instance(inline, inst, thread),
@@ -39,14 +51,15 @@ spawn_on_inline = function (
     root: Mask(thread, .Top),
     may: Blocking,
     host: Host,
-    cell: Ref(TaskCell(F.Output(Kept), first)),
+    held: Objective(F.Args),
+    cell: Ref(TaskCell(function (state) { F.Output(args) }, first)),
     state: Access(cell.state.ref, .Init(first)),
     slot: Access(cell.result.ref, .Uninit),
     word: Access(cell.ended.ref, .Bell(count = 0, waiter = 0)),
-    fresh: Eq(F.Asks(first, Later = Kept), .None),
-    plain: NoMask(F.State(Kept)),
-    objective: Objective(F.State(Kept)),
-    gives: NoMask(F.Output(Kept)(first)),
+    fresh: Eq(F.Asks(args, first, Later = Kept), .None),
+    plain: NoMask(F.State(Kept, args)),
+    objective: Objective(F.State(Kept, args)),
+    gives: NoMask(F.Output(args)),
 ) -> Result(
     (
         rt: Instance(inline, inst, thread),
@@ -62,9 +75,9 @@ spawn_on_inline = function (
         cell,
         rt,
         on,
-        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, first = first),
+        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, first = first),
         D = inline,
-        Asks = function (state) { F.Asks(state, Later = Kept) },
+        Asks = function (state) { F.Asks(args, state, Later = Kept) },
         fresh = fresh,
         plain = plain,
         objective = objective,
@@ -77,13 +90,13 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(keeps.Output(Kept), .State(frame = .Start(count = 10), held = .Unit))).made else {
+    .Some(value = (at = cell)) = memory.alloc(T = keeps.Cell(Kept, (count = 10), keeps.start(args = (count = 10), Later = Kept))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    mut cell.state = .State(frame = .Start(count = 10), held = .Unit);
+    mut cell.state = const keeps.start(args = (count = 10), Later = Kept);
     mut cell.ended = .Bell(count = 0, waiter = 0);
     .Ok(value = (rt = spawned, on = handed, task = kept)) =
-        spawn_on_inline(rt = here, on = handle, cell, F = keeps, first = .State(frame = .Start(count = 10), held = .Unit), fresh = .Refl) else {
+        spawn_on_inline(rt = here, on = handle, cell, F = keeps, args = (count = 10), first = keeps.start(args = (count = 10), Later = Kept), fresh = .Refl) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (on = reaped, left = ended)) = driver.reap(at = cell, on = handed, task = kept) else {
@@ -96,7 +109,25 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         .No { puts(text = "the state lost what lived across an await"); }
     };
     memory.free(at = cell);
-    driver.close(rt = spawned, on = reaped);
+    .Some(value = (at = echo)) = memory.alloc(T = echoes.Cell(Kept, (count = 7), echoes.start(args = (count = 7), Later = Kept))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    mut echo.state = const echoes.start(args = (count = 7), Later = Kept);
+    mut echo.ended = .Bell(count = 0, waiter = 0);
+    .Ok(value = (rt = again, on = lent, task = echoed)) =
+        spawn_on_inline(rt = spawned, on = reaped, cell = echo, F = echoes, args = (count = 7), first = echoes.start(args = (count = 7), Later = Kept), fresh = .Refl) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = back, left = finished)) = driver.reap(at = echo, on = lent, task = echoed) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok = finished else { .Error { .Error(reason = exit(status = 1)) } };
+    match echo.result.value == 7 {
+        .Yes { puts(text = "the echo gave its argument back"); }
+        .No { puts(text = "the echo gave another value"); }
+    };
+    memory.free(at = echo);
+    driver.close(rt = again, on = back);
     close_heap();
     .Ok(value = { })
 };
