@@ -235,7 +235,7 @@ fn named_cast<S: Terms>(
     cx: &Context,
     value: &Value,
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let (cast, cast_with) = (
         builtins.global(Known::PreludeCast),
         builtins.global(Known::PreludeCastWith),
@@ -324,7 +324,7 @@ fn named_cells<S: Terms>(
     value: &Value,
     elem: &Value,
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let (Some(contents), Some(replicate), Some(content), Some(init)) = (
         builtins.global(Known::PreludeContents),
         builtins.global(Known::PreludeReplicate),
@@ -389,7 +389,7 @@ fn named_items<S: Terms>(
     list: &Value,
     elem: &Value,
 ) -> Result<Value, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let Some(cons) = builtins.ctor(Known::PreludeListCtorCons) else {
         return Ok(list.clone());
     };
@@ -453,7 +453,7 @@ pub(crate) fn array_content<S: Terms>(
     let ValueKind::Array(elem_ty, len) = expected.kind() else {
         return Ok(Stands::No);
     };
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let (Some(content), Some(list)) = (
         builtins.type_con(Known::PreludeContent),
         builtins.type_con(Known::PreludeList),
@@ -534,7 +534,7 @@ pub(crate) fn content_list<S: Terms>(
     if cx.position() != Position::Erased {
         return Ok(Stands::No);
     }
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let (Some(content), Some(list)) = (
         builtins.type_con(Known::PreludeContent),
         builtins.type_con(Known::PreludeList),

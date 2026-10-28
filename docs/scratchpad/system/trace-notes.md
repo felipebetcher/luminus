@@ -1,0 +1,321 @@
+# The trace on the Host: what was built and what it showed
+
+Branch `research/trace`, not committed. `lang.md` and `rationale.md` are not
+touched; what they would say is listed at the end.
+
+## What was built
+
+- `std/effects.lus`: `Event` (`Read`, `Wrote`, `Put(text: Str)`, `Slept`,
+  `Spawned`, `Joined(did: List(Self))`), `Host: function (done:
+  List(Event)) -> tracked Type`. `puts` gives `Host(.Cons(.Put(bytes),
+  done))`. `exit`, `open_heap` and `close_heap` take `done, host:
+  Host(done)`.
+- `std/system.lus`: `read` gives `Host(.Cons(.Read(descriptor, fresh),
+  done))`, with `host` moved after `fresh`. Every other extern and function
+  takes `done, host: Host(done)` and gives `host: Host(append(_, done))`.
+  `std/threads.lus`: `run` and `start` the same.
+- `std/prelude.lus`: `append_same`, proved by `match same`.
+- `examples/`: all 21 rewritten. `main` is `function (host: Host(.Nil)) ->
+  (host: Host(_))`.
+- Compiler:
+  - `lus_elab/src/trace.rs` (new, 750 lines). The finder's step:
+    - It reads the index held as layers: `.Cons`, `append` with a stuck
+      front, written or unfolded, and a stuck `match` on a variable.
+    - It builds `did` and the proof `Eq(held, append(did, done))` from
+      `cons_same`, `append_assoc`, `sym`, `trans` and `append_same`, and a
+      proof `match` for a `match` layer.
+    - `hides_trace` tells a result whose trace a body finds.
+    - `widen` writes a function whose type writes its trace as a lambda
+      where a `_` trace is asked.
+  - `tokens.rs`: `same_argument` runs the step when the argument asked is
+    `append(?did, done)`. The candidate carries `did` and the cast in its
+    `Fit`, and `take` solves `did` first. On a path that stops, `did` is the
+    `match` with no branch on the `Exited`.
+  - `meets.rs`:
+    - The `Host`'s index merges as a content does.
+    - Where the scrutinee is no variable, or a branch's trace names the
+      branch, the `match` keeps the trace it started with. The field is
+      what the branch did, and the type after is `Host(append(field,
+      before))`.
+    - A trace field is always found by the search, never at its own path.
+  - `expr.rs`: `check_against` tries `widen` before unification.
+  - `error.rs`: LUS2001 gets a note where the found result hides a trace
+    that the expected one writes.
+  - `lus_kernel/src/held.rs`: `start_of_main` asks for `Host(.Nil)`.
+  - `lus_backend/src/lower/instance.rs`: `takes_and_gives_host` and
+    `MAIN_TYPE` read the new type of `main`.
+  - `lus_core/src/library.rs`: `PreludeEqCtorRefl`, `PreludeConsSame`,
+    `PreludeAppendAssoc` and `PreludeAppendSame`.
+
+## Fixtures
+
+- `compiler/tests/build/the_trace_of_two_writes`: `main` with two `puts`.
+  `two`, signed `append(_, done)`, gets `did = Cons(Put("b"), Cons(Put("a"),
+  Nil))` (from `lus dump core`). `written` writes the trace out. `after`
+  needs `append_assoc`.
+- `compiler/tests/build/a_match_leaves_the_trace_of_each_branch`: on a
+  variable, the index after the `match` is `match pick { .First {
+  .Cons(.Put("first"), done) } .Second { ... } }`, and the exit is proved by
+  the same `match`. On `count == 2`, it is the field.
+- `compiler/tests/build/a_loop_carries_what_it_ran`: `ran` is found at
+  `self` as `.Cons(.Put("turn"), ran)`, and is `did` at the exit.
+- `compiler/tests/build/a_function_that_writes_its_trace_stands_where_one_is_found`:
+  `twice(say = puts)` with `say: Say`, a `_` trace.
+- `compiler/tests/elab/fail/a_found_trace_stands_where_its_events_are_asked`:
+  LUS2001 with the note "write the trace in its signature".
+
+## Where the design had to change
+
+1. **`puts` writes `.Put(bytes)`, not `.Wrote(1, bytes)`.** Its bytes are a
+   `Str`, and nothing maps a `Str` to a `List(u8)` without a new extern.
+   `Put(text: Str)` was added. Only `puts` and `read` write their exact
+   event. `read` already has `fresh: List(u8)`. `write`'s bytes are an
+   array's contents, which no function turns into a list.
+2. **A `match` on no variable.** The design says the content is an erased
+   field of the branch's value. For the trace, that field alone loses
+   `done`, so no exit after the `match` can find `did` (H21). The field is
+   what the branch did, and the type after the `match` is
+   `Host(append(field, before))`, with `before` the trace where the `match`
+   starts. The same holds where a branch's trace names a local of the
+   branch: a nested `match` in `examples/table.lus`. Such a field may name
+   locals of its branch, since it is made in the branch.
+3. **A tail call of an effectful function.** `.No { quiet(descriptor) }` in
+   `system.lus` was LUS4018 (`host` went to `socket`). A call checked
+   against an expected type meets it before its arguments (`call.rs`). That
+   fixed `quiet`'s `done` to the caller's `done`, not to the `Host` in
+   scope. It was rewritten as `(result) = quiet(descriptor); (result)`.
+   This hits any effect in tail position after another effect. The fix in
+   the checker is a repack: bind the call and build the expected tuple with
+   the step. It is not written.
+4. **`did` on a path that stops** is the `match` with no branch on the
+   `Exited`, as a found token there is. Before that, `halves.lus` was LUS2002.
+5. **Test 5 costs a call.** `puts` where a `_` trace is asked becomes
+   `function (...) { (did, result.host, result.read) }` around `puts`. The
+   RIR keeps it as `main_dmain_dlambda_d0`, which calls `puts`. The two types
+   differ only in erased fields. A backend that passes the callee for a
+   lambda that only forwards would remove it. That is not done.
+6. **`main`'s result `(host: Host(_))`** is a tuple of two fields, the
+   erased `_` then `host`. The backend and the kernel read that shape.
+7. **`Pick = type { First, Second }` is class `0`.** A runtime enum is
+   `* type`. This is not new; it misled the first probe.
+
+## Cost (`lus check --timings`, `checked` build)
+
+Externs in one file, as H30 measured: `bare` a token with no index, `exact`
+`Tok(.Cons(.Spawned, done))` with `Tok(_)` at the end, `found` with
+`append(_, done)` at the end. `assoc` is `found` with a callee signed `_`
+every tenth event.
+
+| body   | 100 events | 800 events | 1600 events |
+| ------ | ---------- | ---------- | ----------- |
+| bare   | 0.09 s     | 0.25 s     | 0.82 s      |
+| exact  | 0.12 s     | 2.18 s (kernel 1.13) | LUS9002 |
+| found  | 0.13 s     | 2.53 s (kernel 1.44) | LUS9002 |
+| assoc  | 0.20 s     | 14.93 s (kernel 12.69) | not run |
+
+- The step costs about 15% over a written trace.
+- The index itself costs about 9 times a bare token at 800, as H30 found.
+- `assoc` is the problem. Each stuck front carries a proof that quotes the
+  whole list behind it, so the proof is quadratic in size, and the kernel
+  checks it whole.
+- 800 `puts` with string literals hit LUS9002 even in `main`, where the step
+  does not run. A literal adds the statements of its `Frozen` and `thaw`.
+
+## Not done
+
+- The test sources that still write a bare `host: Host`: the Rust tests
+  with Luminus inline, the `compiler/tests/build/*/main.lus` that are no
+  example (`table` fails at build), the `check/fail` and `elab/fail` cases,
+  and the `.core` and `.ast` snapshots of std and the examples. The full
+  suite was not run here. A rewrite that is enough for them is
+  `host: Host(_)` in and `host: Host(_)` out, and `Host(.Nil)` for `main`.
+  It needs no step.
+- `cargo clippy` was not run. `cargo fmt` was.
+
+## Next
+
+- The repack of a tail call (3), so a call in tail position needs no
+  binding.
+- A proof whose size is linear: one lemma that moves a whole stuck front at
+  once, or `did` kept as a list of segments. Then the `assoc` row comes back
+  near the `found` row.
+- The sharing shortcut and the `zonk` reuse of H30, for the 9 times over
+  bare.
+- The rules in `lang.md` 4.2 (the index, `main`, the step), 2.6 (the merge,
+  the field as what the branch did), 2.14 (`ran`) and 2.3 (a function
+  writing its trace stands for `_`, not the reverse), and the reasons in
+  `rationale.md`.
+
+## Why the cost is quadratic
+
+Profiled with `sample` on a build with line tables, and with every
+`TooDeep` traced (in a copy of the tree under the job's tmp, not here).
+
+- **LUS9002 at 1600 is no recursion depth.** It is
+  `WORK_OF_A_DEFINITION = 10_000_000` (`lus_elab/src/ctx.rs:68`), the calls
+  one definition may apply. It is spent in `call::match_with` →
+  `note_class_checks` → `binder_type` → `force` → `apply_spine` →
+  `eval_list` → `eval_at`. With `MAX_DEPTH` at 100,000 in both checkers, 1600
+  is still LUS9002. It is the quadratic cost reaching the budget, and goes
+  away when the cost is linear.
+- **Every statement writes the whole trace again.** For three `step()`:
+
+  ```
+  step()'1: tracked (tok'1: Tok(Cons(Event, Spawned, Cons(Event, Spawned, done)))) = step(Cons(Event, Spawned, done), step().tok);
+  ```
+
+  The type of each binding and the `done` argument of each call quote the
+  index from its root.
+  - Written trace (`Nil` at the bottom): the term is closed. The
+    hash-consed store keeps O(n) nodes, but every pass walks them as a
+    tree: `children`, `ends`, `recursion`, `action`, and the kernel's
+    `eval`, `class_of`, `conv`.
+  - `done` at the bottom: `Var(done)` has another de Bruijn index under
+    each binding. No node is shared, and the term itself is O(n²).
+- **A solved meta is a lambda over every local in scope** (`meta_over`), and
+  a defined local is never one of its arguments (`OUT_OF_SCOPE`,
+  `ctx.rs:60`). So the solution of `done_k` holds the trace written out.
+  Every `force` of it evaluates the whole list again. A cache keyed on the
+  identity of a value does not survive this: the solution is a term
+  evaluated anew each time.
+- Smaller, linear: `let builtins = *signature.builtins();` copies the whole
+  table on each call (`cells.rs:539`, `class.rs:805`): 18% of the kernel's
+  samples at 1200.
+
+What would make it linear (not done):
+
+1. The elaborator names the trace. After a statement that leaves the
+   `Host` at a new index, it binds an erased local `trace_k = .Cons(e,
+   trace_{k-1})`. `quote` writes that name for that value, so each statement
+   is O(1) in the core, in the passes and in the kernel. This changes
+   `quote` (a table from values to the locals that name them) and the
+   blocks.
+2. A meta's solution may name such a local, by level. Today a defined local
+   is never an argument of a meta. This is a change to `meta_over`, to the
+   pattern unifier and to `zonk`, and the riskiest part.
+3. With 1 and 2, the proof for a callee signed `_` names its tails:
+   `append_assoc` once per callee, each tail a name. The kernel receives
+   the names, so the DAG stays a DAG.
+
+## Open items found on the way (not fixed)
+
+- **Definitions of one file cost more together.** Four bodies of 800
+  events in one file take 11.7 s to elaborate, against 1.04 s for one body
+  alone; something accumulates per file. Repro: a file with the externs
+  `Tok` and `step` of the cost table and four definitions
+  `fK = function (tok: Tok(.Nil)) -> (tok: Tok(_)) { step(); ... }` of 800
+  `step();` each, then `lus check --timings --root std=std FILE`.
+- **The `depth` walk reaches its limit in `std` on every run.** The walk of
+  `lus_core::depth` (`Mentions`, through `fields`, `judge` and `branches`),
+  from `type_def` → `never_stored`, returns `TooDeep` once per run, and the
+  caller goes on. It costs nothing measurable, and is the same without
+  `Joined`. Repro: make `Err(CoreError::TooDeep)` in `lus_core` print a
+  backtrace and run `lus check --root std=std` on any file.
+
+## Making the cost linear: what was done and measured
+
+Best of three `lus check --timings`, `checked` build, elaboration / kernel
+in ms. The reference is the build with only the first change below (the
+table of builtins borrowed). The bodies, under the job's tmp:
+- `exact`: `f = function (host: Host(.Nil)) -> (host: Host(_)) { step(); ... }`,
+  with `extern step: function (done, host: Host(done)) -> (host:
+  Host(.Cons(.Spawned, done)))`;
+- `count`: an extern `Count(n: Nat)` and `tick` to `Count(.Succ(n))`: an
+  index of another type;
+- `push`: N times `.Yes = vec.grow(...).room else { ... }; vec.push(...)` in
+  `main`.
+
+| body  | n    | reference elab / kernel | now elab / kernel |
+| ----- | ---- | ----------------------- | ----------------- |
+| exact | 200  | 145 / 61                | 128 / 3.9         |
+| exact | 400  | 319 / 241               | 243 / 8.0         |
+| exact | 800  | 1047 / 966              | 727 / 20.9        |
+| exact | 1200 | 2361 / 2176             | 1582 / 40.2       |
+| count | 200  | 673 / 30                | 111 / 3.0         |
+| count | 400  | 5765 / 132              | 374 / 17.2        |
+| count | 800  | 66147 / 1561            | 1844 / 22.3       |
+| count | 1200 | LUS9002                 | 4615 / 38.4       |
+| push  | 50   | not measured            | 848 / 58          |
+| push  | 100  | not measured            | 1658 / 156        |
+| push  | 200  | not measured            | 6430 / 585        |
+
+The kernel is linear on `exact` and `count`. Elaboration is still
+quadratic. `push` is not named, for the reason below.
+
+What changed:
+1. `lus_kernel`: the 46 copies `*kernel.signature.builtins()` borrow the
+   table instead, through `Signature::builtins(kernel.signature)`.
+2. `lus_elab/src/indices.rs`, called where a statement ends
+   (`block.rs`, `statements_in_scope`):
+   - For each token made since the last look whose root is held
+     `tracked` and that is no `Access`: a part of its type that is a
+     constructor with a field of its own type (`.Cons`, `.Succ`) is bound to
+     an erased `index = part`.
+   - The token is bound again at the type with the name in its place.
+   - The walk reads the type as written and does not look past a name.
+3. `lus_core::eval::Cx`: a table of names by level, apart from the stack of
+   branch definitions, so that no cache stamped by that stack moves. `force`,
+   `local_value`, the strict evaluator and `refining_env` of the holes read
+   through a name. The table travels with `SavedDefs` behind an `Rc`, so a
+   rewind and a scope that is entered again have their names back, and a
+   waiting equation's copy costs nothing.
+4. `lus_core::conv`: an unknown met against a name is solved by the name,
+   not by its value. So each `done` is the name before, one node.
+5. `lus_elab::unify::pattern_of`: a table of the levels met, in place of a
+   search of the list for each argument. It was quadratic in the scope for
+   each meta.
+6. `tokens::unused_from`: the look for indices reads only the locals made
+   since the last look.
+
+What stopped the general form (any part of any token, calls included):
+- With calls such as `snoc(items, item)` named too, and `Access`
+  included, `std` and 9 examples fail:
+  - LUS3001 and LUS3002: a hole reads a name where it needs the call,
+    e.g. `next = index'4` against `first_or(...)`, and
+    `Aligned(u64, index)`.
+  - LUS4001 and LUS4020: binding an access again collides with the moves
+    that cut and mend accesses.
+  - LUS9003 in `heap.lus`, `lend.lus`, `slots.lus` and `arc_shared.lus`.
+- The deciders of section 3 and the moves of memory read the structure of
+  an index as it is written. To name those indices, each of them has to
+  read through a name first.
+- So the form kept names only constructors that grow (`.Cons`, `.Succ`),
+  and no `Access`. The `Vec` body keeps writing `snoc(...)` out in its
+  access and stays quadratic.
+
+What keeps elaboration quadratic now (profile of `exact` at 1200): each
+statement does O(scope) work in three places.
+- Every meta abstracts over every local (`meta_over`, `closed_over`).
+- The token search reads every local (`ask`, and `unspent_under` from
+  `facts::pending`).
+- Every checkpoint clones the `Vec` of locals (`Ctx::scope`).
+None of these is about the trace; each is a structure of `Ctx`.
+
+## The general naming, as it stands
+
+The narrow form above was replaced. A name is now the identity of a value,
+not a variable inside values.
+- `indices.rs`, called from `block::statements` outside the moves of the
+  statement, binds each new index as a defined, erased local. An index is a
+  constructor with a field of its own type (`.Cons`, `.Succ`), or a call
+  that gives a value of such a type (`snoc`, `append`).
+- `Cx` keeps the value of each name by level and by identity (`named`).
+- `quote` and the renaming of a meta's solution write the name where they
+  meet that very value. Every other reader sees the value as it is.
+- `conv` holds two values of one identity equal.
+- `pattern_of` reads a named value as the name's variable.
+- A meta is a function of the names in scope, and is applied to their
+  values.
+- Holes are decided with names off (`Cx::without_names`, `names_away`):
+  a decider matches hypotheses against goals as they are written.
+
+Still excluded:
+- The content of an `Access`. Naming it gives LUS9003 in
+  `examples/slots.lus`, through the memory moves (`cast_cells`,
+  `at_its_index`, `around_cell`), even with the names bound outside the
+  moves of the statement. Not resolved.
+- Calls that give a value of a type with no growing constructor (ghost
+  algebras, `owns(slot, value)`).
+
+So the `Vec` body, whose items are in the content of its access, is not
+named yet.

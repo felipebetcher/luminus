@@ -142,6 +142,9 @@ table! {
     /// `Eq` of the prelude, a `type`.
     PreludeEq: "prelude" "Eq" Type;
     ///
+    /// Its one constructor.
+    PreludeEqCtorRefl: "prelude" "Refl" Ctor(PreludeEq);
+    ///
     /// `sym` of the prelude, which reads an equality the other way round.
     PreludeSym: "prelude" "sym" Global;
     ///
@@ -345,6 +348,13 @@ table! {
     ///
     /// `length_update` of the prelude, a step of the contents.
     PreludeLengthUpdate: "prelude" "length_update" Global;
+    ///
+    /// `cons_same`, `append_assoc` and `append_same` of the prelude: the
+    /// steps of the proof that a trace of the `Host` is `append(did, done)`
+    /// (`lang.md` 4.2).
+    PreludeConsSame: "prelude" "cons_same" Global;
+    PreludeAppendAssoc: "prelude" "append_assoc" Global;
+    PreludeAppendSame: "prelude" "append_same" Global;
     ///
     /// `length_append` of the prelude, a step of the contents.
     PreludeLengthAppend: "prelude" "length_append" Global;

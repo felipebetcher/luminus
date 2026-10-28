@@ -1632,10 +1632,12 @@ impl<'c, 's> Run<'c, 's> {
                     }
                     None => return Ok(Value::Flex(meta, spine)),
                 },
-                Value::Rigid(Head::Var(level), spine) => match self.cx.def(level).cloned() {
-                    Some(value) => current = eval::apply_spine(self.cx, value, spine, 0)?,
-                    None => return Ok(Value::Rigid(Head::Var(level), spine)),
-                },
+                Value::Rigid(Head::Var(level), spine) => {
+                    match self.cx.def_or_name(level).cloned() {
+                        Some(value) => current = eval::apply_spine(self.cx, value, spine, 0)?,
+                        None => return Ok(Value::Rigid(Head::Var(level), spine)),
+                    }
+                }
                 Value::Rigid(Head::Global(id), spine) if !spine.is_empty() => {
                     // A call the lazy evaluator left stuck: the rule of a
                     // machine extern fires once its arguments are literals.

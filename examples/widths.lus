@@ -76,7 +76,7 @@ index_of = function (count: i32, some: IntLe(0, int(count))) -> u64 {
     index
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     bytes: Array(u8, 3) = [202, 15, 250];
     shorts: Array(u16, 1) = [4660];
     words: Array(u32, 1) = [1234567];

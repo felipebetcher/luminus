@@ -1,0 +1,23 @@
+// A function whose trace its body finds says nothing of its events in its
+// type, so it does not stand where they are asked (lang.md 4.2).
+
+(Event, Host, Str, puts) = std.effects;
+(Ref, Part, Access) = std.memory;
+
+Exact = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part: Part,
+                  read: Access(text, bytes, part))
+    -> (host: Host(.Cons(.Put(bytes), done)), read);
+
+shout = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part: Part,
+                  read: Access(text, bytes, part))
+    -> (host: Host(append(_, done)), read) {
+    puts(text);
+};
+
+say_with = function (done: List(Event), host: Host(done), say: Exact) -> (host: Host(append(_, done))) {
+    say(text = "hello");
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    say_with(say = shout);   //~ ERROR LUS2001
+};

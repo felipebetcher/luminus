@@ -1106,6 +1106,9 @@ fn pattern_of(cx: &Cx, spine: &Spine) -> Result<Option<Pattern>, CoreError> {
     };
     let mut levels: Vec<Lvl> = Vec::with_capacity(args.len());
     let mut more: Vec<Lvl> = Vec::with_capacity(then.len());
+    // The levels met so far, by level: a meta takes every local in scope,
+    // so a search of the list for each would be quadratic in the scope.
+    let mut seen: Vec<bool> = Vec::new();
     for (argument, first) in args
         .iter()
         .map(|one| (one, true))
@@ -1114,8 +1117,15 @@ fn pattern_of(cx: &Cx, spine: &Spine) -> Result<Option<Pattern>, CoreError> {
         let Some(level) = spine_variable(cx, argument)? else {
             return Ok(None);
         };
-        if levels.contains(&level) || more.contains(&level) {
+        let at = level.0 as usize;
+        if seen.len() <= at {
+            seen.resize(at + 1, false);
+        }
+        if seen.get(at).copied().unwrap_or(false) {
             return Ok(None);
+        }
+        if let Some(slot) = seen.get_mut(at) {
+            *slot = true;
         }
         match first {
             true => levels.push(level),
@@ -1174,6 +1184,10 @@ fn spine_variable(cx: &Cx, value: &Value) -> Result<Option<Lvl>, CoreError> {
         && spine.is_empty()
     {
         return Ok(Some(*level));
+    }
+    // A value a name stands for is the variable of the name (`lang.md` 4.2).
+    if let Some(level) = cx.named(value) {
+        return Ok(Some(level));
     }
     match force(cx, value.clone())? {
         Value::Rigid(Head::Var(level), spine) if spine.is_empty() => Ok(Some(level)),

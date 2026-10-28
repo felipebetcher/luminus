@@ -650,7 +650,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         args: &[Value],
         at: Origin,
     ) -> Result<Option<Next>, Refusal> {
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let id = Some(id);
         let stuck = |machine: &Self| {
             let Some(id) = id else {
@@ -781,7 +781,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
         from: u64,
         at: Origin,
     ) -> Result<Option<Next>, Refusal> {
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let (made, id) = match sliced {
             true => (
                 builtins.global(Known::MemoryAtOffset),
@@ -836,7 +836,7 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
     /// `.Refl` of `Eq(Ref(ty), place, place)`, the equation `index` gives
     /// for the address `place` of a cell of type `ty`.
     fn cell_equation(&mut self, ty: &Value, place: &Value) -> Result<Option<Value>, Refusal> {
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let (Some(reference), Some(eq)) = (
             builtins.global(Known::MemoryRef),
             builtins.type_con(Known::PreludeEq),

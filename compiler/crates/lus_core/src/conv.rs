@@ -432,6 +432,33 @@ impl Conversion<'_> {
         if same_variable(left, right) {
             return Ok(Conv::Equal);
         }
+        // One value, shared, is equal to itself: a long index that two
+        // types share is not walked (`lang.md` 4.2).
+        if let (Some(one), Some(other)) = (left.identity(), right.identity())
+            && one == other
+        {
+            return Ok(Conv::Equal);
+        }
+        // A name the checker gave a value is given to an unknown as the
+        // name: it is short where the value is long, and means the value
+        // wherever it is in scope (`lang.md` 4.2).
+        let name = |value: &Value| match value {
+            Value::Rigid(Head::Var(level), spine) => spine.is_empty() && self.cx.is_name(*level),
+            _ => false,
+        };
+        if name(left) || name(right) {
+            let left_now = force_borrowed(self.cx, left, at.rec, Unfolding::No, false)?;
+            let right_now = force_borrowed(self.cx, right, at.rec, Unfolding::No, false)?;
+            match (&*left_now, &*right_now) {
+                (Value::Flex(..), _) if name(right) => {
+                    return self.flex_values(at, &left_now, right);
+                }
+                (_, Value::Flex(..)) if name(left) => {
+                    return self.flex_values(at, left, &right_now);
+                }
+                _ => {}
+            }
+        }
         let left = force_borrowed(self.cx, left, at.rec, Unfolding::No, false)?;
         let right = force_borrowed(self.cx, right, at.rec, Unfolding::No, false)?;
         let (left, right): (&Value, &Value) = (&left, &right);

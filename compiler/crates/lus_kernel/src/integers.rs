@@ -205,7 +205,7 @@ fn keys_of<S: Terms>(
     sign: &Value,
     width: &Value,
 ) -> Result<bool, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let wanted_sign = match ty.sign {
         Sign::Unsigned => builtins.ctor(Known::MachineSignCtorUnsigned),
         Sign::Signed => builtins.ctor(Known::MachineSignCtorSigned),
@@ -659,7 +659,7 @@ pub fn sign_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<Sign>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let value = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args) = value.kind() else {
         return Ok(None);

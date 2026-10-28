@@ -191,6 +191,15 @@ impl Ctx<'_> {
             let (left, right) = self.two_sides(&place.left, &place.right, &names, &place.under);
             (left, right, steps(&place.path))
         });
+        // A result whose trace is a `did` the body found stands nowhere its
+        // events are asked (`lang.md` 4.2).
+        let hidden = mismatch.found.as_ref().is_some_and(|place| {
+            let under = u32::try_from(place.under.len()).unwrap_or(u32::MAX);
+            let depth = Lvl(mismatch.at.depth().0.saturating_add(under));
+            let hides =
+                |value: &Value| crate::trace::hides_trace(self, value, depth).unwrap_or(false);
+            hides(&place.left) && !hides(&place.right)
+        });
         self.cx_mut().swap_defs(was);
         let mut diagnostic = Diagnostic::new(
             codes::TYPE_MISMATCH,
@@ -207,6 +216,14 @@ impl Ctx<'_> {
                     ("expected".to_string(), Data::str(right)),
                     ("found".to_string(), Data::str(left)),
                 ]),
+            );
+        }
+        if hidden {
+            diagnostic = diagnostic.with_note(
+                loc,
+                "the events this function does are found in its body and are no part of its type: \
+                 write the trace in its signature, as `puts` does, `host: Host(.Cons(.Put(bytes), done))`"
+                    .to_string(),
             );
         }
         diagnostic

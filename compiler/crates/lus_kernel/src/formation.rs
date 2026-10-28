@@ -323,7 +323,7 @@ impl<'f> Walk<'f> {
         id: GlobalId,
         spine: &[Elim],
     ) -> Result<Option<bool>, Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         let args = match spine {
             [Elim::App(args)] => args.as_slice(),
             _ => &[],
@@ -418,7 +418,7 @@ impl<'f> Walk<'f> {
         id: GlobalId,
         spine: &[Elim],
     ) -> Result<(), Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         match spine {
             _ if Some(id) == builtins.global(Known::InvariantInvariant) => return Ok(()),
             // `.At(b)` reaches `b`. `.Top` is above every level and no `Nat`

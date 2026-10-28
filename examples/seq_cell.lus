@@ -66,7 +66,7 @@ settle = function (
     (got = loaded, last = left)
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     counter: u64 = 0;
     // The whole access to `counter` goes into the cell.
     atomic.seq_share(at = counter.ref);

@@ -5915,7 +5915,10 @@ fn refining_env(cx: &Cx, depth: Lvl) -> Env {
     let mut env = Env::empty();
     for at in 0..depth.0 {
         let level = Lvl(at);
-        let value = cx.def(level).cloned().unwrap_or_else(|| Value::var(level));
+        let value = cx
+            .def_or_name(level)
+            .cloned()
+            .unwrap_or_else(|| Value::var(level));
         env = env.push(value);
     }
     env

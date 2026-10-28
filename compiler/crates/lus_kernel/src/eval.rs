@@ -1884,7 +1884,7 @@ fn repeat_rule<S: Terms>(
     id: GlobalId,
     spine: &[Elim],
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let Some(reads) = reads_kept(kernel, id) else {
         return Ok(None);
     };
@@ -1972,7 +1972,7 @@ pub(crate) fn kept_list<S: Terms>(
     list: &Value,
     read: bool,
 ) -> Result<Option<Kept>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let Some(replicate) = builtins.global(Known::PreludeReplicate) else {
         return Ok(None);
     };
@@ -2028,7 +2028,7 @@ fn of_kept<S: Terms>(
     kept: &Kept,
     index: Option<&Value>,
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     match reads {
         Reads::Length => Ok(Some(Value::new(ValueKind::Nat(kept.count.clone())))),
         Reads::Contents => {
@@ -2252,7 +2252,7 @@ fn read_closed<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<BigUint>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     // The `succ`s peeled so far. They are counted in a loop, so a long chain
     // costs no stack.
     let mut peeled = BigUint::ZERO;

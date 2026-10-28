@@ -1114,6 +1114,16 @@ pub append_assoc = function (T: Type, a: List(T), b: List(T), c: List(T))
     }
 };
 
+// Two equal lists stay equal behind the same list. The trace of the Host is
+// read so: what a callee did stands in front of the events after it
+// (lang.md 4.2).
+pub append_same = function (T: Type, front: List(T), a: List(T), b: List(T), same: Eq(a, b))
+    -> Eq(append(front, a), append(front, b)) {
+    match same {
+        .Refl { .Refl }
+    }
+};
+
 pub length_append = function (T: Type, left: List(T), right: List(T))
     -> Eq(length(append(left, right)), add(length(left), length(right))) {
     match left {

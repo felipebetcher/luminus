@@ -148,6 +148,9 @@ struct Fit {
     doubt: Option<crate::memory::Doubt>,
     /// What keeps the candidate that the address chose from answering.
     trouble: Option<crate::memory::Trouble>,
+    /// The unknowns the candidate fixes before it is taken, each with its
+    /// value: the `did` of a trace of the `Host` (`lang.md` 4.2).
+    solved: Vec<(Value, Value)>,
 }
 
 /// A token in scope whose fields the search does not reach by a path: its
@@ -515,6 +518,7 @@ fn ask(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: Rivals) -> Elab<Ask
             let Some(stopped) = exited_in_scope(ctx, request)? else {
                 return Err(ElabError::Plain(diagnostic));
             };
+            stopped_trace(ctx, request, stopped)?;
             stopped_answers(ctx, request, stopped)?;
             ctx.note_stopped(ElabError::Plain(diagnostic));
             Ok(Asked::Taken)
@@ -1767,7 +1771,13 @@ impl Unused {
 /// The tokens in scope that nothing used, each listed once: a record of
 /// tokens is its fields (`lang.md` 2.10), so it is listed as them.
 pub fn unused(ctx: &mut Ctx) -> Elab<Vec<Unused>> {
-    let scan = scan_unused(ctx, ctx.locals_len(), None, false, None)?;
+    unused_from(ctx, 0)
+}
+
+/// The tokens not used, under the locals at `from` and after it only.
+pub fn unused_from(ctx: &mut Ctx, from: usize) -> Elab<Vec<Unused>> {
+    let limit = ctx.locals_len();
+    let scan = scope::read_from(ctx, from, (limit, None, false), Wanted::Unused(None))?;
     let left: Vec<&Candidate> = scan
         .candidates
         .iter()
@@ -2304,6 +2314,23 @@ fn same_argument(
     fit: &mut Fit,
 ) -> Elab<Answer> {
     let written = asked.clone();
+    // A trace asked as `append(did, done)` with `did` unknown is answered by
+    // the events the candidate's trace has in front of `done`, and the
+    // token is cast along the proof of that (`lang.md` 4.2).
+    if let Some((did, item, done)) = crate::trace::asked_did(ctx, &written)?
+        && crate::equal_types::is_known(ctx, held)?
+        && crate::equal_types::is_known(ctx, &done)?
+    {
+        let Some(found) = crate::trace::find(ctx, held, &done, &item, request.origin)? else {
+            return Ok(Answer::No);
+        };
+        fit.solved.push((did, found.did));
+        if let Some(proof) = found.proof {
+            fit.casts
+                .push((place, written, crate::memory::Along::Argument(proof)));
+        }
+        return Ok(Answer::Yes);
+    }
     let asked = ctx.force(asked)?;
     if let Value::Flex(meta, _) = &asked {
         return Ok(match last || request.own.contains(meta) {
@@ -2505,6 +2532,9 @@ fn declared_former(ctx: &Ctx, global: GlobalId) -> bool {
 /// leaves open is found by unification with the candidate, and the token is
 /// used where the call stands (`lang.md` 4.6).
 fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit) -> Elab<()> {
+    for (unknown, value) in &fit.solved {
+        ctx.unify(request.origin, value, unknown)?;
+    }
     if !fit.casts.is_empty() {
         return take_cast(ctx, request, candidate, fit);
     }
@@ -2556,6 +2586,45 @@ fn exited_in_scope(ctx: &Ctx, request: &Request) -> Elab<Option<(Lvl, TypeConId)
         }
     }
     Ok(None)
+}
+
+/// The `did` of a trace that a request on a path that stops asks, as the
+/// `match` with no branch on the `Exited`: nothing was given, so nothing
+/// else says what was done (`lang.md` 2.6, 4.2).
+fn stopped_trace(ctx: &mut Ctx, request: &Request, stopped: (Lvl, TypeConId)) -> Elab<()> {
+    let asked = ctx.force(&request.ty)?;
+    let Some((host, [trace])) = asked.call() else {
+        return Ok(());
+    };
+    if ctx.cx().signature().builtins().global(Known::EffectsHost) != Some(host) {
+        return Ok(());
+    }
+    let Some((did, item, _)) = crate::trace::asked_did(ctx, trace)? else {
+        return Ok(());
+    };
+    let Some(list) = ctx.cx().signature().builtins().type_con(Known::PreludeList) else {
+        return Ok(());
+    };
+    let ty = Value::TypeCon(list, Rc::from(vec![item]));
+    let ix = stopped.0.to_index(ctx.depth()).ok_or(CoreError::BadId)?;
+    let scrutinee = ctx.add(Term::Var(ix), request.origin);
+    let under = Lvl(ctx.depth().0.saturating_add(1));
+    let motive =
+        lus_core::quote::quote(ctx.cx_mut(), under, &ty, lus_core::quote::QuoteMode::Folded)?;
+    let motive_name = ctx.no_name();
+    let store = ctx.cx_mut().store_mut();
+    let branches = store.add_branches(&[]);
+    let id = store.add_match(lus_core::term::MatchData {
+        scrutinee,
+        type_con: Some(stopped.1),
+        motive_name,
+        motive,
+        branches,
+        default: None,
+    });
+    let term = ctx.add(Term::Match(id), request.origin);
+    let value = ctx.eval(term)?;
+    ctx.unify(request.origin, &value, &did)
 }
 
 /// Answers a request with the `match` with no branch on an `Exited`, at the

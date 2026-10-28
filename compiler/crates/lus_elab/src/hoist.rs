@@ -936,7 +936,9 @@ fn one_call(ctx: &mut Ctx, expr: ExprId) -> Elab<Binding> {
     let origin = ctx.origin_of_expr(expr);
     ctx.stand_in_code(expr);
     let (value, result) = crate::expr::infer(ctx, expr)?;
-    let ty = ctx.quote(&result)?;
+    // The type of the binding is written with the names in force, so an
+    // index built over many statements is one name here (`lang.md` 4.2).
+    let ty = ctx.quote_named(&result)?;
     let name = crate::tokens::name_of_call(ctx, expr, value);
     let level = ctx.push_bound(None, name, result.clone(), None);
     ctx.set_in_front(expr, Some(InFront::Part(level, result)));

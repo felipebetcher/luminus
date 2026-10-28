@@ -762,7 +762,7 @@ fn lay<S: Terms>(
     }
     *left -= 1;
     let depth = depth - 1;
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let ty = whnf(kernel, ty)?;
     match ty.kind() {
         ValueKind::Array(elem, len) => array_layout(kernel, cx, elem, len, depth, left),

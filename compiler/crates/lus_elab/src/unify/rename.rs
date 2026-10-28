@@ -81,7 +81,8 @@ pub fn rename(
         binders: count(spine.len()),
         bound: RefCell::new(Vec::new()),
     };
-    pass.value(cx, outer, value, 0)
+    // A solution is written with the names its meta sees (`lang.md` 4.2).
+    cx.with_names(|cx| pass.value(cx, outer, value, 0))
 }
 
 /// One run of the pass: what it is solving, and where the variables it may
@@ -134,6 +135,14 @@ impl Rename {
             return Err(CoreError::TooDeep.into());
         }
         let next = rec.saturating_add(1);
+        // A value a name stands for is the name, where the meta sees it
+        // (`lang.md` 4.2).
+        if let Some(level) = cx.named(value)
+            && let Some(target) = self.target(level)
+            && let Some(ix) = target.to_index(self.target_depth(depth))
+        {
+            return Ok(add(cx, Term::Var(ix)));
+        }
         match value {
             // A built-in form of memory is renamed part by part
             // (`lang.md` 2.10).

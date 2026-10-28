@@ -64,7 +64,7 @@ exponent = function (wanted: u64) -> Option(u64) {
 
 // The two inputs are read from an array in the frame, so neither call is a
 // closed computation: both run.
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     inputs: Array(u64, 2) = [5, 32];
     high = power(index = inputs[0]);
     match high == 32 {

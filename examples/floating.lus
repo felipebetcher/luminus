@@ -77,7 +77,7 @@ wrong = function (one: u64, nan: u64, tiny: u32, count: i64) -> u64 {
         | match equal(a = x, b = x) { .Yes { 0 } .No { 4096 } }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // On literals each operation that gives a float or an integer computes,
     // and the checker holds its value: 2^24 + 3 is a tie between two
     // floats of `f32`, and goes to the even one, 2^24 + 4.

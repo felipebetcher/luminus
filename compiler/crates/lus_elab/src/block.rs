@@ -1515,6 +1515,14 @@ fn statements(
         (None, Some(tail)) => ctx.origin_of_expr(tail),
         (None, None) => ctx.origin_of_expr(block),
     };
+    // An index that the statement before built over another is named here,
+    // outside the moves of this statement, so what follows writes it as one
+    // name and a move in front of the statement sees it (`lang.md` 4.2).
+    if let Some(named) = crate::indices::name_the_indices(ctx, origin, &mut |ctx| {
+        statements(ctx, block, stmts, tail, expected)
+    })? {
+        return Ok(named);
+    }
     let made = made_type(ctx, block, expected)?;
     // A statement is no end of a path, whatever end holds the block
     // (`lang.md` 2.6).

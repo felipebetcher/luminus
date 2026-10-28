@@ -1,0 +1,73 @@
+variant Pick { First; Second; }
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "first"
+string s1 = "second"
+string s2 = "second again"
+string s3 = "after"
+string s4 = "two"
+string s5 = "counted"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 1
+    v1 = const 2
+    v2 = slot [i64; 2]
+    v3 = const 0
+    v4 = elemaddr inbounds v2, i64, v3
+    store v4, v0
+    v5 = const 1
+    v6 = elemaddr inbounds v2, i64, v5
+    store v6, v1
+    v7 = make Pick.Second()
+    call main_deither(v7)
+    v8 = make Pick.First()
+    call main_deither(v8)
+    v9 = const 0
+    v10 = elemaddr inbounds v2, i64, v9
+    v11 = load v10 : i64
+    call main_dby__value(v11)
+    v12 = const 1
+    v13 = elemaddr inbounds v2, i64, v12
+    v14 = load v13 : i64
+    call main_dby__value(v14)
+    return
+}
+
+function main_deither(v0: Pick) -> () total {
+b0(v0: Pick):
+    switch v0 { First => b1, Second => b2 }
+b1():
+    v1 = string s0
+    v2 = callsymbol puts(v1)
+    jump b3()
+b2():
+    v3 = string s1
+    v4 = callsymbol puts(v3)
+    v5 = string s2
+    v6 = callsymbol puts(v5)
+    jump b3()
+b3():
+    v7 = string s3
+    v8 = callsymbol puts(v7)
+    return
+}
+
+function main_dby__value(v0: i64) -> () total {
+b0(v0: i64):
+    v1 = const 2
+    v2 = compare eq i64 v0, v1 : Dec
+    switch v2 { Yes => b1, No => b2 }
+b1():
+    v3 = string s4
+    v4 = callsymbol puts(v3)
+    jump b3()
+b2():
+    jump b3()
+b3():
+    v5 = string s5
+    v6 = callsymbol puts(v5)
+    return
+}
+
+main = main_dmain

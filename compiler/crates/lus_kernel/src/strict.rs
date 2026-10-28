@@ -1444,7 +1444,7 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         // `checker_heap` gives the `Heap` of the checker's memory, a token
         // of its own, and `close_checker_heap` takes it back and gives the
         // one value of `Unit` (`lang.md` 2.15).
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         if Some(id) == builtins.global(Known::MemoryCheckerHeap) && args.is_empty() {
             self.tick()?;
             let heap = eval::new_value(self.kernel, at)?;

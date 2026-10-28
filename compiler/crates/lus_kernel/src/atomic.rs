@@ -225,7 +225,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     /// kind, thread, bound)` whose kind is `.Atomic`, `.Sequential`, or no
     /// constructor at all (`lang.md` 4.8).
     fn follows(&mut self, ty: &Value) -> Result<bool, Refusal> {
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let ty = whnf(self.kernel, ty)?;
         let ValueKind::Global(id, spine) = ty.kind() else {
             return Ok(false);
@@ -253,7 +253,7 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     /// The `cells` of `ty` when it is an `Opened` whose kind is written
     /// `.Sequential(cells)` (`lang.md` 4.8).
     fn cells_of(&mut self, ty: &Value) -> Result<Option<Value>, Refusal> {
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         let ty = whnf(self.kernel, ty)?;
         let ValueKind::Global(id, spine) = ty.kind() else {
             return Ok(None);

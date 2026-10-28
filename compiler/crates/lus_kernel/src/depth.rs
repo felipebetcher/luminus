@@ -22,7 +22,7 @@ pub(crate) fn goal_on_depth<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     goal: &Value,
 ) -> Result<Option<(Value, Value)>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let (Some(le), Some(succ), Some(depth)) = (
         builtins.type_con(Known::PreludeLe),
         builtins.ctor(Known::PreludeNatCtorSucc),

@@ -801,7 +801,7 @@ impl<S: Terms> Walk<'_, '_, S> {
             return Ok(class);
         }
         let ty = whnf(self.kernel, ty)?;
-        let builtins = *self.kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(self.kernel.signature);
         match ty.kind() {
             // A type never exists at runtime (`lang.md` 1.3, rule 3).
             ValueKind::Sort(..) => Ok(Class4::Zero),

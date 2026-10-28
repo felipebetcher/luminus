@@ -511,7 +511,7 @@ fn premise<S: Terms>(kernel: &mut Kernel<'_, S>, goal: &Value) -> Result<Option<
     {
         return Ok(Some(inner.clone()));
     }
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let orders = [
         builtins.global(Known::PreludeIntLe),
         builtins.global(Known::PreludeIntLt),
@@ -1419,7 +1419,7 @@ fn read_proposition<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
 ) -> Result<Option<Prop>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     if is_not(kernel, ty)
         && let ValueKind::Global(_, spine) = ty.kind()
         && let [Elim::App(args)] = spine.as_slice()
@@ -1728,7 +1728,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Frac, Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         // A part that computes to a spelling over closed numbers is that
         // fraction (`lang.md` 2.10).
         if let Some((top, bottom)) = crate::forms::part_fraction(kernel, value)?
@@ -1847,7 +1847,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Lin, Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         // A number first: a call all of whose arguments compute to closed
         // numbers is the number it computes to, before any other rule.
         if closed_call(kernel, &self.cx, value)?
@@ -1969,7 +1969,7 @@ impl Translation {
     /// read again by its head. A `bitwise` takes no step: it is an atom
     /// wherever it is not closed (`lang.md` 3.1).
     fn through_definition<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, value: &Value) -> Read {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         if is_call_of(value, &[builtins.global(Known::PreludeBitwise)]) {
             return self.atom(kernel, value);
         }
@@ -1991,7 +1991,7 @@ impl Translation {
         value: &Value,
         normal: &Value,
     ) -> Read {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         match normal.kind() {
             ValueKind::Nat(_) => self.term(kernel, normal),
             ValueKind::Ctor(id, args)
@@ -2258,7 +2258,7 @@ impl Translation {
     }
 
     fn read_int<S: Terms>(&mut self, kernel: &mut Kernel<'_, S>, value: &Value) -> Read {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         // A number first, as for a `Nat`: `int_floor(5, 0)` is the number
         // the function gives.
         if closed_call(kernel, &self.cx, value)?
@@ -2332,7 +2332,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Read {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         match unfold_once_to(kernel, value, &int_rule_heads(&builtins))? {
             Some(normal) => self.int_computed(kernel, value, &normal),
             None => self.int_atom(kernel, value),
@@ -2349,7 +2349,7 @@ impl Translation {
         value: &Value,
         normal: &Value,
     ) -> Read {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         if let Some(read) = self.int_ctor(kernel, normal)? {
             return Ok(read);
         }
@@ -2368,7 +2368,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Option<Lin>, Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         let ValueKind::Ctor(id, args) = value.kind() else {
             return Ok(None);
         };
@@ -2484,7 +2484,7 @@ impl Translation {
         value: &Value,
         of: &Value,
     ) -> Result<Lin, Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         let Some(size) = builtins.global(Known::MemorySize) else {
             return self.atom(kernel, value);
         };
@@ -2573,7 +2573,7 @@ impl Translation {
         kernel: &mut Kernel<'_, S>,
         value: &Value,
     ) -> Result<Option<BigInt>, Refusal> {
-        let builtins = *kernel.signature.builtins();
+        let builtins = lus_core::signature::Signature::builtins(kernel.signature);
         let Some(nat_of) = builtins.global(Known::MachineNat) else {
             return Ok(None);
         };
@@ -2780,7 +2780,7 @@ fn read_number<S: Terms>(
     if let Some(number) = closed_number(kernel, value)? {
         return Ok(Some(number));
     }
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let layouts = [
         builtins.global(Known::MemorySize),
         builtins.global(Known::MemoryAlign),
@@ -2861,7 +2861,7 @@ fn closed_int<S: Terms>(
     cx: &Context,
     value: &Value,
 ) -> Result<Option<BigInt>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let normal = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args) = normal.kind() else {
         return Ok(None);

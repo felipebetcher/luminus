@@ -1,0 +1,750 @@
+//! The finder's step of the trace of the `Host` (`lang.md` 4.2).
+//!
+//! A result or a state of a loop asks `Host(append(did, done))`, with `did`
+//! an erased field nobody wrote, and the token in scope is `Host(held)`.
+//! `did` is what `held` has in front of `done`: each `.Cons` peeled off, and
+//! each `append` whose front is stuck, a callee's own `did`, kept whole.
+//! Where every event in front is a `.Cons`, `append` unfolds and conversion
+//! alone says that `held` is `append(did, done)`. Where a stuck `append`
+//! stands in front, the two are equal by `append_assoc`, and where a `match`
+//! left the trace, by that `match` over the same scrutinee. The proof goes
+//! into the cast of the token, which the kernel checks as any `cast`.
+//!
+//! The step is no inference across functions: the `did` it finds is a field
+//! of the body's own value, never part of a function's type.
+
+use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
+use lus_core::error::CoreError;
+use lus_core::ids::{Lvl, Origin, TermId};
+use lus_core::library::Known;
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::term::{BranchData, MatchData, Term};
+use lus_core::value::{Elim, Env, Head, Value};
+
+use crate::ctx::Ctx;
+use crate::error::{Elab, ElabError};
+
+/// What the step found of a trace.
+pub(crate) struct Did {
+    /// The events in front of `done`, newest first, under the locals in
+    /// scope.
+    pub did: Value,
+    /// The proof of `Eq(held, append(did, done))`, where conversion alone
+    /// does not say it.
+    pub proof: Option<TermId>,
+}
+
+/// How many events, stuck fronts and `match`es the step reads of one
+/// trace. A longer one is not found, and the request is asked as any other.
+const MAX_STEPS: usize = 1 << 16;
+
+/// How deep the step goes into the branches of `match`es inside one
+/// another.
+const MAX_CASES: u32 = 64;
+
+/// Where an argument a request asks is `append(did, done)` with `did` an
+/// unknown: the unknown as asked, the type of the events and `done`.
+pub(crate) fn asked_did(ctx: &Ctx, asked: &Value) -> Elab<Option<(Value, Value, Value)>> {
+    let Some((item, did, done)) = as_append(ctx, asked)? else {
+        return Ok(None);
+    };
+    if !matches!(ctx.force(&did)?, Value::Flex(..)) {
+        return Ok(None);
+    }
+    Ok(Some((did, item, done)))
+}
+
+/// `append(front, rest)` as its type of items, `front` and `rest`: the call
+/// as written, or the `match` it unfolds to where `front` is stuck. Neither
+/// where `front` is a constructor: the call computes.
+fn as_append(ctx: &Ctx, value: &Value) -> Elab<Option<(Value, Value, Value)>> {
+    let Some(append) = ctx.cx().signature().builtins().global(Known::PreludeAppend) else {
+        return Ok(None);
+    };
+    if let Some((global, [item, front, rest])) = value.call()
+        && global == append
+    {
+        if matches!(ctx.force(front)?, Value::Ctor(..)) {
+            return Ok(None);
+        }
+        return Ok(Some((item.clone(), front.clone(), rest.clone())));
+    }
+    // The body of `append` is one `match` on its front, under its three
+    // binders: a stuck one is that `match` at the end of a spine.
+    let value = &ctx.force(value)?;
+    let (spine, rebuild): (&[Elim], fn(Vec<Elim>, &Value) -> Value) = match value {
+        Value::Rigid(_, spine) => (spine.as_slice(), |elims, value| match value {
+            Value::Rigid(head, _) => Value::Rigid(head.clone(), elims.into()),
+            other => other.clone(),
+        }),
+        Value::Flex(_, spine) => (spine.as_slice(), |elims, value| match value {
+            Value::Flex(meta, _) => Value::Flex(*meta, elims.into()),
+            other => other.clone(),
+        }),
+        _ => return Ok(None),
+    };
+    let Some((Elim::Match(id, env), before)) = spine.split_last() else {
+        return Ok(None);
+    };
+    if Some(*id) != body_match(ctx, append) || env.len() != 3 {
+        return Ok(None);
+    }
+    let (Some(item), Some(rest)) = (
+        env.lookup(lus_core::ids::Ix(2)),
+        env.lookup(lus_core::ids::Ix(0)),
+    ) else {
+        return Ok(None);
+    };
+    let front = rebuild(before.to_vec(), value);
+    Ok(Some((item.clone(), front, rest.clone())))
+}
+
+/// The `match` a global's body is, under its binders.
+fn body_match(ctx: &Ctx, global: lus_core::ids::GlobalId) -> Option<lus_core::ids::MatchId> {
+    let store = ctx.cx().store();
+    let body = ctx.cx().signature().global(global)?.body?;
+    let Some(Term::Lam(_, inner)) = store.term(body) else {
+        return None;
+    };
+    match store.term(inner)? {
+        Term::Match(id) => Some(id),
+        _ => None,
+    }
+}
+
+/// Whether a tuple type under `depth` locals has a field that only the
+/// trace of a `Host` field after it names, `append(did, done)`: the `did` a
+/// body finds, which is no part of the function's type (`lang.md` 4.2).
+pub(crate) fn hides_trace(ctx: &Ctx, tuple: &Value, depth: Lvl) -> Elab<bool> {
+    let Some(host) = ctx.cx().signature().builtins().global(Known::EffectsHost) else {
+        return Ok(false);
+    };
+    let Value::TupleTy(closure, _) = ctx.force(tuple)? else {
+        return Ok(false);
+    };
+    let binders = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let mut env = closure.env.clone();
+    for (at, binder) in (0u32..).zip(&binders) {
+        let ty = ctx.force(&ctx.eval_in(&env, binder.ty)?)?;
+        if let Some((global, [trace])) = ty.call()
+            && global == host
+            && let Some((_, front, _)) = as_append(ctx, trace)?
+            && let Value::Rigid(Head::Var(level), spine) = ctx.force(&front)?
+            && spine.is_empty()
+            && level >= depth
+            && level.0 < depth.0.saturating_add(at)
+        {
+            return Ok(true);
+        }
+        env = env.push(Value::var(Lvl(depth.0.saturating_add(at))));
+    }
+    Ok(false)
+}
+
+/// The events `held` has in front of `done`, with the proof that `held` is
+/// `append` of them and `done`. `None` where `held` is not `done` behind
+/// events: another trace, or one that names what the step does not read.
+pub(crate) fn find(
+    ctx: &mut Ctx,
+    held: &Value,
+    done: &Value,
+    item: &Value,
+    origin: Origin,
+) -> Elab<Option<Did>> {
+    let at = At {
+        depth: ctx.depth(),
+        env: ctx.env().clone(),
+        origin,
+    };
+    let mut budget = MAX_STEPS;
+    let found = step(ctx, &at, held, done, item, &mut budget, 0)?;
+    Ok(found.map(|(did, proof)| Did { did, proof }))
+}
+
+/// Where a part of the proof is made: under how many locals, the values
+/// they stand for, and the origin of what is made.
+struct At {
+    depth: Lvl,
+    env: Env,
+    origin: Origin,
+}
+
+/// One layer of a trace, outermost first.
+enum Layer {
+    /// `.Cons(head, tail)`.
+    Cons { head: Value, tail: Value },
+    /// `append(front, rest)` with `front` stuck.
+    Append { front: Value, rest: Value },
+}
+
+/// The step at one depth: the layers in front of `done`, or of a `match`
+/// at the bottom, then the list and the proof built back out of them.
+fn step(
+    ctx: &mut Ctx,
+    at: &At,
+    held: &Value,
+    done: &Value,
+    item: &Value,
+    budget: &mut usize,
+    rec: u32,
+) -> Elab<Option<(Value, Option<TermId>)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(append), Some(cons)) = (
+        builtins.global(Known::PreludeAppend),
+        builtins.ctor(Known::PreludeListCtorCons),
+    ) else {
+        return Ok(None);
+    };
+    let mut layers = Vec::new();
+    let mut now = held.clone();
+    let bottom = loop {
+        if *budget == 0 {
+            return Ok(None);
+        }
+        *budget -= 1;
+        if same(ctx, at.depth, &now, done)? {
+            break (nil(ctx, item)?, None);
+        }
+        // An `append` whose front is a constructor unfolds; one whose front
+        // is stuck is a layer of its own.
+        if let Some((_, front, rest)) = as_append(ctx, &now)? {
+            layers.push(Layer::Append {
+                front,
+                rest: rest.clone(),
+            });
+            now = rest;
+            continue;
+        }
+        match ctx.force(&now)? {
+            Value::Ctor(id, args) if id == cons => {
+                let [_, head, tail] = &*args else {
+                    return Ok(None);
+                };
+                layers.push(Layer::Cons {
+                    head: head.clone(),
+                    tail: tail.clone(),
+                });
+                now = tail.clone();
+            }
+            forced @ Value::Rigid(Head::Var(_), _) => {
+                match cases(ctx, at, &forced, done, item, budget, rec)? {
+                    Some(found) => break found,
+                    None => return Ok(None),
+                }
+            }
+            _ => return Ok(None),
+        }
+    };
+    let (mut did, mut proof) = bottom;
+    for layer in layers.into_iter().rev() {
+        match layer {
+            Layer::Cons { head, tail } => {
+                let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
+                if let Some(inner) = proof {
+                    // cons_same(head, tail, append(did, done), inner)
+                    let args = [item.clone(), head.clone(), tail, behind];
+                    proof = Some(lemma(ctx, at, Known::PreludeConsSame, &args, &[inner])?);
+                }
+                did = Value::Ctor(cons, std::rc::Rc::from(vec![item.clone(), head, did]));
+            }
+            Layer::Append { front, rest } => {
+                if proof.is_none() && is_nil(ctx, &did)? {
+                    did = front;
+                    continue;
+                }
+                let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
+                let both = applied(ctx, at, append, &[item.clone(), front.clone(), did.clone()])?;
+                // append(append(front, did), done) = append(front, append(did, done))
+                let assoc = lemma(
+                    ctx,
+                    at,
+                    Known::PreludeAppendAssoc,
+                    &[item.clone(), front.clone(), did.clone(), done.clone()],
+                    &[],
+                )?;
+                let joined = applied(ctx, at, append, &[item.clone(), both.clone(), done.clone()])?;
+                let inner = applied(
+                    ctx,
+                    at,
+                    append,
+                    &[item.clone(), front.clone(), behind.clone()],
+                )?;
+                let back = lemma(
+                    ctx,
+                    at,
+                    Known::PreludeSym,
+                    &[list_of(ctx, item)?, joined.clone(), inner.clone()],
+                    &[assoc],
+                )?;
+                proof = Some(match proof {
+                    None => back,
+                    Some(step) => {
+                        // append(front, rest) = append(front, append(did, done))
+                        let same = lemma(
+                            ctx,
+                            at,
+                            Known::PreludeAppendSame,
+                            &[item.clone(), front.clone(), rest.clone(), behind],
+                            &[step],
+                        )?;
+                        let outer = applied(ctx, at, append, &[item.clone(), front, rest])?;
+                        lemma(
+                            ctx,
+                            at,
+                            Known::PreludeTrans,
+                            &[list_of(ctx, item)?, outer, inner, joined],
+                            &[same, back],
+                        )?
+                    }
+                });
+                did = both;
+            }
+        }
+    }
+    Ok(Some((did, proof)))
+}
+
+/// A trace that a `match` on a variable left: the `match` of that variable
+/// over what each branch has in front of `done`, and the proof by the same
+/// `match`, each branch of it proved under what its branch knows of the
+/// variable (`lang.md` 2.6).
+fn cases(
+    ctx: &mut Ctx,
+    at: &At,
+    held: &Value,
+    done: &Value,
+    item: &Value,
+    budget: &mut usize,
+    rec: u32,
+) -> Elab<Option<(Value, Option<TermId>)>> {
+    if rec >= MAX_CASES {
+        return Ok(None);
+    }
+    let Value::Rigid(Head::Var(level), spine) = held else {
+        return Ok(None);
+    };
+    let [Elim::Match(id, env)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let Some(data) = ctx.cx().store().match_data(*id) else {
+        return Ok(None);
+    };
+    let Some(ix) = level.to_index(at.depth) else {
+        return Ok(None);
+    };
+    let branches = ctx.cx().store().branches(data.branches).to_vec();
+    if data.default.is_some() {
+        return Ok(None);
+    }
+    let mut lists = Vec::with_capacity(branches.len());
+    let mut proofs = Vec::with_capacity(branches.len());
+    for branch in &branches {
+        let Some(ctor) = branch.ctor else {
+            return Ok(None);
+        };
+        let fields = ctx
+            .cx()
+            .signature()
+            .ctor(ctor)
+            .map(|decl| ctx.cx().store().telescope_len(decl.fields))
+            .ok_or(CoreError::BadId)?;
+        let hypotheses = ctx
+            .cx()
+            .store()
+            .telescope(branch.hypotheses)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let bound = fields.saturating_add(count(hypotheses.len()));
+        // The branch's body under its fields and hypotheses, each a new
+        // variable, in the environment of the `match` and in the one the
+        // proof is made in. The hypotheses are written again at the depth
+        // of the proof.
+        let mut inside = env.clone();
+        let mut under = at.env.clone();
+        let mut written = Vec::with_capacity(hypotheses.len());
+        for more in 0..bound {
+            let level = Lvl(at.depth.0.saturating_add(more));
+            if let Some(hypothesis) = more
+                .checked_sub(fields)
+                .and_then(|k| hypotheses.get(k as usize))
+            {
+                let ty = ctx.eval_in(&inside, hypothesis.ty)?;
+                let ty = quote(ctx.cx_mut(), level, &ty, QuoteMode::Folded)?;
+                written.push(lus_core::term::Binder { ty, ..*hypothesis });
+            }
+            let var = Value::var(level);
+            inside = inside.push(var.clone());
+            under = under.push(var);
+        }
+        let hypotheses = ctx.cx_mut().store_mut().add_telescope(&written);
+        let deeper = At {
+            depth: Lvl(at.depth.0.saturating_add(bound)),
+            env: under,
+            origin: at.origin,
+        };
+        let left = ctx.eval_in(&inside, branch.body)?;
+        let Some((did, proof)) = step(ctx, &deeper, &left, done, item, budget, rec + 1)? else {
+            return Ok(None);
+        };
+        let list = quote(ctx.cx_mut(), deeper.depth, &did, QuoteMode::Folded)?;
+        lists.push((branch, hypotheses, list));
+        proofs.push((branch, hypotheses, proof, deeper, did));
+    }
+    let scrutinee = ctx.add(Term::Var(ix), at.origin);
+    let list_ty = list_of(ctx, item)?;
+    let list_motive = quote(
+        ctx.cx_mut(),
+        Lvl(at.depth.0 + 1),
+        &list_ty,
+        QuoteMode::Folded,
+    )?;
+    let motive_name = ctx.no_name();
+    let made: Vec<BranchData> = lists
+        .iter()
+        .map(|(branch, hypotheses, body)| BranchData {
+            body: *body,
+            hypotheses: *hypotheses,
+            ..**branch
+        })
+        .collect();
+    let range = ctx.cx_mut().store_mut().add_branches(&made);
+    let list = ctx.cx_mut().store_mut().add_match(MatchData {
+        scrutinee,
+        type_con: data.type_con,
+        motive_name,
+        motive: list_motive,
+        branches: range,
+        default: None,
+    });
+    let list = ctx.add(Term::Match(list), at.origin);
+    let did = ctx.eval_in(&at.env, list)?;
+    // `append` is stuck on the `match`, so even where each branch converts
+    // the whole needs the proof by cases. Each branch proves `Eq(held,
+    // append(did, done))` where the `match` refines the variable, so the
+    // motive names no binder of its own (`lang.md` 2.6).
+    let Some(eq) = ctx.cx().signature().builtins().type_con(Known::PreludeEq) else {
+        return Ok(None);
+    };
+    let append = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(Known::PreludeAppend)
+        .ok_or(CoreError::BadId)?;
+    let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
+    let goal = Value::TypeCon(
+        eq,
+        std::rc::Rc::from(vec![list_ty.clone(), held.clone(), behind]),
+    );
+    let proof_motive = quote(ctx.cx_mut(), Lvl(at.depth.0 + 1), &goal, QuoteMode::Folded)?;
+    let mut made = Vec::with_capacity(proofs.len());
+    for (branch, hypotheses, proof, deeper, did) in proofs {
+        let body = match proof {
+            Some(proof) => proof,
+            None => refl(ctx, &deeper, &list_ty, &did, done, item)?,
+        };
+        made.push(BranchData {
+            body,
+            hypotheses,
+            ..*branch
+        });
+    }
+    let range = ctx.cx_mut().store_mut().add_branches(&made);
+    let proof = ctx.cx_mut().store_mut().add_match(MatchData {
+        scrutinee,
+        type_con: data.type_con,
+        motive_name,
+        motive: proof_motive,
+        branches: range,
+        default: None,
+    });
+    let proof = ctx.add(Term::Match(proof), at.origin);
+    Ok(Some((did, Some(proof))))
+}
+
+/// A length as a count of binders.
+fn count(len: usize) -> u32 {
+    u32::try_from(len).unwrap_or(u32::MAX)
+}
+
+/// `.Refl` at `append(did, done)`: the proof of a branch where conversion
+/// alone says it.
+fn refl(
+    ctx: &mut Ctx,
+    at: &At,
+    list_ty: &Value,
+    did: &Value,
+    done: &Value,
+    item: &Value,
+) -> Elab<TermId> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(refl), Some(append)) = (
+        builtins.ctor(Known::PreludeEqCtorRefl),
+        builtins.global(Known::PreludeAppend),
+    ) else {
+        return Err(ElabError::Core(CoreError::BadId));
+    };
+    let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
+    let value = Value::Ctor(refl, std::rc::Rc::from(vec![list_ty.clone(), behind]));
+    Ok(quote(ctx.cx_mut(), at.depth, &value, QuoteMode::Folded)?)
+}
+
+/// Whether two values are one by conversion, under `depth` locals.
+fn same(ctx: &mut Ctx, depth: Lvl, one: &Value, other: &Value) -> Elab<bool> {
+    let at = ConvAt {
+        depth,
+        mode: ConvMode::Full,
+        origin: Origin::CHECKER,
+    };
+    let (cx, levels) = ctx.core_mut();
+    Ok(convert(cx, levels, at, one, other, &mut NoSolving)?.is_equal())
+}
+
+/// `.Nil` of the events.
+fn nil(ctx: &Ctx, item: &Value) -> Elab<Value> {
+    let nil = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeListCtorNil)
+        .ok_or(CoreError::BadId)?;
+    Ok(Value::Ctor(nil, std::rc::Rc::from(vec![item.clone()])))
+}
+
+/// Whether a list is `.Nil`.
+fn is_nil(ctx: &Ctx, list: &Value) -> Elab<bool> {
+    let nil = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeListCtorNil);
+    Ok(matches!(ctx.force(list)?, Value::Ctor(id, _) if Some(id) == nil))
+}
+
+/// `List(item)`.
+fn list_of(ctx: &Ctx, item: &Value) -> Elab<Value> {
+    let list = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::PreludeList)
+        .ok_or(CoreError::BadId)?;
+    Ok(Value::TypeCon(list, std::rc::Rc::from(vec![item.clone()])))
+}
+
+/// A global applied to values, as a value at that depth.
+fn applied(ctx: &mut Ctx, at: &At, global: lus_core::ids::GlobalId, args: &[Value]) -> Elab<Value> {
+    let term = call(ctx, at, global, args, &[])?;
+    ctx.eval_in(&at.env, term)
+}
+
+/// A lemma of the prelude applied to values and then to proofs that are
+/// terms already, as a term at that depth.
+fn lemma(ctx: &mut Ctx, at: &At, known: Known, args: &[Value], proofs: &[TermId]) -> Elab<TermId> {
+    let global = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .global(known)
+        .ok_or(CoreError::BadId)?;
+    call(ctx, at, global, args, proofs)
+}
+
+/// The term of a call of a global.
+fn call(
+    ctx: &mut Ctx,
+    at: &At,
+    global: lus_core::ids::GlobalId,
+    args: &[Value],
+    proofs: &[TermId],
+) -> Elab<TermId> {
+    let mut terms = Vec::with_capacity(args.len() + proofs.len());
+    for value in args {
+        terms.push(quote(ctx.cx_mut(), at.depth, value, QuoteMode::Folded)?);
+    }
+    terms.extend_from_slice(proofs);
+    let head = ctx.add(Term::Global(global), at.origin);
+    let range = ctx.cx_mut().store_mut().add_terms(&terms);
+    Ok(ctx.add(Term::App(head, range), at.origin))
+}
+
+/// A function whose type writes its trace, where one whose trace its body
+/// finds is asked: `puts` where a function to `Host(append(_, done))` is.
+/// It is the function called under the binders asked, its result given
+/// back with each `did` found as at an exit (`lang.md` 4.2). `None` where
+/// the two types differ in anything else.
+pub(crate) fn widen(
+    ctx: &mut Ctx,
+    term: TermId,
+    found: &Value,
+    expected: &Value,
+    origin: Origin,
+) -> Elab<Option<TermId>> {
+    let (Value::Pi(have, have_class), Value::Pi(want, want_class)) =
+        (ctx.force(found)?, ctx.force(expected)?)
+    else {
+        return Ok(None);
+    };
+    if have_class != want_class {
+        return Ok(None);
+    }
+    let store = ctx.cx().store();
+    let (Some(have_binders), Some(want_binders)) = (
+        store.telescope(have.telescope),
+        store.telescope(want.telescope),
+    ) else {
+        return Ok(None);
+    };
+    let (have_binders, want_binders) = (have_binders.to_vec(), want_binders.to_vec());
+    if have_binders.len() != want_binders.len() {
+        return Ok(None);
+    }
+    let checkpoint = ctx.checkpoint();
+    let here = ctx.locals_len();
+    let made = (|ctx: &mut Ctx| -> Elab<Option<TermId>> {
+        let depth = ctx.depth();
+        let fun = ctx.eval(term)?;
+        // The binders asked, each a local, with the type asked; the found
+        // function has to take each at its own type.
+        let mut vars = Vec::with_capacity(want_binders.len());
+        let mut binders = Vec::with_capacity(want_binders.len());
+        for (have_binder, want_binder) in have_binders.iter().zip(&want_binders) {
+            let want_ty = ctx.eval_in(&want.env.extend(vars.iter().cloned()), want_binder.ty)?;
+            let have_ty = ctx.eval_in(&have.env.extend(vars.iter().cloned()), have_binder.ty)?;
+            if !same(ctx, ctx.depth(), &have_ty, &want_ty)? {
+                return Ok(None);
+            }
+            let ty = ctx.quote(&want_ty)?;
+            binders.push(lus_core::term::Binder { ty, ..*want_binder });
+            let level = ctx.push_bound(None, want_binder.name, want_ty, None);
+            vars.push(Value::var(level));
+        }
+        let inner = ctx.depth();
+        let have_result = ctx.close(&have, &vars)?;
+        let want_result = ctx.close(&want, &vars)?;
+        if !hides_trace(ctx, &want_result, inner)? || hides_trace(ctx, &have_result, inner)? {
+            return Ok(None);
+        }
+        let (Value::TupleTy(have_tuple, _), Value::TupleTy(want_tuple, _)) =
+            (ctx.force(&have_result)?, ctx.force(&want_result)?)
+        else {
+            return Ok(None);
+        };
+        // The call, bound to a local whose fields are given back.
+        let head = ctx.quote(&fun)?;
+        let mut args = Vec::with_capacity(vars.len());
+        for var in &vars {
+            args.push(ctx.quote(var)?);
+        }
+        let range = ctx.cx_mut().store_mut().add_terms(&args);
+        let call = ctx.add(Term::App(head, range), origin);
+        let result_ty = ctx.quote(&have_result)?;
+        let name = ctx.made_name("result");
+        let result = ctx.push_bound(None, name, have_result.clone(), None);
+        let have_fields = ctx
+            .cx()
+            .store()
+            .telescope(have_tuple.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let want_fields = ctx
+            .cx()
+            .store()
+            .telescope(want_tuple.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        // Each field of the result as found: its value, a field of the
+        // local, and its type.
+        let mut held = Vec::with_capacity(have_fields.len());
+        let mut env = have_tuple.env.clone();
+        for (number, field) in (0u32..).zip(&have_fields) {
+            let ty = ctx.eval_in(&env, field.ty)?;
+            let value = Value::Rigid(
+                Head::Var(result),
+                lus_core::value::Spine::one(Elim::Proj(number, field.name)),
+            );
+            held.push((field.name, number, value.clone(), ty));
+            env = env.push(value);
+        }
+        // The fields asked, in order: one the found result has by name is
+        // that field, cast where its trace is `append(did, done)`; one it
+        // has not is a `did`, an unknown that the trace after it fixes.
+        let mut terms = Vec::with_capacity(want_fields.len());
+        let mut env = want_tuple.env.clone();
+        for field in &want_fields {
+            let ty = ctx.eval_in(&env, field.ty)?;
+            let Some((_, number, value, have_ty)) =
+                held.iter().find(|(name, ..)| *name == field.name).cloned()
+            else {
+                let (term, value) = ctx.fresh_meta(&ty, origin)?;
+                terms.push(term);
+                env = env.push(value);
+                continue;
+            };
+            let base = ctx.quote(&Value::var(result))?;
+            let mut term = ctx.add(Term::Proj(base, number, field.name), origin);
+            if let Some((host, [trace])) = ctx
+                .force(&ty)?
+                .call()
+                .map(|(id, args)| (id, args.to_vec()))
+                .as_ref()
+                .map(|(id, args)| (*id, args.as_slice()))
+                && Some(host) == ctx.cx().signature().builtins().global(Known::EffectsHost)
+                && let Some((did, item, done)) = asked_did(ctx, trace)?
+                && let Some((_, [had])) = ctx.force(&have_ty)?.call()
+            {
+                let had = had.clone();
+                let Some(found) = find(ctx, &had, &done, &item, origin)? else {
+                    return Ok(None);
+                };
+                ctx.unify(origin, &found.did, &did)?;
+                if let Some(proof) = found.proof {
+                    let Some((cast, _)) = crate::equal_types::cast_along(
+                        ctx,
+                        origin,
+                        term,
+                        &have_ty,
+                        (0, trace),
+                        proof,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    term = cast;
+                }
+            } else {
+                ctx.unify(origin, &have_ty, &ty)?;
+            }
+            terms.push(term);
+            env = env.push(value);
+        }
+        let tuple_ty = ctx.quote(&want_result)?;
+        let range = ctx.cx_mut().store_mut().add_terms(&terms);
+        let tuple = ctx.add(Term::Tuple(tuple_ty, range), origin);
+        let _ = depth;
+        let bound = ctx.cx_mut().store_mut().add_let(lus_core::term::LetData {
+            name,
+            ty: result_ty,
+            written: lus_core::term::Written::None,
+            value: call,
+            body: tuple,
+        });
+        let body = ctx.add(Term::Let(bound), origin);
+        let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
+        Ok(Some(ctx.add(Term::Lam(telescope, body), origin)))
+    })(ctx);
+    ctx.truncate_locals(here);
+    match made {
+        Ok(Some(term)) => Ok(Some(term)),
+        Ok(None) | Err(ElabError::Mismatch(_)) => {
+            ctx.rewind(checkpoint);
+            Ok(None)
+        }
+        Err(other) => Err(other),
+    }
+}

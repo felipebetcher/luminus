@@ -31,7 +31,7 @@
 (Host, puts) = std.effects;
 memory = std.memory;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     cell: u64 = 42;
     at = cell.ref;
     number = memory.address(at);

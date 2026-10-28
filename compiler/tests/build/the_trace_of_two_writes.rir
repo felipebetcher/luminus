@@ -1,0 +1,51 @@
+symbol puts(const ptr) -> int
+string s0 = "first"
+string s1 = "second"
+string s2 = "a"
+string s3 = "b"
+string s4 = "a"
+string s5 = "b"
+string s6 = "c"
+string s7 = "d"
+
+function main_dmain() -> () total {
+b0():
+    v0 = string s0
+    v1 = callsymbol puts(v0)
+    v2 = string s1
+    v3 = callsymbol puts(v2)
+    call main_dtwo()
+    call main_dwritten()
+    call main_dafter()
+    return
+}
+
+function main_dtwo() -> () total {
+b0():
+    v0 = string s2
+    v1 = callsymbol puts(v0)
+    v2 = string s3
+    v3 = callsymbol puts(v2)
+    return
+}
+
+function main_dwritten() -> () total {
+b0():
+    v0 = string s4
+    v1 = callsymbol puts(v0)
+    v2 = string s5
+    v3 = callsymbol puts(v2)
+    return
+}
+
+function main_dafter() -> () total {
+b0():
+    v0 = string s6
+    v1 = callsymbol puts(v0)
+    call main_dtwo()
+    v2 = string s7
+    v3 = callsymbol puts(v2)
+    return
+}
+
+main = main_dmain

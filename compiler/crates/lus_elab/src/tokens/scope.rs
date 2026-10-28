@@ -290,11 +290,22 @@ pub(super) fn read(
     fact: bool,
     wanted: Wanted,
 ) -> Elab<Scan> {
+    read_from(ctx, 0, (limit, after, fact), wanted)
+}
+
+/// The same, over the locals at `from` and after it only.
+pub(super) fn read_from(
+    ctx: &mut Ctx,
+    from: usize,
+    (limit, after, fact): (usize, Option<usize>, bool),
+    wanted: Wanted,
+) -> Elab<Scan> {
     let mut out = Scan::default();
     let first = match fact {
         true => 0,
         false => ctx.body_first(),
-    };
+    }
+    .max(from);
     let defs = Defs::in_force(ctx);
     let uses = match wanted {
         Wanted::Of(_) => Uses::none(),

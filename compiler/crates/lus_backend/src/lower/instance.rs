@@ -38,7 +38,6 @@ use std::collections::BTreeMap;
 
 use lus_core::check::CheckInfo;
 use lus_core::components::components;
-use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::{CoreError, MAX_DEPTH};
 use lus_core::eval::{Cx, close_body, eval, force, open_telescope};
 use lus_core::ids::{GlobalId, Lvl, Name, Origin, TermId, TypeConId};
@@ -48,7 +47,7 @@ use lus_core::print::print_term;
 use lus_core::signature::GlobalKind;
 use lus_core::store::TermStore;
 use lus_core::term::{PiClass, Term, Written};
-use lus_core::value::{Env, Head, Spine, UnfoldHead, Value};
+use lus_core::value::{Env, Head, UnfoldHead, Value};
 
 use super::erase::{Scope, core_error, global_exists, internal, is_type_or_family, origin_of};
 use super::names::rewrite;
@@ -500,18 +499,19 @@ fn type_args(instance: &Instance) -> Vec<Option<TypeKey>> {
         .collect()
 }
 
-/// The types `main` may have: it takes the `Host`, and gives it back, or
-/// an `Exited`, or either in a `Result` (`lang.md` 4.2).
-pub const MAIN_TYPE: &str =
-    "function (host: Host) -> (host), or -> Exited, or -> Result((host: Host), Exited)";
+/// The types `main` may have: it takes the `Host` with nothing done, and
+/// gives it back with whatever was done, or an `Exited`, or either in a
+/// `Result` (`lang.md` 4.2).
+pub const MAIN_TYPE: &str = "function (host: Host(.Nil)) -> (host: Host(_)), or -> Exited, or -> Result((host: Host(_)), Exited)";
 
 /// Checks that `main` is a definition of the type the language gives it
 /// (`lang.md` 4.2 and 5), or gives LUS6005.
 ///
 /// An address is a value and the `Host` a token: `main` is
-/// `function (host: Host) -> (host)`, one explicit binder with no mark and a
-/// tuple of the one `Host` as the result. The token is erased, so the
-/// function takes nothing and gives nothing.
+/// `function (host: Host(.Nil)) -> (host: Host(_))`, one explicit binder
+/// with no mark and a tuple of the trace and the `Host` as the result. The
+/// token and the trace are erased, so the function takes nothing and gives
+/// nothing.
 ///
 /// `Host` is the declared type the elaborator records in the builtins; a
 /// `Host` a program declares itself is another type. The types are compared
@@ -546,7 +546,7 @@ pub fn main_of(
         builtins.type_con(Known::EffectsExited),
         builtins.type_con(Known::PreludeResult),
     );
-    let fits = takes_and_gives_host(cx, levels, decl.ty, host, ends);
+    let fits = takes_and_gives_host(cx, decl.ty, host, ends);
     if fits.map_err(|error| core_error(origin, error))? {
         Ok(())
     } else {
@@ -556,13 +556,12 @@ pub fn main_of(
 
 // ---- main ----------------------------------------------------------------------
 
-/// Whether a closed type is `function (host: Host) -> (host)`: a function
-/// that runs, of one explicit binder with no mark whose type is `Host`, to
-/// the tuple of one field of that type, or to `Exited`, or to the `Result`
-/// of the two.
+/// Whether a closed type is `function (host: Host(.Nil)) -> (host:
+/// Host(_))`: a function that runs, of one explicit binder with no mark whose
+/// type is the `Host` with nothing done, to the tuple of an erased trace and
+/// the `Host` at it, or to `Exited`, or to the `Result` of the two.
 fn takes_and_gives_host(
     cx: &mut Cx,
-    levels: &mut LevelGraph,
     ty: TermId,
     host: GlobalId,
     (exited, result): (Option<TypeConId>, Option<TypeConId>),
@@ -591,9 +590,13 @@ fn takes_and_gives_host(
         return Ok(false);
     };
     let taken = taken.ty.clone();
-    let host = Value::Rigid(Head::Global(host), Spine::new());
-    if !same(cx, levels, Lvl(0), &taken, &host)? {
-        return Ok(false);
+    let nil = cx.signature().builtins().ctor(Known::PreludeListCtorNil);
+    let at_start = |cx: &Cx, done: &Value| -> Result<bool, CoreError> {
+        Ok(matches!(force(cx, done.clone())?, Value::Ctor(id, _) if Some(id) == nil))
+    };
+    match host_at(cx, &taken, host)? {
+        Some(done) if at_start(cx, &done)? => {}
+        _ => return Ok(false),
     }
     let given = force(cx, close_body(cx, &closure, &params, 0)?)?;
     let is_exited = |ty: &Value| matches!(ty, Value::TypeCon(id, args) if Some(*id) == exited && args.is_empty());
@@ -614,31 +617,36 @@ fn takes_and_gives_host(
         .store()
         .telescope(fields.telescope)
         .ok_or(CoreError::BadId)?;
-    let [field] = binders else {
+    // The trace is the field the `_` of `Host(_)` adds, in front of the
+    // `Host` (`lang.md` 2.3).
+    let [_, field] = binders else {
         return Ok(false);
     };
     if field.written != Written::None {
         return Ok(false);
     }
     let field = field.ty;
-    let given = eval(cx, &fields.env, field)?;
-    same(cx, levels, Lvl(1), &given, &host)
+    let env = fields.env.push(Value::var(Lvl(1)));
+    let given = eval(cx, &env, field)?;
+    Ok(match host_at(cx, &given, host)? {
+        Some(done) => matches!(
+            force(cx, done)?,
+            Value::Rigid(Head::Var(Lvl(1)), spine) if spine.is_empty()
+        ),
+        None => false,
+    })
 }
 
-/// Whether two values are one by conversion, with nothing solved.
-fn same(
-    cx: &mut Cx,
-    levels: &mut LevelGraph,
-    depth: Lvl,
-    one: &Value,
-    other: &Value,
-) -> Result<bool, CoreError> {
-    let at = ConvAt {
-        depth,
-        mode: ConvMode::Full,
-        origin: Origin::CHECKER,
+/// The trace a type of the `Host` is at, or `None` for any other type.
+fn host_at(cx: &Cx, ty: &Value, host: GlobalId) -> Result<Option<Value>, CoreError> {
+    let ty = force(cx, ty.clone())?;
+    let Some((id, [lus_core::value::Elim::App(args)])) = ty.global_spine() else {
+        return Ok(None);
     };
-    Ok(convert(cx, levels, at, one, other, &mut NoSolving)?.is_equal())
+    Ok(match (id == host, &**args) {
+        (true, [done]) => Some(done.clone()),
+        _ => None,
+    })
 }
 
 // ---- the cycles ------------------------------------------------------------------

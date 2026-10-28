@@ -81,7 +81,7 @@ fn sized_type<S: Terms>(
     if cx.position() != Position::Erased {
         return Err(kernel.refuse(at, Why::ErasedUse));
     }
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let (Some(list_id), Some(content), Some(eq)) = (
         builtins.type_con(Known::PreludeList),
         builtins.type_con(Known::PreludeContent),
@@ -242,7 +242,7 @@ enum Held {
 /// Reads a content: `.Uninit`, `.Init(v)`, or `None` when it is stuck on
 /// something else.
 fn held<S: Terms>(kernel: &mut Kernel<'_, S>, content: &Value) -> Result<Option<Held>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let normal = whnf(kernel, content)?;
     Ok(match normal.kind() {
         ValueKind::Ctor(id, _) if Some(*id) == builtins.ctor(Known::PreludeContentCtorUninit) => {
@@ -270,7 +270,7 @@ pub(crate) fn part_fraction<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<(BigUint, BigUint)>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let (Some(whole), Some(frac), Some(last), Some(more)) = (
         builtins.ctor(Known::MemoryPartCtorWhole),
         builtins.ctor(Known::MemoryPartCtorFrac),
@@ -1054,7 +1054,7 @@ fn taken_args<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ty: &Value,
 ) -> Result<Option<TakenArgs>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     if let Some(args) = arguments(kernel, ty, builtins.type_con(Known::DeviceDevice), 3)? {
         let [ty, at, part] = args.as_slice() else {
             return Ok(None);
@@ -1113,7 +1113,7 @@ fn scaled<S: Terms>(
     outer: &Value,
     at: Origin,
 ) -> Result<Option<Value>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let part_of = named(kernel, builtins.global(Known::MemoryPartOf), at)?;
     let parted = [
         (builtins.global(Known::MemoryAccess).map(Former::Global), 4),
@@ -1261,7 +1261,7 @@ pub(crate) fn type_of_form<S: Terms>(
     let Some(form) = form_of(kernel, term) else {
         return Err(kernel.refuse(at, Why::Malformed));
     };
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     match form {
         Form::Frame(cell) => {
             let ty = type_of(kernel, &cx.erased(), cell)?;
@@ -1567,7 +1567,7 @@ fn end_type<S: Terms>(
     if !is_frame_mark(kernel, cx, frame) {
         return Err(kernel.refuse_at(frame, Why::FrameMark));
     }
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let frame_ty = type_of(kernel, cx, frame)?;
     let frame_ty = whnf(kernel, &frame_ty)?;
     let ValueKind::Frame(cell) = frame_ty.kind() else {
@@ -1810,7 +1810,7 @@ fn mend_type<S: Terms>(
     at: Origin,
 ) -> Result<Value, Refusal> {
     in_code(kernel, cx, at)?;
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let parts = kernel.store.terms(parts);
     let Some((&shell, fields)) = parts.split_first() else {
         return Err(kernel.refuse(at, Why::Malformed));

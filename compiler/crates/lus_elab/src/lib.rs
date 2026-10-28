@@ -34,6 +34,7 @@ pub mod graph;
 pub mod hoist;
 pub mod holes;
 pub mod hypotheses;
+pub mod indices;
 pub mod inductive;
 pub mod items;
 pub mod lambda;
@@ -62,6 +63,7 @@ pub mod some;
 pub mod statics;
 pub mod tokens;
 pub mod top;
+pub mod trace;
 pub mod tuple;
 pub mod unify;
 

@@ -479,6 +479,16 @@ fn quote_in<V: Vars, S: Sink>(
         return Err(CoreError::TooDeep);
     }
     let next = rec.saturating_add(1);
+    // A value that a name stands for is written as the name where the name
+    // is in scope, so a long index is written once (`lang.md` 4.2).
+    if let Some(level) = cx.named(value)
+        && let Some(ix) = vars.index(level, depth)
+    {
+        // A term written with a name holds only where the name is in force,
+        // so no cache keeps it.
+        cx.count_def_read();
+        return Ok(sink.term(cx, Term::Var(ix)));
+    }
     let forced;
     let value = if mode == QuoteMode::Unfolded {
         forced = crate::eval::force_keeping_lengths(cx, value.clone(), rec)?;

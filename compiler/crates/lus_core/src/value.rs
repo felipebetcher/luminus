@@ -104,7 +104,7 @@ impl Value {
 /// through any. Every part of a value is immutable, so two values with the
 /// same identity read the same, while one of them is kept alive to keep the
 /// addresses from being reused.
-pub(crate) type Identity = [usize; 6];
+pub type Identity = [usize; 6];
 
 impl Value {
     /// The identity of the value, or `None` for one that holds no shared

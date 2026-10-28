@@ -51,12 +51,25 @@ pub struct DefStamp {
     number: u64,
 }
 
+/// The value each name stands for, by the level of its variable and by
+/// the identity of the value (`lang.md` 4.2). The values are kept, so an
+/// identity is never that of another value while it is here.
+#[derive(Clone, Default)]
+pub struct Names {
+    by_level: Vec<Option<Value>>,
+    by_identity: std::collections::HashMap<crate::value::Identity, Lvl>,
+}
+
 /// The local definitions that were in force at one moment. An
 /// equation that waits keeps one, because its two values mean what they mean
 /// under these definitions and under no others.
 #[derive(Clone, Default)]
 pub struct SavedDefs {
     defs: Vec<Def>,
+    /// The names in force with them: a scope that is left and entered again
+    /// has its names back, and a level a later local takes has none. Shared,
+    /// since a waiting equation keeps a copy and a checkpoint copies those.
+    names: Rc<Names>,
 }
 
 impl SavedDefs {
@@ -115,6 +128,15 @@ pub struct Cx {
     signature: Signature,
     metas: MetaStore,
     defs: Vec<Def>,
+    /// The value each variable is a name for, shared with the saved
+    /// definitions.
+    names: Rc<Names>,
+    /// Whether a value is written as the name that stands for it. A hole is
+    /// decided with its hypotheses and its goal written out, since a
+    /// decision reads them as they are (`lang.md` 3.1).
+    names_off: Cell<u32>,
+    /// How many runs of [`Cx::with_names`] are open.
+    names_on: Cell<u32>,
     /// How many glued values were unfolded. It is a count and not a borrow, so
     /// a `Content` keeps `eval` on a shared reference.
     forces: Cell<u64>,
@@ -170,6 +192,9 @@ impl Cx {
             signature,
             metas,
             defs: Vec::new(),
+            names: Rc::new(Names::default()),
+            names_off: Cell::new(0),
+            names_on: Cell::new(0),
             forces: Cell::new(0),
             def_reads: Cell::new(0),
             def_asks: Cell::new(0),
@@ -323,6 +348,105 @@ impl Cx {
         });
     }
 
+    /// Gives a variable the value it is a name for. A name holds wherever
+    /// the variable is in scope, so it is no definition a branch makes and
+    /// moves no cache that rests on those: the trace of a `Host` is named so
+    /// (`lang.md` 4.2). An unknown may be the name itself.
+    pub fn set_name(&mut self, level: Lvl, value: Value) {
+        let at = level.0 as usize;
+        let names = Rc::make_mut(&mut self.names);
+        if names.by_level.len() <= at {
+            names.by_level.resize(at + 1, None);
+        }
+        if let Some(identity) = value.identity() {
+            names.by_identity.insert(identity, level);
+        }
+        if let Some(slot) = names.by_level.get_mut(at) {
+            *slot = Some(value);
+        }
+    }
+
+    /// Drops the names of the variables at `level` and past it, which have
+    /// left scope.
+    pub fn drop_names_from(&mut self, level: Lvl) {
+        let at = level.0 as usize;
+        if self.names.by_level.len() <= at {
+            return;
+        }
+        let names = Rc::make_mut(&mut self.names);
+        for (place, slot) in names.by_level.iter().enumerate().skip(at) {
+            if let Some(identity) = slot.as_ref().and_then(Value::identity)
+                && names
+                    .by_identity
+                    .get(&identity)
+                    .is_some_and(|found| found.0 as usize == place)
+            {
+                names.by_identity.remove(&identity);
+            }
+        }
+        names.by_level.truncate(at);
+    }
+
+    /// The value a variable is a name for.
+    pub fn name_of(&self, level: Lvl) -> Option<&Value> {
+        self.names.by_level.get(level.0 as usize)?.as_ref()
+    }
+
+    /// Runs `body` with every value written out, no name for it: what
+    /// decides a hole reads a type as it is (`lang.md` 3.1).
+    pub fn without_names<T>(&mut self, body: impl FnOnce(&mut Cx) -> T) -> T {
+        self.names_off.set(self.names_off.get().saturating_add(1));
+        let made = body(self);
+        self.names_off.set(self.names_off.get().saturating_sub(1));
+        made
+    }
+
+    /// Runs `body` writing each value that a name in force stands for as
+    /// the name (`lang.md` 4.2).
+    pub fn with_names<T>(&mut self, body: impl FnOnce(&mut Cx) -> T) -> T {
+        self.names_on.set(self.names_on.get().saturating_add(1));
+        let made = body(self);
+        self.names_on.set(self.names_on.get().saturating_sub(1));
+        made
+    }
+
+    /// Writes every value out from here until [`Cx::names_back`], which
+    /// each call of this one is paired with.
+    pub fn names_away(&self) {
+        self.names_off.set(self.names_off.get().saturating_add(1));
+    }
+
+    /// Ends one [`Cx::names_away`].
+    pub fn names_back(&self) {
+        self.names_off.set(self.names_off.get().saturating_sub(1));
+    }
+
+    /// Whether a variable is a name.
+    pub fn is_name(&self, level: Lvl) -> bool {
+        self.name_of(level).is_some()
+    }
+
+    /// The variable that is a name for this very value, where one is in
+    /// force: the value it was given, or a copy that shares its parts.
+    pub fn named(&self, value: &Value) -> Option<Lvl> {
+        if self.names_off.get() > 0 {
+            return None;
+        }
+        let identity = value.identity()?;
+        let level = *self.names.by_identity.get(&identity)?;
+        let kept = self.name_of(level)?;
+        (kept.identity() == Some(identity)).then_some(level)
+    }
+
+    /// What a variable stands for where it is read through: its definition,
+    /// or the value it is a name for.
+    pub fn def_or_name(&self, level: Lvl) -> Option<&Value> {
+        match self.def(level) {
+            Some(value) => Some(value),
+            None => self.name_of(level),
+        }
+    }
+
     /// Takes the innermost local definition back off.
     pub fn pop_def(&mut self) -> bool {
         self.defs.pop().is_some()
@@ -345,6 +469,7 @@ impl Cx {
         self.ask_defs();
         SavedDefs {
             defs: self.defs.clone(),
+            names: Rc::clone(&self.names),
         }
     }
 
@@ -356,6 +481,7 @@ impl Cx {
     pub fn swap_defs(&mut self, saved: SavedDefs) -> SavedDefs {
         SavedDefs {
             defs: std::mem::replace(&mut self.defs, saved.defs),
+            names: std::mem::replace(&mut self.names, saved.names),
         }
     }
 
@@ -877,6 +1003,16 @@ fn closed_number(cx: &Cx, value: Value, depth: u32) -> Result<Option<BigUint>, C
             return Err(CoreError::TooDeep);
         }
         step = step.saturating_add(1);
+        // A name stands for a constructor the checker built over a smaller
+        // value, which would be a number already had it been closed: the
+        // walk stops there, and does not go down every name of the chain
+        // (`lang.md` 4.2).
+        if let Value::Rigid(Head::Var(level), spine) = &current
+            && spine.is_empty()
+            && cx.is_name(*level)
+        {
+            return Ok(None);
+        }
         let builtins = cx.signature.builtins();
         match force_at_with(cx, current, step, Unfolding::No)? {
             Value::Nat(number) => return Ok(Some(nat::add(&number, &layers))),
@@ -2769,7 +2905,7 @@ pub fn force_at(cx: &Cx, value: Value, depth: u32) -> Result<Value, CoreError> {
 /// constructor a branch gave its level, or the value it was bound to
 /// (`lang.md` 2.6, 2.7).
 pub fn local_value(cx: &Cx, level: Lvl, value: &Lazy, depth: u32) -> Result<Value, CoreError> {
-    match cx.def(level) {
+    match cx.def_or_name(level) {
         Some(defined) => Ok(defined.clone()),
         None => value.get(cx, depth),
     }
@@ -2842,7 +2978,7 @@ pub fn force_borrowed<'a>(
             waiting || written || unfolding == Unfolding::No
         }
         Value::Flex(meta, _) => cx.metas.lookup(*meta).is_none(),
-        Value::Rigid(Head::Var(level), _) => cx.def(*level).is_none(),
+        Value::Rigid(Head::Var(level), _) => cx.def_or_name(*level).is_none(),
         Value::Rigid(Head::Global(id), spine) => {
             cx.known_of(*id).is_none() || !matches!(spine.first(), Some(Elim::App(_)))
         }
@@ -2904,7 +3040,7 @@ fn force_loop(
                 Some(value) => current = apply_spine(cx, value, spine, step)?,
                 None => return Ok(Value::Flex(meta, spine)),
             },
-            Value::Rigid(Head::Var(level), spine) => match cx.def(level).cloned() {
+            Value::Rigid(Head::Var(level), spine) => match cx.def_or_name(level).cloned() {
                 Some(value) => current = apply_spine(cx, value, spine, step)?,
                 None => return Ok(Value::Rigid(Head::Var(level), spine)),
             },

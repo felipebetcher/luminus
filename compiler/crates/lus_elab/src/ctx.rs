@@ -743,6 +743,21 @@ pub(crate) struct Abstraction {
 /// metavariable, a level, an origin, a hole, a global) is gone after the
 /// rewind and is handed out again, so nothing made after it may be kept past
 /// the rewind.
+/// One change of the locals, kept so that a checkpoint is taken back by
+/// undoing the changes made since it, and not by a copy of every local:
+/// a statement takes a checkpoint, and a copy would cost the whole scope
+/// at each one.
+enum LocalsUndo {
+    /// A local was pushed.
+    Pushed,
+    /// The locals from `at` on were dropped, and are these.
+    Removed { at: usize, locals: Vec<Local> },
+    /// The local at `at` was changed in place, and was this.
+    Changed { at: usize, local: Box<Local> },
+    /// Every local was replaced, and these were the locals.
+    Replaced(Vec<Local>),
+}
+
 pub struct Checkpoint {
     module: ModuleId,
     statement: u32,
@@ -756,9 +771,11 @@ pub struct Checkpoint {
     /// when a cast holds them, so they are kept whole. A definition starts
     /// with none, so the copy is of one definition's equations at most.
     unifier: Unifier,
-    /// The locals, what a rebind opened, the environment, the local
-    /// definitions and the position.
+    /// What a rebind opened, the environment, the local definitions and
+    /// the position. The locals are not in it: `locals_log` takes them back.
     scope: Scope,
+    /// How many changes of the locals were logged.
+    locals_log: usize,
     rebinds: usize,
     stale: usize,
     /// How many values were kept past a rewind: one kept since stands on
@@ -1001,6 +1018,13 @@ pub struct Ctx<'s> {
     /// starts: a function captures no token, so the search looks at the
     /// locals after these (`lang.md` 2.5).
     body_first: usize,
+    /// How many locals were in scope where the trace of the `Host` was last
+    /// looked for: a token before them was named already, or needs no name
+    /// (`lang.md` 4.2).
+    trace_seen: usize,
+    /// The changes of the locals since the definition started, undone back
+    /// to where a checkpoint was taken.
+    locals_log: Vec<LocalsUndo>,
     /// True inside the body of a function, a loop or a lambda. Outside every
     /// one the term is the value of a top-level definition, which is the
     /// checker's: nothing runs there (`lang.md` 2.2).
@@ -1184,6 +1208,8 @@ impl<'s> Ctx<'s> {
             body_runs: true,
             body_tracked: false,
             body_first: 0,
+            trace_seen: 0,
+            locals_log: Vec::new(),
             in_body: false,
             type_names: BTreeMap::new(),
             token_uses: Vec::new(),
@@ -1371,6 +1397,15 @@ impl<'s> Ctx<'s> {
         Ok(eval(&self.cx, env, term)?)
     }
 
+    /// The same, with each value a name in force stands for written as the
+    /// name (`lang.md` 4.2).
+    pub fn quote_named(&mut self, value: &Value) -> Elab<TermId> {
+        let depth = self.depth;
+        Ok(self
+            .cx
+            .with_names(|cx| quote(cx, depth, value, QuoteMode::Folded))?)
+    }
+
     /// The term of a value, under the locals in scope, with every call kept as
     /// it was written.
     pub fn quote(&mut self, value: &Value) -> Elab<TermId> {
@@ -1431,7 +1466,7 @@ impl<'s> Ctx<'s> {
     /// value of the program, so it has no cell (`lang.md` 1.2 and 2.10).
     pub fn mark_erased(&mut self) {
         self.scope_edits += 1;
-        if let Some(local) = self.locals.last_mut() {
+        if let Some(local) = self.last_local_mut() {
             local.mark = Some(Mark::Erased);
         }
     }
@@ -1440,7 +1475,7 @@ impl<'s> Ctx<'s> {
     /// field of a value held at `0` (rule 5 of `lang.md` 1.3, and 2.10).
     pub fn hold_out_of_hand(&mut self) {
         self.scope_edits += 1;
-        if let Some(local) = self.locals.last_mut() {
+        if let Some(local) = self.last_local_mut() {
             local.in_program = false;
             local.in_hand = false;
         }
@@ -1450,7 +1485,7 @@ impl<'s> Ctx<'s> {
     /// (`lang.md` 2.15).
     pub fn mark_constant(&mut self, written: Value) {
         self.scope_edits += 1;
-        if let Some(local) = self.locals.last_mut() {
+        if let Some(local) = self.last_local_mut() {
             local.constant = Some(written);
         }
     }
@@ -1602,6 +1637,44 @@ impl<'s> Ctx<'s> {
         &self.locals
     }
 
+    /// The local at a place, to change in place, the change logged.
+    fn local_mut(&mut self, at: usize) -> Option<&mut Local> {
+        let old = self.locals.get(at)?.clone();
+        self.locals_log.push(LocalsUndo::Changed {
+            at,
+            local: Box::new(old),
+        });
+        self.locals.get_mut(at)
+    }
+
+    /// The innermost local, to change in place, the change logged.
+    fn last_local_mut(&mut self) -> Option<&mut Local> {
+        let at = self.locals.len().checked_sub(1)?;
+        self.local_mut(at)
+    }
+
+    /// Takes the locals back to where `mark` changes had been logged.
+    fn undo_locals(&mut self, mark: usize) {
+        while self.locals_log.len() > mark {
+            match self.locals_log.pop() {
+                Some(LocalsUndo::Pushed) => {
+                    self.locals.pop();
+                }
+                Some(LocalsUndo::Removed { at, locals }) => {
+                    self.locals.truncate(at);
+                    self.locals.extend(locals);
+                }
+                Some(LocalsUndo::Changed { at, local }) => {
+                    if let Some(slot) = self.locals.get_mut(at) {
+                        *slot = *local;
+                    }
+                }
+                Some(LocalsUndo::Replaced(locals)) => self.locals = locals,
+                None => break,
+            }
+        }
+    }
+
     /// The local at a place of the scope.
     pub fn local(&self, at: usize) -> Option<&Local> {
         self.locals.get(at)
@@ -1723,6 +1796,12 @@ impl<'s> Ctx<'s> {
     /// Says whether the body being elaborated is the body of a function
     /// that runs, and gives what was said before, which the caller puts
     /// back.
+    /// Whether the body being elaborated is one that runs and is no tracked
+    /// function, at a position that runs.
+    pub fn in_running_body(&self) -> bool {
+        self.body_runs && !self.body_tracked && self.position == Position::Runtime
+    }
+
     pub fn set_body_runs(&mut self, runs: bool) -> bool {
         std::mem::replace(&mut self.body_runs, runs)
     }
@@ -1882,7 +1961,7 @@ impl<'s> Ctx<'s> {
     /// holds a fact a hole may read (`lang.md` 3.1).
     pub fn set_anonymous(&mut self, origin: Anonymous) {
         self.scope_edits += 1;
-        if let Some(local) = self.locals.last_mut() {
+        if let Some(local) = self.last_local_mut() {
             local.anonymous = Some(origin);
         }
     }
@@ -2005,10 +2084,15 @@ impl<'s> Ctx<'s> {
             self.env = local.env_before.clone();
             self.depth = Lvl(self.env.len());
         }
-        self.locals.truncate(len);
+        let removed: Vec<Local> = self.locals.drain(len..).collect();
+        self.locals_log.push(LocalsUndo::Removed {
+            at: len,
+            locals: removed,
+        });
         self.names = None;
         self.scope_types.replace(None);
         self.cx.leave_program(self.depth);
+        self.cx.drop_names_from(self.depth);
         // A use of a local that is gone says nothing of the one that takes
         // its level next.
         let depth = self.depth;
@@ -2034,8 +2118,11 @@ impl<'s> Ctx<'s> {
         pushed: u64,
         keep: impl FnOnce(&mut crate::tokens::Kept),
     ) {
-        if let Some(local) = self.locals.get_mut(at)
-            && local.pushed == pushed
+        if self
+            .locals
+            .get(at)
+            .is_some_and(|local| local.pushed == pushed)
+            && let Some(local) = self.local_mut(at)
         {
             keep(&mut local.kept);
         }
@@ -2057,6 +2144,32 @@ impl<'s> Ctx<'s> {
         types
     }
 
+    /// A local that is a name for a value: erased, defined as the value, so
+    /// that every view of the scope reads the value, and an argument of every
+    /// meta made after it, so that a solution is written with the name
+    /// (`lang.md` 4.2).
+    pub fn push_named(&mut self, name: Name, ty: Value, value: Value) -> Lvl {
+        let level = self.push_defined(None, name, ty, value.clone());
+        self.mark_erased();
+        self.cx.set_name(level, value);
+        level
+    }
+
+    /// The scope as it stands here, but for the locals, which a checkpoint
+    /// takes back by its log.
+    fn scope_but_locals(&self) -> Scope {
+        Scope {
+            locals: Vec::new(),
+            opened: self.opened.clone(),
+            env: self.env.clone(),
+            depth: self.depth,
+            defs: self.cx.save_defs(),
+            position: self.position,
+            erased_as: self.erased_as,
+            uses: self.token_uses.clone(),
+        }
+    }
+
     /// The scope as it stands here.
     pub fn scope(&self) -> Scope {
         Scope {
@@ -2075,7 +2188,8 @@ impl<'s> Ctx<'s> {
     /// puts back.
     pub fn enter_scope(&mut self, scope: Scope) -> Scope {
         let was = self.scope();
-        self.locals = scope.locals;
+        let old = std::mem::replace(&mut self.locals, scope.locals);
+        self.locals_log.push(LocalsUndo::Replaced(old));
         self.opened = scope.opened;
         self.env = scope.env;
         self.depth = scope.depth;
@@ -2091,7 +2205,8 @@ impl<'s> Ctx<'s> {
 
     /// Drops every local. A definition starts with none.
     pub fn clear_locals(&mut self) {
-        self.locals.clear();
+        let old = std::mem::take(&mut self.locals);
+        self.locals_log.push(LocalsUndo::Replaced(old));
         self.hole_reads.clear();
         self.scope_read = None;
         self.holes_tried.clear();
@@ -2156,6 +2271,17 @@ impl<'s> Ctx<'s> {
     /// starts. The search looks at the ones after them (`lang.md` 2.5).
     pub fn body_first(&self) -> usize {
         self.body_first
+    }
+
+    /// How many locals were in scope where the trace was last looked for,
+    /// at most the locals in scope now.
+    pub fn trace_seen(&self) -> usize {
+        self.trace_seen.min(self.locals.len())
+    }
+
+    /// Notes that the trace was looked for with this many locals in scope.
+    pub fn set_trace_seen(&mut self, len: usize) {
+        self.trace_seen = len;
     }
 
     /// Says how the local at a level holds its value, for the search: as a
@@ -2712,6 +2838,7 @@ impl<'s> Ctx<'s> {
             }
         }
         self.locals.push(local);
+        self.locals_log.push(LocalsUndo::Pushed);
         self.names = None;
         self.scope_types.replace(None);
     }
@@ -2850,6 +2977,14 @@ impl<'s> Ctx<'s> {
     /// hole is an erased unknown even where the program runs, which is what
     /// lets the checker decide it and lets it stay open until it does.
     pub fn hole(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
+        // A hole is decided with every value written out (`lang.md` 3.1).
+        self.cx.names_away();
+        let made = self.hole_written(ty, origin);
+        self.cx.names_back();
+        made
+    }
+
+    fn hole_written(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
         self.hole_asked_by(ty, origin, None)
     }
 
@@ -3143,6 +3278,14 @@ impl<'s> Ctx<'s> {
     /// would cost a print of the goal and of each atom of the
     /// counterexample.
     pub fn ask_quietly(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
+        // A hole is decided with every value written out (`lang.md` 3.1).
+        self.cx.names_away();
+        let made = self.ask_quietly_written(goal, origin);
+        self.cx.names_back();
+        made
+    }
+
+    fn ask_quietly_written(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
         self.ask_as(goal, origin, true)
     }
 
@@ -3213,6 +3356,14 @@ impl<'s> Ctx<'s> {
     /// a proof in an argument the search compares, when its type is fixed
     /// (`lang.md` 3.1, "When"), and says whether any was decided.
     pub fn decide_holes_in(&mut self, value: &Value) -> Elab<bool> {
+        // A hole is decided with every value written out (`lang.md` 3.1).
+        self.cx.names_away();
+        let made = self.decide_holes_in_written(value);
+        self.cx.names_back();
+        made
+    }
+
+    fn decide_holes_in_written(&mut self, value: &Value) -> Elab<bool> {
         let depth = self.depth();
         let metas = crate::unify::mentioned_metas(&mut self.cx, depth, value)?;
         let mut decided = false;
@@ -3300,7 +3451,8 @@ impl<'s> Ctx<'s> {
                 .reporting(*reports_holes)
                 .keeping(hole_reads)
                 .searching(measures);
-            let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
+            let solved = cx
+                .without_names(|cx| crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta));
             self.enter_scope(here);
             if solved? {
                 return Ok(true);
@@ -3437,7 +3589,7 @@ impl<'s> Ctx<'s> {
             .staged(stages)
             .reading_on(binders)
             .searching(measures);
-        let answered = holes.ask(cx, levels, closed, site);
+        let answered = cx.without_names(|cx| holes.ask(cx, levels, closed, site));
         let binders = holes.take_binders();
         self.enter_scope(here);
         Ok((answered?, binders))
@@ -3648,7 +3800,14 @@ impl<'s> Ctx<'s> {
                 return Err(ElabError::Core(CoreError::BadId));
             };
             terms.push(self.add(Term::Var(ix), origin));
-            values.push(Value::var(*level));
+            // A name stands for its value, which is what the meta is applied
+            // to (`lang.md` 4.2).
+            values.push(
+                self.cx
+                    .name_of(*level)
+                    .cloned()
+                    .unwrap_or_else(|| Value::var(*level)),
+            );
         }
         let range = self.cx.store_mut().add_terms(&terms);
         let term = self
@@ -3688,7 +3847,11 @@ impl<'s> Ctx<'s> {
             // function is a rigid variable of the term too: a solution may
             // mention it (`apply(inner, k)` inside `inner`), so it is an
             // argument like any `Bound` local.
-            if with_defined && matches!(local.kind, LocalKind::Defined(_))
+            // A name is an argument too: a solution may be written with it,
+            // and the meta is applied to the value it stands for
+            // (`lang.md` 4.2).
+            let named = matches!(local.kind, LocalKind::Defined(_)) && self.cx.is_name(local.level);
+            if (with_defined || named) && matches!(local.kind, LocalKind::Defined(_))
                 || matches!(
                     local.kind,
                     LocalKind::Bound
@@ -4034,7 +4197,7 @@ impl<'s> Ctx<'s> {
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads);
-        Ok(holes.attempt(cx, levels, sites)?)
+        Ok(cx.without_names(|cx| holes.attempt(cx, levels, sites))?)
     }
 
     /// The solution a metavariable made here takes to stand for a value of
@@ -4120,7 +4283,7 @@ impl<'s> Ctx<'s> {
             .within(*hole_budget)
             .reporting(*reports_holes)
             .keeping(hole_reads);
-        let ended = unifier.decide(cx, levels, &mut holes);
+        let ended = cx.without_names(|cx| unifier.decide(cx, levels, &mut holes));
         // A hole that was not decided leaves its metavariable unsolved, so the
         // unifier answers `Unsolved` for the very hole that has a better error
         // of its own (`lang.md` section 3). The hole's error wins.
@@ -4223,7 +4386,10 @@ impl<'s> Ctx<'s> {
             }
             // A hole the core gave up on says nothing, and the error the
             // definition already has is the one reported.
-            if holes.solve(cx, levels, meta).is_err() {
+            if cx
+                .without_names(|cx| holes.solve(cx, levels, meta))
+                .is_err()
+            {
                 break;
             }
         }
@@ -4281,7 +4447,8 @@ impl<'s> Ctx<'s> {
             levels: self.levels.mark(),
             binder_types: self.hole_reads.binder_types_kept(),
             unifier: self.unifier.clone(),
-            scope: self.scope(),
+            scope: self.scope_but_locals(),
+            locals_log: self.locals_log.len(),
             rebinds: self.rebinds.len(),
             stale: self.stale.len(),
             kept_terms: self.kept_terms,
@@ -4384,6 +4551,7 @@ impl<'s> Ctx<'s> {
             binder_types,
             unifier,
             scope,
+            locals_log,
             rebinds,
             stale,
             kept_terms: _,
@@ -4458,7 +4626,7 @@ impl<'s> Ctx<'s> {
         self.hole_reads.go_back(&self.cx, rewrites, binder_types);
         self.unifier = unifier;
         let Scope {
-            locals,
+            locals: _,
             opened,
             env,
             depth,
@@ -4469,7 +4637,7 @@ impl<'s> Ctx<'s> {
         } = scope;
         self.token_uses = uses;
         self.erased_as = erased_as;
-        self.locals = locals;
+        self.undo_locals(locals_log);
         self.opened = opened;
         self.env = env;
         self.depth = depth;

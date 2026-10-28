@@ -10,7 +10,7 @@
 //! and is refused. The three are one rule; what differs between them is the
 //! data of `Held`.
 //!
-//! `main` has the type `function (host: Host) -> (host)` and no other
+//! `main` has the type `function (host: Host(.Nil)) -> (host: Host(_))` and no other
 //! (4.2). The core carries a name as a number, so the kernel is told which
 //! global is `main`, and reads the bindings in that global only: another
 //! function of that type that starts with the same bindings is refused.
@@ -115,13 +115,13 @@ fn start_of_main<S: Terms>(
     let Some(Term::Lam(telescope, mut at)) = store.term(body) else {
         return Ok(Vec::new());
     };
-    // `main` takes the `Host` and nothing else (`lang.md` 4.2).
+    // `main` takes the `Host` with nothing done and nothing else (`lang.md`
+    // 4.2).
     let Some([only]) = store.telescope(telescope) else {
         return Ok(Vec::new());
     };
     let taken = eval(kernel, &Env::new(), only.ty)?;
-    let expected = Value::new(ValueKind::Global(host, Few::new()));
-    if !conv(kernel, Lvl(0), &taken, &expected)? {
+    if !is_host_at_start(kernel, &taken, host)? {
         return Ok(Vec::new());
     }
     let mut out = Vec::new();
@@ -139,6 +139,30 @@ fn start_of_main<S: Terms>(
         at = data.body;
     }
     Ok(out)
+}
+
+/// True when `ty` is `Host(.Nil)`: the `Host` before any effect, which
+/// `main` takes (`lang.md` 4.2).
+fn is_host_at_start<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    ty: &Value,
+    host: GlobalId,
+) -> Result<bool, Refusal> {
+    let Some(nil) = kernel.signature.builtins().ctor(Known::PreludeListCtorNil) else {
+        return Ok(false);
+    };
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::Global(id, spine) = ty.kind() else {
+        return Ok(false);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(false);
+    };
+    let ([done], true) = (args.as_slice(), *id == host) else {
+        return Ok(false);
+    };
+    let done = whnf(kernel, done)?;
+    Ok(matches!(done.kind(), ValueKind::Ctor(ctor, _) if *ctor == nil))
 }
 
 /// The bindings at the start of `main` in the global `id` that bind a token
@@ -249,7 +273,7 @@ pub fn may_leave<S: Terms>(
 /// static memory: the access to the cell, to a field, to a cell or to a
 /// range of it, or the `Shell` of a record there.
 fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let ty = whnf(kernel, ty)?;
     let ValueKind::Global(former, spine) = ty.kind() else {
         return Ok(false);

@@ -85,6 +85,11 @@ pub struct Open {
     /// tuple is then the value in the cell, and the content stays `.Init`
     /// of it (`lang.md` 2.6).
     pub init: Option<(lus_core::ids::CtorId, Value)>,
+    /// For the trace of a `Host` that stays a field: `append` and the type
+    /// of the events, and the trace in scope where the `match` starts. The
+    /// field is then what the branch did, and the trace after the `match`
+    /// is `append` of it and that one (`lang.md` 2.6, 4.2).
+    pub trace: Option<(Value, Value, Value)>,
 }
 
 impl Leaving {
@@ -109,26 +114,38 @@ impl Leaving {
 
     /// The type of the token with each content that differs read from
     /// `contents`, in order.
-    pub fn with_contents(&self, contents: &[Value]) -> Value {
+    pub fn with_contents(&self, ctx: &Ctx, contents: &[Value]) -> Elab<Value> {
         let Value::Rigid(head, spine) = &self.ty else {
-            return self.ty.clone();
+            return Ok(self.ty.clone());
         };
         let [Elim::App(args)] = spine.as_slice() else {
-            return self.ty.clone();
+            return Ok(self.ty.clone());
         };
         let mut args = args.to_vec();
         for (open, content) in self.open.iter().zip(contents) {
             if let Some(slot) = args.get_mut(open.arg) {
-                *slot = match &open.init {
-                    Some((init, elem)) => Value::Ctor(
+                *slot = match (&open.init, &open.trace) {
+                    (Some((init, elem)), _) => Value::Ctor(
                         *init,
                         lus_core::value::Args::from([elem.clone(), content.clone()]),
                     ),
-                    None => content.clone(),
+                    (None, Some((append, item, before))) => lus_core::eval::apply(
+                        ctx.cx(),
+                        append.clone(),
+                        lus_core::value::Args::from([
+                            item.clone(),
+                            content.clone(),
+                            before.clone(),
+                        ]),
+                    )?,
+                    (None, None) => content.clone(),
                 };
             }
         }
-        Value::Rigid(head.clone(), Spine::one(Elim::App(args.into())))
+        Ok(Value::Rigid(
+            head.clone(),
+            Spine::one(Elim::App(args.into())),
+        ))
     }
 }
 
@@ -172,6 +189,8 @@ pub struct Probe {
     /// Whether a path ended holding a token of its own whose type names
     /// what only its branch has.
     names_a_branch: bool,
+    /// The trace of the one `Host` in scope where it starts.
+    trace: Option<Value>,
 }
 
 /// What the first walk of a `match` found.
@@ -187,6 +206,8 @@ pub struct Found {
     /// names its branch, and none after the first one ends holding a token
     /// around the `match` that a path used.
     pub quiet: bool,
+    /// The trace of the one `Host` in scope where the `match` starts.
+    pub trace: Option<Value>,
 }
 
 /// A `match` whose branches leave the same tokens.
@@ -222,7 +243,9 @@ pub fn tokens_around(ctx: &mut Ctx) -> Elab<bool> {
 /// Starts the first walk of a `match` with those branch bodies.
 pub fn start_probe(ctx: &mut Ctx, bodies: Vec<ExprId>) -> Elab<()> {
     let around = tokens::unused(ctx)?;
+    let trace = trace_of_host(ctx, &around)?;
     let probe = Probe {
+        trace,
         bodies,
         depth: ctx.depth(),
         from: ctx.token_uses_len(),
@@ -297,6 +320,7 @@ pub fn end_probe(ctx: &mut Ctx) -> Option<Found> {
         used,
         branches: probe.entered,
         quiet,
+        trace: probe.trace,
     })
 }
 
@@ -465,6 +489,7 @@ fn end_of_probed_path(ctx: &mut Ctx, at: usize) -> Elab<()> {
         return Ok(());
     };
     let (depth, from, branch) = (probe.depth, probe.from, probe.branch);
+    let trace = probe.trace.clone();
     // A token that a path holds with another content than the first path
     // left is the same token, and the content is what differs
     // (`lang.md` 2.6).
@@ -534,14 +559,19 @@ fn end_of_probed_path(ctx: &mut Ctx, at: usize) -> Elab<()> {
             continue;
         }
         // A type that names what only the branch has is no type outside
-        // it: the walk that holds the branches to this says so.
+        // it: the walk that holds the branches to this says so. A `Host`
+        // leaves at the trace the `match` started with, and what the branch
+        // did is a field of its value (`lang.md` 2.6, 4.2).
         match crate::block::settled(ctx, &token.ty, depth, 0)? {
             Some(ty) => {
                 let mut one = Leaving::of(ctx, &token, ty);
                 one.path = None;
                 left.push(one);
             }
-            None => names = true,
+            None => match host_at_start(ctx, &token, trace.as_ref(), branch)? {
+                Some(one) => left.push(one),
+                None => names = true,
+            },
         }
     }
     if let Some(Meet::Probe(probe)) = ctx.meets().get_mut(at) {
@@ -663,6 +693,7 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
                 }
                 (None, false) => Ok(None),
             };
+            let trace = trace_field(ctx, &token.ty, open, found.trace.as_ref())?;
             match made {
                 Ok(Some(content)) => {
                     contents.push(Some(content));
@@ -678,7 +709,10 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
                             init: Some((ctor, elem)),
                             ..open.clone()
                         },
-                        None => open.clone(),
+                        None => Open {
+                            trace,
+                            ..open.clone()
+                        },
                     };
                     contents.push(None);
                     fields.push(field);
@@ -708,6 +742,102 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
         token.open = open;
     }
     Ok(())
+}
+
+/// A `Host` of a branch whose trace names what only the branch has, as it
+/// leaves the `match`: at the trace the `match` started with, behind what
+/// the branch did, which is a field of the branch's value.
+fn host_at_start(
+    ctx: &mut Ctx,
+    token: &Unused,
+    before: Option<&Value>,
+    branch: usize,
+) -> Elab<Option<Leaving>> {
+    let Some(before) = before else {
+        return Ok(None);
+    };
+    let Value::Rigid(head, spine) = ctx.force(&token.ty)? else {
+        return Ok(None);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    let [left] = &**args else {
+        return Ok(None);
+    };
+    let ty = Value::Rigid(head.clone(), Spine::one(Elim::App([before.clone()].into())));
+    let Some((mut open, _)) = contents_that_differ_from(ctx, &ty, &token.ty)?
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    open.trace = trace_field(ctx, &ty, &open, Some(before))?;
+    if open.trace.is_none() {
+        return Ok(None);
+    }
+    open.left.push((branch, Some(left.clone())));
+    let mut one = Leaving::of(ctx, token, ty);
+    one.path = None;
+    one.open = vec![open];
+    Ok(Some(one))
+}
+
+/// The trace of the one `Host` among the tokens in scope, where there is
+/// one.
+fn trace_of_host(ctx: &Ctx, around: &[Unused]) -> Elab<Option<Value>> {
+    let Some(host) = ctx.cx().signature().builtins().global(Known::EffectsHost) else {
+        return Ok(None);
+    };
+    let mut found = None;
+    for token in around {
+        let ty = ctx.force(&token.ty)?;
+        let Some((global, [done])) = ty.call() else {
+            continue;
+        };
+        if global != host {
+            continue;
+        }
+        let done = done.clone();
+        if found.is_some() {
+            return Ok(None);
+        }
+        found = Some(done);
+    }
+    Ok(found)
+}
+
+/// For the trace of a `Host` that stays a field of the branch's value,
+/// `append`, the type of the events and the trace where the `match` starts:
+/// the field is what the branch did, so the trace after the `match` is
+/// still the one before it behind events (`lang.md` 2.6, 4.2).
+fn trace_field(
+    ctx: &mut Ctx,
+    ty: &Value,
+    open: &Open,
+    before: Option<&Value>,
+) -> Elab<Option<(Value, Value, Value)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(host), Some(append), Some(list), Some(before)) = (
+        builtins.global(Known::EffectsHost),
+        builtins.global(Known::PreludeAppend),
+        builtins.type_con(Known::PreludeList),
+        before,
+    ) else {
+        return Ok(None);
+    };
+    if !matches!(ctx.force(ty)?.call(), Some((global, _)) if global == host) {
+        return Ok(None);
+    }
+    let Value::TypeCon(id, args) = ctx.force(&open.ty)? else {
+        return Ok(None);
+    };
+    let ([item], true) = (&*args, id == list) else {
+        return Ok(None);
+    };
+    let global = ctx.add(lus_core::term::Term::Global(append), Origin::CHECKER);
+    let append = ctx.eval(global)?;
+    Ok(Some((append, item.clone(), before.clone())))
 }
 
 /// Where the content each branch left, and the one the first path left, is
@@ -754,6 +884,7 @@ fn init_of_each(
         left,
         mixed: open.mixed,
         init: None,
+        trace: None,
     };
     Ok(Some((init, elem, values, value)))
 }
@@ -843,43 +974,96 @@ fn add_open(known: &mut Vec<Open>, more: Vec<Open>) {
 /// (`lang.md` 2.6), each with what the token in scope has there. Empty when
 /// the path holds none that a content alone tells from it.
 fn contents_that_differ(ctx: &mut Ctx, ty: &Value) -> Elab<Vec<(Open, Value)>> {
-    let Value::Rigid(Head::Global(global), spine) = ctx.force(ty)? else {
+    let Some(former) = Former::of(ctx, ty)? else {
         return Ok(Vec::new());
     };
-    let [Elim::App(asked)] = spine.as_slice() else {
-        return Ok(Vec::new());
-    };
-    let Some(content) = ctx
-        .cx()
-        .signature()
-        .builtins()
-        .type_con(Known::PreludeContent)
-    else {
-        return Ok(Vec::new());
-    };
-    let Some(declared) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {
-        return Ok(Vec::new());
-    };
-    let declared = ctx.eval_in(&lus_core::value::Env::empty(), declared)?;
-    let Value::Pi(closure, _) = ctx.force(&declared)? else {
-        return Ok(Vec::new());
-    };
-    let binders = ctx
-        .cx()
-        .store()
-        .telescope(closure.telescope)
-        .ok_or(CoreError::BadId)?
-        .to_vec();
     let mut found: Option<Vec<(Open, Value)>> = None;
     for token in tokens::unused(ctx)? {
-        let Value::Rigid(Head::Global(other), spine) = ctx.force(&token.ty)? else {
+        let Some(open) = former.differ(ctx, &token.ty)? else {
             continue;
+        };
+        // Two tokens that a content alone tells from it say nothing.
+        if found.is_some() {
+            return Ok(Vec::new());
+        }
+        found = Some(open);
+    }
+    Ok(found.unwrap_or_default())
+}
+
+/// The contents in which a type `held` differs from `ty`, where it differs
+/// in contents alone (`lang.md` 2.6).
+fn contents_that_differ_from(ctx: &mut Ctx, ty: &Value, held: &Value) -> Elab<Vec<(Open, Value)>> {
+    let Some(former) = Former::of(ctx, ty)? else {
+        return Ok(Vec::new());
+    };
+    Ok(former.differ(ctx, held)?.unwrap_or_default())
+}
+
+/// A declared former applied to its arguments, read for the contents in
+/// which another type of it differs.
+struct Former {
+    global: lus_core::ids::GlobalId,
+    asked: Vec<Value>,
+    closure: lus_core::value::Closure,
+    binders: Vec<lus_core::term::Binder>,
+    content: lus_core::ids::TypeConId,
+    /// Whether it is the `Host`, whose trace merges as a content does
+    /// (`lang.md` 2.6, 4.2): it says what was done, never which token is
+    /// meant.
+    host: bool,
+}
+
+impl Former {
+    fn of(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Former>> {
+        let Value::Rigid(Head::Global(global), spine) = ctx.force(ty)? else {
+            return Ok(None);
+        };
+        let [Elim::App(asked)] = spine.as_slice() else {
+            return Ok(None);
+        };
+        let builtins = *ctx.cx().signature().builtins();
+        let Some(content) = builtins.type_con(Known::PreludeContent) else {
+            return Ok(None);
+        };
+        let host = builtins.global(Known::EffectsHost) == Some(global);
+        let Some(declared) = ctx.cx().signature().global(global).map(|decl| decl.ty) else {
+            return Ok(None);
+        };
+        let declared = ctx.eval_in(&lus_core::value::Env::empty(), declared)?;
+        let Value::Pi(closure, _) = ctx.force(&declared)? else {
+            return Ok(None);
+        };
+        let binders = ctx
+            .cx()
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        Ok(Some(Former {
+            global,
+            asked: asked.to_vec(),
+            closure,
+            binders,
+            content,
+            host,
+        }))
+    }
+
+    /// The contents of `held` that differ from the type, where nothing else
+    /// does.
+    fn differ(&self, ctx: &mut Ctx, held: &Value) -> Elab<Option<Vec<(Open, Value)>>> {
+        let (global, asked, closure, binders) =
+            (self.global, &self.asked, &self.closure, &self.binders);
+        let (content, host) = (self.content, self.host);
+        let Value::Rigid(Head::Global(other), spine) = ctx.force(held)? else {
+            return Ok(None);
         };
         let [Elim::App(held)] = spine.as_slice() else {
-            continue;
+            return Ok(None);
         };
         if other != global || held.len() != asked.len() || binders.len() != asked.len() {
-            continue;
+            return Ok(None);
         }
         let mut open = Vec::new();
         let mut only_contents = true;
@@ -893,7 +1077,7 @@ fn contents_that_differ(ctx: &mut Ctx, ty: &Value) -> Elab<Vec<(Open, Value)>> {
             let env = closure.env.extend(asked.iter().take(arg).cloned());
             let binder_ty = ctx.eval_in(&env, binder.ty)?;
             match ctx.force(&binder_ty)? {
-                Value::TypeCon(id, _) if id == content => open.push((
+                Value::TypeCon(id, _) if id == content || host => open.push((
                     Open {
                         arg,
                         name: binder.name,
@@ -901,6 +1085,7 @@ fn contents_that_differ(ctx: &mut Ctx, ty: &Value) -> Elab<Vec<(Open, Value)>> {
                         left: Vec::new(),
                         mixed: false,
                         init: None,
+                        trace: None,
                     },
                     other.clone(),
                 )),
@@ -908,15 +1093,10 @@ fn contents_that_differ(ctx: &mut Ctx, ty: &Value) -> Elab<Vec<(Open, Value)>> {
             }
         }
         if !only_contents || open.is_empty() {
-            continue;
+            return Ok(None);
         }
-        // Two tokens that a content alone tells from it say nothing.
-        if found.is_some() {
-            return Ok(Vec::new());
-        }
-        found = Some(open);
+        Ok(Some(open))
     }
-    Ok(found.unwrap_or_default())
 }
 
 /// Asks a token the branches leave at the end of one of them. A content
@@ -943,8 +1123,15 @@ fn ask_leaving(
         terms.push(term);
         contents.push(value);
     }
-    let asked = token.with_contents(&contents);
-    let found = match at_its_path(ctx, token, &asked, depth, origin)? {
+    let asked = token.with_contents(ctx, &contents)?;
+    // A trace is found by the search, whose step says what the branch did
+    // (`lang.md` 4.2); unification alone does not take `append` apart.
+    let traced = token.open.iter().any(|open| open.trace.is_some());
+    let here = match traced {
+        true => None,
+        false => at_its_path(ctx, token, &asked, depth, origin)?,
+    };
+    let found = match here {
         Some(term) => term,
         None => match tokens::meet(ctx, &token.text, &asked, &unknowns, origin)? {
             Met::Found(term) => term,
@@ -952,9 +1139,10 @@ fn ask_leaving(
         },
     };
     // What a branch left in the cell is read after the `match` under the
-    // scrutinee, so it names nothing that only the branch has.
-    for content in &contents {
-        if crate::block::settled(ctx, content, depth, 0)?.is_none() {
+    // scrutinee, so it names nothing that only the branch has. What a
+    // branch did is a field of its value, made inside it, and may.
+    for (content, open) in contents.iter().zip(&token.open) {
+        if open.trace.is_none() && crate::block::settled(ctx, content, depth, 0)?.is_none() {
             let here = ctx.loc(origin);
             return Err(content_names_the_branch(ctx, here, token, content));
         }

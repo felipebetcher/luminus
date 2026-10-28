@@ -829,7 +829,7 @@ pub flip = function (b: Bit) -> Bit {
         assert_eq!(none.data, vec![("expected", Data::str(expected))]);
         assert_eq!(
             MAIN_TYPE,
-            "function (host: Host) -> (host), or -> Exited, or -> Result((host: Host), Exited)"
+            "function (host: Host(.Nil)) -> (host: Host(_)), or -> Exited, or -> Result((host: Host(_)), Exited)"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

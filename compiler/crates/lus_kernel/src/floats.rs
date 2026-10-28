@@ -31,7 +31,7 @@ pub fn precision_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
 ) -> Result<Option<Precision>, Refusal> {
-    let builtins = *kernel.signature.builtins();
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
     let value = whnf(kernel, value)?;
     let ValueKind::Ctor(id, args) = value.kind() else {
         return Ok(None);

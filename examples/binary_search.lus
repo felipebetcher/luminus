@@ -146,7 +146,7 @@ pub binary_search = function (
 // The search halves [0, 9) at 4, where 4 is above 2, then [0, 4) at 2, where 2
 // is. It prints `2 is found` and `5 is not found`, and exits with 2.
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     // An array is a local with an address: it lives in the frame, and its
     // whole access is in scope from here, with no name (lang.md 2.10). Each
     // search takes all of it and gives it back, so it is whole at the `}`,

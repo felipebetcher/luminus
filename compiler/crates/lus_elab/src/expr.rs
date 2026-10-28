@@ -470,6 +470,11 @@ pub fn check_against(
             return crate::content::contents_term(ctx, &elem, term, origin);
         }
     }
+    // A function that writes its trace where one whose trace is found is
+    // asked is called under the binders asked (`lang.md` 4.2).
+    if let Some(widened) = crate::trace::widen(ctx, term, found, expected, origin)? {
+        return Ok(widened);
+    }
     let failed = match ctx.unify(origin, found, expected) {
         // The equation holds, or it waits on an unknown. One that waits may
         // still turn out to be a cast, so it is put off with the equation it

@@ -8,7 +8,7 @@
 
 (Host, puts) = std.effects;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // A string literal is the address of its bytes, and they are read through
     // the fact that nobody writes them (lang.md 2.11).
     puts(text = "hello");

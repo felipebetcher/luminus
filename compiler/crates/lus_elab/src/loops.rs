@@ -1120,7 +1120,13 @@ pub(crate) fn carried_tuple(
         if made.is_err() {
             break;
         }
-        let field = one.with_contents(&contents);
+        let field = match one.with_contents(ctx, &contents) {
+            Ok(field) => field,
+            Err(error) => {
+                made = Err(error);
+                break;
+            }
+        };
         match ctx.quote(&field).and_then(|ty| Ok((ty, one.written(ctx)?))) {
             Ok((ty, written)) => {
                 binders.push(Binder::new(one.name, ty, written, false));
