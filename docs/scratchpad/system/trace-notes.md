@@ -319,3 +319,37 @@ Still excluded:
 
 So the `Vec` body, whose items are in the content of its access, is not
 named yet.
+
+## Timings after fb3b49c1
+
+`release` build, the least CPU time (user + sys) of five runs of `lus
+check`, in s. The narrow column is the narrow naming of the section
+before, built `release` too.
+
+| body  | n    | narrow | now   |
+| ----- | ---- | ------ | ----- |
+| exact | 200  | 0.145  | 0.125 |
+| exact | 400  | 0.230  | 0.176 |
+| exact | 800  | 0.680  | 0.380 |
+| exact | 1200 | 1.412  | 0.758 |
+| count | 200  | 0.121  | 0.092 |
+| count | 400  | 0.249  | 0.177 |
+| count | 800  | 0.748  | 0.514 |
+| count | 1200 | 1.632  | 1.073 |
+| push  | 50   | 0.846  | 0.776 |
+| push  | 100  | 1.615  | 1.474 |
+| push  | 200  | 5.118  | 5.235 |
+
+The kernel is linear on `exact` and `count`, at 23 ms for 1200 events.
+Elaboration still grows faster than the body, by about 2 for 1.5 times the
+events. The `Vec` body is unchanged: its index is in the content of an
+access, which is not named.
+
+What stops the general form: the content of an `Access`. Named, it gives
+LUS9003 in `examples/slots.lus`. The memory moves (`cast_cells`,
+`at_its_index`, `around_cell`, `mend_two`, `array_move`) write terms with a
+name in them, and keep and use them where the name is not in scope. This
+holds even with the names bound outside the moves of the statement. Two
+ways out:
+- the moves write their terms with names off, as the deciders do;
+- or the moves keep no term past the scope it was written in.
