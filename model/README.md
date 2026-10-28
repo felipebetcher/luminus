@@ -426,8 +426,11 @@ tokens and any masks.
 
 ### `bytes.lus`, `device.lus`, `effects.lus`
 
-Names of `device.lus`: `Device` (`device`). Of `effects.lus`: `Host`, which
-has no reading, and `Str`, read at an access as `str_access`.
+Names of `device.lus`: `Device` (`device`). Of `effects.lus`: `Host` and
+`Blocking`, which have no reading, and `Str`, read at an access as
+`str_access`. A wait on another agent is no step of the machine, so a lemma
+of `threads.spawn` or `threads.join` holds whatever `Blocking` is, as it
+holds whatever `Host` is.
 
 `puts` and `exit` are `puts_spec` and `exit_spec` of `std/effects.v`,
 which hold whatever `Host` is: `Host` has no reading. The machine has no output, so `puts` is what it does to memory:
@@ -635,6 +638,23 @@ ends it; `close`, `socket` and `listen` touch no cell.
 | `system.read`, `recv` | call to C | | | none |
 | `system.write`, `send` | call to C | | | none |
 | `fstat`, `clock_gettime`, `nanosleep`, `accept`, `getsockname`, `poll` | call to C | | | none |
+
+### `driver.lus`
+
+The bell, the word a task waits on and another rings, behind two calls to
+C that the program links. Neither has its lemma yet, for the reason of
+`system.lus`: each calls the futex of the machine, a step the system
+takes. What each owes is what it does to the cell of the `Bell`.
+`wait_bell` loads `count` at `.Acquire` until it reads a value that is not
+zero, and stores nothing; the futex waits on the low four bytes of
+`count`. `ring_bell` adds one to `count` at `.Release` and wakes every
+waiter. Neither touches `waiter`. The `Ring` holds the access to the cell
+while a waiter loads `count`, which is why both are in C.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `wait_bell` | call to C | | | none |
+| `ring_bell` | call to C | | | none |
 
 ### `machine.lus`, `prelude.lus`
 
