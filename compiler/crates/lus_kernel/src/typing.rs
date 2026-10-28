@@ -2809,8 +2809,9 @@ pub fn binding_scale<S: Terms>(
 ///
 /// One [`crate::class::counting`] of the binder's type. For a binding of class
 /// `0` it also asks [`crate::action::is_action_call`] of the value, when the caller
-/// does not know, and, if that says no, [`may_not_end`] of the value, which walks
-/// the whole value term. Otherwise it follows the value down its projections only.
+/// does not know, and [`crate::action::calls_tracked`], and, if both say no,
+/// [`may_not_end`] of the value, which walks the whole value term. Otherwise it
+/// follows the value down its projections only.
 ///
 /// # Mirrors
 ///

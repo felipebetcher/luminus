@@ -555,6 +555,24 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
 /// the bodies of globals, a constructor applied in full or a tuple. The
 /// arguments of a constructor are the parameters of its type, then its
 /// fields.
+///
+/// # Cost
+///
+/// Follows the bodies of the globals `base` names, at most `MAX_HELD` of
+/// them, then reads one argument: constant per step.
+///
+/// # Invariants
+///
+/// Never evaluates: it reads terms as they are written.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::held_field`], the field a projection of a record
+/// reads (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// `crate::ending::facts_of`, [`projection_in`].
 pub(crate) fn held_field<S: Terms>(store: &S, signature: &Signature, base: TermId, field: u32) -> Option<TermId> {
     let mut at = base;
     for _ in 0..MAX_HELD {
@@ -584,6 +602,25 @@ pub(crate) fn held_field<S: Terms>(store: &S, signature: &Signature, base: TermI
 /// Whether the global is, through the bodies of globals, a constructor or a
 /// tuple that holds in a field the name of a definition that may not end, or
 /// of another such record (`lang.md` 2.8).
+///
+/// # Cost
+///
+/// Follows the bodies of globals to the record, then reads each field once,
+/// and each field that is a record again, at most `MAX_HELD` deep. Nothing
+/// is kept: every caller pays it for every global it asks about.
+///
+/// # Invariants
+///
+/// Reads `table` as it stands, and writes nothing.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::holds_may_not_end`], a record that holds what may
+/// not end (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// `crate::ending::endless`, `crate::ending::check_entry`, [`held_argument`].
 pub(crate) fn holds_endless<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -622,6 +659,20 @@ pub(crate) fn holds_endless<S: Terms>(
 
 /// Whether the head of a call is a type former: a `type`, or a global whose
 /// declared type ends in a sort.
+///
+/// # Cost
+///
+/// Walks the `Pi`s of the declared type of a global head, at most
+/// `MAX_HELD` of them.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::forms_a_type`], the heads whose arguments are
+/// read for their identity (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// `crate::ending::facts_of`, `crate::typing::app_type`.
 pub(crate) fn forms_a_type<S: Terms>(store: &S, signature: &Signature, head: TermId) -> bool {
     match store.term(head) {
         Some(Term::TypeCon(_)) => true,
@@ -649,6 +700,14 @@ const MAX_HELD: u32 = 64;
 /// True where a mention of the global `id` would let what may not end run
 /// where it must end: a definition that may not end, or a record that holds
 /// one (`lang.md` 2.8).
+///
+/// # Cost
+///
+/// One read of the table and one [`holds_endless`].
+///
+/// # Called by
+///
+/// [`mention_in`], [`projection_in`], [`held_name`].
 fn endless<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     entry(&kernel.info.may_not_end, id)
         || holds_endless(kernel.store, kernel.signature, &kernel.info.may_not_end, id, 0)
@@ -960,13 +1019,16 @@ fn declaration_rules<'a, S: Terms>(kernel: &'a Kernel<'a, S>, top: TermId) -> Ru
 /// A mention of the global `id` where typing stands, at `at`. In an erased
 /// position, and in a tracked function, it must not be a definition that may
 /// not end (`lang.md` 2.8): such a definition is never erased, so it cannot
-/// stand for a proof, and a tracked function ends. A
+/// stand for a proof, and a tracked function ends. Nor may it be a record
+/// that holds one, which what takes it may project. A
 /// binding of one is never `0` for the same reason, and its value is typed at
 /// the binding's mark, so it is caught here too.
 ///
 /// # Cost
 ///
-/// Constant time: the position and the table of what may not end are read.
+/// The position and the table of what may not end are read; where the
+/// position must end, [`holds_endless`] follows the record `id` may be, at
+/// most `MAX_HELD` deep.
 ///
 /// # Mirrors
 ///
@@ -993,6 +1055,20 @@ pub fn mention_in<S: Terms>(
 /// or a record that holds one (`lang.md` 2.8). True when `base` is a global
 /// whose fields are known: the projection reads that field and nothing of
 /// the rest, so the base is no mention.
+///
+/// # Cost
+///
+/// One [`held_field`], and where the position must end and the field is a
+/// global, one [`holds_endless`].
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::term_may_not_end_at`], a projection of a field
+/// that may not end in a position that has to end (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// `crate::typing::proj_type`.
 pub fn projection_in<S: Terms>(
     kernel: &Kernel<'_, S>,
     cx: &Context,
@@ -1015,6 +1091,14 @@ pub fn projection_in<S: Terms>(
 /// True when the global given as a field of a constructor may skip the
 /// check of a mention: a name held in a field runs nothing, the name of a
 /// definition that may not end included (`lang.md` 2.8).
+///
+/// # Cost
+///
+/// One read of the table and one [`holds_endless`].
+///
+/// # Called by
+///
+/// `crate::typing::app_type`.
 pub fn held_name<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     endless(kernel, id)
 }
@@ -1023,6 +1107,14 @@ pub fn held_name<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
 /// mention: a record that holds what may not end, given to a constructor or
 /// a type former, which hold or read its identity, or to a key of a call
 /// that runs, which is the instance the callee is built for (`lang.md` 2.8).
+///
+/// # Cost
+///
+/// One read of the table and one [`holds_endless`].
+///
+/// # Called by
+///
+/// `crate::typing::app_type`.
 pub fn held_argument<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     !entry(&kernel.info.may_not_end, id)
         && holds_endless(kernel.store, kernel.signature, &kernel.info.may_not_end, id, 0)

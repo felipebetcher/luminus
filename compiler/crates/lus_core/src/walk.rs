@@ -440,9 +440,10 @@ impl<'a, R: Rules> Walk<'a, R> {
     }
 
     /// A `match` that does not reduce: each of its branches. Met again on
-    /// all the same terms it is the type being read and adds nothing; on
-    /// other terms it is another type, read again up to the limit, as a
-    /// `type` is (`lang.md` 3.6).
+    /// all the same terms it is the type being read and adds nothing, and so
+    /// does one met again on a piece of what it takes apart; on other terms
+    /// it is another type, read again up to the limit, as a `type` is
+    /// (`lang.md` 3.6).
     fn branches(
         &mut self,
         id: MatchId,
@@ -489,6 +490,25 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// what it gives on the whole, by induction on the value taken apart, so
     /// it adds nothing, as a `type` met again at the same parameters does
     /// (`lang.md` 3.6).
+    ///
+    /// # Cost
+    ///
+    /// One conversion per term the `match` closes over, and one more where
+    /// the two differ.
+    ///
+    /// # Invariants
+    ///
+    /// Answers yes only where `whole` takes apart a variable bound at or above
+    /// `opened`, so a `match` on a value from outside the walk is read again.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::formation::on_a_piece`, a `match` met again on a piece of
+    /// what it takes apart (`lang.md` 3.6).
+    ///
+    /// # Called by
+    ///
+    /// `crate::walk::Walk::branches`.
     fn on_a_piece(&mut self, held: &Value, opened: Lvl, whole: &Value, rec: u32) -> Result<bool, CoreError> {
         let stuck = |value: &Value| match value {
             Value::Rigid(Head::Var(lvl), spine) => match spine.as_slice() {

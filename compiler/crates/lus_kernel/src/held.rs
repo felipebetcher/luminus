@@ -259,6 +259,19 @@ fn is_access<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
 }
 
 /// True when `ty` is `Blocking` of `effects.lus`.
+///
+/// # Cost
+///
+/// One [`whnf`] of the type.
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::is_first_root`, which takes a `Blocking`
+/// as a token `main` may leave (`lang.md` 4.2).
+///
+/// # Called by
+///
+/// [`Held::is_bound_type`], [`may_leave`].
 fn is_blocking<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
     let Some(blocking) = kernel.signature.builtins().global(Known::EffectsBlocking) else {
         return Ok(false);

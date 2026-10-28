@@ -283,7 +283,17 @@ pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
 }
 
 /// Every global a term mentions, and whether it holds an `unbounded` loop.
-/// The walk keeps its own stack, so a deep term is no deep recursion.
+/// The walk keeps its own stack, so a deep term is no deep recursion. A name
+/// given as a field of a constructor or a tuple is held, and no mention
+/// (`lang.md` 2.8).
+///
+/// # Cost
+///
+/// Walks the term once, and each node a second time to tell its held fields.
+///
+/// # Called by
+///
+/// `crate::check::closed::Table::pending`.
 fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
     let store = cx.store();
     let mut found = Vec::new();

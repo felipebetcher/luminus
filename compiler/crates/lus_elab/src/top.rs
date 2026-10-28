@@ -1571,6 +1571,14 @@ fn declare_first_root(ctx: &mut Ctx, mask: GlobalId) {
 /// declared `Blocking`. As the `Mask` above, no name of a program reaches
 /// it: it is bound around the body of `main`, and nowhere else (`lang.md`
 /// 4.2).
+///
+/// # Cost
+///
+/// Two terms and one global, once per run.
+///
+/// # Called by
+///
+/// [`note_known`].
 fn declare_first_blocking(ctx: &mut Ctx, blocking: GlobalId) {
     let ty = ctx.add(Term::Global(blocking), Origin::CHECKER);
     let name = ctx.made_name("Blocking");

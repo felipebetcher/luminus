@@ -838,6 +838,22 @@ pub(crate) fn is_action_call<S: Terms>(
 /// True when `term` is a call of a tracked function. Such a call is no term
 /// whatever its type, and counts its tokens (rule 6 of `lang.md` 1.3): a
 /// binding of it is in code even where its callee is no action.
+///
+/// # Cost
+///
+/// One look at the head. For a global, [`class::kind_of_global`]; for any
+/// other head, one [`typing::type_of`], one [`whnf`] and one
+/// [`class::kind_of_function`].
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::app`, which counts the arguments of a call
+/// of a tracked function at the classes of its binders (rule 6 of `lang.md`
+/// 1.3).
+///
+/// # Called by
+///
+/// `crate::typing::let_body`, [`typing::binding_scale_in`].
 pub(crate) fn calls_tracked<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

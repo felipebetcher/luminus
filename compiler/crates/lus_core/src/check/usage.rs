@@ -1266,6 +1266,11 @@ impl<'a> Walk<'a> {
     /// the telescope opened on the arguments (`lang.md` 1.3, rule 2). A
     /// `loop` is a `Fix` applied where it is written, so its first values are
     /// the arguments of such a call (`lang.md` 2.14).
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::action::calls_tracked`, a call of a tracked function counts
+    /// its tokens (rule 6 of `lang.md` 1.3).
     fn app(
         &mut self,
         term: TermId,

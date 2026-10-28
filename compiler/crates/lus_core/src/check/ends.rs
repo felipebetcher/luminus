@@ -154,7 +154,9 @@ pub fn term_may_not_end(
 /// Walks the term once in written order, reading each node with [`children`]
 /// and stopping at the first hit. Nothing is memoized: a shared subterm is
 /// walked once for every path that reaches it. Recursion is bounded by
-/// `MAX_DEPTH`.
+/// `MAX_DEPTH`. Each global met is also asked [`holds_may_not_end`], each
+/// projection [`held_field`], and each call's head [`forms_a_type`]: each
+/// of those follows bodies of globals, at most `MAX_HELD` deep.
 ///
 /// # Invariants
 ///
@@ -166,6 +168,8 @@ pub fn term_may_not_end(
 /// not end in a position that has to end (`lang.md` 2.8).
 /// `lus_kernel::ending::loop_in` checks this again: an unbounded loop in a
 /// position that has to end (`lang.md` 2.8).
+/// `lus_kernel::ending::projection_in` checks this again: a projection of a
+/// field that may not end, where it has to end (`lang.md` 2.8).
 ///
 /// # Called by
 ///
@@ -313,6 +317,24 @@ fn may_not_end_here(store: &TermStore, info: &CheckInfo, node: Term) -> Result<b
 /// The term held at the field `field` of `base`, where `base` is, through
 /// the bodies of globals, a constructor applied in full or a tuple. The
 /// arguments of a constructor are the parameters of its type, then its fields.
+///
+/// # Cost
+///
+/// Follows the bodies of the globals `base` names, at most `MAX_HELD` of
+/// them, then reads one argument: constant per step.
+///
+/// # Invariants
+///
+/// Never evaluates: it reads terms as they are written.
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::held_field`, the field a projection of a record
+/// reads (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// [`term_may_not_end_at`].
 pub fn held_field(store: &TermStore, signature: &Signature, base: TermId, field: u32) -> Option<TermId> {
     let mut at = base;
     for _ in 0..MAX_HELD {
@@ -342,6 +364,25 @@ pub fn held_field(store: &TermStore, signature: &Signature, base: TermId, field:
 /// Whether the global is, through the bodies of globals, a constructor or a
 /// tuple that holds in a field the name of a definition that may not end, or
 /// of another such record.
+///
+/// # Cost
+///
+/// Follows the bodies of globals to the record, then reads each field once,
+/// and each field that is a record again, at most `MAX_HELD` deep. Nothing
+/// is kept: every caller pays it for every global it asks about.
+///
+/// # Invariants
+///
+/// Reads the table of what may not end as it stands, and writes nothing.
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::holds_endless`, a record that holds what may not end
+/// (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// [`term_may_not_end_at`], `crate::check::usage::Walk::app`.
 pub fn holds_may_not_end(store: &TermStore, signature: &Signature, info: &CheckInfo, id: GlobalId) -> bool {
     holds_at(store, signature, info, id, 0)
 }
@@ -378,6 +419,20 @@ fn holds_at(store: &TermStore, signature: &Signature, info: &CheckInfo, id: Glob
 
 /// Whether the head of a call is a type former: a `type`, or a global whose
 /// declared type ends in a sort.
+///
+/// # Cost
+///
+/// Walks the `Pi`s of the declared type of a global head, at most
+/// `MAX_HELD` of them.
+///
+/// # Mirrors
+///
+/// `lus_kernel::ending::forms_a_type`, the heads whose arguments are read
+/// for their identity (`lang.md` 2.8).
+///
+/// # Called by
+///
+/// [`term_may_not_end_at`].
 pub fn forms_a_type(store: &TermStore, signature: &Signature, head: TermId) -> bool {
     match store.term(head) {
         Some(Term::TypeCon(_)) => true,

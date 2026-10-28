@@ -123,6 +123,14 @@ pub(crate) struct Walk<'f> {
 
 /// The variable a `match` that does not reduce takes apart, when it is a
 /// variable with nothing applied, and the environment of the `match`.
+///
+/// # Cost
+///
+/// Constant: one look at the value and its spine.
+///
+/// # Called by
+///
+/// `crate::formation::on_a_piece`.
 fn stuck_on_variable(value: &Value) -> Option<(Lvl, MatchId, Env)> {
     let ValueKind::Var(lvl, spine) = value.kind() else {
         return None;
@@ -141,6 +149,25 @@ fn stuck_on_variable(value: &Value) -> Option<(Lvl, MatchId, Env)> {
 /// list: what it gives there is what it gives on the whole, by induction on
 /// the value taken apart, so it is `Self` and adds nothing, as a `type` met
 /// again at the same parameters does (`lang.md` 3.6).
+///
+/// # Cost
+///
+/// One [`conv`] per term the `match` closes over, and one more where the two
+/// differ.
+///
+/// # Invariants
+///
+/// Answers yes only where `key` takes apart a variable bound at or above
+/// `opened`, so a `match` on a value from outside the walk is read again.
+///
+/// # Mirrors
+///
+/// `lus_core::walk::Walk::on_a_piece`, a `match` met again on a piece of what
+/// it takes apart (`lang.md` 3.6).
+///
+/// # Called by
+///
+/// `crate::formation::Walk::again`.
 fn on_a_piece<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -360,8 +387,9 @@ impl<'f> Walk<'f> {
     }
 
     /// Reads what `key`, of head `head`, gives by `read`, unless `key` is
-    /// being read already and converts with what it is now: then it is
-    /// `Self`, and adds nothing.
+    /// being read already and converts with what it is now, or is a `match`
+    /// read already met again on a piece of what it takes apart
+    /// ([`on_a_piece`]): then it is `Self`, and adds nothing.
     fn again<S: Terms>(
         &mut self,
         kernel: &mut Kernel<'_, S>,
