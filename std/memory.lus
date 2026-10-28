@@ -721,16 +721,19 @@ pub extern move_array: function (
 
 // ---- Allocators ------------------------------------------------------------
 // An allocator is a record of the functions that give cells and take them
-// back, over two formers it chooses (lang.md 4.7). `State` is its state, a
-// token that each operation takes and gives back. `Owned(at, part)` is the
+// back (lang.md 4.7). It chooses the type of its instances and three formers
+// over an instance: `State(inst)`, what a program holds to reach it, a value
+// that each operation takes and gives back; `Owned(inst, at, part)`, the
 // right to free the cell at `at` that it gave, at a part, which the one who
-// writes the allocator declares beside the record. A function that allocates
-// takes the instance as a key, `A: const Allocator`, so every call through it
-// is direct, and its state as a token, `state: A.State`, which is found at the
-// call.
+// writes the allocator declares beside the record; and `Fits(T)`, what it
+// asks of the type of a cell. A function that allocates takes the record as
+// a key, `A: const Allocator`, so every call through it is direct. A call
+// leaves out a state that is a token, as malloc's Heap is, and writes one
+// that is a value.
 //
 // The five that allocate and free have the types of the externs above, with
-// `State` in the place of Heap and `Owned` in the place of Alloc. `split`,
+// `State(inst)` in the place of Heap and `Owned(inst, ...)` in the place of
+// Alloc. `split`,
 // `join` and `leak` are the moves of `split_alloc`, `join_alloc` and `leak`
 // over `Owned`. The token is the record's, so only that record takes it back:
 // the `Owned` of two records are two formers, and the token of one does not
