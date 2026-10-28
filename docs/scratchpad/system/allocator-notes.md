@@ -141,58 +141,80 @@ In one file the checker opens `Mine` to reach the `Alloc` inside it. So a
 token that holds another keeps its constructor private, and memory.lus
 says so.
 
-## Rules that got in the way of a Vec over any allocator
+## Rules that got in the way of a Vec over any allocator, and how each was closed
 
-None of these appeared with `Alloc(at, id)`, a declared former that the
-checker knows by name. Each appears with `A.Owned(...)`, a former of an
-instance that is not known.
+Each appeared with `A.Owned(...)`, a former of an instance not known,
+where `Alloc(at, id)` had been a former the checker knows by name. All
+four are closed in the compiler, and vec.lus has its old signatures:
+`get` reads at any part, `lend` takes `plain: NoMask(T)` and `objective:
+Objective(T)` only, and `A` is erased wherever a function only reads or
+writes the vector.
 
-1. **A read below part 1 (LUS4019).**
-   - The refusal: `access asks a field of vector, whose access is below
-     part 1: the content holds a token, which has no part`, at
-     `vector.buf[index]` in `get`.
-   - The cause: the cut gives each token at a scaled part only for
-     `Access`, `Alloc`, `Device`, `Stake` and `Seen` (lang.md 2.10;
-     `lus_core::check::tokens` `scaled`, kernel `forms::scaled`).
-   - What was done: `get` takes the whole access.
-   - The fix that keeps shared reads: a rule that the `Owned` of an
-     `Allocator` has a part, its last argument, with the record's `split`
-     and `join` as its moves. It would go in core, elab and kernel, and in
-     3.7 for `Splits`.
-2. **Depth (LUS3006).**
-   - The refusal: `Rest(...) reaches A.Owned(Array(T, nat(cap)), buf, 1),
-     in the field shell.self.alloc, whose bound a field gives`.
-   - The cause: `depth(A.Owned(...))` is an atom, and one at a binder inside
-     the type is never below a level (3.6).
-   - What was done: `lend` takes `shallow: Lt(depth(Rest(...)),
-     .Succ(depth(T)))` and `plain: NoMask(Rest(...))`, and passes them to
-     `trade.make`. A call decides both at its `A`. `Rest` became `pub`, since
-     it is in `lend`'s signature.
-   - The alternative: a rule that the token of an allocator reaches nothing,
-     backed by a `NoMask` law in the record.
-3. **Objective (LUS4028).**
-   - `lend`'s lambda captures `held`, whose field `A.Owned(...)` is not
-     known to be objective.
-   - What was done: `lend` takes `owned: function (U: Type, at: Ref(U),
-     part: Part) -> Objective(A.Owned(at, part))`, decided at the call.
-4. **A layout of an erased instance (LUS6002, backend).**
-   - The refusal: `Vec(_, A) has no layout here: it is stuck on
-     #51.Owned(...)`, in `get`, `push`, `clear` and `lend`.
-   - The cause: the backend folds every variable of the scope into one
-     placeholder of unknown class, so `A.Owned(...)` counts as `1` and is
-     asked for a layout (`lus_backend` `lower/types.rs`, `lower/erase.rs`
-     `open_with`).
-   - What was done: every function of vec.lus takes `A` as a key. Calls find
-     it from the type of the Vec, as `grow` did before. It costs one copy of
-     each function per allocator and nothing at runtime.
-   - The alternative: keep the types of the folded variables, so that a
-     projection's sort gives its class (rule 2 of 1.3). A former ending in
-     `tracked Type` has no bytes at any instance (1.3: membership of `c
-     Type` is by class).
-   - lang.md 4.7 says "A function that mentions `A` only in types takes it
-     erased". That no longer holds for a function that reads the Vec's
-     fields.
-5. **Two checkers read a fact on a whole type apart.**
+1. **A layout of an erased instance (LUS6002, backend)** — `04f91caf`.
+   - The backend folds the erased variables of a scope into one placeholder
+     of no type, so `A.Owned(buf, 1)` was of unknown class and asked for a
+     layout.
+   - Now the fields of a constructor are also read under the parameters of
+     their type as it declares them (`lus_backend::lower::erase`,
+     `open_ctor_fields`, `declared_classes`). A field whose class is not
+     known at the arguments takes its declared class when that is `tracked`
+     or `0`: membership of `c Type` is by class, at every argument (1.3).
+   - Fixture: `build/an_allocator_with_a_token_of_its_own` reads a Vec with
+     `A` erased in `get`, `push` and `clear` (LUS6002 without the change).
+2. **Depth (LUS3006)** — `e6b7617f`.
+   - A law in the record, `shallow: function (T, at, part) ->
+     Lt(depth(Owned(at, part)), .Succ(depth(T)))`, which a left-out hole
+     decides at each instance by the walk of 3.6.
+   - The compiler change: the depth walk reads a fact in scope
+     `Le(depth(P), depth(Q))` or `Lt(depth(P), .Succ(depth(Q)))`, or a
+     function type ending in one. Where `P` matches a part nothing computes,
+     the part reaches what `Q` reaches. A fact whose bound is no `depth(Q)`
+     stays a fact of 3.1 only. The decided term holds each fact the walk
+     used, and the kernel reads them from the rule
+     (`lus_core::check::nosize::depth_bound_by`, `lus_core::depth::bounded`,
+     `lus_kernel::formation::bound_by`).
+   - The law could not be `Le(depth(Owned(at, part)), depth(T))` proved by
+     3.1. By 3.6, `depth(Alloc(T, …))` with `T` a variable is an atom of its
+     own, since a part of it is computed by nothing. The kernel reads it so;
+     the core read it as `depth(T)`, which is disagreement 7 below.
+3. **NoMask and Objective (LUS4025, LUS4028)** — `e6b7617f`, library only.
+   - Laws in the record: `plain: function (T, at, part, plain: NoMask(T)) ->
+     NoMask(Owned(at, part))` and `objective: function (T, at, part) ->
+     Objective(Owned(at, part))`.
+   - `plain` takes `NoMask(T)` as a premise. An `Alloc` of a cell of `T`
+     mentions `T` (a declared former reaches its type parameters), so no
+     instance could prove it for every `T`.
+   - A fact's binders are solved by matching, so a premise is never
+     discharged there. `lend` builds the fact it needs as a local lambda,
+     `function (n, at, part) -> NoMask(A.Owned(at, part))` over
+     `Array(T, n)`, which calls the law with `NoMask(T)` in scope.
+   - Both matchers had no case for an array type, so a fact on `A.Owned(
+     Array(T, n), at, part)` did not cover a block. Added in
+     `lus_core::check::nosize::Matcher::pattern` and
+     `lus_kernel::formation::fit_heads`.
+4. **A read below part 1 (LUS4019)** — `0f342097`.
+   - The token of an allocator, `A.Owned(T, at, part)` with `A` of type
+     `memory.Allocator`, has a part, its last argument. The cut scales it as
+     it scales an `Alloc`, and `Splits` holds of it
+     (`lus_core::check::tokens::allocator_token` and `At::scaled`,
+     `lus_core::check::nosize::Parts::leaf`,
+     `lus_kernel::forms::allocator_token` and `scaled`, and the `Splits`
+     arm of `lus_kernel::formation::Walk::open`).
+   - What makes it sound is the record's `split` and `join`, which every
+     instance gives at their types. A token whose part says nothing, such as
+     `Whole(at)` ignoring `part`, cannot have a `split` of that type, since
+     it is used once.
+   - `Owned` is found by its place in the record, field 1 after `State`,
+     with `Known::MemoryAllocator` for the type. The core does not know
+     names.
+   - Fixtures: the allocator program reads its Vec through two halves of
+     the access (`memory.split_part`, two `vec.get`, `join_part`).
+     `check/fail/an_allocator_without_a_split_of_its_token`: no `split` is
+     LUS2002, and a `split` that keeps the token whole is LUS2001.
+
+### Disagreements of the two checkers found on the way, not fixed
+
+5. **A fact on a whole type.**
    - Found with `kept: Objective(Vec(T = T, A = A))` as a parameter of
      `lend`. The core accepts it and the kernel refuses (LUS7001).
    - The core settles a fact `J(X)` at every node of its walk
@@ -209,7 +231,40 @@ instance that is not known.
          0
      };
      ```
-6. **Fixed: a fact on a former reached through a projection** (`be4fbc8b`).
+6. **A call whose argument holds the token of a record at a concrete
+   instance.** The kernel refuses (LUS7001, "the type of this term is not the
+   type its place asks for"). The base kernel `d72bff75` refuses it too:
+   ```
+   Kit = * type { Kit(Gate: function (n: Nat) -> tracked Type) };
+   Open = tracked type (n: Nat) { Open };
+   kit: Kit = .Kit(Gate = Open);
+   Held = type (items: Nat, K: Kit = kit) { Held(n: u64, m: u64, gate: K.Gate(nat(n))) };
+   last = function (K: 0 Kit, at: Ref(Held(K = K)), held: 0 Held(K = K), read: Access(at, held))
+       -> (m: u64, read) { (m = at.m) };
+   main = function (host: Host) -> (host) {
+       box: Held(3) = .Held(n = 3, m = 9, gate = .Open);
+       (m) = last(at = box.ref);
+       .Held(gate = .Open) = box;
+   };
+   ```
+   With `gate: Open(nat(n))` it checks. A `Vec` of `kept` does not meet it,
+   since `main` never builds one: `vec.new` does, generically.
+7. **`depth(P)` in a goal of 3.1, where a part of `P` is an atom.**
+   - The core reads `depth(Alloc(at, heap, part))`, with `T` a variable, as
+     `depth(T)`. The kernel reads it as an atom of its own, as lang.md 3.6
+     says ("A part of `P` that nothing computes … leave `depth(P)` an
+     atom").
+   - So `law: function (T, at, part) -> Le(depth(Alloc(at, heap, part)),
+     depth(T)) = _;` is accepted by the core and refused by the kernel
+     (LUS7001, "the checker read 1 unknowns and the kernel 2"). The core is
+     the one to fix.
+8. **A `0` written on the binding of a lambda that calls a law.**
+   `owned_plain: 0 function (n, at, part) -> NoMask(A.Owned(at, part)) =
+   function (at, part) { A.plain(at, part, _) };` in `lend` is accepted by
+   the core and refused by the kernel ("a class written on a type does not
+   fit the type"). With no class written, both accept it.
+
+- **Fixed before: a fact on a former reached through a projection** (`be4fbc8b`).
    - `lus_kernel::formation::spine_pairs` paired spines of applications
      only. So `function (n: Nat) -> Objective(K.Gate(n))` never fitted
      `K.Gate(1)`, and the kernel refused what the core accepted.
@@ -225,11 +280,9 @@ instance that is not known.
   that fill it". In rule 4's list, "`A.alloc(T = Node)` with `A: const
   Allocator(id)`" becomes "with `A: const Allocator`".
 - **1.x, the example of `vec.get`** (the block around "T, id, A, held, read,
-  in_bounds and solid are left out"):
-  - drop `id: Region,`;
-  - `A: 0 Allocator(id)` becomes `A: const Allocator`;
-  - `read: Access(vector, held, part = _)` becomes `read: Access(vector, held)`;
-  - the comment reads "T, A, held, read, in_bounds and solid are left out".
+  in_bounds and solid are left out"): drop `id: Region,`; `A: 0
+  Allocator(id)` becomes `A: 0 Allocator`; the comment reads "T, A, held,
+  read, in_bounds and solid are left out".
 - **2.3, defaults** ("`Vec` declares `id: Region, A: Allocator(id) =
   memory.malloc`"): "`Vec` declares `A: Allocator = memory.malloc`
   (section 4.7), so `Vec(items)` takes `malloc`, and a `Vec` of another
@@ -285,34 +338,70 @@ instance that is not known.
     memory.malloc)` with `alloc: A.Owned(buf, 1)`.
   - "which is another type by its `id`. `id` is implicit, found from the
     type of `A`." becomes "which is another type by its token".
-  - The sentence "A function that mentions `A` only in types takes it
-    erased, `A: 0 Allocator(id)` … `clear`, `lend`" is replaced by:
-    > A function of `vec.lus` takes `A` as a key, found from the type of its
-    > vector, even where it only reads or writes the vector. The field
-    > `A.Owned(buf, 1)` of an erased `A` does not reduce, and a layout does
-    > not depend on an erased value (section 5). A key is compiled once per
-    > allocator and costs nothing at runtime. A function that calls through
-    > `A` takes its state as a token too: `new`, `grow`, `free`.
+  - "A function that mentions `A` only in types takes it erased, `A: 0
+    Allocator(id)`" becomes "`A: 0 Allocator`", and "`A: const
+    Allocator(id)`" becomes "`A: const Allocator`". The rest stands.
   - `new`'s block: drop `id: Region,` and write `A: const Allocator =
     memory.malloc`. The comment reads "`A` is `malloc`, and the `Heap` in
     scope is found".
-- **4.9, `lend`'s block**:
-  - drop `id: Region,`; `A: 0 Allocator(id)` becomes `A: const Allocator`;
-  - add the three parameters `shallow`, `plain: NoMask(Rest(…))` and
-    `owned`, as vec.lus has them;
-  - one sentence: "The token of `A` is not known in `lend`, so the depth,
-    the `NoMask` and the `Objective` that the trade owes of what it keeps
-    are parameters, which a call decides at its `A` (sections 3.6, 3.8,
-    4.8)."
+- **4.9, `lend`'s block**: drop `id: Region,`; `A: 0 Allocator(id)`
+  becomes `A: 0 Allocator`. After the block, one sentence: "`lend` binds
+  the laws `plain`, `objective` and `shallow` of `A` in its body: they say
+  of the right to free the block what the trade owes of what it keeps
+  (sections 3.6, 3.8, 4.8)."
+- **4.7, the laws of the record.** After the record's code block:
+  > `plain`, `objective` and `shallow` are laws on the token, as `trans`
+  > and `total` are laws of `Ord`: it mentions no `Mask` where the type of
+  > its cell mentions none, it is objective, and it reaches no more than the
+  > type of its cell (sections 3.6, 3.8, 4.8). An instance leaves them out,
+  > and a hole decides each at its token. A generic function that holds the
+  > token where a judgment is asked binds them, and they are facts in scope.
+  >
+  > The token of an allocator has a part, its last argument, and the
+  > record's `split` and `join` are its moves. So a cut below part 1 gives it
+  > at its part scaled, as it gives an `Alloc`, and `Splits` holds of it
+  > (sections 2.10, 3.7). A token whose part says nothing has no `split` of
+  > that type, so no instance of such a token is written.
+- **2.10, the cut by field below part 1**: the list "an `Access`, an
+  `Alloc`, a `Device`, a `Stake` or a `Seen` at its own part scaled" adds
+  "or the token of an allocator, `A.Owned(T, at, part)` with `A` an
+  `Allocator` (section 4.7)".
+- **3.7, `Splits`**: the first item adds "and the token of an allocator,
+  `A.Owned(T, at, part)`, whose `split` and `join` are in its record
+  (section 4.7)".
+- **3.6, depth**: after "a type variable, an application of a variable and
+  a call that does not reduce reach `depth` of themselves", add:
+  > unless a fact in scope bounds them: `Le(depth(P), depth(Q))`,
+  > `Lt(depth(P), .Succ(depth(Q)))`, or a function type that ends in one.
+  > Where `P` is that part at an instance that matching finds, as for a fact
+  > of 3.7, the part reaches what `Q` reaches there. A fact whose bound is
+  > not a `depth(Q)` is a fact of 3.1 and bounds no part. The decided term
+  > of the hole holds each fact that bounded a part.
+
+  Rationale: a generic function whose content holds a former of an
+  instance, `A.Owned(…)`, cannot name that part at the level it is asked
+  at, since the part stands under the fields of the type. A fact of
+  function form reaches it there, as the facts of 3.7 and 3.8 do. Rejected:
+  reading a `NoMask` fact as depth 0, since a `Trade` mentions no `Mask` and
+  reaches its bound; and a parameter `shallow` on each such function, which
+  every caller pays for.
+- **1.3 or section 5, layout**: one sentence where the layout reads the
+  class of a field:
+  > A field whose type is not known at the arguments, where it waits on an
+  > erased value, has the class it has under the parameters of its type as
+  > they are declared, where that class is `tracked` or `0`: such a type is
+  > a member of `tracked Type` or `0 Type` at every argument, so it has no
+  > byte at any. `A.Owned(buf, 1)` with `A` erased is such a field.
 - **The table of modules** (the `memory.lus` row): "`Region`, `heap`,
   `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc`"
   becomes "`Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator`, its
   one instance `malloc` and its token `HeapAlloc`".
-- **3, "The `decided` term"**: no change of text for the kernel fix. The
+- **3, "The `decided` term"**: no change of text for the kernel fixes. The
   sentence "It is read at the instance that matching its result against the
-  part of the type that is asked finds" already covers a former reached
-  through a projection. Point 5 above asks which parts are "asked": every
-  node, as the core reads it, or the leaves only, as the kernel does.
+  part of the type that is asked finds" covers a former reached through a
+  projection and an array type at its length. Disagreement 5 above asks which
+  parts are "asked": every node, as the core reads it, or the leaves only,
+  as the kernel does.
 
 ## rationale.md entry, for 4.7
 
@@ -341,14 +430,11 @@ instance that is not known.
     allocator's token outside the language.
   - Two extern tokens for malloc and C. They trust more than one former
     over a closed `Region`.
-- What it costs, each written in vec.lus at its place:
-  - The cut below part 1, `depth`, `Objective`, `NoMask` and the backend's
-    layout know the library's tokens by name, and not `A.Owned`.
-  - So `get` reads through the whole access.
-  - `lend` takes the trade's facts as parameters.
-  - Every function of vec.lus takes `A` as a key.
-  - The rules that would lift these are in "Rules that got in the way"
-    above, and are not decided.
+- What it costs: the checkers and the backend knew the library's tokens by
+  name, and now know the token of an allocator by its record. That is four
+  rules (the layout of a field of an erased instance, the part of the
+  token, the depth fact, the laws), each in "Rules that got in the way"
+  above. vec.lus keeps its signatures.
 
 ## Tests run, each one filter
 
