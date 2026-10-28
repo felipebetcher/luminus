@@ -304,7 +304,7 @@ b1(v10: i8):
 b2():
     v13 = fieldaddr v0, TaskCell, 2
     call std_ddriver_dwake__event(v13)
-    call std_dinline_dfinish_d20(v0)
+    call std_dinline_dfinish_d21(v0)
     return v10, v2
 b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
     v14 = slot Result_held
@@ -325,7 +325,7 @@ b4():
     v26 = callsymbol memmove(v5, v19, v25)
     jump b1(v15)
 b5():
-    call std_dinline_dpark_d22(v2, v0, v3)
+    call std_dinline_dpark_d23(v2, v0, v3)
     return v15, v2
 }
 
@@ -354,7 +354,7 @@ b1(v10: i8):
 b2():
     v13 = fieldaddr v0, TaskCell_1, 2
     call std_ddriver_dwake__event(v13)
-    call std_dinline_dfinish_d23(v0)
+    call std_dinline_dfinish_d24(v0)
     return v10, v2
 b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
     v14 = slot Result_held
@@ -375,7 +375,7 @@ b4():
     v26 = callsymbol memmove(v5, v19, v25)
     jump b1(v15)
 b5():
-    call std_dinline_dpark_d24(v2, v0, v3)
+    call std_dinline_dpark_d25(v2, v0, v3)
     return v15, v2
 }
 
@@ -394,77 +394,82 @@ b1():
     v4 = load v1 : Wake_tag
     switch v4 { Start => b4, Replied => b5 }
 b2():
-    v12 = load v1 : Wake_tag
-    switch v12 { Start => b6, Replied => b7 }
+    v11 = load v1 : Wake_tag
+    switch v11 { Start => b6, Replied => b7 }
 b3():
-    v32 = load v1 : Wake_tag
-    switch v32 { Start => b11, Replied => b12 }
+    v30 = load v1 : Wake_tag
+    switch v30 { Start => b11, Replied => b12 }
 b4():
-    v5 = fieldaddr v0, TaskCell, 0
-    v6 = make naps_x23_Frame.Await1()
-    store v5, v6
-    v7 = const 0
-    v8 = const 1000000
-    v9 = make Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Sleep(v7, v8)
-    v10 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.One(v9)
-    v11 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Wait(v10)
-    return v11
+    v5 = const 0
+    v6 = const 1000000
+    v7 = call std_ddriver_dsleep_d19(v5, v6)
+    v8 = fieldaddr v0, TaskCell, 0
+    v9 = make naps_x23_Frame.Await1()
+    store v8, v9
+    v10 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Wait(v7)
+    return v10
 b5():
     unreachable
 b6():
     unreachable
 b7():
-    v13 = const 8
-    v14 = elemaddr inbounds v1, byte, v13
-    v15 = const 0
-    v16 = elemaddr inbounds v14, byte, v15
-    v17 = const 0
-    v18 = elemaddr inbounds v16, byte, v17
-    v19 = load v18 : Result_Stopped_Error_i32
-    switch v19 { Ok => b8, Error => b9 }
+    v12 = const 8
+    v13 = elemaddr inbounds v1, byte, v12
+    v14 = const 0
+    v15 = elemaddr inbounds v13, byte, v14
+    v16 = const 0
+    v17 = elemaddr inbounds v15, byte, v16
+    v18 = load v17 : Result_Stopped_Error_i32
+    switch v18 { Ok => b8, Error => b9 }
 b8():
-    v21 = string s4
-    v22 = callsymbol puts(v21)
+    v20 = string s4
+    v21 = callsymbol puts(v20)
     jump b10()
-b9(v20: Stopped_Error_i32):
-    v23 = string s5
-    v24 = callsymbol puts(v23)
+b9(v19: Stopped_Error_i32):
+    v22 = string s5
+    v23 = callsymbol puts(v22)
     jump b10()
 b10():
-    v25 = fieldaddr v0, TaskCell, 0
-    v26 = make naps_x23_Frame.Await2()
-    store v25, v26
-    v27 = const 0
-    v28 = const 1000000
-    v29 = make Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Sleep(v27, v28)
-    v30 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.One(v29)
-    v31 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Wait(v30)
-    return v31
+    v24 = const 0
+    v25 = const 1000000
+    v26 = call std_ddriver_dsleep_d19(v24, v25)
+    v27 = fieldaddr v0, TaskCell, 0
+    v28 = make naps_x23_Frame.Await2()
+    store v27, v28
+    v29 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Wait(v26)
+    return v29
 b11():
     unreachable
 b12():
-    v33 = const 8
-    v34 = elemaddr inbounds v1, byte, v33
+    v31 = const 8
+    v32 = elemaddr inbounds v1, byte, v31
+    v33 = const 0
+    v34 = elemaddr inbounds v32, byte, v33
     v35 = const 0
     v36 = elemaddr inbounds v34, byte, v35
-    v37 = const 0
-    v38 = elemaddr inbounds v36, byte, v37
-    v39 = load v38 : Result_Stopped_Error_i32
-    switch v39 { Ok => b13, Error => b14 }
+    v37 = load v36 : Result_Stopped_Error_i32
+    switch v37 { Ok => b13, Error => b14 }
 b13():
-    v41 = string s6
+    v39 = string s6
+    v40 = callsymbol puts(v39)
+    jump b15()
+b14(v38: Stopped_Error_i32):
+    v41 = string s7
     v42 = callsymbol puts(v41)
     jump b15()
-b14(v40: Stopped_Error_i32):
-    v43 = string s7
-    v44 = callsymbol puts(v43)
-    jump b15()
 b15():
-    v45 = fieldaddr v0, TaskCell, 1
-    v46 = const 2
-    store v45, v46
-    v47 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Done()
-    return v47
+    v43 = fieldaddr v0, TaskCell, 1
+    v44 = const 2
+    store v43, v44
+    v45 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Done()
+    return v45
+}
+
+function std_ddriver_dsleep_d19(v0: i64, v1: i64) -> (Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr) total {
+b0(v0: i64, v1: i64):
+    v2 = make Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Sleep(v0, v1)
+    v3 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.One(v2)
+    return v3
 }
 
 function std_ddriver_dwake__event(v0: ptr nonnull) -> () {
@@ -473,7 +478,7 @@ b0(v0: ptr):
     return
 }
 
-function std_dinline_dfinish_d20(v0: ptr nonnull) -> () total {
+function std_dinline_dfinish_d21(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     return
 }
@@ -491,7 +496,7 @@ b0(v0: i8, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr
     return v0
 }
 
-function std_dinline_dpark_d22(v0: ptr nonnull, v1: ptr noalias readonly nonnull, v2: code) -> () total {
+function std_dinline_dpark_d23(v0: ptr nonnull, v1: ptr noalias readonly nonnull, v2: code) -> () total {
 b0(v0: ptr, v1: ptr, v2: code):
     unreachable
 }
@@ -639,12 +644,12 @@ b26():
     return v86
 }
 
-function std_dinline_dfinish_d23(v0: ptr nonnull) -> () total {
+function std_dinline_dfinish_d24(v0: ptr nonnull) -> () total {
 b0(v0: ptr):
     return
 }
 
-function std_dinline_dpark_d24(v0: ptr nonnull, v1: ptr noalias readonly nonnull, v2: code) -> () total {
+function std_dinline_dpark_d25(v0: ptr nonnull, v1: ptr noalias readonly nonnull, v2: code) -> () total {
 b0(v0: ptr, v1: ptr, v2: code):
     unreachable
 }
@@ -718,7 +723,7 @@ b1(v2: i32, v3: ptr, v4: i64):
     v12 = const i32 4294967295
     v13 = call std_dsystem_dwait__readable(v2, v12)
     v14 = call std_dsystem_dread__bytes(v2, v3, v4)
-    v15 = call std_dinline_dfailed_d32(v14)
+    v15 = call std_dinline_dfailed_d33(v14)
     v16 = slot Answer_held
     v17 = const 0
     v18 = elemaddr inbounds v16, byte, v17
@@ -730,7 +735,7 @@ b2(v5: i32, v6: ptr, v7: i64):
     v21 = const i32 4294967295
     v22 = call std_dsystem_dwait__writable(v5, v21)
     v23 = call std_dsystem_dwrite__bytes(v5, v6, v7)
-    v24 = call std_dinline_dfailed_d35(v23)
+    v24 = call std_dinline_dfailed_d36(v23)
     v25 = slot Answer_held
     v26 = const 0
     v27 = elemaddr inbounds v25, byte, v26
@@ -742,7 +747,7 @@ b3(v8: i32):
     v30 = const i32 4294967295
     v31 = call std_dsystem_dwait__readable(v8, v30)
     v32 = call std_dsystem_daccept__connection(v8)
-    v33 = call std_dinline_dfailed_d37(v32)
+    v33 = call std_dinline_dfailed_d38(v32)
     v34 = slot Answer_held
     v35 = const 0
     v36 = elemaddr inbounds v34, byte, v35
@@ -887,7 +892,7 @@ b5(v9: i64):
     return v12
 }
 
-function std_dinline_dfailed_d32(v0: Result_i64_Error_i32) -> (Result_i64_Stopped_Error_i32) total {
+function std_dinline_dfailed_d33(v0: Result_i64_Error_i32) -> (Result_i64_Stopped_Error_i32) total {
 b0(v0: Result_i64_Error_i32):
     switch v0 { Ok => b1, Error => b2 }
 b1(v1: i64):
@@ -928,7 +933,7 @@ b5(v9: i64):
     return v12
 }
 
-function std_dinline_dfailed_d35(v0: Result_i64_Error_i32) -> (Result_i64_Stopped_Error_i32) total {
+function std_dinline_dfailed_d36(v0: Result_i64_Error_i32) -> (Result_i64_Stopped_Error_i32) total {
 b0(v0: Result_i64_Error_i32):
     switch v0 { Ok => b1, Error => b2 }
 b1(v1: i64):
@@ -991,7 +996,7 @@ b4(v33: Error_i32):
     return v35
 }
 
-function std_dinline_dfailed_d37(v0: Result_i32_i32_i16_Error_i32) -> (Result_i32_i32_i16_Stopped_Error_i32) total {
+function std_dinline_dfailed_d38(v0: Result_i32_i32_i16_Error_i32) -> (Result_i32_i32_i16_Stopped_Error_i32) total {
 b0(v0: Result_i32_i32_i16_Error_i32):
     switch v0 { Ok => b1, Error => b2 }
 b1(v1: i32, v2: i32, v3: i16):

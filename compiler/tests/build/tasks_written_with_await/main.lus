@@ -20,12 +20,12 @@ long: Duration = .Duration(seconds = 0, nanoseconds = 2000000);
 // ---- Sleeping twice ---------------------------------------------------------
 
 naps = async function () -> u64 {
-    .One(answer = .Sleep(result = slept)) = await .One(leaf = .Sleep(duration = short));
+    .One(answer = .Sleep(result = slept)) = await driver.sleep(duration = short);
     match slept {
         .Ok { puts(text = "slept once"); }
         .Error { puts(text = "the first sleep failed"); }
     };
-    .One(answer = .Sleep(result = again)) = await .One(leaf = .Sleep(duration = short));
+    .One(answer = .Sleep(result = again)) = await driver.sleep(duration = short);
     match again {
         .Ok { puts(text = "slept twice"); }
         .Error { puts(text = "the second sleep failed"); }

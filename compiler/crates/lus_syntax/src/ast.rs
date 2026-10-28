@@ -435,14 +435,18 @@ pub const MACHINE_NAMES: &[&str] = &[
 
 impl MachinePart {
     /// The numbered names of [`MACHINE_NAMES`]: `Await1` for the state after
-    /// the first `await`, `reply#0` for the reply to the first, and `f#0`
-    /// for the first field the checker names, each to `MACHINE_LIMIT`.
+    /// the first `await`, `reply#0` for the reply to the first, `f#0` for
+    /// the first field the checker names, and `asked#0`, `want#0` and
+    /// `same#0` for a request a call builds, each to `MACHINE_LIMIT`.
     pub fn numbered() -> impl Iterator<Item = String> {
         (0..MACHINE_LIMIT).flat_map(|at| {
             [
                 format!("Await{}", at + 1),
                 format!("reply#{at}"),
                 format!("f#{at}"),
+                format!("asked#{at}"),
+                format!("want#{at}"),
+                format!("same#{at}"),
             ]
         })
     }

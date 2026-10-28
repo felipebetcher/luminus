@@ -226,6 +226,20 @@ pub Reply = type (Later: function (kept: 0 Leaf) -> Type, want: Request(Later)) 
     pub Cancel(kept: 0 Leaf, rest: 0 Later(kept), answer: Answer(kept)): Self(cancel(kept, rest, Later = Later)),
 };
 
+// A request a function builds is the function's result, a new value that
+// only its type speaks of (lang.md 1.3, rule 6): each of these gives the
+// request and the equation to the request it is, which `await` reads, so
+// that the reply names what was asked (lang.md 2.6).
+pub sleep = function (Later: function (kept: 0 Leaf) -> 1 Type, duration: Duration)
+    -> (want: Request(Later), same: Eq(want, .One(leaf = .Sleep(duration)))) {
+    (want = .One(leaf = .Sleep(duration)), same = .Refl)
+};
+
+pub pause = function (Later: function (kept: 0 Leaf) -> 1 Type)
+    -> (want: Request(Later), same: Eq(want, .One(leaf = .Pause))) {
+    (want = .One(leaf = .Pause), same = .Refl)
+};
+
 // The reply of a leaf that was not performed: `.Cancelled`, and its tokens as
 // they came. A read leaves the buffer as it was, and no byte came.
 pub cancelled = function (leaf: Leaf) -> (reply: Answer(leaf)) {

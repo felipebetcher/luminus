@@ -1075,13 +1075,13 @@ impl<'a> Gen<'a> {
         self.span = self.src.expr_span(node);
         // The marker holds nothing the checker reads: the request is read
         // where the call that answers it stands.
+        let value = self.request_value(at, request, out)?;
         let nothing = self.expr(Expr::Type);
         let marker = self.expr(Expr::Await(nothing));
         if let Some((_, marks)) = self.plain.as_mut() {
             marks.insert(marker, at);
         }
         out.push(self.expr_stmt(marker));
-        let value = self.copy_expr(request)?;
         let perform = self.name(PERFORM);
         let arg = self.arg(Some("want"), value);
         let call = self.call(perform, &[arg]);
@@ -1111,6 +1111,59 @@ impl<'a> Gen<'a> {
         };
         out.push(self.let_stmt(pat, None, call, None));
         self.name_of(reply)
+    }
+
+    /// The request of the `await` numbered `at`, as the call that answers it
+    /// takes it. A constructor written out is the request itself. A call
+    /// that builds one is an action, whose result is a new value only its
+    /// type speaks of (rule 6 of `lang.md` 1.3): it gives the request and an
+    /// equation to the request it built, and the equation is taken apart
+    /// here, so that the reply names what was asked (`lang.md` 2.6):
+    ///
+    /// ```text
+    /// asked#k: (want: std.driver.Request(Later#), same: Eq(want, _)) = e;
+    /// (want = want#k, same = same#k) = asked#k;
+    /// .Refl = same#k;
+    /// ```
+    fn request_value(
+        &mut self,
+        at: usize,
+        request: ExprId,
+        out: &mut Vec<StmtId>,
+    ) -> Result<ExprId, Misplaced> {
+        let built_by_a_call = match *self.src.expr(request) {
+            Expr::Call { head, .. } => !matches!(self.src.expr(head), Expr::Ctor(_)),
+            _ => false,
+        };
+        let value = self.copy_expr(request)?;
+        if !built_by_a_call {
+            return Ok(value);
+        }
+        let asked = self.sym(&format!("asked#{at}"));
+        let want = self.sym(&format!("want#{at}"));
+        let same = self.sym(&format!("same#{at}"));
+        let request_type = self.request_type();
+        let want_binder = self.binder("want", request_type);
+        let eq = self.name("Eq");
+        let want_name = self.name("want");
+        let hole = self.expr(Expr::Hole);
+        let args = [self.arg(None, want_name), self.arg(None, hole)];
+        let eq = self.call(eq, &args);
+        let same_binder = self.binder("same", eq);
+        let ty = self.tuple_type(&[want_binder, same_binder]);
+        let pat = self.pat_name(asked);
+        out.push(self.let_stmt(pat, Some(ty), value, None));
+        let want_pat = self.pat_name(want);
+        let same_pat = self.pat_name(same);
+        let want_label = self.sym("want");
+        let same_label = self.sym("same");
+        let pat = self.pat_tuple(&[(Some(want_label), want_pat), (Some(same_label), same_pat)]);
+        let asked_name = self.name_of(asked);
+        out.push(self.let_stmt(pat, None, asked_name, None));
+        let refl = self.pat_ctor("Refl", &[]);
+        let same_name = self.name_of(same);
+        out.push(self.let_stmt(refl, None, same_name, None));
+        Ok(self.name_of(want))
     }
 
     /// `std.driver.Request(Later#)`.
@@ -2263,6 +2316,10 @@ impl Lowering<'_, '_, '_, '_> {
         };
         let span = self.tree.span;
         self.tree.span = self.tree.src.expr_span(node);
+        let value = self
+            .tree
+            .request_value(at, request, out)
+            .map_err(|Misplaced(at)| misplaced(self.ctx, at))?;
         // What the request names of what the driver keeps: each held behind
         // the function the driver's `hold` gives, with its equation in scope.
         let mut held = Vec::new();
@@ -2292,7 +2349,6 @@ impl Lowering<'_, '_, '_, '_> {
         let at_cell = self.tree.name("at#");
         let target = self.tree.field(at_cell, "state");
         out.push(self.tree.write(target, state));
-        let value = self.copy_expr(request)?;
         let arg = self.tree.arg(Some("want"), value);
         let wait = self.tree.ctor("Wait");
         let next = self.tree.call(wait, &[arg]);
@@ -2488,6 +2544,7 @@ impl Lowering<'_, '_, '_, '_> {
                 "an `await` whose request the plain function does not hand up",
             ));
         };
+        let (want, want_level) = self.through_equation(&seen, at, want, want_level);
         let excluded = |local: &SeenLocal| {
             local.sym.is_some_and(|sym| {
                 let text = self.tree.interner.get(sym);
@@ -2684,6 +2741,31 @@ impl Lowering<'_, '_, '_, '_> {
             want,
             want_level,
         })
+    }
+
+    /// The request of the `await` numbered `at`, read as the other side of
+    /// the equation `same#k` where a call built it: the call gave the request
+    /// with the request it is (`lang.md` 1.3, 2.6). Any other request is read
+    /// as the call that answers it takes it.
+    fn through_equation(&self, seen: &Seen, at: usize, want: TermId, depth: u32) -> (TermId, u32) {
+        let store = self.ctx.cx().store();
+        let same = self.tree.sym(&format!("same#{at}"));
+        let found = seen
+            .locals
+            .iter()
+            .rev()
+            .find(|(_, local)| local.sym == Some(same));
+        // The checker wrote its type, `Eq(want, _)`: the hole is the request.
+        let Some((level, local)) = found else {
+            return (want, depth);
+        };
+        let Some(Term::App(_, args)) = store.term(local.ty) else {
+            return (want, depth);
+        };
+        match store.terms(args) {
+            [_, _, other] => (*other, *level),
+            _ => (want, depth),
+        }
     }
 
     /// The levels a term names, under `depth` binders, read through the
