@@ -904,6 +904,21 @@ impl TermStore {
         Some(delta)
     }
 
+    /// How many nodes, entries of term lists and binders `roots` reach: what
+    /// of the store a later reader can still read.
+    ///
+    /// # Cost
+    ///
+    /// One walk of what the roots reach, each part once, into a scratch
+    /// delta that is dropped.
+    pub fn reached_counts(&self, roots: &Roots) -> (u32, u32, u32) {
+        let mut delta = StoreDelta::default();
+        self.reach(roots, &mut Reached::default(), &mut delta);
+        let entries: usize = delta.lists.iter().map(Vec::len).sum();
+        let binders: usize = delta.binders.iter().map(Vec::len).sum();
+        (count(delta.nodes.len()), count(entries), count(binders))
+    }
+
     /// Puts in `delta` every node, term list and run of binders that
     /// `roots` reach and `reached` does not hold yet, and notes them there.
     fn reach(&self, roots: &Roots, reached: &mut Reached, delta: &mut StoreDelta) {

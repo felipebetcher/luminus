@@ -760,6 +760,11 @@ impl MetaStore {
     pub fn count(&self) -> u32 {
         count(self.metas.len())
     }
+
+    /// How many nodes the tree of scopes holds.
+    pub fn scope_count(&self) -> u32 {
+        count(self.scopes.len())
+    }
 }
 
 /// The type of a meta as a closed type: the `Pi` over the binders of its
