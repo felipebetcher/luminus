@@ -774,6 +774,9 @@ pub Allocator = * type {
             right: Owned(at, q),
         ) -> (alloc: Owned(at, part_sum(p, q))),
         leak: tracked function (T: Type, at: Ref(T), part: Part, alloc: Owned(at, part)),
+        plain: function (T: Type, at: Ref(T), part: Part, plain: NoMask(T)) -> NoMask(Owned(at, part)),
+        objective: function (T: Type, at: Ref(T), part: Part) -> Objective(Owned(at, part)),
+        shallow: function (T: Type, at: Ref(T), part: Part) -> Lt(depth(Owned(at, part)), .Succ(depth(T))),
     ),
 };
 

@@ -392,7 +392,15 @@ pub fn covers(
     rec: u32,
 ) -> Result<bool, CoreError> {
     let former = cx.signature().builtins().global(Known::PreludeNoSize);
-    Ok(matched(cx, levels, depth, former, (hypothesis, ty), rec)?.is_some())
+    Ok(matched(
+        cx,
+        levels,
+        depth,
+        Subject::Of(former),
+        (hypothesis, ty),
+        rec,
+    )?
+    .is_some())
 }
 
 /// The same for the judgment `former` of one parameter read off a type:
@@ -415,7 +423,15 @@ pub fn covers_with(
     (hypothesis, ty): (&Value, &Value),
     rec: u32,
 ) -> Result<bool, CoreError> {
-    Ok(matched(cx, levels, depth, former, (hypothesis, ty), rec)?.is_some())
+    Ok(matched(
+        cx,
+        levels,
+        depth,
+        Subject::Of(former),
+        (hypothesis, ty),
+        rec,
+    )?
+    .is_some())
 }
 
 /// The proof that `ty` has no size which a hypothesis `proof` of type
@@ -439,7 +455,8 @@ pub fn covered_by(
     ty: &Value,
 ) -> Result<Option<Value>, CoreError> {
     let former = cx.signature().builtins().global(Known::PreludeNoSize);
-    let Some((arities, solutions)) = matched(cx, levels, depth, former, (hypothesis, ty), 0)?
+    let Some((arities, solutions)) =
+        matched(cx, levels, depth, Subject::Of(former), (hypothesis, ty), 0)?
     else {
         return Ok(None);
     };
@@ -476,7 +493,7 @@ fn matched(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     depth: Lvl,
-    former: Option<GlobalId>,
+    former: Subject,
     (hypothesis, ty): (&Value, &Value),
     rec: u32,
 ) -> Result<Option<Matched>, CoreError> {
@@ -520,7 +537,10 @@ fn matched(
     };
     // The matcher only proposes. What is believed is that the hypothesis at
     // those arguments gives the type, by conversion.
-    let Some(instance) = instance(cx, former, hypothesis, &opened.arities, &solutions, rec)? else {
+    let Some(instance) = instance(cx, hypothesis, &opened.arities, &solutions, rec)? else {
+        return Ok(None);
+    };
+    let Some(instance) = subject_of(cx, former, &instance, rec)? else {
         return Ok(None);
     };
     let same = equal(cx, levels, depth, ty, &instance, rec)?;
@@ -573,7 +593,7 @@ pub fn is_fact_of(
 ) -> Result<bool, CoreError> {
     // A closed type is read inside a branch too: its binders are opened
     // past every local a branch defined (`lang.md` 2.6).
-    Ok(open_hypothesis(cx, cx.past_defs(), former, ty, rec)?.is_some())
+    Ok(open_hypothesis(cx, cx.past_defs(), Subject::Of(former), ty, rec)?.is_some())
 }
 
 /// A hypothesis with its parameters opened: the level of the first unknown,
@@ -595,7 +615,7 @@ struct OpenHypothesis {
 fn open_hypothesis(
     cx: &Cx,
     depth: Lvl,
-    former: Option<GlobalId>,
+    former: Subject,
     hypothesis: &Value,
     rec: u32,
 ) -> Result<Option<OpenHypothesis>, CoreError> {
@@ -607,7 +627,7 @@ fn open_hypothesis(
         let at = rec.saturating_add(step);
         // A judgment that is a definition, as `NoSize` is, is read where it
         // is written.
-        if let Some(subject) = argument_of(cx, former, &value, at)? {
+        if let Some(subject) = subject_of(cx, former, &value, at)? {
             return Ok(Some(OpenHypothesis {
                 base: base.unwrap_or(depth),
                 arities,
@@ -636,7 +656,7 @@ fn open_hypothesis(
                 next = Lvl(next.0.saturating_add(arity));
             }
             other => {
-                let subject = argument_of(cx, former, &other, at)?;
+                let subject = subject_of(cx, former, &other, at)?;
                 return Ok(subject.map(|subject| OpenHypothesis {
                     base: base.unwrap_or(depth),
                     arities,
@@ -649,10 +669,9 @@ fn open_hypothesis(
 }
 
 /// The hypothesis at the arguments the matcher found: each parameter list
-/// closed with its share of them, down to the type its `NoSize` names.
+/// closed with its share of them, down to the fact it ends in.
 fn instance(
     cx: &Cx,
-    former: Option<GlobalId>,
     hypothesis: &Value,
     arities: &[u32],
     solutions: &[Value],
@@ -674,7 +693,138 @@ fn instance(
         value = close_body(cx, &closure, now, rec)?;
         rest = later;
     }
-    argument_of(cx, former, &value, rec)
+    Ok(Some(value))
+}
+
+/// What a fact speaks of: the `X` of a judgment `former(X)`, or the `P` of
+/// a bound on a depth, `Le(depth(P), e)` or `Lt(depth(P), .Succ(e))`
+/// (`lang.md` 3.6).
+#[derive(Clone, Copy)]
+enum Subject {
+    /// A judgment of one parameter read off a type.
+    Of(Option<GlobalId>),
+    /// A bound on the depth of a type.
+    DepthAtMost,
+}
+
+/// The subject of a fact as `subject` reads it, or `None` when the fact is
+/// of another form.
+fn subject_of(
+    cx: &Cx,
+    subject: Subject,
+    value: &Value,
+    rec: u32,
+) -> Result<Option<Value>, CoreError> {
+    match subject {
+        Subject::Of(former) => argument_of(cx, former, value, rec),
+        Subject::DepthAtMost => Ok(depth_at_most(cx, value, rec)?.map(|(of, _)| of)),
+    }
+}
+
+/// `P` and `e` when `value` is `Le(depth(P), e)` or `Lt(depth(P), .Succ(e))`.
+fn depth_at_most(cx: &Cx, value: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
+    let builtins = cx.signature().builtins();
+    let (Some(le), Some(depth)) = (
+        builtins.type_con(Known::PreludeLe),
+        builtins.global(Known::PreludeDepth),
+    ) else {
+        return Ok(None);
+    };
+    let Value::TypeCon(id, args) = force_at(cx, value.clone(), rec)? else {
+        return Ok(None);
+    };
+    let [left, bound] = args.as_ref() else {
+        return Ok(None);
+    };
+    if id != le {
+        return Ok(None);
+    }
+    let of_depth = |cx: &Cx, value: &Value| -> Result<Option<Value>, CoreError> {
+        Ok(match force_at(cx, value.clone(), rec)? {
+            Value::Rigid(Head::Global(id), spine) if id == depth => match spine.as_slice() {
+                [Elim::App(of)] if of.len() == 1 => of.first().cloned(),
+                _ => None,
+            },
+            _ => None,
+        })
+    };
+    if let Some(of) = of_depth(cx, left)? {
+        return Ok(Some((of, bound.clone())));
+    }
+    // `Lt(depth(P), .Succ(e))` is `Le(.Succ(depth(P)), .Succ(e))`: the goal
+    // form of a depth (`lang.md` 3.6), which says `P` reaches no more than `e`.
+    let (Some(left), Some(bound)) = (succ_of(cx, left, rec)?, succ_of(cx, bound, rec)?) else {
+        return Ok(None);
+    };
+    Ok(of_depth(cx, &left)?.map(|of| (of, bound)))
+}
+
+/// `n` when `value` is `.Succ(n)`, a constructor or a number above zero.
+fn succ_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
+    let forced = force_at(cx, value.clone(), rec)?;
+    let Some(found) = as_constructor(cx, &forced) else {
+        return Ok(None);
+    };
+    if Some(found.ctor) != cx.signature().builtins().ctor(Known::PreludeNatCtorSucc) {
+        return Ok(None);
+    }
+    Ok(found.fields.first().cloned())
+}
+
+/// The bound that a fact `Le(depth(P), e)`, or a function type that ends in
+/// one, gives the depth of `ty`: `e` at the instance where `P` is `ty`
+/// (`lang.md` 3.6). `None` when the fact is of another form or does not
+/// cover `ty`.
+///
+/// # Cost
+///
+/// One [`matched`], which see, and one more closing of the parameter lists
+/// of the fact at the arguments found.
+///
+/// # Mirrors
+///
+/// `lus_kernel::formation::bound_by` reads such a fact again where the
+/// depth walk meets a part nothing computes.
+///
+/// # Called by
+///
+/// `crate::depth::bounded`, for the depth walk.
+pub fn depth_bound_by(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    depth: Lvl,
+    (hypothesis, ty): (&Value, &Value),
+    rec: u32,
+) -> Result<Option<Value>, CoreError> {
+    let Some((arities, solutions)) = matched(
+        cx,
+        levels,
+        depth,
+        Subject::DepthAtMost,
+        (hypothesis, ty),
+        rec,
+    )?
+    else {
+        return Ok(None);
+    };
+    let Some(instance) = instance(cx, hypothesis, &arities, &solutions, rec)? else {
+        return Ok(None);
+    };
+    Ok(depth_at_most(cx, &instance, rec)?.map(|(_, bound)| bound))
+}
+
+/// Whether a type is a fact on a depth: `Le(depth(P), e)`, or a function
+/// type whose result is one (`lang.md` 3.6).
+///
+/// # Cost
+///
+/// As [`is_fact_of`]: one opening of its parameter lists.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::depth_hole`.
+pub fn is_depth_fact(cx: &Cx, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+    Ok(open_hypothesis(cx, cx.past_defs(), Subject::DepthAtMost, ty, rec)?.is_some())
 }
 
 /// The proof of `NoSize(ty)` where the size of `ty` computes to `0`:
@@ -810,6 +960,12 @@ impl Matcher {
                     return Ok(false);
                 }
                 self.all(cx, levels, first, second, rec)
+            }
+            // An array type, at its element and its length.
+            (Value::Array(one), Value::Array(other)) => {
+                let first = [one.0.clone(), one.1.clone()];
+                let second = [other.0.clone(), other.1.clone()];
+                self.all(cx, levels, &first, &second, rec)
             }
             // A closed number counts as `zero` or `succ` of the one before it
             // (`lang.md` 2.11), so `succ(p)` peels one off a literal.

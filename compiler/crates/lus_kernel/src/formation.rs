@@ -21,6 +21,7 @@
 //! (3.6), which is a refusal.
 
 use lus_core::store::Terms;
+use num_bigint::BigUint;
 use std::collections::BTreeMap;
 
 use lus_core::check::Kind;
@@ -75,8 +76,9 @@ pub(crate) enum Judgment<'f> {
     /// binder chosen at compile time: a key, a `Type` binder or a binder of
     /// a family of types (2.15).
     NoChoice,
-    /// `depth` (3.6).
-    Depth,
+    /// `depth` (3.6), with the facts on a depth the hole reads: each
+    /// `Le(depth(P), e)` or a function type that ends in one.
+    Depth(&'f [Value]),
     /// `NoMask` (4.8), with the facts the hole reads.
     NoMask(&'f [Value]),
     /// That a field of a `type` stores no mask (4.8, LUS4025): the walk of
@@ -318,7 +320,7 @@ impl<'f> Walk<'f> {
             // thread, and not in the program (`lang.md` 2.10).
             ValueKind::Frame(_) => Ok(matches!(
                 self.judgment,
-                Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice | Judgment::Depth
+                Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice | Judgment::Depth(_)
             )),
             ValueKind::Pi(telescope, closure, _) => {
                 self.function(kernel, cx, &normal, telescope, closure)
@@ -430,9 +432,10 @@ impl<'f> Walk<'f> {
             // Every field, the erased ones included: a fact held in a
             // content is part of it (3.8).
             // `NoMask` reads what the walk of 3.6 reads (4.8).
-            Judgment::Objective(..) | Judgment::Depth | Judgment::NoMask(_) | Judgment::Stored => {
-                true
-            }
+            Judgment::Objective(..)
+            | Judgment::Depth(_)
+            | Judgment::NoMask(_)
+            | Judgment::Stored => true,
             // A field written `0` is only mentioned, and holds no token.
             Judgment::Splits(_) => written != Written::Ghost,
             // The fields in the program only.
@@ -510,7 +513,7 @@ impl<'f> Walk<'f> {
             }
             // A declared type holds no code address.
             Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => return Ok(Some(true)),
-            Judgment::Depth => return self.reached(kernel, cx, id, spine).map(|()| Some(true)),
+            Judgment::Depth(_) => return self.reached(kernel, cx, id, spine).map(|()| Some(true)),
             // A `Mask` and an `Opened` are what it looks for. An `Invariant` reaches nothing, and the `Give` and
             // the `Get` of a `Trade` are the binder and the result of its
             // step, which are not read. Any other reaches what its
@@ -688,7 +691,7 @@ impl<'f> Walk<'f> {
             }
             // One that is erased or tracked reaches what the types of its
             // binders and its result reach.
-            Judgment::Depth => {
+            Judgment::Depth(_) => {
                 if class::class_of(kernel, cx, normal)? == Class4::Zero
                     && let Some((inner, vars)) = self.fields(kernel, cx, telescope, None)?
                 {
@@ -739,8 +742,19 @@ impl<'f> Walk<'f> {
             }
             // A type variable holds no code address.
             Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => return Ok(true),
-            // Nothing computes it: its depth is an atom of 3.1.
-            Judgment::Depth => {
+            // Nothing computes it. A fact that bounds its depth by
+            // `depth(Q)` makes it the walk of `Q` here. With no such fact
+            // its depth is an atom of 3.1, and so it is where the bound of
+            // a fact is no `depth(Q)`.
+            Judgment::Depth(known) => {
+                for fact in known {
+                    let Some(bound) = bound_by(kernel, cx, fact, &[ty, normal])? else {
+                        continue;
+                    };
+                    if let Some(of) = depth_argument(kernel, &bound)? {
+                        return self.read(kernel, cx, &of);
+                    }
+                }
                 self.atom(kernel, cx, normal);
                 return Ok(true);
             }
@@ -921,6 +935,127 @@ fn says<S: Terms>(
     Ok(false)
 }
 
+/// `P` and `e` when `fact` is `Le(depth(P), e)` or `Lt(depth(P), .Succ(e))`.
+fn depth_at_most<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    fact: &Value,
+) -> Result<Option<(Value, Value)>, Refusal> {
+    let builtins = kernel.signature.builtins();
+    let Some(le) = builtins.type_con(Known::PreludeLe) else {
+        return Ok(None);
+    };
+    let normal = whnf(kernel, fact)?;
+    let ValueKind::TypeCon(id, args) = normal.kind() else {
+        return Ok(None);
+    };
+    let [left, bound] = args.as_slice() else {
+        return Ok(None);
+    };
+    if *id != le {
+        return Ok(None);
+    }
+    if let Some(of) = depth_argument(kernel, left)? {
+        return Ok(Some((of, bound.clone())));
+    }
+    // `Lt(depth(P), .Succ(e))` unfolds to `Le(.Succ(depth(P)), .Succ(e))`,
+    // the goal form of a depth: `P` reaches no more than `e` (3.6).
+    let (Some(left), Some(bound)) = (succ_of(kernel, left)?, succ_of(kernel, bound)?) else {
+        return Ok(None);
+    };
+    Ok(depth_argument(kernel, &left)?.map(|of| (of, bound)))
+}
+
+/// `n` when `value` is `.Succ(n)`, a constructor or a number above zero.
+fn succ_of<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<Option<Value>, Refusal> {
+    let Some(succ) = kernel.signature.builtins().ctor(Known::PreludeNatCtorSucc) else {
+        return Ok(None);
+    };
+    let normal = whnf(kernel, value)?;
+    Ok(match normal.kind() {
+        ValueKind::Ctor(ctor, fields) if *ctor == succ => fields.last().cloned(),
+        ValueKind::Nat(number) if *number > BigUint::ZERO => {
+            Some(Value::new(ValueKind::Nat(number - BigUint::from(1u32))))
+        }
+        _ => None,
+    })
+}
+
+/// `Q` when `bound` is `depth(Q)`.
+fn depth_argument<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    bound: &Value,
+) -> Result<Option<Value>, Refusal> {
+    let Some(depth) = kernel.signature.builtins().global(Known::PreludeDepth) else {
+        return Ok(None);
+    };
+    let normal = whnf(kernel, bound)?;
+    Ok(match normal.kind() {
+        ValueKind::Global(id, spine) if *id == depth => match spine.as_slice() {
+            [Elim::App(args)] => match args.as_slice() {
+                [of] => Some(of.clone()),
+                _ => None,
+            },
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// The bound `e` that a fact on a depth, `Le(depth(P), e)` or a function
+/// type ending in one, gives the part of a type that `parts` are forms of,
+/// read under `cx` (`lang.md` 3.6). Its result is matched against the part
+/// with its parameters as the unknowns, as [`says`] matches a fact, and the
+/// instance found has to convert to the part. `None` when the fact is of
+/// another form or does not cover the part.
+///
+/// # Cost
+///
+/// As [`says`]: the parameters of the fact opened once, one `fit` of `P`
+/// against each form of the part, and one conversion for each fit; then one
+/// substitution of `e`.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::nosize::depth_bound_by`], the bound a fact on a depth
+/// gives a part that nothing computes (`lang.md` 3.6).
+///
+/// # Called by
+///
+/// `Walk::open`, for the judgment `depth`.
+fn bound_by<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    fact: &Value,
+    parts: &[&Value],
+) -> Result<Option<Value>, Refusal> {
+    let base = cx.depth();
+    let mut inner = cx.clone();
+    let mut result = fact.clone();
+    let (of, bound) = loop {
+        if let Some(found) = depth_at_most(kernel, &result)? {
+            break found;
+        }
+        let normal = whnf(kernel, &result)?;
+        let ValueKind::Pi(telescope, closure, _) = normal.kind() else {
+            return Ok(None);
+        };
+        let (deeper, vars) = class::open_binders(kernel, &inner, telescope)?;
+        result = open(kernel, closure, &vars, Origin::CHECKER)?;
+        inner = deeper;
+    };
+    for part in parts {
+        let mut found = BTreeMap::new();
+        if !fit(kernel, inner.depth(), base, &of, part, &mut found, true)? {
+            continue;
+        }
+        let instance = eval::substitute(kernel, &of, &found)?;
+        if conv(kernel, inner.depth(), &instance, part)? {
+            return Ok(Some(eval::substitute(kernel, &bound, &found)?));
+        }
+    }
+    Ok(None)
+}
+
 /// Matches `pattern` against `target`: each variable at or above `base`
 /// with no spine is an unknown, bound in `found` to what stands at its place
 /// in `target`. Two applications of one head are matched argument by
@@ -1005,6 +1140,11 @@ fn fit_heads<S: Terms>(
                 .zip(right_args.iter().cloned())
                 .collect()
         }
+        // An array type, at its element and its length.
+        (ValueKind::Array(left, left_len), ValueKind::Array(right, right_len)) => vec![
+            (left.clone(), right.clone()),
+            (left_len.clone(), right_len.clone()),
+        ],
         (ValueKind::Ctor(left, left_args), ValueKind::Ctor(right, right_args))
             if left == right && left_args.len() == right_args.len() =>
         {

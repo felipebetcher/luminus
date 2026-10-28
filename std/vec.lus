@@ -348,7 +348,7 @@ pub free = function (
 // as the cuts leave it, the cells from `index` on less one: a count stands in
 // the type of its range, where it is the same only by computation
 // (lang.md 3.2).
-pub Rest = function (
+Rest = function (
     T: 1 Type,
     A: Allocator,
     vector: Ref(Vec(T = T, A = A)),
@@ -377,17 +377,13 @@ pub Rest = function (
 };
 
 // One load and one addition. The trade is nothing at runtime. The kept part
-// holds cells of `T` and the right to free the block, so it reaches what `T`
-// and `A.Owned` reach. The trade is bounded by `depth(T)`, which `make` owes:
-// `shallow`. `depth` of the token of an allocator that is not known is an atom,
-// and one inside a field of the Vec is never below a level (lang.md 3.6), so
-// the fact is a parameter and a call decides it at its `T` and its `A`.
-// `plain` says that the kept part mentions no Mask, which `make` owes too
-// (lang.md 4.8), and a call decides it the same way.
-// `objective` and `owned` say that `T` and the token of `A` hold no fact of a
-// thread: the `step` of the trade names `held`, which holds both, and a trade
-// may be the content of an invariant (lang.md 2.5). A call decides them at its
-// `T` and its `A`.
+// holds cells of `T`, so it reaches what `T` reaches: the trade is bounded by
+// `depth(T)`, which `make` owes (lang.md 3.6), and a `T` of any depth is lent.
+// `plain` says that `T` mentions no Mask, which `make` owes of the kept
+// part (lang.md 4.8); a call decides it at its `T`.
+// `objective` says that `T` holds no fact of a thread: the `step` of the
+// trade names `held`, whose items are of `T`, and a trade may be the content
+// of an invariant (lang.md 2.5). A call decides it at its `T`.
 pub lend = function (
     T: 1 Type,
     A: 0 Allocator,
@@ -396,10 +392,8 @@ pub lend = function (
     access: Access(vector, held),
     index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
-    shallow: Lt(depth(Rest(vector, held, nat(index), in_bounds)), .Succ(depth(T))),
-    plain: NoMask(Rest(vector, held, nat(index), in_bounds)),
+    plain: NoMask(T),
     objective: Objective(T),
-    owned: function (U: Type, at: Ref(U), part: Part) -> Objective(A.Owned(at, part)),
 ) -> (
     element: Ref(T),
     same: Eq(element, at_cell(held.buf, nat(index))),
@@ -419,6 +413,15 @@ pub lend = function (
     // written with its own content leaves the list as it was.
     any_bound = nth_same(held.items, nat(index), in_bounds, _);
     unchanged = update_same(nat(index), c = cells);
+    // The right to free the block is the token of `A`, which nothing reads
+    // here. Its laws are in the record, and in scope as facts they say of it
+    // what `make` owes of the kept part and the lambda of what it captures:
+    // it mentions no Mask where `T` mentions none, it is objective, and it
+    // reaches no more than its cell does (lang.md 3.6, 3.8, 4.8).
+    owned_plain: function (n: Nat, at: Ref(Array(T, n)), part: Part) -> NoMask(A.Owned(at, part)) =
+        function (at, part) { A.plain(at, part, _) };
+    owned_objective = A.objective;
+    owned_shallow = A.shallow;
     // The kept part is found field by field: the access to the block is cut
     // before the cell and after it, and the cell stays in scope. `step` has an
     // empty body: where it ends, the block is mended from the two ranges and
@@ -430,8 +433,6 @@ pub lend = function (
         Get = Access(vector, held),
         bound = depth(T),
         Kept = Rest(vector, held, nat(index), in_bounds),
-        shallow = shallow,
-        plain = plain,
         step = function () { },
     );
     // `same` is `cell_at`. `piece` is the cell that was left, and `back` the
