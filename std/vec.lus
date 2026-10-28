@@ -8,15 +8,19 @@
 // the program.
 //
 // The allocator is in the type: `A` defaults to malloc, and a Vec of another
-// allocator is another type, by the identity `id` its block carries. The
-// functions that allocate or free take the instance as a key and its state as
-// a token; the others only mention it in types and take it erased (lang.md
-// 4.7).
+// allocator is another type, by the token `A.Owned` its block carries. Every
+// function takes the instance as a key, found from the type of the Vec, and
+// those that allocate or free take its state as a token too (lang.md 4.7).
+// One that only reads or writes the Vec takes the key for its layout: the
+// field `A.Owned(buf, 1)` of an erased `A` does not reduce, and a layout does
+// not depend on an erased value (lang.md 5). A key is compiled once per
+// allocator and costs nothing at runtime.
 //
 // The block is at `buf`, a Ref(Array(T, nat(cap))). The Vec holds the access to
 // it, `buf_access`, whose content says what the block holds: the items, full,
-// then cap - len empty cells. It holds the Alloc of the block too, so a Vec is
-// used once, and whoever has the Vec has its block.
+// then cap - len empty cells. It holds the right to free the block too,
+// `A.Owned(buf, 1)`, so a Vec is used once, and whoever has the Vec has its
+// block.
 //
 // A function that works on a Vec where it is takes its address, `vector`, and
 // the access to its cell. `held` is the Vec that the cell holds. The type of
@@ -27,8 +31,10 @@
 //   (got) = vec.get(vector = numbers.ref, index = 2);
 //   vec.push(vector = numbers.ref, item = 7);
 //
-// A function that only reads takes any part of the access, `read`, and gives
-// it back as it took it. A function that writes takes the whole access,
+// A function that only reads takes the access, `read`, and gives it back as it
+// took it. It takes it whole: a read cuts the access by field, and below part
+// 1 the cut gives each token at a part, which the token of an allocator does
+// not have (lang.md 2.10). A function that writes takes the whole access,
 // `access`, and gives it back with the Vec that the cell holds then, `after`,
 // whose type says what its items are.
 //
@@ -43,18 +49,18 @@
 
 memory = std.memory;
 trade = std.trade;
-(Ref, Region, Access, Alloc, Shell, Allocator, at_cell, at_offset) = std.memory;
+(Ref, Part, Access, Shell, Allocator, at_cell, at_offset) = std.memory;
 (Trade) = std.trade;
 
 // ---- The type --------------------------------------------------------------
 // The type is exported, the constructor is not: outside this file a Vec is only
-// made by `new` and ended by `free`. `id` is found from the type of `A`.
+// made by `new` and ended by `free`.
 //
 // The two facts stand before `buf_access`: its content is given for an array
 // of nat(cap) cells, so it owes that length, and the two facts are what decide
 // it (lang.md 2.10).
 
-pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory.malloc) {
+pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc) {
     Vec(
         len: usize,
         cap: usize,
@@ -62,7 +68,7 @@ pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory
         len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
         buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
-        alloc: Alloc(buf, id),
+        alloc: A.Owned(buf, 1),
     ),
 };
 
@@ -72,17 +78,17 @@ pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory
 
 pub new = function (
     T: 1 Type,
-    id: Region,
-    A: const Allocator(id) = memory.malloc,
+    A: const Allocator = memory.malloc,
     state: A.State,
     cap: usize,
 ) -> (state, made: Option(Vec(.Nil, T = T, A = A))) {
     .Some(value = (at = buf)) = A.alloc_array(count = cap, T = T).made else {
         .None { (made = .None) }
     };
-    // The access to the block and its Alloc are in scope, and the constructor
-    // finds them. The block is cap empty cells. The constructor wants .Nil
-    // followed by cap - 0 empty cells, which computes to the same list.
+    // The access to the block and its right to free are in scope, and the
+    // constructor finds them. The block is cap empty cells. The constructor
+    // wants .Nil followed by cap - 0 empty cells, which computes to the same
+    // list.
     (made = .Some(value = .Vec(len = 0, cap, buf)))
 };
 
@@ -92,8 +98,7 @@ pub new = function (
 
 pub size = function (
     T: 1 Type,
-    id: Region,
-    A: 0 Allocator(id),
+    A: const Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     read: Access(vector, held),
@@ -107,16 +112,15 @@ pub size = function (
 // an earlier comparison or from a hole.
 //
 // The address of the block is read through `read`, and the element through the
-// access to the block, which comes out of `held` at the part of `read` and goes
-// back where `read` is given back.
+// access to the block, which comes out of `held` and goes back where `read` is
+// given back.
 
 pub get = function (
     T: * Type,
-    id: Region,
-    A: 0 Allocator(id),
+    A: const Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
-    read: Access(vector, held, part = _),
+    read: Access(vector, held),
     index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
     solid: Solid(T),
@@ -134,8 +138,7 @@ pub get = function (
 // block.
 pub set = function (
     T: * Type,
-    id: Region,
-    A: 0 Allocator(id),
+    A: const Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     access: Access(vector, held),
@@ -169,9 +172,9 @@ pub set = function (
 //
 // When the block is full, grow asks the allocator to resize it in place to
 // 2 * cap + 1 cells, so a Vec made with cap 0 grows too. When the allocator
-// cannot, it gives the access to the block and its Alloc back as they were, and
-// grow allocates a new block, moves the old one into its first cap cells and
-// frees the old one. Every way out before the move leaves the Vec as it was.
+// cannot, it gives the access to the block and its right to free back as they
+// were, and grow allocates a new block, moves the old one into its first cap
+// cells and frees the old one. Every way out before the move leaves the Vec as it was.
 //
 // The items do not change, and the type of `after` says so. `room` is a Maybe
 // and not an Option: an Option of a proof is erased, and the caller tests this
@@ -183,8 +186,7 @@ pub set = function (
 
 pub grow = function (
     T: 1 Type,
-    id: Region,
-    A: const Allocator(id),
+    A: const Allocator,
     state: A.State,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
@@ -239,8 +241,8 @@ pub grow = function (
             (room = .Yes)
         }
         .Error {
-            // `old` holds the access to the old block and its Alloc, as they
-            // were. Each is found below by its address.
+            // `old` holds the access to the old block and its right to free,
+            // as they were. Each is found below by its address.
             .Some(value = (at = fresh)) = A.alloc_array(count = bigger, T = T).made else {
                 .None { (room = .No) }
             };
@@ -269,8 +271,7 @@ pub grow = function (
 // nothing, and snoc_spare says what the block holds after it.
 pub push = function (
     T: 1 Type,
-    id: Region,
-    A: 0 Allocator(id),
+    A: const Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     access: Access(vector, held),
@@ -301,8 +302,7 @@ pub push = function (
 
 pub clear = function (
     T: * Type,
-    id: Region,
-    A: 0 Allocator(id),
+    A: const Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     access: Access(vector, held),
@@ -314,13 +314,13 @@ pub clear = function (
 };
 
 // Only an empty Vec is freed: the elements might be resources themselves. It is
-// taken by value. The pattern puts the access to its block and its Alloc in
-// scope. The block is .Nil followed by cap - len empty cells, and `len_ok`
-// says that len is 0: cap empty cells, which is what `free_array` wants.
+// taken by value. The pattern puts the access to its block and its right to
+// free in scope. The block is .Nil followed by cap - len empty cells, and
+// `len_ok` says that len is 0: cap empty cells, which is what `free_array`
+// wants.
 pub free = function (
     T: 1 Type,
-    id: Region,
-    A: const Allocator(id),
+    A: const Allocator,
     state: A.State,
     vector: Vec(.Nil, T = T, A = A),
 ) -> (state) {
@@ -344,16 +344,16 @@ pub free = function (
 
 // What `lend` keeps while the element at `index` is lent: the access to the
 // Vec, cut. The cells of its three fields and its shell (lang.md 2.10); the
-// block before the element and the block after it; and the Alloc of the block.
+// block before the element and the block after it; and the right to free the
+// block.
 // The two ranges hold what a cut of the block leaves in them: the `take` and
 // the `drop` of its content (lang.md 4.6). The count of the second is written
 // as the cuts leave it, the cells from `index` on less one: a count stands in
 // the type of its range, where it is the same only by computation
 // (lang.md 3.2).
-Rest = function (
+pub Rest = function (
     T: 1 Type,
-    id: Region,
-    A: Allocator(id),
+    A: Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     index: Nat,
@@ -375,29 +375,34 @@ Rest = function (
                 append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]),
             ),
         ),
-        alloc: Alloc(held.buf, id),
+        alloc: A.Owned(held.buf, 1),
     )
 };
 
 // One load and one addition. The trade is nothing at runtime. The kept part
-// holds cells of `T`, so it reaches what `T` reaches: the trade is bounded by
-// `depth(T)`, which `make` owes (lang.md 3.6), and a `T` of any depth is lent.
-// `plain` says that `T` mentions no Mask, which `make` owes of the kept
-// part (lang.md 4.8); a call decides it at its `T`.
-// `objective` says that `T` holds no fact of a thread: the `step` of the
-// trade names `held`, whose items are of `T`, and a trade may be the content
-// of an invariant (lang.md 2.5). A call decides it at its `T`.
+// holds cells of `T` and the right to free the block, so it reaches what `T`
+// and `A.Owned` reach. The trade is bounded by `depth(T)`, which `make` owes:
+// `shallow`. `depth` of the token of an allocator that is not known is an atom,
+// and one inside a field of the Vec is never below a level (lang.md 3.6), so
+// the fact is a parameter and a call decides it at its `T` and its `A`.
+// `plain` says that the kept part mentions no Mask, which `make` owes too
+// (lang.md 4.8), and a call decides it the same way.
+// `objective` and `owned` say that `T` and the token of `A` hold no fact of a
+// thread: the `step` of the trade names `held`, which holds both, and a trade
+// may be the content of an invariant (lang.md 2.5). A call decides them at its
+// `T` and its `A`.
 pub lend = function (
     T: 1 Type,
-    id: Region,
-    A: 0 Allocator(id),
+    A: const Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     access: Access(vector, held),
     index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
-    plain: NoMask(T),
+    shallow: Lt(depth(Rest(vector, held, nat(index), in_bounds)), .Succ(depth(T))),
+    plain: NoMask(Rest(vector, held, nat(index), in_bounds)),
     objective: Objective(T),
+    owned: function (U: Type, at: Ref(U), part: Part) -> Objective(A.Owned(at, part)),
 ) -> (
     element: Ref(T),
     same: Eq(element, at_cell(held.buf, nat(index))),
@@ -428,6 +433,8 @@ pub lend = function (
         Get = Access(vector, held),
         bound = depth(T),
         Kept = Rest(vector, held, nat(index), in_bounds),
+        shallow = shallow,
+        plain = plain,
         step = function () { },
     );
     // `same` is `cell_at`. `piece` is the cell that was left, and `back` the
@@ -436,8 +443,8 @@ pub lend = function (
 };
 
 // ---- What the backend sees -------------------------------------------------
-// Vec is { len, cap, buf }. The access to the block, its Alloc and the two
-// facts are absent, and so is every access that a function takes and gives
+// Vec is { len, cap, buf }. The access to the block, its right to free and the
+// two facts are absent, and so is every access that a function takes and gives
 // back: a function here receives the address of the Vec, and what it names of
 // an index, a value or an item.
 // size(v) is one load. get(v, i) is two: buf, then buf + i * size_of(T).

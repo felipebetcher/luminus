@@ -134,11 +134,22 @@ extern free_libc : function (T: 1 Type, at: Ref(T), access: Access(T, at, Uninit
 roles free_libc(T implicit, at named, access found, alloc found)
 extern move_array : function (T: 1 Type, n: Nat, count: usize, same: Eq(Nat, nat(W64, count), n), cells: 0 Array(T, n), source: Ref(Array(T, n)), target: Ref(Array(T, n)), from: Access(Array(T, n), source, Init(Array(T, n), cells), 1), to: Access(Array(T, n), target, Init(Array(T, n), [Uninit(T); n]), 1)) -> (from'1: Access(Array(T, n), source, Init(Array(T, n), [Uninit(T); n]), 1), to'1: Access(Array(T, n), target, Init(Array(T, n), cells), 1))
 roles move_array(T implicit, n implicit, count named, same implicit, cells implicit, source named, target named, from found, to found)
-Allocator erased : function (id: Region) -> Type
-roles Allocator(id positional)
-Allocator = function (id: Region) { Allocator(id); }
-malloc : Allocator(heap)
-malloc = Allocator(heap, Heap, alloc, alloc_array, resize_array, free, free_array)
+Allocator erased : Type
+Allocator = Allocator
+HeapAlloc erased : function (T: Type, at: Ref(T), part: Part) -> tracked Type
+roles HeapAlloc(T implicit, at positional, part positional)
+HeapAlloc = function (T: Type, at: Ref(T), part: Part) { Alloc(T, at, heap, part); }
+heap_split : tracked function (T: Type, at: Ref(T), p: Part, q: Part, alloc: Alloc(T, at, heap, part_sum(p, q))) -> (left: Alloc(T, at, heap, p), right: Alloc(T, at, heap, q))
+roles heap_split(T implicit, at named, p implicit, q implicit, alloc found)
+heap_split = function (T: Type, at: Ref(T), p: Part, q: Part, alloc: Alloc(T, at, heap, part_sum(p, q))) { split_alloc(T, at, heap, p, q, alloc); }
+heap_join : tracked function (T: Type, at: Ref(T), p: Part, q: Part, left: Alloc(T, at, heap, p), right: Alloc(T, at, heap, q)) -> (alloc: Alloc(T, at, heap, part_sum(p, q)))
+roles heap_join(T implicit, at named, p implicit, q implicit, left found, right found)
+heap_join = function (T: Type, at: Ref(T), p: Part, q: Part, left: Alloc(T, at, heap, p), right: Alloc(T, at, heap, q)) { join_alloc(T, at, heap, p, q, left, right); }
+heap_leak : tracked function (T: Type, at: Ref(T), part: Part, alloc: Alloc(T, at, heap, part)) -> Unit
+roles heap_leak(T implicit, at named, part implicit, alloc found)
+heap_leak = function (T: Type, at: Ref(T), part: Part, alloc: Alloc(T, at, heap, part)) { leak(T, at, heap, part, alloc); }
+malloc : Allocator
+malloc = Allocator(Heap, HeapAlloc, alloc, alloc_array, resize_array, free, free_array, heap_split, heap_join, heap_leak)
 checker_heap : function () -> Heap
 roles checker_heap()
 checker_heap = function () { Heap; }
@@ -209,4 +220,4 @@ roles Part.Frac(whole positional, rest positional)
 roles Region.Malloc()
 roles Region.Libc()
 roles Heap.Heap()
-roles Allocator.Allocator(State implicit, alloc named, alloc_array named, resize named, free named, free_array named)
+roles Allocator.Allocator(State implicit, Owned implicit, alloc named, alloc_array named, resize named, free named, free_array named, split implicit, join implicit, leak implicit)

@@ -9,9 +9,9 @@
 // address (lang.md 4.6).
 //
 // Everything here is `extern` but `Part` and its functions, `Region` and
-// `Heap`, `at_cell`, `Allocator`, `malloc`, `Aligned`, and the laws that are
-// proved from the others: `cell_of_offset`, `with_address_back`, `forget_at`
-// and `apart_ranges`. The types say what the checker assumes of each extern, and
+// `Heap`, `at_cell`, `Allocator`, `HeapAlloc`, `malloc` with its three moves,
+// `Aligned`, and the laws that are proved from the others: `cell_of_offset`,
+// `with_address_back`, `forget_at` and `apart_ranges`. The types say what the checker assumes of each extern, and
 // what exists when the program runs:
 //   a function that runs   a read, a write, an address inside an array, the
 //                          same address at another type, the number of an
@@ -518,34 +518,36 @@ pub extern from_exposed: function (
 ) -> (back: Ref(T), is: Eq(back, at), access);
 
 // ---- The right to free -----------------------------------------------------
-// An identity names who gave a piece of memory, so that only its own `free`
-// takes it back. It is erased data. The library names two, and its
-// constructors are not exported: an allocator of a program declares its own
-// identity as a constant, so two allocators never have the same one by
-// accident.
+// The memory the C library gives back to C's `free` is of two kinds: what
+// malloc gave, which a Heap counts, and what another function of C gave, which
+// no Heap counts. A Region says which. It is erased data, its constructors are
+// not exported, and it is no identity of an allocator: an allocator written in
+// Luminus declares the token of its own cells beside its record, and the
+// record names it (lang.md 4.7).
 
 pub Region = 0 type {
     Malloc,
     Libc,
 };
 
-// The identity of the `malloc` allocator, and its state: a token that
-// allocating and freeing take and give back. A Heap says nothing of memory:
-// the model reads it as true, so one made from nothing proves nothing.
-// `open_heap` of effects.lus gives one for the Host.
+// What malloc gave, and its state: a token that allocating and freeing take
+// and give back. A Heap says nothing of memory: the model reads it as true, so
+// one made from nothing proves nothing. `open_heap` of effects.lus gives one
+// for the Host.
 pub heap: Region = .Malloc;
 
 pub Heap = tracked type {
     pub Heap,
 };
 
-// The identity of memory that C allocated and that C's `free` takes back.
-// Nothing allocates in it from Luminus, so it has a `free` and no instance.
+// What another function of C gave. Nothing allocates in it from Luminus, so it
+// has a `free` and no instance.
 pub libc: Region = .Libc;
 
-// Alloc(at, by, part) is the right to free the allocation at `at`, which `by`
-// gave. It is a token apart from the access, and it has a part as an access
-// has. Alloc(at) is the whole one, of `heap`, and only the whole one frees.
+// Alloc(at, by, part) is the right to free the allocation at `at`, which C
+// gave, of the kind `by`. It is a token apart from the access, and it has a
+// part as an access has. Alloc(at) is the whole one, of `heap`, and only the
+// whole one frees.
 pub extern Alloc: function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1)
     -> tracked Type;
 
@@ -681,24 +683,32 @@ pub extern move_array: function (
 ) -> (from: Access(source, [.Uninit; n]), to: Access(target, cells));
 
 // ---- Allocators ------------------------------------------------------------
-// An allocator is a record of five functions over a state, indexed by the
-// identity that the Alloc of each of its cells carries (lang.md 4.7). The state
-// is a token, taken and given back by each operation. A function that allocates
-// takes the instance as a key, `A: const Allocator(id)`, so every call through
-// it is direct, and its state as a token, `state: A.State`, which is found at
-// the call.
+// An allocator is a record of the functions that give cells and take them
+// back, over two formers it chooses (lang.md 4.7). `State` is its state, a
+// token that each operation takes and gives back. `Owned(at, part)` is the
+// right to free the cell at `at` that it gave, at a part, which the one who
+// writes the allocator declares beside the record. A function that allocates
+// takes the instance as a key, `A: const Allocator`, so every call through it
+// is direct, and its state as a token, `state: A.State`, which is found at the
+// call.
 //
-// The five have the types of the externs above, with `State` in the place of
-// Heap and `id` on every Alloc. An Alloc(at, id) says which allocator gave the
-// cell, so only an Allocator(id) takes it back.
+// The five that allocate and free have the types of the externs above, with
+// `State` in the place of Heap and `Owned` in the place of Alloc. `split`,
+// `join` and `leak` are the moves of `split_alloc`, `join_alloc` and `leak`
+// over `Owned`. The token is the record's, so only that record takes it back:
+// the `Owned` of two records are two formers, and the token of one does not
+// answer a request of the other (lang.md 4.6). A token that holds another,
+// as one over malloc holds an Alloc, keeps its constructor private, so that
+// outside its module nothing opens it to reach the one inside (lang.md 4.1).
 
-pub Allocator = * type (id: Region) {
+pub Allocator = * type {
     pub Allocator(
         State: tracked Type,
+        Owned: function (T: Type, at: Ref(T), part: Part) -> tracked Type,
         alloc: function (T: 1 Type, state: State)
             -> (
                 state,
-                made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at, id))),
+                made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Owned(at, 1))),
             ),
         alloc_array: function (T: 1 Type, state: State, count: usize)
             -> (
@@ -706,7 +716,7 @@ pub Allocator = * type (id: Region) {
                 made: Option((
                     at: Ref(Array(T, nat(count))),
                     access: Access(at, [.Uninit; nat(count)]),
-                    alloc: Alloc(at, id),
+                    alloc: Owned(at, 1),
                 )),
             ),
         resize: function (
@@ -718,7 +728,7 @@ pub Allocator = * type (id: Region) {
             count: usize,
             spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
             access: Access(at, cells),
-            alloc: Alloc(at, id),
+            alloc: Owned(at, 1),
         ) -> (
             state,
             made: Result(
@@ -728,9 +738,9 @@ pub Allocator = * type (id: Region) {
                         to,
                         append(take(nat(count), cells), [.Uninit; sub(nat(count), n)]),
                     ),
-                    alloc: Alloc(to, id),
+                    alloc: Owned(to, 1),
                 ),
-                (access: Access(at, cells), alloc: Alloc(at, id)),
+                (access: Access(at, cells), alloc: Owned(at, 1)),
             ),
         ),
         free: function (
@@ -738,7 +748,7 @@ pub Allocator = * type (id: Region) {
             state: State,
             at: Ref(T),
             access: Access(at, .Uninit),
-            alloc: Alloc(at, id),
+            alloc: Owned(at, 1),
         ) -> (state),
         free_array: function (
             T: 1 Type,
@@ -746,14 +756,70 @@ pub Allocator = * type (id: Region) {
             state: State,
             at: Ref(Array(T, n)),
             access: Access(at, [.Uninit; n]),
-            alloc: Alloc(at, id),
+            alloc: Owned(at, 1),
         ) -> (state),
+        split: tracked function (
+            T: Type,
+            at: Ref(T),
+            p: Part,
+            q: Part,
+            alloc: Owned(at, part_sum(p, q)),
+        ) -> (left: Owned(at, p), right: Owned(at, q)),
+        join: tracked function (
+            T: Type,
+            at: Ref(T),
+            p: Part,
+            q: Part,
+            left: Owned(at, p),
+            right: Owned(at, q),
+        ) -> (alloc: Owned(at, part_sum(p, q))),
+        leak: tracked function (T: Type, at: Ref(T), part: Part, alloc: Owned(at, part)),
     ),
 };
 
+// The right to free a cell of malloc, as the record writes it: an Alloc of
+// `heap`. It is no new token, so the checker splits and joins it as it does
+// any Alloc, and the three moves below are the externs at `heap`.
+pub HeapAlloc = function (T: Type, at: Ref(T), part: Part) -> tracked Type { Alloc(at, heap, part) };
+
+heap_split = tracked function (
+    T: Type,
+    at: Ref(T),
+    p: Part,
+    q: Part,
+    alloc: Alloc(at, heap, part_sum(p, q)),
+) -> (left: Alloc(at, heap, p), right: Alloc(at, heap, q)) {
+    split_alloc(at, by = heap, p = p, q = q)
+};
+
+heap_join = tracked function (
+    T: Type,
+    at: Ref(T),
+    p: Part,
+    q: Part,
+    left: Alloc(at, heap, p),
+    right: Alloc(at, heap, q),
+) -> (alloc: Alloc(at, heap, part_sum(p, q))) {
+    join_alloc(at, by = heap, p = p, q = q)
+};
+
+heap_leak = tracked function (T: Type, at: Ref(T), part: Part, alloc: Alloc(at, heap, part)) {
+    leak(at, by = heap, part = part)
+};
+
 // The one instance of the library. Its state is Heap, found from the type of
-// `alloc`, and its identity is `heap`.
-pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_array, free, free_array);
+// `alloc`, and its token is HeapAlloc.
+pub malloc: Allocator = .Allocator(
+    alloc,
+    alloc_array,
+    resize = resize_array,
+    free,
+    free_array,
+    Owned = HeapAlloc,
+    split = heap_split,
+    join = heap_join,
+    leak = heap_leak,
+);
 
 // The state of malloc in the checker's memory. Both run in the checker only:
 // the Heap is `const` in both, the result of the first and the key of the

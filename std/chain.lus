@@ -5,18 +5,17 @@
 // it is empty, since Option(Ref(Node)) is one word (lang.md 2.10). A node is
 // two words in a cell of the heap. Its link is a plain address, which gives no
 // right to the node it points to. The rights are in Holds, a token that the
-// Stack carries: the access and the Alloc of every node, in the order of the
-// chain. A token has no bytes, so Holds costs nothing, and it is taken apart
-// only where one constructor fits (lang.md 1.3, rule 5).
+// Stack carries: the access and the right to free of every node, in the order
+// of the chain. A token has no bytes, so Holds costs nothing, and it is taken
+// apart only where one constructor fits (lang.md 1.3, rule 5).
 //
 // A node is read field by field: `p.item` is a load at an offset, as p->item is
 // in C. Every function that allocates or frees takes the allocator as a key and
-// its state as a token, which it gives back, as vec.lus does. A Stack names the
-// identity of its allocator and not the allocator, so nothing at a call fixes
-// the key: it defaults to malloc, as in `new` of vec.lus, and a Stack of
-// another allocator writes `A = mine`.
+// its state as a token, which it gives back, as vec.lus does. A Stack names its
+// allocator, as a Vec does: `Stack(items)` is a Stack of malloc, and the Stack
+// at a call fixes the key.
 
-(Ref, Access, Alloc, Region, Allocator, heap, malloc) = std.memory;
+(Ref, Access, Allocator, malloc) = std.memory;
 
 // Node mentions itself inside Ref. Ref is a declared former, taken to be
 // positive in its type argument (lang.md 2.4), and a Ref is one word whatever
@@ -28,10 +27,10 @@ Node = type {
 
 // ---- The tokens ------------------------------------------------------------
 
-// `head` starts a chain of nodes that `id` gave and that holds `items` in
+// `head` starts a chain of nodes that `A` gave and that holds `items` in
 // order. For each node it holds the access to its cell, which says what the
-// node holds, and the Alloc that frees it. `rest` is the same for the chain
-// that goes on from `next`.
+// node holds, and the right to free it, `A.Owned(p, 1)`. `rest` is the same
+// for the chain that goes on from `next`.
 //
 // `tracked` before `type` says that nothing of it is in the program (lang.md
 // 2.4): there is no tag, and `p`, `item` and `next` are only mentioned. They
@@ -45,17 +44,17 @@ Node = type {
 // of the binder that holds it, and the tokens of `.Cons` are found in scope
 // (lang.md 4.1, 4.6). Taking a chain apart is written too, since that is where
 // the indices teach what the list is.
-Holds = tracked type (id: Region, head: Option(Ref(Node)), items: List(u64)) {
-    Nil: Self(id, .None, .Nil),
+Holds = tracked type (A: Allocator, head: Option(Ref(Node)), items: List(u64)) {
+    Nil: Self(A, .None, .Nil),
     Cons(
         p: 0 Ref(Node),
         item: 0 u64,
         next: 0 Option(Ref(Node)),
         tail: List(u64),
         access: Access(p, .Node(item, next)),
-        alloc: Alloc(p, id),
-        rest: Self(id, next, tail),
-    ): Self(id, .Some(value = p), .Cons(item, tail)),
+        alloc: A.Owned(p, 1),
+        rest: Self(A, next, tail),
+    ): Self(A, .Some(value = p), .Cons(item, tail)),
 };
 
 // ---- The type --------------------------------------------------------------
@@ -63,14 +62,14 @@ Holds = tracked type (id: Region, head: Option(Ref(Node)), items: List(u64)) {
 // Its constructor is private: only this file makes one and takes one apart
 // (lang.md 4.1).
 
-pub Stack = type (items: List(u64), id: Region = heap) {
-    Stack(head: Option(Ref(Node)), nodes: Holds(id, head, items)),
+pub Stack = type (items: List(u64), A: Allocator = malloc) {
+    Stack(head: Option(Ref(Node)), nodes: Holds(A, head, items)),
 };
 
 // Nothing is allocated: an empty Stack is one zero word, and the chain of no
 // node holds no token. So it takes no allocator and no state. The chain is
 // .Nil, which starts at .None and holds nothing.
-pub empty = function (id: Region) -> Stack(.Nil, id) {
+pub empty = function (A: 0 Allocator) -> Stack(.Nil, A) {
     .Stack(head = .None, nodes = .Nil)
 };
 
@@ -80,17 +79,17 @@ pub empty = function (id: Region) -> Stack(.Nil, id) {
 
 pub push = function (
     items: List(u64),
-    id: Region,
-    A: const Allocator(id) = malloc,
+    A: const Allocator,
     state: A.State,
-    stack: Stack(items, id),
+    stack: Stack(items, A),
     item: u64,
 ) -> (
     state,
-    pushed: Result(Stack(.Cons(item, items), id), (stack: Stack(items, id), item: u64)),
+    pushed: Result(Stack(.Cons(item, items), A), (stack: Stack(items, A), item: u64)),
 ) {
     // The state is found, and comes back with no name. On success the access
-    // to the new cell, .Uninit, and its Alloc are in scope (lang.md 2.7).
+    // to the new cell, .Uninit, and its right to free are in scope (lang.md
+    // 2.7).
     .Some(value = (at = p)) = A.alloc(T = Node).made else {
         .None { (pushed = .Error(reason = (stack, item))) }
     };
@@ -100,8 +99,8 @@ pub push = function (
     mut p.deref = .Node(item, next = head);
     // The new node holds `item` and the old head, and the old chain goes on
     // from there. The chain that starts at `p` is a .Cons, and its three
-    // tokens are found: the access the write left, the Alloc of `p`, and the
-    // old chain.
+    // tokens are found: the access the write left, the right to free `p`, and
+    // the old chain.
     (pushed = .Ok(value = .Stack(head = .Some(value = p), nodes = .Cons)))
 };
 
@@ -112,11 +111,10 @@ pub push = function (
 pub pop = function (
     item: 0 u64,
     rest: List(u64),
-    id: Region,
-    A: const Allocator(id) = malloc,
+    A: const Allocator,
     state: A.State,
-    stack: Stack(.Cons(item, rest), id),
-) -> (state, got: u64, same: Eq(got, item), stack: Stack(rest, id)) {
+    stack: Stack(.Cons(item, rest), A),
+) -> (state, got: u64, same: Eq(got, item), stack: Stack(rest, A)) {
     .Stack(head, nodes = chain) = stack;
     // The test that runs gives `p` to the program. A chain that holds an item
     // does not start at .None: no constructor of Holds has both.
@@ -124,8 +122,9 @@ pub pop = function (
         .None { match chain { } }
     };
     // Only .Cons fits a chain that starts at a node. None of this is an
-    // instruction: the access to the node, its Alloc and the rest of the chain
-    // go into scope with no name, and the node is known to hold `item`.
+    // instruction: the access to the node, its right to free and the rest of
+    // the chain go into scope with no name, and the node is known to hold
+    // `item`.
     .Cons = chain;
     // Each read is through the access to the node, cut by field (lang.md 2.10).
     // The value read is the content of the cell, so `got` is `item`, and
@@ -148,12 +147,11 @@ pub pop = function (
 
 pub drain = function (
     items: List(u64),
-    id: Region,
-    A: const Allocator(id) = malloc,
+    A: const Allocator,
     state: A.State,
-    stack: Stack(items, id),
-) -> (state, stack: Stack(.Nil, id)) {
-    emptied: Stack(.Nil, id) = loop (items, stack: Stack(items, id)) {
+    stack: Stack(items, A),
+) -> (state, stack: Stack(.Nil, A)) {
+    emptied: Stack(.Nil, A) = loop (items, stack: Stack(items, A)) {
         .Stack(head, nodes = chain) = stack;
         .Some = head else {
             .None {
@@ -167,8 +165,9 @@ pub drain = function (
         // A chain that starts at a node holds an item: only .Cons fits, so
         // from here on `items` is a .Cons. `whole` is the same chain at that
         // type, with its tokens still in it, and the Stack put back together
-        // is one that pop can take. Neither is an instruction. A Stack does
-        // not name its allocator, so the call gives `A`.
+        // is one that pop can take. Neither is an instruction. The Stack is
+        // built in the call, so nothing else fixes its allocator, and the
+        // call gives `A`.
         .Cons as whole = chain;
         (stack = left) = pop(stack = .Stack(head), A = A);
         self(stack = left)
@@ -179,7 +178,7 @@ pub drain = function (
 // An empty Stack owns no memory: the one chain that holds nothing is .Nil,
 // which holds no token. Taking it apart is all there is to do, so it takes no
 // allocator and no state, and no test runs.
-pub free = function (id: Region, stack: Stack(.Nil, id)) {
+pub free = function (A: 0 Allocator, stack: Stack(.Nil, A)) {
     .Stack(nodes = .Nil) = stack;
 };
 

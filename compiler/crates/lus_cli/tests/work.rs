@@ -233,9 +233,9 @@ fn costs_nothing_for_the_facts_that_share_no_atom_with_its_goal((count, most): (
 /// store through two fields and mend the record.
 const GROW: &str = r#"
 memory = std.memory;
-(Ref, Region, Access, Alloc, Allocator) = std.memory;
+(Ref, Access, Allocator) = std.memory;
 
-pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory.malloc) {
+pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc) {
     Vec(
         len: u64,
         cap: u64,
@@ -243,14 +243,13 @@ pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory
         len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
         buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
-        alloc: Alloc(buf, id),
+        alloc: A.Owned(buf, 1),
     ),
 };
 
 pub grow = function (
     T: 1 Type,
-    id: Region,
-    A: const Allocator(id),
+    A: const Allocator,
     state: A.State,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
