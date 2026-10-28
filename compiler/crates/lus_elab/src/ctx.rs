@@ -3906,6 +3906,17 @@ impl<'s> Ctx<'s> {
     ) {
         if let Value::Flex(meta, _) = value {
             let abstraction = self.abstraction();
+            // A hole is decided with its type closed over the binders of its
+            // scope, which is written here, where the types of those binders
+            // are written once for every hole made in the scope.
+            if decides
+                && let Some(ty) = self.cx.metas().ty(*meta).cloned()
+                && self.cx.metas().depth(*meta) == self.depth
+                && let Ok(closed) = self.closed_over(&abstraction, &ty, origin)
+                && let Ok(closed) = self.eval_in(&Env::empty(), closed)
+            {
+                self.cx.metas_mut().set_closed(*meta, closed);
+            }
             let mut site = self.site_here(&abstraction, origin, decides, goal);
             site.meta = Some(*meta);
             site.asked_by = asked_by;

@@ -113,6 +113,9 @@ struct Entry {
     scope: MetaScope,
     /// The levels of its scope a solution may name, read once when asked.
     kept: OnceCell<Rc<[Lvl]>>,
+    /// Its type as a closed type, when it was written where the meta was
+    /// made ([`MetaStore::set_closed`]).
+    closed: Option<Value>,
     /// Its solution, once something found one.
     solution: Option<Solution>,
 }
@@ -231,9 +234,28 @@ impl MetaStore {
             origin,
             scope,
             kept: OnceCell::new(),
+            closed: None,
             solution: None,
         });
         id
+    }
+
+    /// Keeps the type of a meta as a closed type, written where the meta
+    /// was made: a hole is decided with it at the end of the definition,
+    /// and the scope it was written in keeps the types of its binders
+    /// written once for every hole made there.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::note_hole_site`.
+    pub fn set_closed(&mut self, meta: MetaId, closed: Value) {
+        if let Some(entry) = self.metas.get_mut(meta.index() as usize) {
+            entry.closed = Some(closed);
+        }
     }
 
     /// A node of the tree of scopes: a binder at `level` over `parent`.
@@ -746,15 +768,23 @@ impl MetaStore {
 ///
 /// # Cost
 ///
-/// One walk of the scope, and one quote of the type of each binder a
-/// solution may name and of the type of the meta, onto the binders of the
-/// `Pi`: linear in the scope and in the size of those types. Nothing is
-/// kept; each call writes the type again.
+/// Constant for a meta whose closed type was kept where it was made.
+/// Otherwise one walk of the scope, and one quote of the type of each
+/// binder a solution may name and of the type of the meta, onto the binders
+/// of the `Pi`: linear in the scope and in the size of those types.
 ///
 /// # Called by
 ///
 /// `lus_elab::holes::Decide::solve`, `lus_decide::closed::atom_type`.
 pub fn closed_type(cx: &mut Cx, meta: MetaId) -> Result<Value, CoreError> {
+    if let Some(closed) = cx
+        .metas()
+        .metas
+        .get(meta.index() as usize)
+        .and_then(|entry| entry.closed.clone())
+    {
+        return Ok(closed);
+    }
     let ty = cx.metas().ty(meta).cloned().ok_or(CoreError::BadId)?;
     let depth = cx.metas().depth(meta);
     let scope = cx.metas().scope(meta).ok_or(CoreError::BadId)?;
