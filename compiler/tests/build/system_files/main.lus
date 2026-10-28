@@ -3,14 +3,15 @@
 // takes the Host, and a failing one gives the `errno` it left as an `Error`
 // (lang.md 6). The tokens say that each descriptor is closed once.
 
-(Host, puts) = std.effects;
+(Host, Blocking, puts) = std.effects;
 system = std.system;
 (Descriptor, Open) = std.system;
 
 // "hello\n".
 greeting: Array(u8, 6) = [104, 101, 108, 108, 111, 10];
 
-write_greeting = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+write_greeting = function (host: Host, may: Blocking, file: Descriptor, open: Open(file, .Blocking))
+    -> (host, may, open) {
     text = greeting;
     (result) = system.write_bytes(file, buffer = text.ref, count = 6);
     match result {
@@ -24,7 +25,8 @@ write_greeting = function (host: Host, file: Descriptor, open: Open(file)) -> (h
     };
 };
 
-read_greeting = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+read_greeting = function (host: Host, may: Blocking, file: Descriptor, open: Open(file, .Blocking))
+    -> (host, may, open) {
     (result = status) = system.file_status(file);
     match status {
         .Ok(value = .FileStatus(size, kind)) {
@@ -57,7 +59,10 @@ read_greeting = function (host: Host, file: Descriptor, open: Open(file)) -> (ho
     };
 };
 
-main = function (host: Host) -> (host) {
+// The whole program. Opening a path and using a socket wait on a peer, so
+// they ask the Blocking that `main` holds, which comes back at every exit
+// (lang.md 4.2).
+run = function (host: Host, may: Blocking) -> (host, may) {
     made = system.open_file(
         path = "greeting.txt",
         purpose = .Writing,
@@ -120,4 +125,8 @@ main = function (host: Host) -> (host) {
             };
         }
     };
+};
+
+main = function (host: Host) -> (host) {
+    run();
 };

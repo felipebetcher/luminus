@@ -47,6 +47,12 @@ string s25 = "read failed"
 
 function main_dmain() -> () {
 b0():
+    call main_drun()
+    return
+}
+
+function main_drun() -> () {
+b0():
     v0 = string s0
     v1 = make Purpose.Writing()
     v2 = make Creation.CreateOrTruncate()

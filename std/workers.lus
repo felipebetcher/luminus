@@ -1,0 +1,281 @@
+// workers.lus
+// The driver that runs each task on a thread of its own.
+//
+// A spawn runs the first step on the thread that spawns, and every request
+// the task hands up there comes back as a ticket: the task is parked, and
+// `park` starts a thread that performs the request and runs the task on to
+// its end, each request at once with that thread's Blocking. So a step may
+// wait on another agent: `Block` is Blocking. The worker rings the task's
+// bell when it ends, and its result is what the cell holds then; `reap`
+// joins the thread. A race performs its first leaf and keeps the second, as
+// `inline` does.
+//
+// The worker's loop may not end, and `park` names it. A name held in a field
+// of the instance runs nothing, so `threads` is a value a key reduces to,
+// and only a call through the key runs the loop (lang.md 2.8).
+
+(Ref, Access, Heap, Alloc, Part) = std.memory;
+(Host, Blocking, Exited, exit) = std.effects;
+(ThreadId, Mask) = std.invariant;
+(Name) = std.ghost;
+(Driver, Right, Leaf, Request, Reply, Step, Wake, TaskCell, CellAfter, StepOf, Bell, Listen, Ring, Fired, make_event, end_event, wake_event) = std.driver;
+(Kept, perform) = std.inline;
+(Thread) = std.threads;
+threads_of = std.threads;
+ghost = std.ghost;
+memory = std.memory;
+
+nowhere = memory.static(value = 0, T = u8);
+
+pub Loop = function (inst: Name, home: ThreadId) -> Type { u8 };
+pub Shared = function (inst: Name) -> Type { u8 };
+pub Block = function (thread: ThreadId) -> tracked Type { Blocking };
+
+// A request held until a worker performs it.
+pub Waiting = type (inst: Name, n: Nat, want: Request(Kept)) { Waiting(held: Request(Kept)): Self(inst, n, held) };
+
+// What a worker is given: the cell of the task, what its state and its slot
+// hold, the Ring of its bell, the request it asked, and its step.
+pub Job = type (S: Type, T: function (state: S) -> Type, first: 0 S, Asks: 0 function (state: S) -> Option(Request(Kept)),
+                cell: Ref(TaskCell(T, first))) {
+    pub Job(
+        at: Ref(TaskCell(T, first)),
+        current: 0 S,
+        state: Access(at.state.ref, .Init(current)),
+        slot: Access(at.result.ref, .Uninit),
+        ring: Ring(at.ended.ref),
+        want: Request(Kept),
+        asks: Eq(Asks(current), .Some(value = want)),
+        step: StepOf(Block, T, first, Asks),
+    ): Self(Asks, at),
+};
+
+// What a worker gives back: the result in the slot, the state gone, and the
+// Ring; or the stop of the program. `ended` is one byte, since the result of
+// a thread is held in its block, and a result of no size has no place there.
+pub Done = function (S: Type, T: function (state: S) -> Type, first: 0 S, cell: Ref(TaskCell(T, first))) -> Type {
+    Result(
+        (
+            ended: u8,
+            value: 0 T(first),
+            result: Access(cell.result.ref, .Init(value)),
+            state: Access(cell.state.ref, .Uninit),
+            ring: Ring(cell.ended.ref),
+        ),
+        Exited,
+    )
+};
+
+// A task of this driver: on its thread, never started for want of a thread,
+// or ended before it was parked.
+pub Worker = type (S: Type, T: function (state: S) -> Type, first: 0 S, cell: Ref(TaskCell(T, first)), inst: Name) {
+    pub Started(thread: Thread(Done(cell))),
+    pub Unstarted(Asks: 0 function (state: S) -> Option(Request(Kept)), job: Job(Asks, cell)),
+    pub Ended(
+        value: 0 T(first),
+        result: Access(cell.result.ref, .Init(value)),
+        state: Access(cell.state.ref, .Uninit),
+        ring: Ring(cell.ended.ref),
+    ),
+};
+
+// The worker: each request performed at once, its reply handed down, step
+// after step, until the task ends and its bell rings. Its loop may not end.
+work = function (
+    S: Type,
+    T: function (state: S) -> Type,
+    first: 0 S,
+    Asks: 0 function (state: S) -> Option(Request(Kept)),
+    cell: 0 Ref(TaskCell(T, first)),
+    job: Job(Asks, cell),
+    thread: ThreadId,
+    host: Host,
+    root: Mask(thread, .Top),
+    may: Blocking,
+) -> (host, root, may, result: Done(cell)) {
+    .Job(at = place, want = asked, step, current = now, ring = bell, asks = told) = job;
+    loop (
+        current: 0 S = now,
+        state: Access(cell.state.ref, .Init(current)),
+        slot: Access(cell.result.ref, .Uninit),
+        want: Request(Kept) = asked,
+        asks: Eq(Asks(current), .Some(value = want)) = told,
+        bell: Ring(cell.ended.ref) = bell,
+    ) unbounded {
+        (reply = answer) = perform(want);
+        .Ok(value = (next, after = after, cell = left)) = step(at = place, got = .Replied(reply = answer, want = want, same = asks), state = current) else {
+            .Error(reason) { (result = .Error(reason)) }
+        };
+        match next {
+            .Done {
+                (value = v) = left;
+                (ring = rung) = wake_event(ev = place.ended.ref, ring = bell);
+                (result = .Ok(value = (ended = 1, value = v, ring = rung)))
+            }
+            .Wait(want = again) {
+                (asks = again_told) = left;
+                self(want = again, current = after, asks = again_told)
+            }
+        }
+    }
+};
+
+open = function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host)
+    -> (root, may, heap, host, made: Option((rt: u8, at: Ref(u8)))) {
+    (made = .Some(value = (rt = 0, at = nowhere)))
+};
+
+// The whole right comes back, and is given up: no handle is out.
+close = function (inst: Name, thread: ThreadId, rt: u8, at: Ref(u8), right: Right(inst, 1), heap: Heap) -> (heap) {
+    ghost.forget(own = right);
+};
+
+// Nothing to turn: each task runs on its own thread.
+turn = function (inst: Name, thread: ThreadId, rt: u8, root: Mask(thread, .Top), may: Blocking, host: Host)
+    -> Result((rt: u8, root: Mask(thread, .Top), may: Blocking, host: Host, left: usize), Exited) {
+    .Ok(value = (rt, left = 0))
+};
+
+// Every request asked on the thread that spawns is given back as a ticket,
+// so the task goes to a worker.
+submit = function (inst: Name, thread: ThreadId, rt: u8, root: Mask(thread, .Top), may: Blocking,
+                   want: Request(Kept), host: Host)
+    -> (rt: u8, root: Mask(thread, .Top), may: Blocking, host: Host,
+        made: Result(Reply(want), (n: Nat, ticket: Waiting(inst, n, want)))) {
+    (rt, made = .Error(reason = (ticket = .Waiting(held = want), n = 0)))
+};
+
+// A ticket is answered on the worker, never here.
+try_claim = function (inst: Name, n: Nat, want: 0 Request(Kept), thread: ThreadId, rt: u8,
+                      root: Mask(thread, .Top), ticket: Waiting(inst, n, want), host: Host)
+    -> (rt: u8, root: Mask(thread, .Top), host: Host, made: Result(Reply(want), Waiting(inst, n, want))) {
+    (rt, made = .Error(reason = ticket))
+};
+
+// The task goes to a thread of its own, with the request it asked.
+park = function (
+    inst: Name,
+    S: Type,
+    T: function (state: S) -> Type,
+    first: 0 S,
+    Asks: 0 function (state: S) -> Option(Request(Kept)),
+    part: Part,
+    at: Ref(u8),
+    right: Right(inst, part),
+    cell: Ref(TaskCell(T, first)),
+    current: 0 S,
+    state: Access(cell.state.ref, .Init(current)),
+    slot: Access(cell.result.ref, .Uninit),
+    ring: Ring(cell.ended.ref),
+    n: Nat,
+    want: 0 Request(Kept),
+    ticket: Waiting(inst, n, want),
+    asks: Eq(Asks(current), .Some(value = want)),
+    plain: NoMask(S),
+    objective: Objective(S),
+    gives: NoMask(T(first)),
+    step: StepOf(Block, T, first, Asks),
+) -> (right: Right(inst, part), task: Worker(cell, inst)) {
+    .Waiting(held) = ticket;
+    job: Job(Asks, cell) = .Job(at = cell, want = held, step, current = current);
+    match threads_of.spawn(state = job, run = function (given) { work(job = given) }) {
+        .Ok(value = worker) { (task = .Started(thread = worker)) }
+        .Error(reason = (back)) { (task = .Unstarted(job = back, Asks = Asks)) }
+    }
+};
+
+// A task that ended in its spawn.
+finish = function (
+    inst: Name,
+    S: Type,
+    T: function (state: S) -> Type,
+    first: 0 S,
+    cell: Ref(TaskCell(T, first)),
+    value: 0 T(first),
+    result: Access(cell.result.ref, .Init(value)),
+    state: Access(cell.state.ref, .Uninit),
+    ring: Ring(cell.ended.ref),
+) -> (task: Worker(cell, inst)) {
+    (task = .Ended(value = value))
+};
+
+// Joins the worker. A task no thread could be made for cannot run here, so
+// the program stops.
+reap = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, cell: Ref(TaskCell(T, first)), thread: ThreadId,
+                 part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Worker(cell, inst), may: Blocking, host: Host)
+    -> Result(
+        (
+            right: Right(inst, part),
+            root: Mask(thread, .Top),
+            may: Blocking,
+            host: Host,
+            left: Result(
+                (
+                    value: 0 T(first),
+                    result: Access(cell.result.ref, .Init(value)),
+                    state: Access(cell.state.ref, .Uninit),
+                    ring: Ring(cell.ended.ref),
+                ),
+                Worker(cell, inst),
+            ),
+        ),
+        Exited,
+    ) {
+    match task {
+        .Started(thread = worker) {
+            .Ok(value = (value = v)) = threads_of.join(thread = worker).result else { .Error(reason) { .Error(reason) } };
+            .Ok(value = (left = .Ok(value = (value = v))))
+        }
+        .Unstarted { .Error(reason = exit(status = 1)) }
+        .Ended(value = v) { .Ok(value = (left = .Ok(value = (value = v)))) }
+    }
+};
+
+// A task whose bell rang has ended: its worker is joined.
+claim = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, cell: Ref(TaskCell(T, first)), thread: ThreadId,
+                  part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Worker(cell, inst),
+                  fired: Fired(cell.ended.ref), may: Blocking, host: Host)
+    -> Result(
+        (
+            right: Right(inst, part),
+            root: Mask(thread, .Top),
+            may: Blocking,
+            host: Host,
+            value: 0 T(first),
+            result: Access(cell.result.ref, .Init(value)),
+            state: Access(cell.state.ref, .Uninit),
+            ring: Ring(cell.ended.ref),
+        ),
+        Exited,
+    ) {
+    match task {
+        .Started(thread = worker) {
+            .Ok(value = (value = v)) = threads_of.join(thread = worker).result else { .Error(reason) { .Error(reason) } };
+            .Ok(value = (value = v))
+        }
+        .Unstarted { .Error(reason = exit(status = 1)) }
+        .Ended(value = v) { .Ok(value = (value = v)) }
+    }
+};
+
+event = function (inst: Name, part: Part, thread: ThreadId, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), heap: Heap)
+    -> (
+        right: Right(inst, part),
+        root: Mask(thread, .Top),
+        heap: Heap,
+        made: Option((ev: Ref(Bell), listen: Listen(ev), ring: Ring(ev), alloc: Alloc(ev))),
+    ) {
+    .Some(value = (at = ev)) = memory.alloc(T = Bell).made else { .None { (made = .None) } };
+    mut ev.deref = .Bell(count = 0, waiter = 0);
+    (listen = ear, ring = bell) = make_event(ev);
+    (made = .Some(value = (ev, listen = ear, ring = bell)))
+};
+
+close_event = function (inst: Name, part: Part, at: Ref(u8), right: Right(inst, part), ev: Ref(Bell), listen: Listen(ev), ring: Ring(ev),
+                        alloc: Alloc(ev), heap: Heap)
+    -> (right: Right(inst, part), heap: Heap) {
+    end_event(ev, listen = listen, ring = ring);
+    memory.free(at = ev);
+};
+
+pub threads: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event);

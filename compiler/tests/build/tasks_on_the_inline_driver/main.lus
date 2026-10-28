@@ -1,0 +1,283 @@
+// Two tasks, each a state in a cell and a step written by hand, run on the
+// driver that performs every request at once on the thread that asks. The
+// first sleeps twice and ends; the second races two sleeps and then asks again
+// for the one that did not come. Each is spawned, reaped, and its cell freed.
+//
+// A step reads its state from the cell and says what it asks next. What it
+// asks in each state is `asks`, so the reply it is handed down is the reply to
+// that request: the equation in the `Wake` refutes any other (lang.md 2.6).
+
+(Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(Request, Step, Wake, TaskCell, CellAfter, Instance, Handle) = std.driver;
+(Duration) = std.system;
+(inline, Kept) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+long: Duration = .Duration(seconds = 0, nanoseconds = 2000000);
+
+// ---- Sleeping twice ---------------------------------------------------------
+
+Nap = * type { Fresh, Once, Twice };
+
+naps_ask = 0 function (state: Nap) -> Option(Request(Kept)) {
+    match state {
+        .Fresh { .None }
+        .Once { .Some(value = .One(leaf = .Sleep(duration = short))) }
+        .Twice { .Some(value = .One(leaf = .Sleep(duration = short))) }
+    }
+};
+
+Count = function (state: Nap) -> Type { u64 };
+
+naps = function (
+    at: Ref(TaskCell(Count, .Fresh)),
+    state: 0 Nap,
+    cell: Access(at.state.ref, .Init(state)),
+    slot: Access(at.result.ref, .Uninit),
+    got: Wake(naps_ask(state)),
+    thread: ThreadId,
+    host: Host,
+    root: Mask(thread, .Top),
+    may: Blocking,
+) -> Result(
+    (
+        host: Host,
+        next: Step(Kept),
+        after: 0 Nap,
+        cell: CellAfter(naps_ask, at, next, after),
+        root: Mask(thread, .Top),
+        may: Blocking,
+    ),
+    Exited,
+) {
+    (got = phase, same = read) = memory.read(at = at.state.ref);
+    match phase {
+        .Fresh {
+            .Refl = read;
+            .Start = got else { .Replied(same = same) { match same { } } };
+            mut at.state = .Once;
+            .Ok(value = (next = .Wait(want = .One(leaf = .Sleep(duration = short))), after = .Once))
+        }
+        .Once {
+            .Refl = read;
+            .Replied(reply = answer, same = asked) = got else { .Start(none = none) { match none { } } };
+            .Refl = asked;
+            .One(answer = .Sleep(result = slept)) = answer;
+            match slept {
+                .Ok { puts(text = "slept once"); }
+                .Error { puts(text = "the first sleep failed"); }
+            };
+            mut at.state = .Twice;
+            .Ok(value = (next = .Wait(want = .One(leaf = .Sleep(duration = short))), after = .Twice))
+        }
+        .Twice {
+            .Refl = read;
+            .Replied(reply = answer, same = asked) = got else { .Start(none = none) { match none { } } };
+            .Refl = asked;
+            .One(answer = .Sleep(result = slept)) = answer;
+            match slept {
+                .Ok { puts(text = "slept twice"); }
+                .Error { puts(text = "the second sleep failed"); }
+            };
+            mut at.result = 2;
+            .Ok(value = (next = .Done, after = .Twice))
+        }
+    }
+};
+
+// ---- A race of two sleeps ---------------------------------------------------
+// The race gives the reply of the sleep that came and keeps the other, which
+// the step asks again. Which one it kept is in the state, with what keeps it,
+// erased: the state says what the next reply answers. What keeps it holds the
+// leaf, and a leaf may hold an access, which is no objective content; the
+// state holds it behind a function of nothing, since the state of a task is
+// objective (lang.md 3.8).
+
+Race = * type {
+    Fresh,
+    Racing,
+    AfterShort(rest: 0 function (u: Unit) -> Kept(.Sleep(duration = long))),
+    AfterLong(rest: 0 function (u: Unit) -> Kept(.Sleep(duration = short))),
+};
+
+race_ask = 0 function (state: Race) -> Option(Request(Kept)) {
+    match state {
+        .Fresh { .None }
+        .Racing { .Some(value = .Any(first = .Sleep(duration = short), second = .Sleep(duration = long))) }
+        .AfterShort(rest = rest) { .Some(value = .Resume(rest = rest(.Unit), kept = .Sleep(duration = long))) }
+        .AfterLong(rest = rest) { .Some(value = .Resume(rest = rest(.Unit), kept = .Sleep(duration = short))) }
+    }
+};
+
+// Which sleep came first: 1 for the short one, 2 for the long one.
+First = function (state: Race) -> Type { u64 };
+
+race = function (
+    at: Ref(TaskCell(First, .Fresh)),
+    state: 0 Race,
+    cell: Access(at.state.ref, .Init(state)),
+    slot: Access(at.result.ref, .Uninit),
+    got: Wake(race_ask(state)),
+    thread: ThreadId,
+    host: Host,
+    root: Mask(thread, .Top),
+    may: Blocking,
+) -> Result(
+    (
+        host: Host,
+        next: Step(Kept),
+        after: 0 Race,
+        cell: CellAfter(race_ask, at, next, after),
+        root: Mask(thread, .Top),
+        may: Blocking,
+    ),
+    Exited,
+) {
+    (got = phase, same = read) = memory.read(at = at.state.ref);
+    match phase {
+        .Fresh {
+            .Refl = read;
+            .Start = got else { .Replied(same = same) { match same { } } };
+            mut at.state = .Racing;
+            want: Request(Kept) = .Any(first = .Sleep(duration = short), second = .Sleep(duration = long));
+            .Ok(value = (next = .Wait(want), after = .Racing))
+        }
+        .Racing {
+            .Refl = read;
+            .Replied(reply = answer, same = asked) = got else { .Start(none = none) { match none { } } };
+            .Refl = asked;
+            .Any(raced) = answer;
+            match raced {
+                .First(reply = .Sleep(result = came), rest) {
+                    match came {
+                        .Ok { puts(text = "the short sleep came first"); }
+                        .Error { puts(text = "the short sleep failed first"); }
+                    };
+                    mut at.state = .AfterShort(rest = function (u) { rest });
+                    .Ok(value = (next = .Wait(want = .Resume(rest)), after = .AfterShort(rest = function (u) { rest })))
+                }
+                .Second(reply = .Sleep(result = came), rest) {
+                    match came {
+                        .Ok { puts(text = "the long sleep came first"); }
+                        .Error { puts(text = "the long sleep failed first"); }
+                    };
+                    mut at.state = .AfterLong(rest = function (u) { rest });
+                    .Ok(value = (next = .Wait(want = .Resume(rest)), after = .AfterLong(rest = function (u) { rest })))
+                }
+            }
+        }
+        .AfterShort {
+            .Refl = read;
+            .Replied(reply = answer, same = asked) = got else { .Start(none = none) { match none { } } };
+            .Refl = asked;
+            .Resume(answer = .Sleep(result = slept)) = answer;
+            match slept {
+                .Ok { puts(text = "the long sleep came too"); }
+                .Error { puts(text = "the long sleep failed"); }
+            };
+            mut at.result = 1;
+            .Ok(value = (next = .Done, after = phase))
+        }
+        .AfterLong {
+            .Refl = read;
+            .Replied(reply = answer, same = asked) = got else { .Start(none = none) { match none { } } };
+            .Refl = asked;
+            .Resume(answer = .Sleep(result = slept)) = answer;
+            match slept {
+                .Ok { puts(text = "the short sleep came too"); }
+                .Error { puts(text = "the short sleep failed"); }
+            };
+            mut at.result = 2;
+            .Ok(value = (next = .Done, after = phase))
+        }
+    }
+};
+
+// ---- The program ------------------------------------------------------------
+// Each task's cell is allocated `.Uninit` and written field by field: the
+// access to the cell is cut, and the state, the slot and the bell go to the
+// spawn (lang.md 2.10). The reap gives the three back, the result in the slot,
+// and the free mends them with the shell.
+
+sleep_twice = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    host: Host,
+) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host), Exited) {
+    .Some(value = (at = sleeper)) = memory.alloc(T = TaskCell(Count, .Fresh)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    mut sleeper.state = .Fresh;
+    mut sleeper.ended = .Bell(count = 0, waiter = 0);
+    .Ok(value = (rt = spawned, on = handed, task = napped)) =
+        driver.spawn(cell = sleeper, rt, on, step = naps, D = inline, Asks = naps_ask, fresh = .Refl) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = reaped, left = woke)) = driver.reap(at = sleeper, on = handed, task = napped) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok = woke else { .Error { .Error(reason = exit(status = 1)) } };
+    match sleeper.result == 2 {
+        .Yes { puts(text = "the sleeper ended"); }
+        .No { puts(text = "the sleeper gave another result"); }
+    };
+    memory.free(at = sleeper);
+    .Ok(value = (rt = spawned, on = reaped))
+};
+
+race_two = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    host: Host,
+) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host), Exited) {
+    .Some(value = (at = racer)) = memory.alloc(T = TaskCell(First, .Fresh)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    mut racer.state = .Fresh;
+    mut racer.ended = .Bell(count = 0, waiter = 0);
+    .Ok(value = (rt = spawned, on = handed, task = raced)) =
+        driver.spawn(cell = racer, rt, on, step = race, D = inline, Asks = race_ask, fresh = .Refl) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = reaped, left = ended)) = driver.reap(at = racer, on = handed, task = raced) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok = ended else { .Error { .Error(reason = exit(status = 1)) } };
+    match racer.result == 1 {
+        .Yes { puts(text = "the racer saw the short sleep first"); }
+        .No { puts(text = "the racer saw the long sleep first"); }
+    };
+    memory.free(at = racer);
+    .Ok(value = (rt = spawned, on = reaped))
+};
+
+main = function (host: Host) -> Result((host: Host), Exited) {
+    open_heap();
+    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = once, on = first)) = sleep_twice(rt = here, on = handle) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = (rt = twice, on = second)) = race_two(rt = once, on = first) else { .Error(reason) { .Error(reason) } };
+    // A second handle cuts the right in halves; the two merge back to the
+    // whole, which `close` asks.
+    (on = one, more = other) = driver.share(on = second);
+    (on = whole) = driver.merge(on = one, more = other);
+    driver.close(rt = twice, on = whole);
+    close_heap();
+    .Ok(value = { })
+};

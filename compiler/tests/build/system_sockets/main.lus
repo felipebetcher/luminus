@@ -4,7 +4,7 @@
 // to a listening socket before it is taken, so nothing here waits on another
 // thread. Each socket is a descriptor, closed once (lang.md 6).
 
-(Host, puts) = std.effects;
+(Host, Blocking, puts) = std.effects;
 system = std.system;
 (Descriptor, Open) = std.system;
 
@@ -12,7 +12,8 @@ system = std.system;
 ping: Array(u8, 4) = [112, 105, 110, 103];
 
 // Sends the four bytes, and says whether all of them went.
-send_ping = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+send_ping = function (host: Host, may: Blocking, file: Descriptor, open: Open(file, .Blocking))
+    -> (host, may, open) {
     text = ping;
     (result) = system.send_bytes(file, buffer = text.ref, count = 4);
     match result {
@@ -27,7 +28,8 @@ send_ping = function (host: Host, file: Descriptor, open: Open(file)) -> (host, 
 };
 
 // Waits for bytes, takes them, and sends them back.
-echo = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+echo = function (host: Host, may: Blocking, file: Descriptor, open: Open(file, .Blocking))
+    -> (host, may, open) {
     (result = ready) = system.wait_readable(file, milliseconds = 5000);
     match ready {
         .Ok(value = readiness) {
@@ -58,7 +60,8 @@ echo = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open)
 };
 
 // Takes the echo back.
-hear = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+hear = function (host: Host, may: Blocking, file: Descriptor, open: Open(file, .Blocking))
+    -> (host, may, open) {
     buffer: Array(u8, 16) = [0; 16];
     (result) = system.read_bytes(file, buffer = buffer.ref, size = 16);
     match result {
@@ -77,7 +80,10 @@ hear = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open)
     };
 };
 
-main = function (host: Host) -> (host) {
+// The whole program. Opening a path and using a socket wait on a peer, so
+// they ask the Blocking that `main` holds, which comes back at every exit
+// (lang.md 4.2).
+run = function (host: Host, may: Blocking) -> (host, may) {
     at: system.Endpoint = .Endpoint(address = system.loopback, port = 0);
     .Ok(value = .Opened(file = listener)) = system.listen_tcp(at, backlog = 1).result else {
         .Error { puts(text = "cannot listen"); }
@@ -126,4 +132,8 @@ main = function (host: Host) -> (host) {
             };
         }
     };
+};
+
+main = function (host: Host) -> (host) {
+    run();
 };

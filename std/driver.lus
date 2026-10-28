@@ -1,0 +1,840 @@
+// driver.lus
+// A driver: what runs the steps of tasks and performs what they ask.
+//
+// A task is a state in a cell and a step, a plain function that runs the task
+// from its state until it ends or asks for something: a read, a write, a
+// sleep, a bell. What it asks is a Request, which holds the tokens the request
+// needs; what comes back is the Reply to that request, which gives them back.
+// A driver is a record of plain functions over formers it chooses, as an
+// Allocator is (lang.md 4.7): one performs each request at once on the thread
+// that asks, another enters a ring of the system and resumes the task when the
+// answer comes. A program reads which one off the type of the handle it holds.
+//
+// Nothing here needs the compiler: a step is a function of the type StepOf,
+// written by hand.
+
+(Ref, Access, Heap, Alloc, Part, part_sum, part_half, PartLe) = std.memory;
+(Host, Blocking, Exited) = std.effects;
+(ThreadId, Mask) = std.invariant;
+(Name, Law, Token) = std.ghost;
+ghost = std.ghost;
+(Descriptor, Waits, Open, May, Accepted, Came, Wrote, Stopped, Duration) = std.system;
+
+// ---- Bells -----------------------------------------------------------------
+// A bell is a word that one side waits on and another rings: the end of a task
+// is one, and a program makes more. `count` is how many times it rang;
+// `waiter` is where a loop that cannot wait on a word leaves its handle.
+
+pub Bell = type { pub Bell(count: u64, waiter: u64) };
+
+// The two tokens of a bell. Listen is the right to wait on it; Ring is the
+// right to ring it, and holds the access to its cell, so the cell is whole
+// again only when both come back.
+pub Listen = tracked type (ev: Ref(Bell)) { Listen };
+pub Ring = tracked type (ev: Ref(Bell)) { Ring(state: 0 Bell, access: Access(ev, state)) };
+
+// The bell rang: a fact, which only a wait gives. Its constructor is private.
+pub Fired = 0 type (ev: Ref(Bell)) { Fired };
+
+// Made and ended here, since the constructors are this file's (lang.md 2.9).
+pub make_event = tracked function (ev: Ref(Bell), access: Access(ev, .Bell(count = 0, waiter = 0)))
+    -> (listen: Listen(ev), ring: Ring(ev)) {
+    (listen = .Listen, ring = .Ring)
+};
+
+pub end_event = tracked function (ev: Ref(Bell), listen: Listen(ev), ring: Ring(ev))
+    -> (state: 0 Bell, access: Access(ev, state)) {
+    .Listen = listen;
+    .Ring(access = word) = ring;
+    (access = word)
+};
+
+// The futex of each machine, behind two C functions that the program links.
+// The wait returns once the count is not zero, and so cannot fail; the ring
+// adds one to the count and wakes every waiter. Both read and write the word
+// while the other side may, which only C does.
+extern wait_bell: function (host: Host, may: Blocking, ev: Ref(Bell), listen: Listen(ev))
+    -> (host, may, listen, fired: Fired(ev)) = "lus_wait_event";
+extern ring_bell: function (host: Host, ev: Ref(Bell), ring: Ring(ev)) -> (host, ring) =
+    "lus_wake_event";
+
+// Waits until the bell rings. It waits on whoever holds the Ring, who may
+// never ring, so it asks `may` (lang.md 4.2).
+pub wait_event = function (host: Host, may: Blocking, ev: Ref(Bell), listen: Listen(ev))
+    -> (host, may, listen, result: Result(Fired(ev), Stopped)) {
+    (fired) = wait_bell(ev);
+    (result = .Ok(value = fired))
+};
+
+// Rings the bell. It takes no handle of a driver, so a task of any driver
+// rings a bell that a task of another waits on.
+pub wake_event = function (host: Host, ev: Ref(Bell), ring: Ring(ev)) -> (host, ring) {
+    (ring = back) = ring_bell(ev, ring = ring);
+    (ring = back)
+};
+
+// ---- Requests --------------------------------------------------------------
+
+// A request is never on a `.Blocking` descriptor: a task that may block calls
+// the plain function of system.lus with its own Blocking.
+pub Free = function (waits: Waits) -> 0 Type {
+    match waits {
+        .Never { Unit }
+        .Blocking { Empty }
+        .NonBlocking { Unit }
+    }
+};
+
+// What a free descriptor asks of a call of system.lus: nothing, and it is
+// given back.
+pub unblocked = tracked function (waits: Waits, free: Free(waits)) -> (may: May(waits)) {
+    match waits {
+        .Never { (may = .Unit) }
+        .Blocking { match free { } }
+        .NonBlocking { (may = .Unit) }
+    }
+};
+
+pub reblocked = tracked function (waits: Waits, free: Free(waits), may: May(waits)) {
+    match waits {
+        .Never { .Unit = may; }
+        .Blocking { match free { } }
+        .NonBlocking { .Unit = may; }
+    }
+};
+
+// One thing to wait for, with the tokens it needs.
+pub Leaf = type {
+    pub Read(
+        file: Descriptor,
+        waits: Waits,
+        open: Open(file, waits),
+        free: Free(waits),
+        n: Nat,
+        buffer: Ref(Array(u8, n)),
+        before: 0 Array(u8, n),
+        access: Access(buffer, before),
+        size: usize,
+        whole: Eq(nat(size), n),
+        full: Filled(before),
+    ),
+    pub Write(
+        file: Descriptor,
+        waits: Waits,
+        open: Open(file, waits),
+        free: Free(waits),
+        n: Nat,
+        buffer: Ref(Array(u8, n)),
+        cells: 0 Array(u8, n),
+        access: Access(buffer, cells),
+        count: usize,
+        within: Le(nat(count), n),
+        full: Filled(cells),
+    ),
+    pub Accept(file: Descriptor, open: Open(file, .NonBlocking)),
+    pub Sleep(duration: Duration),
+    pub Notify(ev: Ref(Bell), listen: Listen(ev)),
+    pub Pause,
+};
+
+// What comes back for a leaf: its value or why there is none, and its tokens.
+// It is a family indexed by the leaf, so a value of it has one layout at every
+// leaf, the largest of its constructors with no tag (lang.md section 5): a
+// task holds one for a request the driver took, of which only the erased leaf
+// is left. The fields of the leaf are erased here, and found from the index.
+pub Answer = type (leaf: Leaf) {
+    pub Read(
+        file: 0 Descriptor,
+        waits: Waits,
+        given: 0 Open(file, waits),
+        free: Free(waits),
+        n: Nat,
+        buffer: 0 Ref(Array(u8, n)),
+        before: 0 Array(u8, n),
+        lent: 0 Access(buffer, before),
+        size: 0 usize,
+        whole: Eq(nat(size), n),
+        full: Filled(before),
+        fresh: List(u8),
+        result: Result(Came(fresh), Stopped),
+        open: Open(file, waits),
+        within: Le(length(fresh), n),
+        after: 0 Array(u8, n),
+        access: Access(buffer, after),
+        still: Filled(after),
+        prefix: Eq(take(length(fresh), after), contents(fresh)),
+    ): Self(.Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = before, access = lent, whole = whole, full = full)),
+    pub Write(
+        file: 0 Descriptor,
+        waits: Waits,
+        given: 0 Open(file, waits),
+        free: Free(waits),
+        n: Nat,
+        buffer: 0 Ref(Array(u8, n)),
+        cells: 0 Array(u8, n),
+        lent: 0 Access(buffer, cells),
+        count: 0 usize,
+        within: Le(nat(count), n),
+        full: Filled(cells),
+        result: Result(Wrote(count), Stopped),
+        open: Open(file, waits),
+        access: Access(buffer, cells),
+    ): Self(.Write(file, buffer, count, waits = waits, open = given, free = free, n = n, cells = cells, access = lent, within = within, full = full)),
+    pub Accept(file: 0 Descriptor, given: 0 Open(file, .NonBlocking), result: Result(Accepted(.Blocking), Stopped), open: Open(file, .NonBlocking))
+        : Self(.Accept(file, open = given)),
+    pub Sleep(duration: 0 Duration, result: Result(Unit, Stopped)): Self(.Sleep(duration)),
+    pub Notify(ev: 0 Ref(Bell), given: 0 Listen(ev), result: Result(Fired(ev), Stopped), listen: Listen(ev))
+        : Self(.Notify(ev, listen = given)),
+    pub Pause(result: Unit): Self(.Pause),
+};
+
+// What a step hands up: one leaf; the first of two to come, the other kept;
+// a kept leaf asked again; or a kept leaf given back unperformed. What the
+// driver keeps of a race while the task runs on is `Later(kept)`, a former of
+// the driver: the leaf itself, or a ticket of a ring that holds it.
+pub Request = type (Later: function (kept: 0 Leaf) -> Type) {
+    pub One(leaf: Leaf),
+    pub Any(first: Leaf, second: Leaf),
+    pub Resume(kept: 0 Leaf, rest: Later(kept)),
+    pub Cancel(kept: 0 Leaf, rest: Later(kept)),
+};
+
+// The reply of a race says which leaf came, and keeps the other.
+pub Raced = type (Later: function (kept: 0 Leaf) -> Type, first: Leaf, second: Leaf) {
+    pub First(reply: Answer(first), rest: Later(second)),
+    pub Second(reply: Answer(second), rest: Later(first)),
+};
+
+// Each request at a given `Later`, for the indices of `Reply`, where the
+// constructor alone does not say which `Later` it is at.
+pub one = 0 function (Later: function (kept: 0 Leaf) -> Type, leaf: 0 Leaf) -> Request(Later) { .One(leaf) };
+pub any = 0 function (Later: function (kept: 0 Leaf) -> Type, first: 0 Leaf, second: 0 Leaf) -> Request(Later) {
+    .Any(first, second)
+};
+pub resume = 0 function (Later: function (kept: 0 Leaf) -> Type, kept: 0 Leaf, rest: 0 Later(kept)) -> Request(Later) {
+    .Resume(rest, kept = kept)
+};
+pub cancel = 0 function (Later: function (kept: 0 Leaf) -> Type, kept: 0 Leaf, rest: 0 Later(kept)) -> Request(Later) {
+    .Cancel(rest, kept = kept)
+};
+
+// The reply to a request, a family indexed by it as Answer is by its leaf.
+pub Reply = type (Later: function (kept: 0 Leaf) -> Type, want: Request(Later)) {
+    pub One(leaf: 0 Leaf, answer: Answer(leaf)): Self(one(leaf, Later = Later)),
+    pub Any(first: 0 Leaf, second: 0 Leaf, raced: Raced(Later, first, second)): Self(any(first, second, Later = Later)),
+    pub Resume(kept: 0 Leaf, rest: 0 Later(kept), answer: Answer(kept)): Self(resume(kept, rest, Later = Later)),
+    pub Cancel(kept: 0 Leaf, rest: 0 Later(kept), answer: Answer(kept)): Self(cancel(kept, rest, Later = Later)),
+};
+
+// The reply of a leaf that was not performed: `.Cancelled`, and its tokens as
+// they came. A read leaves the buffer as it was, and no byte came.
+pub cancelled = function (leaf: Leaf) -> (reply: Answer(leaf)) {
+    match leaf {
+        .Read(n = n, before = before, full = full) {
+            (reply = .Read(result = .Error(reason = .Cancelled), fresh = .Nil, within = le_zero(), after = before, still = full, prefix = .Refl))
+        }
+        .Write { (reply = .Write(result = .Error(reason = .Cancelled))) }
+        .Accept { (reply = .Accept(result = .Error(reason = .Cancelled))) }
+        .Sleep { (reply = .Sleep(result = .Error(reason = .Cancelled))) }
+        .Notify { (reply = .Notify(result = .Error(reason = .Cancelled))) }
+        .Pause { (reply = .Pause(result = .Unit)) }
+    }
+};
+
+// ---- Steps -----------------------------------------------------------------
+
+// What a step hands up: its end, or a request, with the tokens inside.
+pub Step = type (Later: function (kept: 0 Leaf) -> Type) { pub Done, pub Wait(want: Request(Later)) };
+
+// What the driver hands down: nothing yet, or the reply to the request the
+// task asked last, which the index names. A step reads off its state what it
+// asked, so the equation of each constructor refutes every other reply.
+pub Wake = type (Later: function (kept: 0 Leaf) -> Type, asked: Option(Request(Later))) {
+    pub Start(none: Eq(asked, .None)),
+    pub Replied(want: 0 Request(Later), reply: Reply(want), same: Eq(asked, .Some(value = want))),
+};
+
+// The cell of a task: its state, a slot for its result, and the bell that
+// rings at its end. The result's type depends on the state it started with,
+// `first`, which no field holds after the first step.
+pub TaskCell = type (S: Type, T: function (state: S) -> Type, first: 0 S) {
+    pub TaskCell(state: S, result: T(first), ended: Bell),
+};
+
+// What a step leaves in the cell: the next state, and that it asked what it
+// handed up; or the result, and the state gone.
+pub CellAfter = function (
+    S: Type,
+    T: function (state: S) -> Type,
+    first: 0 S,
+    Later: function (kept: 0 Leaf) -> Type,
+    Asks: 0 function (state: S) -> Option(Request(Later)),
+    at: Ref(TaskCell(T, first)),
+    next: Step(Later),
+    after: S,
+) -> tracked Type {
+    match next {
+        .Wait(want) {
+            (
+                state: Access(at.state.ref, .Init(after)),
+                slot: Access(at.result.ref, .Uninit),
+                asks: Eq(Asks(after), .Some(value = want)),
+            )
+        }
+        .Done { (state: Access(at.state.ref, .Uninit), value: 0 T(first), result: Access(at.result.ref, .Init(value))) }
+    }
+};
+
+// A step: from the state in the cell and what came, to the next state or the
+// end. `Asks` reads off a state the request it is waiting on, `.None` before
+// the first step. `Block` is what the driver gives a step to wait with:
+// Blocking where the task runs on a thread of its own, nothing where it shares
+// a loop. `Later` is what the driver keeps of a race.
+pub StepOf = function (
+    Block: function (thread: ThreadId) -> tracked Type,
+    Later: function (kept: 0 Leaf) -> Type,
+    S: Type,
+    T: function (state: S) -> Type,
+    first: 0 S,
+    Asks: 0 function (state: S) -> Option(Request(Later)),
+) -> Type {
+    function (
+        at: Ref(TaskCell(T, first)),
+        state: 0 S,
+        cell: Access(at.state.ref, .Init(state)),
+        slot: Access(at.result.ref, .Uninit),
+        got: Wake(Asks(state)),
+        thread: ThreadId,
+        host: Host,
+        root: Mask(thread, .Top),
+        may: Block(thread),
+    ) -> Result(
+        (
+            host: Host,
+            next: Step(Later),
+            after: 0 S,
+            cell: CellAfter(Asks, at, next, after),
+            root: Mask(thread, .Top),
+            may: Block(thread),
+        ),
+        Exited,
+    )
+};
+
+// ---- Rights ----------------------------------------------------------------
+// The right to use an instance is a piece of a ghost state over its name: a
+// part of the whole, which a handle holds. Sharing a handle cuts its part in
+// two halves and merging joins two parts, so the parts out sum to the whole
+// at most, and `close` asks the whole back: no instance closes while a handle
+// to it is out. None of it is in the program (lang.md 4.9).
+
+rights_join = function (a: Option(Part), b: Option(Part)) -> Option(Part) {
+    match a {
+        .None { b }
+        .Some(value = p) {
+            match b {
+                .None { a }
+                .Some(value = q) { .Some(value = part_sum(p, q)) }
+            }
+        }
+    }
+};
+
+// Where all three hold a part, the two sides differ by the order of two
+// sums, which the checker decides (lang.md 3.1).
+rights_assoc = function (a: Option(Part), b: Option(Part), c: Option(Part))
+    -> Eq(rights_join(rights_join(a, b), c), rights_join(a, rights_join(b, c))) {
+    match a {
+        .None { .Refl }
+        .Some(value = p) {
+            match b {
+                .None { .Refl }
+                .Some(value = q) {
+                    match c {
+                        .None { .Refl }
+                        .Some(value = r) { _ }
+                    }
+                }
+            }
+        }
+    }
+};
+
+rights_comm = function (a: Option(Part), b: Option(Part)) -> Eq(rights_join(a, b), rights_join(b, a)) {
+    match a {
+        .None { match b { .None { .Refl } .Some { .Refl } } }
+        .Some(value = p) {
+            match b {
+                .None { .Refl }
+                .Some(value = q) { _ }
+            }
+        }
+    }
+};
+
+// The law: parts join by their sum, the whole is at most 1, and nothing
+// steps, so a part only moves.
+pub rights: Law(Option(Part)) = .Law(
+    rights_join,
+    .None,
+    function (state) { match state { .None { Unit } .Some(value = p) { PartLe(p, 1) } } },
+    function (from, to) { Empty },
+    _,
+    rights_assoc,
+    rights_comm,
+    function (a = a) { .Refl },
+    function (from, to, rest, step, inv) { match step { } },
+);
+
+pub Right = function (inst: Name, part: Part) -> tracked Type { Token(rights, inst, .Some(value = part)) };
+
+// ---- The record ------------------------------------------------------------
+// A driver is these functions over formers it chooses (lang.md 4.7). `Loop`
+// is the state of its loop on one thread; `Shared` is what a handle points
+// at; `Later` what it keeps of a race the task runs on from; `Running` is a
+// task it runs; `Ticket` a request it has not answered yet. A function that reaches the instance through a handle takes the
+// handle's right, at any part, and gives it back. `Block` is what a step of it gets to wait with, and what a
+// spawn on it asks, since the first steps run in the spawn.
+//
+// No function of the record runs a task to its end: one that may not end
+// would make the instance one that may not end, which a key never reduces to
+// (lang.md 2.8, 2.15). The steps run in `spawn` below, which asks the driver
+// for each request: a reply goes back down to the step, and a ticket parks
+// the task with the driver, which runs it on from its loop. `finish` takes a
+// task that ended before it was parked. A task that ran on another thread
+// may have stopped the program, which a reap or a claim then passes up.
+
+pub Driver = * type {
+    pub Driver(
+        Loop: function (inst: Name, home: ThreadId) -> Type,
+        Shared: function (inst: Name) -> Type,
+        Later: function (kept: 0 Leaf) -> Type,
+        Running: function (
+            inst: Name,
+            S: Type,
+            T: function (state: S) -> Type,
+            first: 0 S,
+            at: Ref(TaskCell(T, first)),
+        ) -> Type,
+        Ticket: function (inst: Name, n: Nat, want: Request(Later)) -> Type,
+        Block: function (thread: ThreadId) -> tracked Type,
+        open: function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host)
+            -> (root, may, heap, host, made: Option((rt: Loop(inst, thread), at: Ref(Shared(inst))))),
+        close: function (
+            inst: Name,
+            thread: ThreadId,
+            rt: Loop(inst, thread),
+            at: Ref(Shared(inst)),
+            right: Right(inst, 1),
+            heap: Heap,
+        ) -> (heap),
+        turn: function (
+            inst: Name,
+            thread: ThreadId,
+            rt: Loop(inst, thread),
+            root: Mask(thread, .Top),
+            may: Blocking,
+            host: Host,
+        ) -> Result(
+            (rt: Loop(inst, thread), root: Mask(thread, .Top), may: Blocking, host: Host, left: usize),
+            Exited,
+        ),
+        park: function (
+            inst: Name,
+            S: Type,
+            T: function (state: S) -> Type,
+            first: 0 S,
+            Asks: 0 function (state: S) -> Option(Request(Later)),
+            part: Part,
+            at: Ref(Shared(inst)),
+            right: Right(inst, part),
+            cell: Ref(TaskCell(T, first)),
+            current: 0 S,
+            state: Access(cell.state.ref, .Init(current)),
+            slot: Access(cell.result.ref, .Uninit),
+            ring: Ring(cell.ended.ref),
+            n: Nat,
+            want: 0 Request(Later),
+            ticket: Ticket(inst, n, want),
+            asks: Eq(Asks(current), .Some(value = want)),
+            plain: NoMask(S),
+            objective: Objective(S),
+            gives: NoMask(T(first)),
+            step: StepOf(Block, T, first, Asks),
+        ) -> (right: Right(inst, part), task: Running(inst, cell)),
+        finish: function (
+            inst: Name,
+            S: Type,
+            T: function (state: S) -> Type,
+            first: 0 S,
+            cell: Ref(TaskCell(T, first)),
+            value: 0 T(first),
+            result: Access(cell.result.ref, .Init(value)),
+            state: Access(cell.state.ref, .Uninit),
+            ring: Ring(cell.ended.ref),
+        ) -> (task: Running(inst, cell)),
+        submit: function (
+            inst: Name,
+            thread: ThreadId,
+            rt: Loop(inst, thread),
+            root: Mask(thread, .Top),
+            may: Block(thread),
+            want: Request(Later),
+            host: Host,
+        ) -> (
+            rt: Loop(inst, thread),
+            root: Mask(thread, .Top),
+            may: Block(thread),
+            host: Host,
+            made: Result(Reply(want), (n: Nat, ticket: Ticket(inst, n, want))),
+        ),
+        try_claim: function (
+            inst: Name,
+            n: Nat,
+            want: 0 Request(Later),
+            thread: ThreadId,
+            rt: Loop(inst, thread),
+            root: Mask(thread, .Top),
+            ticket: Ticket(inst, n, want),
+            host: Host,
+        ) -> (
+            rt: Loop(inst, thread),
+            root: Mask(thread, .Top),
+            host: Host,
+            made: Result(Reply(want), Ticket(inst, n, want)),
+        ),
+        reap: function (
+            inst: Name,
+            S: Type,
+            T: function (state: S) -> Type,
+            first: 0 S,
+            cell: Ref(TaskCell(T, first)),
+            thread: ThreadId,
+            part: Part,
+            at: Ref(Shared(inst)),
+            right: Right(inst, part),
+            root: Mask(thread, .Top),
+            task: Running(inst, cell),
+            may: Block(thread),
+            host: Host,
+        ) -> Result(
+            (
+                right: Right(inst, part),
+                root: Mask(thread, .Top),
+                may: Block(thread),
+                host: Host,
+                left: Result(
+                    (
+                        value: 0 T(first),
+                        result: Access(cell.result.ref, .Init(value)),
+                        state: Access(cell.state.ref, .Uninit),
+                        ring: Ring(cell.ended.ref),
+                    ),
+                    Running(inst, cell),
+                ),
+            ),
+            Exited,
+        ),
+        claim: function (
+            inst: Name,
+            S: Type,
+            T: function (state: S) -> Type,
+            first: 0 S,
+            cell: Ref(TaskCell(T, first)),
+            thread: ThreadId,
+            part: Part,
+            at: Ref(Shared(inst)),
+            right: Right(inst, part),
+            root: Mask(thread, .Top),
+            task: Running(inst, cell),
+            fired: Fired(cell.ended.ref),
+            may: Block(thread),
+            host: Host,
+        ) -> Result(
+            (
+                right: Right(inst, part),
+                root: Mask(thread, .Top),
+                may: Block(thread),
+                host: Host,
+                value: 0 T(first),
+                result: Access(cell.result.ref, .Init(value)),
+                state: Access(cell.state.ref, .Uninit),
+                ring: Ring(cell.ended.ref),
+            ),
+            Exited,
+        ),
+        event: function (inst: Name, part: Part, thread: ThreadId, at: Ref(Shared(inst)), right: Right(inst, part), root: Mask(thread, .Top), heap: Heap)
+            -> (
+                right: Right(inst, part),
+                root: Mask(thread, .Top),
+                heap: Heap,
+                made: Option((ev: Ref(Bell), listen: Listen(ev), ring: Ring(ev), alloc: Alloc(ev))),
+            ),
+        close_event: function (
+            inst: Name,
+            part: Part,
+            at: Ref(Shared(inst)),
+            right: Right(inst, part),
+            ev: Ref(Bell),
+            listen: Listen(ev),
+            ring: Ring(ev),
+            alloc: Alloc(ev),
+            heap: Heap,
+        ) -> (right: Right(inst, part), heap: Heap),
+    ),
+};
+
+// ---- What a program holds --------------------------------------------------
+// Each former of the record behind a declared former with `D` as an argument,
+// so a call finds `D` through the type of what it holds: no projection is
+// solved for (lang.md 2.3). A handle is a value, the address the instance
+// shares and its part of the right to use it.
+
+pub Instance = type (D: Driver, inst: Name, thread: ThreadId) { pub Instance(inner: D.Loop(inst, thread)) };
+pub Handle = type (D: Driver, inst: Name, part: Part) { pub Handle(at: Ref(D.Shared(inst)), right: Right(inst, part)) };
+pub Task = type (D: Driver, inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, at: Ref(TaskCell(T, first))) {
+    pub Task(inner: D.Running(inst, at), listen: Listen(at.ended.ref)),
+};
+
+// The name of the instance is that of the ghost state of its rights, made
+// here with the whole of it, which the first handle holds.
+pub open = function (
+    D: const Driver,
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    host: Host,
+) -> (
+    root,
+    may,
+    heap,
+    host,
+    made: Option((inst: Name, rt: Instance(D, inst, thread), on: Handle(D, inst, 1))),
+) {
+    (name = inst, token = whole) = ghost.start(law = rights, state = .Some(value = 1), holds = le_succ_both(le_zero()));
+    .Some(value = (rt = state, at = shared)) = D.open(inst = inst).made else {
+        .None {
+            ghost.forget(own = whole);
+            (made = .None)
+        }
+    };
+    (made = .Some(value = (rt = .Instance(inner = state), on = .Handle(at = shared, right = whole), inst = inst)))
+};
+
+// Closes the instance with the whole right: every handle merged back.
+pub close = function (
+    D: const Driver,
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(D, inst, thread),
+    on: Handle(D, inst, 1),
+    heap: Heap,
+) -> (heap) {
+    .Instance(inner = state) = rt;
+    .Handle(at = shared, right = r) = on;
+    D.close(rt = state, at = shared, right = r);
+};
+
+// A second handle: the part of the first is cut in two halves.
+pub share = function (D: const Driver, inst: Name, part: Part, on: Handle(D, inst, part))
+    -> (on: Handle(D, inst, part_half(part)), more: Handle(D, inst, part_half(part))) {
+    .Handle(at = shared, right = r) = on;
+    (left = one, right = two) = ghost.cut(a = .Some(value = part_half(part)), b = .Some(value = part_half(part)), own = r);
+    (on = .Handle(at = shared, right = one), more = .Handle(at = shared, right = two))
+};
+
+// Two handles to one instance become one, with the sum of their parts.
+pub merge = function (D: const Driver, inst: Name, p: Part, q: Part, on: Handle(D, inst, p), more: Handle(D, inst, q))
+    -> (on: Handle(D, inst, part_sum(p, q))) {
+    .Handle(at = shared, right = r) = on;
+    .Handle(right = second) = more;
+    (own = both) = ghost.join(left = r, right = second);
+    (on = .Handle(at = shared, right = both))
+};
+
+// Turns the loop until no task is left on it.
+pub run = function (
+    D: const Driver,
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(D, inst, thread),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    host: Host,
+) -> Result((rt: Instance(D, inst, thread), root: Mask(thread, .Top), may: Blocking, host: Host), Exited) {
+    .Instance(inner = state) = rt;
+    loop (state: D.Loop(inst, thread)) unbounded {
+        .Ok(value = (rt = next, left)) = D.turn(rt = state) else { .Error(reason) { .Error(reason) } };
+        .Yes = 0 < left else { .No { .Ok(value = (rt = .Instance(inner = next))) } };
+        self(state = next)
+    }
+};
+
+// Starts a task: its state is in the cell, its slot empty and its bell at 0.
+// The steps run here, on the thread that spawns, with what the driver gives a
+// step to wait with, until the task ends or asks for what the driver cannot
+// answer at once; then the driver keeps it, with its ticket. A driver may run
+// it on from another thread, so the state is objective (lang.md 3.8).
+pub spawn = function (
+    D: const Driver,
+    inst: Name,
+    S: Type,
+    T: function (state: S) -> Type,
+    first: 0 S,
+    Asks: 0 function (state: S) -> Option(Request(D.Later)),
+    cell: Ref(TaskCell(T, first)),
+    thread: ThreadId,
+    rt: Instance(D, inst, thread),
+    part: Part,
+    on: Handle(D, inst, part),
+    root: Mask(thread, .Top),
+    may: D.Block(thread),
+    state: Access(cell.state.ref, .Init(first)),
+    slot: Access(cell.result.ref, .Uninit),
+    word: Access(cell.ended.ref, .Bell(count = 0, waiter = 0)),
+    fresh: Eq(Asks(first), .None),
+    plain: NoMask(S),
+    objective: Objective(S),
+    gives: NoMask(T(first)),
+    host: Host,
+    step: StepOf(D.Block, T, first, Asks),
+) -> Result(
+    (
+        rt: Instance(D, inst, thread),
+        on: Handle(D, inst, part),
+        root: Mask(thread, .Top),
+        may: D.Block(thread),
+        host: Host,
+        task: Task(D, inst, cell),
+    ),
+    Exited,
+) {
+    .Instance(inner = here) = rt;
+    .Handle(at = shared, right = r) = on;
+    (listen = ear, ring = bell) = make_event(ev = cell.ended.ref);
+    loop (
+        current: 0 S = first,
+        state: Access(cell.state.ref, .Init(current)),
+        slot: Access(cell.result.ref, .Uninit),
+        got: Wake(Asks(current)) = .Start(none = fresh),
+        here: D.Loop(inst, thread),
+        bell: Ring(cell.ended.ref),
+        r: Right(inst, part),
+    ) unbounded {
+        .Ok(value = (next, after = after, cell = left)) = step(at = cell, got, state = current) else {
+            .Error(reason) { .Error(reason) }
+        };
+        match next {
+            .Done {
+                (value = v) = left;
+                (ring = rung) = wake_event(ev = cell.ended.ref, ring = bell);
+                (task = running) = D.finish(cell, value = v, ring = rung);
+                .Ok(value = (
+                    rt = .Instance(inner = here),
+                    on = .Handle(at = shared, right = r),
+                    task = .Task(inner = running, listen = ear),
+                ))
+            }
+            .Wait(want) {
+                (asks = told) = left;
+                (rt = there, made) = D.submit(rt = here, want);
+                match made {
+                    .Ok(value = answer) {
+                        self(got = .Replied(reply = answer, want = want, same = told), here = there, current = after)
+                    }
+                    .Error(reason = (ticket)) {
+                        (task = running, right = back) =
+                            D.park(at = shared, cell, ticket, step, Asks = Asks, right = r, current = after, ring = bell, asks = told);
+                        .Ok(value = (
+                            rt = .Instance(inner = there),
+                            on = .Handle(at = shared, right = back),
+                            task = .Task(inner = running, listen = ear),
+                        ))
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Claims a task that has ended, or gives it back. The bell's access comes out
+// of its two tokens, so the cell's three accesses are whole.
+pub reap = function (
+    D: const Driver,
+    inst: Name,
+    S: Type,
+    T: function (state: S) -> Type,
+    first: 0 S,
+    at: Ref(TaskCell(T, first)),
+    thread: ThreadId,
+    part: Part,
+    on: Handle(D, inst, part),
+    root: Mask(thread, .Top),
+    task: Task(D, inst, at),
+    may: D.Block(thread),
+    host: Host,
+) -> Result(
+    (
+        on: Handle(D, inst, part),
+        root: Mask(thread, .Top),
+        may: D.Block(thread),
+        host: Host,
+        left: Result(
+            (
+                value: 0 T(first),
+                result: Access(at.result.ref, .Init(value)),
+                state: Access(at.state.ref, .Uninit),
+                bell: 0 Bell,
+                word: Access(at.ended.ref, bell),
+            ),
+            Task(D, inst, at),
+        ),
+    ),
+    Exited,
+) {
+    .Handle(at = shared, right = r) = on;
+    .Task(inner = running, listen = ear) = task;
+    .Ok(value = (left = got, right = back)) = D.reap(cell = at, at = shared, task = running, right = r) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match got {
+        .Ok(value = (value = v, ring = rung)) {
+            (state = b, access = w) = end_event(ev = at.ended.ref, listen = ear, ring = rung);
+            .Ok(value = (on = .Handle(at = shared, right = back), left = .Ok(value = (value = v, bell = b, word = w))))
+        }
+        .Error(reason = still) {
+            .Ok(value = (on = .Handle(at = shared, right = back), left = .Error(reason = .Task(inner = still, listen = ear))))
+        }
+    }
+};
+
+pub event = function (
+    D: const Driver,
+    inst: Name,
+    thread: ThreadId,
+    part: Part,
+    on: Handle(D, inst, part),
+    root: Mask(thread, .Top),
+    heap: Heap,
+) -> (on, root, heap, made: Option((ev: Ref(Bell), listen: Listen(ev), ring: Ring(ev), alloc: Alloc(ev)))) {
+    .Handle(at = shared, right = r) = on;
+    (made, right = back) = D.event(at = shared, right = r);
+    (on = .Handle(at = shared, right = back), made)
+};
+
+pub close_event = function (
+    D: const Driver,
+    inst: Name,
+    part: Part,
+    on: Handle(D, inst, part),
+    ev: Ref(Bell),
+    listen: Listen(ev),
+    ring: Ring(ev),
+    alloc: Alloc(ev),
+    heap: Heap,
+) -> (on, heap) {
+    .Handle(at = shared, right = r) = on;
+    (right = back) = D.close_event(at = shared, ev, right = r);
+    (on = .Handle(at = shared, right = back))
+};

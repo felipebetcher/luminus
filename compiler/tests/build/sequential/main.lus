@@ -25,7 +25,7 @@ invariant = std.invariant;
 ghost = std.ghost;
 (Name, Variable, Admits) = std.ghost;
 (Ref, Access) = std.memory;
-(Host, exit, Exited) = std.effects;
+(Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 
@@ -292,8 +292,8 @@ SecondBack = function (state: Second) -> Type {
 };
 
 // The first thread adds one to the counter, with one instruction.
-add_first = function (state: First, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: FirstBack(state)) {
+add_first = function (state: First, thread: ThreadId, host: Host, root: Mask(thread, .Top), may: Blocking)
+    -> (host, root, may, result: FirstBack(state)) {
     (at = counter, id = counter_id, shared = fact, mine = ticket) = state;
     (saw = start_view) = atomic.in_none();
     (inside = (a = added, b = theirs, sum = total, first = slot, second = other)) = invariant.open(
@@ -318,8 +318,8 @@ add_first = function (state: First, thread: ThreadId, host: Host, root: Mask(thr
 };
 
 // The second thread does the same, with the second ticket.
-add_second = function (state: Second, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: SecondBack(state)) {
+add_second = function (state: Second, thread: ThreadId, host: Host, root: Mask(thread, .Top), may: Blocking)
+    -> (host, root, may, result: SecondBack(state)) {
     (at = counter, id = counter_id, shared = fact, mine = ticket) = state;
     (saw = start_view) = atomic.in_none();
     (inside = (a = theirs, b = added, sum = total, first = other, second = slot)) = invariant.open(
@@ -357,8 +357,8 @@ main = function (host: Host) -> Exited {
     ) else {
         .Error { exit(status = 1) }
     };
-    (paid = receipt_1) = threads.join(thread = one);
-    (paid = receipt_2) = threads.join(thread = two);
+    (paid = receipt_1) = threads.join(thread = one).result;
+    (paid = receipt_2) = threads.join(thread = two).result;
     // A load, with the invariant open around it. The two receipts say that
     // both tickets are in the content, so the state of the counter is 2.
     (saw = start_view) = atomic.in_none();

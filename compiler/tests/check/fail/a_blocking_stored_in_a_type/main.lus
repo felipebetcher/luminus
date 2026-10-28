@@ -1,0 +1,10 @@
+// A Blocking is the right of one thread to wait on another, as its Mask is
+// the thread's own: it is never stored, in a field of a type, in the state
+// of a thread, or in a cell (lang.md 4.2, 4.8). It goes in and comes out of
+// a call, as a Mask does.
+
+(Host, Blocking) = std.effects;
+
+Kept = type { Kept(n: u64, may: Blocking) };   //~ ERROR LUS4025
+
+pass = function (host: Host, may: Blocking) -> (host, may) { };

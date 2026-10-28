@@ -33,7 +33,7 @@ invariant = std.invariant;
 ghost = std.ghost;
 (Name, Variable, Admits) = std.ghost;
 (Ref, Access) = std.memory;
-(Host, puts, exit, Exited) = std.effects;
+(Host, Blocking, puts, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 
@@ -580,8 +580,8 @@ SecondBack = function (second: Second) -> Type {
 };
 
 // The first thread raises the first flag and loads the second.
-run_first = function (first: First, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: FirstBack(first)) {
+run_first = function (first: First, thread: ThreadId, host: Host, root: Mask(thread, .Top), may: Blocking)
+    -> (host, root, may, result: FirstBack(first)) {
     (state = (f1 = mine_at, f2 = theirs_at, shared = fact), mine = idle) = first;
 
     // The store, with the invariant open around it.
@@ -628,8 +628,8 @@ run_first = function (first: First, thread: ThreadId, host: Host, root: Mask(thr
 };
 
 // The second thread raises the second flag and loads the first.
-run_second = function (second: Second, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: SecondBack(second)) {
+run_second = function (second: Second, thread: ThreadId, host: Host, root: Mask(thread, .Top), may: Blocking)
+    -> (host, root, may, result: SecondBack(second)) {
     (state = (f1 = theirs_at, f2 = mine_at, shared = fact), mine = idle) = second;
 
     (saw = view_0) = atomic.in_none();
@@ -689,8 +689,8 @@ main = function (host: Host) -> Exited {
     ) else {
         .Error { exit(status = 1) }
     };
-    (got = got_1, outcome = crown_1, paid = read_1) = threads.join(thread = one);
-    (got = got_2, outcome = crown_2, paid = read_2) = threads.join(thread = two);
+    (got = got_1, outcome = crown_1, paid = read_1) = threads.join(thread = one).result;
+    (got = got_2, outcome = crown_2, paid = read_2) = threads.join(thread = two).result;
     // At most one thread holds the crown, so at most one load gave 0.
     proved: Lt(0, add(nat(got_1), nat(got_2))) = alone(first = crown_1, second = crown_2);
     puts(text = "at most one thread found the other flag down");

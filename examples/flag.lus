@@ -21,7 +21,7 @@ threads = std.threads;
 invariant = std.invariant;
 (Name) = std.ghost;
 (Ref, Access) = std.memory;
-(Host, exit, Exited) = std.effects;
+(Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 (Phase, Write, Cell, Seen, Turn, none) = std.atomic;
 
@@ -96,8 +96,8 @@ Back = function (state: Setter) -> Type {
 
 // One store of 1, at .Release. The Turn is of the last write of the flag,
 // which `turn_last` says, and a write of 1 leaves no Turn: 1 is .Final.
-set = function (state: Setter, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: Back(state)) {
+set = function (state: Setter, thread: ThreadId, host: Host, root: Mask(thread, .Top), may: Blocking)
+    -> (host, root, may, result: Back(state)) {
     (at = flag, shared = fact) = state;
     (saw = start_view) = atomic.in_none();
     invariant.open(handle = fact);
