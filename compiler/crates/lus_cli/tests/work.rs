@@ -234,8 +234,9 @@ fn costs_nothing_for_the_facts_that_share_no_atom_with_its_goal((count, most): (
 const GROW: &str = r#"
 memory = std.memory;
 (Ref, Access, Allocator) = std.memory;
+(Name) = std.ghost;
 
-pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc) {
+pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: Name = memory.heap_instance) {
     Vec(
         len: u64,
         cap: u64,
@@ -243,20 +244,22 @@ pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc) {
         len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
         buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
-        alloc: A.Owned(buf, 1),
+        alloc: A.Owned(inst, buf, 1),
     ),
 };
 
 pub grow = function (
     T: 1 Type,
     A: const Allocator,
-    state: A.State,
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    inst: Name,
+    state: A.State(inst),
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
+    fits: A.Fits(T),
 ) -> (
     state,
-    after: 0 Vec(held.items, A = A),
+    after: 0 Vec(held.items, A = A, inst = inst),
     access: Access(vector, after),
     room: Maybe(Lt(nat(after.len), nat(after.cap))),
 ) {
@@ -285,21 +288,21 @@ pub grow = function (
         first = sub(nat(cap), nat(len)),
     );
     buf = vector.buf;
-    match A.resize(at = buf, count = bigger).made {
+    match A.resize(at = buf, count = bigger, inst = inst, fits = fits).made {
         .Ok(value = (to)) {
             mut vector.cap = bigger;
             mut vector.buf = to;
             (room = .Yes)
         }
         .Error(reason = old) {
-            .Some(value = (at = fresh)) = A.alloc_array(count = bigger, T = T).made else {
+            .Some(value = (at = fresh)) = A.alloc_array(count = bigger, T = T, inst = inst, fits = fits).made else {
                 .None { (room = .No) }
             };
             fresh_front = take_replicate(.Uninit, _, T = Content(T), m = nat(cap), n = nat(bigger));
             fresh_back = drop_replicate(nat(cap), nat(bigger), .Uninit, T = Content(T));
             (piece = front, same = front_at) = memory.slice(at = fresh, from = 0, count = cap);
             memory.move_array(count = cap, source = buf, target = front);
-            A.free_array(at = buf);
+            A.free_array(at = buf, inst = inst);
             mut vector.cap = bigger;
             mut vector.buf = fresh;
             (room = .Yes)

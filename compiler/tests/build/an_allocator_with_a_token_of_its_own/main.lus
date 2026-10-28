@@ -8,30 +8,34 @@
 
 memory = std.memory;
 vec = std.vec;
+(Name) = std.ghost;
 (Host, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Alloc, Heap, Part, Allocator, part_sum, heap) = std.memory;
 
 // The right to free a cell of `kept`. It holds the Alloc that malloc gave,
 // which only the functions below take out.
-Mine = tracked type (T: Type, at: Ref(T), part: Part) {
+State = function (inst: Name) -> tracked Type { Heap };
+Fits = function (T: Type) -> 0 Type { Unit };
+
+Mine = tracked type (inst: Name, T: Type, at: Ref(T), part: Part) {
     Mine(alloc: Alloc(at, heap, part)),
 };
 
-hand_out = function (T: 1 Type, state: Heap)
-    -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Mine(at, 1)))) {
+hand_out = function (T: 1 Type, inst: Name, state: Heap, fits: Unit)
+    -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Mine(inst, at, 1)))) {
     .Some(value = (at)) = memory.alloc(T = T).made else {
         .None { (made = .None) }
     };
     (made = .Some(value = (at, alloc = .Mine)))
 };
 
-hand_out_array = function (T: 1 Type, state: Heap, count: usize)
+hand_out_array = function (T: 1 Type, inst: Name, state: Heap, count: usize, fits: Unit)
     -> (
         state,
         made: Option((
             at: Ref(Array(T, nat(count))),
             access: Access(at, [.Uninit; nat(count)]),
-            alloc: Mine(at, 1),
+            alloc: Mine(inst, at, 1),
         )),
     ) {
     .Some(value = (at)) = memory.alloc_array(count, T = T).made else {
@@ -43,22 +47,24 @@ hand_out_array = function (T: 1 Type, state: Heap, count: usize)
 resize = function (
     T: 1 Type,
     n: Nat,
+    inst: Name,
     state: Heap,
     at: Ref(Array(T, n)),
     cells: 0 Array(T, n),
     count: usize,
     spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
     access: Access(at, cells),
-    alloc: Mine(at, 1),
+    alloc: Mine(inst, at, 1),
+    fits: Unit,
 ) -> (
     state,
     made: Result(
         (
             to: Ref(Array(T, nat(count))),
             access: Access(to, append(take(nat(count), cells), [.Uninit; sub(nat(count), n)])),
-            alloc: Mine(to, 1),
+            alloc: Mine(inst, to, 1),
         ),
-        (access: Access(at, cells), alloc: Mine(at, 1)),
+        (access: Access(at, cells), alloc: Mine(inst, at, 1)),
     ),
 ) {
     .Mine = alloc;
@@ -68,7 +74,7 @@ resize = function (
     }
 };
 
-take_back = function (T: 1 Type, state: Heap, at: Ref(T), access: Access(at, .Uninit), alloc: Mine(at, 1))
+take_back = function (T: 1 Type, inst: Name, state: Heap, at: Ref(T), access: Access(at, .Uninit), alloc: Mine(inst, at, 1))
     -> (state) {
     .Mine = alloc;
     memory.free(at);
@@ -77,31 +83,32 @@ take_back = function (T: 1 Type, state: Heap, at: Ref(T), access: Access(at, .Un
 take_back_array = function (
     T: 1 Type,
     n: Nat,
+    inst: Name,
     state: Heap,
     at: Ref(Array(T, n)),
     access: Access(at, [.Uninit; n]),
-    alloc: Mine(at, 1),
+    alloc: Mine(inst, at, 1),
 ) -> (state) {
     .Mine = alloc;
     memory.free_array(at);
 };
 
-split = tracked function (T: Type, at: Ref(T), p: Part, q: Part, alloc: Mine(at, part_sum(p, q)))
-    -> (left: Mine(at, p), right: Mine(at, q)) {
+split = tracked function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, alloc: Mine(inst, at, part_sum(p, q)))
+    -> (left: Mine(inst, at, p), right: Mine(inst, at, q)) {
     .Mine(alloc = whole) = alloc;
     (left = one, right = two) = memory.split_alloc(at, by = heap, p = p, q = q, alloc = whole);
     (left = .Mine(alloc = one), right = .Mine(alloc = two))
 };
 
-join = tracked function (T: Type, at: Ref(T), p: Part, q: Part, left: Mine(at, p), right: Mine(at, q))
-    -> (alloc: Mine(at, part_sum(p, q))) {
+join = tracked function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, left: Mine(inst, at, p), right: Mine(inst, at, q))
+    -> (alloc: Mine(inst, at, part_sum(p, q))) {
     .Mine(alloc = one) = left;
     .Mine(alloc = two) = right;
     (alloc = both) = memory.join_alloc(at, by = heap, p = p, q = q, left = one, right = two);
     (alloc = .Mine(alloc = both))
 };
 
-leak = tracked function (T: Type, at: Ref(T), part: Part, alloc: Mine(at, part)) {
+leak = tracked function (inst: Name, T: Type, at: Ref(T), part: Part, alloc: Mine(inst, at, part)) {
     .Mine(alloc = inner) = alloc;
     memory.leak(at, by = heap, part = part, alloc = inner);
 };
@@ -112,7 +119,9 @@ kept: Allocator = .Allocator(
     resize,
     free = take_back,
     free_array = take_back_array,
+    State = State,
     Owned = Mine,
+    Fits = Fits,
     split = split,
     join = join,
     leak = leak,

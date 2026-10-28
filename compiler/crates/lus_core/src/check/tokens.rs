@@ -1908,9 +1908,9 @@ pub fn is_frame(fields: &[u32]) -> bool {
 /// `memory.lus`: its fields are `State`, then `Owned` (`lang.md` 4.7).
 const OWNED: u32 = 1;
 
-/// A token of an allocator, `A.Owned(T, at, part)` with `A` a variable whose
-/// type is `Allocator` of `memory.lus`: the variable with the projection,
-/// and the three arguments. Its part is its last argument, and the record's
+/// A token of an allocator, `A.Owned(inst, T, at, part)` with `A` a variable
+/// whose type is `Allocator` of `memory.lus`: the variable with the
+/// projection, and the four arguments. Its part is its last argument, and the record's
 /// `split` and `join` split and join it, so a cut below part 1 gives it at
 /// its part scaled, as it gives an `Alloc` (`lang.md` 2.10, 3.7, 4.7).
 ///
@@ -1942,7 +1942,7 @@ pub(crate) fn allocator_token(
     let [Elim::Proj(field, name), Elim::App(args)] = spine.as_slice() else {
         return Ok(None);
     };
-    if *field != OWNED || args.len() != 3 {
+    if *field != OWNED || args.len() != 4 {
         return Ok(None);
     }
     let Some(record) = type_of(level) else {

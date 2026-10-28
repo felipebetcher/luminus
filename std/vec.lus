@@ -45,6 +45,7 @@
 memory = std.memory;
 trade = std.trade;
 (Ref, Part, Access, Shell, Allocator, at_cell, at_offset) = std.memory;
+(Name) = std.ghost;
 (Trade) = std.trade;
 
 // ---- The type --------------------------------------------------------------
@@ -55,7 +56,7 @@ trade = std.trade;
 // of nat(cap) cells, so it owes that length, and the two facts are what decide
 // it (lang.md 2.10).
 
-pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc) {
+pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: Name = memory.heap_instance) {
     Vec(
         len: usize,
         cap: usize,
@@ -63,7 +64,7 @@ pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc) {
         len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
         buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
-        alloc: A.Owned(buf, 1),
+        alloc: A.Owned(inst, buf, 1),
     ),
 };
 
@@ -74,10 +75,12 @@ pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc) {
 pub new = function (
     T: 1 Type,
     A: const Allocator = memory.malloc,
-    state: A.State,
+    inst: Name = memory.heap_instance,
+    state: A.State(inst),
     cap: usize,
-) -> (state, made: Option(Vec(.Nil, T = T, A = A))) {
-    .Some(value = (at = buf)) = A.alloc_array(count = cap, T = T).made else {
+    fits: A.Fits(T),
+) -> (state, made: Option(Vec(.Nil, T = T, A = A, inst = inst))) {
+    .Some(value = (at = buf)) = A.alloc_array(count = cap, T = T, inst = inst, fits = fits).made else {
         .None { (made = .None) }
     };
     // The access to the block and its right to free are in scope, and the
@@ -94,8 +97,9 @@ pub new = function (
 pub size = function (
     T: 1 Type,
     A: 0 Allocator,
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    inst: Name,
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     read: Access(vector, held),
 ) -> (count: usize, same: Eq(nat(count), length(held.items)), read) {
     (count = vector.len)
@@ -114,8 +118,9 @@ pub size = function (
 pub get = function (
     T: * Type,
     A: 0 Allocator,
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    inst: Name,
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     read: Access(vector, held, part = _),
     index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
@@ -135,14 +140,15 @@ pub get = function (
 pub set = function (
     T: * Type,
     A: 0 Allocator,
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    inst: Name,
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     index: usize,
     value: T,
     in_bounds: Lt(nat(index), length(held.items)),
 ) -> (
-    after: 0 Vec(set_nth(held.items, nat(index), value), A = A),
+    after: 0 Vec(set_nth(held.items, nat(index), value), A = A, inst = inst),
     access: Access(vector, after),
 ) {
     mut vector.buf[index] = value;
@@ -183,13 +189,15 @@ pub set = function (
 pub grow = function (
     T: 1 Type,
     A: const Allocator,
-    state: A.State,
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    inst: Name,
+    state: A.State(inst),
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
+    fits: A.Fits(T),
 ) -> (
     state,
-    after: 0 Vec(held.items, A = A),
+    after: 0 Vec(held.items, A = A, inst = inst),
     access: Access(vector, after),
     room: Maybe(Lt(nat(after.len), nat(after.cap))),
 ) {
@@ -227,7 +235,7 @@ pub grow = function (
         first = sub(nat(cap), nat(len)),
     );
     buf = vector.buf;
-    match A.resize(at = buf, count = bigger).made {
+    match A.resize(at = buf, count = bigger, inst = inst, fits = fits).made {
         .Ok(value = (to)) {
             // Two stores. The cell of `buf` takes the address of a block of
             // any length (lang.md 2.10), so the order does not matter: the
@@ -239,7 +247,7 @@ pub grow = function (
         .Error {
             // `old` holds the access to the old block and its right to free,
             // as they were. Each is found below by its address.
-            .Some(value = (at = fresh)) = A.alloc_array(count = bigger, T = T).made else {
+            .Some(value = (at = fresh)) = A.alloc_array(count = bigger, T = T, inst = inst, fits = fits).made else {
                 .None { (room = .No) }
             };
             // The new block is cut at cap: its first cap cells are empty, and
@@ -252,7 +260,7 @@ pub grow = function (
             // no size that the two are apart, and nothing has to: a token
             // proved at the address is the one asked (lang.md 4.6).
             memory.move_array(count = cap, source = buf, target = front);
-            A.free_array(at = buf);
+            A.free_array(at = buf, inst = inst);
             mut vector.cap = bigger;
             mut vector.buf = fresh;
             (room = .Yes)
@@ -268,13 +276,14 @@ pub grow = function (
 pub push = function (
     T: 1 Type,
     A: 0 Allocator,
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    inst: Name,
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     item: T,
     room: Lt(nat(held.len), nat(held.cap)),
 ) -> (
-    after: 0 Vec(snoc(held.items, item), A = A),
+    after: 0 Vec(snoc(held.items, item), A = A, inst = inst),
     access: Access(vector, after),
 ) {
     len = vector.len;
@@ -299,11 +308,12 @@ pub push = function (
 pub clear = function (
     T: * Type,
     A: 0 Allocator,
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    inst: Name,
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
 ) -> (
-    after: 0 Vec(.Nil, T = T, A = A),
+    after: 0 Vec(.Nil, T = T, A = A, inst = inst),
     access: Access(vector, after),
 ) {
     mut vector.len = 0;
@@ -317,11 +327,12 @@ pub clear = function (
 pub free = function (
     T: 1 Type,
     A: const Allocator,
-    state: A.State,
-    vector: Vec(.Nil, T = T, A = A),
+    inst: Name,
+    state: A.State(inst),
+    vector: Vec(.Nil, T = T, A = A, inst = inst),
 ) -> (state) {
     .Vec(buf) = vector;
-    A.free_array(at = buf);
+    A.free_array(at = buf, inst = inst);
 };
 
 // ---- lend ------------------------------------------------------------------
@@ -350,8 +361,9 @@ pub free = function (
 Rest = function (
     T: 1 Type,
     A: Allocator,
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    inst: Name,
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     index: Nat,
     in_bounds: Lt(index, length(held.items)),
 ) -> tracked Type {
@@ -371,7 +383,7 @@ Rest = function (
                 append(contents(held.items), [.Uninit; sub(nat(held.cap), nat(held.len))]),
             ),
         ),
-        alloc: A.Owned(held.buf, 1),
+        alloc: A.Owned(inst, held.buf, 1),
     )
 };
 
@@ -386,8 +398,9 @@ Rest = function (
 pub lend = function (
     T: 1 Type,
     A: 0 Allocator,
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    inst: Name,
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
@@ -417,8 +430,8 @@ pub lend = function (
     // what `make` owes of the kept part and the lambda of what it captures:
     // it mentions no Mask where `T` mentions none, it is objective, and it
     // reaches no more than its cell does (lang.md 3.6, 3.8, 4.8).
-    owned_plain: function (n: Nat, at: Ref(Array(T, n)), part: Part) -> NoMask(A.Owned(at, part)) =
-        function (at, part) { A.plain(at, part, _) };
+    owned_plain: function (n: Nat, at: Ref(Array(T, n)), part: Part) -> NoMask(A.Owned(inst, at, part)) =
+        function (at, part) { A.plain(inst, at, part, _) };
     owned_objective = A.objective;
     owned_shallow = A.shallow;
     // The kept part is found field by field: the access to the block is cut

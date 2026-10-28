@@ -48,6 +48,8 @@
 // move_array need the size of T. The backend fills it in after
 // monomorphization.
 
+(Name) = std.ghost;
+
 // ---- Addresses -------------------------------------------------------------
 // One word, the address of a cell of T. Its number is above zero, and the cell
 // ends below 2^64: the number plus size(T) is below 2^64. So no address made
@@ -63,6 +65,14 @@ pub extern Ref: function (T: Type) -> * Type;
 // atom of the arithmetic otherwise.
 pub size = function (T: Type) -> Nat { size_of(layout(T)) };
 pub align = function (T: Type) -> Nat { align_of(layout(T)) };
+
+// The same two numbers as words of the program, with the equation that ties
+// each to the one of the checker. A type is closed at each instance, so the
+// backend writes each as a constant from the table of layouts, which is
+// trusted already (lang.md 5): Rust's `size_of`, C's `sizeof`. A generic
+// function that lays out memory by hand computes with them, as an arena does.
+pub extern size_word: function (T: Type) -> (n: usize, same: Eq(nat(n), size(T)));
+pub extern align_word: function (T: Type) -> (n: usize, same: Eq(nat(n), align(T)));
 
 // The same address at another type: one word, whatever it points to. It takes
 // no token, so it is a function of its argument, and it gives the word it was
@@ -402,6 +412,15 @@ pub extern address: function (T: Type, at: Ref(T)) -> u64;
 pub extern address_retype: function (T: Type, U: Type, at: Ref(T), fits: Le(size(U), size(T)))
     -> Eq(address(at = retype(at, U = U, fits = fits)), address(at));
 
+// The range of the first `k` cells of an array starts where the array does:
+// at offset 0 a range has the number of the array, whatever its count. It
+// is the arithmetic of offsets at 0, as `offset_whole` is at the whole count,
+// and only the number is said, since the two addresses are of two types. A
+// cut gives that range, so an allocator that carves a cell from the front of
+// a part of its block knows the cell's number, and so its alignment.
+pub extern address_offset_zero: function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), k: Nat, within: Le(k, n))
+    -> Eq(address(at = at_offset(at, 0, count = k)), address(at));
+
 // `a == b` on two addresses: one comparison of their numbers. Two addresses of
 // two allocations are never equal, whatever their numbers, so it decides
 // nothing of the addresses themselves (lang.md 2.12).
@@ -536,7 +555,14 @@ pub Region = 0 type {
 // for the Host.
 pub heap: Region = .Malloc;
 
-pub Heap = tracked type {
+// The instance of malloc. The program has one Heap, so malloc has one
+// instance, and its name is a constant, the default of a Heap: a `Heap` is
+// `Heap(heap_instance)`, and a call finds the instance from the Heap in
+// scope, so a program that uses malloc writes no name. No ghost state is made
+// at it: `ghost.make` gives a name that only its result type speaks of.
+pub extern heap_instance: Name;
+
+pub Heap = tracked type (inst: Name = heap_instance) {
     pub Heap,
 };
 
@@ -594,10 +620,10 @@ pub extern join_alloc: tracked function (
 // a count whose size in bytes does not fit in 64 bits. In the program `made` is
 // one word, the address or zero.
 
-pub extern alloc: function (T: 1 Type, state: Heap)
+pub extern alloc: function (T: 1 Type, inst: Name, state: Heap(inst), fits: Unit)
     -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at))));
 
-pub extern alloc_array: function (T: 1 Type, state: Heap, count: usize)
+pub extern alloc_array: function (T: 1 Type, inst: Name, state: Heap(inst), count: usize, fits: Unit)
     -> (
         state,
         made: Option((
@@ -614,13 +640,15 @@ pub extern alloc_array: function (T: 1 Type, state: Heap, count: usize)
 pub extern resize_array: function (
     T: 1 Type,
     n: Nat,
-    state: Heap,
+    inst: Name,
+    state: Heap(inst),
     at: Ref(Array(T, n)),
     cells: 0 Array(T, n),
     count: usize,
     spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
     access: Access(at, cells),
     alloc: Alloc(at),
+    fits: Unit,
 ) -> (
     state,
     made: Result(
@@ -643,7 +671,8 @@ pub extern resize_array: function (
 // array .Uninit.
 pub extern free: function (
     T: 1 Type,
-    state: Heap,
+    inst: Name,
+    state: Heap(inst),
     at: Ref(T),
     access: Access(at, .Uninit),
     alloc: Alloc(at),
@@ -652,7 +681,8 @@ pub extern free: function (
 pub extern free_array: function (
     T: 1 Type,
     n: Nat,
-    state: Heap,
+    inst: Name,
+    state: Heap(inst),
     at: Ref(Array(T, n)),
     access: Access(at, [.Uninit; n]),
     alloc: Alloc(at),
@@ -703,32 +733,35 @@ pub extern move_array: function (
 
 pub Allocator = * type {
     pub Allocator(
-        State: tracked Type,
-        Owned: function (T: Type, at: Ref(T), part: Part) -> tracked Type,
-        alloc: function (T: 1 Type, state: State)
+        State: function (inst: Name) -> tracked Type,
+        Owned: function (inst: Name, T: Type, at: Ref(T), part: Part) -> tracked Type,
+        Fits: function (T: Type) -> 0 Type,
+        alloc: function (T: 1 Type, inst: Name, state: State(inst), fits: Fits(T))
             -> (
                 state,
-                made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Owned(at, 1))),
+                made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Owned(inst, at, 1))),
             ),
-        alloc_array: function (T: 1 Type, state: State, count: usize)
+        alloc_array: function (T: 1 Type, inst: Name, state: State(inst), count: usize, fits: Fits(T))
             -> (
                 state,
                 made: Option((
                     at: Ref(Array(T, nat(count))),
                     access: Access(at, [.Uninit; nat(count)]),
-                    alloc: Owned(at, 1),
+                    alloc: Owned(inst, at, 1),
                 )),
             ),
         resize: function (
             T: 1 Type,
             n: Nat,
-            state: State,
+            inst: Name,
+            state: State(inst),
             at: Ref(Array(T, n)),
             cells: 0 Array(T, n),
             count: usize,
             spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
             access: Access(at, cells),
-            alloc: Owned(at, 1),
+            alloc: Owned(inst, at, 1),
+            fits: Fits(T),
         ) -> (
             state,
             made: Result(
@@ -738,54 +771,66 @@ pub Allocator = * type {
                         to,
                         append(take(nat(count), cells), [.Uninit; sub(nat(count), n)]),
                     ),
-                    alloc: Owned(to, 1),
+                    alloc: Owned(inst, to, 1),
                 ),
-                (access: Access(at, cells), alloc: Owned(at, 1)),
+                (access: Access(at, cells), alloc: Owned(inst, at, 1)),
             ),
         ),
         free: function (
             T: 1 Type,
-            state: State,
+            inst: Name,
+            state: State(inst),
             at: Ref(T),
             access: Access(at, .Uninit),
-            alloc: Owned(at, 1),
+            alloc: Owned(inst, at, 1),
         ) -> (state),
         free_array: function (
             T: 1 Type,
             n: Nat,
-            state: State,
+            inst: Name,
+            state: State(inst),
             at: Ref(Array(T, n)),
             access: Access(at, [.Uninit; n]),
-            alloc: Owned(at, 1),
+            alloc: Owned(inst, at, 1),
         ) -> (state),
         split: tracked function (
+            inst: Name,
             T: Type,
             at: Ref(T),
             p: Part,
             q: Part,
-            alloc: Owned(at, part_sum(p, q)),
-        ) -> (left: Owned(at, p), right: Owned(at, q)),
+            alloc: Owned(inst, at, part_sum(p, q)),
+        ) -> (left: Owned(inst, at, p), right: Owned(inst, at, q)),
         join: tracked function (
+            inst: Name,
             T: Type,
             at: Ref(T),
             p: Part,
             q: Part,
-            left: Owned(at, p),
-            right: Owned(at, q),
-        ) -> (alloc: Owned(at, part_sum(p, q))),
-        leak: tracked function (T: Type, at: Ref(T), part: Part, alloc: Owned(at, part)),
-        plain: function (T: Type, at: Ref(T), part: Part, plain: NoMask(T)) -> NoMask(Owned(at, part)),
-        objective: function (T: Type, at: Ref(T), part: Part) -> Objective(Owned(at, part)),
-        shallow: function (T: Type, at: Ref(T), part: Part) -> Lt(depth(Owned(at, part)), .Succ(depth(T))),
+            left: Owned(inst, at, p),
+            right: Owned(inst, at, q),
+        ) -> (alloc: Owned(inst, at, part_sum(p, q))),
+        leak: tracked function (inst: Name, T: Type, at: Ref(T), part: Part, alloc: Owned(inst, at, part)),
+        plain: function (inst: Name, T: Type, at: Ref(T), part: Part, plain: NoMask(T))
+            -> NoMask(Owned(inst, at, part)),
+        objective: function (inst: Name, T: Type, at: Ref(T), part: Part) -> Objective(Owned(inst, at, part)),
+        shallow: function (inst: Name, T: Type, at: Ref(T), part: Part)
+            -> Lt(depth(Owned(inst, at, part)), .Succ(depth(T))),
     ),
 };
 
-// The right to free a cell of malloc, as the record writes it: an Alloc of
-// `heap`. It is no new token, so the checker splits and joins it as it does
-// any Alloc, and the three moves below are the externs at `heap`.
-pub HeapAlloc = function (T: Type, at: Ref(T), part: Part) -> tracked Type { Alloc(at, heap, part) };
+// The state, the right to free a cell and the premise on a type of malloc, as
+// the record writes them: the Heap, an Alloc of `heap`, and nothing. The
+// right to free is no new token, so the checker splits and joins it as it
+// does any Alloc.
+pub HeapState = function (inst: Name) -> tracked Type { Heap(inst) };
+pub HeapAlloc = function (inst: Name, T: Type, at: Ref(T), part: Part) -> tracked Type {
+    Alloc(at, heap, part)
+};
+pub HeapFits = function (T: Type) -> 0 Type { Unit };
 
 heap_split = tracked function (
+    inst: Name,
     T: Type,
     at: Ref(T),
     p: Part,
@@ -796,6 +841,7 @@ heap_split = tracked function (
 };
 
 heap_join = tracked function (
+    inst: Name,
     T: Type,
     at: Ref(T),
     p: Part,
@@ -806,19 +852,20 @@ heap_join = tracked function (
     join_alloc(at, by = heap, p = p, q = q)
 };
 
-heap_leak = tracked function (T: Type, at: Ref(T), part: Part, alloc: Alloc(at, heap, part)) {
+heap_leak = tracked function (inst: Name, T: Type, at: Ref(T), part: Part, alloc: Alloc(at, heap, part)) {
     leak(at, by = heap, part = part)
 };
 
-// The one instance of the library. Its state is Heap, found from the type of
-// `alloc`, and its token is HeapAlloc.
+// The one instance of the library.
 pub malloc: Allocator = .Allocator(
     alloc,
     alloc_array,
     resize = resize_array,
     free,
     free_array,
+    State = HeapState,
     Owned = HeapAlloc,
+    Fits = HeapFits,
     split = heap_split,
     join = heap_join,
     leak = heap_leak,

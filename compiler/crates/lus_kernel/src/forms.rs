@@ -1216,9 +1216,9 @@ fn scaled<S: Terms>(
 /// `memory.lus`, after `State` (`lang.md` 4.7).
 const OWNED: u32 = 1;
 
-/// A token of an allocator, `A.Owned(T, at, part)` with `A` a variable of
-/// `cx` whose type is `Allocator` of `memory.lus`: the level of `A`, the
-/// number of the field, and the three arguments. Such a token has a part,
+/// A token of an allocator, `A.Owned(inst, T, at, part)` with `A` a
+/// variable of `cx` whose type is `Allocator` of `memory.lus`: the level of
+/// `A`, the number of the field, and the four arguments. Such a token has a part,
 /// its last argument, as an `Alloc` has: the record's `split` and `join`
 /// are its moves (`lang.md` 4.7, 3.7).
 ///
@@ -1250,7 +1250,7 @@ pub(crate) fn allocator_token<S: Terms>(
     let [Elim::Proj(field), Elim::App(args)] = spine.as_slice() else {
         return Ok(None);
     };
-    if *field != OWNED || args.len() != 3 {
+    if *field != OWNED || args.len() != 4 {
         return Ok(None);
     }
     let Some(record) = cx.at_level(*level).map(|local| local.ty.clone()) else {

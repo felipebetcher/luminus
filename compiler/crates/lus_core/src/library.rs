@@ -668,6 +668,14 @@ table! {
     /// (`lang.md` 2.10).
     MemoryAlign: "memory" "align" Global;
     ///
+    /// `size_word` of `memory.lus`, the size of a type as a word of the
+    /// program, which the backend fills in at each instance.
+    MemorySizeWord: "memory" "size_word" Global;
+    ///
+    /// `align_word` of `memory.lus`, the alignment of a type as a word of the
+    /// program, which the backend fills in at each instance.
+    MemoryAlignWord: "memory" "align_word" Global;
+    ///
     /// `Ref` of `memory.lus`, the former of the type of an address: one word,
     /// never null, of class `*` whatever it points to (`lang.md` 2.10).
     MemoryRef: "memory" "Ref" Global;
