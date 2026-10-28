@@ -680,6 +680,10 @@ table! {
     /// allocation (`lang.md` 4.2).
     MemoryAlloc: "memory" "Alloc" Global;
     ///
+    /// `Allocator` of `memory.lus`, the record of an allocator, whose field
+    /// `Owned` is the right to free a cell it gave (`lang.md` 4.7).
+    MemoryAllocator: "memory" "Allocator" Type;
+    ///
     /// `Frozen` of `memory.lus`, the fact that a part of the access to a
     /// cell is gone for good (`lang.md` 4.6).
     MemoryFrozen: "memory" "Frozen" Global;

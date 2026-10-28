@@ -1380,8 +1380,13 @@ impl Rules for Parts {
     }
 
     /// A type variable of `* Type` or of `0 Type` stands for types that hold
-    /// no token. Any other waits for a hypothesis.
-    fn leaf(walk: &mut Walk<'_, Self>, whole: Value, _: u32) -> Result<Splits, CoreError> {
+    /// no token. The token of an allocator has a part, as an `Alloc` has
+    /// (`lang.md` 3.7, 4.7). Any other waits for a hypothesis.
+    fn leaf(walk: &mut Walk<'_, Self>, whole: Value, rec: u32) -> Result<Splits, CoreError> {
+        let lookup = |level: Lvl| walk.type_at(level);
+        if crate::check::tokens::allocator_token(walk.cx, &lookup, &whole, rec)?.is_some() {
+            return Ok(Splits::Yes);
+        }
         Ok(match walk.class(&whole)? {
             Class4::Many | Class4::Zero => Splits::Yes,
             _ => Splits::No(NoPart::Unknown),

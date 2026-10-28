@@ -1,0 +1,19 @@
+error[LUS2002]: cannot infer: cannot infer `split`; write `split = ...`
+  --> compiler/tests/check/fail/an_allocator_without_a_split_of_its_token/main.lus:97:19
+   |
+97 | none: Allocator = .Allocator(   //~ ERROR LUS2002
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = type: (left: Whole(at, p), right: Whole(at, q))
+   = unknown: ?7
+   = binder: split
+   = write: split = ...
+
+error[LUS2001]: type mismatch: expected `tracked function (T: Type, at: memory.Ref(T), p: memory.Part, q: memory.Part, alloc: Whole(at, memory.part_sum(p, q))) -> (left: Whole(at, p), right: Whole(at, q))`, found `tracked function (T: Type, at: memory.Ref(T), p: memory.Part, q: memory.Part, alloc: Whole(at, memory.part_sum(p, q))) -> (alloc'1: Whole(at, memory.part_sum(p, q)))`
+   --> compiler/tests/check/fail/an_allocator_without_a_split_of_its_token/main.lus:115:13
+    |
+115 |     split = keep,   //~ ERROR LUS2001
+    |             ^^^^
+    = expected: tracked function (T: Type, at: memory.Ref(T), p: memory.Part, q: memory.Part, alloc: Whole(at, memory.part_sum(p, q))) -> (left: Whole(at, p), right: Whole(at, q))
+    = found: tracked function (T: Type, at: memory.Ref(T), p: memory.Part, q: memory.Part, alloc: Whole(at, memory.part_sum(p, q))) -> (alloc'1: Whole(at, memory.part_sum(p, q)))
+    = difference: at = the result, expected = (left: Whole(at, p), right: Whole(at, q)), found = (alloc'1: Whole(at, memory.part_sum(p, q)))
+2 errors

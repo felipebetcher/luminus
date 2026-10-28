@@ -1,0 +1,118 @@
+// A read below part 1 gives the token of an allocator at its part scaled,
+// and only the record's `split` and `join` make that sound: a token whose
+// part says nothing, as `Whole` here, would be had whole at every part. So
+// an instance gives both, at their types (lang.md 4.7). `none` leaves
+// `split` out, and `twice` gives one that keeps the whole token, which is
+// not the type of a split.
+
+memory = std.memory;
+(Ref, Access, Alloc, Heap, Part, Allocator, heap, part_sum) = std.memory;
+
+Whole = tracked type (T: Type, at: Ref(T), part: Part) {
+    Whole(alloc: Alloc(at, heap)),
+};
+
+hand_out = function (T: 1 Type, state: Heap)
+    -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Whole(at, 1)))) {
+    .Some(value = (at)) = memory.alloc(T = T).made else {
+        .None { (made = .None) }
+    };
+    (made = .Some(value = (at, alloc = .Whole)))
+};
+
+hand_out_array = function (T: 1 Type, state: Heap, count: usize)
+    -> (
+        state,
+        made: Option((
+            at: Ref(Array(T, nat(count))),
+            access: Access(at, [.Uninit; nat(count)]),
+            alloc: Whole(at, 1),
+        )),
+    ) {
+    .Some(value = (at)) = memory.alloc_array(count, T = T).made else {
+        .None { (made = .None) }
+    };
+    (made = .Some(value = (at, alloc = .Whole)))
+};
+
+resize = function (
+    T: 1 Type,
+    n: Nat,
+    state: Heap,
+    at: Ref(Array(T, n)),
+    cells: 0 Array(T, n),
+    count: usize,
+    spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
+    access: Access(at, cells),
+    alloc: Whole(at, 1),
+) -> (
+    state,
+    made: Result(
+        (
+            to: Ref(Array(T, nat(count))),
+            access: Access(to, append(take(nat(count), cells), [.Uninit; sub(nat(count), n)])),
+            alloc: Whole(to, 1),
+        ),
+        (access: Access(at, cells), alloc: Whole(at, 1)),
+    ),
+) {
+    (made = .Error(reason = (alloc)))
+};
+
+take_back = function (T: 1 Type, state: Heap, at: Ref(T), access: Access(at, .Uninit), alloc: Whole(at, 1))
+    -> (state) {
+    .Whole = alloc;
+    memory.free(at);
+};
+
+take_back_array = function (
+    T: 1 Type,
+    n: Nat,
+    state: Heap,
+    at: Ref(Array(T, n)),
+    access: Access(at, [.Uninit; n]),
+    alloc: Whole(at, 1),
+) -> (state) {
+    .Whole = alloc;
+    memory.free_array(at);
+};
+
+keep = tracked function (T: Type, at: Ref(T), p: Part, q: Part, alloc: Whole(at, part_sum(p, q)))
+    -> (alloc: Whole(at, part_sum(p, q))) {
+};
+
+join = tracked function (T: Type, at: Ref(T), p: Part, q: Part, left: Whole(at, p), right: Whole(at, q))
+    -> (alloc: Whole(at, part_sum(p, q))) {
+    .Whole(alloc = one) = left;
+    .Whole(alloc = two) = right;
+    memory.leak(at, by = heap, part = 1, alloc = two);
+    (alloc = .Whole(alloc = one))
+};
+
+leak = tracked function (T: Type, at: Ref(T), part: Part, alloc: Whole(at, part)) {
+    .Whole(alloc = inner) = alloc;
+    memory.leak(at, by = heap, part = 1, alloc = inner);
+};
+
+none: Allocator = .Allocator(   //~ ERROR LUS2002
+    alloc = hand_out,
+    alloc_array = hand_out_array,
+    resize,
+    free = take_back,
+    free_array = take_back_array,
+    Owned = Whole,
+    join = join,
+    leak = leak,
+);
+
+twice: Allocator = .Allocator(
+    alloc = hand_out,
+    alloc_array = hand_out_array,
+    resize,
+    free = take_back,
+    free_array = take_back_array,
+    Owned = Whole,
+    split = keep,   //~ ERROR LUS2001
+    join = join,
+    leak = leak,
+);

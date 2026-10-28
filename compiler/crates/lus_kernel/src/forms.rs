@@ -1087,7 +1087,7 @@ fn cutting<S: Terms>(
                 let token = if entire {
                     token
                 } else {
-                    match scaled(kernel, &token, part, origin)? {
+                    match scaled(kernel, cx, &token, part, origin)? {
                         Some(scaled) => scaled,
                         None => return Err(kernel.refuse(origin, Why::NoPart)),
                     }
@@ -1169,11 +1169,12 @@ fn piece_type<S: Terms>(
 
 /// The type a token of type `token` comes out at from a content whose
 /// access has the part `outer`, below 1: one of the five tokens that have a
-/// part, an `Access`, an `Alloc`, a `Device`, a `Stake` or a `Seen`, at
-/// `part_of(outer, inner)`, and `None` for a token with no part (`lang.md`
-/// 2.10). Each takes its part last.
+/// part, an `Access`, an `Alloc`, a `Device`, a `Stake` or a `Seen`, or the
+/// token of an allocator, at `part_of(outer, inner)`, and `None` for a token
+/// with no part (`lang.md` 2.10, 4.7). Each takes its part last.
 fn scaled<S: Terms>(
     kernel: &mut Kernel<'_, S>,
+    cx: &Context,
     token: &Value,
     outer: &Value,
     at: Origin,
@@ -1200,7 +1201,68 @@ fn scaled<S: Terms>(
         args.push(applied_to(part_of, vec![outer.clone(), inner]));
         return Ok(Some(applied_to(id, args)));
     }
+    if let Some((level, field, mut args)) = allocator_token(kernel, cx, token)? {
+        let Some(inner) = args.pop() else {
+            return Ok(None);
+        };
+        args.push(applied_to(part_of, vec![outer.clone(), inner]));
+        let spine = few![Elim::Proj(field), Elim::App(args.into_iter().collect())];
+        return Ok(Some(Value::new(ValueKind::Var(level, spine))));
+    }
     Ok(None)
+}
+
+/// The place of the field `Owned` in the one constructor of `Allocator` of
+/// `memory.lus`, after `State` (`lang.md` 4.7).
+const OWNED: u32 = 1;
+
+/// A token of an allocator, `A.Owned(T, at, part)` with `A` a variable of
+/// `cx` whose type is `Allocator` of `memory.lus`: the level of `A`, the
+/// number of the field, and the three arguments. Such a token has a part,
+/// its last argument, as an `Alloc` has: the record's `split` and `join`
+/// are its moves (`lang.md` 4.7, 3.7).
+///
+/// # Cost
+///
+/// One [`whnf`] of `token`, and where it is a variable projected and
+/// applied, one [`whnf`] of the type of that variable.
+///
+/// # Mirrors
+///
+/// `lus_core::check::tokens::allocator_token`, the token of an allocator
+/// (`lang.md` 4.7).
+///
+/// # Called by
+///
+/// [`scaled`], and `crate::formation::Walk::open` for the judgment of parts.
+pub(crate) fn allocator_token<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    token: &Value,
+) -> Result<Option<(Lvl, u32, Vec<Value>)>, Refusal> {
+    let Some(allocator) = kernel.signature.builtins().type_con(Known::MemoryAllocator) else {
+        return Ok(None);
+    };
+    let normal = whnf(kernel, token)?;
+    let ValueKind::Var(level, spine) = normal.kind() else {
+        return Ok(None);
+    };
+    let [Elim::Proj(field), Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    if *field != OWNED || args.len() != 3 {
+        return Ok(None);
+    }
+    let Some(record) = cx.at_level(*level).map(|local| local.ty.clone()) else {
+        return Ok(None);
+    };
+    let record = whnf(kernel, &record)?;
+    Ok(match record.kind() {
+        ValueKind::TypeCon(id, _) if *id == allocator => {
+            Some((*level, *field, args.iter().cloned().collect()))
+        }
+        _ => None,
+    })
 }
 
 /// True when a token of type `given`, read under `depth` variables, is

@@ -28,10 +28,8 @@
 //   (got) = vec.get(vector = numbers.ref, index = 2);
 //   vec.push(vector = numbers.ref, item = 7);
 //
-// A function that only reads takes the access, `read`, and gives it back as it
-// took it. It takes it whole: a read cuts the access by field, and below part
-// 1 the cut gives each token at a part, which the token of an allocator does
-// not have (lang.md 2.10). A function that writes takes the whole access,
+// A function that only reads takes any part of the access, `read`, and gives
+// it back as it took it. A function that writes takes the whole access,
 // `access`, and gives it back with the Vec that the cell holds then, `after`,
 // whose type says what its items are.
 //
@@ -109,15 +107,16 @@ pub size = function (
 // an earlier comparison or from a hole.
 //
 // The address of the block is read through `read`, and the element through the
-// access to the block, which comes out of `held` and goes back where `read` is
-// given back.
+// access to the block, which comes out of `held` at the part of `read` and goes
+// back where `read` is given back. Below part 1 the right to free the block
+// comes out at its part too: the token of an allocator has one (lang.md 4.7).
 
 pub get = function (
     T: * Type,
     A: 0 Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
-    read: Access(vector, held),
+    read: Access(vector, held, part = _),
     index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
     solid: Solid(T),

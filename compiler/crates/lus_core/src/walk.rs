@@ -239,6 +239,28 @@ impl<'a, R: Rules> Walk<'a, R> {
         }
     }
 
+    /// The type of the variable at `level`, of the scope or one the walk
+    /// opened, when the walk has it.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one look in the scope or in the stack of the walk, and a
+    /// clone that shares the value.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::nosize::Parts::leaf`.
+    pub(crate) fn type_at(&self, level: Lvl) -> Option<Value> {
+        let depth = self.outer.depth();
+        match level.0.checked_sub(depth) {
+            None => self.outer.type_of(level),
+            Some(at) => self
+                .inner
+                .get(at as usize)
+                .and_then(|opened| opened.ty.clone()),
+        }
+    }
+
     /// The level the next variable the walk opens takes.
     pub(crate) fn level(&self) -> Lvl {
         Lvl(self.outer.depth().saturating_add(count(self.inner.len())))
@@ -509,7 +531,13 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// # Called by
     ///
     /// `crate::walk::Walk::branches`.
-    fn on_a_piece(&mut self, held: &Value, opened: Lvl, whole: &Value, rec: u32) -> Result<bool, CoreError> {
+    fn on_a_piece(
+        &mut self,
+        held: &Value,
+        opened: Lvl,
+        whole: &Value,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
         let stuck = |value: &Value| match value {
             Value::Rigid(Head::Var(lvl), spine) => match spine.as_slice() {
                 [Elim::Match(id, env)] => Some((*lvl, *id, env.clone())),
@@ -527,8 +555,10 @@ impl<'a, R: Rules> Walk<'a, R> {
         let outer = Value::var(outer);
         for at in 0..before.len() {
             let level = Lvl(at);
-            let (Some(one), Some(other)) = (before.at_level(level).cloned(), after.at_level(level).cloned())
-            else {
+            let (Some(one), Some(other)) = (
+                before.at_level(level).cloned(),
+                after.at_level(level).cloned(),
+            ) else {
                 return Ok(false);
             };
             if self.same(&one, &other, rec)? {

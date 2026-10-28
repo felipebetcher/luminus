@@ -728,8 +728,12 @@ impl<'f> Walk<'f> {
             // What the walk does not read is not read for a field: a type
             // variable there is checked where the type is applied (4.8).
             Judgment::Stored => return Ok(true),
-            // A type variable `T: * Type` or `T: 0 Type` holds no token.
+            // A type variable `T: * Type` or `T: 0 Type` holds no token. The
+            // token of an allocator has a part, as an `Alloc` has (3.7, 4.7).
             Judgment::Splits(known) => {
+                if forms::allocator_token(kernel, cx, normal)?.is_some() {
+                    return Ok(true);
+                }
                 if matches!(normal.kind(), ValueKind::Var(..))
                     && matches!(
                         class::class_of(kernel, cx, normal)?,
