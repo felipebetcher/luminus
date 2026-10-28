@@ -491,3 +491,91 @@ and of the curried erased field, for the session that takes the list.
 - `cargo test -p lus_testkit --test sections`: 7. `cargo test -p
   lus_syntax`: 411. `lus check` of `std/` and `examples/`: exit 0. clippy
   on `lus_syntax` and `lus_elab`: no warning.
+
+## The view, the future, and what stops the slot
+
+### The rule (commit 2286d58d)
+
+Written as #494 chose it, as a rule of the language, in `lang.md` 2.10
+(two bullets and a row of the table of what makes a `Ref`), 2.3 (the `Ref`
+paragraph and the cut bullet) and 3.4 (no cast; the view instead), and in
+`rationale.md` 2.10. A field whose type mentions erased fields only, the
+parameters a some-type leaves out or fields of class `0`, is at the values
+the access to the record states: `Access(at, .Init(v))`, or the shell its cut
+left. `self` of a some-type is such a field, and its address is the address
+of the cell.
+
+- Core: `Form::View(address, token)`. Its value is the address; it types at
+  the parameters the token's content packs. The cut types such a field's cell
+  at the stated values (the content of the access), and the mend reads them
+  off the shell, whatever content it gives.
+- Kernel, from the rule: `view_type`; `cutting` carries the stated instance,
+  `piece_type`, `fits` and `cell_content` use it; `field_type` takes the
+  address of such a field in a type at the values its type names there,
+  found by a first-order match (values erase the view, so a token type quoted
+  back writes `Field(at.slot.ref, result)` with no view in it).
+- Elaborator: where `Ref(F(p))` is asked of a `Ref(S)` and a token states
+  the content, the address is viewed; a path through a cell of a some-type
+  whose content a token states goes through the view, so it agrees with the
+  cut. The token may be the shell: the search cuts the access to reach a
+  field asked by the same call.
+- Fixtures: `build/a_view_of_a_slot_while_its_access_holds` (prints its
+  line, exit 0; the kernel accepts it); `check/fail/
+  a_view_of_a_cell_whose_content_is_gone`: a read after a move out through
+  the view (LUS2002), a write through the view after the cells are emptied
+  and mended to `.Uninit` (LUS4018: the only access is at the some-type), and
+  no view with no token (LUS2001).
+- Found on the way, not fixed: `memory.move_out` of a whole cell of a
+  some-type, `(got = task) = memory.move_out(at = parent.slot.ref)`, is an
+  internal error (LUS9003, "an id that this store does not hold"), with or
+  without a view. The fixture empties the slot field by field.
+- The LUS4018 of a use after the write-back prints the request as
+  `Access(at.slot.ref, Uninit)`: the view prints as its address, and the type
+  that differs is not shown. A reader may take it for the access that is
+  there.
+
+### Step 1: `Future` and `Pending`
+
+`driver.lus`: `Pending = tracked type (F: Machine) { Pending }` and
+`Future = type (F: Machine, first: 0 F.Args) { Future(state: F.Args,
+pending: Pending(F)) }`, as 7g has them over our `Machine` (`State(F)` of 7g
+is our `F.Args`). The parser writes `name#future` after the record, public
+where the record is; the checker builds it as
+`function (params) -> std.driver.Future(name, (params)) { .Future(state =
+(params), pending = .Pending) }`, and a call whose callee is the name of an
+async function is a call of it. Nothing runs. Dropping a future is LUS4001
+with the generic message; 7g's "nothing ran: `await` it, spawn it, or seat
+it" needs the library table to know `Pending`, and is not done. Fixtures:
+`build/a_call_of_an_async_function_runs_nothing`, `check/fail/
+a_future_left_on_the_floor`.
+
+### What stops step 3
+
+A child's cell is never whole while it runs. `StepOf` takes `cell:
+Access(at.state.ref, .Init(state))` and `slot: Access(at.result.ref,
+.Uninit)`: the result is empty until the child ends. So the slot's access is
+`.Uninit` when the child starts, and per field while it runs: no token states
+`.Init(value)`, and the rule above gives no view. Starting a child in an empty
+slot is refused:
+
+```
+mut parent.slot.state = 7;
+mut parent.slot.ended = .Bell(count = 0, waiter = 0);
+step(at = parent.slot.ref, first = 7);
+error[LUS2001]: type mismatch: expected `memory.Ref(driver.TaskCell(Out, 7))`,
+  found `memory.Ref(driver.TaskCell(Out, S = u64))`
+note: the argument that differs is a `Type`, and section 3.4 takes no cast there
+```
+
+Proposed, not done: an empty cell of a some-type is a cell of the full type
+at any parameters. A token move, both ways, for `.Uninit` only:
+`Access(S, at, .Uninit)` to `Access(F(p), at, .Uninit)` with `p` the
+parameters asked, and back. An empty cell holds no value its parameters must
+agree with, and the layout is the same at every `p` (section 5), so nothing
+runs. The parent then starts the child at its first state, the child's
+fields are at `F(p)` for its whole life, and when it ends the parent empties
+them, mends the cell at `F(p)` and moves it back to the some-type. Rejected
+for now, so #494 decides: the bytes route of 3.5 (`bytes_of`, `value_at`),
+which needs `size(S)` and `size(F(p))` to convert, and they do not for a
+generic `Output`; a result field filled at the start, which has no value of a
+generic `Output`.
