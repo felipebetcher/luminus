@@ -579,3 +579,61 @@ for now, so #494 decides: the bytes route of 3.5 (`bytes_of`, `value_at`),
 which needs `size(S)` and `size(F(p))` to convert, and they do not for a
 generic `Output`; a result field filled at the start, which has no value of a
 generic `Output`.
+
+## The empty cell, the message, and `move_out` of a some-type cell
+
+- `0caae83f`: the rule #494 accepted, in `lang.md` 2.10 and the list of
+  built-in moves of 4.6, and in `rationale.md` 2.10. Core: `Empty(access,
+  some, params)`; a view also reaches an access at the full type. Kernel:
+  `empty_type`, the view at a full-type access, and `full_address`: an
+  address of a cell of a some-type stands at the full type where it is
+  erased, in the type of a token or of a fact stated of one (values drop the
+  view, so a token type written back names `at.slot.ref`, typed at the
+  some-type). Elaborator: the move is raised where `Ref(F(p))` is asked of
+  the address of an empty cell, where an access at the other type is asked,
+  and where a mend asks a field empty at the other type. Fixtures:
+  `build/an_empty_cell_taken_at_its_full_type` (a child started at its
+  first state in an empty slot, run, emptied, the record freed),
+  `check/fail/an_empty_cell_at_another_type` (a cell cut by a write, and a
+  full cell at another first state, refused). The view fixture changed: a
+  write through the old view after the write-back now takes the empty cell,
+  as the rule says; a read is refused.
+- `21455f9d`: LUS4018 names the access at the address and both cell types
+  where they differ: "`whole` is at that address with a cell of
+  `driver.TaskCell(Out, S = u64)`, and the request asks a cell of
+  `driver.TaskCell(Out, value.first)`".
+- `memory.move_out` of a whole cell of a some-type, not fixed. Two repros,
+  for the disagreements session:
+
+  ```
+  // LUS7001: the kernel refuses what the checker accepted.
+  (Ref, Access) = std.memory;
+  (TaskCell, Bell) = std.driver;
+  memory = std.memory;
+  Out = function (state: u64) -> Type { u64 };
+  moved = function (at: Ref(TaskCell(T = Out)), value: 0 TaskCell(T = Out), whole: Access(at, .Init(value)))
+      -> (whole: Access(at, .Uninit)) {
+      (got = task) = memory.move_out(at);
+      .TaskCell(state, result, ended) = task;
+  };
+  ```
+
+  ```
+  // LUS9003 "an id that this store does not hold": the same move on the
+  // field of a record allocated in `main`.
+  Parent = type { Parent(count: u64, slot: TaskCell(T = Out)) };
+  ... memory.alloc(T = Parent) ...; mut parent.slot = .TaskCell(...);
+  (got = task) = memory.move_out(at = parent.slot.ref);
+  .TaskCell(state, result, ended) = task;
+  ```
+
+  A field by field move works, and the fixtures use it.
+
+## lang.md 2.5, to write
+
+A call of an async function runs nothing: it evaluates its arguments, finds
+the tokens as any call does, and builds `.Future(state = (args), pending =
+.Pending)` of type `std.driver.Future(f, (args))`. `Pending(f)` is a token
+with no bytes, so a future left on the floor is the usage error of a token
+(LUS4001); `await` and a driver take it, and taking the future apart,
+`.Pending = p;`, ends it.
