@@ -1,5 +1,9 @@
 # Machine notes: `async function` and `await` in the compiler
 
+Where the sections from "The four things after the first program" on
+differ from the ones before them (the `Machine` record, what is not done),
+they are what stands.
+
 Stage 2 of 7g. The compiler accepts `name = async function (...) -> R { ...
 await e ... }` and lowers it to a step of the type `StepOf` of
 `std/driver.lus`. The program of `tasks_on_the_inline_driver`, rewritten
@@ -322,3 +326,168 @@ pub Machine = * type {
 - `cargo clippy --profile checked -p lus_syntax -p lus_elab --all-targets`:
   no warning. `cargo fmt` on both crates.
 - Not run: `check.sh`, the full suite.
+
+
+## The four things after the first program
+
+Done, each committed at its green point: a request a call builds (3), a
+result that names a parameter (4), `await` on another async function (1).
+Not done: `await` in a `loop`, an `else` and an expression (2). Commits:
+`d30c222f` (driver snapshot after merging `b7eb0aa7`), `3412933b` (3),
+`66123547` (4), `31524084` (1), `c58b9569` (the threads program).
+
+### 3. A request a call builds: the rule gave the equation
+
+Rule 6 of 1.3: a function that gives a value of a type known to be used once
+is an action; its call is no term, never reduces, and what it gives is a
+new value only its result type speaks of. `Request` holds a `Leaf`, which
+holds tokens, so `driver.sleep(duration)` is an action and its result is
+opaque. So the wrappers give the equation:
+
+```
+pub sleep = function (Later: function (kept: 0 Leaf) -> 1 Type, duration: Duration)
+    -> (want: Request(Later), same: Eq(want, .One(leaf = .Sleep(duration)))) { ... };
+```
+
+and `pause` the same. The lowering writes, for `await f(args)` with `f` no
+constructor: `asked#k: (want: Request(Later#), same: Eq(want, _)) = f(args);
+(want = want#k, same = same#k) = asked#k; .Refl = same#k;`, then hands up
+`want#k`. The written type fixes `Later`; the hole is the request the call
+states. The state reads the request off `same#k`'s type, as it reads a
+transparent binding through its value. `naps` now awaits
+`driver.sleep(duration = short)`; its reply is still `Reply(want)`, matched
+`.One(answer = .Sleep(result = slept))`. 2b's form, `(result) = await
+driver.sleep(...)`, needs `sleep` as an async function; with 1 below that
+is a child awaited, and is not written yet.
+
+### 4. A result that names a parameter: the state is over the arguments
+
+Keeping the parameters erased in the frame is not enough. The slot is
+`T(first)`, and nothing ties a later state's parameters to `first`. So:
+
+- `name#Args` is the parameters as a tuple type (`* type { Args }` with
+  none, so that `args: 0 Args` in the step fits it; `0 Unit` says nothing,
+  LUS2018, and the step's binder must match the record's).
+- `name#State(Later#, args#)` is over the arguments, and `T = function
+  (state) { name#Output(args#) }`, the same at every state.
+- Each parameter a state keeps is equal to its argument by an erased
+  equation in `name#Held`, matched (`.Refl = held#.f#224`) at each entry
+  of the step, so a value computed from the parameter has the slot's type.
+  None of it is in the program.
+- `name#start(args#, Later#)` makes the first state; the program writes
+  `first = F.start(args = ..., Later = Kept)`, and `const` where it writes
+  it to the cell (LUS2028 otherwise).
+- `echoes(count) -> (value: u64, same: Eq(value, count))` in
+  `a_state_keeps_what_lives_across_an_await` gives its argument back after
+  an await.
+
+`Machine` gained `Args`, `start` and `objective: Objective(Args)`. The last
+is there because the lambda `function (state) { Output(args) }` in the
+step's type captures `args` of the generic `Args`, and lang.md 4.5 asks
+that a lambda capture only objective facts. The kernel refuses it without
+the field; the core accepted it (a third disagreement, below). The record
+leaves it to the checker, which decides it at the arguments.
+
+### 1. `await` on another async function: its body written in
+
+`await child(args)`, with `child` an async function of the module, is
+written as the child's body before anything is lowered: each parameter
+bound to its argument (`p: T = a`), the body's statements spliced into the
+block of the await, the body's tail the value, at the child's result type
+where the program wrote none. The plain function and the step are both
+built from that expanded tree. So the child's stops are stops of the
+parent, its saved locals are fields of the parent's frame (Zig's embedded
+`@Frame`, flattened), and the parent waits on what the child waits on. An
+async function that awaits itself, directly or through others, is refused
+with the cycle named.
+
+Why not child cells in `TaskCell`: `StepOf`'s step takes `at: Ref(TaskCell(T,
+first))`, `cell: Access(at.state.ref, .Init(state))` and `slot`. A child's
+cell inside the parent's state would leave an `.Uninit` slot inside a cell
+the step must hold `.Init`. A cell beside the state means a new field of
+`TaskCell` and a new binder of the step, which changes the type of every
+step: the hand-written `naps` and `race` would no longer be steps, and
+`inline` and `workers` would change. The expansion changes no ABI and no
+driver, and `tasks_written_with_await_on_threads` shows it: the same text on
+`threads`.
+
+What it costs, and what it does not do yet:
+
+- Code size: an awaited body is copied once per await of it, and through
+  every level.
+- Names: the child's names stay in scope after the await in the parent, in
+  the plain function and in the step. A name the parent binds again is
+  refused as any rebinding is (LUS2032). Renaming is not sound by the text
+  alone: a bare name in an argument list is a pun or a positional
+  argument, and only the callee's roles say which.
+- A free name of the child that a local of the parent hides at the await is
+  read as that local. Not met; qualifying the child's globals would fix it.
+- Only an async function of the same module, called by its name.
+- `Future(F, first)` and `Pending(F)` are not added: nothing builds or
+  takes a future yet. The first use is a future that is a value (`fut =
+  child(args); ... await fut`, or `driver.spawn(fut, ...)`), which needs
+  the call of an async function to build `.Future(state = args, pending =
+  .Pending)`; with `Args` and `start` the spawn of a future is `start(args)`
+  written to the cell.
+
+### 2. `await` in a `loop`: not done, and how
+
+The design that fits the cut:
+
+- A `loop` that holds an `await` is written in the step as the same loop,
+  its body cut; a stop inside it is an exit of the loop, whose value is the
+  step's result. So every other exit of the loop must also be a step
+  result: the statements after the loop are written into each exit, as
+  they are into the branches of a `match`.
+- The resumption after a stop inside the loop runs the rest of that turn
+  outside any loop, and writes each `self(x = e)` there as the loop started
+  again at `x = e`, with its body cut.
+- A turn's rest uses the saved locals, which may be used once; a loop body
+  may not capture what is used once (it would be used each turn), which is
+  why the rest runs outside the loop.
+- 2b's J3: in a loop that holds an `await`, `host`, the `Mask` and `may`
+  are states the checker adds, found at the start and at each `self`; the
+  plain function needs them as the step does.
+- An `await` in an `else` or in an expression: bind the value first, a
+  statement before, as hoisting does.
+
+## A third core/kernel disagreement
+
+A lambda in a type that captures a variable of a generic type `Args`:
+the core accepts `function (state) { Output(args) }` in `Machine`'s step
+type, the kernel refuses it (LUS7001, "a lambda captures a fact that is not
+objective"). lang.md 4.5 sides with the kernel. With the two of finding 2
+and of the curried erased field, for the session that takes the list.
+
+## lang.md changes, added
+
+- **2.5**: an `await` on a call that is no constructor reads the request
+  through the equation the call gives (`want`, `same`); a call that builds
+  a request is an action, so its result says what it built. `await
+  child(args)` with `child` an async function runs the child's body inside
+  this one, its stops this one's; an async function that awaits itself is
+  refused. The result type of an async function may name its parameters:
+  it is read off the arguments the task started with.
+- **driver.lus, `Machine`**: `Args`, `start`, `objective`, and `State`,
+  `Output`, `Cell`, `Asks`, `step` over the arguments; `sleep` and `pause`
+  give their request with its equation.
+- Rationale: the rule of 1.3 makes a built request opaque, so the equation
+  is the price of a wrapper, paid once in the library; the arguments index
+  the state because the slot's type is fixed at the start and no later
+  state can restate it; the body of an awaited function is written in
+  because a child's cell changes the step's type, and with it every
+  driver.
+
+## Tests run, after the four things
+
+- `cargo test --profile checked -p lus_cli --test library` with no filter,
+  after the merge of `b7eb0aa7` and recording `driver`: 44 passed.
+- `--test build`, one filter each: `tasks_on_the_inline_driver` 2,
+  `tasks_on_the_threads_driver` 2, `tasks_written_with_await` 2 (eleven
+  lines with the parent), `a_state_keeps_what_lives_across_an_await` 2
+  (with `echoes`), `tasks_written_with_await_on_threads` 2.
+- `--test check_fail -- an_await_where_no_state_stands`: 3.
+- `--test library -- driver` after each change of `driver.lus`: 1.
+- `cargo test -p lus_testkit --test sections`: 7. `cargo test -p
+  lus_syntax`: 411. `lus check` of `std/` and `examples/`: exit 0. clippy
+  on `lus_syntax` and `lus_elab`: no warning.
