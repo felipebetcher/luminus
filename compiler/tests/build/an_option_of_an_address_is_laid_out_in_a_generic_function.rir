@@ -1,0 +1,81 @@
+variant Dec { Yes; No; }
+variant niche Option_ptr { None; Some(ptr); }
+symbol puts(const ptr) -> int
+symbol exit(int)
+string s0 = "u64: none"
+string s1 = "u64: some"
+string s2 = "Pair: none"
+string s3 = "Pair: some"
+
+function main_dmain() -> () {
+b0():
+    v0 = call main_dnone__back_d1()
+    v1 = const 1
+    v2 = compare eq i64 v0, v1 : Dec
+    switch v2 { Yes => b1, No => b2 }
+b1():
+    v3 = string s0
+    v4 = callsymbol puts(v3)
+    jump b3()
+b2():
+    v5 = string s1
+    v6 = callsymbol puts(v5)
+    jump b3()
+b3():
+    v7 = call main_dnone__back_d2()
+    v8 = const 1
+    v9 = compare eq i64 v7, v8 : Dec
+    switch v9 { Yes => b4, No => b5 }
+b4():
+    v10 = string s2
+    v11 = callsymbol puts(v10)
+    jump b6()
+b5():
+    v12 = string s3
+    v13 = callsymbol puts(v12)
+    jump b6()
+b6():
+    v14 = const 0
+    callsymbol exit(v14)
+    unreachable
+}
+
+function main_dnone__back_d1() -> (i64) total {
+b0():
+    v0 = slot [Option_ptr; 1]
+    v1 = const 0
+    v2 = make Option_ptr.None()
+    v3 = elemaddr inbounds v0, Option_ptr, v1
+    store v3, v2
+    v4 = const 0
+    v5 = elemaddr inbounds v0, Option_ptr, v4
+    v6 = load v5 : Option_ptr
+    switch v6 { None => b1, Some => b2 }
+b1():
+    v8 = const 1
+    return v8
+b2(v7: ptr):
+    v9 = const 0
+    return v9
+}
+
+function main_dnone__back_d2() -> (i64) total {
+b0():
+    v0 = slot [Option_ptr; 1]
+    v1 = const 0
+    v2 = make Option_ptr.None()
+    v3 = elemaddr inbounds v0, Option_ptr, v1
+    store v3, v2
+    v4 = const 0
+    v5 = elemaddr inbounds v0, Option_ptr, v4
+    v6 = load v5 : Option_ptr
+    switch v6 { None => b1, Some => b2 }
+b1():
+    v8 = const 1
+    return v8
+b2(v7: ptr):
+    v9 = const 0
+    return v9
+}
+
+main = main_dmain

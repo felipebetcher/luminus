@@ -1433,7 +1433,7 @@ pub(crate) enum Unified {
 ///
 /// # Called by
 ///
-/// [`take_apart`], [`crate::size::may_unify`].
+/// [`take_apart`], `crate::size::unified`.
 pub(crate) fn unify<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     depth: Lvl,
@@ -1909,7 +1909,7 @@ impl Shape {
 ///
 /// # Called by
 ///
-/// [`unify_ctor`], [`crate::size::may_unify`].
+/// [`unify_ctor`], `crate::size::unified`.
 pub(crate) fn result_indices<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     ctor: CtorId,

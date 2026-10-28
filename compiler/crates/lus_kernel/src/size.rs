@@ -128,19 +128,7 @@ pub fn untagged<S: Terms>(
 ///
 /// # Cost
 ///
-/// Two [`ctor_fields`], which copy the fields of each constructor, one
-/// [`crate::matching::result_indices`] for each of the two, and one
-/// [`crate::matching::unify`] of one equation for each result index.
-/// Unification substitutes the solution so far into both sides of each
-/// equation, takes the weak head normal form of each side and converts them, so
-/// it walks the whole value of each index once for each equation before it. The
-/// number of its steps is bounded by `MAX_STEPS`, past which it refuses with
-/// [`Why::Limit`].
-///
-/// # Invariants
-///
-/// Takes fresh placeholders for the fields of both constructors, which no other
-/// value names.
+/// One [`unified`].
 ///
 /// # Mirrors
 ///
@@ -160,10 +148,46 @@ pub(crate) fn may_unify<S: Terms>(
     first: CtorId,
     second: CtorId,
 ) -> Result<bool, Refusal> {
+    Ok(matches!(
+        unified(kernel, depth, params, first, second)?.0,
+        Unified::Solved(_)
+    ))
+}
+
+/// The unification of the result types of two constructors, as `lang.md` 2.6
+/// asks it, with the fields of both as the only variables, and the levels the
+/// fields stand at: from the first to before the second.
+///
+/// # Cost
+///
+/// Two [`ctor_fields`], which copy the fields of each constructor, one
+/// [`crate::matching::result_indices`] for each of the two, and one
+/// [`crate::matching::unify`] of one equation for each result index.
+/// Unification substitutes the solution so far into both sides of each
+/// equation, takes the weak head normal form of each side and converts them, so
+/// it walks the whole value of each index once for each equation before it. The
+/// number of its steps is bounded by `MAX_STEPS`, past which it refuses with
+/// [`Why::Limit`].
+///
+/// # Invariants
+///
+/// Takes fresh placeholders for the fields of both constructors, which no other
+/// value names.
+///
+/// # Called by
+///
+/// [`may_unify`], [`meeting`].
+fn unified<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    params: &[Value],
+    first: CtorId,
+    second: CtorId,
+) -> Result<(Unified, Lvl, Lvl), Refusal> {
     let one = ctor_fields(kernel, first)?.len();
     let two = ctor_fields(kernel, second)?.len();
     let total = u32::try_from(one + two).unwrap_or(u32::MAX);
-    let start = kernel.cache.placeholders(total);
+    let start = eval::placeholders(kernel, total, Origin::CHECKER)?;
     let vars = fresh(start, one + two);
     let (first_fields, second_fields) = vars.split_at(one);
     let left = matching::result_indices(kernel, first, params, first_fields)?;
@@ -171,13 +195,11 @@ pub(crate) fn may_unify<S: Terms>(
     if left.len() != right.len() {
         return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
     }
-    let end = start.0.saturating_add(total);
-    let solvable = |lvl: Lvl| lvl.0 >= start.0 && lvl.0 < end;
+    let end = Lvl(start.0.saturating_add(total));
+    let solvable = |lvl: Lvl| lvl.0 >= start.0 && lvl.0 < end.0;
     let equations = left.into_iter().zip(right).collect();
-    match matching::unify(kernel, depth, equations, &solvable)? {
-        Unified::Solved(_) => Ok(true),
-        Unified::Clash => Ok(false),
-    }
+    let found = matching::unify(kernel, depth, equations, &solvable)?;
+    Ok((found, start, end))
 }
 
 /// The fields of a constructor.
@@ -188,7 +210,7 @@ pub(crate) fn may_unify<S: Terms>(
 ///
 /// # Called by
 ///
-/// [`may_unify`], [`ctor_types`], `crate::cells::named_at`.
+/// [`unified`], [`ctor_types`], [`built`], `crate::cells::named_at`.
 pub(crate) fn ctor_fields<S: Terms>(
     kernel: &Kernel<'_, S>,
     ctor: CtorId,
@@ -796,16 +818,15 @@ impl Reps {
 /// `LAYOUT_TYPES`, 4096, types read, to a depth of `LAYOUT_DEPTH`, 64. Past
 /// either it gives `None`. Each type read costs one [`whnf`] and one class,
 /// [`crate::class::class_of`]. A record costs one [`crate::class::counting`]
-/// for each field. A type of several constructors costs [`names_a_variable`]
-/// over its parameters and [`may_unify`] for each pair of constructors, so it
-/// is quadratic in the constructors. The budget is for the call: a caller that
-/// asks of many types pays it for each.
+/// for each field. A type of several constructors costs one [`decided`], which
+/// unifies every pair of constructors, so it is quadratic in the constructors.
+/// The budget is for the call: a caller that asks of many types pays it for
+/// each.
 ///
 /// # Invariants
 ///
-/// Leaves `kernel.sizing` and `kernel.laying` as they were, on a refusal as
-/// well. A type that is asked again inside its own layout holds itself, and has
-/// none.
+/// Leaves `kernel.sizing` as it was, on a refusal as well. A type that is
+/// asked again inside its own layout holds itself, and has none.
 ///
 /// # Mirrors
 ///
@@ -833,83 +854,11 @@ pub fn closed_laid<S: Terms>(
         kernel.sizing.push(id);
     }
     let mut left = LAYOUT_TYPES;
-    kernel.laying = kernel.laying.saturating_add(1);
     let found = lay(kernel, &Context::new(), &ty, LAYOUT_DEPTH, &mut left);
-    kernel.laying = kernel.laying.saturating_sub(1);
     if former.is_some() {
         kernel.sizing.pop();
     }
     found
-}
-
-/// The first level of the variables that stand for the fields of a tuple
-/// type while `names_a_variable` reads it. No local is that deep.
-const FIELDS: u32 = 1 << 30;
-
-/// Whether a type names a variable as it is written (`lang.md` 2.10): in an
-/// argument, a parameter of a `type` but not an index, in an element or a
-/// length, or in the type of a field of a tuple type. The fields of a tuple
-/// type are read one by one, the fields before each standing as variables
-/// from `above` on, which are no local. A part that is read no further
-/// names a variable when it holds one.
-fn names_a_variable<S: Terms>(
-    kernel: &mut Kernel<'_, S>,
-    above: Lvl,
-    ty: &Value,
-    depth: u32,
-) -> Result<bool, Refusal> {
-    if ty.reach().mentions_none() {
-        return Ok(false);
-    }
-    let Some(depth) = depth.checked_sub(1) else {
-        return Ok(true);
-    };
-    let ty = whnf(kernel, ty)?;
-    // A closed loop or call computes to what names nothing, though the
-    // scope it was written in is held beside it (`lang.md` 1.3, 2.14).
-    if ty.reach().mentions_none() {
-        return Ok(false);
-    }
-    let parts: Vec<Value> = match ty.kind() {
-        ValueKind::Var(lvl, spine) => {
-            return Ok(!(spine.is_empty() && (FIELDS..above.0).contains(&lvl.0)));
-        }
-        ValueKind::TupleTy(telescope, _) => {
-            let list = binders(kernel, telescope, Origin::CHECKER)?;
-            let fields = fresh(above, list.len());
-            let count = u32::try_from(list.len()).unwrap_or(u32::MAX);
-            let past = Lvl(above.0.saturating_add(count));
-            for (at, binder) in list.iter().enumerate() {
-                let before = fields.get(..at).unwrap_or(&[]);
-                let field = eval::binder_type(kernel, telescope, binder, before)?;
-                if names_a_variable(kernel, past, &field, depth)? {
-                    return Ok(true);
-                }
-            }
-            return Ok(false);
-        }
-        ValueKind::Array(elem, len) => vec![elem.clone(), len.clone()],
-        // An index is erased, and no layout reads it (`lang.md` section 5).
-        ValueKind::TypeCon(id, args) => {
-            let params = kernel
-                .signature
-                .type_con(*id)
-                .map_or(0, |decl| kernel.store.telescope_len(decl.params) as usize);
-            args.get(..params).unwrap_or(args).to_vec()
-        }
-        ValueKind::Global(_, spine) => match spine.as_slice() {
-            [] => return Ok(false),
-            [Elim::App(args)] => args.to_vec(),
-            _ => return Ok(true),
-        },
-        _ => return Ok(true),
-    };
-    for part in &parts {
-        if names_a_variable(kernel, above, part, depth)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 /// The layout of the type `ty` under the locals of `cx`, by the rules of
@@ -1157,15 +1106,27 @@ pub(crate) fn ctor_types<S: Terms>(
     params: &[Value],
     ctor: CtorId,
 ) -> Result<(Vec<Binder>, Vec<Value>), Refusal> {
-    let env = Env::new().extend(params);
     let list = ctor_fields(kernel, ctor)?;
-    let fields = fresh(cx.depth(), list.len());
+    let types = types_at(kernel, params, &list, cx.depth())?;
+    Ok((list, types))
+}
+
+/// The type of each field of `list` at the parameters `params`, the fields
+/// standing as variables from `first` on.
+fn types_at<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    params: &[Value],
+    list: &[Binder],
+    first: Lvl,
+) -> Result<Vec<Value>, Refusal> {
+    let env = Env::new().extend(params);
+    let fields = fresh(first, list.len());
     let mut types = Vec::with_capacity(list.len());
     for (at, binder) in list.iter().enumerate() {
         let before = fields.get(..at).unwrap_or(&[]);
         types.push(eval(kernel, &env.extend(before), binder.ty)?);
     }
-    Ok((list, types))
+    Ok(types)
 }
 
 /// Whether `ty` is a type of several constructors of which every one but one
@@ -1240,15 +1201,278 @@ enum Held {
     More,
 }
 
+/// What a type of several constructors asks of its parameters, where the
+/// answer is the same whatever the variables they name (`lang.md` 2.10).
+struct Decided {
+    /// Whether two of its constructors need a tag (`lang.md` 3.3).
+    needs_tag: bool,
+    /// Whether each constructor, in the order they are declared, is built
+    /// (`lang.md` section 5).
+    built: Vec<bool>,
+}
+
+/// Whether a type of several constructors at the parameters `params` needs a
+/// tag, and which of its constructors are built, where each answer is the
+/// same whatever the variables the parameters name (`lang.md` 2.10): `None`
+/// where one is not. The third question of 2.10, the layout of each field, is
+/// asked by [`record_layout`]. Where the parameters name no variable, each
+/// answer is decided.
+///
+/// # Cost
+///
+/// One [`meeting`] for each pair of constructors, every pair, so quadratic in
+/// the constructors, then one [`built`] for each constructor. `depth` is above
+/// every variable of a context the parameters name, for the conversions the
+/// unification asks.
+///
+/// # Mirrors
+///
+/// `lus_core::layout::decided`, whether the tag and the constructors that are
+/// built of a type of several constructors are the same whatever its
+/// variables (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`several`].
+fn decided<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    params: &[Value],
+    ctors: &[CtorId],
+) -> Result<Option<Decided>, Refusal> {
+    // Every pair is asked: a pair whose answer a variable changes leaves the
+    // type stuck even where another pair needs a tag.
+    let mut needs_tag = false;
+    for (at, &first) in ctors.iter().enumerate() {
+        for &second in ctors.iter().skip(at + 1) {
+            match meeting(kernel, depth, params, first, second)? {
+                Meeting::Apart => {}
+                Meeting::Meet => needs_tag = true,
+                Meeting::Stuck => return Ok(None),
+            }
+        }
+    }
+    let mut answers = Vec::with_capacity(ctors.len());
+    for &ctor in ctors {
+        let Some(is_built) = built(kernel, params, ctor)? else {
+            return Ok(None);
+        };
+        answers.push(is_built);
+    }
+    Ok(Some(Decided {
+        needs_tag,
+        built: answers,
+    }))
+}
+
+/// What the unification of the result types of two constructors says,
+/// whatever the variables of the parameters.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Meeting {
+    /// They never unify: the two need no tag between them.
+    Apart,
+    /// They may unify, at every value of the variables: a tag.
+    Meet,
+    /// A value of a variable may decide it either way.
+    Stuck,
+}
+
+/// What the unification of the result types of `first` and `second` says
+/// whatever the variables the parameters name (`lang.md` 2.10). It clashes,
+/// or it ends with no equation left open, or it stops at an equation that,
+/// with what it solved put in, names no variable but the fields: each is the
+/// same at every value of the variables. An equation that names another
+/// variable, as `n` against `0`, is stuck.
+///
+/// # Cost
+///
+/// One [`unified`], then one [`names_only`] of each side of the equation it
+/// stops at.
+///
+/// # Called by
+///
+/// [`decided`].
+fn meeting<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    params: &[Value],
+    first: CtorId,
+    second: CtorId,
+) -> Result<Meeting, Refusal> {
+    let (found, start, end) = unified(kernel, depth, params, first, second)?;
+    let Unified::Solved(solution) = found else {
+        return Ok(Meeting::Apart);
+    };
+    let Some(stopped) = solution.open.first() else {
+        return Ok(Meeting::Meet);
+    };
+    if names_only(kernel, &stopped.left, start, end)?
+        && names_only(kernel, &stopped.right, start, end)?
+    {
+        Ok(Meeting::Meet)
+    } else {
+        Ok(Meeting::Stuck)
+    }
+}
+
+/// Whether the constructor `ctor` at the parameters `params` is built,
+/// where that is the same whatever the variables they name (`lang.md` 2.10,
+/// section 5): `None` where it is not. It is decided where the type of each
+/// of its fields, held at `0` or not, has a former at its head, or names no
+/// variable but the fields before it. A type variable, an application of
+/// one, or a call stuck on a variable may be a type of no constructor once
+/// the variable has a value.
+///
+/// # Cost
+///
+/// One [`ctor_fields`] and one [`crate::eval::eval`] of the type of each field,
+/// one [`whnf`] of each and, where no former is at its head, one
+/// [`names_only`]; then one [`holds_nothing`].
+///
+/// # Invariants
+///
+/// Takes fresh placeholders for the fields, which no other value names: the
+/// variables of the parameters may stand at any level of a context.
+///
+/// # Called by
+///
+/// [`decided`].
+fn built<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    params: &[Value],
+    ctor: CtorId,
+) -> Result<Option<bool>, Refusal> {
+    let list = ctor_fields(kernel, ctor)?;
+    let count = u32::try_from(list.len()).unwrap_or(u32::MAX);
+    let start = eval::placeholders(kernel, count, Origin::CHECKER)?;
+    let end = Lvl(start.0.saturating_add(count));
+    let types = types_at(kernel, params, &list, start)?;
+    for ty in &types {
+        let ty = whnf(kernel, ty)?;
+        if !former_at_head(kernel, &ty) && !names_only(kernel, &ty, start, end)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some(!holds_nothing(kernel, &types)?))
+}
+
+/// Whether a type in weak head normal form has a former at its head whose
+/// constructors no variable changes (`lang.md` 2.10): a `type`, a declared
+/// type, an array, a function type, a tuple type or a sort. A variable, a
+/// definition that is stuck and any other neutral value are not one.
+fn former_at_head<S: Terms>(kernel: &Kernel<'_, S>, ty: &Value) -> bool {
+    match ty.kind() {
+        ValueKind::TypeCon(..)
+        | ValueKind::Array(..)
+        | ValueKind::Pi(..)
+        | ValueKind::TupleTy(..)
+        | ValueKind::Sort(..) => true,
+        ValueKind::Global(id, spine) => {
+            matches!(spine.as_slice(), [] | [Elim::App(_)])
+                && kernel
+                    .signature
+                    .global(*id)
+                    .is_some_and(|decl| decl.kind == GlobalKind::Extern)
+        }
+        _ => false,
+    }
+}
+
+/// Whether `value` names no variable but those from `start` to before `end`,
+/// the fields (`lang.md` 2.10). It is read through its weak head normal form:
+/// a variable and the arguments waiting on it, the arguments of a
+/// constructor, of a type former, of a tuple and of a global, an element and
+/// a length. A part it cannot read through names a variable unless what it
+/// may mention is among the fields.
+///
+/// # Cost
+///
+/// One [`whnf`] of each part read, and one walk of each part's reach, which
+/// is kept once found: linear in the parts read, beside what [`whnf`] costs.
+///
+/// # Called by
+///
+/// [`meeting`], [`built`].
+fn names_only<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+    start: Lvl,
+    end: Lvl,
+) -> Result<bool, Refusal> {
+    if value.reach().among(start, end) {
+        return Ok(true);
+    }
+    eval::enter(kernel, Origin::CHECKER)?;
+    let found = names_only_whnf(kernel, value, start, end);
+    eval::leave(kernel);
+    found
+}
+
+/// [`names_only`] of the weak head normal form of `value`.
+fn names_only_whnf<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    value: &Value,
+    start: Lvl,
+    end: Lvl,
+) -> Result<bool, Refusal> {
+    let value = whnf(kernel, value)?;
+    if value.reach().among(start, end) {
+        return Ok(true);
+    }
+    let parts: Vec<Value> = match value.kind() {
+        ValueKind::Var(lvl, spine) => {
+            if lvl.0 < start.0 || lvl.0 >= end.0 {
+                return Ok(false);
+            }
+            let Some(args) = arguments(spine) else {
+                return Ok(false);
+            };
+            args
+        }
+        ValueKind::Global(_, spine) => {
+            let Some(args) = arguments(spine) else {
+                return Ok(false);
+            };
+            args
+        }
+        ValueKind::Ctor(_, args) | ValueKind::TypeCon(_, args) | ValueKind::Tuple(args) => {
+            args.to_vec()
+        }
+        ValueKind::Array(element, length) => vec![element.clone(), length.clone()],
+        _ => return Ok(false),
+    };
+    for part in &parts {
+        if !names_only(kernel, part, start, end)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// The arguments of a spine of calls and projections: `None` where a `match`
+/// waits on it, which is read no further.
+fn arguments(spine: &[Elim]) -> Option<Vec<Value>> {
+    let mut args = Vec::new();
+    for elim in spine {
+        match elim {
+            Elim::App(more) => args.extend(more.iter().cloned()),
+            Elim::Proj(_) => {}
+            Elim::Match(..) => return None,
+        }
+    }
+    Some(args)
+}
+
 /// The layout of a type of several constructors at the parameters `params`
-/// (`lang.md` 3.3, section 5). One whose constructors' result types do not
-/// unify needs no tag: each constructor is a record at offset 0. Of the
-/// others, a type of two constructors, one with no leaf in the program and
-/// one whose one leaf is an address, of a `Ref` or of a `Thread`, is one
-/// word. Every other
-/// one has a tag: one word at offset 0, then the fields of each constructor
-/// as a record of its own, every one starting at the first offset after the
-/// tag that the largest alignment among them divides.
+/// (`lang.md` 3.3, section 5), where [`decided`] says its tag and the
+/// constructors that are built whatever the variables. One whose
+/// constructors' result types do not unify needs no tag: each constructor is
+/// a record at offset 0. Of the others, a type of two constructors, one with
+/// no leaf in the program and one whose one leaf is an address, of a `Ref`
+/// or of a `Thread`, is one word. Every other one has a tag: one word at
+/// offset 0, then the fields of each constructor as a record of its own,
+/// every one starting at the first offset after the tag that the largest
+/// alignment among them divides.
 fn several<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1257,42 +1481,31 @@ fn several<S: Terms>(
     depth: u32,
     left: &mut u32,
 ) -> Result<Option<Laid>, Refusal> {
-    // Conversion lays out a type of several constructors only where its
-    // parameters name no variable: whether it needs a tag is read by
-    // unification, and may change once a variable has a value.
-    if kernel.laying > 0 {
-        for param in params {
-            if names_a_variable(kernel, Lvl(FIELDS), param, LAYOUT_DEPTH)? {
-                return Ok(None);
-            }
-        }
+    // The unification converts under binders from a depth above every
+    // variable its sides name: the locals of `cx` and those of the
+    // parameters, which `closed_laid` reads under no local.
+    let mut above = cx.depth();
+    for param in params {
+        above = above.max(param.reach().context_end());
     }
-    let mut needs_tag = false;
-    'pairs: for (at, &first) in ctors.iter().enumerate() {
-        for &second in ctors.iter().skip(at + 1) {
-            if may_unify(kernel, cx.depth(), params, first, second)? {
-                needs_tag = true;
-                break 'pairs;
-            }
-        }
-    }
+    let Some(Decided { needs_tag, built }) = decided(kernel, above, params, ctors)? else {
+        return Ok(None);
+    };
     let mut records = Vec::with_capacity(ctors.len());
-    let mut built = Vec::with_capacity(ctors.len());
-    for &ctor in ctors {
+    let mut alone = Vec::with_capacity(ctors.len());
+    for (&ctor, &is_built) in ctors.iter().zip(&built) {
         let (list, types) = ctor_types(kernel, cx, params, ctor)?;
         let Some(record) = record_layout(kernel, cx, &list, &types, depth, left)? else {
             return Ok(None);
         };
-        // A constructor with a field of a type of no constructor is never
-        // built (`lang.md` section 5).
-        if !holds_nothing(kernel, &types)? {
-            built.push(record.clone());
+        if is_built {
+            alone.push(record.clone());
         }
         records.push(record);
     }
-    // Where one constructor only is left, the type is laid out as it
+    // Where one constructor only is built, the type is laid out as it
     // alone, a record with no tag.
-    if let [only] = built.as_slice() {
+    if let [only] = alone.as_slice() {
         return Ok(Some(only.clone()));
     }
     if needs_tag {
