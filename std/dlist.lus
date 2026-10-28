@@ -437,8 +437,9 @@ pub push_front = function (
     state,
     pushed: Result(DList(.Cons(item, items), A, inst), (list: DList(items, A, inst), item: u64)),
 ) {
-    .Some(value = (at = p)) = A.alloc(T = Node, inst = inst, fits = fits).made else {
-        .None { (pushed = .Error(reason = (list, item))) }
+    (state = left, made = cell) = A.alloc(state, T = Node, inst = inst, fits = fits);
+    .Some(value = (at = p)) = cell else {
+        .None { (state = left, pushed = .Error(reason = (list, item))) }
     };
     .DList(head, tail, nodes = entries, chained = linked) = list;
     mut p.deref = .Node(item, prev = .None, next = head);
@@ -447,7 +448,7 @@ pub push_front = function (
             // No first node: the list held nothing, and the new node is its
             // first and its last.
             (empty = none) = no_first(nodes = entries);
-            (pushed = .Ok(value = .DList(
+            (state = left, pushed = .Ok(value = .DList(
                 head = .Some(value = p),
                 tail = .Some(value = p),
                 nodes = .Cons(.Entry(at = p), .Nil),
@@ -466,7 +467,7 @@ pub push_front = function (
             mut old.prev = .Some(value = p);
             // Each entry is built from the access to its node as the write
             // left it, and from its right to free.
-            (pushed = .Ok(value = .DList(
+            (state = left, pushed = .Ok(value = .DList(
                 head = .Some(value = p),
                 tail,
                 nodes = .Cons(.Entry(at = p), .Cons(.Entry(at = old), others)),
@@ -503,12 +504,12 @@ pub pop_front = function (
     .Refl = split;
     got = p.item;
     next = p.next;
-    A.free(at = p, inst = inst);
+    (state = freed) = A.free(state, at = p, inst = inst);
     match next {
         .None {
             // No node after it: the list holds nothing now.
             (empty = none) = no_first(nodes = others);
-            (got, list = .DList(head = .None, tail = .None, nodes = .Nil, chained = .Done))
+            (state = freed, got, list = .DList(head = .None, tail = .None, nodes = .Nil, chained = .Done))
         }
         .Some(value = second) {
             // The node after it is the first now, and points back to none.
@@ -519,7 +520,7 @@ pub pop_front = function (
             ) = take_first(at = second, nodes = others, chained = beyond);
             .Refl = split_second;
             mut second.prev = .None;
-            (got, list = .DList(
+            (state = freed, got, list = .DList(
                 head = .Some(value = second),
                 tail,
                 nodes = .Cons(.Entry(at = second), beyond_second),
@@ -545,8 +546,9 @@ pub push_back = function (
     state,
     pushed: Result(DList(snoc(items, item), A, inst), (list: DList(items, A, inst), item: u64)),
 ) {
-    .Some(value = (at = p)) = A.alloc(T = Node, inst = inst, fits = fits).made else {
-        .None { (pushed = .Error(reason = (list, item))) }
+    (state = left, made = cell) = A.alloc(state, T = Node, inst = inst, fits = fits);
+    .Some(value = (at = p)) = cell else {
+        .None { (state = left, pushed = .Error(reason = (list, item))) }
     };
     .DList(head, tail, nodes = entries, chained = linked) = list;
     mut p.deref = .Node(item, prev = tail, next = .None);
@@ -554,7 +556,7 @@ pub push_back = function (
         .None {
             (empty = none) = no_last(nodes = entries);
             .Refl = none;
-            (pushed = .Ok(value = .DList(
+            (state = left, pushed = .Ok(value = .DList(
                 head = .Some(value = p),
                 tail = .Some(value = p),
                 nodes = .Cons(.Entry(at = p), .Nil),
@@ -599,7 +601,7 @@ pub push_back = function (
             start_same = cong(function (list) { first_or(list, .None) }, joined);
             new_last = last_snoc(.None, snoc(shorter, old_entry), new_entry);
             end_same = cong(function (list) { last_or(.None, list) }, joined);
-            (pushed = .Ok(value = .DList(
+            (state = left, pushed = .Ok(value = .DList(
                 head,
                 tail = .Some(value = p),
             )))
@@ -642,13 +644,14 @@ pub pop_back = function (
     );
     got = p.item;
     before = p.prev;
-    A.free(at = p, inst = inst);
+    (state = freed) = A.free(state, at = p, inst = inst);
     match before {
         .None {
             // No node before it: the list holds nothing now.
             (empty = none) = no_last(nodes = shorter);
             .Refl = none;
             (
+                state = freed,
                 got,
                 list = .DList(head = .None, tail = .None, nodes = .Nil, chained = .Done),
                 front = .Nil,
@@ -677,6 +680,7 @@ pub pop_back = function (
             new_last = last_snoc(.None, least, second_entry);
             end_same = cong(function (list) { last_or(.None, list) }, joined);
             (
+                state = freed,
                 got,
                 list = .DList(
                     head,

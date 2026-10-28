@@ -266,10 +266,10 @@ pub grow = function (
     len = vector.len;
     cap = vector.cap;
     .No = len < cap else {
-        .Yes { (room = .Yes) }
+        .Yes { (state, room = .Yes) }
     };
     .Ok(value = (sum = double)) = add_checked(a = cap, b = cap) else {
-        .Error { (room = .No) }
+        .Error { (state, room = .No) }
     };
     bigger = double + 1;
     cells = append(contents(held.items), [.Uninit; sub(nat(cap), nat(len))]);
@@ -288,24 +288,26 @@ pub grow = function (
         first = sub(nat(cap), nat(len)),
     );
     buf = vector.buf;
-    match A.resize(at = buf, count = bigger, inst = inst, fits = fits).made {
+    (state = resized, made = moved) = A.resize(state, at = buf, count = bigger, inst = inst, fits = fits);
+    match moved {
         .Ok(value = (to)) {
             mut vector.cap = bigger;
             mut vector.buf = to;
-            (room = .Yes)
+            (state = resized, room = .Yes)
         }
         .Error(reason = old) {
-            .Some(value = (at = fresh)) = A.alloc_array(count = bigger, T = T, inst = inst, fits = fits).made else {
-                .None { (room = .No) }
+            (state = given, made = got) = A.alloc_array(state = resized, count = bigger, T = T, inst = inst, fits = fits);
+            .Some(value = (at = fresh)) = got else {
+                .None { (state = given, room = .No) }
             };
             fresh_front = take_replicate(.Uninit, _, T = Content(T), m = nat(cap), n = nat(bigger));
             fresh_back = drop_replicate(nat(cap), nat(bigger), .Uninit, T = Content(T));
             (piece = front, same = front_at) = memory.slice(at = fresh, from = 0, count = cap);
             memory.move_array(count = cap, source = buf, target = front);
-            A.free_array(at = buf, inst = inst);
+            (state = taken) = A.free_array(state = given, at = buf, inst = inst);
             mut vector.cap = bigger;
             mut vector.buf = fresh;
-            (room = .Yes)
+            (state = taken, room = .Yes)
         }
     }
 };

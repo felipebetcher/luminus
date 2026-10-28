@@ -733,7 +733,7 @@ pub extern move_array: function (
 
 pub Allocator = * type {
     pub Allocator(
-        State: function (inst: Name) -> tracked Type,
+        State: function (inst: Name) -> 1 Type,
         Owned: function (inst: Name, T: Type, at: Ref(T), part: Part) -> tracked Type,
         Fits: function (T: Type) -> 0 Type,
         alloc: function (T: 1 Type, inst: Name, state: State(inst), fits: Fits(T))

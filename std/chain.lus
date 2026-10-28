@@ -92,11 +92,12 @@ pub push = function (
     state,
     pushed: Result(Stack(.Cons(item, items), A, inst), (stack: Stack(items, A, inst), item: u64)),
 ) {
-    // The state is found, and comes back with no name. On success the access
+    // The state goes to the allocator and comes back. On success the access
     // to the new cell, .Uninit, and its right to free are in scope (lang.md
     // 2.7).
-    .Some(value = (at = p)) = A.alloc(T = Node, inst = inst, fits = fits).made else {
-        .None { (pushed = .Error(reason = (stack, item))) }
+    (state = left, made = cell) = A.alloc(state, T = Node, inst = inst, fits = fits);
+    .Some(value = (at = p)) = cell else {
+        .None { (state = left, pushed = .Error(reason = (stack, item))) }
     };
     // `head` is the word. The tokens of the old chain go into scope with no
     // name.
@@ -106,7 +107,7 @@ pub push = function (
     // from there. The chain that starts at `p` is a .Cons, and its three
     // tokens are found: the access the write left, the right to free `p`, and
     // the old chain.
-    (pushed = .Ok(value = .Stack(head = .Some(value = p), nodes = .Cons)))
+    (state = left, pushed = .Ok(value = .Stack(head = .Some(value = p), nodes = .Cons)))
 };
 
 // ---- pop -------------------------------------------------------------------
@@ -139,17 +140,17 @@ pub pop = function (
     next = p.next;
     // The access is mended from its two fields. A Node is of class `*`, so its
     // content is forgotten where `free` asks .Uninit (lang.md 2.10).
-    A.free(at = p, inst = inst);
+    (state = freed) = A.free(state, at = p, inst = inst);
     // The rest of the chain is in scope, and starts at `next`.
-    (got, stack = .Stack(head = next))
+    (state = freed, got, stack = .Stack(head = next))
 };
 
 // ---- drain and free --------------------------------------------------------
 // drain pops until the Stack is empty. The list of what is left is an erased
 // state, and its length is the measure the checker finds (lang.md 2.14). The
-// state of the allocator is no state of the loop: it is captured, since each
-// pop takes it and gives it back as it was. So the loop gives the empty Stack
-// alone, and the result finds the state of the allocator after it.
+// state of the allocator is a state of the loop, since each pop takes it and
+// gives it back as a value. So the loop gives the empty Stack
+// beside the state of the allocator, which each turn passes on.
 
 pub drain = function (
     items: List(u64),
@@ -158,7 +159,8 @@ pub drain = function (
     state: A.State(inst),
     stack: Stack(items, A, inst),
 ) -> (state, stack: Stack(.Nil, A, inst)) {
-    emptied: Stack(.Nil, A, inst) = loop (items, stack: Stack(items, A, inst)) {
+    drained: (state: A.State(inst), stack: Stack(.Nil, A, inst)) =
+        loop (items, stack: Stack(items, A, inst), state: A.State(inst)) {
         .Stack(head, nodes = chain) = stack;
         .Some = head else {
             .None {
@@ -166,7 +168,7 @@ pub drain = function (
                 // so `items` is .Nil. The Stack that leaves holds a .Nil
                 // again.
                 .Nil = chain;
-                .Stack(head = .None, nodes = .Nil)
+                (state, stack = .Stack(head = .None, nodes = .Nil))
             }
         };
         // A chain that starts at a node holds an item: only .Cons fits, so
@@ -176,10 +178,10 @@ pub drain = function (
         // built in the call, so nothing else fixes its allocator, and the
         // call gives `A`.
         .Cons as whole = chain;
-        (stack = left) = pop(stack = .Stack(head), A = A, inst = inst);
-        self(stack = left)
+        (state = popped, stack = left) = pop(state, stack = .Stack(head), A = A, inst = inst);
+        self(stack = left, state = popped)
     };
-    (stack = emptied)
+    drained
 };
 
 // An empty Stack owns no memory: the one chain that holds nothing is .Nil,

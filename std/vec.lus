@@ -80,14 +80,15 @@ pub new = function (
     cap: usize,
     fits: A.Fits(T),
 ) -> (state, made: Option(Vec(.Nil, T = T, A = A, inst = inst))) {
-    .Some(value = (at = buf)) = A.alloc_array(count = cap, T = T, inst = inst, fits = fits).made else {
-        .None { (made = .None) }
+    (state = left, made = got) = A.alloc_array(state, count = cap, T = T, inst = inst, fits = fits);
+    .Some(value = (at = buf)) = got else {
+        .None { (state = left, made = .None) }
     };
     // The access to the block and its right to free are in scope, and the
     // constructor finds them. The block is cap empty cells. The constructor
     // wants .Nil followed by cap - 0 empty cells, which computes to the same
     // list.
-    (made = .Some(value = .Vec(len = 0, cap, buf)))
+    (state = left, made = .Some(value = .Vec(len = 0, cap, buf)))
 };
 
 // ---- size ------------------------------------------------------------------
@@ -204,12 +205,12 @@ pub grow = function (
     len = vector.len;
     cap = vector.cap;
     .No = len < cap else {
-        .Yes { (room = .Yes) }
+        .Yes { (state, room = .Yes) }
     };
     // The double is checked: nothing bounds cap. The one after it is not: an
     // even number below 2^64 is at most 2^64 - 2.
     .Ok(value = (sum = double)) = add_checked(a = cap, b = cap) else {
-        .Error { (room = .No) }
+        .Error { (state, room = .No) }
     };
     bigger = double + 1;
     // What the block holds. The facts below are about lists, which arithmetic
@@ -235,20 +236,28 @@ pub grow = function (
         first = sub(nat(cap), nat(len)),
     );
     buf = vector.buf;
-    match A.resize(at = buf, count = bigger, inst = inst, fits = fits).made {
+    (state = resized, made = moved) = A.resize(state, at = buf, count = bigger, inst = inst, fits = fits);
+    match moved {
         .Ok(value = (to)) {
             // Two stores. The cell of `buf` takes the address of a block of
             // any length (lang.md 2.10), so the order does not matter: the
             // fields are checked against each other where the Vec is mended.
             mut vector.cap = bigger;
             mut vector.buf = to;
-            (room = .Yes)
+            (state = resized, room = .Yes)
         }
         .Error {
             // `old` holds the access to the old block and its right to free,
             // as they were. Each is found below by its address.
-            .Some(value = (at = fresh)) = A.alloc_array(count = bigger, T = T, inst = inst, fits = fits).made else {
-                .None { (room = .No) }
+            (state = given, made = got) = A.alloc_array(
+                state = resized,
+                count = bigger,
+                T = T,
+                inst = inst,
+                fits = fits,
+            );
+            .Some(value = (at = fresh)) = got else {
+                .None { (state = given, room = .No) }
             };
             // The new block is cut at cap: its first cap cells are empty, and
             // take the old block; the others stay empty.
@@ -260,10 +269,10 @@ pub grow = function (
             // no size that the two are apart, and nothing has to: a token
             // proved at the address is the one asked (lang.md 4.6).
             memory.move_array(count = cap, source = buf, target = front);
-            A.free_array(at = buf, inst = inst);
+            (state = taken) = A.free_array(state = given, at = buf, inst = inst);
             mut vector.cap = bigger;
             mut vector.buf = fresh;
-            (room = .Yes)
+            (state = taken, room = .Yes)
         }
     }
 };
@@ -332,7 +341,7 @@ pub free = function (
     vector: Vec(.Nil, T = T, A = A, inst = inst),
 ) -> (state) {
     .Vec(buf) = vector;
-    A.free_array(at = buf, inst = inst);
+    A.free_array(state, at = buf, inst = inst)
 };
 
 // ---- lend ------------------------------------------------------------------
