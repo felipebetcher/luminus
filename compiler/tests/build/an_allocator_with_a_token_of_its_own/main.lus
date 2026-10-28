@@ -10,7 +10,7 @@ memory = std.memory;
 vec = std.vec;
 (Name) = std.ghost;
 (Host, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Alloc, Heap, Part, Allocator, part_sum, heap) = std.memory;
+(Ref, Access, Alloc, Heap, Part, Allocator, part_sum, heap, heap_instance) = std.memory;
 
 // The right to free a cell of `kept`. It holds the Alloc that malloc gave,
 // which only the functions below take out.
@@ -119,12 +119,14 @@ kept: Allocator = .Allocator(
     resize,
     free = take_back,
     free_array = take_back_array,
+    Instance = Name,
     State = State,
     Owned = Mine,
     Fits = Fits,
     split = split,
     join = join,
     leak = leak,
+    home = function (here) { heap_instance },
 );
 
 main = function (host: Host) -> (host) {

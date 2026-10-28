@@ -234,9 +234,8 @@ fn costs_nothing_for_the_facts_that_share_no_atom_with_its_goal((count, most): (
 const GROW: &str = r#"
 memory = std.memory;
 (Ref, Access, Allocator) = std.memory;
-(Name) = std.ghost;
 
-pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: Name = memory.heap_instance) {
+pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: A.Instance = A.home(.Unit)) {
     Vec(
         len: u64,
         cap: u64,
@@ -251,7 +250,7 @@ pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: N
 pub grow = function (
     T: 1 Type,
     A: const Allocator,
-    inst: Name,
+    inst: A.Instance,
     state: A.State(inst),
     vector: Ref(Vec(T = T, A = A, inst = inst)),
     held: 0 Vec(T = T, A = A, inst = inst),

@@ -45,7 +45,6 @@
 memory = std.memory;
 trade = std.trade;
 (Ref, Part, Access, Shell, Allocator, at_cell, at_offset) = std.memory;
-(Name) = std.ghost;
 (Trade) = std.trade;
 
 // ---- The type --------------------------------------------------------------
@@ -56,7 +55,7 @@ trade = std.trade;
 // of nat(cap) cells, so it owes that length, and the two facts are what decide
 // it (lang.md 2.10).
 
-pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: Name = memory.heap_instance) {
+pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: A.Instance = A.home(.Unit)) {
     Vec(
         len: usize,
         cap: usize,
@@ -75,7 +74,7 @@ pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: N
 pub new = function (
     T: 1 Type,
     A: const Allocator = memory.malloc,
-    inst: Name = memory.heap_instance,
+    inst: A.Instance = A.home(.Unit),
     state: A.State(inst),
     cap: usize,
     fits: A.Fits(T),
@@ -98,7 +97,7 @@ pub new = function (
 pub size = function (
     T: 1 Type,
     A: 0 Allocator,
-    inst: Name,
+    inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
     held: 0 Vec(T = T, A = A, inst = inst),
     read: Access(vector, held),
@@ -119,7 +118,7 @@ pub size = function (
 pub get = function (
     T: * Type,
     A: 0 Allocator,
-    inst: Name,
+    inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
     held: 0 Vec(T = T, A = A, inst = inst),
     read: Access(vector, held, part = _),
@@ -141,7 +140,7 @@ pub get = function (
 pub set = function (
     T: * Type,
     A: 0 Allocator,
-    inst: Name,
+    inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
     held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
@@ -190,7 +189,7 @@ pub set = function (
 pub grow = function (
     T: 1 Type,
     A: const Allocator,
-    inst: Name,
+    inst: A.Instance,
     state: A.State(inst),
     vector: Ref(Vec(T = T, A = A, inst = inst)),
     held: 0 Vec(T = T, A = A, inst = inst),
@@ -285,7 +284,7 @@ pub grow = function (
 pub push = function (
     T: 1 Type,
     A: 0 Allocator,
-    inst: Name,
+    inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
     held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
@@ -317,7 +316,7 @@ pub push = function (
 pub clear = function (
     T: * Type,
     A: 0 Allocator,
-    inst: Name,
+    inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
     held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
@@ -336,7 +335,7 @@ pub clear = function (
 pub free = function (
     T: 1 Type,
     A: const Allocator,
-    inst: Name,
+    inst: A.Instance,
     state: A.State(inst),
     vector: Vec(.Nil, T = T, A = A, inst = inst),
 ) -> (state) {
@@ -370,7 +369,7 @@ pub free = function (
 Rest = function (
     T: 1 Type,
     A: Allocator,
-    inst: Name,
+    inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
     held: 0 Vec(T = T, A = A, inst = inst),
     index: Nat,
@@ -407,7 +406,7 @@ Rest = function (
 pub lend = function (
     T: 1 Type,
     A: 0 Allocator,
-    inst: Name,
+    inst: A.Instance,
     vector: Ref(Vec(T = T, A = A, inst = inst)),
     held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),

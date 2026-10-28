@@ -15,8 +15,7 @@
 // allocator, as a Vec does: `Stack(items)` is a Stack of malloc, and the Stack
 // at a call fixes the key.
 
-(Ref, Access, Allocator, malloc, heap_instance) = std.memory;
-(Name) = std.ghost;
+(Ref, Access, Allocator, malloc) = std.memory;
 
 // Node mentions itself inside Ref. Ref is a declared former, taken to be
 // positive in its type argument (lang.md 2.4), and a Ref is one word whatever
@@ -47,7 +46,7 @@ pub Node = type {
 // of the binder that holds it, and the tokens of `.Cons` are found in scope
 // (lang.md 4.1, 4.6). Taking a chain apart is written too, since that is where
 // the indices teach what the list is.
-Holds = tracked type (A: Allocator, inst: Name, head: Option(Ref(Node)), items: List(u64)) {
+Holds = tracked type (A: Allocator, inst: A.Instance, head: Option(Ref(Node)), items: List(u64)) {
     Nil: Self(A, inst, .None, .Nil),
     Cons(
         p: 0 Ref(Node),
@@ -65,14 +64,14 @@ Holds = tracked type (A: Allocator, inst: Name, head: Option(Ref(Node)), items: 
 // Its constructor is private: only this file makes one and takes one apart
 // (lang.md 4.1).
 
-pub Stack = type (items: List(u64), A: Allocator = malloc, inst: Name = heap_instance) {
+pub Stack = type (items: List(u64), A: Allocator = malloc, inst: A.Instance = A.home(.Unit)) {
     Stack(head: Option(Ref(Node)), nodes: Holds(A, inst, head, items)),
 };
 
 // Nothing is allocated: an empty Stack is one zero word, and the chain of no
 // node holds no token. So it takes no allocator and no state. The chain is
 // .Nil, which starts at .None and holds nothing.
-pub empty = function (A: 0 Allocator, inst: Name) -> Stack(.Nil, A, inst) {
+pub empty = function (A: 0 Allocator, inst: A.Instance) -> Stack(.Nil, A, inst) {
     .Stack(head = .None, nodes = .Nil)
 };
 
@@ -83,7 +82,7 @@ pub empty = function (A: 0 Allocator, inst: Name) -> Stack(.Nil, A, inst) {
 pub push = function (
     items: List(u64),
     A: const Allocator,
-    inst: Name,
+    inst: A.Instance,
     state: A.State(inst),
     stack: Stack(items, A, inst),
     item: u64,
@@ -118,7 +117,7 @@ pub pop = function (
     item: 0 u64,
     rest: List(u64),
     A: const Allocator,
-    inst: Name,
+    inst: A.Instance,
     state: A.State(inst),
     stack: Stack(.Cons(item, rest), A, inst),
 ) -> (state, got: u64, same: Eq(got, item), stack: Stack(rest, A, inst)) {
@@ -155,7 +154,7 @@ pub pop = function (
 pub drain = function (
     items: List(u64),
     A: const Allocator,
-    inst: Name,
+    inst: A.Instance,
     state: A.State(inst),
     stack: Stack(items, A, inst),
 ) -> (state, stack: Stack(.Nil, A, inst)) {
@@ -187,7 +186,7 @@ pub drain = function (
 // An empty Stack owns no memory: the one chain that holds nothing is .Nil,
 // which holds no token. Taking it apart is all there is to do, so it takes no
 // allocator and no state, and no test runs.
-pub free = function (A: 0 Allocator, inst: Name, stack: Stack(.Nil, A, inst)) {
+pub free = function (A: 0 Allocator, inst: A.Instance, stack: Stack(.Nil, A, inst)) {
     .Stack(nodes = .Nil) = stack;
 };
 

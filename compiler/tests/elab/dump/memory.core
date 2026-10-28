@@ -163,7 +163,7 @@ heap_leak : tracked function (inst: Name, T: Type, at: Ref(T), part: Part, alloc
 roles heap_leak(inst implicit, T implicit, at named, part implicit, alloc found)
 heap_leak = function (inst: Name, T: Type, at: Ref(T), part: Part, alloc: Alloc(T, at, heap, part)) { leak(T, at, heap, part, alloc); }
 malloc : Allocator
-malloc = Allocator(HeapState, HeapAlloc, HeapFits, alloc, alloc_array, resize_array, free, free_array, heap_split, heap_join, heap_leak, function (inst: Name, T: Type, at: Ref(T), part: Part, plain: NoMask(T)) { _; }, function (inst: Name, T: Type, at: Ref(T), part: Part) { _; }, function (inst: Name, T: Type, at: Ref(T), part: Part) { _; })
+malloc = Allocator(Name, HeapState, HeapAlloc, HeapFits, alloc, alloc_array, resize_array, free, free_array, heap_split, heap_join, heap_leak, function (inst: Name, T: Type, at: Ref(T), part: Part, plain: NoMask(T)) { _; }, function (inst: Name, T: Type, at: Ref(T), part: Part) { _; }, function (inst: Name, T: Type, at: Ref(T), part: Part) { _; }, _, function (here: Unit) { heap_instance; })
 checker_heap : function () -> Heap(heap_instance)
 roles checker_heap()
 checker_heap = function () { Heap(heap_instance); }
@@ -234,4 +234,4 @@ roles Part.Frac(whole positional, rest positional)
 roles Region.Malloc()
 roles Region.Libc()
 roles Heap.Heap()
-roles Allocator.Allocator(State implicit, Owned implicit, Fits implicit, alloc named, alloc_array named, resize named, free named, free_array named, split implicit, join implicit, leak implicit, plain implicit, objective implicit, shallow implicit)
+roles Allocator.Allocator(Instance implicit, State implicit, Owned implicit, Fits implicit, alloc named, alloc_array named, resize named, free named, free_array named, split implicit, join implicit, leak implicit, plain implicit, objective implicit, shallow implicit, objective_instance implicit, home implicit)

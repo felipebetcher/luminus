@@ -733,15 +733,16 @@ pub extern move_array: function (
 
 pub Allocator = * type {
     pub Allocator(
-        State: function (inst: Name) -> 1 Type,
-        Owned: function (inst: Name, T: Type, at: Ref(T), part: Part) -> tracked Type,
+        Instance: 0 Type,
+        State: function (inst: Instance) -> 1 Type,
+        Owned: function (inst: Instance, T: Type, at: Ref(T), part: Part) -> tracked Type,
         Fits: function (T: Type) -> 0 Type,
-        alloc: function (T: 1 Type, inst: Name, state: State(inst), fits: Fits(T))
+        alloc: function (T: 1 Type, inst: Instance, state: State(inst), fits: Fits(T))
             -> (
                 state,
                 made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Owned(inst, at, 1))),
             ),
-        alloc_array: function (T: 1 Type, inst: Name, state: State(inst), count: usize, fits: Fits(T))
+        alloc_array: function (T: 1 Type, inst: Instance, state: State(inst), count: usize, fits: Fits(T))
             -> (
                 state,
                 made: Option((
@@ -753,7 +754,7 @@ pub Allocator = * type {
         resize: function (
             T: 1 Type,
             n: Nat,
-            inst: Name,
+            inst: Instance,
             state: State(inst),
             at: Ref(Array(T, n)),
             cells: 0 Array(T, n),
@@ -778,7 +779,7 @@ pub Allocator = * type {
         ),
         free: function (
             T: 1 Type,
-            inst: Name,
+            inst: Instance,
             state: State(inst),
             at: Ref(T),
             access: Access(at, .Uninit),
@@ -787,14 +788,14 @@ pub Allocator = * type {
         free_array: function (
             T: 1 Type,
             n: Nat,
-            inst: Name,
+            inst: Instance,
             state: State(inst),
             at: Ref(Array(T, n)),
             access: Access(at, [.Uninit; n]),
             alloc: Owned(inst, at, 1),
         ) -> (state),
         split: tracked function (
-            inst: Name,
+            inst: Instance,
             T: Type,
             at: Ref(T),
             p: Part,
@@ -802,7 +803,7 @@ pub Allocator = * type {
             alloc: Owned(inst, at, part_sum(p, q)),
         ) -> (left: Owned(inst, at, p), right: Owned(inst, at, q)),
         join: tracked function (
-            inst: Name,
+            inst: Instance,
             T: Type,
             at: Ref(T),
             p: Part,
@@ -810,12 +811,14 @@ pub Allocator = * type {
             left: Owned(inst, at, p),
             right: Owned(inst, at, q),
         ) -> (alloc: Owned(inst, at, part_sum(p, q))),
-        leak: tracked function (inst: Name, T: Type, at: Ref(T), part: Part, alloc: Owned(inst, at, part)),
-        plain: function (inst: Name, T: Type, at: Ref(T), part: Part, plain: NoMask(T))
+        leak: tracked function (inst: Instance, T: Type, at: Ref(T), part: Part, alloc: Owned(inst, at, part)),
+        plain: function (inst: Instance, T: Type, at: Ref(T), part: Part, plain: NoMask(T))
             -> NoMask(Owned(inst, at, part)),
-        objective: function (inst: Name, T: Type, at: Ref(T), part: Part) -> Objective(Owned(inst, at, part)),
-        shallow: function (inst: Name, T: Type, at: Ref(T), part: Part)
+        objective: function (inst: Instance, T: Type, at: Ref(T), part: Part) -> Objective(Owned(inst, at, part)),
+        shallow: function (inst: Instance, T: Type, at: Ref(T), part: Part)
             -> Lt(depth(Owned(inst, at, part)), .Succ(depth(T))),
+        objective_instance: Objective(Instance),
+        home: function (here: Unit) -> Instance,
     ),
 };
 
@@ -863,12 +866,14 @@ pub malloc: Allocator = .Allocator(
     resize = resize_array,
     free,
     free_array,
+    Instance = Name,
     State = HeapState,
     Owned = HeapAlloc,
     Fits = HeapFits,
     split = heap_split,
     join = heap_join,
     leak = heap_leak,
+    home = function (here) { heap_instance },
 );
 
 // The state of malloc in the checker's memory. Both run in the checker only:

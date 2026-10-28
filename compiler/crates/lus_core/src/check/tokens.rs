@@ -1905,8 +1905,8 @@ pub fn is_frame(fields: &[u32]) -> bool {
 }
 
 /// The place of the field `Owned` in the one constructor of `Allocator` of
-/// `memory.lus`: its fields are `State`, then `Owned` (`lang.md` 4.7).
-const OWNED: u32 = 1;
+/// `memory.lus`: its fields are `Instance`, `State`, then `Owned` (`lang.md` 4.7).
+const OWNED: u32 = 2;
 
 /// A token of an allocator, `A.Owned(inst, T, at, part)` with `A` a variable
 /// whose type is `Allocator` of `memory.lus`: the variable with the

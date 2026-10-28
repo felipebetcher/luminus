@@ -7,7 +7,7 @@
 
 memory = std.memory;
 (Name) = std.ghost;
-(Ref, Access, Alloc, Heap, Part, Allocator, heap, part_sum) = std.memory;
+(Ref, Access, Alloc, Heap, Part, Allocator, heap, part_sum, heap_instance) = std.memory;
 
 State = function (inst: Name) -> tracked Type { Heap };
 Fits = function (T: Type) -> 0 Type { Unit };
@@ -107,11 +107,13 @@ none: Allocator = .Allocator(   //~ ERROR LUS2002
     resize,
     free = take_back,
     free_array = take_back_array,
+    Instance = Name,
     State = State,
     Owned = Whole,
     Fits = Fits,
     join = join,
     leak = leak,
+    home = function (here) { heap_instance },
 );
 
 twice: Allocator = .Allocator(
@@ -120,10 +122,12 @@ twice: Allocator = .Allocator(
     resize,
     free = take_back,
     free_array = take_back_array,
+    Instance = Name,
     State = State,
     Owned = Whole,
     Fits = Fits,
     split = keep,   //~ ERROR LUS2001
     join = join,
     leak = leak,
+    home = function (here) { heap_instance },
 );

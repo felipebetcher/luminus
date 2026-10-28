@@ -1213,8 +1213,8 @@ fn scaled<S: Terms>(
 }
 
 /// The place of the field `Owned` in the one constructor of `Allocator` of
-/// `memory.lus`, after `State` (`lang.md` 4.7).
-const OWNED: u32 = 1;
+/// `memory.lus`, after `Instance` and `State` (`lang.md` 4.7).
+const OWNED: u32 = 2;
 
 /// A token of an allocator, `A.Owned(inst, T, at, part)` with `A` a
 /// variable of `cx` whose type is `Allocator` of `memory.lus`: the level of
