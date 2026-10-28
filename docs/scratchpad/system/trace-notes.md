@@ -532,3 +532,52 @@ and 1103590. A meta is a `Pi` over every binder in scope and is applied to
 a spine of every local (`Ctx::fresh_meta`: "an unknown costs the number of
 binders in scope in new nodes, at every use"). So the metas are the
 quadratic part of the peak, and the next change.
+
+## The metas by reference: the design, before the code
+
+Where the peak of exact 1200 (541 MB) is, measured with counters not kept:
+the term store holds 2944096 binders of telescopes, 4530518 entries of
+argument lists and 1577147 terms (135096, 304518, 145147 at exact 200), all
+quadratic, about 150 MB; most of the rest is the spines the values hold.
+Each meta is a `Pi` over every binder in scope (`closed_over`) and every
+use is `App(Meta, [Var ...])` with a spine of every local (`applied`).
+
+The shape to reach (Lean 4's `LocalContext` by reference; Agda's shared
+context):
+
+1. A persistent telescope of the scope, the same structure as the table of
+   names (`Names`: an arena of nodes, a state is a number, `go_to` by the
+   state both come from): one node per binder, with its name, type and mark.
+   A meta keeps the node of its scope and its type written in that scope,
+   at levels: no `Pi` at birth.
+2. The spine is implicit: `Term::Meta(m)` alone stands for `m` applied to
+   the variables of its scope by level. `eval` gives `Flex(m, [])` where the
+   environment is the identity on the first `k` levels, and a materialized
+   spine otherwise. The test must be constant: an `Env` keeps how long its
+   prefix is that holds only `var(j)` at level `j` or a definition the
+   elaborator pushed (a solution never mentions the variable of a defined
+   local, since the environment gives its value). Applying a local function
+   to real arguments is the case that materializes.
+3. A materialized spine must be told apart from an application of a meta of
+   function type to arguments of the program: a new `Elim::Scope(Args)`.
+   That is 74 sites that walk eliminations (53 of `Elim::Match`, 59 of
+   `Elim::Proj`), which the compiler finds, plus about 110 of `Value::Flex`
+   and 45 of `Term::Meta`.
+4. Solving `Flex(m, [])`: the solution is the value itself, checked to
+   mention no level at or past `k` (`checkAssignment`); an unsolved meta of
+   a larger scope in it is pruned to a fresh one of scope `k`. No lambda and
+   no renaming. A solved `Flex(m, [Scope(args)])` evaluates the solution
+   written at depth `k` in the environment of `args`.
+5. What reads a meta's type as a `Pi` (`holes::Decide::solve` and
+   `parts_of_goal`, `unify::inner_telescope`, `solution_from_type`,
+   `Ctx::solution_here`, the printers in `error.rs` and `matching.rs`,
+   `lus_decide::closed`) gets it materialized from the telescope node, once
+   per decided hole: the cost a hole already pays to read its site.
+6. `closed_over`, `rename` and `weaken`: a term moved where levels change
+   meets an unsolved meta with an implicit spine; it is materialized there
+   (`[var(j) | j < k]`) and renamed as today.
+
+Estimated reach: `lus_core` (meta.rs, eval.rs, quote.rs, zonk.rs, value.rs,
+conv.rs), `lus_elab` (ctx.rs, unify.rs, unify/rename.rs, holes.rs, call.rs,
+tokens.rs, measure_search.rs, matching.rs, error.rs), `lus_decide`
+(closed.rs).
