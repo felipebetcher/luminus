@@ -8,6 +8,7 @@ open_heap = function (host: Host) { (host, Heap); }
 close_heap : tracked function (host: Host, heap: Heap) -> (host'1: Host)
 roles close_heap(host found, heap found)
 close_heap = function (host: Host, heap: Heap) { match heap as _ return (host'1: Host) { Heap with (_: 0 Eq(Heap, heap, Heap)) => (host), }; }
+extern Blocking : tracked Type
 Exited erased : Type
 Exited = Exited
 extern exit : function (host: Host, status: u64) -> Exited
