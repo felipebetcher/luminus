@@ -7,25 +7,28 @@
 //! of a closed sign and width, and a function, are a scalar whatever their
 //! arguments; a type not in the program has no byte. A record is laid out
 //! where the layout of each of its fields is known, and a `type` of several
-//! constructors where its parameters name no variable too.
+//! constructors where its tag and the constructors it builds are the same
+//! whatever the variables its parameters name too ([`decided`]). The rule
+//! is one in and out of conversion.
 //! `size(T)` and `align(T)` are definitions over it, so this is the one
 //! computation of a layout the checker has: conversion, 3.1 and `Valid`
 //! read it.
 
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use crate::class::{Class4, Locals, class_of, needs_tag};
+use crate::class::{Class4, Locals, Unified, class_of, needs_tag, unify_fields};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at, force_at, number_of};
 use crate::float::{Float, float_at};
-use crate::ids::{CtorId, GlobalId, Lvl, TypeConId};
+use crate::ids::{CtorId, GlobalId, Ix, Lvl, TypeConId};
 use crate::integer::{Integer, Sign, integer_at};
 use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Written};
-use crate::value::{Elim, Env, FormValue, Head, Spine, Value};
+use crate::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// What the bits of a scalar are, as `Scalar` of the prelude names them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -300,8 +303,8 @@ pub fn value(cx: &Cx, of: &Value, depth: u32) -> Result<Option<Value>, CoreError
 /// The layout of a forced type that `layout` computes whole: every part of
 /// it known, under no local. A local it names has no type here, so a part
 /// whose layout reads one is not known, and the call is stuck; a type of
-/// several constructors is laid out only where its parameters name no
-/// variable, since whether it needs a tag is read by unification.
+/// several constructors is laid out only where [`decided`] says so, as out
+/// of conversion.
 ///
 /// # Cost
 ///
@@ -309,8 +312,8 @@ pub fn value(cx: &Cx, of: &Value, depth: u32) -> Result<Option<Value>, CoreError
 /// walk is bounded, by `MAX_DEPTH`. Each type read costs one [`force_at`], one
 /// [`integer_at`] and one [`float_at`], which force the type again at their own
 /// keys, and a class, [`crate::class::class_of`]. A record costs one
-/// [`eval_at`] for each field. A type of several constructors with parameters
-/// that name no variable also costs [`crate::class::needs_tag`], which is
+/// [`eval_at`] for each field. A type of several constructors also costs
+/// [`decided`], and where it is decided [`crate::class::needs_tag`], both
 /// pairwise over its constructors and so quadratic in them, and
 /// [`built_alone`], which is constructors times fields.
 ///
@@ -344,7 +347,6 @@ pub(crate) fn closed_laid(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreE
         outer: Locals::closed_in(cx),
         inner: Vec::new(),
         formers: Vec::new(),
-        closed: true,
     };
     let found = walk.lay(cx, forced, 0);
     if former.is_some() {
@@ -695,67 +697,283 @@ impl Reps {
     }
 }
 
-/// The first level of the variables that stand for the fields of a tuple
-/// type while [`closed`] reads it. No local is that deep.
-const FIELDS: u32 = 1 << 31;
+/// The first level the fields of the constructors take while [`decided`]
+/// reads them, at the least. No local is that deep.
+const FIELDS: u32 = 1 << 30;
 
-/// Whether a type names no variable as it is written: in an argument, a
-/// parameter of a `type` but not an index, in the element or the length of
-/// an array, or in the type of a field of a tuple type, the fields before it
-/// standing as variables that are no local. A part not read through, and an
-/// unknown, count as a variable.
-fn closed(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
-    if rec >= MAX_DEPTH {
+/// Whether a `type` of several constructors at `args` has the same answer
+/// to two questions whatever the variables its parameters name (`lang.md`
+/// 2.10): whether each pair of its constructors needs a tag, and whether
+/// each constructor is built. The third question, the layout of every
+/// field, is the one a record asks, and the walk asks it itself.
+///
+/// The fields of every constructor stand as variables from a level at or
+/// above `level`, the next one the caller opens, and above every variable
+/// `args` holds. So a variable below the first field is one the parameters
+/// name. A pair is decided where the unification of its result indices,
+/// with only the fields solved, clashes, ends with no equation open, or
+/// stops at an equation that, with what it solved put in, names no variable
+/// below the first field. A constructor is decided where the type of each
+/// of its fields, held at `0` or not, has a former at its head, or names no
+/// variable below the first field: whether a type has no constructor is
+/// read off its head (`lang.md` section 5), and only a variable can make a
+/// head that is none a type of no constructor.
+///
+/// # Cost
+///
+/// One pass over `args` to find the variables they hold, without forcing.
+/// Then, for each constructor, one [`eval_at`] and one [`force_at`] of each
+/// field type, and a walk of each field type with no former at its head. Then
+/// one [`eval_at`] of each result index, and one
+/// [`crate::class::unify_fields`] for each pair of constructors, which is
+/// quadratic in them, with a walk of the equation where one stops.
+///
+/// # Mirrors
+///
+/// `lus_kernel::size::decided` checks this again: the tag and the
+/// constructors built of a type of several constructors, decided whatever
+/// the variables (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`Walk::former`].
+pub(crate) fn decided(
+    cx: &Cx,
+    id: TypeConId,
+    args: &[Value],
+    level: Lvl,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
+    let params = cx.store().telescope_len(decl.params) as usize;
+    let ctors = decl.ctors.clone();
+    let Some(given) = args.get(..params) else {
         return Ok(false);
+    };
+    let mut first = level.0.max(FIELDS);
+    for arg in args {
+        first = first.max(highest(arg, rec)?);
     }
-    let next = rec.saturating_add(1);
-    let all = |list: &[Value]| -> Result<bool, CoreError> {
-        for one in list {
-            if !closed(cx, one, next)? {
+    let none = BTreeMap::new();
+    for &ctor in &ctors {
+        let binders = ctor_fields(cx, ctor)?;
+        let mut env = Env::empty().extend(given.iter().cloned());
+        for (at, binder) in binders.iter().enumerate() {
+            let ty = eval_at(cx, &env, binder.ty, rec)?;
+            let ty = force_at(cx, ty, rec)?;
+            if !former_at_head(cx, &ty)? && names_below(cx, &ty, first, &none, rec)? {
                 return Ok(false);
             }
+            env = env.push(Value::var(Lvl(first.saturating_add(count(at)))));
         }
-        Ok(true)
-    };
-    Ok(match force_at(cx, value.clone(), next)? {
-        Value::Nat(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => true,
-        // An index is erased, and no layout reads it (`lang.md` section 5).
-        Value::TypeCon(id, list) => {
-            let params = cx
-                .signature()
-                .type_con(id)
-                .map_or(0, |decl| cx.store().telescope_len(decl.params) as usize);
-            all(list.get(..params).unwrap_or(&list))?
+    }
+    let mut next = first;
+    let mut results: Vec<Vec<Value>> = Vec::with_capacity(ctors.len());
+    for &ctor in &ctors {
+        let decl = *cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+        let mut env = Env::empty().extend(given.iter().cloned());
+        for _ in 0..cx.store().telescope_len(decl.fields) {
+            env = env.push(Value::var(Lvl(next)));
+            next = next.saturating_add(1);
         }
-        Value::Ctor(_, list) => all(&list)?,
-        Value::TupleTy(closure, _) => {
-            let arity = cx.store().telescope_len(closure.telescope);
-            let fresh: Vec<Value> = (0..arity)
-                .map(|step| Value::var(Lvl(FIELDS.saturating_add(step))))
-                .collect();
-            let opened = crate::eval::open_telescope(cx, &closure, &fresh, next)?;
-            let types: Vec<Value> = opened.into_iter().map(|binder| binder.ty).collect();
-            all(&types)?
+        let mut found = Vec::new();
+        for index in cx.store().terms(decl.result_indices).to_vec() {
+            found.push(eval_at(cx, &env, index, rec)?);
         }
-        Value::Array(parts) => closed(cx, &parts.0, next)? && closed(cx, &parts.1, next)?,
-        Value::Rigid(Head::Var(level), spine) => level.0 >= FIELDS && spine.is_empty(),
-        Value::Rigid(Head::Global(_), spine) => {
-            let mut found = true;
-            for elim in &spine {
-                found = found
-                    && match elim {
-                        Elim::App(list) => all(list)?,
-                        _ => false,
-                    };
+        results.push(found);
+    }
+    for (at, one) in results.iter().enumerate() {
+        for other in results.get(..at).unwrap_or(&[]) {
+            match unify_fields(cx, other, one, Lvl(first), Lvl(next))? {
+                Unified::Clash | Unified::Done => {}
+                Unified::Stopped(left, right, made) => {
+                    if names_below(cx, &left, first, &made, rec)?
+                        || names_below(cx, &right, first, &made, rec)?
+                    {
+                        return Ok(false);
+                    }
+                }
             }
-            found
+        }
+    }
+    Ok(true)
+}
+
+/// Whether a forced type has a former at its head whose constructors no
+/// variable changes (`lang.md` 2.10): a `type`, a declared type, an array, a
+/// function type, a tuple type or a sort. A variable, applied or not, a
+/// definition that does not reduce, and any other neutral have none.
+fn former_at_head(cx: &Cx, forced: &Value) -> Result<bool, CoreError> {
+    Ok(match forced {
+        Value::TypeCon(..)
+        | Value::Array(_)
+        | Value::Pi(..)
+        | Value::TupleTy(..)
+        | Value::Sort(..) => true,
+        Value::Rigid(Head::Global(id), spine) => {
+            let decl = cx.signature().global(*id).ok_or(CoreError::BadId)?;
+            decl.kind == GlobalKind::Extern && spine.iter().all(|elim| matches!(elim, Elim::App(_)))
         }
         _ => false,
     })
 }
 
+/// Whether a value names a variable below `below`: in an argument, a field
+/// of a constructor or a tuple, a parameter or an index of a `type`, an
+/// element or a length, or in what a function, a function type or a tuple
+/// type was made under, which is read whole and not opened. A variable
+/// `made` defines is read as its definition. What the walk cannot read
+/// counts as naming one: a `match` that waits, a loop, a binding, a decided
+/// hole, and an unknown.
+///
+/// # Cost
+///
+/// One [`force_at`] of each part, reached once for each way to reach it: no
+/// table of what was seen is kept. A closure costs a walk of its whole
+/// environment. The walk is bounded by `MAX_DEPTH`, past which it counts as
+/// naming one.
+fn names_below(
+    cx: &Cx,
+    value: &Value,
+    below: u32,
+    made: &BTreeMap<Lvl, Value>,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Ok(true);
+    }
+    let next = rec.saturating_add(1);
+    let any = |list: &[Value]| -> Result<bool, CoreError> {
+        for one in list {
+            if names_below(cx, one, below, made, next)? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    let in_spine = |spine: &Spine| -> Result<bool, CoreError> {
+        for elim in spine {
+            let named = match elim {
+                Elim::App(args) => any(args)?,
+                Elim::Proj(..) => false,
+                Elim::Match(..) => true,
+            };
+            if named {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    let in_env = |env: &Env| -> Result<bool, CoreError> {
+        for at in 0..env.len() {
+            if let Some(one) = env.lookup(Ix(at))
+                && names_below(cx, one, below, made, next)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
+    Ok(match force_at(cx, value.clone(), next)? {
+        Value::Nat(_) | Value::Integer(..) | Value::Str(_) | Value::Sort(..) => false,
+        Value::Rigid(Head::Var(level), spine) => {
+            let head = match made.get(&level) {
+                _ if level.0 < below => true,
+                Some(defined) => names_below(cx, defined, below, made, next)?,
+                None => false,
+            };
+            head || in_spine(&spine)?
+        }
+        Value::Rigid(Head::Global(_), spine) => in_spine(&spine)?,
+        Value::Rigid(Head::Form(form), spine) => any(&form.values())? || in_spine(&spine)?,
+        Value::Rigid(..) | Value::Flex(..) => true,
+        Value::Unfold(UnfoldHead::Global(_), spine, _) => in_spine(&spine)?,
+        Value::Unfold(..) => true,
+        // An index counts here: a value of it may make an equation that
+        // stopped equal, and the unification go on (`lang.md` 2.10).
+        Value::Ctor(_, list) | Value::Tuple(_, list) | Value::TypeCon(_, list) => any(&list)?,
+        Value::Array(parts) => any(&[parts.0.clone(), parts.1.clone()])?,
+        // A function, a function type and a tuple type are read by what
+        // they were made under, not opened.
+        Value::Pi(closure, _) | Value::Lam(closure) | Value::TupleTy(closure, _) => {
+            in_env(&closure.env)?
+        }
+    })
+}
+
+/// One above the highest level of a variable a value holds, read as it is
+/// written and never forced: through what waits on a value, the parts of a
+/// form, and the environment of a closure, a loop or a `match`. Zero where
+/// it holds none.
+///
+/// # Cost
+///
+/// One step for each part, reached once for each way to reach it, with each
+/// environment read whole. The walk is bounded by `MAX_DEPTH`.
+fn highest(value: &Value, rec: u32) -> Result<u32, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    let all = |list: &[Value]| -> Result<u32, CoreError> {
+        let mut found = 0;
+        for one in list {
+            found = found.max(highest(one, next)?);
+        }
+        Ok(found)
+    };
+    let env = |env: &Env| -> Result<u32, CoreError> {
+        let mut found = 0;
+        for at in 0..env.len() {
+            if let Some(one) = env.lookup(Ix(at)) {
+                found = found.max(highest(one, next)?);
+            }
+        }
+        Ok(found)
+    };
+    let spine = |spine: &Spine| -> Result<u32, CoreError> {
+        let mut found = 0;
+        for elim in spine {
+            found = found.max(match elim {
+                Elim::App(args) => all(args)?,
+                Elim::Proj(..) => 0,
+                Elim::Match(_, held) => env(held)?,
+            });
+        }
+        Ok(found)
+    };
+    Ok(match value {
+        Value::Rigid(head, waits) => {
+            let head = match head {
+                Head::Var(level) => level.0.saturating_add(1),
+                Head::Fix(_, held) | Head::Bound(_, held) => env(held)?,
+                Head::Form(form) => all(&form.values())?,
+                Head::Global(_) | Head::Decided(_) => 0,
+            };
+            head.max(spine(waits)?)
+        }
+        Value::Flex(_, waits) => spine(waits)?,
+        Value::Unfold(head, waits, _) => {
+            let head = match head {
+                UnfoldHead::Local(level) => level.0.saturating_add(1),
+                UnfoldHead::Fix(_, held) => env(held)?,
+                UnfoldHead::Global(_) => 0,
+            };
+            head.max(spine(waits)?)
+        }
+        Value::Sort(..) | Value::Nat(_) | Value::Integer(..) | Value::Str(_) => 0,
+        Value::Pi(closure, _) | Value::Lam(closure) | Value::TupleTy(closure, _) => {
+            env(&closure.env)?
+        }
+        Value::Tuple(_, list) | Value::TypeCon(_, list) | Value::Ctor(_, list) => all(list)?,
+        Value::Array(parts) => highest(&parts.0, next)?.max(highest(&parts.1, next)?),
+    })
+}
+
 /// The layout of a type that stands under `locals`, with every number of it
-/// known, or `None`.
+/// known, or `None`. The classes of the locals are known here, and nothing
+/// else differs from [`closed_laid`]: a type of several constructors is laid
+/// out only where [`decided`] says so.
 ///
 /// # Cost
 ///
@@ -776,7 +994,6 @@ pub fn laid(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Option<Laid>, Cor
         outer: locals,
         inner: Vec::new(),
         formers: Vec::new(),
-        closed: false,
     };
     walk.lay(cx, ty, 0)
 }
@@ -826,8 +1043,6 @@ struct Walk<'a> {
     outer: Locals<'a>,
     inner: Vec<Value>,
     formers: Vec<TypeConId>,
-    /// True where the walk is `layout` in conversion, under no local.
-    closed: bool,
 }
 
 impl Walk<'_> {
@@ -969,7 +1184,9 @@ impl Walk<'_> {
     }
 
     /// A `type` at its arguments: a record with one constructor, and with
-    /// several one record each, under a tag, in one word, or with no tag.
+    /// several one record each, under a tag, in one word, or with no tag,
+    /// where [`decided`] says that shape is the same at every value of the
+    /// variables.
     fn former(
         &mut self,
         cx: &Cx,
@@ -993,16 +1210,18 @@ impl Walk<'_> {
         if ctors.is_empty() {
             return Ok(Some(Laid::nothing()));
         }
-        // Conversion lays out a type of several constructors only where
-        // its parameters name no variable: whether it needs a tag is read
-        // by unification, and may change once a variable has a value.
-        if self.closed && ctors.len() > 1 && !closed(cx, whole, rec)? {
-            return Ok(None);
-        }
         match self.in_program(cx, whole)? {
             Some(true) => {}
             Some(false) => return Ok(Some(Laid::erased())),
             None => return Ok(None),
+        }
+        // A type of several constructors is laid out where its tag and the
+        // constructors it builds are the same whatever the variables its
+        // parameters name (`lang.md` 2.10): a value of one may change
+        // either, and conversion would see the layout change under a
+        // substitution.
+        if ctors.len() > 1 && !decided(cx, id, args, self.level(), rec)? {
+            return Ok(None);
         }
         let given = args.get(..params).ok_or(CoreError::Malformed)?;
         let env = Env::empty().extend(given.iter().cloned());

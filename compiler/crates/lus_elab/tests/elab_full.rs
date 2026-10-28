@@ -225,7 +225,7 @@ fn a_former_met_again_at_other_arguments_is_not_decided() {
     refused(
         "pub Nest = type (X: Type) { pub Stop(x: X), pub More(next: Self(Array(X, 1))), };\n\
          pub one = function (v: 0 Nest(u64)) -> Filled(v) { _ };\n",
-        &["the layout of `Nest(u64)` is not known, and it may hold an array"],
+        &["the layout of `Nest(u64)` is not known: `Filled` of it does not compute"],
     );
     // At the same arguments it is a cycle, and adds no array, but a type
     // that holds itself has no layout (`lang.md` section 5), and `Filled`

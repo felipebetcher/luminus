@@ -1,0 +1,7 @@
+// `Filled(.None)` at `Option(Ref(T))`, with `T` a variable. The layout of the
+// type computes for every `T` (lang.md 2.10), and holds no array, so the
+// hole is `filled_no_array` with `.Refl` (lang.md 3.1).
+
+(Ref) = std.memory;
+
+none_filled = function (T: 1 Type) -> Filled(.None, T = Option(Ref(T))) { _ };

@@ -1,0 +1,33 @@
+// `Option(Ref(T))` is one word for every `T` (lang.md 2.10, section 5): its
+// two constructors have one result type, and the field of `.Some` is an
+// address whatever `T` is. So a generic function lays it out, writes `.None`
+// into a cell of it, reads the cell back whole and matches on what it read.
+// The read asks that the content is full, which `Filled(.None)` gives through
+// the layout. It runs at two types, and both read `.None`.
+
+(Host, exit, Exited, puts) = std.effects;
+(Ref, alloca) = std.memory;
+
+none_back = function (T: 1 Type) -> u64 {
+    (at, access) = alloca(count = 1, T = Option(Ref(T)));
+    mut at[0] = .None;
+    got = at[0];
+    match got {
+        .None { 1 }
+        .Some { 0 }
+    }
+};
+
+Pair = type { Pair(a: u64, b: u32) };
+
+main = function (host: Host) -> Exited {
+    match none_back(T = u64) == 1 {
+        .Yes { puts(text = "u64: none"); }
+        .No { puts(text = "u64: some"); }
+    };
+    match none_back(T = Pair) == 1 {
+        .Yes { puts(text = "Pair: none"); }
+        .No { puts(text = "Pair: some"); }
+    };
+    exit(status = 0)
+};
