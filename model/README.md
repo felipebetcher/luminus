@@ -25,7 +25,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `memory_map.v` | The steps of the memory of ORC11 under a map on the words of its messages. |
 | `erasure.v` | Prophecies are erased: a safe program is safe with them taken out. `expose` and `from_exposed` are their own erasure. |
 | `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
-| `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
+| `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe; `size_word` and `align_word`. |
 | `widths.v` | The integers of every sign and width, the operations of `machine.lus` as programs over the pure operators of the machine, and the bytes of an integer. |
 | `floats.v` | The floats of both precisions as the words of their bits, the operations of `floats.lus` as programs over the pure operators of the machine, and the functions of `floats.lus` that their statements name. |
 | `std/memory.v` | `retype`: the same address at another type, its three laws, and `at_cell` over it. |
@@ -204,8 +204,9 @@ read as "The form of a statement" says.
 Names: `Ref` (a location), `Access` (`access`), `Frozen` (`frozen`),
 `Shell` (`shell`), `at_offset`, `Exposed` (`exposed`: the address is in
 the set of the addresses the machine exposed, and its type has a size),
-`Alloc` (`alloc`). `Aligned` is `aligned`. `Part`, `Region` and `Heap` are
-data (above). The checker: `static`.
+`Alloc` (`alloc`), `heap_instance` (a `gname` that no ghost state is
+allocated at: malloc's formers do not read it). `Aligned` is `aligned`.
+`Part`, `Region` and `Heap` are data (above). The checker: `static`.
 
 `size` and `align` are definitions of the library over `layout` of the
 prelude, and the model reads them as `ty_size` and `ty_align`. `retype` is
@@ -233,6 +234,9 @@ no larger than a range of one, holds (`cell_fits`).
 | `retype_retype` | fact | `retype_retype` | `std/memory.v` | same | `first`, `second`, `both` |
 | `address` | instruction | `address_spec`, with `addr` | `numbers.v` | same | |
 | `address_retype` | fact | `address_retype` | `std/memory.v` | same | `fits` |
+| `address_offset` | fact | `address_offset` | `numbers.v` | same | `within` |
+| `size_word` | instruction | `size_word_spec`, with `ty_size` | `numbers.v` | the size is below `2^64`, which the backend checks at the instance | |
+| `align_word` | instruction | `align_word_spec`, with `ty_align` | `numbers.v` | same | |
 | `eq_ref` | instruction | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | same | |
 | `with_address` | instruction | `with_address_spec` | `numbers.v` | same | `not_null`, `fits` |
 | `with_address_same` | fact | `with_address_address` | `numbers.v` | same | `not_null`, `fits` |
@@ -242,11 +246,11 @@ no larger than a range of one, holds (`cell_fits`).
 | `leak` | move | `leak` | `heap.v` | same | |
 | `split_alloc` | move | `split_alloc` | `heap.v` | same | |
 | `join_alloc` | move | `join_alloc` | `heap.v` | same | |
-| `alloc` | call to C | `alloc_spec` | `heap.v` | same | |
-| `alloc_array` | call to C | `alloc_array` | `heap.v` | same | |
-| `resize_array` | call to C | `resize_array` | `heap.v` | same | `spare` |
-| `free` | call to C | `free` | `heap.v` | same | |
-| `free_array` | call to C | `free_array` | `heap.v` | same | |
+| `alloc` | call to C | `alloc_spec` | `heap.v` | same | `inst`, `fits` |
+| `alloc_array` | call to C | `alloc_array` | `heap.v` | same | `inst`, `fits` |
+| `resize_array` | call to C | `resize_array` | `heap.v` | same | `spare`, `inst`, `fits` |
+| `free` | call to C | `free` | `heap.v` | same | `inst` |
+| `free_array` | call to C | `free_array` | `heap.v` | same | `inst` |
 | `free_libc` | call to C | `free_libc` | `heap.v` | same | |
 | `move_array` | call to C | `move_array` | `heap.v` | same | |
 | `alloca` | instruction | `alloca`: the cell of a local of `Array(T, nat(count))`, empty, ended by `local_end` | `builtin.v` | same | |

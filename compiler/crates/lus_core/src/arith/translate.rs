@@ -1464,7 +1464,9 @@ impl<'a> Translation<'a> {
         };
         let none = |_: Lvl| None;
         let locals = crate::class::Locals::Lookup(self.depth, &none);
-        let found = crate::depth::reaches(cx, self.levels, locals, &of)?;
+        // A fact on a depth is read by the hole of a depth only (`lang.md`
+        // 3.6); here `depth(P)` is computed from `P` alone.
+        let (found, _) = crate::depth::reaches(cx, self.levels, locals, &of, &[])?;
         // A bound may stand under the fields before its own, as in a tuple
         // type; one that names any of them is a binder inside `P`.
         for reach in &found {

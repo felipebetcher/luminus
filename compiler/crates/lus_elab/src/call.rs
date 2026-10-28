@@ -1454,11 +1454,11 @@ fn requests(
     // asks one in an erased position stands where nothing is counted, which
     // is the error of that call (rule 6 of `lang.md` 1.3).
     let counted = ctx.position() == Position::Runtime;
-    if !list
-        .iter()
-        .enumerate()
-        .any(|(at, binder)| left_out(at) && matches!(binder.role, Role::Found | Role::Implicit))
-    {
+    let keyed =
+        |at: usize, binder: &Binder| binder.role == Role::Named && former_of_a_key(ctx, list, at);
+    if !list.iter().enumerate().any(|(at, binder)| {
+        left_out(at) && (matches!(binder.role, Role::Found | Role::Implicit) || keyed(at, binder))
+    }) {
         return Ok(());
     }
     // The unknowns of the binders this call leaves out: an argument of a
@@ -1485,6 +1485,7 @@ fn requests(
         let ty = binder_type(ctx, binders, metas, at, *binder)?;
         let (fact, proposition) = match binder.role {
             Role::Found if counted => (false, false),
+            Role::Named if counted && former_of_a_key(ctx, list, at) => (false, false),
             Role::Implicit if ctx.reads_fact(&ty)? => (true, false),
             Role::Implicit | Role::Positional if is_proposition(ctx, binders, list, at, &ty)? => {
                 (true, true)
@@ -1943,6 +1944,42 @@ fn is_asked(binder: &Binder, call: &Call) -> bool {
     }
 }
 
+/// Whether the binder at `at` of `list` is of a type that is a former of a
+/// key binder before it, applied or not: `state: A.State(inst)` with `A:
+/// const Allocator`. Its class is that of the field's sort at every key, and
+/// the key a call fixes says whether it is a token, which the call leaves
+/// out and the search finds, or a value, which the call writes (`lang.md`
+/// 2.3, 4.7).
+///
+/// # Cost
+///
+/// A look at two or three nodes of the binder's type, and at the binder the
+/// variable names.
+///
+/// # Called by
+///
+/// `read_entries`, for a binder a call leaves out, and `requests`.
+fn former_of_a_key(ctx: &Ctx, list: &[Binder], at: usize) -> bool {
+    let Some(binder) = list.get(at) else {
+        return false;
+    };
+    let store = ctx.cx().store();
+    let mut head = binder.ty;
+    if let Some(Term::App(fun, _)) = store.term(head) {
+        head = fun;
+    }
+    let Some(Term::Proj(base, _, _)) = store.term(head) else {
+        return false;
+    };
+    let Some(Term::Var(ix)) = store.term(base) else {
+        return false;
+    };
+    at.checked_sub(1)
+        .and_then(|last| last.checked_sub(ix.0 as usize))
+        .and_then(|place| list.get(place))
+        .is_some_and(|named| named.key)
+}
+
 /// Whether two types convert as they stand, with nothing solved.
 ///
 /// # Cost
@@ -2229,6 +2266,10 @@ fn read_entries(
             continue;
         }
         match binder.role {
+            // A former of a key, `A.State(inst)`, is a token or a value by
+            // the key the call fixes: asked of the tokens in scope where the
+            // call ends, and written where it is a value (`lang.md` 2.3).
+            Role::Named if kind == Callee::Runtime && former_of_a_key(ctx, list, at) => {}
             Role::Named => {
                 let name = ctx.text_of(binder.name);
                 let loc = ctx.loc(origin);

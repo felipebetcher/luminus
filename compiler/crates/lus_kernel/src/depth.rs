@@ -90,8 +90,9 @@ pub(crate) fn below<S: Terms>(kernel: &Kernel<'_, S>, bound: Value, level: Value
 
 /// The bounds the type `ty`, under the locals of `cx`, reaches by the rules
 /// of `lang.md` 3.6, in the order the type gives them, each with the context
-/// it stands in. A part of the type that nothing computes reaches `depth` of
-/// itself.
+/// it stands in. A part of the type that nothing computes reaches what a
+/// fact on its depth among `known` bounds it by, and `depth` of itself where
+/// none does.
 ///
 /// # Cost
 ///
@@ -111,8 +112,9 @@ pub fn reaches<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
     ty: &Value,
+    known: &[Value],
 ) -> Result<Vec<(Context, Value)>, Refusal> {
-    let mut walk = Walk::new(Judgment::Depth);
+    let mut walk = Walk::new(Judgment::Depth(known));
     walk.read(kernel, cx, ty)?;
     Ok(walk.bounds)
 }

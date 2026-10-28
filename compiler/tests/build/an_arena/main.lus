@@ -1,0 +1,2220 @@
+// An arena written in Luminus: a bump allocator over one block of words
+// from malloc. A cell is the front of the fewest words that hold it, one at
+// least, and the rest of its last word stays with the arena. Freeing a cell
+// counts it back at run time, and its access comes back into the arena's
+// list of chunks. Freeing the arena gives the block back to malloc, and asks
+// that no cell is out: the count kept at run time, which a ghost state ties
+// to the cells' tokens (lang.md 4.7, 4.9).
+//
+// The instance names the arena's block, so its state and the token of each
+// cell name it alike. A token is a fragment of the ghost state at its slot:
+// the slot's place and size, agreed on, and a part of it. `free` joins the
+// fragment, at part 1, to the authority the state holds, which says that the
+// slot is out, so the access goes back into that slot. Two parts of a token
+// join where their cell is one: the numbers of the cells say that two slots
+// at one address are one (lang.md 4.2).
+//
+// The arena never moves a cell, so a `Vec` on it grows by a new cell and a
+// copy. It grows twice, takes two items, reads them back and is freed, and
+// the arena is closed after it.
+
+memory = std.memory;
+bytes = std.bytes;
+ghost = std.ghost;
+vec = std.vec;
+(Host, Exited, puts, open_heap, close_heap, exit) = std.effects;
+(Ref, Access, Alloc, Heap, Part, Allocator, Aligned, size, align, address, at_offset, part_sum, PartLe)
+    = std.memory;
+(heap, heap_instance, address_offset, size_word, align_word) = std.memory;
+(bytes_of, value_at, bytes_of_address, value_at_bytes_of, aligned_bytes) = std.bytes;
+(Name, Law, Token, Variable, Agreed, Map, Joins, nat_key) = std.ghost;
+(map_lookup, map_singleton, map_join, agreed_joins, agreed_join) = std.ghost;
+
+// ---- Chunks ----------------------------------------------------------------
+// The words of the block before the top are chunks, in the order they were
+// carved. A chunk is back in the arena, with its `k` words, or out, with the
+// place and the size of the cell it holds: `lo` words from the start, `k`
+// words, `bytes` the size of the cell.
+
+Info = 0 type {
+    Info(lo: Nat, k: Nat, cell: Nat),
+};
+
+info_eq = 0 function (a: Info, b: Info) -> Dec(Eq(a, b)) {
+    .Info(la, ka, ca) = a;
+    .Info(lb, kb, cb) = b;
+    match eq_nat(a = la, b = lb) {
+        .No(refutation = differ) { .No(refutation = function (same) { differ(_) }) }
+        .Yes(proof = at) {
+            match eq_nat(a = ka, b = kb) {
+                .No(refutation = differ) { .No(refutation = function (same) { differ(_) }) }
+                .Yes(proof = long) {
+                    match eq_nat(a = ca, b = cb) {
+                        .No(refutation = differ) { .No(refutation = function (same) { differ(_) }) }
+                        .Yes(proof = big) { .Yes }
+                    }
+                }
+            }
+        }
+    }
+};
+
+Chunk = 0 type {
+    Back(k: Nat),
+    Away(info: Info),
+};
+
+chunk_at = function (chunks: List(Chunk), i: Nat) -> Option(Chunk) {
+    match chunks {
+        .Nil { .None }
+        .Cons(first, rest) {
+            match i {
+                .Zero { .Some(value = first) }
+                .Succ(j) { self(rest, j) }
+            }
+        }
+    }
+};
+
+// The list with the chunk at `i` back, of `k` words.
+set_back = function (chunks: List(Chunk), i: Nat, k: Nat) -> List(Chunk) {
+    match chunks {
+        .Nil { .Nil }
+        .Cons(first, rest) {
+            match i {
+                .Zero { .Cons(.Back(k), rest) }
+                .Succ(j) { .Cons(first, self(rest, j, k)) }
+            }
+        }
+    }
+};
+
+// How many chunks are out.
+outs = function (chunks: List(Chunk)) -> Nat {
+    match chunks {
+        .Nil { 0 }
+        .Cons(first, rest) {
+            match first {
+                .Back(_) { self(rest) }
+                .Away(_) { .Succ(self(rest)) }
+            }
+        }
+    }
+};
+
+// How many words the chunks take.
+span = function (chunks: List(Chunk)) -> Nat {
+    match chunks {
+        .Nil { 0 }
+        .Cons(first, rest) {
+            match first {
+                .Back(k) { add(k, self(rest)) }
+                .Away(info) { add(info.k, self(rest)) }
+            }
+        }
+    }
+};
+
+chunk_at_snoc_last = function (chunks: List(Chunk), c: Chunk)
+    -> Eq(chunk_at(snoc(chunks, c), length(chunks)), .Some(value = c)) {
+    match chunks {
+        .Nil { .Refl }
+        .Cons(_, rest) { self(rest) }
+    }
+};
+
+chunk_at_snoc_before = function (chunks: List(Chunk), c: Chunk, j: Nat, below: Lt(j, length(chunks)))
+    -> Eq(chunk_at(snoc(chunks, c), j), chunk_at(chunks, j)) {
+    match chunks {
+        .Nil { absurd() }
+        .Cons(_, rest) {
+            match j {
+                .Zero { .Refl }
+                .Succ(i) { self(rest, c, i, _) }
+            }
+        }
+    }
+};
+
+chunk_at_below = function (chunks: List(Chunk), j: Nat, c: Chunk, at: Eq(chunk_at(chunks, j), .Some(value = c)))
+    -> Lt(j, length(chunks)) {
+    match chunks {
+        .Nil { match at { } }
+        .Cons(_, rest) {
+            match j {
+                .Zero { _ }
+                .Succ(i) {
+                    inner = self(rest, i, at);
+                    _
+                }
+            }
+        }
+    }
+};
+
+set_back_other = function (chunks: List(Chunk), i: Nat, k: Nat, j: Nat, differ: Not(Eq(i, j)))
+    -> Eq(chunk_at(set_back(chunks, i, k), j), chunk_at(chunks, j)) {
+    match chunks {
+        .Nil { .Refl }
+        .Cons(_, rest) {
+            match i {
+                .Zero {
+                    match j {
+                        .Zero { match differ(.Refl) { } }
+                        .Succ(_) { .Refl }
+                    }
+                }
+                .Succ(h) {
+                    match j {
+                        .Zero { .Refl }
+                        .Succ(l) { self(rest, h, k, l, function (same) { differ(_) }) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+length_set_back = function (chunks: List(Chunk), i: Nat, k: Nat)
+    -> Eq(length(set_back(chunks, i, k)), length(chunks)) {
+    match chunks {
+        .Nil { .Refl }
+        .Cons(_, rest) {
+            match i {
+                .Zero { .Refl }
+                .Succ(h) {
+                    inner = self(rest, h, k);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// ---- How the chunks lie ----------------------------------------------------
+// The chunks from the word `lo` on: a chunk out starts where the ones before
+// it end, and every chunk has a word at least. So two slots out at one place
+// are one slot.
+
+Laid = 0 type (chunks: List(Chunk), lo: Nat) {
+    End(at: Nat): Self(.Nil, at),
+    Back(at: Nat, k: Nat, after: List(Chunk), wide: Lt(0, k), more: Self(after, add(at, k)))
+        : Self(.Cons(.Back(k), after), at),
+    Away(
+        at: Nat,
+        info: Info,
+        after: List(Chunk),
+        placed: Eq(info.lo, at),
+        wide: Lt(0, info.k),
+        more: Self(after, add(at, info.k)),
+    ): Self(.Cons(.Away(info), after), at),
+};
+
+// The place of a chunk out, or `other`.
+place_of = function (c: Option(Chunk), other: Nat) -> Nat {
+    match c {
+        .Some(value = v) {
+            match v {
+                .Back(_) { other }
+                .Away(info) { info.lo }
+            }
+        }
+        .None { other }
+    }
+};
+
+// Every chunk out lies at `lo` or after.
+laid_after = function (
+    chunks: List(Chunk),
+    lo: Nat,
+    laid: Laid(chunks, lo),
+    j: Nat,
+    b: Info,
+    away: Eq(chunk_at(chunks, j), .Some(value = .Away(b))),
+) -> Le(lo, b.lo) {
+    match laid {
+        .End { match away { } }
+        .Back(wide, more, k = k, after = after) {
+            match j {
+                .Zero { match away { } }
+                .Succ(i) {
+                    inner = self(more, i, away);
+                    _
+                }
+            }
+        }
+        .Away(placed, wide, more, info = info, after = after) {
+            match j {
+                .Zero {
+                    same = cong(function (c) { place_of(c, 0) }, away);
+                    _
+                }
+                .Succ(i) {
+                    inner = self(more, i, away);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// Two slots out at one place are one slot.
+one_slot = function (
+    chunks: List(Chunk),
+    lo: Nat,
+    laid: Laid(chunks, lo),
+    i: Nat,
+    j: Nat,
+    a: Info,
+    b: Info,
+    at_i: Eq(chunk_at(chunks, i), .Some(value = .Away(a))),
+    at_j: Eq(chunk_at(chunks, j), .Some(value = .Away(b))),
+    same: Eq(a.lo, b.lo),
+) -> Eq(i, j) {
+    match laid {
+        .End { match at_i { } }
+        .Back(wide, more, k = k, after = after) {
+            match i {
+                .Zero { match at_i { } }
+                .Succ(h) {
+                    match j {
+                        .Zero { match at_j { } }
+                        .Succ(l) { cong(function (x) { Nat.Succ(x) }, self(more, at_i, at_j, same)) }
+                    }
+                }
+            }
+        }
+        .Away(placed, wide, more, info = info, after = after) {
+            match i {
+                .Zero {
+                    match j {
+                        .Zero { .Refl }
+                        .Succ(l) {
+                            here = cong(function (c) { place_of(c, 0) }, at_i);
+                            later = laid_after(more, l, at_j);
+                            absurd()
+                        }
+                    }
+                }
+                .Succ(h) {
+                    match j {
+                        .Zero {
+                            there = cong(function (c) { place_of(c, 0) }, at_j);
+                            later = laid_after(more, h, at_i);
+                            absurd()
+                        }
+                        .Succ(l) { cong(function (x) { Nat.Succ(x) }, self(more, at_i, at_j, same)) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// A chunk out at the end, where the chunks end.
+laid_snoc = function (
+    chunks: List(Chunk),
+    lo: Nat,
+    laid: Laid(chunks, lo),
+    info: Info,
+    placed: Eq(info.lo, add(lo, span(chunks))),
+    wide: Lt(0, info.k),
+) -> Laid(snoc(chunks, .Away(info)), lo) {
+    match laid {
+        .End { .Away(_, wide, .End) }
+        .Back(w, more, k = k, after = after) { .Back(w, self(more, info, _, wide)) }
+        .Away(p, w, more, info = other, after = after) {
+            .Away(p, w, self(more, info, _, wide))
+        }
+    }
+};
+
+// A chunk out, back, lies where it did.
+laid_set_back = function (
+    chunks: List(Chunk),
+    lo: Nat,
+    laid: Laid(chunks, lo),
+    i: Nat,
+    info: Info,
+    away: Eq(chunk_at(chunks, i), .Some(value = .Away(info))),
+) -> Laid(set_back(chunks, i, info.k), lo) {
+    match laid {
+        .End { match away { } }
+        .Back(w, more, k = k, after = after) {
+            match i {
+                .Zero { match away { } }
+                .Succ(h) { .Back(w, self(more, h, away)) }
+            }
+        }
+        .Away(p, w, more, info = other, after = after) {
+            match i {
+                .Zero {
+                    match away {
+                        .Refl { .Back(w, more) }
+                    }
+                }
+                .Succ(h) { .Away(p, w, self(more, h, away)) }
+            }
+        }
+    }
+};
+
+// ---- The ghost state -------------------------------------------------------
+// The state holds the authority: the list of the chunks. The token of a cell
+// holds a fragment: at its slot, the place agreed on, and a part. A slot is
+// the number of the chunk in the list, and no slot is used twice.
+
+Pieces = 0 type {
+    Pieces(book: Variable(List(Chunk)), infos: Map(Nat, Agreed(Info)), parts: Map(Nat, Part)),
+};
+
+info_joins: Joins(Agreed(Info)) = agreed_joins(info_eq);
+
+part_joins: Joins(Part) = .Joins(
+    function (a, b) { part_sum(a, b) },
+    function (a, b, c) { _ },
+    function (a, b) { _ },
+);
+
+pieces_join = function (a: Pieces, b: Pieces) -> Pieces {
+    .Pieces(
+        ghost.variable_join(a.book, b.book),
+        map_join(info_joins, a.infos, b.infos),
+        map_join(part_joins, a.parts, b.parts),
+    )
+};
+
+pieces_assoc = function (a: Pieces, b: Pieces, c: Pieces)
+    -> Eq(pieces_join(pieces_join(a, b), c), pieces_join(a, pieces_join(b, c))) {
+    books = ghost.variable_assoc(a.book, b.book, c.book);
+    known = ghost.map_assoc(info_joins, a.infos, b.infos, c.infos);
+    held = ghost.map_assoc(part_joins, a.parts, b.parts, c.parts);
+    _
+};
+
+pieces_comm = function (a: Pieces, b: Pieces) -> Eq(pieces_join(a, b), pieces_join(b, a)) {
+    books = ghost.variable_comm(a.book, b.book);
+    known = ghost.map_comm(info_joins, a.infos, b.infos);
+    held = ghost.map_comm(part_joins, a.parts, b.parts);
+    _
+};
+
+pieces_unit = function (a: Pieces) -> Eq(pieces_join(.Pieces(.Free, .Nothing, .Nothing), a), a) {
+    match a {
+        .Pieces(_, _, _) { .Refl }
+    }
+};
+
+// A slot a part is held of is out, at the place its fragments agree on, and
+// the parts held of it are 1 at most.
+Out = 0 type (chunks: List(Chunk), infos: Map(Nat, Agreed(Info)), i: Nat, q: Part) {
+    Out(
+        info: Info,
+        le: PartLe(q, 1),
+        known: Eq(map_lookup(nat_key, infos, i), .Some(value = .Known(info))),
+        away: Eq(chunk_at(chunks, i), .Some(value = .Away(info))),
+    ),
+};
+
+// Every slot a part is held of is out, every slot a place is known of is a
+// chunk, and the chunks lie as the words do.
+Fine = 0 type (chunks: List(Chunk), infos: Map(Nat, Agreed(Info)), parts: Map(Nat, Part)) {
+    Fine(
+        outs: function (i: Nat, q: Part, held: Eq(map_lookup(nat_key, parts, i), .Some(value = q)))
+            -> Out(chunks, infos, i, q),
+        keys: function (i: Nat, a: Agreed(Info), known: Eq(map_lookup(nat_key, infos, i), .Some(value = a)))
+            -> Lt(i, length(chunks)),
+        laid: Laid(chunks, 0),
+    ),
+};
+
+// One piece holds the authority, and it agrees with the fragments.
+Sound = function (state: Pieces) -> 0 Type {
+    match state.book {
+        .Free { Empty }
+        .Held(chunks) { Fine(chunks, state.infos, state.parts) }
+        .Clash { Empty }
+    }
+};
+
+// The two moves. `Carve` adds a chunk out at the end, where the chunks end,
+// and gives its fragment at part 1. `Give` takes a fragment at part 1 back,
+// and the chunk is back.
+Moves = 0 type (from: Pieces, to: Pieces) {
+    Carve(chunks: List(Chunk), info: Info, placed: Eq(info.lo, span(chunks)), wide: Lt(0, info.k)): Self(
+        .Pieces(.Held(chunks), .Nothing, .Nothing),
+        .Pieces(
+            .Held(snoc(chunks, .Away(info))),
+            map_singleton(nat_key, length(chunks), .Known(info)),
+            map_singleton(nat_key, length(chunks), 1),
+        ),
+    ),
+    Give(chunks: List(Chunk), i: Nat, info: Info): Self(
+        .Pieces(
+            .Held(chunks),
+            map_singleton(nat_key, i, .Known(info)),
+            map_singleton(nat_key, i, 1),
+        ),
+        .Pieces(.Held(set_back(chunks, i, info.k)), .Nothing, .Nothing),
+    ),
+};
+
+// An option with the equation of its case: what a proof takes apart where it
+// has to name the equation after.
+Case = 0 type (A: Type, x: Option(A)) {
+    Empty(none: Eq(x, .None)),
+    Full(value: A, some: Eq(x, .Some(value))),
+};
+
+case_of = function (A: Type, x: Option(A)) -> Case(x) {
+    match x {
+        .None { .Empty(.Refl) }
+        .Some(value = v) { .Full(.Refl) }
+    }
+};
+
+// An entry joined to nothing, on either side, is that entry.
+join_with_none = function (
+    F: 0 Type,
+    joins: Joins(F),
+    x: Option(F),
+    y: Option(F),
+    v: F,
+    first: Eq(x, .Some(value = v)),
+    none: Eq(y, .None),
+) -> Eq(ghost.option_join(joins, x, y), .Some(value = v)) {
+    match first {
+        .Refl {
+            match none {
+                .Refl { .Refl }
+            }
+        }
+    }
+};
+
+none_join = function (F: 0 Type, joins: Joins(F), x: Option(F), y: Option(F), none: Eq(x, .None))
+    -> Eq(ghost.option_join(joins, x, y), y) {
+    match none {
+        .Refl { .Refl }
+    }
+};
+
+// Some entry, with the equation that says it.
+Filled = 0 type (A: Type, x: Option(A)) {
+    Filled(value: A, some: Eq(x, .Some(value))),
+};
+
+// An entry joined to some entry is some entry.
+join_some = function (F: 0 Type, joins: Joins(F), x: Option(F), y: Option(F), v: F, second: Eq(y, .Some(value = v)))
+    -> Filled(ghost.option_join(joins, x, y)) {
+    match second {
+        .Refl {
+            match x {
+                .None { .Filled(.Refl) }
+                .Some(value = u) { .Filled(.Refl) }
+            }
+        }
+    }
+};
+
+// Some entry joined to an entry is some entry.
+join_some_left = function (F: 0 Type, joins: Joins(F), y: Option(F), v: F, x: Option(F), first: Eq(x, .Some(value = v)))
+    -> Filled(ghost.option_join(joins, x, y)) {
+    match first {
+        .Refl {
+            match y {
+                .None { .Filled(.Refl) }
+                .Some(value = w) { .Filled(.Refl) }
+            }
+        }
+    }
+};
+
+// Two entries joined.
+join_both = function (
+    F: 0 Type,
+    joins: Joins(F),
+    x: Option(F),
+    y: Option(F),
+    u: F,
+    v: F,
+    first: Eq(x, .Some(value = u)),
+    second: Eq(y, .Some(value = v)),
+) -> Eq(ghost.option_join(joins, x, y), .Some(value = joins.join(u, v))) {
+    match first {
+        .Refl {
+            match second {
+                .Refl { .Refl }
+            }
+        }
+    }
+};
+
+// The value of an option, or `other`.
+value_or = function (x: Option(Part), other: Part) -> Part {
+    match x {
+        .Some(value = v) { v }
+        .None { other }
+    }
+};
+
+// The place an option of an agreed place holds, or `other`.
+place_or = function (x: Option(Agreed(Info)), other: Info) -> Info {
+    match x {
+        .Some(value = v) {
+            match v {
+                .Known(info) { info }
+                .Free { other }
+                .Clash { other }
+            }
+        }
+        .None { other }
+    }
+};
+
+// A part is 1 where its option is.
+part_one = function (q: Part, met: Eq(Option.Some(value = q), Option.Some(value = 1))) -> Eq(q, 1) {
+    cong(function (x) { value_or(x, 1) }, met)
+};
+
+// Carving keeps the invariant beside any other pieces. They hold no
+// authority, and nothing of the new slot, which is past every chunk: a part
+// or a place known of it would be of a chunk, by the invariant before.
+carve_keeps = function (
+    chunks: List(Chunk),
+    info: Info,
+    placed: Eq(info.lo, span(chunks)),
+    wide: Lt(0, info.k),
+    rest: Pieces,
+    inv: Sound(pieces_join(.Pieces(.Held(chunks), .Nothing, .Nothing), rest)),
+) -> Sound(pieces_join(
+    .Pieces(
+        .Held(snoc(chunks, .Away(info))),
+        map_singleton(nat_key, length(chunks), .Known(info)),
+        map_singleton(nat_key, length(chunks), 1),
+    ),
+    rest,
+)) {
+    match rest {
+        .Pieces(book, infos, parts) {
+            match book {
+                .Held(_) { match inv { } }
+                .Clash { match inv { } }
+                .Free {
+                    .Fine(before, known_before, laid) = inv;
+                    grown = length_append(chunks, .Cons(.Away(info), .Nil));
+                    .Fine(
+                        function (held, i = j, q = q) {
+                            joined = ghost.map_lookup_join(
+                                part_joins,
+                                nat_key,
+                                map_singleton(nat_key, length(chunks), 1),
+                                parts,
+                                j,
+                            );
+                            known_joined = ghost.map_lookup_join(
+                                info_joins,
+                                nat_key,
+                                map_singleton(nat_key, length(chunks), .Known(info)),
+                                infos,
+                                j,
+                            );
+                            match eq_nat(a = length(chunks), b = j) {
+                                .Yes(proof = here) {
+                                    match here {
+                                        .Refl {
+                                            one = ghost.map_lookup_singleton(nat_key, length(chunks), F = Part, value = 1);
+                                            k1 = ghost.map_lookup_singleton(
+                                                nat_key,
+                                                length(chunks),
+                                                F = Agreed(Info),
+                                                value = .Known(info),
+                                            );
+                                            match case_of(x = map_lookup(nat_key, parts, length(chunks))) {
+                                                .Full(some, value = r) {
+                                                    .Out(_, _, far) = before(some, i = length(chunks), q = r);
+                                                    below = chunk_at_below(chunks, length(chunks), far);
+                                                    absurd()
+                                                }
+                                                .Empty(none) {
+                                                    match case_of(x = map_lookup(nat_key, infos, length(chunks))) {
+                                                        .Full(some, value = a) {
+                                                            below = known_before(length(chunks), some, a = a);
+                                                            absurd()
+                                                        }
+                                                        .Empty(nothing) {
+                                                            last = chunk_at_snoc_last(chunks, c = .Away(info));
+                                                            met = trans(
+                                                                sym(join_with_none(part_joins, one, none)),
+                                                                trans(sym(joined), held),
+                                                            );
+                                                            whole = part_one(sym(met));
+                                                            agreed = trans(known_joined, join_with_none(info_joins, k1, nothing));
+                                                            .Out(_, _, _, info = info)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                .No(refutation = differ) {
+                                    other = ghost.map_lookup_other(nat_key, length(chunks), j, 1, differ, F = Part);
+                                    other_known = ghost.map_lookup_other(
+                                        nat_key,
+                                        length(chunks),
+                                        j,
+                                        Agreed.Known(info),
+                                        differ,
+                                    );
+                                    parts_at = trans(sym(none_join(part_joins, other)), trans(sym(joined), held));
+                                    .Out(le, was_known, was_away, info = was) = before(parts_at, i = j, q = q);
+                                    below = chunk_at_below(chunks, j, was_away);
+                                    kept = chunk_at_snoc_before(chunks, .Away(info), j, below);
+                                    agreed = trans(known_joined, trans(none_join(info_joins, other_known), was_known));
+                                    .Out(le, agreed, kept, info = was)
+                                }
+                            }
+                        },
+                        function (j, known, a = a) {
+                            known_joined = ghost.map_lookup_join(
+                                info_joins,
+                                nat_key,
+                                map_singleton(nat_key, length(chunks), .Known(info)),
+                                infos,
+                                j,
+                            );
+                            match eq_nat(a = length(chunks), b = j) {
+                                .Yes(proof = here) { _ }
+                                .No(refutation = differ) {
+                                    other_known = ghost.map_lookup_other(
+                                        nat_key,
+                                        length(chunks),
+                                        j,
+                                        Agreed.Known(info),
+                                        differ,
+                                    );
+                                    infos_at = trans(
+                                        sym(none_join(info_joins, other_known)),
+                                        trans(sym(known_joined), known),
+                                    );
+                                    below = known_before(j, infos_at, a = a);
+                                    _
+                                }
+                            }
+                        },
+                        laid_snoc(laid, info, placed, wide),
+                    )
+                }
+            }
+        }
+    }
+};
+
+// Two agreed places that do not clash are one.
+same_place = function (a: Info, x: Option(Agreed(Info)), b: Info, met: Eq(ghost.option_join(info_joins, .Some(value = .Known(a)), x), .Some(value = .Known(b))))
+    -> Eq(a, b) {
+    match x {
+        .None { cong(function (o) { place_or(o, a) }, met) }
+        .Some(value = v) {
+            match v {
+                .Free { cong(function (o) { place_or(o, a) }, met) }
+                .Known(c) {
+                    match info_eq(a = a, b = c) {
+                        .Yes(proof = same) {
+                            joined = ghost.agreed_same(info_eq, same);
+                            _
+                        }
+                        .No(refutation = differ) {
+                            clash = ghost.agreed_clash(info_eq, a, c, differ);
+                            absurd()
+                        }
+                    }
+                }
+                .Clash { absurd() }
+            }
+        }
+    }
+};
+
+// A slot whose fragment joins the authority validly is out, at the place the
+// fragment says.
+away_in = function (
+    chunks: List(Chunk),
+    i: Nat,
+    info: Info,
+    rest: Pieces,
+    holds: Sound(pieces_join(
+        .Pieces(.Held(chunks), map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, 1)),
+        rest,
+    )),
+) -> Eq(chunk_at(chunks, i), .Some(value = .Away(info))) {
+    match rest {
+        .Pieces(book_rest, infos, parts) {
+            match book_rest {
+                .Held(_) { match holds { } }
+                .Clash { match holds { } }
+                .Free {
+                    .Fine(before, _, _) = holds;
+                    joined = ghost.map_lookup_join(part_joins, nat_key, map_singleton(nat_key, i, 1), parts, i);
+                    one = ghost.map_lookup_singleton(nat_key, i, F = Part, value = 1);
+                    .Filled(some, value = q) = join_some_left(part_joins, map_lookup(nat_key, parts, i), one);
+                    .Out(_, known, away, info = got) = before(trans(joined, some), i = i, q = q);
+                    known_joined = ghost.map_lookup_join(
+                        info_joins,
+                        nat_key,
+                        map_singleton(nat_key, i, .Known(info)),
+                        infos,
+                        i,
+                    );
+                    k1 = ghost.map_lookup_singleton(nat_key, i, F = Agreed(Info), value = .Known(info));
+                    step = cong_with(
+                        function (kept) { Option(Agreed(Info)) },
+                        function (kept) { Option(Agreed(Info)) },
+                        function (kept, x) { ghost.option_join(info_joins, x, kept) },
+                        map_lookup(nat_key, infos, i),
+                        k1,
+                    );
+                    met = trans(sym(step), trans(sym(known_joined), known));
+                    same = same_place(map_lookup(nat_key, infos, i), met);
+                    match same {
+                        .Refl { away }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Giving a slot back keeps the invariant beside any other pieces. They hold
+// no part of the slot, since the one given back is the whole, and the slot's
+// place known by others stays a chunk.
+give_keeps = function (
+    chunks: List(Chunk),
+    i: Nat,
+    info: Info,
+    rest: Pieces,
+    inv: Sound(pieces_join(
+        .Pieces(.Held(chunks), map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, 1)),
+        rest,
+    )),
+) -> Sound(pieces_join(.Pieces(.Held(set_back(chunks, i, info.k)), .Nothing, .Nothing), rest)) {
+    away = away_in(chunks, i, rest, inv);
+    match rest {
+        .Pieces(book, infos, parts) {
+            match book {
+                .Held(_) { match inv { } }
+                .Clash { match inv { } }
+                .Free {
+                    .Fine(before, known_before, laid) = inv;
+                    .Fine(
+                        function (held, i = j, q = q) {
+                            joined = ghost.map_lookup_join(
+                                part_joins,
+                                nat_key,
+                                map_singleton(nat_key, i, 1),
+                                parts,
+                                j,
+                            );
+                            known_joined = ghost.map_lookup_join(
+                                info_joins,
+                                nat_key,
+                                map_singleton(nat_key, i, .Known(info)),
+                                infos,
+                                j,
+                            );
+                            match eq_nat(a = i, b = j) {
+                                .Yes(proof = here) {
+                                    match here {
+                                        .Refl {
+                                            one = ghost.map_lookup_singleton(nat_key, i, F = Part, value = 1);
+                                            more = trans(joined, join_both(part_joins, one, held));
+                                            .Out(le, _, _) = before(more, i = i, q = part_sum(1, q));
+                                            absurd()
+                                        }
+                                    }
+                                }
+                                .No(refutation = differ) {
+                                    other = ghost.map_lookup_other(nat_key, i, j, 1, differ, F = Part);
+                                    other_known = ghost.map_lookup_other(
+                                        nat_key,
+                                        i,
+                                        j,
+                                        Agreed.Known(info),
+                                        differ,
+                                    );
+                                    parts_at = trans(joined, trans(none_join(part_joins, other), held));
+                                    .Out(le, was_known, was_away, info = was) = before(parts_at, i = j, q = q);
+                                    agreed = trans(
+                                        sym(none_join(info_joins, other_known)),
+                                        trans(sym(known_joined), was_known),
+                                    );
+                                    kept = trans(set_back_other(chunks, i, info.k, j, differ), was_away);
+                                    .Out(le, agreed, kept, info = was)
+                                }
+                            }
+                        },
+                        function (j, known, a = a) {
+                            known_joined = ghost.map_lookup_join(
+                                info_joins,
+                                nat_key,
+                                map_singleton(nat_key, i, .Known(info)),
+                                infos,
+                                j,
+                            );
+                            .Filled(some, value = v) = join_some(
+                                info_joins,
+                                map_lookup(nat_key, map_singleton(nat_key, i, .Known(info)), j),
+                                known,
+                            );
+                            below = known_before(j, trans(known_joined, some), a = v);
+                            same = length_set_back(chunks, i, info.k);
+                            _
+                        },
+                        laid_set_back(laid, i, away),
+                    )
+                }
+            }
+        }
+    }
+};
+
+// The law of an arena's ghost state.
+book: Law(Pieces) = .Law(
+    pieces_join,
+    .Pieces(.Free, .Nothing, .Nothing),
+    Sound,
+    Moves,
+    _,
+    pieces_assoc,
+    pieces_comm,
+    pieces_unit,
+    function (from, to, rest, step, inv) {
+        match step {
+            .Carve(info, placed, wide, chunks = chunks) { carve_keeps(chunks, info, placed, wide, rest, inv) }
+            .Give(i, info, chunks = chunks) { give_keeps(chunks, i, info, rest, inv) }
+        }
+    },
+);
+
+// A slot whose fragment joins the authority validly is out, at the place the
+// fragment says.
+away_of = function (
+    chunks: List(Chunk),
+    i: Nat,
+    info: Info,
+    admitted: ghost.Admits(
+        book,
+        .Pieces(.Held(chunks), map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, 1)),
+    ),
+) -> Eq(chunk_at(chunks, i), .Some(value = .Away(info))) {
+    .Admits(rest, holds) = admitted;
+    away_in(chunks, i, rest, holds)
+};
+
+// The chunks of the authority, where one piece holds it.
+held_of = function (book_of: Variable(List(Chunk))) -> List(Chunk) {
+    match book_of {
+        .Held(chunks) { chunks }
+        .Free { .Nil }
+        .Clash { .Nil }
+    }
+};
+
+// The chunks of a sound state lie as the words do.
+laid_in = function (state: Pieces, holds: Sound(state)) -> Laid(held_of(state.book), 0) {
+    match state {
+        .Pieces(book_of, infos, parts) {
+            match book_of {
+                .Held(chunks) {
+                    .Fine(_, _, laid) = holds;
+                    laid
+                }
+                .Free { match holds { } }
+                .Clash { match holds { } }
+            }
+        }
+    }
+};
+
+// A slot a fragment holds a part of is out, at the place the fragment says,
+// in the chunks of the authority beside it.
+out_in = function (
+    i: Nat,
+    info: Info,
+    p: Part,
+    rest: Pieces,
+    holds: Sound(pieces_join(
+        .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, p)),
+        rest,
+    )),
+) -> Eq(
+    chunk_at(held_of(rest.book), i),
+    .Some(value = .Away(info)),
+) {
+    match rest {
+        .Pieces(book_rest, infos, parts) {
+            match book_rest {
+                .Free { match holds { } }
+                .Clash { match holds { } }
+                .Held(chunks) {
+                    .Fine(before, _, _) = holds;
+                    joined = ghost.map_lookup_join(part_joins, nat_key, map_singleton(nat_key, i, p), parts, i);
+                    one = ghost.map_lookup_singleton(nat_key, i, F = Part, value = p);
+                    .Filled(some, value = q) = join_some_left(part_joins, map_lookup(nat_key, parts, i), one);
+                    .Out(_, known, away, info = got) = before(trans(joined, some), i = i, q = q);
+                    known_joined = ghost.map_lookup_join(
+                        info_joins,
+                        nat_key,
+                        map_singleton(nat_key, i, .Known(info)),
+                        infos,
+                        i,
+                    );
+                    k1 = ghost.map_lookup_singleton(nat_key, i, F = Agreed(Info), value = .Known(info));
+                    step = cong_with(
+                        function (kept) { Option(Agreed(Info)) },
+                        function (kept) { Option(Agreed(Info)) },
+                        function (kept, x) { ghost.option_join(info_joins, x, kept) },
+                        map_lookup(nat_key, infos, i),
+                        k1,
+                    );
+                    met = trans(sym(step), trans(sym(known_joined), known));
+                    same = same_place(map_lookup(nat_key, infos, i), met);
+                    match same {
+                        .Refl { away }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// ---- The chunks in memory --------------------------------------------------
+// The words of the block before the top, chunk by chunk from `lo`, as the
+// list says. A chunk back holds the access to its words. A chunk out holds
+// what its cell leaves of them, the bytes after the cell, with the facts its
+// way back asks: its words are one at least, and aligned for words.
+
+Holds = tracked type (words: Nat, block: Ref(Array(u64, words)), chunks: List(Chunk), lo: Nat) {
+    End(at: Nat): Self(block, .Nil, at),
+    Back(
+        at: Nat,
+        k: Nat,
+        after: List(Chunk),
+        cells: Access(at_offset(block, at, count = k), [.Uninit; k]),
+        more: Self(block, after, add(at, k)),
+    ): Self(block, .Cons(.Back(k), after), at),
+    Away(
+        at: Nat,
+        k: Nat,
+        cell: Nat,
+        after: List(Chunk),
+        wide: Lt(0, k),
+        fits: Le(cell, size(Array(u64, k))),
+        aligned: Aligned(Array(u64, k), at_offset(block, at, count = k)),
+        slack: Access(
+            at_offset(bytes_of(at = at_offset(block, at, count = k)), cell, count = sub(size(Array(u64, k)), cell)),
+            [.Uninit; sub(size(Array(u64, k)), cell)],
+        ),
+        more: Self(block, after, add(at, k)),
+    ): Self(block, .Cons(.Away(.Info(at, k, cell)), after), at),
+};
+
+// A layout of words is whole where there is one word at least.
+words_whole = function (k: Nat, wide: Lt(0, k)) -> Eq(bytes.whole(layout(Array(u64, k))), .Yes) {
+    match k {
+        .Zero { absurd() }
+        .Succ(_) { .Refl }
+    }
+};
+
+// The cell at chunk `i` comes back: its bytes and the slack are its words
+// again, and the chunk is back.
+give_back = tracked function (
+    words: Nat,
+    block: 0 Ref(Array(u64, words)),
+    lo: Nat,
+    chunks: List(Chunk),
+    i: Nat,
+    info: Info,
+    away: Eq(chunk_at(chunks, i), .Some(value = .Away(info))),
+    front: Access(
+        at_offset(bytes_of(at = at_offset(block, info.lo, count = info.k)), 0, count = info.cell),
+        [.Uninit; info.cell],
+    ),
+    holds: Holds(block, chunks, lo),
+) -> (holds: Holds(block, set_back(chunks, i, info.k), lo)) {
+    match holds {
+        .End { match away { } }
+        .Back(k = k, after = after, more = later) {
+            match i {
+                .Zero { match away { } }
+                .Succ(j) {
+                    (holds = given) = self(lo = add(lo, k), chunks = after, i = j, info = info, away = away, holds = later);
+                    (holds = .Back(more = given))
+                }
+            }
+        }
+        .Away(k = k, cell = cell, after = after, wide = wide, fits = fits, aligned = aligned, slack = slack, more = later) {
+            match i {
+                .Zero {
+                    match away {
+                        .Refl {
+                            whole_bytes = replicate_split(
+                                .Uninit,
+                                fits,
+                                T = Content(Byte),
+                                count = size(Array(u64, k)),
+                                first = cell,
+                            );
+                            memory.mend(at = bytes_of(at = at_offset(block, lo, count = k)), k = cell, within = fits);
+                            at_bytes = aligned_bytes(at_offset(block, lo, count = k), aligned);
+                            bytes.as_uninit(
+                                raw = bytes_of(at = at_offset(block, lo, count = k)),
+                                T = Array(u64, k),
+                                whole = words_whole(k, wide),
+                                aligned = at_bytes,
+                            );
+                            back = value_at_bytes_of(at = at_offset(block, lo, count = k));
+                            memory.spread(at = at_offset(block, lo, count = k));
+                            (holds = .Back(more = later))
+                        }
+                    }
+                }
+                .Succ(j) {
+                    (holds = given) = self(lo = add(lo, k), chunks = after, i = j, info = info, away = away, holds = later);
+                    (holds = .Away(wide = wide, fits = fits, aligned = aligned, slack = slack, more = given))
+                }
+            }
+        }
+    }
+};
+
+// A chunk out at the end of the chunks, at `at`.
+extend = tracked function (
+    words: Nat,
+    block: 0 Ref(Array(u64, words)),
+    lo: Nat,
+    chunks: List(Chunk),
+    at: Nat,
+    k: Nat,
+    cell: Nat,
+    ends: Eq(at, add(lo, span(chunks))),
+    wide: Lt(0, k),
+    fits: Le(cell, size(Array(u64, k))),
+    aligned: Aligned(Array(u64, k), at_offset(block, at, count = k)),
+    slack: Access(
+        at_offset(bytes_of(at = at_offset(block, at, count = k)), cell, count = sub(size(Array(u64, k)), cell)),
+        [.Uninit; sub(size(Array(u64, k)), cell)],
+    ),
+    holds: Holds(block, chunks, lo),
+) -> (holds: Holds(block, snoc(chunks, .Away(.Info(at, k, cell))), lo)) {
+    match holds {
+        .End {
+            here: Eq(at, lo) = _;
+            match here {
+                .Refl {
+                    (holds = .Away(wide = wide, fits = fits, aligned = aligned, slack = slack, more = .End))
+                }
+            }
+        }
+        .Back(k = j, after = after, more = later) {
+            (holds = given) = self(
+                lo = add(lo, j),
+                chunks = after,
+                at = at,
+                k = k,
+                cell = cell,
+                wide = wide,
+                fits = fits,
+                aligned = aligned,
+                holds = later,
+            );
+            (holds = .Back(more = given))
+        }
+        .Away(k = j, cell = c, after = after, wide = w, fits = f, aligned = a, slack = s, more = later) {
+            (holds = given) = self(
+                lo = add(lo, j),
+                chunks = after,
+                at = at,
+                k = k,
+                cell = cell,
+                wide = wide,
+                fits = fits,
+                aligned = aligned,
+                holds = later,
+            );
+            (holds = .Away(wide = w, fits = f, aligned = a, slack = s, more = given))
+        }
+    }
+};
+
+// With no chunk out, every chunk is back: the words of all of them and of the
+// `m` words after them are one range, from `lo`.
+mend_all = tracked function (
+    words: Nat,
+    block: 0 Ref(Array(u64, words)),
+    lo: Nat,
+    chunks: List(Chunk),
+    at: Nat,
+    m: Nat,
+    n: Nat,
+    ends: Eq(at, add(lo, span(chunks))),
+    total: Eq(n, add(span(chunks), m)),
+    none: Eq(outs(chunks), 0),
+    holds: Holds(block, chunks, lo),
+    tail: Access(at_offset(block, at, count = m), [.Uninit; m]),
+) -> (all: Access(at_offset(block, lo, count = n), [.Uninit; n])) {
+    match holds {
+        .End {
+            here: Eq(at, lo) = _;
+            much: Eq(n, m) = _;
+            match here {
+                .Refl {
+                    match much {
+                        .Refl { (all = tail) }
+                    }
+                }
+            }
+        }
+        .Back(k = j, after = after, cells = mine, more = later) {
+            (all = rest) = self(
+                lo = add(lo, j),
+                chunks = after,
+                at = at,
+                m = m,
+                n = sub(n, j),
+                none = none,
+                holds = later,
+            );
+            whole_cells = replicate_split(.Uninit, _, T = Content(u64), count = n, first = j);
+            left_at = trans(
+                memory.offset_of_offset(block, lo, n, 0, j),
+                cong(function (x) { at_offset(block, x, count = j) }, _),
+            );
+            right_at = memory.offset_of_offset(block, lo, n, j, sub(n, j));
+            moved = cast(
+                value = mine,
+                Family = function (a: Ref(Array(u64, j))) -> tracked Type { Access(a, [.Uninit; j]) },
+                eq = sym(left_at),
+            );
+            moved_rest = cast(
+                value = rest,
+                Family = function (a: Ref(Array(u64, sub(n, j)))) -> tracked Type { Access(a, [.Uninit; sub(n, j)]) },
+                eq = sym(right_at),
+            );
+            (access = joined) = memory.mend(
+                at = at_offset(block, lo, count = n),
+                k = j,
+                left = moved,
+                right = moved_rest,
+            );
+            (all = joined)
+        }
+        .Away { match none { } }
+    }
+};
+
+// ---- A cell from words ----------------------------------------------------
+// The alignments an arena serves: those that divide a word.
+WordAlign = 0 type (a: Nat) {
+    One: Self(1),
+    Two: Self(2),
+    Four: Self(4),
+    Eight: Self(8),
+};
+
+aligned_cell = function (
+    T: 1 Type,
+    k: Nat,
+    range: Ref(Array(u64, k)),
+    words: Aligned(Array(u64, k), range),
+    fits: Le(size(T), size(Array(u64, k))),
+    divides: WordAlign(align(T)),
+) -> Aligned(T, at_offset(bytes_of(at = range), 0, count = size(T))) {
+    front = address_offset(bytes_of(at = range), 0, size(T), fits);
+    same: Eq(nat(address(at = bytes_of(at = range))), nat(address(at = range))) =
+        cong(function (x) { nat(x) }, bytes_of_address(range));
+    match divides {
+        .One { _ }
+        .Two { _ }
+        .Four { _ }
+        .Eight { _ }
+    }
+};
+
+// A cell of `T` from the front of a range of `k` words, and the bytes after
+// it, which the arena keeps.
+carve = tracked function (
+    T: 1 Type,
+    k: Nat,
+    range: Ref(Array(u64, k)),
+    fits: Le(size(T), size(Array(u64, k))),
+    whole: Eq(bytes.whole(layout(T)), .Yes),
+    divides: WordAlign(align(T)),
+    words: Access(range, [.Uninit; k]),
+) -> (
+    cell: Access(value_at(raw = at_offset(bytes_of(at = range), 0, count = size(T)), T = T), .Uninit),
+    slack: Access(
+        at_offset(bytes_of(at = range), size(T), count = sub(size(Array(u64, k)), size(T))),
+        [.Uninit; sub(size(Array(u64, k)), size(T))],
+    ),
+) {
+    (aligned = at_words) = memory.placed(at = range);
+    memory.gather(at = range);
+    (bytes = raw) = bytes.as_bytes(at = range);
+    (left = front, right = back) = memory.cut(at = bytes_of(at = range), k = size(T), within = fits);
+    at_front = aligned_cell(T, range, at_words, fits, divides);
+    (cell = made) = bytes.as_uninit(raw = at_offset(bytes_of(at = range), 0, count = size(T)), whole = whole, aligned = at_front);
+    spelled: Eq(bytes.content_bytes(.Uninit, T = Array(u64, k)), [.Uninit; size(Array(u64, k))]) = .Refl;
+    rest = drop_replicate(size(T), size(Array(u64, k)), .Uninit, T = Content(Byte));
+    (cell = made, slack = back)
+};
+
+
+// ---- What the arena asks of a type -----------------------------------------
+// A cell of `T` is carved from the front of words, so the arena asks that the
+// bytes of `T` give all of an empty cell (lang.md 3.5), that `T` has a size,
+// and that its alignment divides a word. One Bool on the layout, which a hole
+// computes on a closed `T`. A cell of no size is no cell of an array of
+// them: an array of cells of no size is not whole.
+
+// 1, 2, 4 or 8.
+divides_word = function (n: Nat) -> Bool {
+    match n {
+        .Zero { .No }
+        .Succ(a) {
+            match a {
+                .Zero { .Yes }
+                .Succ(b) {
+                    match b {
+                        .Zero { .Yes }
+                        .Succ(c) {
+                            match c {
+                                .Zero { .No }
+                                .Succ(d) {
+                                    match d {
+                                        .Zero { .Yes }
+                                        .Succ(e) {
+                                            match e {
+                                                .Zero { .No }
+                                                .Succ(f) {
+                                                    match f {
+                                                        .Zero { .No }
+                                                        .Succ(g) {
+                                                            match g {
+                                                                .Zero { .No }
+                                                                .Succ(h) {
+                                                                    match h {
+                                                                        .Zero { .Yes }
+                                                                        .Succ(_) { .No }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+above_zero = function (n: Nat) -> Bool {
+    match n {
+        .Zero { .No }
+        .Succ(_) { .Yes }
+    }
+};
+
+fits_word = function (T: Type) -> Bool {
+    bytes.both(bytes.whole(layout(T)), bytes.both(above_zero(size(T)), divides_word(align(T))))
+};
+
+Fits = function (T: Type) -> 0 Type { Eq(fits_word(T), .Yes) };
+
+divides_of = function (n: Nat, yes: Eq(divides_word(n), .Yes)) -> WordAlign(n) {
+    match n {
+        .Zero { match yes { } }
+        .Succ(a) {
+            match a {
+                .Zero { .One }
+                .Succ(b) {
+                    match b {
+                        .Zero { .Two }
+                        .Succ(c) {
+                            match c {
+                                .Zero { match yes { } }
+                                .Succ(d) {
+                                    match d {
+                                        .Zero { .Four }
+                                        .Succ(e) {
+                                            match e {
+                                                .Zero { match yes { } }
+                                                .Succ(f) {
+                                                    match f {
+                                                        .Zero { match yes { } }
+                                                        .Succ(g) {
+                                                            match g {
+                                                                .Zero { match yes { } }
+                                                                .Succ(h) {
+                                                                    match h {
+                                                                        .Zero { .Eight }
+                                                                        .Succ(_) { match yes { } }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+positive_of = function (n: Nat, yes: Eq(above_zero(n), .Yes)) -> Lt(0, n) {
+    match n {
+        .Zero { match yes { } }
+        .Succ(_) { _ }
+    }
+};
+
+// What `Fits` says, taken apart.
+Fitting = 0 type (T: Type) {
+    Fitting(
+        whole: Eq(bytes.whole(layout(T)), .Yes),
+        sized: Lt(0, size(T)),
+        divides: WordAlign(align(T)),
+    ),
+};
+
+fitting = function (T: Type, fits: Fits(T)) -> Fitting(T) {
+    (whole, rest) = bytes.both_yes(fits);
+    (sized, divides) = bytes.both_yes(rest);
+    .Fitting(whole, positive_of(size(T), sized), divides_of(divides))
+};
+
+// ---- What the counts say of the list ---------------------------------------
+
+span_snoc = function (chunks: List(Chunk), info: Info)
+    -> Eq(span(snoc(chunks, .Away(info))), add(span(chunks), info.k)) {
+    match chunks {
+        .Nil { _ }
+        .Cons(first, rest) {
+            inner = self(rest, info);
+            match first {
+                .Back(k) { _ }
+                .Away(i) { _ }
+            }
+        }
+    }
+};
+
+outs_snoc = function (chunks: List(Chunk), info: Info)
+    -> Eq(outs(snoc(chunks, .Away(info))), .Succ(outs(chunks))) {
+    match chunks {
+        .Nil { .Refl }
+        .Cons(first, rest) {
+            inner = self(rest, info);
+            match first {
+                .Back(k) { inner }
+                .Away(i) { _ }
+            }
+        }
+    }
+};
+
+// A chunk out at `i`, given back, leaves one chunk out less and the same
+// words.
+Given = 0 type (chunks: List(Chunk), i: Nat, k: Nat) {
+    Given(
+        fewer: Eq(.Succ(outs(set_back(chunks, i, k))), outs(chunks)),
+        same: Eq(span(set_back(chunks, i, k)), span(chunks)),
+    ),
+};
+
+given_back = function (chunks: List(Chunk), i: Nat, info: Info, away: Eq(chunk_at(chunks, i), .Some(value = .Away(info))))
+    -> Given(chunks, i, info.k) {
+    match chunks {
+        .Nil { match away { } }
+        .Cons(first, rest) {
+            match i {
+                .Zero {
+                    match away {
+                        .Refl { .Given(.Refl, _) }
+                    }
+                }
+                .Succ(j) {
+                    .Given(fewer, same) = self(away, chunks = rest, i = j, info = info);
+                    match first {
+                        .Back(k) { .Given(fewer, _) }
+                        .Away(o) { .Given(_, _) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// ---- The arena -------------------------------------------------------------
+
+// An instance: the name of its ghost state, and its block of `words` words.
+Id = 0 type {
+    Id(name: Name, words: Nat, block: Ref(Array(u64, words))),
+};
+
+// The state of an instance, what a program holds to reach it: the address of
+// the block, the top, how many cells are out and how many words there are,
+// each a word of the program, with the tokens beside them.
+State = type (inst: Id) {
+    State(
+        base: Ref(Array(u64, inst.words)),
+        top: u64,
+        out: u64,
+        size: u64,
+        at_block: Eq(base, inst.block),
+        sized: Eq(nat(size), inst.words),
+        chunks: List(Chunk),
+        spans: Eq(span(chunks), nat(top)),
+        counted: Eq(outs(chunks), nat(out)),
+        few: Le(nat(out), nat(top)),
+        below: Le(nat(top), inst.words),
+        holds: Holds(inst.block, chunks, 0),
+        tail: Access(
+            at_offset(inst.block, nat(top), count = sub(inst.words, nat(top))),
+            [.Uninit; sub(inst.words, nat(top))],
+        ),
+        alloc: Alloc(inst.block),
+        token: Token(book, inst.name, .Pieces(.Held(chunks), .Nothing, .Nothing)),
+    ),
+};
+
+// The cell of a chunk: the front of its words, at `T`.
+cell_of = 0 function (T: 1 Type, words: Nat, block: Ref(Array(u64, words)), info: Info) -> Ref(T) {
+    value_at(raw = at_offset(bytes_of(at = at_offset(block, info.lo, count = info.k)), 0, count = size(T)), T = T)
+};
+
+// The number of a cell is the block's and its place in words.
+cell_number = function (
+    T: 1 Type,
+    words: Nat,
+    block: Ref(Array(u64, words)),
+    info: Info,
+    inside: Le(add(info.lo, info.k), words),
+    fits: Le(size(T), size(Array(u64, info.k))),
+) -> Eq(nat(address(at = cell_of(block, info, T = T))), add(nat(address(at = block)), mul(info.lo, size(u64)))) {
+    range: 0 Ref(Array(u64, info.k)) = at_offset(block, info.lo, count = info.k);
+    raw: 0 Ref(Array(Byte, size(T))) = at_offset(bytes_of(at = range), 0, count = size(T));
+    cell_bytes = cong(function (x) { nat(x) }, bytes_of_address(value_at(raw, T = T)));
+    back = cong(function (r) { nat(address(at = r)) }, bytes.bytes_of_value_at(T, raw = raw));
+    front = address_offset(bytes_of(at = range), 0, size(T), fits);
+    bytes_at = cong(function (x) { nat(x) }, bytes_of_address(range));
+    words_at = address_offset(block, info.lo, info.k, inside);
+    _
+};
+
+// The right to give the cell at `at` back: its slot, the place agreed on, and
+// a part of it.
+Owned = tracked type (inst: Id, T: Type, at: Ref(T), part: Part) {
+    Owned(
+        i: Nat,
+        info: Info,
+        here: Eq(at, cell_of(inst.block, info, T = T)),
+        sized: Eq(info.cell, size(T)),
+        inside: Le(add(info.lo, info.k), inst.words),
+        fits: Le(size(T), size(Array(u64, info.k))),
+        piece: Token(
+            book,
+            inst.name,
+            .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, part)),
+        ),
+    ),
+};
+
+// No slot is out of an arena that carved nothing.
+nothing_out: Sound(.Pieces(.Held(.Nil), .Nothing, .Nothing)) = .Fine(
+    function (held, i = j, q = q) {
+        empty = ghost.map_lookup_empty(nat_key, j, F = Part);
+        absurd()
+    },
+    function (j, known, a = a) {
+        empty = ghost.map_lookup_empty(nat_key, j, F = Agreed(Info));
+        absurd()
+    },
+    .End,
+);
+
+// An arena of `count` words, from malloc.
+open = function (count: usize, heap: Heap) -> (heap, made: Option((inst: Id, arena: State(inst)))) {
+    .Some(value = (at = block, access = cells)) = memory.alloc_array(count, T = u64).made else {
+        .None { (made = .None) }
+    };
+    (name = name, token = token) = ghost.start(law = book, state = .Pieces(.Held(.Nil), .Nothing, .Nothing), holds = nothing_out);
+    tail = cast(
+        value = cells,
+        Family = function (a: Ref(Array(u64, nat(count)))) -> tracked Type { Access(a, [.Uninit; nat(count)]) },
+        eq = sym(memory.offset_whole(at = block)),
+    );
+    inst: Id = .Id(name, block);
+    arena: State(inst) = .State(
+        base = block,
+        top = 0,
+        out = 0,
+        size = count,
+        at_block = .Refl,
+        sized = .Refl,
+        chunks = .Nil,
+        spans = .Refl,
+        counted = .Refl,
+        holds = .End,
+        tail = tail,
+        token = token,
+    );
+    (made = .Some(value = (arena, inst = inst)))
+};
+
+// The arena given back to malloc, where no cell is out. Where one is, the
+// arena comes back as it was.
+close = function (inst: Id, arena: State(inst), heap: Heap) -> (heap, left: Result(Unit, State(inst))) {
+    .State(
+        base,
+        top,
+        out,
+        size,
+        at_block = at_block,
+        sized = sized,
+        chunks = chunks,
+        spans = spans,
+        counted = counted,
+        few = few,
+        below = below,
+        holds = holds,
+        tail = tail,
+        alloc = alloc,
+        token = token,
+    ) = arena;
+    match out == 0 {
+        .Yes(proof = empty) {
+            none = trans(counted, cong(function (x) { nat(x) }, empty));
+            (all = mended) = mend_all(
+                lo = 0,
+                chunks = chunks,
+                at = nat(top),
+                m = sub(inst.words, nat(top)),
+                n = inst.words,
+                ends = sym(spans),
+                none = none,
+                holds = holds,
+                tail = tail,
+            );
+            back = trans(memory.offset_whole(at = inst.block), sym(at_block));
+            cells = cast(
+                value = mended,
+                Family = function (a: Ref(Array(u64, inst.words))) -> tracked Type { Access(a, [.Uninit; inst.words]) },
+                eq = back,
+            );
+            held = cast(
+                value = alloc,
+                Family = function (a: Ref(Array(u64, inst.words))) -> tracked Type { Alloc(a) },
+                eq = sym(at_block),
+            );
+            ghost.forget(own = token);
+            memory.free_array(at = base, access = cells, alloc = held);
+            (left = .Ok(value = .Unit))
+        }
+        .No {
+            (
+                left = .Error(reason = .State(
+                    base,
+                    top,
+                    out,
+                    size,
+                    at_block = at_block,
+                    sized = sized,
+                    chunks = chunks,
+                    spans = spans,
+                    counted = counted,
+                    few = few,
+                    below = below,
+                    holds = holds,
+                    tail = tail,
+                    alloc = alloc,
+                    token = token,
+                )),
+            )
+        }
+    }
+};
+
+// The words of a cell of `n` bytes: `n` rounded up to words, and one at least.
+words_for = function (n: u64) -> (k: u64, wide: Lt(0, nat(k)), fits: Le(nat(n), size(Array(u64, nat(k))))) {
+    q = n / 8;
+    match n % 8 == 0 {
+        .Yes(proof = even) {
+            match q == 0 {
+                .Yes(proof = none) { (k = 1) }
+                .No(refutation = some) { (k = q) }
+            }
+        }
+        .No(refutation = odd) { (k = q + 1) }
+    }
+};
+
+// A range of bytes cast to another count is the range at that count.
+recount = function (
+    m: Nat,
+    whole: Ref(Array(Byte, m)),
+    s: Nat,
+    t: Nat,
+    same: Eq(s, t),
+    piece: Ref(Array(Byte, s)),
+    at: Eq(piece, at_offset(whole, 0, count = s)),
+) -> Eq(
+    cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(Byte, c)) }, eq = same),
+    at_offset(whole, 0, count = t),
+) {
+    match same {
+        .Refl { at }
+    }
+};
+
+// A cell of `U`, of `n` bytes, carved at the top, where its words are left.
+// Where they are not, the arena comes back as it was.
+carve_top = function (
+    U: 1 Type,
+    inst: Id,
+    state: State(inst),
+    n: u64,
+    bytes_n: Eq(nat(n), size(U)),
+    whole: Eq(bytes.whole(layout(U)), .Yes),
+    divides: WordAlign(align(U)),
+) -> (state, made: Option((at: Ref(U), access: Access(at, .Uninit), alloc: Owned(inst, at, 1)))) {
+    .State(
+        base,
+        top,
+        out,
+        size = limit,
+        at_block = at_block,
+        sized = sized,
+        chunks = chunks,
+        spans = spans,
+        counted = counted,
+        few = few,
+        below = below,
+        holds = holds,
+        tail = tail,
+        alloc = alloc,
+        token = token,
+    ) = state;
+    (k, wide = wide, fits = fits) = words_for(n);
+    room = limit - top;
+    match room < k {
+        .Yes {
+            (
+                state = .State(
+                    base,
+                    top,
+                    out,
+                    size = limit,
+                    at_block = at_block,
+                    sized = sized,
+                    chunks = chunks,
+                    spans = spans,
+                    counted = counted,
+                    few = few,
+                    below = below,
+                    holds = holds,
+                    tail = tail,
+                    alloc = alloc,
+                    token = token,
+                ),
+                made = .None,
+            )
+        }
+        .No(refutation = enough) {
+            (piece = range, same = sliced) = memory.slice(at = base, from = top, count = k);
+            (piece = front_bytes, same = cut_at) = memory.slice(at = bytes.bytes_of(at = range), from = 0, count = n);
+            at = bytes.value_at(
+                raw = cast(value = front_bytes, Family = function (c: Nat) -> Type { Ref(Array(Byte, c)) }, eq = bytes_n),
+                T = U,
+            );
+            info: Info = .Info(nat(top), nat(k), size(U));
+            on_block: Eq(range, at_offset(inst.block, nat(top), count = nat(k))) = trans(
+                sliced,
+                cong(function (b) { at_offset(b, nat(top), count = nat(k)) }, at_block),
+            );
+            here: Eq(at, cell_of(inst.block, info, T = U)) = cong(
+                function (r) { bytes.value_at(raw = r, T = U) },
+                recount(
+                    bytes.bytes_of(at = at_offset(inst.block, nat(top), count = nat(k))),
+                    bytes_n,
+                    trans(cut_at, cong(function (x) { at_offset(bytes.bytes_of(at = x), 0, count = nat(n)) }, on_block)),
+                ),
+            );
+            within: Le(nat(k), sub(inst.words, nat(top))) = _;
+            (left = front, right = back) = memory.cut(
+                at = at_offset(inst.block, nat(top), count = sub(inst.words, nat(top))),
+                k = nat(k),
+                within = within,
+                access = tail,
+            );
+            start: Eq(add(nat(top), 0), nat(top)) = _;
+            front_at = trans(
+                memory.offset_of_offset(inst.block, nat(top), sub(inst.words, nat(top)), 0, nat(k)),
+                cong(function (x) { at_offset(inst.block, x, count = nat(k)) }, start),
+            );
+            words = cast(
+                value = front,
+                Family = function (a: Ref(Array(u64, nat(k)))) -> tracked Type {
+                    Access(a, take(nat(k), [.Uninit; sub(inst.words, nat(top))], T = Content(u64)))
+                },
+                eq = front_at,
+            );
+            some = take_replicate(.Uninit, within, T = Content(u64));
+            (aligned = at_words) = memory.placed(at = at_offset(inst.block, nat(top), count = nat(k)));
+            sized_cell: Le(size(U), size(Array(u64, nat(k)))) = _;
+            (cell = made, slack = slack) = carve(
+                range = at_offset(inst.block, nat(top), count = nat(k)),
+                T = U,
+                fits = sized_cell,
+                whole = whole,
+                divides = divides,
+            );
+            (holds = grown) = extend(
+                lo = 0,
+                chunks = chunks,
+                at = nat(top),
+                k = nat(k),
+                cell = size(U),
+                ends = sym(spans),
+                wide = wide,
+                fits = sized_cell,
+                aligned = at_words,
+                slack = slack,
+                holds = holds,
+            );
+            (token = stepped) = ghost.step(law = book, by = .Carve(info, sym(spans), wide, chunks = chunks), token = token);
+            (left = kept, right = mine) = ghost.cut(
+                algebra = ghost.algebra(book),
+                a = .Pieces(.Held(snoc(chunks, .Away(info))), .Nothing, .Nothing),
+                b = .Pieces(
+                    .Free,
+                    map_singleton(nat_key, length(chunks), .Known(info)),
+                    map_singleton(nat_key, length(chunks), 1),
+                ),
+                own = stepped,
+            );
+            next = top + k;
+            more = out + 1;
+            past: Eq(add(sub(sub(inst.words, nat(top)), nat(k)), 0), sub(inst.words, nat(next))) = _;
+            rest_at = memory.offset_of_offset(
+                inst.block,
+                nat(top),
+                sub(inst.words, nat(top)),
+                nat(k),
+                sub(sub(inst.words, nat(top)), nat(k)),
+            );
+            moved: Eq(add(nat(top), nat(k)), nat(next)) = _;
+            left_words: Eq(sub(sub(inst.words, nat(top)), nat(k)), sub(inst.words, nat(next))) = _;
+            rest = cast(
+                value = back,
+                Family = function (a: Ref(Array(u64, sub(sub(inst.words, nat(top)), nat(k))))) -> tracked Type {
+                    Access(a, drop(nat(k), [.Uninit; sub(inst.words, nat(top))], T = Content(u64)))
+                },
+                eq = rest_at,
+            );
+            gone = drop_replicate(nat(k), sub(inst.words, nat(top)), .Uninit, T = Content(u64));
+            rest_at_next = cast(
+                value = rest,
+                Family = function (x: Nat) -> tracked Type {
+                    Access(
+                        at_offset(inst.block, x, count = sub(sub(inst.words, nat(top)), nat(k))),
+                        [.Uninit; sub(sub(inst.words, nat(top)), nat(k))],
+                    )
+                },
+                eq = moved,
+            );
+            new_tail = cast(
+                value = rest_at_next,
+                Family = function (c: Nat) -> tracked Type { Access(at_offset(inst.block, nat(next), count = c), [.Uninit; c]) },
+                eq = left_words,
+            );
+            grew = span_snoc(chunks, info);
+            counted_more = outs_snoc(chunks, info);
+            owned: Owned(inst, at, 1) = .Owned(
+                i = length(chunks),
+                info = info,
+                here = here,
+                sized = .Refl,
+                fits = sized_cell,
+                piece = mine,
+            );
+            cell = cast(
+                value = made,
+                Family = function (a: Ref(U)) -> tracked Type { Access(a, .Uninit) },
+                eq = sym(here),
+            );
+            (
+                state = .State(
+                    base,
+                    top = next,
+                    out = more,
+                    size = limit,
+                    at_block = at_block,
+                    sized = sized,
+                    chunks = snoc(chunks, .Away(info)),
+                    holds = grown,
+                    tail = new_tail,
+                    alloc = alloc,
+                    token = kept,
+                ),
+                made = .Some(value = (at, access = cell, alloc = owned)),
+            )
+        }
+    }
+};
+
+arena_alloc = function (T: 1 Type, inst: Id, state: State(inst), fits: Fits(T))
+    -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Owned(inst, at, 1)))) {
+    .Fitting(whole, _, divides) = fitting(fits, T = T);
+    (n, same = bytes_n) = memory.size_word(T = T);
+    carve_top(state, n, U = T, bytes_n = bytes_n, whole = whole, divides = divides)
+};
+
+arena_alloc_array = function (T: 1 Type, inst: Id, state: State(inst), count: usize, fits: Fits(T))
+    -> (
+        state,
+        made: Option((
+            at: Ref(Array(T, nat(count))),
+            access: Access(at, [.Uninit; nat(count)]),
+            alloc: Owned(inst, at, 1),
+        )),
+    ) {
+    .Fitting(whole, sized, divides) = fitting(fits, T = T);
+    (n = each, same = each_bytes) = memory.size_word(T = T);
+    .Ok(value = (product = n, same = times)) = mul_checked(a = count, b = each) else {
+        .Error { (state, made = .None) }
+    };
+    (state = after, made = got) = carve_top(
+        state,
+        n,
+        U = Array(T, nat(count)),
+        bytes_n = trans(times, cong(function (x) { mul(nat(count), x) }, each_bytes)),
+        whole = bytes.whole_array(layout(T), nat(count), whole, sized),
+        divides = divides,
+    );
+    .Some(value = (at = cells, access = empty, alloc = owned)) = got else {
+        .None { (state = after, made = .None) }
+    };
+    (access = spread) = memory.spread(at = cells, access = empty);
+    (state = after, made = .Some(value = (at = cells, access = spread, alloc = owned)))
+};
+
+// An arena never moves a cell: the caller takes a new one.
+arena_resize = function (
+    T: 1 Type,
+    n: Nat,
+    inst: Id,
+    state: State(inst),
+    at: Ref(Array(T, n)),
+    cells: 0 Array(T, n),
+    count: usize,
+    spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
+    access: Access(at, cells),
+    alloc: Owned(inst, at, 1),
+    fits: Fits(T),
+) -> (
+    state,
+    made: Result(
+        (
+            to: Ref(Array(T, nat(count))),
+            access: Access(to, append(take(nat(count), cells), [.Uninit; sub(nat(count), n)])),
+            alloc: Owned(inst, to, 1),
+        ),
+        (access: Access(at, cells), alloc: Owned(inst, at, 1)),
+    ),
+) {
+    (state, made = .Error(reason = (access = access, alloc = alloc)))
+};
+
+// A cell given back: its bytes are its words again, and one cell less is out.
+arena_free = function (T: 1 Type, inst: Id, state: State(inst), at: Ref(T), access: Access(at, .Uninit), alloc: Owned(inst, at, 1))
+    -> (state) {
+    .Owned(i = i, info = info, here = here, sized = sized_cell, piece = mine) = alloc;
+    .State(
+        base,
+        top,
+        out,
+        size = limit,
+        at_block = at_block,
+        sized = sized,
+        chunks = chunks,
+        spans = spans,
+        counted = counted,
+        few = few,
+        below = below,
+        holds = holds,
+        tail = tail,
+        alloc = block_alloc,
+        token = token,
+    ) = state;
+    (own = joined) = ghost.join(
+        algebra = ghost.algebra(book),
+        a = .Pieces(.Held(chunks), .Nothing, .Nothing),
+        b = .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, 1)),
+        left = token,
+        right = mine,
+    );
+    (own = checked, fact = admitted) = ghost.valid(
+        algebra = ghost.algebra(book),
+        value = .Pieces(.Held(chunks), map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, 1)),
+        own = joined,
+    );
+    away = away_of(i, admitted);
+    cell = cast(value = access, Family = function (a: Ref(T)) -> tracked Type { Access(a, .Uninit) }, eq = here);
+    front_at: 0 Ref(Array(Byte, size(T))) = at_offset(bytes_of(at = at_offset(inst.block, info.lo, count = info.k)), 0, count = size(T));
+    (bytes = raw) = bytes.as_bytes(at = value_at(raw = front_at, T = T), access = cell);
+    front = cast(
+        value = raw,
+        Family = function (a: Ref(Array(Byte, size(T)))) -> tracked Type { Access(a, [.Uninit; size(T)]) },
+        eq = bytes.bytes_of_value_at(T, raw = front_at),
+    );
+    front_cell = cast(
+        value = front,
+        Family = function (c: Nat) -> tracked Type {
+            Access(at_offset(bytes_of(at = at_offset(inst.block, info.lo, count = info.k)), 0, count = c), [.Uninit; c])
+        },
+        eq = sym(sized_cell),
+    );
+    (holds = back) = give_back(lo = 0, chunks = chunks, i = i, info = info, away = away, front = front_cell, holds = holds);
+    (token = given) = ghost.step(law = book, by = .Give(i, info, chunks = chunks), token = checked);
+    .Given(fewer, same) = given_back(away);
+    less = out - 1;
+    (
+        state = .State(
+            base,
+            top,
+            out = less,
+            size = limit,
+            at_block = at_block,
+            sized = sized,
+            chunks = set_back(chunks, i, info.k),
+            holds = back,
+            tail = tail,
+            alloc = block_alloc,
+            token = given,
+        ),
+    )
+};
+
+arena_free_array = function (
+    T: 1 Type,
+    n: Nat,
+    inst: Id,
+    state: State(inst),
+    at: Ref(Array(T, n)),
+    access: Access(at, [.Uninit; n]),
+    alloc: Owned(inst, at, 1),
+) -> (state) {
+    (access = whole) = memory.gather(at, access = access);
+    arena_free(state, at, T = Array(T, n), access = whole, alloc = alloc)
+};
+
+// Two parts of a slot are its fragment at their sum: the place agrees with
+// itself, and the parts add.
+pieces_of = function (i: Nat, info: Info, p: Part, q: Part)
+    -> Eq(
+        Pieces.Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, part_sum(p, q))),
+        pieces_join(
+            .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, p)),
+            .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, q)),
+        ),
+    ) {
+    itself: Eq(info, info) = .Refl;
+    known = trans(
+        ghost.map_join_singletons(info_joins, nat_key, i, .Known(info), .Known(info), _, _),
+        cong(function (x) { map_singleton(nat_key, i, x) }, ghost.agreed_same(info_eq, itself)),
+    );
+    parts = ghost.map_join_singletons(part_joins, nat_key, i, p, q, _, _);
+    trans(
+        cong(
+            function (x) { Pieces.Pieces(.Free, x, map_singleton(nat_key, i, part_sum(p, q))) },
+            sym(known),
+        ),
+        cong(
+            function (y) {
+                Pieces.Pieces(
+                    .Free,
+                    map_join(info_joins, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, .Known(info))),
+                    y,
+                )
+            },
+            sym(parts),
+        ),
+    )
+};
+
+arena_split = tracked function (inst: Id, T: Type, at: Ref(T), p: Part, q: Part, alloc: Owned(inst, at, part_sum(p, q)))
+    -> (left: Owned(inst, at, p), right: Owned(inst, at, q)) {
+    .Owned(i = i, info = info, here = here, sized = sized_cell, inside = inside, fits = fits, piece = mine) = alloc;
+    both = cast(
+        value = mine,
+        Family = function (x: Pieces) -> tracked Type { Token(book, inst.name, x) },
+        eq = pieces_of(i, info, p, q),
+    );
+    (left = one, right = two) = ghost.cut(
+        algebra = ghost.algebra(book),
+        a = .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, p)),
+        b = .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, q)),
+        own = both,
+    );
+    (
+        left = .Owned(i = i, info = info, here = here, sized = sized_cell, inside = inside, fits = fits, piece = one),
+        right = .Owned(i = i, info = info, here = here, sized = sized_cell, inside = inside, fits = fits, piece = two),
+    )
+};
+
+// Two parts of a cell's right are one right. Their slots are out at one
+// place, the cell's, so they are one slot.
+arena_join = tracked function (
+    inst: Id,
+    T: Type,
+    at: Ref(T),
+    p: Part,
+    q: Part,
+    left: Owned(inst, at, p),
+    right: Owned(inst, at, q),
+) -> (alloc: Owned(inst, at, part_sum(p, q))) {
+    .Owned(i = i, info = info, here = here, sized = sized_cell, inside = inside, fits = fits, piece = one) = left;
+    .Owned(i = j, info = other, here = there, inside = inside_other, fits = fits_other, piece = two) = right;
+    first: Pieces = .Pieces(.Free, map_singleton(nat_key, i, .Known(info)), map_singleton(nat_key, i, p));
+    second: Pieces = .Pieces(.Free, map_singleton(nat_key, j, .Known(other)), map_singleton(nat_key, j, q));
+    (own = both) = ghost.join(algebra = ghost.algebra(book), a = first, b = second, left = one, right = two);
+    (own = checked, fact = admitted) = ghost.valid(
+        algebra = ghost.algebra(book),
+        value = pieces_join(first, second),
+        own = both,
+    );
+    .Admits(rest, holds) = admitted;
+    from_first = cast(value = holds, Family = Sound, eq = pieces_assoc(first, second, rest));
+    swapped = trans(
+        cong(function (x) { pieces_join(x, rest) }, pieces_comm(first, second)),
+        pieces_assoc(second, first, rest),
+    );
+    from_second = cast(value = holds, Family = Sound, eq = swapped);
+    at_i = out_in(i, p, pieces_join(second, rest), from_first);
+    at_j = out_in(j, q, pieces_join(first, rest), from_second);
+    laid: Laid(held_of(rest.book), 0) = laid_in(pieces_join(pieces_join(first, second), rest), holds);
+    at_i_held: Eq(chunk_at(held_of(rest.book), i), .Some(value = .Away(info))) = at_i;
+    at_j_held: Eq(chunk_at(held_of(rest.book), j), .Some(value = .Away(other))) = at_j;
+    mine = cell_number(T, inst.block, info, inside, fits);
+    theirs = cell_number(T, inst.block, other, inside_other, fits_other);
+    met = cong(function (r) { nat(address(at = r)) }, trans(sym(here), there));
+    same: Eq(info.lo, other.lo) = _;
+    slot: Eq(i, j) = one_slot(laid, at_i_held, at_j_held, same);
+    match slot {
+        .Refl {
+            match trans(sym(at_i_held), at_j_held) {
+                .Refl {
+                    whole = cast(
+                        value = checked,
+                        Family = function (x: Pieces) -> tracked Type { Token(book, inst.name, x) },
+                        eq = sym(pieces_of(i, info, p, q)),
+                    );
+                    (alloc = .Owned(i = i, info = info, here = here, sized = sized_cell, inside = inside, fits = fits, piece = whole))
+                }
+            }
+        }
+    }
+};
+
+arena_leak = tracked function (inst: Id, T: Type, at: Ref(T), part: Part, alloc: Owned(inst, at, part)) {
+    .Owned(piece = mine) = alloc;
+    ghost.forget(own = mine);
+};
+
+// The block of the instance a type names where it names none: no words, at
+// a cell of its own.
+nowhere = memory.static(value = [], T = Array(u64, 0));
+
+arena: Allocator = .Allocator(
+    alloc = arena_alloc,
+    alloc_array = arena_alloc_array,
+    resize = arena_resize,
+    free = arena_free,
+    free_array = arena_free_array,
+    Instance = Id,
+    State = State,
+    Owned = Owned,
+    Fits = Fits,
+    split = arena_split,
+    join = arena_join,
+    leak = arena_leak,
+    home = function (here) { .Id(heap_instance, nowhere) },
+);
+
+main = function (host: Host) -> Exited {
+    open_heap();
+    .Some(value = (arena = opened, inst = place)) = open(count = 64).made else {
+        .None {
+            puts(text = "out of memory");
+            exit(status = 1)
+        }
+    };
+    (state = made_state, made = got) = vec.new(state = opened, cap = 0, T = u64, A = arena, inst = place);
+    .Some(value = numbers) = got else {
+        .None {
+            puts(text = "the arena is full");
+            exit(status = 1)
+        }
+    };
+    (state = once, room = grown) = vec.grow(state = made_state, vector = numbers.ref);
+    .Yes = grown else {
+        .No {
+            puts(text = "the arena is full");
+            exit(status = 1)
+        }
+    };
+    vec.push(vector = numbers.ref, item = 7);
+    (state = twice, room = again) = vec.grow(state = once, vector = numbers.ref);
+    .Yes = again else {
+        .No {
+            puts(text = "the arena is full");
+            exit(status = 1)
+        }
+    };
+    vec.push(vector = numbers.ref, item = 9);
+    (got = first) = vec.get(vector = numbers.ref, index = 0);
+    (got = second) = vec.get(vector = numbers.ref, index = 1);
+    match first + second == 16 {
+        .Yes { puts(text = "7 and 9 came back"); }
+        .No { puts(text = "the items are wrong"); }
+    };
+    vec.clear(vector = numbers.ref);
+    (state = emptied) = vec.free(state = twice, vector = numbers);
+    (left = closed) = close(arena = emptied, inst = place);
+    .Ok = closed else {
+        .Error {
+            puts(text = "a cell is still out");
+            exit(status = 1)
+        }
+    };
+    puts(text = "the arena is closed");
+    close_heap();
+    exit(status = 0)
+};

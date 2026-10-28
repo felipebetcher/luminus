@@ -1,0 +1,60 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "a Pair is 16 bytes"
+string s1 = "the size is wrong"
+string s2 = "aligned at 8"
+string s3 = "the alignment is wrong"
+string s4 = "three bytes are 3 bytes"
+string s5 = "the array is wrong"
+
+function main_dmain() -> () total {
+b0():
+    v0 = call main_dcells_d1()
+    v1 = const 8
+    v2 = const 3
+    v3 = const 16
+    v4 = compare eq i64 v0, v3 : Dec
+    switch v4 { Yes => b1, No => b2 }
+b1():
+    v5 = string s0
+    v6 = callsymbol puts(v5)
+    jump b3()
+b2():
+    v7 = string s1
+    v8 = callsymbol puts(v7)
+    jump b3()
+b3():
+    v9 = const 8
+    v10 = compare eq i64 v1, v9 : Dec
+    switch v10 { Yes => b4, No => b5 }
+b4():
+    v11 = string s2
+    v12 = callsymbol puts(v11)
+    jump b6()
+b5():
+    v13 = string s3
+    v14 = callsymbol puts(v13)
+    jump b6()
+b6():
+    v15 = const 3
+    v16 = compare eq i64 v2, v15 : Dec
+    switch v16 { Yes => b7, No => b8 }
+b7():
+    v17 = string s4
+    v18 = callsymbol puts(v17)
+    jump b9()
+b8():
+    v19 = string s5
+    v20 = callsymbol puts(v19)
+    jump b9()
+b9():
+    return
+}
+
+function main_dcells_d1() -> (i64) total {
+b0():
+    v0 = const 16
+    return v0
+}
+
+main = main_dmain

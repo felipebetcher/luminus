@@ -34,7 +34,9 @@ fn reached(cx: &mut Cx, types: &[TermId], ty: TermId) -> Vec<Reach> {
         &mut LevelGraph::new(),
         Locals::Types(&values),
         &value,
+        &[],
     ))
+    .0
 }
 
 /// The library a test needs: `Nat`, `depth`, a thread, `Bound` with `.At`,

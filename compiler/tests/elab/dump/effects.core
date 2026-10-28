@@ -2,12 +2,12 @@ extern Host : tracked Type
 extern Str : * Type
 extern puts : function (host: Host, text: Ref(Str), bytes: 0 Str, part: Part, read: Access(Str, text, Init(Str, bytes), part)) -> (host'1: Host, read'1: Access(Str, text, Init(Str, bytes), part))
 roles puts(host found, text named, bytes implicit, part implicit, read found)
-open_heap : tracked function (host: Host) -> (host'1: Host, heap: Heap)
+open_heap : tracked function (host: Host) -> (host'1: Host, heap: Heap(heap_instance))
 roles open_heap(host found)
-open_heap = function (host: Host) { (host, Heap); }
-close_heap : tracked function (host: Host, heap: Heap) -> (host'1: Host)
+open_heap = function (host: Host) { (host, Heap(heap_instance)); }
+close_heap : tracked function (host: Host, heap: Heap(heap_instance)) -> (host'1: Host)
 roles close_heap(host found, heap found)
-close_heap = function (host: Host, heap: Heap) { match heap as _ return (host'1: Host) { Heap with (_: 0 Eq(Heap, heap, Heap)) => (host), }; }
+close_heap = function (host: Host, heap: Heap(heap_instance)) { match heap as _ return (host'1: Host) { Heap with (_: 0 Eq(Heap(heap_instance), heap, Heap(heap_instance))) => (host), }; }
 extern Blocking : tracked Type
 Exited erased : Type
 Exited = Exited

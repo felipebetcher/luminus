@@ -107,7 +107,7 @@ use lus_core::signature::GlobalKind;
 use lus_core::term::Binder;
 use lus_core::value::{Elim, Env, Head, Value};
 
-use super::erase::{Field, Presence, is_type_or_family, open_fields};
+use super::erase::{Field, Presence, is_type_or_family, open_ctor_fields, open_fields};
 use super::facts::{LeafFact, power_of_two};
 use super::names::rewrite;
 use super::types::{TypeKeys, free_levels};
@@ -932,7 +932,14 @@ impl Leaves {
                 .ctor(ctor)
                 .ok_or(CoreError::BadId)?
                 .fields;
-            let fields = open_fields(ask.cx, ask.levels, fields, under_params.clone(), depth)?;
+            let fields = open_ctor_fields(
+                ask.cx,
+                ask.levels,
+                params_id,
+                fields,
+                under_params.clone(),
+                depth,
+            )?;
             check_type_fields(ask, &fields, depth)?;
             opened.push((ctor, fields));
         }

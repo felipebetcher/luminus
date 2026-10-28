@@ -89,7 +89,7 @@ use crate::quote::{QuoteMode, quote_at};
 use crate::signature::GlobalKind;
 use crate::strict;
 use crate::term::{Binder, CELL_FRAME, Form, SortClass, Term, Written};
-use crate::value::{Args, Closure, Env, FormValue, Former, Head, Lazy, Value};
+use crate::value::{Args, Closure, Elim, Env, FormValue, Former, Head, Lazy, Value};
 
 /// The name of a field the checker made, which the source never writes.
 const NO_NAME: Name = Name(0);
@@ -1145,6 +1145,17 @@ impl At<'_> {
             args.push(crate::part::computed(self.cx, scaled, self.rec)?);
             return applied(self.cx, former, args, self.rec).map(Some);
         }
+        // The token of an allocator has a part too, its last argument: the
+        // record's `split` and `join` are its moves (`lang.md` 4.7).
+        let lookup = |level: Lvl| self.locals.ty(level).cloned();
+        if let Some((head, mut args)) = allocator_token(self.cx, &lookup, ty, self.rec)? {
+            let Some(inner) = args.pop() else {
+                return Ok(None);
+            };
+            let scaled = applied(self.cx, part_of, vec![outer.clone(), inner], self.rec)?;
+            args.push(crate::part::computed(self.cx, scaled, self.rec)?);
+            return Ok(Some(head.with_args(args)));
+        }
         Ok(None)
     }
 
@@ -2057,4 +2068,77 @@ pub fn names_others(
 /// it at.
 pub fn is_frame(fields: &[u32]) -> bool {
     fields.first() == Some(&CELL_FRAME)
+}
+
+/// The place of the field `Owned` in the one constructor of `Allocator` of
+/// `memory.lus`: its fields are `Instance`, `State`, then `Owned` (`lang.md` 4.7).
+const OWNED: u32 = 2;
+
+/// A token of an allocator, `A.Owned(inst, T, at, part)` with `A` a variable
+/// whose type is `Allocator` of `memory.lus`: the variable with the
+/// projection, and the four arguments. Its part is its last argument, and the record's
+/// `split` and `join` split and join it, so a cut below part 1 gives it at
+/// its part scaled, as it gives an `Alloc` (`lang.md` 2.10, 3.7, 4.7).
+///
+/// # Cost
+///
+/// One `force_at` of `ty`, and where it is a variable projected and
+/// applied, one `force_at` of the type of that variable.
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::allocator_token` checks this again: the token of an
+/// allocator has a part (`lang.md` 4.7).
+///
+/// # Called by
+///
+/// `crate::check::tokens::At::scaled`, `crate::check::nosize::Parts::leaf`.
+pub(crate) fn allocator_token(
+    cx: &Cx,
+    type_of: &dyn Fn(Lvl) -> Option<Value>,
+    ty: &Value,
+    rec: u32,
+) -> Result<Option<(OwnedHead, Vec<Value>)>, CoreError> {
+    let Some(allocator) = cx.signature().builtins().type_con(Known::MemoryAllocator) else {
+        return Ok(None);
+    };
+    let Value::Rigid(Head::Var(level), spine) = force_at(cx, ty.clone(), rec)? else {
+        return Ok(None);
+    };
+    let [Elim::Proj(field, name), Elim::App(args)] = spine.as_slice() else {
+        return Ok(None);
+    };
+    if *field != OWNED || args.len() != 4 {
+        return Ok(None);
+    }
+    let Some(record) = type_of(level) else {
+        return Ok(None);
+    };
+    match force_at(cx, record, rec)? {
+        Value::TypeCon(id, _) if id == allocator => Ok(Some((
+            OwnedHead {
+                level,
+                field: *field,
+                name: *name,
+            },
+            args.to_vec(),
+        ))),
+        _ => Ok(None),
+    }
+}
+
+/// The head of a token of an allocator: the variable of the record and the
+/// projection to its `Owned`.
+pub(crate) struct OwnedHead {
+    level: Lvl,
+    field: u32,
+    name: Name,
+}
+
+impl OwnedHead {
+    /// The token at these arguments.
+    fn with_args(&self, args: Vec<Value>) -> Value {
+        let spine = vec![Elim::Proj(self.field, self.name), Elim::App(Rc::from(args))];
+        Value::Rigid(Head::Var(self.level), spine.into())
+    }
 }

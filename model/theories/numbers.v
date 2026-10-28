@@ -1,5 +1,6 @@
 (** The number of an address: [address], [with_address], [expose],
-    [from_exposed], [==] on two addresses, and [placed].
+    [from_exposed], [==] on two addresses, and [placed]; and the size and
+    the alignment of a type as words, [size_word] and [align_word].
 
     On the machine the blocks are placed at numbers by a function fixed
     once, [place]. The number of an address is the number of the first cell
@@ -37,6 +38,26 @@ Section numbers.
   Proof.
     iIntros "H". vlwp_pure (UnOp _ _). by iApply (vlwp_value _ _ _ (LitV _)).
   Qed.
+
+  (** [size_word] and [align_word]: the size and the alignment of [T] as a
+      word. The backend writes each as a constant of the instance, read off
+      the table of layouts, which is no step of the machine: the word is the
+      number. It refuses a type whose size does not fit in 64 bits, so that
+      bound is no premise of the program. *)
+  Lemma size_word_spec tid E T Φ :
+    (Z.of_nat (ty_size T) < 2 ^ 64)%Z →
+    Φ #(Z.of_nat (ty_size T)) ⊢ vlwp tid E #(Z.of_nat (ty_size T)) Φ.
+  Proof. iIntros (_) "H". iApply (vlwp_value _ _ _ (LitV _)). iExact "H". Qed.
+
+  Lemma align_word_spec tid E T Φ :
+    Φ #(Z.of_nat (ty_align T)) ⊢ vlwp tid E #(Z.of_nat (ty_align T)) Φ.
+  Proof. iIntros "H". iApply (vlwp_value _ _ _ (LitV _)). iExact "H". Qed.
+
+  (** [address_offset]: the range that starts at the cell [from] of an
+      array is [from] cells after the array, at any count. *)
+  Lemma address_offset T l from :
+    addr (at_offset T l from) = (addr l + Z.of_nat (from * ty_size T))%Z.
+  Proof. by rewrite /at_offset addr_shift. Qed.
 
   (** [with_address]: the address of the same allocation whose number is
       [a]. The signature asks that [a] is not zero. The premise is not

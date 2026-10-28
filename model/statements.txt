@@ -103,12 +103,15 @@ invariants/weak.v vlwp_rel_revert_view_at 5eff7c84b8eb0110
 layout.v Array 9bef54eb80cc6100
 layout.v pieces a6c5e3219146e316
 machine.v copy_spec ceacd6f053ffd020
+numbers.v address_offset 478ba490fa5c556a
 numbers.v address_spec 57dc20b8d26660de
+numbers.v align_word_spec ea2fec8fb58d8404
 numbers.v eq_ref_spec b4f6a621cee6d2d4
 numbers.v expose_spec 6bf1e5e9a4a03707
 numbers.v from_exposed_spec 6de6c10d07109181
 numbers.v numbers_apart 3f7b04f0c530699f
 numbers.v placed dd1ec02e6bad43ab
+numbers.v size_word_spec b442de4ff79d4553
 numbers.v with_address_address 67c74e43ec7b86af
 numbers.v with_address_spec f490e04051bb29dd
 numbers.v with_address_with_address 478a05251b98c6d9
@@ -183,6 +186,8 @@ threads/spawn.v spawn_spec e753be09fce8e788
 types.v at_cell a1d50719e943ceb6
 types.v at_offset 7d25d8425e9e2cc6
 types.v join_part 016796f3901d0b89
+types.v ty_align 9c36e69b6a7a8dd4
+types.v ty_size 9c36e69b6a7a8dd4
 widths.v add_carry_spec 31ffb91ae6606fa6
 widths.v add_checked_spec c074d4dd9b8e5449
 widths.v add_exact_spec ef2e169aba3df86c

@@ -736,7 +736,9 @@ fn prove_depth<S: Terms>(
     let Some((content, level)) = depth::goal_on_depth(kernel, goal)? else {
         return Err(refused);
     };
-    let mut bounds = depth::reaches(kernel, &scope.cx, &content)?;
+    // The facts on a depth among those the hole holds bound what nothing
+    // computes (`lang.md` 3.6).
+    let mut bounds = depth::reaches(kernel, &scope.cx, &content, &scope.known)?;
     if bounds.is_empty() {
         let zero = Value::new(ValueKind::Nat(BigUint::ZERO));
         bounds.push((scope.cx.clone(), zero));
@@ -2759,7 +2761,9 @@ impl Translation {
         let Some(depth) = kernel.signature.builtins().global(Known::PreludeDepth) else {
             return self.atom(kernel, value);
         };
-        let reached = depth::reaches(kernel, &self.cx, of)?;
+        // Where `depth(P)` stands in a goal it is computed from `P` alone, as
+        // the core reads it.
+        let reached = depth::reaches(kernel, &self.cx, of, &[])?;
         let mut bounds = Vec::with_capacity(reached.len());
         for (cx, bound) in reached {
             let normal = whnf(kernel, &bound)?;
