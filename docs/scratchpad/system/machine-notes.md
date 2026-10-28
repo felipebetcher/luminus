@@ -637,3 +637,72 @@ the tokens as any call does, and builds `.Future(state = (args), pending =
 with no bytes, so a future left on the floor is the usage error of a token
 (LUS4001); `await` and a driver take it, and taking the future apart,
 `.Pending = p;`, ends it.
+
+## Step 3, the design
+
+- **The slot.** The child's cell is `F.Cell(Later, args, first)`: its type
+  names the child's arguments and first state, which are values of the
+  parent's run. `TaskCell` has no parameter for the arguments, so a slot is a
+  former of its own in `driver.lus` that leaves both out:
+  `Slot = type (F: Machine, Later, args: 0 F.Args, first: 0 F.State(Later,
+  args)) { Slot(cell: F.Cell(Later, args, first)) }`. A cell of
+  `Slot(F = F, Later = Later)` holds a child at any arguments.
+- **The record of slots.** `name#Children(Later, args)` is a generated
+  record with one field `c#k` per `await` on a future, each a
+  `Slot(F = F_k, Later = Later)`, `F_k` read off the type of the future
+  (`args.F` where the future's machine is a parameter). No overlap.
+- **What the task holds of its slots, `name#Kids(Later, args, at,
+  state)`.** At a state that awaits no child: `Access(at, .Uninit)`. At the
+  state of `await` number `k` on a future, with the child's arguments `a`,
+  first state `f` and current state `s` kept erased in the parent's state:
+  the tokens the cut leaves, in order: the shell of the record of slots, the
+  empty access to each other slot, the shell of the slot at `Slot(F_k,
+  Later, a, f)`, the shell of the child's cell at `F_k.Cell(Later, a, f)`,
+  `Access(state, .Init(s))`, `Access(result, .Uninit)`, the bell's access,
+  and `F_k.Kids(Later, a, at.c#k.cell.children.ref, s)`. A tuple of tokens,
+  found field by field as `CellAfter` is.
+- **The state.** The frame of `await` number `k` on a future keeps erased
+  the child's `a`, `f`, `s`; `name#Asks` there is `F_k.Asks(a, s, Later =
+  Later)`.
+- **The step at that state.** Calls `F_k.step(...)` on `at.c#k.cell` with
+  its fields' accesses and the parent's `got`, which is a wake for
+  `F_k.Asks(a, s)`. On `.Wait(want)` it hands `want` up and the parent's
+  next state keeps `s := after`. On `.Done` it reads the result, moves the
+  child's fields out, takes the slot back to the some-type (the empty-cell
+  move), mends the record of slots to `.Uninit`, and runs the code after the
+  `await` with the result. The child's state is never copied into the
+  parent's frame: it is in the slot.
+- **The start of a child.** At `await fut` the parent takes `fut` apart
+  (`.Pending = p`), takes the empty slot at `Slot(F, Later, a, F.start(a))`,
+  writes the child's state and bell, and steps the child once at once, so
+  the parent stops only where the child asks something.
+- **The plain function.** `await fut` there is a call of one more given
+  function, `child#`, generic in the machine: it takes the future and gives
+  `F.Output(fut.state)` and the tokens that `Output` names, so the body is
+  checked as any body and the scope is noted at the marker, as for a request.
+
+## Step 2, as built (5d49a96e)
+
+- `TaskCell(S, T, first, C = NoChildren)` with the last field `children: C`;
+  `NoChildren = * type { NoChildren }`. The default checks, so
+  `TaskCell(T, first)` still means a task with no child.
+- `StepOf(Block, T, first, Asks, Kids, C = ...)` and `CellAfter(Asks,
+  Kids, at, next, after)`: `Kids` by position, `C` found or named. The step
+  takes `kids: Kids(at.children.ref, state)`; `.Wait` leaves `kids:
+  Kids(at.children.ref, after)`, `.Done` leaves `Access(at.children.ref,
+  .Uninit)`.
+- `spawn` and `park` take two facts the checker fills, `slots: NoMask(C)`
+  and `holds: function (at, state) -> NoMask(Kids(at, state))`: a parked
+  task is stored on a thread, and LUS4025 asks it of what is stored.
+- `Running`, `Task`, `Finished`, `Worker`, `Job` carry `Kids`; `Task`
+  defaults it to the empty access. `finish`, `reap`, `claim` give back
+  `Access(at.children.ref, .Uninit)`.
+- A disagreement found on the way, for the disagreements session: with
+  `Kids: 0 function (at: Ref(C), state: S) -> tracked Type` hidden in
+  `Worker.Unstarted`, the checker accepts and the kernel refuses
+  `CellAfter`, `StepOf`, `Driver` and `spawn` with LUS7001 "a class written
+  on a type does not fit the type". Without the `0`, LUS2006, a cycle of
+  universe levels.
+- `ad6cdd3e`: a field of no byte, `children: NoChildren`, moved out at run
+  time was LUS9003 "the address of a field with no cell" in the backend. Its
+  address is now the record's. Fixture `build/a_field_of_no_byte_is_moved_out`.
