@@ -901,6 +901,24 @@ fn the_roots_are_kept_by_name_in_the_order_they_were_given() {
     );
 }
 
+/// The module `std.target` that a run writes for this machine under the
+/// library at `library`, as the command writes it (`lang.md` 6): no
+/// directory holds it, so a test that reads the library from the disk gives
+/// it over the disk.
+pub(crate) fn target_over_disk(library: &str) -> crate::files::Overlay<'static> {
+    let machine = match cfg!(target_arch = "aarch64") {
+        true => "Arm64Apple",
+        false => "X86_64Linux",
+    };
+    crate::files::Overlay {
+        below: &DiskFiles,
+        path: format!("{library}/target.lus"),
+        text: format!(
+            "pub Target = * type {{ pub Arm64Apple, pub X86_64Linux }};\n\npub target: Target = .{machine};\n"
+        ),
+    }
+}
+
 #[test]
 fn the_library_of_the_repository_is_read_from_the_disk() {
     let root = lus_testkit::repo_root();
@@ -910,7 +928,8 @@ fn the_library_of_the_repository_is_read_from_the_disk() {
         ("std".to_string(), library.clone()),
         ("examples".to_string(), examples.clone()),
     ];
-    let session = load(&DiskFiles, &roots, &[library, examples]);
+    let files = target_over_disk(&library);
+    let session = load(&files, &roots, &[library, examples]);
     assert!(
         session.input_errors().is_empty(),
         "{:?}",
@@ -925,7 +944,7 @@ fn the_library_of_the_repository_is_read_from_the_disk() {
             .map(|diag| (diag.code.to_string(), session.sources.path(diag.loc.file)))
             .collect::<Vec<_>>()
     );
-    assert_eq!(session.modules().len(), 40, "{:?}", names(&session));
+    assert_eq!(session.modules().len(), 45, "{:?}", names(&session));
     assert_eq!(names(&session).first().copied(), Some("std.prelude"));
     assert_eq!(names(&session).get(1).copied(), Some("std.machine"));
     assert!(
