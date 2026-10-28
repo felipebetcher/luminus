@@ -1903,6 +1903,7 @@ fn field_type<S: Terms>(
             };
             if !is_cell_type(kernel, &read, number, cell_ty)?
                 && !at_some_values(kernel, &read, number, cell_ty)?
+                && !full_cell(kernel, &read, number, cell_ty)?
             {
                 return Err(kernel.refuse(at, Why::Mismatch));
             }
@@ -1957,6 +1958,46 @@ fn at_some_values<S: Terms>(
     conv(kernel, depth, &at_values, cell_ty)
 }
 
+/// True when the cell of field `number` is of a some-type and `cell_ty` is
+/// its full type at some values of what it leaves out (`lang.md` 2.10): the
+/// address of the field at the full type an empty cell of it was taken to,
+/// or a view states. Read as [`full_address`] reads it.
+fn full_cell<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    read: &Record,
+    number: usize,
+    cell_ty: &Value,
+) -> Result<bool, Refusal> {
+    let (Some((_, field_ty)), Some(mentioned)) = (read.vars.get(number), read.mentions.get(number))
+    else {
+        return Ok(false);
+    };
+    if !mentioned.is_empty() {
+        return Ok(false);
+    }
+    let pointed = whnf(kernel, field_ty)?;
+    let ValueKind::TupleTy(telescope, None) = pointed.kind() else {
+        return Ok(false);
+    };
+    let telescope = telescope.clone();
+    let list = binders(kernel, &telescope, Origin::CHECKER)?;
+    let Some((last, left)) = some_type(kernel, &telescope, &list) else {
+        return Ok(false);
+    };
+    let (last, count_left) = (last.clone(), left.len());
+    let depth = read.depth();
+    let vars = fresh(depth, count_left);
+    let value_ty = binder_type(kernel, &telescope, &last, &vars)?;
+    let erased: BTreeSet<Lvl> = vars.iter().filter_map(level_of).collect();
+    let under = Lvl(depth.0.saturating_add(count(count_left)));
+    let mut values = BTreeMap::new();
+    if !bind_erased(kernel, under, &value_ty, cell_ty, &erased, &mut values)? {
+        return Ok(false);
+    }
+    let at_values = eval::substitute(kernel, &value_ty, &values)?;
+    conv(kernel, under, &at_values, cell_ty)
+}
+
 /// Binds the variables of `vars` in `pattern` so that it is `target`, read
 /// first-order: a variable of `vars` takes what stands at its place, the
 /// same head on both sides is read argument by argument, and anything else
@@ -1999,8 +2040,30 @@ fn bind_erased<S: Terms>(
         }
         return Ok(true);
     }
-    let pattern = eval::substitute(kernel, pattern, out)?;
-    conv(kernel, depth, &pattern, target)
+    let put = eval::substitute(kernel, pattern, out)?;
+    if conv(kernel, depth, &put, target)? {
+        return Ok(true);
+    }
+    // The two may meet only once a definition is unfolded on one side.
+    let (opened, reached) = (whnf(kernel, pattern)?, whnf(kernel, target)?);
+    let moved = !std::ptr::eq(opened.kind(), pattern.kind())
+        || !std::ptr::eq(reached.kind(), target.kind());
+    if moved && same_head(&opened, &reached) {
+        return bind_erased(kernel, depth, &opened, &reached, vars, out);
+    }
+    Ok(false)
+}
+
+/// Whether two values have one head that [`bind_erased`] reads argument by
+/// argument.
+fn same_head(one: &Value, other: &Value) -> bool {
+    match (one.kind(), other.kind()) {
+        (ValueKind::Global(a, _), ValueKind::Global(b, _)) => a == b,
+        (ValueKind::Var(a, _), ValueKind::Var(b, _)) => a == b,
+        (ValueKind::TypeCon(a, _), ValueKind::TypeCon(b, _)) => a == b,
+        (ValueKind::Ctor(a, _), ValueKind::Ctor(b, _)) => a == b,
+        _ => false,
+    }
 }
 
 /// The arguments of two spines side by side, where both are calls of the

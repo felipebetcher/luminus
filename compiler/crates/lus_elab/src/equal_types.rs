@@ -722,6 +722,26 @@ pub fn is_known(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
 /// neither a `type`, a declared former, nor a stuck call of one. A tuple type
 /// and a function type are compared as they are (`lang.md` 3.4).
 fn applied(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
+    let found = applied_forced(ctx, ty)?;
+    if found.is_some() {
+        return Ok(found);
+    }
+    // A call of a defined former whose body is stuck, on a `match` of an
+    // argument: the call is the former at its arguments (`lang.md` 3.4).
+    if let Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) = ty
+        && ends_in_a_type(ctx, *id)
+        && let [Elim::App(args)] = spine.as_slice()
+    {
+        return Ok(Some(Applied {
+            former: Former::Declared(*id),
+            args: args.to_vec(),
+        }));
+    }
+    Ok(None)
+}
+
+/// [`applied`] of the type forced.
+fn applied_forced(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
     Ok(match ctx.force(ty)? {
         Value::TypeCon(id, args) => Some(Applied {
             former: Former::Inductive(id),

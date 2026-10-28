@@ -401,6 +401,53 @@ pub Machine = * type {
     ),
 };
 
+// One step of a child task in its parent's slot: the step called as a driver
+// calls it, with what woke the parent, which is what woke the child (lang.md
+// 2.5). The parent runs the child's machine inside its own: nothing is
+// copied, and the child's state stays in its cell.
+pub step_child = function (
+    Block: function (thread: ThreadId) -> tracked Type,
+    Later: function (kept: 0 Leaf) -> Type,
+    S: Type,
+    T: function (state: S) -> Type,
+    first: 0 S,
+    Asks: 0 function (state: S) -> Option(Request(Later)),
+    C: Type,
+    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    step: StepOf(Block, T, first, Asks, Kids, C = C),
+    at: Ref(TaskCell(T, first, C)),
+    state: 0 S,
+    cell: Access(at.state.ref, .Init(state)),
+    slot: Access(at.result.ref, .Uninit),
+    kids: Kids(at.children.ref, state),
+    got: Wake(Asks(state)),
+    thread: ThreadId,
+    host: Host,
+    root: Mask(thread, .Top),
+    may: Block(thread),
+) -> Result(
+    (
+        host: Host,
+        next: Step(Later),
+        after: 0 S,
+        cell: CellAfter(Asks, Kids, at, next, after),
+        root: Mask(thread, .Top),
+        may: Block(thread),
+    ),
+    Exited,
+) {
+    step(at, got, state = state)
+};
+
+// The slot of a child task in its parent's cell: the child's cell at the
+// arguments it started with and its first state, both erased. A cell of
+// `Slot(F = F, Later = Later)` holds a child at any arguments, and an empty
+// one is taken at the arguments and first state of the child started in it
+// (lang.md 2.3, 2.10).
+pub Slot = type (F: Machine, Later: function (kept: 0 Leaf) -> 1 Type, args: 0 F.Args, first: 0 F.State(Later, args)) {
+    pub Slot(cell: F.Cell(Later, args, first)),
+};
+
 // A call of an async function builds its future and runs nothing: the
 // arguments, and the token that says nothing ran (lang.md 2.5). `first` is the
 // arguments the future holds, found from the value. `Pending` has no bytes and

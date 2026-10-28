@@ -2042,7 +2042,16 @@ pub fn unused(ctx: &mut Ctx) -> Elab<Vec<Unused>> {
 
 /// A request that no call makes: a token of this type, asked where the
 /// elaboration stands.
-fn request_here(
+///
+/// # Cost
+///
+/// One fresh unknown of the type, and a copy of `open`.
+///
+/// # Called by
+///
+/// The requests of this module, and `crate::memory::view`, which asks the
+/// moves for the empty access at an address.
+pub(crate) fn request_here(
     ctx: &mut Ctx,
     name: &str,
     ty: &Value,

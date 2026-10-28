@@ -2792,6 +2792,12 @@ checker does both, where a field or the whole is asked (section 4.6):
   are emptied. After that, a read through an address viewed before finds an
   empty cell, and a write through it takes the empty cell at the type the
   view states.
+- In a type, where it stands erased, the address of a cell of a some-type,
+  and of a field of it whose type names its erased fields, is an address of
+  the full type at any values that the type it stands in names: the type of
+  a token at that cell, `Access(at.slot.cell.state.ref, .Init(s), T =
+  F.State(Later, args))`, names it so. An address grants nothing; the token
+  says which type the cell has, and only a move or a view makes one.
 - `Shell(at, content, part)` is what is left of the access to the record at
   `at` when its fields are taken: its erased fields and its padding. `content`
   is the content the record had where it was cut. It is a token of
