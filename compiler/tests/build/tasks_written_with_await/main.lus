@@ -97,14 +97,17 @@ spawn_on_inline = function (
     may: Blocking,
     host: Host,
     held: Objective(F.Args),
-    cell: Ref(TaskCell(function (state) { F.Output(args) }, first)),
+    cell: Ref(TaskCell(function (state) { F.Output(args) }, first, F.Children(Kept, args))),
     state: Access(cell.state.ref, .Init(first)),
     slot: Access(cell.result.ref, .Uninit),
+    kids: F.Kids(Kept, args, cell.children.ref, first),
     word: Access(cell.ended.ref, .Bell(count = 0, waiter = 0)),
     fresh: Eq(F.Asks(args, first, Later = Kept), .None),
     plain: NoMask(F.State(Kept, args)),
     objective: Objective(F.State(Kept, args)),
     gives: NoMask(F.Output(args)),
+    slots: NoMask(F.Children(Kept, args)),
+    holds: function (at: Ref(F.Children(Kept, args)), state: F.State(Kept, args)) -> NoMask(F.Kids(Kept, args, at, state)),
 ) -> Result(
     (
         rt: Instance(inline, inst, thread),
@@ -112,7 +115,7 @@ spawn_on_inline = function (
         root: Mask(thread, .Top),
         may: Blocking,
         host: Host,
-        task: Task(inline, inst, cell),
+        task: Task(inline, inst, cell, function (at, state) { F.Kids(Kept, args, at, state) }),
     ),
     Exited,
 ) {
@@ -123,10 +126,13 @@ spawn_on_inline = function (
         step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, first = first),
         D = inline,
         Asks = function (state) { F.Asks(args, state, Later = Kept) },
+        Kids = function (at, state) { F.Kids(Kept, args, at, state) },
         fresh = fresh,
         plain = plain,
         objective = objective,
         gives = gives,
+        slots = slots,
+        holds = holds,
     )
 };
 

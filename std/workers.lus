@@ -35,31 +35,35 @@ pub Block = function (thread: ThreadId) -> tracked Type { Blocking };
 pub Waiting = type (inst: Name, n: Nat, want: Request(Kept)) { Waiting(held: Request(Kept)): Self(inst, n, held) };
 
 // What a worker is given: the cell of the task, what its state and its slot
-// hold, the Ring of its bell, the request it asked, and its step.
+// hold, what it holds of its children's slots, the Ring of its bell, the
+// request it asked, and its step.
 pub Job = type (S: Type, T: function (state: S) -> Type, first: 0 S, Asks: 0 function (state: S) -> Option(Request(Kept)),
-                cell: Ref(TaskCell(T, first))) {
+                C: Type, Kids: function (at: Ref(C), state: S) -> tracked Type, cell: Ref(TaskCell(T, first, C))) {
     pub Job(
-        at: Ref(TaskCell(T, first)),
+        at: Ref(TaskCell(T, first, C)),
         current: 0 S,
         state: Access(at.state.ref, .Init(current)),
         slot: Access(at.result.ref, .Uninit),
+        kids: Kids(at.children.ref, current),
         ring: Ring(at.ended.ref),
         want: Request(Kept),
         asks: Eq(Asks(current), .Some(value = want)),
-        step: StepOf(Block, T, first, Asks),
-    ): Self(Asks, at),
+        step: StepOf(Block, T, first, Asks, Kids),
+    ): Self(Asks, Kids, at),
 };
 
-// What a worker gives back: the result in the slot, the state gone, and the
-// Ring; or the stop of the program. `ended` is one byte, since the result of
-// a thread is held in its block, and a result of no size has no place there.
-pub Done = function (S: Type, T: function (state: S) -> Type, first: 0 S, cell: Ref(TaskCell(T, first))) -> Type {
+// What a worker gives back: the result in the slot, the state gone, no child
+// held, and the Ring; or the stop of the program. `ended` is one byte, since
+// the result of a thread is held in its block, and a result of no size has no
+// place there.
+pub Done = function (S: Type, T: function (state: S) -> Type, first: 0 S, C: Type, cell: Ref(TaskCell(T, first, C))) -> Type {
     Result(
         (
             ended: u8,
             value: 0 T(first),
             result: Access(cell.result.ref, .Init(value)),
             state: Access(cell.state.ref, .Uninit),
+            kids: Access(cell.children.ref, .Uninit),
             ring: Ring(cell.ended.ref),
         ),
         Exited,
@@ -68,13 +72,22 @@ pub Done = function (S: Type, T: function (state: S) -> Type, first: 0 S, cell: 
 
 // A task of this driver: on its thread, never started for want of a thread,
 // or ended before it was parked.
-pub Worker = type (S: Type, T: function (state: S) -> Type, first: 0 S, cell: Ref(TaskCell(T, first)), inst: Name) {
+pub Worker = type (
+    S: Type,
+    T: function (state: S) -> Type,
+    first: 0 S,
+    C: Type,
+    cell: Ref(TaskCell(T, first, C)),
+    inst: Name,
+    Kids: function (at: Ref(C), state: S) -> tracked Type,
+) {
     pub Started(thread: Thread(Done(cell))),
-    pub Unstarted(Asks: 0 function (state: S) -> Option(Request(Kept)), job: Job(Asks, cell)),
+    pub Unstarted(Asks: 0 function (state: S) -> Option(Request(Kept)), job: Job(Asks, Kids, cell)),
     pub Ended(
         value: 0 T(first),
         result: Access(cell.result.ref, .Init(value)),
         state: Access(cell.state.ref, .Uninit),
+        kids: Access(cell.children.ref, .Uninit),
         ring: Ring(cell.ended.ref),
     ),
 };
@@ -86,8 +99,10 @@ work = function (
     T: function (state: S) -> Type,
     first: 0 S,
     Asks: 0 function (state: S) -> Option(Request(Kept)),
-    cell: 0 Ref(TaskCell(T, first)),
-    job: Job(Asks, cell),
+    C: Type,
+    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    cell: 0 Ref(TaskCell(T, first, C)),
+    job: Job(Asks, Kids, cell),
     thread: ThreadId,
     host: Host,
     root: Mask(thread, .Top),
@@ -98,6 +113,7 @@ work = function (
         current: 0 S = now,
         state: Access(cell.state.ref, .Init(current)),
         slot: Access(cell.result.ref, .Uninit),
+        kids: Kids(cell.children.ref, current),
         want: Request(Kept) = asked,
         asks: Eq(Asks(current), .Some(value = want)) = told,
         bell: Ring(cell.ended.ref) = bell,
@@ -159,13 +175,16 @@ park = function (
     T: function (state: S) -> Type,
     first: 0 S,
     Asks: 0 function (state: S) -> Option(Request(Kept)),
+    C: Type,
+    Kids: function (at: Ref(C), state: S) -> tracked Type,
     part: Part,
     at: Ref(u8),
     right: Right(inst, part),
-    cell: Ref(TaskCell(T, first)),
+    cell: Ref(TaskCell(T, first, C)),
     current: 0 S,
     state: Access(cell.state.ref, .Init(current)),
     slot: Access(cell.result.ref, .Uninit),
+    kids: Kids(cell.children.ref, current),
     ring: Ring(cell.ended.ref),
     n: Nat,
     want: 0 Request(Kept),
@@ -174,10 +193,12 @@ park = function (
     plain: NoMask(S),
     objective: Objective(S),
     gives: NoMask(T(first)),
-    step: StepOf(Block, T, first, Asks),
-) -> (right: Right(inst, part), task: Worker(cell, inst)) {
+    slots: NoMask(C),
+    holds: function (at: Ref(C), state: S) -> NoMask(Kids(at, state)),
+    step: StepOf(Block, T, first, Asks, Kids),
+) -> (right: Right(inst, part), task: Worker(cell, inst, Kids)) {
     .Waiting(held) = ticket;
-    job: Job(Asks, cell) = .Job(at = cell, want = held, step, current = current);
+    job: Job(Asks, Kids, cell) = .Job(at = cell, want = held, step, current = current);
     match threads_of.spawn(state = job, run = function (given) { work(job = given) }) {
         .Ok(value = worker) { (task = .Started(thread = worker)) }
         .Error(reason = (back)) { (task = .Unstarted(job = back, Asks = Asks)) }
@@ -190,19 +211,23 @@ finish = function (
     S: Type,
     T: function (state: S) -> Type,
     first: 0 S,
-    cell: Ref(TaskCell(T, first)),
+    C: Type,
+    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    cell: Ref(TaskCell(T, first, C)),
     value: 0 T(first),
     result: Access(cell.result.ref, .Init(value)),
     state: Access(cell.state.ref, .Uninit),
+    kids: Access(cell.children.ref, .Uninit),
     ring: Ring(cell.ended.ref),
-) -> (task: Worker(cell, inst)) {
+) -> (task: Worker(cell, inst, Kids)) {
     (task = .Ended(value = value))
 };
 
 // Joins the worker. A task no thread could be made for cannot run here, so
 // the program stops.
-reap = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, cell: Ref(TaskCell(T, first)), thread: ThreadId,
-                 part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Worker(cell, inst), may: Blocking, host: Host)
+reap = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, C: Type,
+                 Kids: function (at: Ref(C), state: S) -> tracked Type, cell: Ref(TaskCell(T, first, C)), thread: ThreadId,
+                 part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Worker(cell, inst, Kids), may: Blocking, host: Host)
     -> Result(
         (
             right: Right(inst, part),
@@ -214,9 +239,10 @@ reap = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S
                     value: 0 T(first),
                     result: Access(cell.result.ref, .Init(value)),
                     state: Access(cell.state.ref, .Uninit),
+                    kids: Access(cell.children.ref, .Uninit),
                     ring: Ring(cell.ended.ref),
                 ),
-                Worker(cell, inst),
+                Worker(cell, inst, Kids),
             ),
         ),
         Exited,
@@ -232,8 +258,9 @@ reap = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S
 };
 
 // A task whose bell rang has ended: its worker is joined.
-claim = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, cell: Ref(TaskCell(T, first)), thread: ThreadId,
-                  part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Worker(cell, inst),
+claim = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, C: Type,
+                  Kids: function (at: Ref(C), state: S) -> tracked Type, cell: Ref(TaskCell(T, first, C)), thread: ThreadId,
+                  part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Worker(cell, inst, Kids),
                   fired: Fired(cell.ended.ref), may: Blocking, host: Host)
     -> Result(
         (
@@ -244,6 +271,7 @@ claim = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 
             value: 0 T(first),
             result: Access(cell.result.ref, .Init(value)),
             state: Access(cell.state.ref, .Uninit),
+            kids: Access(cell.children.ref, .Uninit),
             ring: Ring(cell.ended.ref),
         ),
         Exited,

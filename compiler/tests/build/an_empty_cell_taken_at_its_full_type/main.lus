@@ -13,11 +13,13 @@ Out = function (state: u64) -> Type { u64 };
 
 Parent = type { Parent(count: u64, slot: TaskCell(T = Out)) };
 
-// The shape of a step: the cell at the exact first state, its state full
-// and its result empty, as `StepOf` takes them.
+// The shape of a step: the cell at the exact first state, its state full,
+// its result empty and the slots of its children empty, as `StepOf` takes
+// them.
 step = function (first: 0 u64, at: Ref(TaskCell(Out, first)),
-    cell: Access(at.state.ref, .Init(first)), slot: Access(at.result.ref, .Uninit))
-    -> (cell, slot) { };
+    cell: Access(at.state.ref, .Init(first)), slot: Access(at.result.ref, .Uninit),
+    kids: Access(at.children.ref, .Uninit))
+    -> (cell, slot, kids) { };
 
 main = function (host: Host) -> Result((host: Host), Exited) {
     open_heap();

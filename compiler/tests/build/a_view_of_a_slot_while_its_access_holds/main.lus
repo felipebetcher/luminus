@@ -7,7 +7,7 @@
 
 (Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Heap) = std.memory;
-(TaskCell, Bell) = std.driver;
+(TaskCell, Bell, NoChildren) = std.driver;
 memory = std.memory;
 
 Out = function (state: u64) -> Type { u64 };
@@ -27,7 +27,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         .None { .Error(reason = exit(status = 1)) }
     };
     mut parent.count = 1;
-    mut parent.slot = .TaskCell(state = 7, result = 0, ended = .Bell(count = 0, waiter = 0));
+    mut parent.slot = .TaskCell(state = 7, result = 0, ended = .Bell(count = 0, waiter = 0), children = .NoChildren);
     (value = seven) = state_of(at = parent.slot.ref, first = 7);
     match seven == 7 {
         .Yes { puts(text = "the view read the state of the task in the slot"); }
@@ -38,6 +38,7 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     memory.move_out(at = parent.slot.state.ref);
     memory.move_out(at = parent.slot.result.ref);
     memory.move_out(at = parent.slot.ended.ref);
+    memory.move_out(at = parent.slot.children.ref);
     memory.free(at = parent);
     close_heap();
     .Ok(value = { })

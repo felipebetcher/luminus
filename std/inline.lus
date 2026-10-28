@@ -30,13 +30,22 @@ pub Idle = function (inst: Name, home: ThreadId) -> Type { u8 };
 pub Nowhere = function (inst: Name) -> Type { u8 };
 pub Block = function (thread: ThreadId) -> tracked Type { Blocking };
 
-// A task that has ended: its result in its cell, its state gone, and the Ring
-// of its bell.
-pub Finished = type (S: Type, T: function (state: S) -> Type, first: 0 S, at: Ref(TaskCell(T, first)), inst: Name) {
+// A task that has ended: its result in its cell, its state gone, no child
+// held, and the Ring of its bell.
+pub Finished = type (
+    S: Type,
+    T: function (state: S) -> Type,
+    first: 0 S,
+    C: Type,
+    at: Ref(TaskCell(T, first, C)),
+    inst: Name,
+    Kids: function (at: Ref(C), state: S) -> tracked Type,
+) {
     pub Finished(
         value: 0 T(first),
         result: Access(at.result.ref, .Init(value)),
         state: Access(at.state.ref, .Uninit),
+        kids: Access(at.children.ref, .Uninit),
         ring: Ring(at.ended.ref),
     ),
 };
@@ -171,13 +180,16 @@ park = function (
     T: function (state: S) -> Type,
     first: 0 S,
     Asks: 0 function (state: S) -> Option(Request(Kept)),
+    C: Type,
+    Kids: function (at: Ref(C), state: S) -> tracked Type,
     part: Part,
     at: Ref(u8),
     right: Right(inst, part),
-    cell: Ref(TaskCell(T, first)),
+    cell: Ref(TaskCell(T, first, C)),
     current: 0 S,
     state: Access(cell.state.ref, .Init(current)),
     slot: Access(cell.result.ref, .Uninit),
+    kids: Kids(cell.children.ref, current),
     ring: Ring(cell.ended.ref),
     n: Nat,
     want: 0 Request(Kept),
@@ -186,8 +198,10 @@ park = function (
     plain: NoMask(S),
     objective: Objective(S),
     gives: NoMask(T(first)),
-    step: StepOf(Block, T, first, Asks),
-) -> (right: Right(inst, part), task: Finished(cell, inst)) {
+    slots: NoMask(C),
+    holds: function (at: Ref(C), state: S) -> NoMask(Kids(at, state)),
+    step: StepOf(Block, T, first, Asks, Kids),
+) -> (right: Right(inst, part), task: Finished(cell, inst, Kids)) {
     match ticket { }
 };
 
@@ -197,17 +211,21 @@ finish = function (
     S: Type,
     T: function (state: S) -> Type,
     first: 0 S,
-    cell: Ref(TaskCell(T, first)),
+    C: Type,
+    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    cell: Ref(TaskCell(T, first, C)),
     value: 0 T(first),
     result: Access(cell.result.ref, .Init(value)),
     state: Access(cell.state.ref, .Uninit),
+    kids: Access(cell.children.ref, .Uninit),
     ring: Ring(cell.ended.ref),
-) -> (task: Finished(cell, inst)) {
+) -> (task: Finished(cell, inst, Kids)) {
     (task = .Finished(value = value))
 };
 
-reap = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, cell: Ref(TaskCell(T, first)), thread: ThreadId,
-                 part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Finished(cell, inst), may: Blocking, host: Host)
+reap = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, C: Type,
+                 Kids: function (at: Ref(C), state: S) -> tracked Type, cell: Ref(TaskCell(T, first, C)), thread: ThreadId,
+                 part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Finished(cell, inst, Kids), may: Blocking, host: Host)
     -> Result(
         (
             right: Right(inst, part),
@@ -219,9 +237,10 @@ reap = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S
                     value: 0 T(first),
                     result: Access(cell.result.ref, .Init(value)),
                     state: Access(cell.state.ref, .Uninit),
+                    kids: Access(cell.children.ref, .Uninit),
                     ring: Ring(cell.ended.ref),
                 ),
-                Finished(cell, inst),
+                Finished(cell, inst, Kids),
             ),
         ),
         Exited,
@@ -230,8 +249,9 @@ reap = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S
     .Ok(value = (left = .Ok(value = (value = v))))
 };
 
-claim = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, cell: Ref(TaskCell(T, first)), thread: ThreadId,
-                  part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Finished(cell, inst),
+claim = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, C: Type,
+                  Kids: function (at: Ref(C), state: S) -> tracked Type, cell: Ref(TaskCell(T, first, C)), thread: ThreadId,
+                  part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Finished(cell, inst, Kids),
                   fired: Fired(cell.ended.ref), may: Blocking, host: Host)
     -> Result(
         (
@@ -242,6 +262,7 @@ claim = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 
             value: 0 T(first),
             result: Access(cell.result.ref, .Init(value)),
             state: Access(cell.state.ref, .Uninit),
+            kids: Access(cell.children.ref, .Uninit),
             ring: Ring(cell.ended.ref),
         ),
         Exited,

@@ -4005,11 +4005,20 @@ impl Lowering<'_, '_, '_, '_> {
         let output = self.output_of_args(names);
         let first_name = self.tree.name("first");
         let asks = self.asks_at_state(names, LATER, "args#");
+        let children = self.no_children();
+        let kids = {
+            let body = self.empty_kids();
+            let at_pat = self.tree.pat_named("at");
+            let state_pat = self.tree.pat_named("state");
+            self.tree.lambda(&[(None, at_pat), (None, state_pat)], body)
+        };
         let args = [
             self.tree.arg(None, block_name),
             self.tree.arg(None, output),
             self.tree.arg(None, first_name),
             self.tree.arg(None, asks),
+            self.tree.arg(None, kids),
+            self.tree.arg(Some("C"), children),
         ];
         let result = self.tree.call(step_of, &args);
         // `(got = whole#, same = read#) = std.memory.read(at = at#.state.ref);`
@@ -4052,6 +4061,22 @@ impl Lowering<'_, '_, '_, '_> {
         let lambda = self.tree.lambda(&params, body);
         let lambda = self.tree.block(&[], Some(lambda));
         self.tree.function(&binders, Some(result), Some(lambda))
+    }
+
+    /// `std.driver.NoChildren`: the slots of a task that awaits no future.
+    fn no_children(&mut self) -> ExprId {
+        self.tree.path(&["std", "driver", "NoChildren"])
+    }
+
+    /// `{ std.memory.Access(at, .Uninit) }`: what a task holds of slots that
+    /// no child is in, the access to the empty record.
+    fn empty_kids(&mut self) -> ExprId {
+        let access = self.tree.path(&["std", "memory", "Access"]);
+        let at = self.tree.name("at");
+        let uninit = self.tree.ctor("Uninit");
+        let list = [self.tree.arg(None, at), self.tree.arg(None, uninit)];
+        let call = self.tree.call(access, &list);
+        self.tree.block(&[], Some(call))
     }
 
     /// `function (state) { name#Output(args#) }`: the type of the result,
@@ -4124,7 +4149,12 @@ impl Lowering<'_, '_, '_, '_> {
             let family = self.tree.lambda(&[(None, state_pat)], body);
             let cell = self.tree.path(&["std", "driver", "TaskCell"]);
             let first = self.tree.name("first");
-            let list = [self.tree.arg(None, family), self.tree.arg(None, first)];
+            let children = self.no_children();
+            let list = [
+                self.tree.arg(None, family),
+                self.tree.arg(None, first),
+                self.tree.arg(None, children),
+            ];
             let cell = self.tree.call(cell, &list);
             let body = self.tree.block(&[], Some(cell));
             let later_pat = self.tree.pat_named("Later");
@@ -4160,6 +4190,33 @@ impl Lowering<'_, '_, '_, '_> {
                 body,
             )
         };
+        // `Children = function (Later, args) { std.driver.NoChildren }`: no
+        // slot for a child yet.
+        let children = {
+            let body = self.no_children();
+            let body = self.tree.block(&[], Some(body));
+            let later_pat = self.tree.pat_named("Later");
+            let args_pat = self.tree.pat_named("args");
+            self.tree
+                .lambda(&[(None, later_pat), (None, args_pat)], body)
+        };
+        // `Kids = function (Later, args, at, state) { std.memory.Access(at, .Uninit) }`.
+        let kids = {
+            let body = self.empty_kids();
+            let later_pat = self.tree.pat_named("Later");
+            let args_pat = self.tree.pat_named("args");
+            let at_pat = self.tree.pat_named("at");
+            let state_pat = self.tree.pat_named("state");
+            self.tree.lambda(
+                &[
+                    (None, later_pat),
+                    (None, args_pat),
+                    (None, at_pat),
+                    (None, state_pat),
+                ],
+                body,
+            )
+        };
         // `start` is the top-level function itself: a lambda that runs takes
         // no family binder such as `Later` (`lang.md` 2.5).
         let start = self.tree.name_of(names.start);
@@ -4174,6 +4231,8 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.arg(Some("Needs"), needs),
             self.tree.arg(Some("Output"), output),
             self.tree.arg(Some("Cell"), cell),
+            self.tree.arg(Some("Children"), children),
+            self.tree.arg(Some("Kids"), kids),
             self.tree.arg(Some("Asks"), asks),
         ];
         let value = self.tree.call(ctor, &args);

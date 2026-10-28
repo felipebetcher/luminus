@@ -446,6 +446,12 @@ pub const MACHINE_NAMES: &[&str] = &[
     "Future",
     "Pending",
     "pending",
+    "NoChildren",
+    "Children",
+    "Kids",
+    "C",
+    "Access",
+    "Uninit",
 ];
 
 impl MachinePart {

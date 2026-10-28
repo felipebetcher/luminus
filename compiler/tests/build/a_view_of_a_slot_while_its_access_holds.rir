@@ -80,6 +80,7 @@ b8():
     v43 = load v42 : i64
     v44 = fieldaddr v41, Bell, 1
     v45 = load v44 : i64
+    v46 = fieldaddr v7, Parent, 1
     callsymbol free(v7)
     return
 }

@@ -40,6 +40,7 @@ after_written_back = function (at: Ref(Parent), value: 0 TaskCell(T = Out), whol
     memory.move_out(at = child.state.ref);
     memory.move_out(at = child.result.ref);
     memory.move_out(at = child.ended.ref);
+    memory.move_out(at = child.children.ref);
     emptied(at = at.slot.ref);
     (got = gone) = memory.read(at = child.state.ref);   //~ ERROR LUS2002
 };
