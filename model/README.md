@@ -428,9 +428,9 @@ tokens and any masks.
 
 Names of `device.lus`: `Device` (`device`). Of `effects.lus`: `Host` and
 `Blocking`, which have no reading, and `Str`, read at an access as
-`str_access`. A wait on another agent is no step of the machine, so a lemma
-of `threads.spawn` or `threads.join` holds whatever `Blocking` is, as it
-holds whatever `Host` is.
+`str_access`. A wait on another agent is no step of the machine, so
+`spawn_spec` and `join_spec` take `Blocking` as a parameter, as they take
+`Host`: each holds whatever it is.
 
 `puts` and `exit` are `puts_spec` and `exit_spec` of `std/effects.v`,
 which hold whatever `Host` is: `Host` has no reading. The machine has no output, so `puts` is what it does to memory:
@@ -2495,23 +2495,26 @@ by the new thread and 1 is `Final`.
 - What goes in comes out as the family says. `spawn_spec` takes the access
   to the words `ws` of the state at `src`, at any part, and `P`, every
   token of the state. It takes a proof that the function, given `P`, a
-  `Mask` at `.Top`, a `Host`, the whole access to the copy of the state and
-  the whole access to the empty place of the result, gives the `Mask` and
-  the `Host` back, the cells of the state with any content, and words `rs`
-  in the place of the result with `Q rs`. It gives the access at `src`
-  back as it was, and the zero with `P`, or the handle. `join_spec` takes
-  the handle and the whole access to a place of `nr` words with any
-  content, and gives the words `rs` there with `Q rs`. `Q` is a code for
+  `Mask` at `.Top`, a `Host`, a `Blocking`, the whole access to the copy of
+  the state and the whole access to the empty place of the result, gives
+  the `Mask`, the `Host` and the `Blocking` back, the cells of the state
+  with any content, and words `rs` in the place of the result with `Q rs`.
+  It gives the access at `src` back as it was, and the zero with `P`, or
+  the handle. `join_spec` takes the handle, a `Blocking` and the whole
+  access to a place of `nr` words with any content, and gives the
+  `Blocking` back and the words `rs` there with `Q rs`. `Q` is a code for
   each list of words, as the content of an invariant is: it is kept in the
   invariant of the thread, published by the last write of the thread.
 - `.Error` is the zero. `spawn` only read the state, so it is where the
   caller wrote it, with its words: that is `same`, and `P` comes back. The
   machine always forks, so the allocator is the only one that refuses.
 - `Host` has no reading in the model (`std/effects.v`, `open_heap` of
-  `heap.v`). `spawn` makes the `Host` of the new thread from nothing, as
-  the signature of the library does. So `spawn_spec` holds for any reading
-  of `Host` that holds with no premise, `⊢ Host`. `True` is one, and
-  `par_client` uses it.
+  `heap.v`), and neither has `Blocking`. `spawn` makes the `Host` and the
+  `Blocking` of the new thread from nothing, as the signature of the
+  library does. So `spawn_spec` holds for any reading of each that holds
+  with no premise, `⊢ Host` and `⊢ Blocking`. `True` is one, and
+  `par_client` uses it for both. `join_spec` holds for any reading of
+  `Blocking`: the loop on the flag only carries it.
 - The load that reads 1 has read the last write, since 1 is `Final`. So it
   takes what that write published, against the token of the handle.
 - The block is freed. The new thread and the handle each hold half of the

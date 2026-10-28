@@ -398,14 +398,14 @@ Section client.
     vlwp_bind (store_word _). iApply vlwp_base; [done|].
     wp_apply (store_state with "Hl"); [done|]. iIntros "Hl". vlwp_seq.
     vlwp_bind (spawn _ _ _).
-    iApply (spawn_spec True 8 0
+    iApply (spawn_spec True True 8 0
               (stake n (DfracOwn (1/2)) ∗ aseen blk γ (1/2) ∗ tickets_own γt 2 1)%I
               (add_result n blk γ γt) add_state s (LitV <$> mem_loc blk 8) 1 0
-              with "Hl [$Hs2 $Hsh2 $Ht2]"); [by iPureIntro|done| |].
-    { iIntros (tid' k ls lr) "(Hs & Hsh & Ht) Hroot _ Hl Hr".
+              with "Hl [$Hs2 $Hsh2 $Ht2]"); [by iPureIntro|by iPureIntro|done| |].
+    { iIntros (tid' k ls lr) "(Hs & Hsh & Ht) Hroot _ _ Hl Hr".
       iDestruct (access_placed with "Hr") as %Hpr.
       iApply (add_state_spec with "Hi Hs Hsh Ht Hl"); [done|].
-      iIntros "Hs Hsh Ht Hl". iFrame "Hroot". iSplit; [done|].
+      iIntros "Hs Hsh Ht Hl". iFrame "Hroot". iSplit; [done|]. iSplit; [done|].
       iSplitL "Hl"; [by iExists _|]. iExists []. iFrame.
       rewrite /words /= array_nil. by iPureIntro. }
     iIntros (w) "Hl Hw". iDestruct (access_placed with "Hl") as %Hps. vlwp_let.
@@ -421,9 +421,9 @@ Section client.
         iApply (add_under_spec with "Hi Hs2 Hsh2 Ht2"); [done|].
         iIntros "Hs2 Hsh2 Ht2". iFrame.
       - vlwp_bind (BinOp _ _ _). iApply vlwp_base; [done|]. wp_op. vlwp_if.
-        iApply (join_spec with "Hh []").
+        iApply (join_spec True with "Hh [//] []").
         { iApply access_empty; [done|]. by eapply placed_at_array_0. }
-        iIntros (rs) "_ (Hs2 & Hsh2 & Ht2)". iFrame. }
+        iIntros (rs) "_ _ (Hs2 & Hsh2 & Ht2)". iFrame. }
     vlwp_bind (If _ _ _). iApply (vlwp_wand with "Hw").
     iIntros (v) "(Hs2 & Hsh2 & Ht2)". vlwp_seq.
     iAssert (stake n (DfracOwn 1)) with "[Hs1 Hs2]" as "Hs".
