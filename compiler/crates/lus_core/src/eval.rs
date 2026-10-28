@@ -126,8 +126,16 @@ impl Names {
             .map_or(0, |node| node.depth)
     }
 
-    /// Makes the variable at `level` stand for `value`, or for nothing, in
-    /// the two tables.
+    /// Makes the variable at `level` stand for the value of `node`, or for
+    /// nothing, in the two tables.
+    ///
+    /// # Cost
+    ///
+    /// Constant (amortised): two hashes of identities and one slot.
+    ///
+    /// # Called by
+    ///
+    /// [`Names::push`], [`Names::go_to`].
     fn put(&mut self, level: Lvl, node: Option<u32>) {
         let at = level.0 as usize;
         if let Some(identity) = self.value(self.in_force(level)).and_then(Value::identity)
@@ -151,6 +159,14 @@ impl Names {
     }
 
     /// Adds a node over the state `at` and goes to it.
+    ///
+    /// # Cost
+    ///
+    /// Constant (amortised).
+    ///
+    /// # Called by
+    ///
+    /// [`Cx::set_name`], [`Cx::drop_names_from`].
     fn push(&mut self, level: Lvl, value: Option<Value>) {
         let node = u32::try_from(self.nodes.len()).unwrap_or(u32::MAX);
         let before = self.in_force(level);
@@ -167,6 +183,20 @@ impl Names {
 
     /// Goes to `state`: takes back each node from `at` to the state both
     /// come from, then gives each node from there to `state`.
+    ///
+    /// # Cost
+    ///
+    /// One [`Names::put`] for each node between the two states and the one
+    /// both come from.
+    ///
+    /// # Invariants
+    ///
+    /// The two tables are those of `state` after it, as giving its nodes in
+    /// order from the empty state would make them.
+    ///
+    /// # Called by
+    ///
+    /// [`Cx::swap_defs`].
     fn go_to(&mut self, state: Option<u32>) {
         let mut from = self.at;
         let mut to = state;
