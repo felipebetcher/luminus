@@ -78,6 +78,8 @@ CellAfter = function (S: Type, T: function (state: S) -> Type, first: 0 S, Later
 StepOf erased : function (Block: function (thread: ThreadId) -> tracked Type, Later: function (kept: 0 Leaf) -> Type, S: Type, T: function (state: S) -> Type, first: 0 S, Asks: 0 function (state: S) -> Option(Request(Later))) -> Type
 roles StepOf(Block positional, Later implicit, S implicit, T positional, first positional, Asks positional)
 StepOf = function (Block: function (thread: ThreadId) -> tracked Type, Later: function (kept: 0 Leaf) -> Type, S: Type, T: function (state: S) -> Type, first: 0 S, Asks: 0 function (state: S) -> Option(Request(Later))) { function (at: Ref(TaskCell(S, T, first)), state: 0 S, cell: Access(S, at.state.ref, Init(S, state), 1), slot: Access(T(first), at.result.ref, Uninit(T(first)), 1), got: Wake(Later, Asks(state)), thread: ThreadId, host: Host, root: Mask(thread, Top), may: Block(thread)) -> Result((host'1: Host, next: Step(Later), after: 0 S, cell'1: CellAfter(S, T, first, Later, Asks, at, next, after), root'1: Mask(thread, Top), may'1: Block(thread)), Exited); }
+Machine erased : Type
+Machine = Machine
 rights_join erased : function (a: Option(Part), b: Option(Part)) -> Option(Part)
 roles rights_join(a positional, b positional)
 rights_join = function (a: Option(Part), b: Option(Part)) { match a as _ return Option(Part) { None with (_: 0 Eq(Option(Part), a, None(Part))) => b, Some(p) with (_: 0 Eq(Option(Part), a, Some(Part, p))) => match b as _'1 return Option(Part) { None with (_'1: 0 Eq(Option(Part), b, None(Part))) => a, Some(q) with (_'1: 0 Eq(Option(Part), b, Some(Part, q))) => Some(Part, part_sum(p, q)), }, }; }
@@ -161,6 +163,7 @@ roles Step.Wait(want named)
 roles Wake.Start(none implicit)
 roles Wake.Replied(want implicit, reply named, same implicit)
 roles TaskCell.TaskCell(state named, result named, ended named)
+roles Machine.Machine(State implicit, Needs implicit, Output implicit, Cell implicit, Asks implicit, step named)
 roles Driver.Driver(Loop implicit, Shared implicit, Later implicit, Running implicit, Ticket implicit, Block implicit, open named, close named, turn named, park named, finish named, submit named, try_claim named, reap named, claim named, event named, close_event named)
 roles Instance.Instance(inner named)
 roles Handle.Handle(at named, right found)
