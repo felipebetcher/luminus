@@ -44,6 +44,15 @@ const MAX_CASES: u32 = 64;
 
 /// Where an argument a request asks is `append(did, done)` with `did` an
 /// unknown: the unknown as asked, the type of the events and `done`.
+///
+/// # Cost
+///
+/// Constant: it reads the head of the argument and of its front.
+///
+/// # Called by
+///
+/// `crate::tokens::same_argument`, `crate::tokens::stopped_trace`,
+/// [`widen`].
 pub(crate) fn asked_did(ctx: &Ctx, asked: &Value) -> Elab<Option<(Value, Value, Value)>> {
     let Some((item, did, done)) = as_append(ctx, asked)? else {
         return Ok(None);
@@ -115,6 +124,14 @@ fn body_match(ctx: &Ctx, global: lus_core::ids::GlobalId) -> Option<lus_core::id
 /// Whether a tuple type under `depth` locals has a field that only the
 /// trace of a `Host` field after it names, `append(did, done)`: the `did` a
 /// body finds, which is no part of the function's type (`lang.md` 4.2).
+///
+/// # Cost
+///
+/// One evaluation of the type of each field of the tuple.
+///
+/// # Called by
+///
+/// The message of LUS2001 in `crate::error`, [`widen`].
 pub(crate) fn hides_trace(ctx: &Ctx, tuple: &Value, depth: Lvl) -> Elab<bool> {
     let Some(host) = ctx.cx().signature().builtins().global(Known::EffectsHost) else {
         return Ok(false);
@@ -149,6 +166,17 @@ pub(crate) fn hides_trace(ctx: &Ctx, tuple: &Value, depth: Lvl) -> Elab<bool> {
 /// The events `held` has in front of `done`, with the proof that `held` is
 /// `append` of them and `done`. `None` where `held` is not `done` behind
 /// events: another trace, or one that names what the step does not read.
+///
+/// # Cost
+///
+/// Linear in the layers of `held` in front of `done`, which a name stops:
+/// a body that names its trace at each statement has one layer there. The
+/// proof holds one lemma per stuck front and one `match` per `match`, each
+/// over the lists of its layer.
+///
+/// # Called by
+///
+/// `crate::tokens::same_argument`, [`widen`].
 pub(crate) fn find(
     ctx: &mut Ctx,
     held: &Value,
@@ -578,6 +606,15 @@ fn call(
 /// It is the function called under the binders asked, its result given
 /// back with each `did` found as at an exit (`lang.md` 4.2). `None` where
 /// the two types differ in anything else.
+///
+/// # Cost
+///
+/// One comparison of each binder of the two function types, then one
+/// [`find`] per trace of the result.
+///
+/// # Called by
+///
+/// `crate::expr::check_against`, before the two types are unified.
 pub(crate) fn widen(
     ctx: &mut Ctx,
     term: TermId,

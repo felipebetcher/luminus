@@ -60,6 +60,14 @@ pub const MAX_BUILDS: u32 = 8;
 /// A binder declared `tracked` that a call, a constructor or a tuple value
 /// leaves out (`lang.md` 4.6), or an implicit binder of a fact that the
 /// search reads.
+///
+/// # Invariants
+///
+/// `limit` is the number of locals that were in scope where the request was made:
+/// a token that came in after it is no candidate, unless `after` says a move of
+/// the checker brought it. `own` holds the unknowns of the binders the call
+/// itself leaves out, and no other. `builds` is at most [`MAX_BUILDS`]: one more
+/// is LUS9006. A request with `fact` set uses nothing when it finds a token.
 #[derive(Clone)]
 pub struct Request {
     /// The name of the binder.
@@ -232,12 +240,40 @@ enum Asked {
 /// (`lang.md` 4.6): the ones that exactly one candidate answers are taken
 /// first, and the others are asked again after them. One that still
 /// mentions an unknown waits for the end of its statement.
+///
+/// # Cost
+///
+/// Asks the requests the call left, by [`take_unique`] and then [`ask_all`]. The
+/// first loops until no request is taken, and taking one may fix what another
+/// asks, so a call that left `r` requests asks each up to `r` times; each asking
+/// works out the rivals of the request (a pass over the later and the waiting
+/// requests, one conversion per pair that asks the same part, so quadratic in `r`)
+/// and then reads the scope once for the request and asks each unused candidate of
+/// its former, by conversion of the arguments the request fixes. [`ask_all`] is one
+/// more pass of the same. Nothing is asked when the call left none.
+///
+/// # Called by
+///
+/// [`crate::call::apply_binders`], `crate::call::match_with`.
 pub fn settle_call(ctx: &mut Ctx, from: usize) -> Elab<()> {
     settle(ctx, from, false)
 }
 
 /// Asks the requests that wait, where their statement ends: what the
 /// statement fixes is fixed, so each is answered here or is an error.
+///
+/// # Cost
+///
+/// As [`settle_call`], with the requests that waited, and then
+/// `crate::memory::pending_full`. Where defaults wait it asks the requests with
+/// them first and again without, so [`ask_all`] may run twice, inside
+/// [`Ctx::attempt`], which rewinds the context on a failure.
+///
+/// # Called by
+///
+/// `crate::block::one_statement`, `crate::block::statements_in_scope`,
+/// [`crate::ctx::Ctx::end_of_definition`], `crate::hoist::bindings`,
+/// `crate::loops::ends`.
 pub fn settle_statement(ctx: &mut Ctx, from: usize) -> Elab<()> {
     settle(ctx, from, true)?;
     // A proof that a cell is full, left out of a call, is decided once the
@@ -329,6 +365,15 @@ fn ask_all(ctx: &mut Ctx, from: usize, pass: Pass) -> Elab<()> {
 /// The address a request asks an `Access` at, when it leaves the part open:
 /// the part is an unknown of a binder its own call leaves out, which only
 /// the token found fixes (`lang.md` 4.6).
+///
+/// # Cost
+///
+/// Two [`Ctx::force`] of the type of the request and of its part, and one more of
+/// its address. Constant besides those.
+///
+/// # Called by
+///
+/// [`crate::memory::pieces`], [`crate::tokens::open_part`].
 pub(crate) fn open_access(ctx: &mut Ctx, request: &Request) -> Elab<Option<Value>> {
     if request.fact || !crate::memory::addresses_are_values(ctx) {
         return Ok(None);
@@ -978,6 +1023,18 @@ fn mentions_an_unknown(ctx: &mut Ctx, request: &Request, asked: &Value) -> Elab<
 
 /// The path a term is: the local it starts at and the fields it goes
 /// through. A name bound to a path is that path.
+///
+/// # Cost
+///
+/// Reads the term down its projections to the variable, at most
+/// `MAX_PATH` of them, and then through the names that are bound to
+/// a path, at most as many again, one lookup of a local each. Linear in the length
+/// of the path.
+///
+/// # Called by
+///
+/// [`crate::tokens::used`], [`crate::tokens::used_by`],
+/// [`crate::tokens::used_by_kept`], [`crate::tokens::not_used_whole`].
 pub fn path_of(ctx: &Ctx, term: TermId) -> Option<(Lvl, Vec<u32>)> {
     let (root, fields) = chain_of(ctx, term, 0)?;
     Some(through_aliases(ctx, root, fields))
@@ -1040,6 +1097,20 @@ fn path_of_value(value: &Value) -> Option<(Lvl, Vec<u32>)> {
 
 /// Says that the path a term is was used where the program runs, when the
 /// term is a path: a token, or a value that holds tokens, went there.
+///
+/// # Cost
+///
+/// One [`path_of`] and one [`note_use`]. `note_use` reads every local before the
+/// body of the function the term stands in, and every use noted so far, to see
+/// that this one is not noted yet: linear in the locals outside the body and in
+/// the uses, for each use. A name bound by `as` to a value taken apart notes each
+/// of its fields as well.
+///
+/// # Called by
+///
+/// [`crate::expr::check`], [`crate::expr::infer`],
+/// `crate::expr::check_path`, `crate::expr::infer_path`,
+/// `crate::expr::local_value`.
 pub fn used(ctx: &mut Ctx, term: TermId, at: Loc) {
     if ctx.position() != Position::Runtime {
         return;
@@ -1052,6 +1123,16 @@ pub fn used(ctx: &mut Ctx, term: TermId, at: Loc) {
 
 /// The same for a token that a move of the checker took, which a message
 /// names by `by`.
+///
+/// # Cost
+///
+/// As [`used`]: one [`path_of`] and one [`note_use`], which reads the locals
+/// outside the body and the uses noted so far.
+///
+/// # Called by
+///
+/// `crate::moves::cut`, `crate::moves::split`, `crate::moves::join`,
+/// `crate::moves::mend`, `crate::moves::one_token`.
 pub fn used_by(ctx: &mut Ctx, term: TermId, at: Loc, by: &str) {
     let Some((root, fields)) = path_of(ctx, term) else {
         return;
@@ -1066,6 +1147,17 @@ pub fn used_by(ctx: &mut Ctx, term: TermId, at: Loc, by: &str) {
 /// The same for a use that keeps the token: a split by case, a fact of two
 /// tokens, a freeze, and the bytes of a cell taken as it or the other way
 /// (`lang.md` 4.6). Where the token went is this use.
+///
+/// # Cost
+///
+/// As [`used`]: one [`path_of`] and one [`note_use`], which reads the locals
+/// outside the body and the uses noted so far.
+///
+/// # Called by
+///
+/// [`crate::cases::split_by_case`], `crate::facts::stated_but`,
+/// `crate::moves::as_bytes`, `crate::moves::as_value`,
+/// `crate::moves::frozen_again`.
 pub fn used_by_kept(ctx: &mut Ctx, term: TermId, at: Loc, by: &str) {
     let Some((root, fields)) = path_of(ctx, term) else {
         return;
@@ -1080,6 +1172,17 @@ pub fn used_by_kept(ctx: &mut Ctx, term: TermId, at: Loc, by: &str) {
 /// Asks a request that the checker makes itself, where nothing more will be
 /// known of it: it is answered, or it is the error of a request that
 /// nothing answers.
+///
+/// # Cost
+///
+/// One `ask` with nothing more to wait for: it forces the type, reads the scope
+/// once with [`crate::tokens::scope::read`], asks each unused candidate of the
+/// former by conversion, and takes the token that answers. A request nothing
+/// answers is built or is the error, whose text reads the whole scope again.
+///
+/// # Called by
+///
+/// `crate::memory::ends`.
 pub fn ask_last(ctx: &mut Ctx, request: &Request) -> Elab<()> {
     match ask(ctx, request, Pass::Last, Rivals::default())? {
         Asked::Taken => Ok(()),
@@ -1253,6 +1356,16 @@ fn not_whole(
 /// The type of the token of a declared former in scope whose address is
 /// `at`, by conversion: what the access to a cell says of it where the
 /// checker stands, with nothing taken (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// One [`Ctx::quote`] of the address and one read of the scope for the tokens of
+/// the former, then a [`Ctx::force`] and one conversion of the address for each
+/// unused candidate, until one fits.
+///
+/// # Called by
+///
+/// `crate::memory::erased_content`, [`crate::memory::write_statement`].
 pub fn token_at(
     ctx: &mut Ctx,
     former: lus_core::value::Former,
@@ -1296,6 +1409,18 @@ pub fn token_at(
 
 /// The term, the value and the type of the token at a path, where the
 /// checker stands.
+///
+/// # Cost
+///
+/// For each field of the path, one [`Ctx::force`] of the type and
+/// [`crate::path::fields_of`], which reads every field of the record at that
+/// step, and one projection. So linear in the length of the path times the size of
+/// the records on it.
+///
+/// # Called by
+///
+/// `crate::moves::cut`, `crate::moves::split`, `crate::moves::join`,
+/// [`crate::cases::split_by_case`], `crate::meets::at_its_path`.
 pub fn at_path(
     ctx: &mut Ctx,
     root: Lvl,
@@ -1331,6 +1456,16 @@ pub fn at_path(
 
 /// Where each token of a declared former whose address is `at` went, when
 /// it was used and did not come back at that address.
+///
+/// # Cost
+///
+/// Reads the scope once, with the tokens that were used (`scan`), and for each used
+/// token of the former one [`Ctx::force`] of its type and one conversion of the
+/// address. Linear in the tokens in scope.
+///
+/// # Called by
+///
+/// `crate::moves::not_held`.
 pub fn went_at(ctx: &mut Ctx, former: lus_core::value::Former, at: &Value) -> Elab<Vec<String>> {
     let scan = scan(ctx, ctx.locals_len(), None, false)?;
     let mut went = Vec::new();
@@ -1357,6 +1492,15 @@ pub fn went_at(ctx: &mut Ctx, former: lus_core::value::Former, at: &Value) -> El
 /// Takes back the use of a path that was noted since `from`, where the
 /// path turned out to be the base of a longer one: `v.f` is a use of that
 /// one field and of no other (`lang.md` 2.10).
+///
+/// # Cost
+///
+/// One [`path_of`], and then takes the uses noted since `from` off the list and
+/// notes back the ones that remain: linear in the uses noted since `from`.
+///
+/// # Called by
+///
+/// `crate::path::path_base`.
 pub fn not_used_whole(ctx: &mut Ctx, from: usize, term: TermId) {
     let Some((root, fields)) = path_of(ctx, term) else {
         return;
@@ -1418,6 +1562,16 @@ fn note_use(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: Option<By>)
 
 /// Says that a `match` or a pattern takes the value at a path apart: that
 /// is the one use of it (`lang.md` 2.6).
+///
+/// # Cost
+///
+/// One walk through the aliases of the path and one `note_use`, which reads the
+/// locals outside the body and the uses noted so far.
+///
+/// # Called by
+///
+/// `crate::matching::hold_fields`, [`crate::matching::open_token`],
+/// `crate::matching::left_out_under_as`, [`crate::memory::with_tuple`].
 pub fn taken_apart(ctx: &mut Ctx, root: Lvl, fields: &[u32], at: Loc) {
     let (root, fields) = through_aliases(ctx, root, fields.to_vec());
     note_use(ctx, root, fields, at, None);
@@ -1426,6 +1580,17 @@ pub fn taken_apart(ctx: &mut Ctx, root: Lvl, fields: &[u32], at: Loc) {
 /// How the value at a path is held: `tracked`, in the program, or neither,
 /// which is `None`. The local is read at its own flag and each field by the
 /// table of `lang.md` 2.4.
+///
+/// # Cost
+///
+/// Goes through the aliases of the path, and for each field on it forces the
+/// type, copies the binders of the record, reads all its fields with
+/// [`crate::path::fields_of`], asks [`held_in`] of the field and projects. Linear
+/// in the length of the path times the size of the records on it.
+///
+/// # Called by
+///
+/// `crate::matching::hold_fields`, [`crate::matching::open_token`].
 pub fn held_at(ctx: &mut Ctx, root: Lvl, fields: &[u32]) -> Elab<Option<Held>> {
     let (root, fields) = through_aliases(ctx, root, fields.to_vec());
     let Some(local) = ctx.local_at(root).cloned() else {
@@ -1472,6 +1637,16 @@ fn held_of_local(local: &crate::ctx::Local) -> Option<Held> {
 
 /// How a field is held in a value held so (the table of `lang.md` 2.4), for
 /// the search: `None` for a field that holds no token.
+///
+/// # Cost
+///
+/// One class read of the type of the field, [`crate::roles::class_here`] or
+/// [`crate::roles::held_once`].
+///
+/// # Called by
+///
+/// `crate::matching::hold_fields`, [`crate::matching::open_token`],
+/// [`crate::tokens::held_at`].
 pub fn held_in(ctx: &Ctx, holder: Held, written: Written, ty: &Value) -> Elab<Option<Held>> {
     if written == Written::Ghost {
         return Ok(None);
@@ -1512,6 +1687,16 @@ fn record_binders(ctx: &Ctx, forced: &Value) -> Option<Vec<Binder>> {
 
 /// Whether the body being elaborated holds a token, or a value that may
 /// hold one, in scope: only then may a request need one taken apart.
+///
+/// # Cost
+///
+/// Walks the locals of the body from its start until one holds a token:
+/// linear in the locals, and it stops at the first.
+///
+/// # Called by
+///
+/// [`crate::facts::pairs_read`], `crate::facts::stated_but`,
+/// `crate::moves::retried_at`.
 pub fn holds_any(ctx: &Ctx) -> bool {
     ctx.locals()
         .iter()
@@ -1521,6 +1706,15 @@ pub fn holds_any(ctx: &Ctx) -> bool {
 
 /// Whether a local from `from` on holds a token, or a value that may hold
 /// one: what a binding that brought them gave.
+///
+/// # Cost
+///
+/// Walks the locals from `from` until one holds a token: linear in the locals
+/// after it, and it stops at the first.
+///
+/// # Called by
+///
+/// `crate::hoist::after_one`.
 pub fn holds_any_from(ctx: &Ctx, from: usize) -> bool {
     ctx.locals()
         .iter()
@@ -1643,6 +1837,19 @@ fn fields_of_node(
 /// token the call found by the name of the call that gave it, so it grows
 /// with the body before it. Where the text is not to be had, as in a call
 /// the checker writes, the core term is printed.
+///
+/// # Cost
+///
+/// Takes the text of the call from its source and lexes it once with
+/// `written_once`, so linear in the length of the text; where the text is not to
+/// be had it prints the whole core term of the call, which grows with the body
+/// before it (it names the tokens the call found by the calls that gave them).
+/// One [`Ctx::made_name`] either way.
+///
+/// # Called by
+///
+/// `crate::block::one_statement`, `crate::hoist::one_call`,
+/// `crate::memory::bind_alloca`.
 pub fn name_of_call(ctx: &mut Ctx, expr: lus_syntax::ast::ExprId, term: TermId) -> Name {
     let loc = ctx.expr_loc(expr);
     let text = ctx.session().sources.text(loc.file);
@@ -1698,6 +1905,15 @@ fn written_once(file: lus_diag::span::FileId, text: &str) -> Option<String> {
 
 /// Whether a value of this type holds a token where it stands in the
 /// program: it is one, or it is a record with a field that is one.
+///
+/// # Cost
+///
+/// One class read with [`crate::roles::class_here`], one [`Ctx::force`], and a
+/// copy of the binders of the record with one pass over them.
+///
+/// # Called by
+///
+/// `crate::block::one_statement`.
 pub fn gives_tokens(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
     if crate::roles::class_here(ctx, ty)? == Class4::Tracked {
         return Ok(true);
@@ -1715,6 +1931,15 @@ pub fn gives_tokens(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
 /// whose fields are all found: each `tracked` field is a request at this
 /// exit, and each erased one is found as an implicit binder is
 /// (`lang.md` 2.5 and 2.7). `None` for any other type.
+///
+/// # Cost
+///
+/// One [`Ctx::force`] of the type, a pass over its binders, one `match_tuple` that
+/// makes a request for each `tracked` field, and one [`Ctx::quote`] of the type.
+///
+/// # Called by
+///
+/// `crate::block::no_value`.
 pub fn found_result(ctx: &mut Ctx, origin: Origin, expected: &Value) -> Elab<Option<TermId>> {
     let Value::TupleTy(closure, class) = ctx.force(expected)? else {
         return Ok(None);
@@ -1739,6 +1964,11 @@ pub fn found_result(ctx: &mut Ctx, origin: Origin, expected: &Value) -> Elab<Opt
 // ---- what a path of control holds where it ends --------------------------------
 
 /// A token in scope that nothing used.
+///
+/// # Invariants
+///
+/// `steps` are the fields of the path from the local inwards, and `text` is the
+/// path as [`path_text`] writes it for them.
 #[derive(Clone)]
 pub struct Unused {
     /// The local its path starts at.
@@ -1758,6 +1988,10 @@ impl Unused {
     }
 
     /// The name of the token alone: its last field, or its local.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: the last step, or one lookup of the local.
     pub fn name(&self, ctx: &Ctx) -> Name {
         match self.steps.last() {
             Some((_, name)) => *name,
@@ -1770,11 +2004,34 @@ impl Unused {
 
 /// The tokens in scope that nothing used, each listed once: a record of
 /// tokens is its fields (`lang.md` 2.10), so it is listed as them.
+///
+/// # Cost
+///
+/// Reads the whole scope once, for every token no use covers, and then compares
+/// each token with every other to drop the ones that hold others: quadratic in the
+/// unused tokens, with a prefix test of their paths. One [`path_text`] for each
+/// token listed.
+///
+/// # Called by
+///
+/// `crate::meets::end_of_branch`, `crate::meets::at_its_path`,
+/// `crate::loops::loop_pass`, `crate::moves::cut_point`,
+/// `crate::moves::frozen_again`.
 pub fn unused(ctx: &mut Ctx) -> Elab<Vec<Unused>> {
     unused_from(ctx, 0)
 }
 
 /// The tokens not used, under the locals at `from` and after it only.
+///
+/// # Cost
+///
+/// That of [`scope::read_from`] over the locals from `from`, then quadratic
+/// in the tokens found, which are few: each is compared with the others for
+/// the one that holds it.
+///
+/// # Called by
+///
+/// [`unused`], [`crate::indices::name_the_indices`].
 pub fn unused_from(ctx: &mut Ctx, from: usize) -> Elab<Vec<Unused>> {
     let limit = ctx.locals_len();
     let scan = scope::read_from(ctx, from, (limit, None, false), Wanted::Unused(None))?;
@@ -1845,6 +2102,19 @@ pub enum Met {
 /// `self` and at an exit of a loop. It is asked as a call asks a found
 /// binder, and nothing more will be known of it (`lang.md` 4.6). `open` are
 /// the unknowns in its type that the token found fixes.
+///
+/// # Cost
+///
+/// One `request_here`, which makes an unknown with [`Ctx::fresh_meta`], and one
+/// `ask` with nothing more to wait for: the scope is read once and each unused
+/// candidate of the former is asked by conversion. A request nothing answers
+/// reads the scope again to say where the tokens went.
+///
+/// # Called by
+///
+/// `crate::meets::ask_leaving`, [`crate::meets::at_self`],
+/// `crate::meets::exit_of_loop`, `crate::meets::passed_on_as_found`,
+/// `crate::moves::piece`.
 pub fn meet(ctx: &mut Ctx, name: &str, ty: &Value, open: &[MetaId], origin: Origin) -> Elab<Met> {
     let request = request_here(ctx, name, ty, open, origin)?;
     match ask(ctx, &request, Pass::Last, Rivals::default()) {
@@ -1874,6 +2144,14 @@ pub fn meet(ctx: &mut Ctx, name: &str, ty: &Value, open: &[MetaId], origin: Orig
 
 /// Finds the token a state of a loop with no start value starts from, at
 /// the entry of the loop (`lang.md` 2.14).
+///
+/// # Cost
+///
+/// One `request_here` and one `ask` with nothing more to wait for, as [`meet`].
+///
+/// # Called by
+///
+/// `crate::loops::loop_pass`.
 pub fn found(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<TermId> {
     let request = request_here(ctx, name, ty, &[], origin)?;
     match ask(ctx, &request, Pass::Last, Rivals::default())? {
@@ -1883,6 +2161,16 @@ pub fn found(ctx: &mut Ctx, name: &str, ty: &Value, origin: Origin) -> Elab<Term
 }
 
 /// Whether a token of this type is in scope and unused, with nothing taken.
+///
+/// # Cost
+///
+/// One [`Ctx::force`] and one [`Ctx::quote`] of the type, one read of the scope for
+/// the tokens of its former, and one `answers` for each unused candidate until
+/// one holds what is asked as it stands.
+///
+/// # Called by
+///
+/// `crate::meets::held_at_this_end`, `crate::moves::holds_every_piece`.
 pub fn holds(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
     holds_as(ctx, ty, false)
 }
@@ -1890,6 +2178,14 @@ pub fn holds(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
 /// Whether a token of this type, or a part of it, is in scope and unused.
 /// A token that the checker split is held in its parts (`lang.md` 4.6): a
 /// candidate that answers but for its part is one of them.
+///
+/// # Cost
+///
+/// As [`holds`], and it also accepts a candidate that answers but for its part.
+///
+/// # Called by
+///
+/// [`crate::meets::before_value`], `crate::meets::exit_of_loop`.
 pub fn holds_a_part(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
     holds_as(ctx, ty, true)
 }
@@ -1950,6 +2246,15 @@ fn request_by(request: &Request) -> Option<By> {
 }
 
 /// Says that the token at a path went to what `by` names.
+///
+/// # Cost
+///
+/// One `note_use`, which reads the locals outside the body and the uses noted so
+/// far.
+///
+/// # Called by
+///
+/// `crate::loops::loop_pass`.
 pub fn went(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: &str) {
     let by = By {
         text: by.to_string(),
@@ -1959,6 +2264,15 @@ pub fn went(ctx: &mut Ctx, root: Lvl, fields: Vec<u32>, at: Loc, by: &str) {
 }
 
 /// The uses a path of control made, as LUS4023 says where a token went.
+///
+/// # Cost
+///
+/// One pass over the uses given, and one [`line_of`] for each that covers the
+/// token.
+///
+/// # Called by
+///
+/// `crate::meets::end_of_branch`.
 pub fn went_texts(ctx: &Ctx, token: &Unused, uses: &[TokenUse]) -> Vec<String> {
     let fields = token.fields();
     uses.iter()
@@ -1974,6 +2288,17 @@ pub fn went_texts(ctx: &Ctx, token: &Unused, uses: &[TokenUse]) -> Vec<String> {
 }
 
 /// The type of a token as a message writes it.
+///
+/// # Cost
+///
+/// One [`Ctx::force`] and one print of the type with [`Ctx::show`], and a pass over
+/// the printed text: linear in its length.
+///
+/// # Called by
+///
+/// `crate::meets::differ`, `crate::meets::exits_differ`,
+/// `crate::moves::piece`, `crate::moves::holds_no_part`,
+/// `crate::meets::not_as_found`.
 pub fn type_text(ctx: &mut Ctx, ty: &Value) -> String {
     let forced = ctx.force(ty).unwrap_or_else(|_| ty.clone());
     asked_text(ctx, &forced)
@@ -2876,6 +3201,17 @@ fn fitting(
 
 /// A path as a message writes it: the name of its local, or what stands for
 /// one that has none, and its fields.
+///
+/// # Cost
+///
+/// One pass over the steps of the path, one lookup for the local and one for each
+/// step in the cells of the local.
+///
+/// # Called by
+///
+/// [`crate::memory::forget`], `crate::moves::forget_cells`,
+/// `crate::facts::stated_but`, [`crate::facts::state_pair`],
+/// [`crate::tokens::open`].
 pub(crate) fn path_text(ctx: &Ctx, root: Lvl, steps: &[(u32, Name)]) -> String {
     let mut text = match ctx.local_at(root) {
         // The tuple a `match` or a loop left has no name: a token in it is
@@ -3124,6 +3460,14 @@ fn cannot_infer(ctx: &mut Ctx, request: &Request) -> ElabError {
 
 /// The file of the module that declares a type, as a message names it:
 /// `vec.lus`.
+///
+/// # Cost
+///
+/// Constant time: a lookup and one format.
+///
+/// # Called by
+///
+/// [`crate::moves::field_outside`], `crate::moves::not_visible`.
 pub(crate) fn module_file(ctx: &Ctx, type_con: TypeConId) -> String {
     let name = ctx
         .type_info(type_con)
@@ -3266,6 +3610,16 @@ fn holds_the_former(ctx: &Ctx, ctor: CtorId, asked: &Value, rec: u32) -> bool {
 /// type leaves, around what `body` makes: its fields come into scope with
 /// no name, and that is the one use of it, as a pattern binding is
 /// (`lang.md` 4.6). `made` is the move that asks it.
+///
+/// # Cost
+///
+/// One [`at_path`], one [`path_text`], and one `crate::matching::open_token`, which
+/// elaborates `body` once under the fields of the token; the cost is that of
+/// `body` and of the pattern.
+///
+/// # Called by
+///
+/// `crate::moves::write_move`.
 pub fn open(
     ctx: &mut Ctx,
     made: &crate::moves::Move,
@@ -3301,6 +3655,11 @@ fn built_too_deep(ctx: &mut Ctx, request: &Request) -> ElabError {
 }
 
 /// A token in scope that was not used: where it stands, and its type.
+///
+/// # Invariants
+///
+/// `steps` are the fields of the path from the local `root` inwards, as for
+/// [`Unused`], and no use covers the token it names.
 pub(crate) struct Unspent {
     /// The local its path starts at.
     pub root: Lvl,
@@ -3312,12 +3671,30 @@ pub(crate) struct Unspent {
 
 /// Every token the body holds where the checker stands that no use covers,
 /// in scope order: what the facts of `lang.md` 4.6 are stated of.
+///
+/// # Cost
+///
+/// One read of the scope for every token no use covers, as [`unused`], and a clone
+/// of the candidates it keeps: linear in the tokens in scope.
+///
+/// # Called by
+///
+/// `crate::cases::held`.
 pub(crate) fn unspent(ctx: &mut Ctx) -> Elab<Vec<Unspent>> {
     unspent_under(ctx, None)
 }
 
 /// The same, of the tokens whose type former may be this one: the others
 /// are not of it, whatever an unknown is solved to ([`may_answer`]).
+///
+/// # Cost
+///
+/// As [`unspent`], with only the tokens whose type former may be the one given.
+///
+/// # Called by
+///
+/// [`crate::moves::bytes_held`], `crate::facts::pending`,
+/// `crate::facts::accesses`.
 pub(crate) fn unspent_of(
     ctx: &mut Ctx,
     former: impl Into<lus_core::value::Former>,
@@ -3342,6 +3719,16 @@ fn unspent_under(ctx: &mut Ctx, former: Option<Former>) -> Elab<Vec<Unspent>> {
 /// Every value in scope and every field of one that the search reaches,
 /// used or not, whose type former may be this one, in scope order: where a
 /// fact of that former that the search reads may stand (`lang.md` 4.6).
+///
+/// # Cost
+///
+/// One read of the scope for every value in scope and every field of one that the
+/// search reaches, whose type former may be the one given, used or not: linear in
+/// the values in scope and the size of the records on them.
+///
+/// # Called by
+///
+/// `crate::facts::frozen_in_scope`, [`crate::memory::pieces`].
 pub(crate) fn every_value(
     ctx: &mut Ctx,
     former: impl Into<lus_core::value::Former>,

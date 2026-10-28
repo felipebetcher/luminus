@@ -1320,6 +1320,17 @@ impl Known {
     /// of the library: `module` is the path of the file under the root
     /// `std`. A constructor is found through its type, by
     /// [`Known::ctors_of`].
+    ///
+    /// # Cost
+    ///
+    /// The first call builds a map of every name of the table that is not a
+    /// constructor, by `(module, name)`, once for the whole run: linear in
+    /// [`Known::COUNT`] times the logarithm of it. Every call after it is one lookup
+    /// in that map, logarithmic in the table.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::note_builtin`.
     pub fn of(module: &str, name: &str) -> Option<Known> {
         static BY_NAME: OnceLock<BTreeMap<(&'static str, &'static str), Known>> = OnceLock::new();
         let by_name = BY_NAME.get_or_init(|| {
@@ -1333,6 +1344,12 @@ impl Known {
     }
 
     /// The constructors of the table of the type `self`.
+    ///
+    /// # Cost
+    ///
+    /// A lazy iterator over the whole table: consuming it reads every name of
+    /// [`Known::ALL`] and calls [`Known::kind`] on each, so linear in
+    /// [`Known::COUNT`], whatever the number of constructors the type has.
     pub fn ctors_of(self) -> impl Iterator<Item = Known> {
         Known::ALL
             .iter()
@@ -1344,6 +1361,19 @@ impl Known {
     /// answers by name and not by its class (`lang.md` 3.8): a token that
     /// every thread holds as it is, or a fact that says what its thread has
     /// seen.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one match on the name.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::objective::by_name` checks this again: the declared types
+    /// of the library that Objective answers by name (`lang.md` 3.8).
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::note_known`.
     pub fn objective(self) -> Option<bool> {
         match self {
             Known::InvariantInvariant
@@ -1370,6 +1400,14 @@ impl Known {
 
     /// True for a declared fact of the library that speaks of a token that
     /// is gone or shared, which the search reads (`lang.md` 4.6).
+    ///
+    /// # Cost
+    ///
+    /// Constant time: one match on the name.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::top::note_known`.
     pub fn is_read_fact(self) -> bool {
         matches!(
             self,

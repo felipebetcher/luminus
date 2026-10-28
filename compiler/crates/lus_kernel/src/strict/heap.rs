@@ -55,6 +55,26 @@ impl<S: Terms> Machine<'_, '_, '_, S> {
 
     /// A call of an allocator of `memory.lus` in this memory. `None` when
     /// `id` is none of them.
+    ///
+    /// # Cost
+    ///
+    /// A scan of the five allocators. `alloc` and `alloc_array` cost one step, three
+    /// tokens and one [`crate::memory::Memory::open`], and for an array one [`crate::memory::Memory::put`] of
+    /// `count` empty cells (at most `MAX_SLOTS`). `free` and `free_array` close the
+    /// cell and collect what it held: linear in its nodes. `resize_array` closes the
+    /// old array, counts `count` steps, drops the cells past the new end, and puts
+    /// `count` cells: linear in the larger of the two lengths. Each ends by reading
+    /// the result type of the extern once ([`crate::eval::open`] and
+    /// [`crate::eval::whnf`]) to name `.Some` or `.Ok`.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::strict::memory::Run::run_memory`, the allocators of the memory
+    /// library on the checker's memory, `lang.md` 2.15.
+    ///
+    /// # Called by
+    ///
+    /// [`Machine::call_global`].
     pub(super) fn heap_call(
         &mut self,
         id: GlobalId,

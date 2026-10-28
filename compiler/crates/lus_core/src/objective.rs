@@ -49,6 +49,16 @@ impl Objective {
 }
 
 /// A part of a type that was asked about.
+///
+/// # Invariants
+///
+/// `ty` stands under the variables `under` names, past those of the type that
+/// was asked about, and `path` is the name of each field the walk entered to
+/// reach it. Both are outermost first.
+///
+/// # Called by
+///
+/// [`objective`], [`objective_captured`].
 #[derive(Clone, Debug)]
 pub struct Part {
     /// The part.
@@ -67,6 +77,24 @@ pub struct Part {
 /// or of a function type that ends in one: a part that the rules do not
 /// decide is objective when one of them says so at an instance (`lang.md`
 /// section 3). `levels` takes the edges that comparing two types records.
+///
+/// # Cost
+///
+/// Runs [`crate::walk::Walk::judge`] once over `ty`: one walk over the formation
+/// of the type, which forces it and reads each field of each constructor it
+/// reaches, up to the limits of that walk. It stops at the first part that is
+/// not objective. Where a fact may settle a part, it makes one conversion for
+/// each of the facts in `known`, so the facts in scope multiply the cost of
+/// every part. `ty` is cloned once, and sharing keeps that cheap.
+///
+/// # Mirrors
+///
+/// `lus_kernel::objective::objective` checks this again: a content any thread
+/// opens does not depend on what a thread has seen (`lang.md` 3.8).
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::objective_hole`.
 pub fn objective(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -90,6 +118,20 @@ pub fn objective(
 /// there (`lang.md` 2.5): as [`objective`], but the value is held at `0`,
 /// and a token held at `0` is no resource and gives no fact, so a declared
 /// type of class `tracked` counts as objective.
+///
+/// # Cost
+///
+/// The same as [`objective`]: one [`crate::walk::Walk::judge`] over `ty`, with
+/// `known` compared at every part a fact may settle.
+///
+/// # Mirrors
+///
+/// `lus_kernel::objective::captured` checks this again: what a lambda captures
+/// is objective, held at 0 (`lang.md` 2.5).
+///
+/// # Called by
+///
+/// `crate::check::usage::Walk::facts_mentioned`, for each lambda that captures a value.
 pub fn objective_captured(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -111,6 +153,21 @@ pub fn objective_captured(
 
 /// The `P` of a type that is `Objective(P)`, which is what a fact in scope
 /// says is objective.
+///
+/// # Cost
+///
+/// One [`crate::walk::argument_of`]: a force of `ty` that does not unfold the
+/// former, and at most one more force to the head. It reads the one argument and
+/// walks nothing else.
+///
+/// # Mirrors
+///
+/// `lus_kernel::objective::objective_of` checks this again: the P of a fact
+/// Objective(P) (`lang.md` 3.8).
+///
+/// # Called by
+///
+/// `lus_elab::holes::shape_of`.
 pub fn objective_of(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
     argument_of(
         cx,

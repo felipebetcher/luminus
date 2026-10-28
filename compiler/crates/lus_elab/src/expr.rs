@@ -40,6 +40,25 @@ use crate::unify::Mismatch;
 /// A type checked against a sort with a class is noted, to be checked by
 /// class once the holes of the definition are decided (`lang.md` 1.3): a
 /// type of class `1` is no member of `0 Type`, wherever it stands.
+///
+/// # Cost
+///
+/// Elaborates the expression once, each sub-expression through [`check`] or
+/// [`infer`] in turn: there is no memo, so what is elaborated again is
+/// elaborated at full cost. Before the form, it asks whether the expression is
+/// an exit leaf or a bound part. When the expected type is a sort with a class
+/// it copies the types and the names of every local in scope into the class
+/// check it notes: linear in the scope, at every such check. A constructor or a
+/// call against an array whose cells are a content takes a [`Ctx::checkpoint`]
+/// (a copy of the context that also drops the caches of the core) and a
+/// [`Ctx::rewind`] on a mismatch of a call. A block, a `match` and a `loop` run
+/// inside [`crate::block::nested`].
+///
+/// # Called by
+///
+/// `crate::block::in_front`, `crate::block::tail_value`,
+/// `crate::block::binding`, `crate::call::argument`,
+/// `crate::lambda::take_apart`.
 pub fn check(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
     if let Some(term) = crate::loops::exit_leaf(ctx, expr, expected)? {
         return Ok(term);
@@ -324,6 +343,11 @@ fn check_list(ctx: &mut Ctx, expr: ExprId, literal: Literal, expected: &Value) -
 
 /// A list that stands for an array in an erased position has the length of
 /// the array, or it is no value of its type (`lang.md` 2.10).
+///
+/// # Mirrors
+///
+/// `lus_kernel::cells::array_content` checks this again: a list of contents
+/// that stands for an array has the length of the array (`lang.md` 2.10).
 fn array_of_length(
     ctx: &mut Ctx,
     term: TermId,
@@ -382,6 +406,11 @@ fn array_of_length(
 /// An array literal where an `Array(T, n)` is asked for: each element a `T`,
 /// and the literal of type `Array(T, m)`, `m` the number of elements or the
 /// count, which has to be `n` (`lang.md` 2.10).
+///
+/// # Mirrors
+///
+/// `lus_kernel::cells::array_value` checks this again: an array literal against
+/// Array(T, n) (`lang.md` 2.10).
 fn check_array(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -432,6 +461,22 @@ fn check_array(
 /// cannot hold: when the two types are fixed, the equation of each differing
 /// argument goes to the checker; when one of them still holds an unknown, the
 /// cast waits, because the other arguments of the call may fix it.
+///
+/// # Cost
+///
+/// One [`Ctx::force`] of each type to see whether either is an array or a
+/// content, then the coercions of a content, then one [`Ctx::unify`] of the
+/// two types: a comparison that solves the unknowns it meets. When it fails and
+/// the two are the same former, it asks whether each is known
+/// ([`crate::equal_types::is_known`]) and either defers the cast
+/// ([`defer`]: one unknown over the scope, [`Ctx::scope`], a copy of the whole
+/// scope) or tries it ([`crate::equal_types::try_cast`], which takes a
+/// checkpoint). A term that checks without a cast costs the unification alone.
+///
+/// # Called by
+///
+/// [`check`], `crate::block::check_block`, `crate::block::tail_value`,
+/// `crate::call::apply_binders`.
 pub fn check_against(
     ctx: &mut Ctx,
     term: TermId,
@@ -529,6 +574,15 @@ pub fn check_against(
 ///
 /// An equation that waits is held meanwhile, so that nothing reports it before
 /// the cast has had its say; [`owed_cast`] is what lets it go again.
+///
+/// # Cost
+///
+/// One [`Ctx::unify`] of the two types and, when it waits or fails, one
+/// [`crate::equal_types::same_former`].
+///
+/// # Called by
+///
+/// `crate::call::call`.
 pub fn check_result(ctx: &mut Ctx, origin: Origin, found: &Value, expected: &Value) -> Elab<Owed> {
     match ctx.unify(origin, found, expected) {
         Ok(()) => {
@@ -566,6 +620,15 @@ pub enum Owed {
 ///
 /// The equation that waited is let go again, and the one [`check_against`]
 /// makes is the same one with everything checked since in it.
+///
+/// # Cost
+///
+/// When a cast is owed, one [`check_against`] of the term, as it says;
+/// otherwise constant.
+///
+/// # Called by
+///
+/// `crate::call::call`.
 pub fn owed_cast(
     ctx: &mut Ctx,
     owed: Owed,
@@ -690,6 +753,20 @@ fn class_of_mark(mark: AstMark) -> Class {
 }
 
 /// Elaborates an expression and works out its type.
+///
+/// # Cost
+///
+/// Elaborates the expression once, each sub-expression through [`check`] or
+/// [`infer`] in turn, with no memo. A hole makes a type unknown and a hole over
+/// the scope ([`Ctx::hole`]); a name, a path and a call go to their own
+/// routines. A block, a `match` and a `loop` run inside
+/// [`crate::block::nested`].
+///
+/// # Called by
+///
+/// [`check_form`], `crate::block::one_statement`,
+/// `crate::block::read_in_front`, `crate::block::tail_value`,
+/// `crate::block::binding`.
 pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
     if let Some(found) = crate::block::bound_part_use(ctx, expr)? {
         crate::tokens::used(ctx, found.0, ctx.expr_loc(expr));
@@ -917,6 +994,15 @@ fn infer_name(ctx: &mut Ctx, expr: ExprId, name: Ident) -> Elab<(TermId, Value)>
 ///
 /// The name is resolved as a value: the state of a loop stands outside it, so
 /// nothing of the state can make the name a constructor of its type.
+///
+/// # Cost
+///
+/// One [`crate::names::resolve`] of the name (a scan of the locals and the
+/// tables of the module), a new origin, and one [`value_of`].
+///
+/// # Called by
+///
+/// `crate::loops::first_value_of`.
 pub fn value_of_bare_name(
     ctx: &mut Ctx,
     name: Ident,
@@ -1046,6 +1132,16 @@ fn module_as_value(ctx: &mut Ctx, expr: ExprId) -> Elab<()> {
 
 /// The type of a global, as a value. It is closed, so it is read in no
 /// environment.
+///
+/// # Cost
+///
+/// One [`Ctx::eval_in`] of the declared type of the global in the empty
+/// environment, on every call: the type is evaluated again each time.
+///
+/// # Called by
+///
+/// [`value_of`], `crate::call::apply_named`, `crate::top::define`,
+/// `crate::memory::top_global`.
 pub fn global_type(ctx: &mut Ctx, global: GlobalId) -> Elab<Value> {
     let ty = ctx
         .cx()
@@ -1121,6 +1217,18 @@ fn constant(
 /// One written `const e` or as a value form is checked as it is; any other
 /// is computed by the checker as a `const` is, with no `const` written, and
 /// has to be closed.
+///
+/// # Cost
+///
+/// A value form or a written `const` is one [`check`]. Any other value is one
+/// elaboration of the body at a hoist point ([`constant_body`]), one unknown
+/// over the scope ([`Ctx::fresh_term_meta`]), one copy of the whole scope
+/// ([`Ctx::scope`]) for the site, and one try to run it at once
+/// ([`crate::constant::settle_now`]).
+///
+/// # Called by
+///
+/// `crate::block::constant_value`, `crate::block::binding`.
 pub fn computed_value(
     ctx: &mut Ctx,
     value: ExprId,
@@ -1161,6 +1269,16 @@ pub fn computed_value(
 /// literal given value forms only, or a block that is one of these. A hole and a type stand for
 /// erased fields, which a value form drops. A name is left to the
 /// evaluation, which tells a variable from a constant.
+///
+/// # Cost
+///
+/// Linear in the expression: an iterative walk of its parts, which copies the
+/// arguments of each call and tuple it meets. It stops at the first part that
+/// is no value form.
+///
+/// # Called by
+///
+/// [`constant`], [`computed_value`].
 pub(crate) fn written_value_form(ctx: &Ctx, expr: ExprId) -> bool {
     let mut todo = vec![expr];
     while let Some(expr) = todo.pop() {

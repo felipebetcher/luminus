@@ -772,6 +772,11 @@ fn add_constructors(
 /// The class written before `type` against the structural one: `0` and `1`
 /// are always accepted, and `*` is LUS2018 when a field of class `1`, or of a
 /// class not known, makes the type `1` (`lang.md` 2.4).
+///
+/// # Mirrors
+///
+/// `lus_kernel::class::check_declared` checks this again: the class written
+/// before a type former against the structural class (`lang.md` 2.4).
 fn declared_class(
     ctx: &mut Ctx,
     expr: ExprId,

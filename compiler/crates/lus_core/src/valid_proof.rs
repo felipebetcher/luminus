@@ -177,6 +177,29 @@ struct Build<'a> {
 
 /// A proof of `Valid(ty, bytes)`, as a term under the `arity` binders of the
 /// hole, or why there is none. The values stand under `depth` locals.
+///
+/// # Cost
+///
+/// Reads the bytes by the layout of `ty` once and builds the value and the
+/// proof. When the bytes are `to_bytes(item)` at `ty` that is one full
+/// conversion of the two types. Otherwise it takes the closed layout of `ty`,
+/// forces the list of bytes one entry at a time up to the size of the type (at
+/// most `MAX_DEPTH * 64` turns), and builds a value for each scalar and each
+/// cell of an array, so an array of `n` cells costs `n` values. Then `made`
+/// quotes each parameter and the value, which is the size of the bytes as
+/// written, and proves each other field of the constructor: an equation by one
+/// conversion, a tuple part by part, a goal of arithmetic by the `prover`,
+/// whose cost is the prover's, and `Filled` by the prover too.
+///
+/// # Invariants
+///
+/// Never leaves a proof half written: the answer is a whole term or an
+/// [`Unread`] that says which part was not read. The goals of 3.1 it cannot
+/// prove itself are the prover's.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::valid_body`.
 pub fn valid_proof(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -210,6 +233,16 @@ pub fn valid_proof(
 /// A proof of `Kept(ty, bytes, part)` (`lang.md` 3.5), written as `valid_proof`
 /// writes one of `Valid`: `.Alone` where the part is 1, and otherwise
 /// `.Exact` of the value the bytes are, whose bytes they are exactly.
+///
+/// # Cost
+///
+/// As [`valid_proof`], with one more step first: `.Alone` is tried at once, and
+/// only when it fails the value is read off the bytes and `.Exact` is built. So
+/// a part that is 1 costs the proof of its goals and no layout.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::kept_hole`.
 pub fn kept_proof(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -1294,6 +1327,16 @@ impl Build<'_> {
 /// `Valid(Array(E, n), contents(numbers(values)))`: the goal that
 /// `plain_array` of `bytes.lus` proves from a proof of `Plain(E)`
 /// (`lang.md` 3.5).
+///
+/// # Cost
+///
+/// One [`force_at_with`] of `ty` and then a walk down the bytes while they are
+/// calls that hold `contents(numbers(values))` unfolded, at most [`MAX_DEPTH`]
+/// steps. It reads no cell of the array.
+///
+/// # Called by
+///
+/// `lus_elab::holes::Decide::plain_array`.
 pub fn array_over_numbers(
     cx: &Cx,
     ty: &Value,

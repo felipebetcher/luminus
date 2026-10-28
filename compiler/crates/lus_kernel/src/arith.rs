@@ -40,6 +40,14 @@ use crate::{Kernel, Refusal, Why, depth, formation, forms, integers, objective, 
 ///
 /// The goal is closed, `function (locals) -> G` or `G`, and the hypotheses
 /// are terms under the locals; `G` is what the evidence proves.
+///
+/// # Cost
+///
+/// One [`check_evidence_at`] with no argument and the empty context.
+///
+/// # Called by
+///
+/// [`check_once`].
 pub fn check_evidence<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: DecidedId,
@@ -53,6 +61,21 @@ pub fn check_evidence<S: Terms>(
 /// it stands applied, to the locals of its site or to the arguments a
 /// substitution gave them, it proves its goal at those (`lang.md` 3, "Who
 /// checks it").
+///
+/// # Cost
+///
+/// A lookup in the set of holes checked. The first time, one [`check_evidence`]
+/// and an insertion. Only a success is kept: a hole whose check refuses is
+/// checked again, in full, each time it is asked.
+///
+/// # Invariants
+///
+/// A hole is in `kernel.decided` only when its evidence proved its goal over
+/// its own binders.
+///
+/// # Called by
+///
+/// `crate::typing::decided_type`, `crate::typing::app_type`.
 pub fn check_once<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: DecidedId,
@@ -70,6 +93,14 @@ pub fn check_once<S: Terms>(
 /// which is checked once over the binders of its goal ([`check_once`]). A
 /// judgment read off the goal, of a type or of a value in hand, is decided
 /// again where the hole stands, at its arguments (`lang.md` 3).
+///
+/// # Cost
+///
+/// Constant: three lookups in the store.
+///
+/// # Called by
+///
+/// `crate::typing::app_type`.
 pub fn is_certificate<S: Terms>(kernel: &Kernel<'_, S>, id: DecidedId) -> bool {
     let store = kernel.store;
     store
@@ -84,6 +115,28 @@ pub fn is_certificate<S: Terms>(kernel: &Kernel<'_, S>, id: DecidedId) -> bool {
 /// goal and the hypotheses are read at the values of the site, and the
 /// locals the site defines (what a `match` refined) are seen by `whnf`.
 /// With no argument it is the check of the closed goal.
+///
+/// # Cost
+///
+/// Clones the whole evidence of the hole, a certificate tree, on every call.
+/// Then [`opened_scope`]: one [`crate::eval::eval`] of the goal, one
+/// [`open_goal`], which costs a [`whnf_to`], the types of the binders and one
+/// [`size::is_erased`] for each list of binders, and one
+/// [`crate::typing::type_of`] of each hypothesis term. Then one [`prove`],
+/// which for a certificate costs one [`translate`] of the goal under every
+/// hypothesis of the scope, and one [`refutes`].
+///
+/// A hole that stands applied at `k` sites, and whose closed check is not kept
+/// by [`check_once`], pays all of this at each of the `k`.
+///
+/// # Invariants
+///
+/// Counts `kernel.in_evidence` up around each hypothesis term and back down, on
+/// a refusal as well.
+///
+/// # Called by
+///
+/// [`check_evidence`], `crate::typing::app_type`.
 pub fn check_evidence_at<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -113,6 +166,17 @@ pub fn check_evidence_at<S: Terms>(
 /// each certificate; a test that builds evidence by hand writes this one.
 /// A certificate that came with a problem keeps it, and so does one the
 /// walk does not reach, past a refusal.
+///
+/// # Cost
+///
+/// One [`opened_scope`] and one [`prove`] of the evidence in which no
+/// certificate is run: each certificate costs one [`translate`] of its goal
+/// under every hypothesis. Then [`filled`] walks the evidence once.
+///
+/// # Invariants
+///
+/// Puts `kernel.readings` back as it was, on a refusal as well, which it
+/// ignores.
 pub fn read<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     goal: TermId,
@@ -140,6 +204,16 @@ pub fn read<S: Terms>(
 /// branch, with what the branch refined (`lang.md` 3.1). No certificate is
 /// run. A test that builds a hole by hand for such a place writes this
 /// problem beside its certificate.
+///
+/// # Cost
+///
+/// One [`crate::typing::check_global`]: the whole global is typed again, and
+/// every decided hole in it is read with [`translate`], none run.
+///
+/// # Invariants
+///
+/// Puts `kernel.readings` back as it was. A refusal of typing is dropped, and
+/// what was read before it is given.
 pub fn readings_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     global: GlobalId,
@@ -221,6 +295,19 @@ fn opened_scope<S: Terms>(
 /// found for (`lang.md` 3.1): the unknowns, the facts, the differences and
 /// the guarded facts, numbered as a certificate of a hole of that goal names
 /// them. `None` when the goal is not of the fragment.
+///
+/// # Cost
+///
+/// One [`translate`]: every hypothesis and the goal are read, and the problem
+/// is copied once more by `stated`. Linear in the facts it states, each read at
+/// the cost of its own [`whnf`] and conversion.
+///
+/// # Mirrors
+///
+/// [`lus_core::arith::translate::translate`], the problem a goal is read as
+/// under the facts in scope (`lang.md` 3.1). The core can go on from the
+/// reading of the first hypotheses that it kept; this one reads every
+/// hypothesis each time.
 pub fn problem_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -245,6 +332,14 @@ pub fn problem_of<S: Terms>(
 /// the kernel's own checker runs it: a goal is decided only by a
 /// certificate that refutes its negation here. A goal that is not of the
 /// fragment, a counterexample and a search that fails all decide nothing.
+///
+/// # Cost
+///
+/// One [`decides_under`] with no facts of its own.
+///
+/// # Called by
+///
+/// [`crate::cells::array_content`].
 pub(crate) fn decides<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -256,6 +351,21 @@ pub(crate) fn decides<S: Terms>(
 /// As `decides`, with the types of `facts` read as hypotheses too: those a
 /// decided hole holds, for a goal its rule owes before anything else
 /// (`lang.md` 3.5, "The length").
+///
+/// # Cost
+///
+/// Collects the type of every local of `cx`, then one [`field_facts`] for each
+/// local: it goes into the records among them to `FIELD_DEPTH`, 8, and stops at
+/// `FIELD_FACTS`, 4096, facts in all, with one binder type and one projection
+/// for each field. Then one [`translate`] of all of them, one
+/// [`lus_decide::omega::decide`] and one [`refutes`].
+///
+/// Nothing is kept between calls. The caller asks it for each list typed
+/// against an array, so the facts of the whole context are read again for each.
+///
+/// # Called by
+///
+/// [`decides`].
 pub(crate) fn decides_under<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -2908,6 +3018,25 @@ pub enum Checked {
 
 /// Runs `certificate` on a problem `lus_core` states. The problem is read
 /// as data, and what it has to be before any step is checked here.
+///
+/// # Cost
+///
+/// One [`Problem::of`], which copies the stated problem and checks that it
+/// fits, and one [`refutes`].
+///
+/// [`refutes`] walks the certificate once, a step at a time, on a stack of its
+/// own. Each step reads its facts with [`Problem::held`], which copies the fact
+/// it names. An `Add` step sums its parts, each a map over its unknowns. A
+/// `Split` copies the whole list of facts derived so far for its low side, so a
+/// certificate that splits `n` times in a row copies lists of up to `n` facts
+/// `n` times: quadratic in its depth, which is at most `MAX_CERTIFICATE_DEPTH`.
+/// The core checker keeps one list and cuts it back, and is linear.
+///
+/// # Mirrors
+///
+/// [`lus_core::arith::certificate::check`], the checker of certificates
+/// (`lang.md` 3.1). It is written apart from the core's, as this one's cost
+/// shows.
 pub fn check_certificate(stated: &problem::Problem, certificate: &Certificate) -> Checked {
     match Problem::of(stated) {
         Some(problem) => refutes(&problem, certificate),

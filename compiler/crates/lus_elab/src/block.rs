@@ -45,6 +45,47 @@ use lus_core::library::Known;
 
 /// `{ stmts tail }` against the type its place asks for. The expected type
 /// goes to the tail, or to the `Unit` of a block with no tail.
+///
+/// # Cost
+///
+/// The statements are elaborated in order, each with the rest of the block
+/// elaborated inside it ([`statements`] nests them), so the recursion is as deep as
+/// the block is long, and each statement is a hoist point, a retry point and a
+/// point where the facts of the tokens in scope are stated (see
+/// [`crate::moves::statement`], [`crate::facts::stated`],
+/// [`crate::hoist::point_of`]), each once per statement.
+///
+/// Work done on more than the statement, once per statement:
+///
+/// - [`made_type`] runs three times for each statement, and when the block ends
+///   in a hidden tuple it quotes the expected type and the tuple type each time:
+///   the size of that type, for every statement.
+/// - A binding that may be a cell passes the rest of the block to
+///   `crate::memory::with_cells`, which reads the rest of the block for the use of
+///   its address ([`scope_nodes`] copies the list of what remains, and the scan
+///   of it is the rest of the block): a block of `n` bindings reads the square of
+///   `n` statements.
+/// - A rebind that no statement binds is looked up in the rest of the block
+///   ([`mentioned_after`]), also a read of all that remains.
+///
+/// Work done on the statement and the rest of it together: when a statement
+/// holds a call that is no term, or a block, a `match` or a loop inside an
+/// expression, or a request that needs a move, the statement is undone and
+/// elaborated again with that part bound in front
+/// ([`crate::moves::statement`]), and since the rest of the block is inside it, the
+/// rest is elaborated again too. A statement that retries `k` times costs the
+/// rest of the block `k + 1` times, and a block in which each of `m` statements
+/// retries once costs the last of them `2^m` times.
+///
+/// A block that is the whole value of a statement is elaborated first to find
+/// the locals it changes and the tokens it leaves, and that elaboration is undone
+/// ([`in_front`]); it is then elaborated again where it stands. Each level of
+/// such blocks doubles the work of the ones inside: a nest of `d` of them
+/// elaborates the innermost `2^d` times.
+///
+/// # Called by
+///
+/// [`infer_block`], `crate::expr::check_form`.
 pub fn check_block(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -214,6 +255,15 @@ const STALE_IN_A_STATEMENT: &str =
 /// A block whose changes to locals from outside it leave it in a
 /// hidden tuple beside its value, which the statement that holds it binds
 /// (`lang.md` 2.7).
+///
+/// # Invariants
+///
+/// At most one frame stands for a block or a `match` being elaborated, and
+/// frames are pushed and popped around that elaboration only, so the last frame
+/// is the innermost. `made` is set once the value of the construct is reached;
+/// for a branch, `owner` is the place in the stack of the frame that lists its
+/// body, which `left` of that frame hears. `outer` and `depth` are the number of
+/// locals and the depth where it started: anything past them is its own.
 #[derive(Clone)]
 pub struct TupleFrame {
     /// The block.
@@ -262,6 +312,13 @@ fn block_ends(ctx: &Ctx, block: ExprId, stmts: Range<StmtId>) -> Vec<ExprId> {
 /// follows it, a hoisted operator's or an inner block's, is in scope only
 /// there, at the end, and gone when the block's statements return
 /// (`lang.md` 2.7).
+///
+/// # Invariants
+///
+/// `written` holds each local from outside the block once, with the type it has
+/// where an end of the block was reached; the entry of a block is on the stack
+/// only while its statements are elaborated, and the last entry is the
+/// innermost.
 pub struct BlockEnd {
     block: ExprId,
     outer: usize,
@@ -269,6 +326,10 @@ pub struct BlockEnd {
 }
 
 /// The innermost block whose statements are being elaborated.
+///
+/// # Called by
+///
+/// `crate::memory::bind_alloca`, `crate::hoist::cells_of_binding`.
 pub fn innermost_block(ctx: &mut Ctx) -> Option<ExprId> {
     ctx.block_ends().last().map(|end| end.block)
 }
@@ -667,6 +728,21 @@ fn agreed(ctx: &mut Ctx, frame: &mut TupleFrame) -> Elab<()> {
 /// statement is elaborated again with it bound there, as a call that is no
 /// term is, and it is checked there against the type its place asks for
 /// here, where that type stands outside what is undone.
+///
+/// # Cost
+///
+/// One call of `make` for the construct. When the construct is bound in front
+/// of its statement (it changed a local, used a token from outside, gave a new
+/// value, or failed), it is undone by the error this returns, and the statement
+/// around it is elaborated again with it bound there, so the construct and the
+/// rest of the statement and of the block are elaborated again: see the cost of
+/// [`check_block`]. The test of whether it gives a new value evaluates the term
+/// (`lus_core::eval::gives_a_new_value`), and the settling of the expected type
+/// walks it once ([`settled`]).
+///
+/// # Called by
+///
+/// `crate::expr::infer`, `crate::expr::check_form`.
 pub fn nested(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -734,6 +810,15 @@ const NESTED_UNBOUND: &str =
 /// A construct the point binds in front of its statement: elaborated there
 /// against the type noted where it was found, or one it gives, and what it
 /// changed and the tokens it leaves bound after it (`lang.md` 2.7).
+///
+/// # Cost
+///
+/// As [`in_front`]: the construct is elaborated to find what it changes and
+/// undone, then elaborated again under what it binds.
+///
+/// # Called by
+///
+/// `crate::hoist::bindings`.
 pub fn bound_in_front(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -749,6 +834,15 @@ pub fn bound_in_front(
 /// A name or a call that runs before a construct bound in front: bound in
 /// front of it, so that it reads what was there before the construct
 /// (`lang.md` 2.7).
+///
+/// # Cost
+///
+/// One [`infer`] of the expression, one `quote` of its type and one evaluation
+/// of its term.
+///
+/// # Called by
+///
+/// `crate::hoist::bindings`.
 pub fn read_in_front(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -962,6 +1056,16 @@ fn type_names_the_branch(ctx: &mut Ctx, block: ExprId, one: &crate::loops::Carri
 /// Enters the body of a branch of a `match` whose branches leave a tuple:
 /// the body is then checked against the type of the value, the first field
 /// of what `expected` asks for, which this gives.
+///
+/// # Cost
+///
+/// A scan of the frame stack for the one that lists the body, linear in its
+/// depth, with a copy of the locals that frame fixes; one evaluation of the type of
+/// the first field of the tuple.
+///
+/// # Called by
+///
+/// `crate::matching::body_of`.
 pub fn enter_branch(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> Elab<Option<Value>> {
     let Some(body) = body else {
         return Ok(None);
@@ -1004,12 +1108,26 @@ pub fn enter_branch(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> El
 }
 
 /// Leaves the body of a branch that [`enter_branch`] entered.
+///
+/// # Called by
+///
+/// `crate::matching::body_of`.
 pub fn leave_branch(ctx: &mut Ctx) {
     ctx.tuple_frames().pop();
 }
 
 /// The use of a block or a loop that was elaborated in front of its
 /// statement: the first field of its hidden tuple, and its type.
+///
+/// # Cost
+///
+/// Constant time: one projection term.
+///
+/// # Called by
+///
+/// [`check_block`], [`infer_block`], `crate::matching::infer_match`,
+/// `crate::matching::check_match`, `crate::loops::infer_loop`,
+/// `crate::loops::check_loop`.
 pub fn in_front_value(ctx: &mut Ctx, block: ExprId) -> Elab<Option<(TermId, Value)>> {
     let (level, ty) = match ctx.in_front(block) {
         Some(InFront::Block(level, ty)) => (level, ty),
@@ -1027,6 +1145,14 @@ pub fn in_front_value(ctx: &mut Ctx, block: ExprId) -> Elab<Option<(TermId, Valu
 
 /// The use of a part of a statement bound in front of it: its local, and
 /// its type.
+///
+/// # Cost
+///
+/// Constant time: one variable term.
+///
+/// # Called by
+///
+/// `crate::expr::infer`, `crate::expr::check`.
 pub fn bound_part_use(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value)>> {
     let Some(InFront::Part(level, ty)) = ctx.in_front(expr) else {
         return Ok(None);
@@ -1047,6 +1173,19 @@ pub fn bound_part_use(ctx: &mut Ctx, expr: ExprId) -> Elab<Option<(TermId, Value
 /// A type as it stands once every unknown in it is solved, when it is made
 /// of type formers, constructors, numbers, globals, and locals below `depth`
 /// and their fields only: such a value outlives the run that found it.
+///
+/// # Cost
+///
+/// Walks the type once, forcing each part, so linear in its size (bounded by
+/// `MAX_DEPTH`). A call of a global is evaluated and applied part by part, and a
+/// stuck `match` is quoted whole, checked for unknowns and for the variables it
+/// names (`lus_core::strict::variables_named`), and evaluated again.
+///
+/// # Called by
+///
+/// [`nested`], [`left_types`], `crate::meets::end_of_probed_path`,
+/// `crate::meets::held_at_this_end`, `crate::meets::end_of_branch`,
+/// `crate::memory::side_not_full_by_case`.
 pub(crate) fn settled(ctx: &mut Ctx, ty: &Value, depth: Lvl, rec: u32) -> Elab<Option<Value>> {
     use lus_core::value::{Elim, Head, Spine};
     if rec >= lus_core::error::MAX_DEPTH {
@@ -1294,6 +1433,14 @@ fn branch_tuple(
 /// Gives the frame of a loop in front of its statement the tuple the loop
 /// leaves: its type, and what each field after the value is the new
 /// value of. False when the loop is not in front of its statement.
+///
+/// # Cost
+///
+/// Constant time: it sets the tuple of the innermost frame.
+///
+/// # Called by
+///
+/// `crate::loops::loop_term`.
 pub fn front_made(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -1470,6 +1617,14 @@ fn reads_outside(ctx: &mut Ctx, rebind: &crate::changes::Rebind) -> Elab<bool> {
 }
 
 /// The level of the name of the innermost `loop` in scope, if any.
+///
+/// # Cost
+///
+/// A scan of the locals from the innermost out, linear in their number.
+///
+/// # Called by
+///
+/// [`check_block`], `crate::checker_call::stand`.
 pub(crate) fn innermost_loop(ctx: &Ctx) -> Option<lus_core::ids::Lvl> {
     ctx.locals()
         .iter()
@@ -1480,6 +1635,14 @@ pub(crate) fn innermost_loop(ctx: &Ctx) -> Option<lus_core::ids::Lvl> {
 
 /// `{ stmts }` with no type to go by: the block gets a fresh unknown for its
 /// type, and the statements are checked against it.
+///
+/// # Cost
+///
+/// One fresh type unknown and one [`check_block`].
+///
+/// # Called by
+///
+/// `crate::expr::infer`.
 pub fn infer_block(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -1540,6 +1703,17 @@ fn statements(
 /// the tuple of its value and of the locals from outside it that it
 /// changed, that tuple: a binding that wraps the rest of the block gives it
 /// (`lang.md` 2.7). Any other block makes its value.
+///
+/// # Cost
+///
+/// Constant time when the block ends in no hidden tuple. Otherwise one `quote` of
+/// `expected` and one `carried_tuple` (a quote of the type of each carried local),
+/// and an evaluation of the result: the size of the tuple type, every call.
+///
+/// # Called by
+///
+/// [`statements`], [`statements_in_scope`], [`one_statement`],
+/// `crate::matching::branch_body`.
 pub(crate) fn made_type(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<Value> {
     let fixed = ctx
         .tuple_frames()
@@ -1706,6 +1880,14 @@ fn no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> Elab<TermId> {
 
 /// The `Unit` of the prelude and its one constructor. A run whose prelude
 /// declares none has no type for what gives no value (`lang.md` 2.7).
+///
+/// # Cost
+///
+/// Constant time: three lookups in the signature.
+///
+/// # Called by
+///
+/// [`in_front`], `crate::memory::ends`, `crate::function::unit_type`.
 pub fn unit_of(ctx: &Ctx, at: Loc) -> Elab<(TypeConId, lus_core::ids::CtorId)> {
     let unit = ctx.cx().signature().builtins().type_con(Known::PreludeUnit);
     let ctor = unit.and_then(|unit| {
@@ -1786,6 +1968,17 @@ fn block_has_no_value(ctx: &mut Ctx, block: ExprId, expected: &Value) -> ElabErr
 /// Where the place asks for no value, an expression that has one is LUS2027
 /// (`lang.md` 2.7). A `match`, a `loop`, a block and a constructor are checked
 /// against `Unit` and answer for their own parts.
+///
+/// # Cost
+///
+/// One [`crate::loops::exit_leaf`], which costs the exit tuple when the tail is
+/// an end of a loop or of branches that leave something, and otherwise one
+/// [`check`] of the tail (or an [`infer`] when no value is asked) and one
+/// [`exited_end`].
+///
+/// # Called by
+///
+/// [`statements_in_scope`], [`in_front`], `crate::loops::exit_leaf`.
 pub(crate) fn tail_value(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<TermId> {
     // The end of a path is asked what the path leaves, whatever the place
     // asks of its value (`lang.md` 2.6 and 2.14).
@@ -1830,6 +2023,18 @@ pub(crate) fn tail_value(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<
 /// the type of the value, and `stated` the type of the place, which holds
 /// more where the path gives a tuple around its value. `None` for any other
 /// end.
+///
+/// # Cost
+///
+/// Reads the bindings in front of the value (linear in their number, copied by
+/// `lets_of`, which is called twice), walks the fields of a constructor or a tuple
+/// for an `Exited` ([`exited_inside`]), and for a variable scans the locals down
+/// to its level. It builds one `match` with no branch.
+///
+/// # Called by
+///
+/// [`tail_value`], `crate::loops::exit_leaf`, `crate::memory::end_cells`,
+/// `crate::ctx::Ctx::make_end`.
 pub(crate) fn exited_end(
     ctx: &mut Ctx,
     term: TermId,
@@ -1978,6 +2183,14 @@ fn is_exited_var(ctx: &Ctx, ix: Ix, (exited, lets): (TypeConId, &[LetData])) -> 
 /// Whether a term is the end of a path that gives an `Exited`, as
 /// [`exited_end`] writes it: the `match` with no branch on one, after the
 /// bindings in front of it.
+///
+/// # Cost
+///
+/// Walks the bindings in front of the term, linear in their number.
+///
+/// # Called by
+///
+/// `crate::memory::end_cells`, `crate::ctx::Ctx::make_end`.
 pub(crate) fn is_exited_end(ctx: &Ctx, term: TermId) -> bool {
     let exited = ctx
         .cx()
@@ -2145,6 +2358,15 @@ fn own_value(ctx: &Ctx, stmt: StmtId) -> Option<ExprId> {
 /// name stands for its value. One whose value is a call that is no term has
 /// no definition: its name is a new value, which only the result type of the
 /// call speaks of (`lang.md` 2.7 and rule 6 of 1.3).
+///
+/// # Cost
+///
+/// One `lus_core::eval::gives_a_new_value` of the term, which evaluates it, and
+/// one new local.
+///
+/// # Called by
+///
+/// [`in_front`], [`read_in_front`], [`one_statement`], [`fact_of_statement`].
 pub(crate) fn bring(
     ctx: &mut Ctx,
     sym: Option<Symbol>,
@@ -2612,6 +2834,14 @@ fn erased_write(ctx: &Ctx, target: ExprId) -> Elab<()> {
 
 /// LUS9003 for a read of a change that no statement bound, which the
 /// elaborator never leaves (see `statements_in_scope`).
+///
+/// # Cost
+///
+/// Constant time: one diagnostic.
+///
+/// # Called by
+///
+/// [`statements_in_scope`], `crate::ctx::Ctx::read_of_local`.
 pub(crate) fn unbound_change(at: Loc, why: &str) -> ElabError {
     ElabError::at(
         codes::INTERNAL_ERROR,

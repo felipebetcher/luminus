@@ -9,6 +9,40 @@
 //! [`top::elaborate`] is phase 2: it walks those modules and turns every item
 //! into a core term, with every implicit argument and every conversion
 //! decided.
+//!
+//! # The doc of a routine
+//!
+//! Every `fn` and `struct` of `lus_core`, `lus_kernel` and this crate that
+//! is seen outside its module, `pub` or `pub(crate)`, has a `///`. After its
+//! first paragraph come these sections, each a heading, in this order:
+//!
+//! - `# Cost`: what it walks and how many times, in terms of its inputs:
+//!   "walks the term once", "linear in the length of the index", "calls
+//!   `force` per binder". A routine that walks a whole term on every call
+//!   says so plainly, and says how often its callers call it.
+//! - `# Invariants`: what it assumes of its inputs and of the store, and
+//!   what it must not do: "never clones the index; shares the node".
+//! - `# Mirrors`: in the kernel, the item of the core or of this crate that
+//!   decides the same rule, with its section of `lang.md`; there, the item
+//!   of the kernel back. A disagreement between the two checkers then has
+//!   two places that point at each other.
+//! - `# Called by`: the main callers.
+//!
+//! A section with nothing to say is left out; a pure accessor has none.
+//! Every name in a section is an intra-doc link, ``[`name`]`` or
+//! ``[`crate::module::name`]``, so that a rename breaks the build. Rustdoc
+//! cannot link into a crate this one does not depend on (the core and this
+//! crate do not depend on the kernel, nor the kernel on this crate), nor to
+//! an item private to another module. There the name is its full path in a
+//! code span, `lus_kernel::module::name` or `crate::module::name`, with the
+//! type before a method, and the test `sections` of `lus_testkit` checks
+//! that the item is there and that the `# Mirrors` of an item of another
+//! crate names this one back.
+//!
+//! The rule holds for `pub(crate)` as for `pub`. Inside a crate the two
+//! differ only in whether another crate may call the routine; what a pass
+//! costs and which rule it shares with the kernel do not depend on that. A
+//! private `fn` is read where it is called, and is left to its module.
 
 pub mod address;
 pub mod block;

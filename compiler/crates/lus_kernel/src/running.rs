@@ -29,6 +29,12 @@ use crate::value::{Env, Telescope, Value, ValueKind};
 use crate::{Kernel, Refusal, Why, class, ending, forms};
 
 /// What a term mentions where it runs.
+///
+/// # Invariants
+///
+/// `outside` holds indices counted from the last local of the scope around the
+/// term, and only those the term names; `globals` leaves out the names held as
+/// fields of a constructor or a tuple, which run nothing.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Mentions {
     /// The globals, but for those held as fields.
@@ -79,6 +85,28 @@ impl Scope {
 /// the scope around it, whose types are not in reach, and then `own`
 /// binders, the first bound first, each with its type as a term among the
 /// binders before it and how many those are.
+///
+/// # Cost
+///
+/// Walks the body as a tree with a list of its own and no table of seen terms:
+/// a subterm reached by two paths is walked twice, and one in a type or an erased
+/// position is skipped. At each call it reads the callee's type once
+/// ([`crate::eval::eval`], [`crate::eval::whnf`], then a class
+/// [`crate::class::counting`] for every binder of the callee, each among the
+/// binders before it), so a call costs the square of the arity of its callee, and
+/// at each `Fix`, function or variable callee it builds `depth` variables for the
+/// scope, so a body costs the square of the depth of its binders as well. A
+/// projection of a closed value adds one evaluation and one reduction.
+///
+/// # Mirrors
+///
+/// `lus_core::check::action::runs_an_action`, what a term runs and so whether it is
+/// an action, rule 6 of `lang.md` 1.3.
+///
+/// # Called by
+///
+/// `crate::action::called_by`, `crate::action::runs_loop_that_acts`,
+/// `crate::action::read_loop_body`.
 pub(crate) fn mentions<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     body: TermId,

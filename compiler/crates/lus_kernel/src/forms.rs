@@ -266,6 +266,24 @@ fn held<S: Terms>(kernel: &mut Kernel<'_, S>, content: &Value) -> Result<Option<
 /// `n + 1` and `.Frac(w, rest)` is `w + 1/rest`, and a rest is above 1:
 /// `.Last(n)` is `n + 2` and `.More(n, rest)` is `n + 1 + 1/rest`. `None` for
 /// anything else.
+///
+/// # Cost
+///
+/// One [`crate::eval::whnf`] of `value`, then one per term of the continued
+/// fraction, and one [`crate::eval::closed_number`] per term, so linear in the
+/// number of terms of the spelling. The arithmetic is on big integers, one
+/// multiplication and one addition for each term, on numbers that grow with the
+/// terms.
+///
+/// # Mirrors
+///
+/// [`lus_core::part::value`], the rational a part computes to
+/// (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// `crate::arith::Translation::read_part`,
+/// `crate::arith::Translation::product`.
 pub(crate) fn part_fraction<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -331,6 +349,14 @@ pub(crate) fn part_fraction<S: Terms>(
 }
 
 /// The part 1, the whole: `.Whole(0)`.
+///
+/// # Cost
+///
+/// Constant time: builds one value.
+///
+/// # Called by
+///
+/// [`crate::statics::check_cell`], `crate::held::check_device`.
 pub(crate) fn whole<S: Terms>(kernel: &Kernel<'_, S>, at: Origin) -> Result<Value, Refusal> {
     match kernel.signature.builtins().ctor(Known::MemoryPartCtorWhole) {
         Some(whole) => Ok(Value::new(ValueKind::Ctor(
@@ -354,6 +380,20 @@ enum Slot {
 }
 
 /// True when the binders of a tuple type are those of a some-type.
+///
+/// # Cost
+///
+/// One [`crate::eval::binders`] of the telescope, which reads its binders into a
+/// vector, and one pass over them: linear in the number of fields.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::tokens::is_some_type`], the some-type of `lang.md` 2.3 and
+/// 2.13.
+///
+/// # Called by
+///
+/// `crate::conv::structural`, `crate::strict::cells::Machine::some_type`.
 pub(crate) fn is_some_type<S: Terms>(
     kernel: &Kernel<'_, S>,
     telescope: &Telescope,
@@ -617,6 +657,20 @@ fn mentions<S: Terms>(
 /// opened under variables from `depth` on, so a variable their environment
 /// holds and their terms never read is not counted. What a stuck `match` or
 /// a local function holds is read by its environment.
+///
+/// # Cost
+///
+/// Walks `value` as a tree, once for each place it occurs in: a value that is
+/// shared inside another is read again at each use, since nothing is memoised
+/// between calls of it. A function type, a function and a tuple type are opened
+/// under fresh variables, one [`crate::eval::open`] for each, and a variable that
+/// a stuck `match` holds is read by [`free_indices`] on the term of that `match`,
+/// with a memo table that is new at each stuck `match` met, so a value with many
+/// stuck `match`es of one term reads that term once for each.
+///
+/// # Called by
+///
+/// [`crate::forms::mentions`], `crate::matching::read_in`.
 pub(crate) fn occurring<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -712,6 +766,17 @@ fn occurring_in<S: Terms>(
 /// The de Bruijn indices that the node `term` names past its own binders,
 /// each counted from the scope the node stands in. `memo` holds what is
 /// known of the terms met.
+///
+/// # Cost
+///
+/// Walks the term once for each distinct subterm that `memo` does not hold yet,
+/// and clones the set of indices of each child into its parent, so it is linear in
+/// the number of distinct subterms times the number of free indices they carry.
+/// Each call with a fresh `memo` reads the whole term again.
+///
+/// # Called by
+///
+/// [`crate::forms::occurring_in`].
 pub(crate) fn free_indices<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     term: Term,
@@ -1241,6 +1306,16 @@ fn in_frame<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, at: Origin) -> Resul
 }
 
 /// The form a term is, when it is one.
+///
+/// # Cost
+///
+/// Constant time: two lookups in the store.
+///
+/// # Called by
+///
+/// [`crate::action::is_action_call`], `crate::action::binds_cell_in`,
+/// `crate::running::in_code`, `crate::typing::let_body`,
+/// [`crate::forms::checked`].
 pub(crate) fn form_of<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Option<Form> {
     match kernel.store.term(term)? {
         Term::Form(id) => kernel.store.form(id),
@@ -1252,6 +1327,27 @@ pub(crate) fn form_of<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> Option<
 /// frame mark, the end of a cell, a cut, a mend, the address of a field, and
 /// the two erased readings of a string literal. The cell of a local stands
 /// as the value of a binding only (`Why::FrameMark` here).
+///
+/// # Cost
+///
+/// One step on the form, then the cost of what the form is made of: each part is
+/// typed once, by [`crate::typing::type_of`] or [`crate::typing::check`]. The
+/// address of a field, a cut and a mend read the type of the cell as a record by
+/// `record_of`, which opens every field of the record, once for each form met,
+/// and finds what each field's type mentions with one [`occurring`] per field:
+/// so one `.field` costs at least the square of the number of fields of its
+/// record, and a function that names `k` fields of a record of `f` fields reads
+/// it `k` times. A path of fields is typed link by link, each link reading the
+/// record again.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::tokens::form_type`], the type of a built-in form of memory
+/// of `lang.md` 2.10 and 2.11.
+///
+/// # Called by
+///
+/// `crate::typing::type_of_term`.
 pub(crate) fn type_of_form<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1455,6 +1551,18 @@ fn cut_type<S: Terms>(
 /// by piece, and says whether `term` was one: the cell of a local, which
 /// stands only as the value of a binding (`binding`), a cut, and the address
 /// of a field.
+///
+/// # Cost
+///
+/// Nothing for a term that is none of the three forms. For the cell of a local,
+/// a cut or the address of a field it checks the pieces one by one against the
+/// type the place states: the cell reads its type once with
+/// [`crate::typing::is_type`] and [`crate::eval::eval`], and a cut or a field
+/// reads its record once with `record_of`, as [`type_of_form`] does.
+///
+/// # Called by
+///
+/// `crate::typing::check_in`.
 pub(crate) fn checked<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1629,6 +1737,24 @@ fn is_frame_mark<S: Terms>(kernel: &Kernel<'_, S>, cx: &Context, term: TermId) -
 /// (`Why::FrameMark`): the mark is the right to end the cell, used by the
 /// end of that cell and nowhere else (`lang.md` 2.10). That it is used once
 /// is the count of uses.
+///
+/// # Cost
+///
+/// Walks the body of the binding once for each distinct pair of a term and the
+/// index the binder has there, so linear in the size of the body, and `n`
+/// binders under which a term is read multiply that: a term shared under `n`
+/// binders is read `n` times. One [`crate::ending::parts_into`] for each node.
+/// Typing calls it once for each binding whose value is the cell of a local, with
+/// the whole rest of the block as the body.
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::cell_use`, the frame mark of a cell used by
+/// its end only (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// `crate::typing::let_body`.
 pub(crate) fn frame_mark_ends<S: Terms>(
     kernel: &Kernel<'_, S>,
     body: TermId,
@@ -1904,6 +2030,14 @@ fn mended<S: Terms>(
 // ---- `Splits` ---------------------------------------------------------------------
 
 /// `T` when `fact` is `Splits(T)`.
+///
+/// # Cost
+///
+/// One [`crate::eval::whnf`] of `fact`.
+///
+/// # Called by
+///
+/// `crate::formation::Walk::open`, `crate::arith::prove_goal`.
 pub(crate) fn splits_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     fact: &Value,
@@ -1916,6 +2050,21 @@ pub(crate) fn splits_of<S: Terms>(
 /// judgment of `lang.md` 3.7: every token a content of it holds, at any
 /// depth, has a part. `known` are the facts in scope, each the type of one:
 /// a `Splits(T)` among them says it of `T`.
+///
+/// # Cost
+///
+/// One [`Walk::read`] of `ty` with the judgment `Splits` and the facts in `known`,
+/// which stops at the first part that does not split. A part that the rules do
+/// not decide asks each fact, and each fact that is a function type is opened and
+/// matched against the part.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::nosize::splits`], the judgment of `lang.md` 3.7.
+///
+/// # Called by
+///
+/// `crate::arith::prove_goal`.
 pub fn splits<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

@@ -97,6 +97,19 @@ pub(crate) enum FormerTerm {
 /// constructor the types and defaults of its fields and the indices of its
 /// result. What the store or the signature does not hold stands where it
 /// would be. `None` when the signature has no such former.
+///
+/// # Cost
+///
+/// One pass over the telescopes of the former: linear in the number of binders
+/// of its parameters, its indices and the fields of its constructors, plus the
+/// indices of the result of each constructor. It allocates one list and reads
+/// nothing below a binder's type, so it costs the size of the declaration and
+/// not of the terms in it.
+///
+/// # Called by
+///
+/// [`check_former_ending`], [`crate::held::check_former_held`],
+/// [`crate::former_mentions`], `crate::positivity::successors`.
 pub(crate) fn former_terms<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -154,6 +167,15 @@ pub(crate) fn former_terms<S: Terms>(
 /// The parts of a term in the order they are written, each with the number of
 /// binders it stands under. `None` when an id of the term is not in the store
 /// or the signature, or the term is none of the language.
+///
+/// # Cost
+///
+/// One allocation and one [`parts_into`]: the number of parts the one node
+/// holds.
+///
+/// # Called by
+///
+/// [`crate::running::mentions`].
 pub(crate) fn parts<S: Terms>(store: &S, signature: &Signature, term: Term) -> Option<Vec<Part>> {
     let mut out = Vec::new();
     parts_into(store, signature, term, &mut out)?;
@@ -162,6 +184,36 @@ pub(crate) fn parts<S: Terms>(store: &S, signature: &Signature, term: Term) -> O
 
 /// [`parts`], in `out` in place of what it held: a walk that reads one node
 /// at a time fills one list for all of them.
+///
+/// # Cost
+///
+/// Reads the one node and never what is under its parts. It clears `out` and
+/// pushes one entry per part: linear in the binders of its telescopes, the
+/// arguments of a call and, for a `match`, the hypotheses and the body of each
+/// branch. A form, array, list, repeat or `const` goes through `flat_parts` of
+/// the store, which builds a list of its own. A caller that walks a whole term
+/// calls it once per node, with one `out` for the walk, so the walk costs the
+/// number of nodes; a term the store shares among several parents is read again
+/// for each parent unless the caller keeps a table of seen terms.
+///
+/// # Invariants
+///
+/// Gives the parts in the order they are written, each with the number of
+/// binders of the holder it stands under. `None` leaves `out` cleared or half
+/// filled, so a caller that gets `None` must not read it.
+///
+/// # Mirrors
+///
+/// [`lus_core::children::each_child`], the terms a node holds and the binders
+/// each stands under, `lang.md` 2.6. The core gives a decided hole no part;
+/// this gives its goal, its hypotheses and its proof, as parts closed on their
+/// own.
+///
+/// # Called by
+///
+/// `crate::action::binds_cell_in`, `crate::action::holds_action`,
+/// [`parts`], [`parts_and_defaults_into`], [`facts_of`],
+/// [`crate::forms::frame_mark_ends`].
 pub(crate) fn parts_into<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -304,6 +356,14 @@ pub(crate) fn parts_into<S: Terms>(
 /// of a telescope it holds, each under the binders before its own. A default
 /// is a term the call runs in place of an argument left out, so it stands
 /// where a term of the body does (`lang.md` 2.3).
+///
+/// # Cost
+///
+/// One allocation and one [`parts_and_defaults_into`].
+///
+/// # Called by
+///
+/// [`Rules::walk_term`], [`Pieces::walk_term`].
 pub(crate) fn parts_and_defaults<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -315,6 +375,17 @@ pub(crate) fn parts_and_defaults<S: Terms>(
 }
 
 /// [`parts_and_defaults`], in `out` in place of what it held.
+///
+/// # Cost
+///
+/// One [`parts_into`], then one pass over the binders of the telescope the node
+/// holds, if it holds one: linear in the parts of the node and its binders. It
+/// never reads below the node.
+///
+/// # Called by
+///
+/// [`parts_and_defaults`], `crate::held::only_bound`,
+/// `crate::held::globals_in`.
 pub(crate) fn parts_and_defaults_into<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -354,6 +425,22 @@ pub(crate) fn in_scope_of_hole<S: Terms>(store: &S, head: TermId, arg: TermId) -
 /// How many variables a branch binds: the fields of its constructor, or for
 /// the one branch of a tuple, one for each name it gives, since the core
 /// keeps the tuple's type only in the scrutinee's type.
+///
+/// # Cost
+///
+/// Constant: one constructor lookup in the signature and the length of its
+/// field telescope, or the number of names a pattern wrote for a tuple.
+///
+/// # Mirrors
+///
+/// [`lus_core::children::branch_fields`], how many variables a branch binds,
+/// `lang.md` 2.6.
+///
+/// # Called by
+///
+/// [`parts_into`], [`Pieces::walk_term`],
+/// `crate::positivity::Walker::occurs_term_inner`,
+/// `crate::positivity::Walker::occurs_spine`, [`crate::running::mentions`].
 pub(crate) fn branch_fields<S: Terms>(
     store: &S,
     signature: &Signature,
@@ -439,6 +526,14 @@ fn params_of<S: Terms>(store: &S, body: Option<TermId>) -> u32 {
 /// The cycles of the globals of a program and what the table of what may not
 /// end has to say about each. It is found once, before the globals are
 /// checked, and read by `check_ending` for each.
+///
+/// # Invariants
+///
+/// `order`, `facts`, `component` and `recursive` are parallel: the entry at a
+/// position belongs to the global at that position of `order`, and `position`
+/// maps each global to it. `members` is indexed by component number, and every
+/// global of `order` is in the list of its component, in the order given. A
+/// global given twice is held once.
 #[derive(Clone, Debug, Default)]
 pub struct Cycles {
     /// Where each global given stands in `facts`.
@@ -460,6 +555,27 @@ impl Cycles {
     /// The cycles of `globals`, the globals to check in the order the
     /// elaborator checked them. A global may be given twice; it counts once.
     /// A term the store does not hold refuses with `Why::Malformed`.
+    ///
+    /// # Cost
+    ///
+    /// Walks the body of every given global once, by [`facts_of`], which keeps
+    /// a table of seen terms, so each term of a body counts once however often
+    /// the store shares it. Then one pass of
+    /// [`crate::level::strong_components`] over the graph of mentions: linear
+    /// in the globals plus the mentions, with a lookup in a map of positions
+    /// for each mention. It is made once for the program, not per global;
+    /// [`crate::cycles_of`] calls it before any global is checked.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_elab::passes::globals_of`, which splits the globals of a module
+    /// into the strongly connected components of the relation "the body of one
+    /// mentions the other" and runs the passes of recursion and ending on each,
+    /// `lang.md` 2.8.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::cycles_of`].
     pub fn of<S: Terms>(kernel: &Kernel<'_, S>, globals: &[GlobalId]) -> Result<Cycles, Refusal> {
         let (store, signature) = (kernel.store, kernel.signature);
         let mut cycles = Cycles::default();
@@ -519,6 +635,15 @@ impl Cycles {
 
     /// The globals of the cycle of `id`, in the order they were given; `id`
     /// alone when it is in no cycle, and nothing when it was not given.
+    ///
+    /// # Cost
+    ///
+    /// Logarithmic in the number of globals: a lookup in the map of positions,
+    /// then two indexings. It never copies the members.
+    ///
+    /// # Called by
+    ///
+    /// `crate::action::is_action`, [`check_entry`], [`check_recursion`].
     pub fn cycle(&self, id: GlobalId) -> &[GlobalId] {
         self.position
             .get(&id)
@@ -529,6 +654,14 @@ impl Cycles {
 
     /// True when the body of `id` mentions a global of its own cycle, itself
     /// included, so that the rules of recursion apply to those calls.
+    ///
+    /// # Cost
+    ///
+    /// Logarithmic in the number of globals: a lookup in the map of positions.
+    ///
+    /// # Called by
+    ///
+    /// [`check_ending`].
     pub fn is_recursive(&self, id: GlobalId) -> bool {
         self.position
             .get(&id)
@@ -549,6 +682,39 @@ impl Cycles {
 /// in the table of what may not end (`Why::Ending`), against the cycles of
 /// the program. A global that is not in `cycles` refuses with
 /// `Why::Malformed`.
+///
+/// # Cost
+///
+/// One `check_recursion` and one `check_entry`. The first walks the body as a
+/// tree, with no table of seen terms. For each local function or loop that
+/// calls itself and is not `unbounded` it then walks the body of that function
+/// once for each of its parameters, until one passes, so a local function of
+/// `a` parameters costs `a` times its body, and one nested in another is walked
+/// again by each outer one. When `id` is in a cycle it also runs the structural
+/// check of the whole cycle: a walk of the body of every member for every
+/// parameter of it, then a search over one parameter for each member, which
+/// tries at most 100000 choices before it refuses with [`Why::Limit`].
+/// [`crate::check_rest`] calls this once for each global, so a cycle of `m`
+/// globals repeats that check `m` times. The second reads the mentions of each
+/// member of the cycle, and for each mention tests whether it is in the cycle,
+/// so it is `m` times the mentions of a member times `m`.
+///
+/// # Invariants
+///
+/// Reads the table of what may not end and the table of kinds as they stand;
+/// never writes them. A global that `cycles` does not hold is refused as
+/// malformed.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::recursion::check_globals`], every call in a cycle passes
+/// a piece of a parameter and a self name is never a value, `lang.md` 2.8 and
+/// 2.14, and [`lus_core::check::ends::fill_may_not_end`], the table of what may
+/// not end, `lang.md` 2.8.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_ending<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cycles: &Cycles,
@@ -573,6 +739,21 @@ pub fn check_ending<S: Terms>(
 /// it or in a default of a binder of it (`lang.md` 2.8, 2.14). The type is
 /// checked as written, so a loop that never ends in it is refused where it
 /// stands. It names the global `kernel.global`.
+///
+/// # Cost
+///
+/// One walk of the declared type as a tree, with the rules of recursion, and
+/// for each local function or loop in it that calls itself the same walks as in
+/// [`check_ending`] for a body. No cycle is read.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::recursion::check_globals`], where the declared type of
+/// each global of a cycle is walked for its loops too, `lang.md` 2.8 and 2.14.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_declared<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     let decl = kernel
         .signature
@@ -586,6 +767,17 @@ pub fn check_declared<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> Result<
 /// parameters and indices, the fields of each constructor under the
 /// parameters, and the indices of its result. It names the global
 /// `kernel.global`.
+///
+/// # Cost
+///
+/// One walk, as a tree, of every term [`former_terms`] gives: a type or default
+/// of a binder or an index of a result. Each walk first pushes one entry for
+/// each binder the term stands under, so a term under `u` binders costs its
+/// size plus `u`.
+///
+/// # Called by
+///
+/// [`crate::check_rest`], [`crate::check_former`].
 pub fn check_former_ending<S: Terms>(
     kernel: &Kernel<'_, S>,
     type_con: TypeConId,
@@ -625,6 +817,19 @@ fn declaration_rules<'a, S: Terms>(kernel: &'a Kernel<'a, S>, top: TermId) -> Ru
 /// stand for a proof, and a tracked function ends. A
 /// binding of one is never `0` for the same reason, and its value is typed at
 /// the binding's mark, so it is caught here too.
+///
+/// # Cost
+///
+/// Constant time: the position and the table of what may not end are read.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::term_may_not_end_at`], a mention of a definition
+/// that may not end in a position that has to end, `lang.md` 2.8.
+///
+/// # Called by
+///
+/// `crate::forms::constant_type`, `crate::typing::type_of_term`.
 pub fn mention_in<S: Terms>(
     kernel: &Kernel<'_, S>,
     cx: &Context,
@@ -641,6 +846,19 @@ pub fn mention_in<S: Terms>(
 /// loop, which is opaque, is an error in an erased position and in a tracked
 /// function (`lang.md` 2.8).
 /// It names the entry of the global being checked, which the loop makes true.
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::ends::term_may_not_end_at`], an unbounded loop in a
+/// position that has to end, `lang.md` 2.8.
+///
+/// # Called by
+///
+/// `crate::typing::fix_type`.
 pub fn loop_in<S: Terms>(
     kernel: &Kernel<'_, S>,
     cx: &Context,

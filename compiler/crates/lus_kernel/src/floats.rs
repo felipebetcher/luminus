@@ -27,6 +27,20 @@ use crate::{Kernel, Refusal};
 
 /// The precision `value` computes to, when it is a constructor of
 /// `Precision`.
+///
+/// # Cost
+///
+/// One [`whnf`] of `value`, then a scan of the two precisions. The value is not
+/// walked further.
+///
+/// # Mirrors
+///
+/// [`lus_core::float::precision_at`], the reading of a key of the type of
+/// floats as a closed precision (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// [`is_literal_call`], [`float_literal`], [`float`].
 pub fn precision_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -48,6 +62,23 @@ pub fn precision_of<S: Terms>(
 
 /// True when `value` is a call of `from_bits` on a constructor of
 /// `Precision` and an integer literal of the width of its bits.
+///
+/// # Cost
+///
+/// Reads the head of `value` as it stands, with no [`whnf`] of the value
+/// itself: a value that only computes to such a call is not one here. Then one
+/// [`precision_of`] and one [`literal`] on the two arguments, so two [`whnf`]
+/// at most.
+///
+/// # Mirrors
+///
+/// [`lus_core::float::literal_call`], the float literal of `lang.md` 2.15. The
+/// core forces the value first and takes the field of the call as well.
+///
+/// # Called by
+///
+/// [`is_literal`], `crate::strict::Machine::resume`,
+/// `crate::strict::Machine::call_global`.
 pub fn is_literal_call<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -76,11 +107,38 @@ pub fn is_literal_call<S: Terms>(
 
 /// True when `value` is a float literal: the call of `from_bits` on a
 /// literal, or the field `x` of it.
+///
+/// # Cost
+///
+/// One [`is_literal_call`] and, when that says no, one [`float_literal`]: five
+/// [`whnf`] at most, most of them already kept on their values.
+///
+/// # Mirrors
+///
+/// [`lus_core::float::literal_call`], the float literal of `lang.md` 2.15.
+///
+/// # Called by
+///
+/// `crate::strict::same_form`, `crate::strict::Machine::read_back`.
 pub fn is_literal<S: Terms>(kernel: &mut Kernel<'_, S>, value: &Value) -> Result<bool, Refusal> {
     Ok(is_literal_call(kernel, value)? || float_literal(kernel, value)?.is_some())
 }
 
 /// The float literal `value` computes to: its precision and its bits.
+///
+/// # Cost
+///
+/// One [`whnf`] of `value`, then one [`precision_of`] and one [`literal`]:
+/// three [`whnf`] at most. Nothing is built.
+///
+/// # Mirrors
+///
+/// [`lus_core::float::literal_at`], a float literal read as its precision and
+/// its bits (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// [`float`], [`is_literal`], `crate::eval::compute`.
 pub fn float_literal<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     value: &Value,
@@ -113,6 +171,20 @@ pub fn float_literal<S: Terms>(
 /// True when the term `at` is a float literal as it is written: `from_bits`
 /// of a constructor of `Precision` and an integer literal, or the field `x`
 /// of that call.
+///
+/// # Cost
+///
+/// Constant time: it reads the projection, the call, its head and its two
+/// arguments in the store. It builds no value and reduces nothing.
+///
+/// # Mirrors
+///
+/// [`lus_core::float::is_literal_term`], a float literal as it is written
+/// (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// `crate::marks::Walk::count_term`, [`crate::typing::is_value_form`].
 pub fn is_literal_term<S: Terms>(kernel: &Kernel<'_, S>, at: TermId) -> bool {
     let store = kernel.store;
     let builtins = kernel.signature.builtins();
@@ -292,6 +364,31 @@ fn rounded(precision: Precision, n: i128) -> u128 {
 /// on an integer literal for `from_integer`, the float or the integer it
 /// gives with `.Refl`. A float it gives is `from_bits(p, n).x` of its bits.
 /// The tests, the comparisons and `from_bits` have no equation.
+///
+/// # Cost
+///
+/// Reads each operand, one or two, with [`float_literal`], once each.
+/// `to_integer` reads its two keys with [`crate::integers::keys_type`], two
+/// [`whnf`], and one operand. `from_integer` reads one key with
+/// [`precision_of`] and one literal with [`literal`]. The arithmetic is on
+/// `u128` and has no loop, so it takes constant time.
+///
+/// Then it asks [`crate::eval::result_type`] once, which evaluates the type of
+/// the extern, opens it at `args` and puts the result in weak head normal form,
+/// and builds `.Refl` with [`crate::eval::refl_pair`], which converts the two
+/// sides of the equation. A call costs a fixed number of [`whnf`], one opened
+/// type and one conversion.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::float_call`, the equation of an operation of the floats
+/// library on literals (`lang.md` 2.15). The core takes the bits of a sign
+/// operation with bit operations, this one by the arithmetic the library
+/// states.
+///
+/// # Called by
+///
+/// [`crate::eval::equation`].
 pub fn float<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     op: FloatOp,

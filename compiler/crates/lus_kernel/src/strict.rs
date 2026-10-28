@@ -112,6 +112,30 @@ pub enum Outcome {
 /// Evaluates `term`, of type `ty`, strictly in `cx`, within the limit of
 /// `lang.md` 2.15. The variables of `cx` that have a value are read at it;
 /// the others are stuck.
+///
+/// # Cost
+///
+/// One run of the machine, then one read of the result. The run takes one step
+/// for each reduction, a call, an unfolding, a `match` branch, a projection or a
+/// rule on literals, and a cell of an array read, written or built is a step
+/// too, so the steps are bounded by [`MAX_STRICT_STEPS`] and the pending
+/// evaluations by [`MAX_NESTING`], with [`Why::Limit`] past either. A global body
+/// or declared type is evaluated once for the run and kept. Each call reads, for
+/// every argument, the binders of the callee ([`crate::eval::binders`] clones the
+/// whole list each time), so a call costs the square of its arity; and each
+/// erased `let` walks every distinct term of its value to find what may not end,
+/// each time the `let` is run, so a loop that runs one turns the walk once per
+/// turn. The read of the result visits every part once, by the class of its type
+/// ([`crate::class::class_of`] for each part).
+///
+/// # Mirrors
+///
+/// `lus_core::strict::evaluate`, the strict evaluation of a constant, `lang.md`
+/// 2.15.
+///
+/// # Called by
+///
+/// [`normalize_within`], [`agrees`].
 pub fn normalize<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -122,6 +146,19 @@ pub fn normalize<S: Terms>(
 }
 
 /// The same, within `limit` steps.
+///
+/// # Cost
+///
+/// As [`normalize`], with `limit` for [`MAX_STRICT_STEPS`].
+///
+/// # Mirrors
+///
+/// `lus_core::strict::evaluate`, the strict evaluation of a constant, `lang.md`
+/// 2.15.
+///
+/// # Called by
+///
+/// [`normalize`].
 pub fn normalize_within<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -169,6 +206,17 @@ pub fn normalize_within<S: Terms>(
 /// the two is compared part by part, with a list of its own, so a deep value
 /// form costs no stack; a type, a function and an erased part are compared
 /// by conversion.
+///
+/// # Cost
+///
+/// One [`normalize`], one [`crate::eval::eval`] of `form`, and one comparison
+/// that visits each pair of parts once, with a [`crate::class::class_of`] of the
+/// type of each pair and a [`crate::conv::conv`] for each type, function, erased
+/// part or address. Both values are then dropped by [`discard`].
+///
+/// # Called by
+///
+/// `crate::typing::const_at`.
 pub fn agrees<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -194,6 +242,16 @@ pub fn agrees<S: Terms>(
 /// Drops values one node at a time, parents before children, so that a
 /// value thousands of constructors deep costs no stack: when a node goes, the
 /// nodes under it are still held by the list, and each goes in its own turn.
+///
+/// # Cost
+///
+/// Visits every distinct node once, with a set of addresses and a list of its
+/// own: linear in the number of nodes, times the logarithm of that number for
+/// the set.
+///
+/// # Called by
+///
+/// [`normalize_within`], [`agrees`], [`Machine::drop`].
 pub fn discard(values: impl IntoIterator<Item = Value>) {
     let mut stack: Vec<(Value, bool)> = values.into_iter().map(|value| (value, false)).collect();
     let mut seen: BTreeSet<usize> = BTreeSet::new();

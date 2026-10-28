@@ -40,6 +40,10 @@ impl Width {
     pub const ALL: [Width; 4] = [Width::W8, Width::W16, Width::W32, Width::W64];
 
     /// The number of bits, `bits(width)` of `machine.lus`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn bits(self) -> u32 {
         match self {
             Width::W8 => 8,
@@ -55,6 +59,10 @@ impl Width {
     }
 
     /// The name of its constructor in `machine.lus`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn name(self) -> &'static str {
         match self {
             Width::W8 => "W8",
@@ -82,6 +90,10 @@ impl IntegerType {
     };
 
     /// The name `machine.lus` defines the type under: `u8` to `i64`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn name(self) -> &'static str {
         match (self.sign, self.width) {
             (Sign::Unsigned, Width::W8) => "u8",
@@ -97,6 +109,10 @@ impl IntegerType {
 
     /// How far below zero the lowest value is: zero for an unsigned type,
     /// and `pow2(bits - 1)` for a signed one.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a shift of at most 64 bits.
     pub fn below_zero(self) -> BigUint {
         match self.sign {
             Sign::Unsigned => BigUint::from(0u8),
@@ -106,6 +122,10 @@ impl IntegerType {
 
     /// The highest value: `pow2(bits) - 1` for an unsigned type, and
     /// `pow2(bits - 1) - 1` for a signed one.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a shift and a subtraction of at most 64 bits.
     pub fn highest(self) -> BigUint {
         let bits = match self.sign {
             Sign::Unsigned => self.width.bits(),
@@ -115,6 +135,10 @@ impl IntegerType {
     }
 
     /// The lowest value as a program writes it: `0`, or `-128`.
+    ///
+    /// # Cost
+    ///
+    /// Constant time; it allocates the text.
     pub fn lowest_text(self) -> String {
         match self.sign {
             Sign::Unsigned => "0".to_string(),
@@ -124,6 +148,10 @@ impl IntegerType {
 
     /// The number a literal of this type with these bits is, as a program
     /// writes it: the bits of a signed type are read in two's complement.
+    ///
+    /// # Cost
+    ///
+    /// Constant time; it allocates the text.
     pub fn number_text(self, bits: u64) -> String {
         let top = 1u64 << (self.width.bits() - 1);
         if self.sign == Sign::Unsigned || bits & top == 0 {
@@ -138,6 +166,15 @@ impl IntegerType {
 
     /// The number a literal of this type with these bits is: whether it is
     /// below zero, and how far from zero it is.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::integers::number` checks this again: the number the bits of
+    /// a literal spell (`lang.md` 2.11).
     pub fn number_of(self, bits: u64) -> (bool, u64) {
         let top = 1u64 << (self.width.bits() - 1);
         if self.sign == Sign::Unsigned || bits & top == 0 {
@@ -154,6 +191,17 @@ impl IntegerType {
     /// zeros above the width: the number itself, or its two's complement for
     /// one below zero. `None` when the type does not hold the number. Minus
     /// zero is zero.
+    ///
+    /// # Cost
+    ///
+    /// One comparison of the magnitude with [`IntegerType::highest`] or
+    /// [`IntegerType::below_zero`], each of which builds a number: linear in
+    /// the digits of the magnitude. The rest is constant.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::integers::bits_of_number` checks this again: the bits of a
+    /// number in a type that holds it (`lang.md` 2.11).
     pub fn bits_of(self, negative: bool, magnitude: &BigUint) -> Option<u64> {
         let negative = negative && *magnitude != BigUint::from(0u8);
         let fits = match negative {
@@ -224,6 +272,10 @@ impl Operation {
     ];
 
     /// Its extern in `machine.lus`, in the table of the library.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn known(self) -> Known {
         match self {
             Operation::Add => Known::MachineAddExact,
@@ -242,6 +294,10 @@ impl Operation {
     }
 
     /// The operator a program writes for it.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn written(self) -> &'static str {
         match self {
             Operation::Add => "+",
@@ -314,6 +370,10 @@ impl Named {
 
     /// How many keys it takes before its operands: the sign and the width,
     /// or the width alone of the three that are unsigned only.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn keys(self) -> usize {
         match self {
             Named::MulWide | Named::AddCarry | Named::SubBorrow => 1,
@@ -322,6 +382,10 @@ impl Named {
     }
 
     /// How many integers it takes after its keys.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
     pub fn operands(self) -> usize {
         match self {
             Named::Not
@@ -339,6 +403,15 @@ impl Named {
 /// The type of a literal of an integer type, as a value: `Integer(sign,
 /// width)` at the constructors of its keys. A library that declares no
 /// `Integer` has no such type, which is `BadId`.
+///
+/// # Cost
+///
+/// Copies the whole [`crate::signature::Builtins`] table, scans the four
+/// widths, and makes one [`apply_at`] of `Integer` to the two keys.
+///
+/// # Called by
+///
+/// `crate::check::typing::Locals::type_of_at`.
 pub fn integer_type_value(cx: &Cx, ty: IntegerType, rec: u32) -> Result<Value, CoreError> {
     let builtins = *cx.signature().builtins();
     let former = builtins
@@ -375,6 +448,16 @@ pub enum Integer {
 }
 
 /// Reads a type as an integer type. The type is forced, and so is each key.
+///
+/// # Cost
+///
+/// Copies the whole [`crate::signature::Builtins`] table, then one [`force_at`]
+/// of the type and one of each key: three forced values.
+///
+/// # Called by
+///
+/// `crate::layout::Walk::lay`, `crate::valid::Walk::layout`,
+/// `crate::filled::Types::holds`.
 pub fn integer_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Integer, CoreError> {
     let builtins = *cx.signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
@@ -400,6 +483,11 @@ pub fn integer_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Integer, CoreError> {
 /// The two keys of `Integer(sign, width)`, closed or not: what an operation
 /// on a value of the type takes as its sign and its width (`lang.md` 2.12).
 /// `None` for any other type.
+///
+/// # Cost
+///
+/// Copies the whole [`crate::signature::Builtins`] table and makes one
+/// [`force_at`] of the type. The keys are not forced.
 pub fn keys_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, CoreError> {
     let builtins = *cx.signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
@@ -419,6 +507,20 @@ pub fn keys_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<(Value, Value)>, 
 
 /// A literal of an integer type as its type and its bits, when a forced
 /// value is one.
+///
+/// # Cost
+///
+/// Constant time.
+///
+/// # Mirrors
+///
+/// `lus_kernel::integers::literal` checks this again: an integer literal read
+/// as its type and its bits (`lang.md` 2.11).
+///
+/// # Called by
+///
+/// `crate::eval::two_literals`, `crate::eval::named_literals`,
+/// `crate::eval::converted`, `crate::eval::conversion_call`.
 pub fn literal_of(value: &Value) -> Option<(IntegerType, u64)> {
     match value {
         Value::Integer(ty, bits) => Some((*ty, *bits)),
@@ -429,6 +531,10 @@ pub fn literal_of(value: &Value) -> Option<(IntegerType, u64)> {
 /// What `nat` of `machine.lus` takes before a value of this type: its width
 /// (`lang.md` 2.11). `None` for a signed type, whose value is no `Nat`, and
 /// where the library has no `nat`.
+///
+/// # Cost
+///
+/// Scans the four widths: constant time.
 pub fn nat_keys(cx: &Cx, ty: IntegerType) -> Option<Vec<CtorId>> {
     if ty.sign != Sign::Unsigned {
         return None;
@@ -445,6 +551,10 @@ pub fn nat_keys(cx: &Cx, ty: IntegerType) -> Option<Vec<CtorId>> {
 
 /// `nat(x)` of a value of a type: the number of an integer of a closed
 /// unsigned type. `None` for a value of any other type.
+///
+/// # Cost
+///
+/// One [`integer_at`] and one [`nat_at`].
 pub fn nat_of(cx: &Cx, ty: &Value, value: &Value, rec: u32) -> Result<Option<Value>, CoreError> {
     let Integer::Closed(ty) = integer_at(cx, ty, rec)? else {
         return Ok(None);
@@ -453,6 +563,14 @@ pub fn nat_of(cx: &Cx, ty: &Value, value: &Value, rec: u32) -> Result<Option<Val
 }
 
 /// `nat(x)` of a value of this integer type, when the type is unsigned.
+///
+/// # Cost
+///
+/// One [`nat_keys`] and one [`apply_at`] of `nat` to the width and the value.
+///
+/// # Called by
+///
+/// [`nat_of`], `crate::arith::translate::nat_of_unsigned`.
 pub fn nat_at(
     cx: &Cx,
     ty: IntegerType,
@@ -481,6 +599,15 @@ pub fn nat_at(
 /// The width of `Integer(sign, width)` when it is closed, whatever the sign
 /// is: what the size of the type rests on (`lang.md` 3.3 and section 5).
 /// `None` for an open width and for any other type.
+///
+/// # Cost
+///
+/// Copies the whole [`crate::signature::Builtins`] table, then one [`force_at`]
+/// of the type and one of its width.
+///
+/// # Called by
+///
+/// `crate::check::nosize::integer`.
 pub fn closed_width_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Width>, CoreError> {
     let builtins = *cx.signature().builtins();
     let Value::Rigid(Head::Global(id), spine) = force_at(cx, ty.clone(), rec)? else {
@@ -500,6 +627,20 @@ pub fn closed_width_at(cx: &Cx, ty: &Value, rec: u32) -> Result<Option<Width>, C
 
 /// A key of `Integer` read as a sign: the value is forced, and `None` when
 /// it is not one of the two constructors of `Sign`.
+///
+/// # Cost
+///
+/// Copies the whole [`crate::signature::Builtins`] table and makes one
+/// [`force_at`].
+///
+/// # Mirrors
+///
+/// `lus_kernel::integers::sign_of` checks this again: a key read as a sign
+/// (`lang.md` 2.11).
+///
+/// # Called by
+///
+/// `crate::eval::converted`, `crate::eval::float_call`.
 pub fn sign_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Sign>, CoreError> {
     let builtins = *cx.signature().builtins();
     Ok(sign_of(&builtins, &force_at(cx, value.clone(), rec)?))
@@ -507,6 +648,21 @@ pub fn sign_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Sign>, CoreErr
 
 /// A key of `Integer` read as a width: the value is forced, and `None` when
 /// it is not one of the four constructors of `Width`.
+///
+/// # Cost
+///
+/// Copies the whole [`crate::signature::Builtins`] table and makes one
+/// [`force_at`].
+///
+/// # Mirrors
+///
+/// `lus_kernel::integers::width_of` checks this again: a key read as a width
+/// (`lang.md` 2.11).
+///
+/// # Called by
+///
+/// `crate::eval::converted`, `crate::eval::float_call`,
+/// `crate::arith::translate::Translation::nat_width`.
 pub fn width_at(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Width>, CoreError> {
     let builtins = *cx.signature().builtins();
     Ok(width_of(&builtins, &force_at(cx, value.clone(), rec)?))

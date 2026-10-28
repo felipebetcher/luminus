@@ -46,6 +46,13 @@ use crate::path::{Field, fields_of};
 /// One fact a hole may use: how a reader names it, the proof term, and the
 /// type it proves. Both terms stand under the binders of the hole's
 /// metavariable.
+///
+/// # Invariants
+///
+/// `term` and `ty` stand under the binders of the metavariable of the hole that
+/// read them, not under the locals of the scope they came from. When `kept` is
+/// set, both are the terms of the two values it holds, written under those
+/// binders.
 #[derive(Clone, Debug)]
 pub struct Hypothesis {
     /// The name of the local, or the path to the field: `vector.len_ok`.
@@ -115,6 +122,16 @@ const MAX_QUOTED: usize = 40;
 
 /// How an error lists a fact with no name (`lang.md` 3.1): "the `proof` bound
 /// by `_` at line 12".
+///
+/// # Cost
+///
+/// One [`line_of`], a binary search of the line starts of the file, and for most
+/// origins one [`quoted`]. It formats one string; nothing in it walks a term.
+///
+/// # Called by
+///
+/// [`crate::hypotheses::ScopeRead::of`],
+/// [`crate::hypotheses::facts_of_a_statement`].
 pub fn origin_text(ctx: &Ctx, origin: Anonymous) -> String {
     match origin {
         Anonymous::Pattern {
@@ -165,11 +182,31 @@ pub fn origin_text(ctx: &Ctx, origin: Anonymous) -> String {
 }
 
 /// The 1-based line a place starts on.
+///
+/// # Cost
+///
+/// A binary search of the line starts of the file: logarithmic in the number of
+/// lines.
+///
+/// # Called by
+///
+/// [`crate::hypotheses::origin_text`], `crate::tokens::went_text`,
+/// `crate::meets::exits_differ`, `crate::memory::full`.
 pub(crate) fn line_of(ctx: &Ctx, at: Loc) -> u32 {
     ctx.session().sources.position(at.file, at.span.start).line
 }
 
 /// The source text of a place, when it is short and on one line.
+///
+/// # Cost
+///
+/// Trims the text of the place, so linear in the length of the place, and copies
+/// at most `MAX_QUOTED` bytes; a longer text, or one of several lines, gives
+/// nothing.
+///
+/// # Called by
+///
+/// [`crate::hypotheses::origin_text`].
 pub(crate) fn quoted(ctx: &Ctx, at: Loc) -> Option<String> {
     let text = ctx.session().sources.text(at.file);
     let found = text.get(at.span.start as usize..at.span.end as usize)?;
@@ -197,6 +234,11 @@ const MAX_BEYOND: u32 = 256;
 /// of a path into a record. A goal not proved under it is not decided,
 /// since a fact past it may be the one that proves the goal, so it is
 /// written down for the error of the hole (LUS9002).
+///
+/// # Invariants
+///
+/// `notes` holds each sentence once, whichever local reached the limit that says
+/// it: [`InScope::note`] is the only way a note is added.
 #[derive(Clone, Debug, Default)]
 pub struct InScope {
     /// The facts, in scope order.
@@ -222,6 +264,16 @@ impl InScope {
 ///
 /// Nothing here depends on the goal, so one read serves every goal asked
 /// in one scope. A stated fact is read the first time a goal reads it.
+///
+/// # Invariants
+///
+/// Nothing in it depends on the goal, so one read serves every goal asked in
+/// the scope it was read in. `stated` is in scope order, and `spoken` keeps,
+/// for each of the two kinds of stated fact a goal may leave out, how the
+/// hypotheses of `first` speak of its names: it is worked out the first time a
+/// goal asks and is the same for every goal after. A read is stale once a
+/// local, a record a rebind opened, a token used, a definition in force or a
+/// solution changes.
 pub struct ScopeRead {
     /// The hypotheses that every goal reads, and the limits their reading
     /// met.
@@ -260,6 +312,33 @@ impl ScopeRead {
     /// over, as a local that says nothing about the goal is. A hole that
     /// then has too few facts is a counterexample and an error of its own
     /// (`lang.md` 3.1).
+    ///
+    /// # Cost
+    ///
+    /// Reads every local in scope at the site, once, so a site under `n` locals
+    /// costs at least `n`. For each local it asks `is_goal_form` of its type,
+    /// and then:
+    ///
+    /// - a proof moves under the binders of the metavariable: two
+    ///   [`lus_core::quote::quote`] of the value and the type, one
+    ///   [`lus_core::eval::eval`] of each in the environment of the site, and
+    ///   two quotes again to write them, so four quotes of whole values for
+    ///   each hypothesis; one kept with its local costs two quotes;
+    /// - a record is read field by field down to `MAX_FIELDS` (3) deep, with one
+    ///   projection and one `eval` for each field, and past that depth
+    ///   `could_hold_a_fact` looks at up to `MAX_BEYOND` (256) more fields.
+    ///
+    /// The facts the checker states of a token are only gathered here; they are
+    /// read when a goal asks, by [`ScopeRead::for_goal`].
+    /// [`crate::equal_types::is_known`] walks the type of each record whose
+    /// fields it keeps, so such a local costs a walk of its type besides.
+    /// `crate::ctx::Ctx::read_scope` keeps one read and reuses it while nothing
+    /// it read from changes, so a site is read again when the scope changed,
+    /// not once for each hole.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::read_scope`, `crate::ctx::Ctx::read_again_is`.
     pub fn of(ctx: &mut Ctx, site: &HoleSite) -> ScopeRead {
         let mut found = InScope::default();
         let mut stated = Vec::new();
@@ -408,6 +487,19 @@ impl ScopeRead {
     /// the two kinds of stated fact, whether the goal reads it: two goals
     /// that answer the same read the same hypotheses. A goal that is not
     /// known yet may mention anything, and reads them all.
+    ///
+    /// # Cost
+    ///
+    /// Clones the hypotheses every goal reads, so linear in them. For each
+    /// stated fact it decides whether the goal reads it: `speaks_of` searches
+    /// the goal and then the hypotheses with a budget of `MAX_MENTIONS` (4096)
+    /// values, the hypotheses once for all goals (kept in `spoken`), and a
+    /// stated fact is read, with [`ScopeRead::of`]'s own cost for one local,
+    /// the first time a goal reads it and kept after.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::read_site`, `crate::ctx::Ctx::read_again_is`.
     pub fn for_goal(
         &self,
         ctx: &mut Ctx,
@@ -1076,6 +1168,16 @@ fn written_under(ctx: &mut Ctx, site: &HoleSite, moved: &Value) -> Option<TermId
 /// The value of a term of the binders of a metavariable, in a scope that
 /// stands under those binders and sometimes under more. A value names its
 /// binders by level, so one read here stands at any greater depth.
+///
+/// # Cost
+///
+/// One [`lus_core::eval::eval`] of the term in [`fresh_env`] of the arity, so
+/// the cost of that evaluation; the environment is shared, not built.
+///
+/// # Called by
+///
+/// `crate::holes::Decide::read_hypotheses`, `crate::holes::closing`,
+/// `crate::holes::equal_pairs`, [`crate::hypotheses::refinements`].
 pub(crate) fn value_of(cx: &Cx, arity: Lvl, term: TermId) -> Option<Value> {
     lus_core::eval::eval(cx, &fresh_env(arity), term).ok()
 }
@@ -1086,6 +1188,22 @@ pub(crate) fn value_of(cx: &Cx, arity: Lvl, term: TermId) -> Option<Value> {
 /// depth and shared: the environment of `count` binders is the one of
 /// `count - 1` with one more variable, and an `Env` is a persistent list
 /// whose pushes share what was there.
+///
+/// # Cost
+///
+/// The first call that asks for `count` binders pushes the variables the thread
+/// has not made yet; every other call clones a shared list, constant time.
+///
+/// # Invariants
+///
+/// The environments are kept for the life of the thread and are never changed:
+/// the one of `count` binders is the one of `count - 1` with one variable
+/// pushed.
+///
+/// # Called by
+///
+/// [`crate::hypotheses::value_of`], `crate::holes::Decide::prepared_scope`,
+/// `crate::holes::parts_of_goal`, `crate::holes::unfolding_env`.
 pub(crate) fn fresh_env(count: Lvl) -> Env {
     thread_local! {
         static FRESH: RefCell<Vec<Env>> = RefCell::new(vec![Env::empty()]);
@@ -1110,6 +1228,19 @@ pub(crate) fn fresh_env(count: Lvl) -> Env {
 /// under the binders of the metavariable, which number them again, so the
 /// refinements are moved with them. One that cannot be moved is dropped: the
 /// goal is then decided without it and fails with a counterexample.
+///
+/// # Cost
+///
+/// For each binder of the site that a branch defined, one clone of the
+/// definition, one move under the binders (a [`lus_core::quote::quote`], an
+/// [`lus_core::eval::eval`] and a second quote) and one [`value_of`]. Linear in
+/// the binders of the site and the size of their definitions; none for a binder
+/// no branch defined, which costs a lookup.
+///
+/// # Called by
+///
+/// `crate::ctx::Ctx::read_scope`, `crate::ctx::Ctx::ask_once`,
+/// `crate::ctx::Ctx::read_again_is`.
 pub fn refinements(ctx: &mut Ctx, site: &HoleSite) -> Vec<(Lvl, Value)> {
     let mut found = Vec::new();
     for (at, level) in site.binders.iter().enumerate() {

@@ -143,6 +143,23 @@ impl Hidden {
 }
 
 /// A `loop` whose type nothing says.
+///
+/// # Cost
+///
+/// One [`elaborate_loop`], which elaborates the body of the loop twice when it
+/// finds a local from outside that the body changes or a token it captures (once
+/// to find them, once with them as states), and once more for each captured token
+/// that a value of the loop turns out to take. A loop inside a loop is elaborated
+/// that many times for each pass of the outer one, so a nest of `d` loops that
+/// each carry something elaborates the innermost body up to `2^d` times. When the
+/// structural check refused the loop, [`crate::measure_search`] runs on top of
+/// this. Each state reopens the binders before it ([`open_binders`], which
+/// evaluates and quotes every earlier type), so the states of one loop cost the
+/// cube of their number.
+///
+/// # Called by
+///
+/// [`crate::expr::infer`].
 pub fn infer_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId) -> Elab<(TermId, Value)> {
     if let Some(found) = crate::block::in_front_value(ctx, expr)? {
         return Ok(found);
@@ -152,6 +169,15 @@ pub fn infer_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId) -> Elab<(TermId, Valu
 }
 
 /// A `loop` against the type its place asks for.
+///
+/// # Cost
+///
+/// As [`infer_loop`], and in addition one `check_against` of the term against
+/// `expected`, which converts the two types.
+///
+/// # Called by
+///
+/// `crate::expr::check_form`.
 pub fn check_loop(ctx: &mut Ctx, expr: ExprId, id: LoopId, expected: &Value) -> Elab<TermId> {
     let origin = ctx.origin_of_expr(expr);
     if let Some((term, found)) = crate::block::in_front_value(ctx, expr)? {
@@ -747,6 +773,11 @@ fn loop_term(
 
 /// A local from outside a loop that its body changes, which the loop
 /// carries as a hidden state (`lang.md` 2.14 "Writes").
+///
+/// # Invariants
+///
+/// `sym` names a local that was in scope outside the loop, with no cell of its
+/// own, and `ty` is its type where the loop stands.
 #[derive(Clone, Debug)]
 pub struct Carried {
     /// The local, by its name.
@@ -760,6 +791,10 @@ pub struct Carried {
 impl Carried {
     /// The change a tuple field of this carries, as a rebind to bind from
     /// that field.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it clones the type.
     pub(crate) fn rebind(&self) -> crate::changes::Rebind {
         crate::changes::Rebind {
             name: self.name,
@@ -774,6 +809,13 @@ impl Carried {
 
 /// A loop being elaborated whose exits give its hidden states beside its
 /// value (`lang.md` 2.14).
+///
+/// # Invariants
+///
+/// `carried`, `tokens`, `back` and `took` run in the order of the hidden states
+/// of the loop; `back` and `took` have one entry for each token. A frame stays on
+/// the stack of exit frames of the context while the loop or the branches it
+/// stands for are elaborated.
 #[derive(Clone)]
 pub struct ExitFrame {
     /// The level of the loop's name.
@@ -811,6 +853,11 @@ pub struct ExitFrame {
 
 /// How the paths of a frame end: the expressions in tail position, what
 /// each gives, and what stands around it.
+///
+/// # Invariants
+///
+/// `result` is the type of the value alone and `tuple` the type of the value with
+/// what leaves beside it; `leaves` are the expressions in tail position.
 pub struct Ends {
     /// Whether each end gives a tuple around its value.
     pub wraps: bool,
@@ -832,6 +879,14 @@ impl ExitFrame {
     /// The frame of a branch of a `match` whose branches leave the same
     /// tokens (`lang.md` 2.6). `level` is the depth the branch starts at: a
     /// loop inside it has its name past that.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: it moves what it is given.
+    ///
+    /// # Called by
+    ///
+    /// `crate::meets::enter_path`.
     pub(crate) fn of_path(
         level: Lvl,
         ends: Ends,
@@ -857,6 +912,16 @@ impl ExitFrame {
 }
 
 /// The changes a body left that its loop carries: an outer local it wrote.
+///
+/// # Cost
+///
+/// For each name written and each change, a scan of the carried locals so far and
+/// one lookup of the local, so quadratic in their number; one `has_a_cell` check
+/// for each local found.
+///
+/// # Called by
+///
+/// `crate::block::match_walk`.
 pub(crate) fn carried_changes(
     ctx: &mut Ctx,
     depth: Lvl,
@@ -1047,11 +1112,24 @@ fn used_ones(ctx: &Ctx, data: &LoopData, depth: Lvl) -> Elab<Vec<Symbol>> {
 }
 
 /// Whether a change is one of the hidden states.
+///
+/// # Called by
+///
+/// `crate::block::in_front`.
 pub(crate) fn is_carried(carried: &[Carried], rebind: &crate::changes::Rebind) -> bool {
     carried.iter().any(|one| one.sym == rebind.local)
 }
 
 /// A hidden state as it stands here: the local of its name.
+///
+/// # Cost
+///
+/// One lookup, one `read_whole` of a record that has fields rebound, and one
+/// `check_against` of the local's type with the type of the state.
+///
+/// # Called by
+///
+/// [`exit_tuple`], [`call_of_self`], [`loop_pass`], `crate::block::branch_tuple`.
 pub(crate) fn carried_now(ctx: &mut Ctx, one: &Carried, origin: Origin) -> Elab<TermId> {
     let at = ctx.lookup_local(one.sym).ok_or(CoreError::BadId)?;
     let (level, ty) = ctx
@@ -1071,6 +1149,17 @@ pub(crate) fn carried_now(ctx: &mut Ctx, one: &Carried, origin: Origin) -> Elab<
 
 /// The tuple type of a loop with hidden states: its result, then each
 /// state. Written under the state binders.
+///
+/// # Cost
+///
+/// Quotes the type of the value, of every hidden state and of every token that
+/// leaves, each once, and builds one telescope: linear in the number of states
+/// and tokens, times the size of their types.
+///
+/// # Called by
+///
+/// [`loop_pass`], `crate::block::made_type`, `crate::block::in_front`,
+/// `crate::block::branch_tuple`.
 pub(crate) fn carried_tuple(
     ctx: &mut Ctx,
     value_ty: TermId,
@@ -1145,6 +1234,15 @@ pub(crate) fn carried_tuple(
 /// (`lang.md` 2.14 "Tail position"): through a block, the branches of a
 /// `match`, the `else` of a binding with exits, and a loop in tail
 /// position. A block with no value is one itself.
+///
+/// # Cost
+///
+/// Walks the tail of the body, through blocks, `match` branches and loops in tail
+/// position, once; it does not read the other statements.
+///
+/// # Called by
+///
+/// [`loop_pass`], [`jumps_out`], `crate::meets::enter_path`.
 pub(crate) fn exit_leaves(ctx: &Ctx, body: ExprId) -> Vec<ExprId> {
     tail_of(ctx, body).0
 }
@@ -1182,6 +1280,21 @@ fn tail_of(ctx: &Ctx, body: ExprId) -> (Vec<ExprId>, Vec<Symbol>) {
 /// block is left to its own statements. The same holds of a branch of a
 /// `match` whose branches leave tokens (`lang.md` 2.6). `expected` is what
 /// the place asks, which is the type of the value where no tuple is given.
+///
+/// # Cost
+///
+/// For an expression in tail position of a loop with hidden states, one
+/// [`befores`] over the frames it leaves, one `check` of the expression (the one
+/// check the caller would have made), and one [`ends`], which for each frame
+/// builds the exit tuple: a [`carried_now`] for each hidden state and one `quote`
+/// of the whole tuple type. So every exit of a loop quotes the tuple type of its
+/// states again, and a loop with `e` exits and `s` states costs `e` times `s`
+/// reads of locals. An expression that is no exit returns after a scan of the
+/// frames.
+///
+/// # Called by
+///
+/// `crate::expr::check`, `crate::block::tail_value`.
 pub fn exit_leaf(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<Option<TermId>> {
     if matches!(ctx.expr(expr), Expr::Block { .. }) {
         return Ok(None);
@@ -1225,6 +1338,15 @@ pub fn exit_leaf(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<Option<T
 
 /// A block with no value in tail position of a loop with hidden states: its
 /// `Unit` leaves the loop beside them, as they stand after its statements.
+///
+/// # Cost
+///
+/// As [`exit_leaf`] for a block with no value: one [`befores`], the closure that
+/// makes the block's `Unit`, and one [`ends`].
+///
+/// # Called by
+///
+/// `crate::block::statements_in_scope`.
 pub fn exit_no_value(
     ctx: &mut Ctx,
     block: ExprId,
@@ -1362,6 +1484,16 @@ fn exit_tuple(
 /// beside it. A value that runs is bound first to a hidden local and the
 /// tuple holds that local: a field of class `*` may be copied, and the
 /// value, which may use a `1` local, runs once (`lang.md` 1.2 and 2.7).
+///
+/// # Cost
+///
+/// When the value is a variable, one tuple. Otherwise one `quote` of its type,
+/// and a `weaken` of the type of the tuple and of each other field, each a walk of
+/// that whole term, so linear in the size of the tuple and its fields.
+///
+/// # Called by
+///
+/// [`exit_tuple`], `crate::block::tupled`, `crate::block::branch_tuple`.
 pub(crate) fn value_first(
     ctx: &mut Ctx,
     (tuple_ty, value_ty): (TermId, &Value),
@@ -1403,6 +1535,15 @@ pub(crate) fn value_first(
 /// calls a loop's name, or it is an exit of the innermost loop with hidden
 /// states. Such an expression is the loop's own value or turn, and a tuple
 /// around it would make a jump a call (`lang.md` 2.14).
+///
+/// # Cost
+///
+/// Clones the leaves of the innermost frame, then walks the tail of `expr` once,
+/// with one [`called_loop`] for each call it meets.
+///
+/// # Called by
+///
+/// `crate::block::in_front`.
 pub(crate) fn leaves_a_loop(ctx: &mut Ctx, expr: ExprId) -> bool {
     let exits = ctx
         .exit_frames()
@@ -1489,6 +1630,14 @@ fn jumps_out(ctx: &Ctx, data: &LoopData, depth: Lvl) -> bool {
 
 /// The level of the name of the loop the expression calls: `self` or a
 /// label.
+///
+/// # Cost
+///
+/// Constant time: one lookup of a name.
+///
+/// # Called by
+///
+/// [`exit_leaf`], [`jumps_out`], [`has_exit`], [`leaves_a_loop`].
 pub(crate) fn called_loop(ctx: &Ctx, expr: ExprId) -> Option<Lvl> {
     let Expr::Call { head, .. } = ctx.expr(expr) else {
         return None;
@@ -1586,6 +1735,14 @@ fn push_starts(ctx: &mut Ctx, starts: &[Start]) -> Vec<Lvl> {
 /// parameters only. A local function keeps its own `Fix`, which the call of
 /// the inner one is the whole body of; the function a definition is keeps
 /// its `Lam`, whose self name the inner `Fix` stands for.
+///
+/// # Cost
+///
+/// As [`function_with_fuel_named`].
+///
+/// # Called by
+///
+/// `crate::function::infer_function_of_class`.
 pub fn function_with_fuel(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -1600,6 +1757,19 @@ pub fn function_with_fuel(
 /// cycle that name is read as the self name (`lang.md` 2.2), so a call by it
 /// is a call of the function with the fuel. A label, when there is one, is
 /// a name a call uses as well.
+///
+/// # Cost
+///
+/// Reads the signature once and evaluates the function type, then elaborates the
+/// body once, inside [`fuelled_body`], after one [`crate::measure_search::begin`]
+/// for the measure. This is the second elaboration of the function (the first
+/// was refused by the structural check), so a function that needs fuel costs its
+/// body at least twice. The binders are opened twice more, each time evaluating
+/// and quoting every type ([`open_binders`], quadratic in their number).
+///
+/// # Called by
+///
+/// [`function_with_fuel`], `crate::top::elaborate_value`.
 pub fn function_with_fuel_named(
     ctx: &mut Ctx,
     expr: ExprId,
@@ -1787,6 +1957,20 @@ fn declare_signature(ctx: &mut Ctx, pi: TermId) -> Elab<()> {
 /// A call whose callee is the name of an enclosing `loop`, or the self name of
 /// a function whose fuel the checker makes: the state, and the fuel of the
 /// next turn, which the checker owes (`lang.md` 2.14).
+///
+/// # Cost
+///
+/// One [`call::match_entries`] over the state binders of the loop (see its cost),
+/// one [`carried_now`] for each hidden state, one `at_self` for each token, and
+/// one `next_fuel` for the fuel, which evaluates the measure at the new arguments;
+/// for a function, one `unchanged` check that evaluates the type of each binder
+/// under the values before it, quadratic in the binders. The step arguments and
+/// the types are read again at every `self` in the body, so a body with `k`
+/// turns pays this `k` times.
+///
+/// # Called by
+///
+/// `crate::call::call`.
 pub fn call_of_self(
     ctx: &mut Ctx,
     expr: ExprId,

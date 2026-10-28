@@ -51,6 +51,12 @@ use crate::error::Elab;
 use crate::holes::decides_a_hole;
 
 /// The tokens under one local, as one read of it found them.
+///
+/// # Invariants
+///
+/// Holds what one read of one local found, with no use noted, and is valid only
+/// where `under`, or `exactly` when the read stood on more than the local, still
+/// holds: the read is made again when it does not.
 pub(crate) struct Walked {
     /// The tokens, with no use noted.
     candidates: Vec<Candidate>,
@@ -118,6 +124,12 @@ impl Under {
 
 /// What the search kept of one local: what it holds for a request for a
 /// token, and what it holds for a fact that the search reads.
+///
+/// # Invariants
+///
+/// Each slot belongs to the local it is stored in, and carries the stamp it was
+/// read under. A slot is used only where its stamp holds, and a copy of the
+/// scope carries what was kept when the copy was made and nothing read after.
 #[derive(Clone, Default)]
 pub(crate) struct Kept {
     tokens: Option<Rc<Walked>>,
@@ -139,6 +151,12 @@ pub(crate) struct Kept {
 /// names those binders by level, and the binders before a local are the
 /// same ones for every hole the local is in scope of, so the two values
 /// stand under the binders of each of those holes.
+///
+/// # Invariants
+///
+/// `value` and `ty` stand under the binders of a hole, `places` of which are at
+/// or below the local; they are used only for a hole with that many, and only
+/// where `under` still holds.
 pub(crate) struct FactKept {
     /// Which local of the run it is ([`Local::pushed`]).
     pub local: u64,
@@ -158,6 +176,11 @@ pub(crate) struct FactKept {
 /// type under the binders of the hole, and the limits the reading met. As
 /// for [`FactKept`], the binders before the local are the same for every
 /// hole it is in scope of.
+///
+/// # Invariants
+///
+/// As [`FactKept`]: the facts and the notes were read under `places` binders at
+/// or below the local, and hold only where `under` does.
 pub(crate) struct FieldsKept {
     pub facts: Vec<(String, Value, Value)>,
     pub notes: Vec<String>,
@@ -210,6 +233,11 @@ pub(super) enum Wanted {
 }
 
 /// The local definitions in force, by the level each defines.
+///
+/// # Invariants
+///
+/// `innermost` is sorted by level, and the number of an entry is the greatest of
+/// the definitions at or below its level, so the numbers only go up.
 pub(crate) struct Defs {
     /// Sorted by level. The number is the greatest of the definitions at or
     /// below the level, which is the innermost of them: a number only goes
@@ -218,6 +246,12 @@ pub(crate) struct Defs {
 }
 
 impl Defs {
+    /// Reads the definitions in force at the place the context stands.
+    ///
+    /// # Cost
+    ///
+    /// Collects every local definition in force and sorts them by level: linear
+    /// in them, with the sort. Made once for each read of the scope.
     pub(crate) fn in_force(ctx: &Ctx) -> Defs {
         let mut innermost: Vec<(u32, u64)> = ctx
             .cx()
@@ -283,6 +317,24 @@ impl Uses {
 /// limit and after the binders of the function body it stands in, which
 /// captures none (`lang.md` 2.5), and the ones from `after` on, which a
 /// move of the checker brought. For a fact, every value in scope.
+///
+/// # Cost
+///
+/// Makes one [`Defs::in_force`] and one noting of the uses by their local, then
+/// goes over every local from the start of the body to the end of the scope.
+/// Each local is a lookup in what was kept of it, or one read of its record
+/// with `walk` when none holds, which forces the type of each field under it
+/// and compares each with the types above it on the path, so quadratic in the
+/// depth of a record; the read is kept with the local. Each candidate it keeps
+/// is cloned, and its use is looked up among the uses of its local, linear in
+/// them. A request pays this on each asking, so a call of `r` requests reads
+/// the scope `r` times, and what was kept makes each read after the first cost
+/// the locals, not the records.
+///
+/// # Called by
+///
+/// [`crate::tokens::scan`], [`crate::tokens::scan_unused`],
+/// [`crate::tokens::every_value`].
 pub(super) fn read(
     ctx: &mut Ctx,
     limit: usize,
@@ -294,6 +346,15 @@ pub(super) fn read(
 }
 
 /// The same, over the locals at `from` and after it only.
+///
+/// # Cost
+///
+/// One look at each local from `from` on: a kept read where it still
+/// holds, one walk of its type otherwise.
+///
+/// # Called by
+///
+/// [`read`], `crate::tokens::unused_from`.
 pub(super) fn read_from(
     ctx: &mut Ctx,
     from: usize,
@@ -505,6 +566,17 @@ fn still_so(ctx: &mut Ctx, at: usize, fact: bool, kept: &Walked) -> bool {
 /// (`lang.md` 3.1). `at` is the place of the local, and the answer is kept
 /// with the local of the scope that stands there when it is the same one,
 /// under what the tokens of a local are kept under.
+///
+/// # Cost
+///
+/// A lookup of the answer kept with the local; otherwise one
+/// [`crate::holes::decides_a_hole`] of its type and one
+/// [`crate::equal_types::is_known`] of it, a walk of the type, to see whether
+/// the answer may be kept.
+///
+/// # Called by
+///
+/// [`crate::hypotheses::ScopeRead::of`].
 pub(crate) fn is_goal_form(ctx: &mut Ctx, at: usize, local: &Local, defs: &Defs) -> bool {
     kept_answer(ctx, at, local, defs, (Asked::Goal, None), &mut |ctx| {
         decides_a_hole(ctx.cx(), &local.ty, 0).is_some()
@@ -514,6 +586,16 @@ pub(crate) fn is_goal_form(ctx: &mut Ctx, at: usize, local: &Local, defs: &Defs)
 /// Whether a field of the record a local holds is a fact, as `read` says
 /// it of the type of the local and of `value`, what the local stands for:
 /// kept as [`is_goal_form`] keeps its answer.
+///
+/// # Cost
+///
+/// A lookup of the answer kept with the local; otherwise one run of `read`,
+/// which the caller gives, and two [`crate::equal_types::is_known`] walks to
+/// see whether the answer may be kept.
+///
+/// # Called by
+///
+/// `crate::hypotheses::fields_hold_a_fact`.
 pub(crate) fn holds_a_fact(
     ctx: &mut Ctx,
     at: usize,
@@ -593,6 +675,15 @@ fn kept_answer(
 
 /// The hypotheses on the paths from a local of a copy of the scope that
 /// were kept, for a hole with `places` binders at or below the local.
+///
+/// # Cost
+///
+/// One lookup of the slot kept with the local and a comparison of its stamps;
+/// the stamp of the definitions is a binary search of [`Defs`].
+///
+/// # Called by
+///
+/// [`crate::hypotheses::ScopeRead::of`].
 pub(crate) fn kept_fields(
     ctx: &Ctx,
     at: usize,
@@ -611,6 +702,15 @@ pub(crate) fn kept_fields(
 /// scope that stands at `at` when it is the same one. The caller read them
 /// through no local definition, from a type and a value that hold no
 /// unknown: a solution could give the type fields it does not have yet.
+///
+/// # Cost
+///
+/// One lookup of the local and one edit of its slot, through [`Ctx::keep`]:
+/// constant besides the binary search of [`Defs`].
+///
+/// # Called by
+///
+/// [`crate::hypotheses::ScopeRead::of`].
 pub(crate) fn keep_fields(
     ctx: &mut Ctx,
     at: usize,
@@ -643,6 +743,15 @@ impl std::fmt::Debug for FactKept {
 
 /// The hypothesis that was kept of a local of a copy of the scope, for a
 /// hole with `places` binders at or below the local.
+///
+/// # Cost
+///
+/// One lookup of the slot kept with the local and a comparison of its stamps, as
+/// [`kept_fields`].
+///
+/// # Called by
+///
+/// `crate::hypotheses::kept_hypothesis`, `crate::hypotheses::moved`.
 pub(crate) fn kept_fact(
     ctx: &Ctx,
     at: usize,
@@ -660,6 +769,16 @@ pub(crate) fn kept_fact(
 /// Keeps the hypothesis a local is, with the local of the scope that stands
 /// at `at` when it is the same one. The caller read the two values through
 /// no local definition.
+///
+/// # Cost
+///
+/// One lookup of the local and one edit of its slot, through [`Ctx::keep`], as
+/// [`keep_fields`].
+///
+/// # Called by
+///
+/// `crate::hypotheses::moved`, [`crate::reads::Reads::keep_proof`],
+/// `crate::holes::Decide::content_steps`, `crate::holes::Decide::shown_facts`.
 pub(crate) fn keep_fact(
     ctx: &mut Ctx,
     at: usize,

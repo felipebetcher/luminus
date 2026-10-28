@@ -28,6 +28,21 @@ const MAX_WALK: u32 = 64;
 /// The parts of the types of the tokens made since the last look that are
 /// indices built over another, each named, around what `body` makes. `None`
 /// where there is no such part.
+///
+/// # Cost
+///
+/// One read of each local made since the last look, then a walk of the
+/// type of each token found, which stops at a part and at a name: constant
+/// per statement in a body whose statements each add one step.
+///
+/// # Invariants
+///
+/// Called outside the moves of the statement, so that what a move puts in
+/// front of it stands in the scope of the names.
+///
+/// # Called by
+///
+/// `crate::block::statements`.
 pub(crate) fn name_the_indices(
     ctx: &mut Ctx,
     origin: Origin,

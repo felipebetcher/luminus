@@ -1113,6 +1113,11 @@ enum Taken {
 
 /// Find the constructors that fit, the branches in source order, and
 /// the ones that fit and have no branch.
+///
+/// # Mirrors
+///
+/// `lus_kernel::matching::type_of_match` checks this again: which constructors
+/// fit and which have a branch (`lang.md` 2.6).
 fn inductive(
     ctx: &mut Ctx,
     shape: &Shape<'_>,
@@ -1269,6 +1274,11 @@ fn last_branch(taken: &[Taken]) -> Option<usize> {
 /// Whether a constructor fits the indices of the scrutinee's type. Its fields
 /// come into scope for the question and go away again;
 /// the branch opens them once more, with the names the pattern gave.
+///
+/// # Mirrors
+///
+/// `lus_kernel::matching::fits` checks this again: a constructor fits the
+/// indices of the scrutinee's type (`lang.md` 2.6).
 fn probe(
     ctx: &mut Ctx,
     ctor: CtorId,
@@ -1312,6 +1322,11 @@ fn probe(
 /// Whether a constructor fits the indices of a type, as rule 5 of
 /// `lang.md` 1.3 counts it: index unification says it fits, or stops at an
 /// equation no rule settles. An index that is still an unknown is an error.
+///
+/// # Mirrors
+///
+/// `lus_kernel::matching::reached` checks this again: which constructors a
+/// match reaches (`lang.md` 1.3).
 pub(crate) fn fits(
     ctx: &mut Ctx,
     ctor: CtorId,

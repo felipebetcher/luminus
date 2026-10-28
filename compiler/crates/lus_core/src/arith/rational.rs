@@ -18,6 +18,13 @@ use crate::arith::linear::{BigInt, gcd};
 use crate::nat::BigUint;
 
 /// A whole number over a natural number that is not zero, in lowest terms.
+///
+/// # Invariants
+///
+/// A whole number over a natural number that is not zero, in lowest terms: the
+/// fields are private, and every rational is made by [`Rational::new`],
+/// [`lowest`] or a conversion that keeps the shape. Two rationals that mean the
+/// same thing are the same value.
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Rational {
     numerator: BigInt,
@@ -28,6 +35,12 @@ impl Rational {
     /// `numerator / denominator` in lowest terms, or `None` when the
     /// denominator is zero. The sign of the denominator goes to the
     /// numerator.
+    ///
+    /// # Cost
+    ///
+    /// One [`lowest`]: a gcd of the numerator and the denominator, a remainder
+    /// per step, each allocating, then two divisions when the factor is above
+    /// one.
     pub fn new(numerator: BigInt, denominator: BigInt) -> Option<Rational> {
         let numerator = match denominator.sign() {
             Sign::NoSign => return None,
@@ -75,6 +88,10 @@ impl Rational {
 
     /// The number as a natural number, or `None` when it is a fraction or is
     /// below zero. It is what an unknown of the integer sort may be given.
+    ///
+    /// # Cost
+    ///
+    /// Copies the numerator: linear in its digits.
     pub fn natural(&self) -> Option<BigUint> {
         if self.denominator == BigUint::from(1u32) {
             BigUint::try_from(self.numerator.clone()).ok()
@@ -84,6 +101,17 @@ impl Rational {
     }
 
     /// `self + other`.
+    ///
+    /// # Cost
+    ///
+    /// Two multiplications, one addition and one [`lowest`], so one gcd for
+    /// each call.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::arith::linear::Linear::evaluate_at`],
+    /// [`crate::arith::translate::Reading::at`],
+    /// [`crate::arith::certificate::check`].
     pub fn add(&self, other: &Rational) -> Rational {
         let left = &self.numerator * BigInt::from(other.denominator.clone());
         let right = &other.numerator * BigInt::from(self.denominator.clone());
@@ -91,6 +119,16 @@ impl Rational {
     }
 
     /// `self * other`.
+    ///
+    /// # Cost
+    ///
+    /// Two multiplications and one [`lowest`], so one gcd for each call.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::arith::linear::Linear::evaluate_at`],
+    /// [`crate::arith::translate::Reading::at`],
+    /// [`crate::arith::certificate::check`].
     pub fn times(&self, other: &Rational) -> Rational {
         lowest(
             &self.numerator * &other.numerator,
@@ -99,6 +137,10 @@ impl Rational {
     }
 
     /// `-self`.
+    ///
+    /// # Cost
+    ///
+    /// Copies the number: linear in its digits.
     pub fn negate(&self) -> Rational {
         Rational {
             numerator: -self.numerator.clone(),

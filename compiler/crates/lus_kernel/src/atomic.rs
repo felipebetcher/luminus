@@ -55,6 +55,42 @@ use crate::{Kernel, Refusal, Why, action};
 
 /// Checks what stands in the global `id` while an `Opened` of an `.Atomic`
 /// or a `.Sequential` invariant is held (`Why::Atomic`).
+///
+/// # Cost
+///
+/// One walk over the body of the global, in the order the program runs: each
+/// node once, the branches of a `match` each once from the same state. But it
+/// is more than the size of the body:
+///
+/// - Each call and each constructor evaluates its argument terms after walking
+///   them, so a term nested `n` calls deep is evaluated once by each of the `n`
+///   calls around it, at the cost of [`crate::eval::eval`].
+/// - Each `match` asks [`crate::typing::checked_type`] for the type of its
+///   scrutinee again.
+/// - Each node is looked up in the list of the tracked functions of the global
+///   with a linear scan, and the list itself is found by a scan of every
+///   tracked function of the whole program, once per global.
+/// - Each call that takes a sequential `Opened` compares its cells with each
+///   cell held, with [`crate::conv::conv`].
+///
+/// The cache is cleared twice, so nothing it holds is shared with the global
+/// before or after.
+///
+/// # Invariants
+///
+/// Sets `kernel.global` to `id`. Leaves the cache empty, on a refusal as well.
+/// With no `Opened` in the program it reads nothing, and refuses nothing.
+///
+/// # Mirrors
+///
+/// [`lus_core::check::atomic::check`], what stands while an atomic invariant is
+/// open (`lang.md` 4.8). The core follows what the usage walk wrote down and
+/// gives every statement that breaks the rule; this one reads the types again
+/// and stops at the first.
+///
+/// # Called by
+///
+/// [`crate::check_rest`].
 pub fn check_atomic<S: Terms>(kernel: &mut Kernel<'_, S>, id: GlobalId) -> Result<(), Refusal> {
     kernel.global = id;
     kernel.cache.clear();

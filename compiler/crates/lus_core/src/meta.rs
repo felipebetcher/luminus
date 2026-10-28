@@ -32,6 +32,19 @@ struct Entry {
 }
 
 /// Every meta of a run, in the order they were made.
+///
+/// # Invariants
+///
+/// `metas` is in the order the metas were made and `MetaId` indexes it. `undo`
+/// holds, oldest first, only changes to metas below `watch`, so a rewind puts
+/// back exactly what an older meta lost or was given since the mark.
+/// `taken_back`, `changes`, `removals` and `misses` only go up, except that
+/// `taken_back` goes back to its value at a mark on a rewind. A value read
+/// earlier stays true while the counts it saw stay the same.
+///
+/// # Called by
+///
+/// [`crate::eval::Cx`] (the one store of a run), `lus_elab::ctx::Ctx::meta_over`.
 #[derive(Default)]
 pub struct MetaStore {
     metas: Vec<Entry>,
@@ -68,6 +81,15 @@ pub struct MetaStore {
 /// A point in the history of a [`MetaStore`], which the store can be taken
 /// back to: how many metas it held, and how many changes to older metas it
 /// had written down.
+///
+/// # Invariants
+///
+/// `count` and `undo` are the lengths of `metas` and `undo` of the store it was
+/// taken from, so it is valid for that store only.
+///
+/// # Called by
+///
+/// `lus_elab::ctx::Ctx::checkpoint`.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct MetaMark {
     count: u32,
@@ -84,6 +106,14 @@ impl MetaStore {
     }
 
     /// A new meta with no solution.
+    ///
+    /// # Cost
+    ///
+    /// Pushes one entry: constant time, amortised. The type is moved in, not cloned.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::meta_over`.
     pub fn fresh(&mut self, ty: Value, mode: MetaMode, origin: Origin) -> MetaId {
         let id = MetaId::new(count(self.metas.len()));
         self.metas.push(Entry {
@@ -97,6 +127,15 @@ impl MetaStore {
 
     /// Gives a meta its solution. A meta is solved once only, and a second
     /// solution is refused and never a panic.
+    ///
+    /// # Cost
+    ///
+    /// One lookup and one store of the solution, constant time. When the meta is
+    /// older than the last mark, one entry is also pushed on `undo`.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::unify::Solver::solve`, `lus_elab::holes::Decide::solve`.
     pub fn solve(&mut self, meta: MetaId, solution: Value) -> Result<(), CoreError> {
         let entry = self
             .metas
@@ -116,6 +155,15 @@ impl MetaStore {
     /// Takes the solution of a meta back, so that it can be solved again. It
     /// exists for a search that tries solutions in turn and has to undo the
     /// one that did not fit; a meta with no solution stays as it is.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: the old solution is moved out of the entry, and pushed on
+    /// `undo` when the meta is older than the last mark. No value is cloned.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::holes::Decide::attempt`.
     pub fn unsolve(&mut self, meta: MetaId) -> Result<(), CoreError> {
         let entry = self
             .metas
@@ -161,6 +209,14 @@ impl MetaStore {
     /// The point the store stands at now, for [`MetaStore::rewind`]. From here
     /// on a solution given to or taken from an older meta is written down, so
     /// that the rewind can put back what it was.
+    ///
+    /// # Cost
+    ///
+    /// Constant time. It copies three counters and raises `watch`.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::checkpoint`.
     pub fn mark(&mut self) -> MetaMark {
         let count = self.count();
         self.watch = self.watch.max(count);
@@ -174,6 +230,18 @@ impl MetaStore {
     /// Takes back every meta made since `mark` and every solution an older
     /// meta was given or lost since, the newest first. A mark newer than the
     /// store, which only a mark of another store can be, changes nothing.
+    ///
+    /// # Cost
+    ///
+    /// Pops one entry of `undo` per change since `mark`, then drops the metas made
+    /// since by truncating, so it is linear in the changes and in the metas undone,
+    /// and walks no older meta. It counts as a change and as a removal on every
+    /// call, even when nothing is undone, so every reading taken before it stops
+    /// being true.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::go_back`.
     pub fn rewind(&mut self, mark: MetaMark) {
         self.changes = self.changes.saturating_add(1);
         self.removals = self.removals.saturating_add(1);
@@ -191,6 +259,18 @@ impl MetaStore {
 
     /// The solution of a meta, or `None` when it has none or there is no such
     /// meta.
+    ///
+    /// # Cost
+    ///
+    /// Constant time. It returns a borrow of the solution and clones nothing. A
+    /// meta with no solution adds one to `misses` and, while a reading is open,
+    /// pushes the meta on the list of the reading.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::eval::force_borrowed`], `crate::quote::quote_in`,
+    /// `crate::zonk::unsolved_in_term`, `crate::zonk::unsolved_in_value`,
+    /// `crate::strict::Run::whnf`.
     pub fn lookup(&self, meta: MetaId) -> Option<&Value> {
         let Some(entry) = self.metas.get(meta.index() as usize) else {
             self.misses.set(self.misses.get().saturating_add(1));
@@ -210,6 +290,10 @@ impl MetaStore {
 
     /// Opens a reading: from here on each meta asked for and found with no
     /// solution is written down, until [`MetaStore::end_reading`].
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::unify::Read::begin`.
     pub fn begin_reading(&self) {
         *self.reads.borrow_mut() = Some(Vec::new());
     }
@@ -221,6 +305,15 @@ impl MetaStore {
 
     /// Closes the reading and gives the metas it found with no solution,
     /// each once, oldest first.
+    ///
+    /// # Cost
+    ///
+    /// Sorts the metas found with no solution and drops the repeats: linear in
+    /// the lookups that missed, times their logarithm.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::unify::Read::end`.
     pub fn end_reading(&self) -> Vec<MetaId> {
         let mut found = self.reads.borrow_mut().take().unwrap_or_default();
         found.sort();
@@ -244,6 +337,15 @@ impl MetaStore {
     }
 
     /// True when the store holds this meta and it has a solution.
+    ///
+    /// # Cost
+    ///
+    /// One [`MetaStore::lookup`], so a meta with no solution counts as a miss and
+    /// joins the open reading.
+    ///
+    /// # Called by
+    ///
+    /// `crate::quote::quote_in`, [`crate::zonk::zonk_at`].
     pub fn is_solved(&self, meta: MetaId) -> bool {
         self.lookup(meta).is_some()
     }

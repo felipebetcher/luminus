@@ -42,6 +42,34 @@ use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 /// declarations. The caller gives the groups in definition order: rule 5 reads
 /// the `positive_params` of a type former that another group already checked,
 /// and one that no group has checked yet is `CoreError::BadId`.
+///
+/// # Cost
+///
+/// First fills `positive_params`: for each parameter of each type former of
+/// the group that is still positive, one walk of every field of every
+/// constructor, repeated until a round turns no parameter off. A parameter
+/// only goes from positive to not, so there are at most as many rounds as
+/// parameters of the group plus one. Then one walk of every field per member,
+/// for the rules themselves. Each walk is a fresh `Read` memo, so a shared
+/// call or stuck `match` is read once per walk, under one stack of opened
+/// definitions, but nothing is kept from one walk to the next. Every field type
+/// is evaluated again for each walk, and a definition it opens is unfolded
+/// with `force_at_with`.
+///
+/// # Invariants
+///
+/// Writes `positive_params` of the type formers of the group and nothing
+/// else of the table. Reads that of a type former outside the group, which
+/// must already be there.
+///
+/// # Mirrors
+///
+/// `lus_kernel::positivity::check_positivity` checks this again: a type occurs
+/// only strictly positively in the fields of its constructors (`lang.md` 2.4).
+///
+/// # Called by
+///
+/// `lus_elab::passes::types_of`.
 pub fn check(
     cx: &Cx,
     group: &[TypeConId],

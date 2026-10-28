@@ -79,6 +79,14 @@ struct Cell {
 }
 
 /// The cells of one run.
+///
+/// # Invariants
+///
+/// `held` is the sum of [`leaves`] over the content of every cell in `cells`,
+/// kept in step by `make_cell`, `put` and `end_cell`, and never past
+/// `CELL_LIMIT`. `symbols` is how many symbols the run made, so every key of
+/// `cells` and of `frames` is below it. A cell is in `frames` under the mark
+/// that ends it, once.
 #[derive(Default)]
 pub(super) struct Memory {
     /// How many symbols the run made.
@@ -306,6 +314,23 @@ impl Run<'_, '_> {
     /// The cell of a local (`lang.md` 2.10): its address, the access to it,
     /// empty, and its frame mark. `cell` is the type of what it holds and
     /// `ty` the type of the three, a term read in `env`.
+    ///
+    /// # Cost
+    ///
+    /// One step, three new symbols and one insert into each of two maps of the
+    /// memory: constant time, plus a logarithmic lookup in the maps. The cell
+    /// holds nothing yet, so it adds one content to the count of the limit.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::memory::Memory::open` checks this again: a new cell for a
+    /// local and the frame mark that ends it (`lang.md` 2.10).
+    /// `lus_kernel::strict::cells::Machine::cell` checks this again: the cell
+    /// of a local and its frame mark (`lang.md` 2.10).
+    ///
+    /// # Called by
+    ///
+    /// [`crate::strict::Run::cell_of_let`].
     pub(super) fn new_cell(&mut self, env: Env, cell: Value, ty: TermId) -> Result<Value, Stop> {
         self.step()?;
         let (number, at) = self.make_cell(cell, Content::Empty)?;
@@ -318,6 +343,23 @@ impl Run<'_, '_> {
 
     /// The end of the cell of a local, by its frame mark (`lang.md` 2.10).
     /// A mark the run did not make ends nothing it holds.
+    ///
+    /// # Cost
+    ///
+    /// One lookup of the mark, and when it ends a cell, one [`leaves`] walk of
+    /// the content of that cell to take it off the count: linear in what the
+    /// cell held (an array taken apart costs one for each cell of it).
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::memory::Memory::close` checks this again: the end of a cell
+    /// by its frame mark (`lang.md` 2.10).
+    /// `lus_kernel::strict::cells::Machine::end` checks this again: the end of
+    /// the cell of a local (`lang.md` 2.10).
+    ///
+    /// # Called by
+    ///
+    /// [`crate::strict::Run::end_of_let`].
     pub(super) fn end_frame(&mut self, frame: &Value) -> Result<(), Stop> {
         let Some(mark) = number_of_symbol(frame) else {
             return Ok(());
@@ -332,6 +374,15 @@ impl Run<'_, '_> {
     /// 2.15, 4.2): the `Heap` of the checker's memory, a token and so a
     /// symbol, and `Unit` for the second, which takes it back. `None` for any
     /// other global.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: a comparison with two builtins, and for either of them
+    /// one step and one new symbol or one lookup of `Unit`.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::strict::Run::call_global`].
     pub(super) fn checker_heap(&mut self, id: GlobalId) -> Result<Option<Value>, Stop> {
         let builtins = *self.cx.signature().builtins();
         if builtins.global(Known::MemoryCheckerHeap) == Some(id) {
@@ -353,6 +404,16 @@ impl Run<'_, '_> {
 
     /// The function with an equation in the checker's memory a global is, if
     /// it is one.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: fourteen comparisons of the builtins with `id`, one after
+    /// the other. [`crate::strict::Run::call_global`] asks it at every call of
+    /// a global, so every such call pays them.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::strict::Run::call_global`].
     pub(super) fn memory_op(&self, id: GlobalId) -> Option<Op> {
         let builtins = self.cx.signature().builtins();
         let found = [
@@ -380,6 +441,17 @@ impl Run<'_, '_> {
     /// checker reads of a call: a symbol, a built-in form of memory, or the
     /// call of a function that is not in the program. What runs passes it on
     /// and takes its fields by name, and never computes with it.
+    ///
+    /// # Cost
+    ///
+    /// Constant time for a symbol or a form. For a call stuck at a global it
+    /// reads the declared type of the global and whether it is erased, which
+    /// the run keeps for each global, so only the first call for a global does
+    /// more.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::strict::Run::project`], [`crate::strict::Run::branch`].
     pub(super) fn is_a_name(&mut self, value: &Value) -> Result<bool, Stop> {
         match value {
             Value::Rigid(Head::Var(level), _) => Ok(is_symbol(*level)),
@@ -394,6 +466,18 @@ impl Run<'_, '_> {
 
     /// True for an address inside the checker's memory: a symbol, or a place
     /// inside the cell of one. It has no value form (`lang.md` 2.15).
+    ///
+    /// # Cost
+    ///
+    /// Follows the base of a path of fields one step at a time, at most
+    /// [`MAX_DEPTH`] steps, and at each step clones the value it stands at (a
+    /// shared pointer, not the value) and may read a call of a builtin. Linear
+    /// in the length of the path of the address.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::strict::Run::stuck_at`], [`crate::strict::Run::form`],
+    /// [`crate::strict::Run::captured`], [`crate::strict::Run::no_symbol`].
     pub(super) fn inside_memory(&self, value: &Value) -> bool {
         let builtins = self.cx.signature().builtins();
         let mut current = value.clone();
@@ -836,6 +920,11 @@ impl Run<'_, '_> {
 
     /// Reads the place `steps` names in a cell, and leaves it empty when the
     /// read moves.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::memory::Memory::get_place` checks this again: what a place
+    /// inside a cell holds (`lang.md` 2.15).
     fn read_place(
         &mut self,
         id: GlobalId,
@@ -875,6 +964,11 @@ impl Run<'_, '_> {
     }
 
     /// Writes `value` at the place `steps` names in a cell.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::memory::Memory::put_place` checks this again: the write of
+    /// a value at a place inside a cell (`lang.md` 2.15).
     fn write_place(
         &mut self,
         id: GlobalId,
@@ -1045,6 +1139,50 @@ impl Run<'_, '_> {
 
     /// A call of a function with an equation in the checker's memory: what
     /// it does to the memory, a step, and the tuple it gives.
+    ///
+    /// # Cost
+    ///
+    /// One step for the call, and then what the operation does, by `op`.
+    ///
+    /// A read or a write of a place opens the path from the cell: each whole
+    /// value on the way is taken apart once, so the first access into a value
+    /// written as a whole costs its size, and later ones cost the length of the
+    /// path. The read clones only the content at the place and builds the value
+    /// again (`rebuild`), then counts its cells of arrays with `cells_of`,
+    /// which walks the value; the write counts the value the same way. Both
+    /// then walk the old and the new content with [`leaves`] to keep the count
+    /// of the limit. So reading or writing a whole array of `n` cells costs
+    /// `n`, and one cell of it costs the path.
+    ///
+    /// `index`, `slice` and `alloc` make one symbol and at most a few
+    /// contents. `alloc_array` and `resize_array` make or move `count` empty
+    /// cells: linear in `count`, at most `CELL_LIMIT`. `free` and `free_array`
+    /// end one cell with a [`leaves`] walk of what it held. `move_array` counts
+    /// `len` steps and copies the cells it moves.
+    ///
+    /// Every call also builds the type of its result (`result_type`) as a lazy
+    /// value from the types of the arguments, made when something reads it.
+    ///
+    /// # Invariants
+    ///
+    /// An argument that runs is [`Slot::Ready`], and one that is erased is made
+    /// only when the operation reads it. A place the run did not make stops the
+    /// run at the function that asked, with `Stuck`; nothing is written to the
+    /// memory then.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::strict::cells::Machine::memory_call` checks this again: the
+    /// reads and writes of memory.lus on the checker's memory (`lang.md` 2.15).
+    /// `lus_kernel::strict::cells::Machine::place_call` checks this again:
+    /// index, slice, alloca and move_array on the checker's memory (`lang.md`
+    /// 2.15).
+    /// `lus_kernel::strict::heap::Machine::heap_call` checks this again: the
+    /// allocators of memory.lus on the checker's memory (`lang.md` 2.15).
+    ///
+    /// # Called by
+    ///
+    /// [`crate::strict::Run::call_global`].
     pub(super) fn run_memory(
         &mut self,
         op: Op,
@@ -1391,6 +1529,17 @@ impl Run<'_, '_> {
 
     /// The list of `items`, whose elements are of the type `elem`: what an
     /// array is as a value (`lang.md` 2.10).
+    ///
+    /// # Cost
+    ///
+    /// Linear in `items`: one constructor for each item, built from the last
+    /// backwards, and one more for the end of the list. The elements are
+    /// shared, not copied.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::strict::Run::list_term`], [`Run::rebuild`],
+    /// [`Run::read_place`], [`Run::repeated`].
     pub(super) fn list_of(&mut self, elem: Value, items: Vec<Value>) -> Result<Value, Stop> {
         let builtins = *self.cx.signature().builtins();
         let (Some(nil), Some(cons)) = (
@@ -1408,6 +1557,17 @@ impl Run<'_, '_> {
 
     /// The list of `count` times `item`. It is as long as the source says,
     /// so it has to fit in what the memory has left.
+    ///
+    /// # Cost
+    ///
+    /// Linear in `count`: it counts `count` steps, checks the room left in the
+    /// memory, builds a vector of `count` clones of `item` (shared pointers)
+    /// and then the list with [`Run::list_of`]. It is refused before it is
+    /// built when it is past what the memory holds.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::strict::Run::repeat_term`].
     pub(super) fn repeated(
         &mut self,
         elem: Value,

@@ -37,6 +37,24 @@ struct Opened {
 
 /// `function (params) { body }` against a function type: the parameters are
 /// matched to the binders as the arguments of a call are.
+///
+/// # Cost
+///
+/// Reads the function type once ([`Ctx::force`], and the class of the callee),
+/// copies its binders, matches each written parameter to a binder (a scan of
+/// the binders for each named one), and then opens the binders in order:
+/// for each one an environment extended with all the values before it
+/// (`closure.env.extend`, a square of the binders in pointer copies), the type
+/// evaluated and quoted again whole ([`Ctx::eval_in`], [`Ctx::quote`]), the
+/// default likewise, and one [`Ctx::push_bound`] (see its Cost: it reads the
+/// class of the type and tells evaluation about the variable). Then one
+/// [`Ctx::close`] of the result and one [`check`] of the body, which is the
+/// cost of the lambda that matters. A parameter that is a pattern adds one
+/// [`Ctx::local_use`] and one `bind_pattern` over the body.
+///
+/// # Called by
+///
+/// `crate::expr::check_form`.
 pub fn check_lambda(
     ctx: &mut Ctx,
     expr: ExprId,

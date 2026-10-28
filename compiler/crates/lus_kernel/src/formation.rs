@@ -6,10 +6,10 @@
 //! names, a function type, a frame mark, and what it reads where its rules
 //! do not decide. Those are the tables below the walk.
 //!
-//! The walk asks whether a type is clear of what the judgment looks for, and
-//! a type is clear when each of its parts is: it is objective, it splits, it
-//! mentions no mask, or it holds no code address. `depth` finds every part clear and lists the
-//! bounds it meets on the way, in the order of the type.
+//! The walk asks whether a type is clear of what the judgment looks for, and a
+//! type is clear when each of its parts is: it is objective, it splits, it
+//! mentions no mask, or it holds no code address. `depth` finds every part
+//! clear and lists the bounds it meets on the way, in the order of the type.
 //!
 //! A `type` met again inside its own walk is `Self` only at the same former
 //! and all the same parameters, the value parameters included, compared by
@@ -95,6 +95,19 @@ pub(crate) enum Held {
 }
 
 /// One walk: the judgment, and the bounds `depth` met.
+///
+/// # Invariants
+///
+/// `reading` holds the formers and stuck `match`es the walk stands inside, the
+/// outermost first, and is pushed and popped in pairs: on `Ok` it is as it was on
+/// entry. `bounds` is written only by the judgment [`Judgment::Depth`]. `reads`
+/// never goes down, so it bounds the work of the whole walk, not of one part.
+/// `endless` is set only when `MAX_OPEN` or `MAX_READS` stopped the walk.
+///
+/// # Mirrors
+///
+/// `lus_core::walk::Walk`, the walk over the formation of a type of
+/// `lang.md` 3.6 to 3.8 and 4.8.
 pub(crate) struct Walk<'f> {
     judgment: Judgment<'f>,
     pub(crate) bounds: Vec<(Context, Value)>,
@@ -108,6 +121,11 @@ pub(crate) struct Walk<'f> {
 }
 
 impl<'f> Walk<'f> {
+    /// Starts a walk for `judgment`, with nothing open and no bound met.
+    ///
+    /// # Cost
+    ///
+    /// Constant time: allocates nothing.
     pub(crate) fn new(judgment: Judgment<'f>) -> Self {
         Walk {
             judgment,
@@ -120,6 +138,33 @@ impl<'f> Walk<'f> {
 
     /// True when the type `ty`, under the locals of `cx`, is clear, one
     /// step deeper: a type nested past the kernel's depth is `Why::Limit`.
+    ///
+    /// # Cost
+    ///
+    /// Reads the type as a tree, once: a `type` constructor by constructor and
+    /// field by field, a function type or a tuple type at its binders and
+    /// result, a stuck `match` branch by branch. Each part costs a
+    /// [`crate::eval::whnf`] of its own and, for each binder of a telescope,
+    /// one [`crate::eval::binder_type`] and one push on a context (shared,
+    /// constant time). A `type` or a stuck `match` met again is compared with
+    /// each instance of its head that is open, by [`crate::conv::conv`]: at
+    /// most `MAX_OPEN` (64) open at once, else [`Why::Limit`]. A walk reads at
+    /// most `MAX_READS` (65 536) types in all, else [`Why::Limit`], so a former
+    /// that grows its parameters at each step costs up to that many reads. A
+    /// part that the rules do not decide asks each fact in `known`, and each
+    /// fact that is a function type is opened and matched against the part by
+    /// `says`, with a [`crate::conv::conv`] for each fit. Every judgment but
+    /// `Depth` stops at the first part that is not clear.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::walk::Walk::judge`, the walk of `lang.md` 3.6 to 3.8 and 4.8.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::depth::reaches`], [`crate::objective::objective`],
+    /// [`crate::objective::captured`], [`crate::formation::no_mask`],
+    /// [`crate::forms::splits`].
     pub(crate) fn read<S: Terms>(
         &mut self,
         kernel: &mut Kernel<'_, S>,
@@ -628,6 +673,20 @@ impl<'f> Walk<'f> {
 /// a function type whose result is a sort, at any number of binders.
 /// `keys` says whether a key counts: in a function the checker runs, a
 /// binder written `const T` is no key.
+///
+/// # Cost
+///
+/// One [`chosen`] over the telescope, so it reads every binder; it does not stop
+/// at the first one chosen.
+///
+/// # Mirrors
+///
+/// `lus_core::check::chosen::chosen_in`, the binders chosen at compile time of
+/// `lang.md` 2.15.
+///
+/// # Called by
+///
+/// [`crate::formation::Walk::function`].
 pub(crate) fn chooses<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -639,6 +698,22 @@ pub(crate) fn chooses<S: Terms>(
 
 /// The places of the binders of `telescope`, under `cx`, that are chosen at
 /// compile time, as [`chooses`] reads them.
+///
+/// # Cost
+///
+/// Linear in the binders of `telescope`: for each, one [`crate::eval::binder_type`]
+/// and one push on a cloned context, and one [`crate::eval::whnf`] with an
+/// `open_binders` and an `open` per `Pi` in a binder's type, to see whether it is
+/// a family of types. It walks no term, only the types of the binders.
+///
+/// # Mirrors
+///
+/// `lus_core::check::chosen::chosen_in`, the binders chosen at compile time of
+/// `lang.md` 2.15.
+///
+/// # Called by
+///
+/// [`crate::formation::chooses`], `crate::typing::written_in_place`.
 pub(crate) fn chosen<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -689,6 +764,23 @@ fn is_family<S: Terms>(
 /// a binder chosen at compile time, itself or in a field in the program at
 /// any depth (`lang.md` 2.15). No value of such a function type is in the
 /// program: it is held at `0`, or is a key or a field of one.
+///
+/// # Cost
+///
+/// One [`Walk::read`] of `ty` with the judgment `NoChoice`, which stops at the
+/// first function type that runs with a choice. A type of class `0` or
+/// `tracked` is not read through, and each `type` it does read asks
+/// [`crate::class::class_of`].
+///
+/// # Mirrors
+///
+/// `lus_core::check::chosen::holds_chosen`, a value of the type holds a function
+/// type with a binder chosen at compile time (`lang.md` 2.15).
+///
+/// # Called by
+///
+/// `crate::typing::open_binder`, `crate::typing::gives_no_choice`,
+/// `crate::typing::let_body`.
 pub(crate) fn holds_choice<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -864,6 +956,19 @@ fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
 }
 
 /// `S` when `fact` is `NoMask(S)`.
+///
+/// # Cost
+///
+/// One [`crate::eval::whnf`] of `fact`.
+///
+/// # Mirrors
+///
+/// [`lus_core::depth::no_mask_of`], reading the fact of `lang.md` 4.8 that a
+/// type mentions no mask.
+///
+/// # Called by
+///
+/// [`crate::formation::Walk::open`], `crate::arith::prove_goal`.
 pub fn no_mask_of<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     fact: &Value,
@@ -888,6 +993,19 @@ pub fn no_mask_of<S: Terms>(
 /// `Opened` by the judgment of `lang.md` 4.8.
 /// `known` are the facts the hole reads, each the type of one: a
 /// `NoMask(X)` among them says it of `X`.
+///
+/// # Cost
+///
+/// One [`Walk::read`] of `ty` with the judgment `NoMask` and the facts in `known`,
+/// which stops at the first `Mask` or `Opened`.
+///
+/// # Mirrors
+///
+/// [`lus_core::depth::no_mask`], the judgment of `lang.md` 4.8.
+///
+/// # Called by
+///
+/// `crate::arith::prove_goal`.
 pub fn no_mask<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -900,6 +1018,22 @@ pub fn no_mask<S: Terms>(
 /// Checks that no field of a constructor of the type former `id` stores a
 /// `Mask` or an `Opened` (`lang.md` 4.8, LUS4025):
 /// each field is read under the parameters and the fields before it.
+///
+/// # Cost
+///
+/// For each constructor, one [`crate::eval::binder_type`] and one fresh
+/// [`Walk`] with the judgment `Stored` for each field, so one [`Walk::read`] per
+/// field, and each walk has its own count of reads. The context is built by
+/// pushing one local per field, so the walks share its locals.
+///
+/// # Mirrors
+///
+/// [`lus_core::depth::stored`], a type that is kept mentions no mask or open
+/// invariant (`lang.md` 4.8).
+///
+/// # Called by
+///
+/// [`crate::check_rest`], [`crate::check_former`].
 pub(crate) fn check_former_stored<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: TypeConId,
