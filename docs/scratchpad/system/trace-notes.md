@@ -581,3 +581,141 @@ Estimated reach: `lus_core` (meta.rs, eval.rs, quote.rs, zonk.rs, value.rs,
 conv.rs), `lus_elab` (ctx.rs, unify.rs, unify/rename.rs, holes.rs, call.rs,
 tokens.rs, measure_search.rs, matching.rs, error.rs), `lus_decide`
 (closed.rs).
+
+## The metas by reference: what was built
+
+A meta refers to its scope instead of copying it.
+
+- `lus_core::meta`: the tree of scopes is an arena of nodes, one per binder
+  the elaborator brings into scope (`Ctx::push`), each with its parent, level,
+  name, type, mark, whether a solution may name it (`kept`: every binder but a
+  transparent binding that is no name), how many transparent bindings are at
+  or below it, and a skew-binary jump pointer (Myers) for the ancestor at a
+  level in logarithmic steps. A meta keeps the node of its innermost binder,
+  the depth, the environment as it stood (shared), and its type written in its
+  scope. Nothing is copied at birth: `fresh_meta` is constant in the scope.
+- `Term::Meta(m)` alone is `m` applied to the variables of its scope by level.
+  `Term::MetaIn(m, args)` is `m` read in another scope: one value per level a
+  solution may name. `Elim::Scope(args)` is the same on a value, only ever the
+  first elimination of a `Flex`.
+- The identity test is the lineage of an `Env`: each node says which scope it
+  is (the elaborator's pushes carry their node, `Env::push_in_scope`), then a
+  run of variables at their own level. A meta reads its own scope where its
+  node is an ancestor of the lineage's top (`MetaStore::reads_own_scope`,
+  logarithmic), or past it where the run of variables covers its scope and
+  the scope has no transparent binding there. Elsewhere `eval` reads the value
+  of each kept level and gives `Flex(m, [Scope(args)])`, or `Flex(m, [])`
+  where each is what the scope gave it (the variable, or the very value of a
+  name).
+- A solution is a value of the scope and a term at its depth (rename's output,
+  or the quote of a decided value). The value is that term evaluated in the
+  environment the meta was made in; a reading in another scope evaluates the
+  term under the values `Scope` gives (`eval::solved`, `substitute`).
+- Readers that want a `Pi` get it from the tree: `meta::closed_type` (holes,
+  `lus_decide::closed`), and a closed solution comes back through
+  `meta::opened`. `Ctx::closed_over` stays for goals asked in place.
+- Moving terms: `weaken`/`weaken::rename`, the binder taken out in
+  `matching.rs`, and `lus_decide::closed` write a meta whose scope the move
+  changes as `MetaIn` with the variables of its scope (`meta::scope_written`).
+  `quote` writes `MetaIn` wherever the variables are not written as
+  themselves. `strict::free_variables` counts the levels a meta reads.
+
+### Where the design did not hold as written
+
+1. **A definition is not always what the scope gave it.** The design kept a
+   prefix "variable at its own level or a definition the elaborator pushed".
+   The elaborator also pushes definitions *at the levels a meta read as
+   bound*, as a substitution: the entry of a `loop` defines the state
+   variables as the initial values and reads the loop's types there
+   (`std/chain.lus` `drain`: expected `Acc(Lt, length(items'1))`, found
+   `Acc(Lt, length(items))`). A count of such a prefix says yes there. The
+   lineage replaces it: a definition keeps the identity only on the scope's
+   own path.
+2. **A meta that stands for a term of the source** (`fresh_term_meta`, the
+   casts of 3.4) names transparent bindings by their variable, so that the
+   solution keeps the binding the source wrote (`fit_exact(long)` in
+   `std/bytes.lus`). Its variable is the binding's value wherever it is read,
+   so such a meta is never read as its own scope: every reading gives the
+   value of each level (`Scope`), and it is born with the variables of its
+   scope written out, as before.
+3. **The solution is the term evaluated, not the right-hand value.** Keeping
+   the value itself (no evaluation) changed what later readers see: a
+   projection of a meta solved since stays unreduced, a name written as a
+   value, a variable a `match` defined left in. `std/dlist.lus` and holes of
+   `std/ghost.lus` moved. The value is now the term evaluated where the meta
+   was made, once per solution; a reading of the meta in its own scope costs
+   nothing after that.
+4. **Zonking reads as before.** A solved meta is evaluated under a fresh
+   variable for each binder and quoted, so a name and a binding the source
+   wrote come out as their variables.
+5. **A type that names what the scope keeps out is no type of a meta.** The
+   old `closed_over` failed on such a type, and callers rely on that failure
+   (`equal_types::try_cast` takes it as "no cast"). `fresh_meta` checks the
+   type over the levels a solution may name (`quote::quotable_over`, a walk
+   of the type).
+6. **No pruning.** A meta of a larger scope met in a solution is written as
+   `MetaIn` over the solved meta's variables where its scope maps there, and
+   the equation waits otherwise, as the old renaming did.
+
+The one change seen in output: the type of an unknown in LUS2002 is its type
+in its scope (`an_equation_that_only_waits`: `0 function (x: Nat) -> Nat`,
+where the old code took the binder of that function for a local). Dumps print
+an unknown as `?N` with no spine. In `std/vec.lus` `lend` a cell's type now
+writes `index'1`, `index'2` where the old core wrote their values.
+
+### Measured
+
+`release`, one run each, `/usr/bin/time -l`, guarded at 1 GB and 60 s; the
+counts are `lus check --timings` (the three counts of the store are at the
+end of the run). Linear is 2.0 for twice the events and 1.5 for 1.5 times.
+The bodies are those of the sections above (`count` here starts at
+`Count(.Zero)`, so its base is a little lower than in the earlier table).
+
+`exact`, before / after:
+
+| n | instructions | ratio | peak MB | ratio | telescope binders | argument entries | terms in the store |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 200 | 2.04e9 / 1.83e9 |  | 50 / 41 |  | 135052 / 18351 | 304412 / 140485 | 145026 / 95204 |
+| 400 | 3.01e9 / 2.38e9 | 1.48 / 1.30 | 94 / 63 | 1.88 / 1.54 | 376852 / 19151 | 669612 / 143085 | 271426 / 98604 |
+| 800 | 6.80e9 / 4.52e9 | 2.26 / 1.90 | 261 / 142 | 2.78 / 2.25 | 1340452 / 20751 | 2120012 / 148285 | 764226 / 105404 |
+| 1200 | 13.09e9 / 8.01e9 | 1.92 / 1.77 | 541 / 273 | 2.07 / 1.92 | 2944052 / 22351 | 4530412 / 153485 | 1577026 / 112204 |
+
+`count`, before / after:
+
+| n | instructions | ratio | peak MB | ratio | telescope binders | argument entries | terms in the store |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 200 | 1.14e9 / 1.02e9 |  | 35 / 30 |  | 69852 / 8399 | 123250 / 25276 | 70772 / 26730 |
+| 400 | 1.60e9 / 1.29e9 | 1.40 / 1.27 | 67 / 51 | 1.91 / 1.70 | 190852 / 8599 | 305550 / 26276 | 135672 / 29330 |
+| 800 | 3.34e9 / 2.29e9 | 2.09 / 1.77 | 186 / 127 | 2.78 / 2.49 | 672852 / 8999 | 1030150 / 28276 | 385472 / 34530 |
+| 1200 | 6.23e9 / 3.88e9 | 1.87 / 1.70 | 380 / 252 | 2.04 / 1.98 | 1474852 / 9399 | 2234750 / 30276 | 795272 / 39730 |
+
+`push`, before / after:
+
+| n | instructions | ratio | peak MB | ratio | telescope binders | argument entries | terms in the store |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 25 | 11.16e9 / 11.18e9 |  | 104 / 113 |  | 287706 / 181882 | 1639183 / 1737069 | 639236 / 876200 |
+| 50 | 13.32e9 / 13.65e9 | 1.19 / 1.22 | 160 / 163 | 1.54 / 1.44 | 510266 / 254667 | 2664342 / 2829228 | 862520 / 1312357 |
+| 100 | 21.85e9 / 25.01e9 | 1.64 / 1.83 | 451 / 446 | 2.82 / 2.74 | 1340341 / 515192 | 7984008 / 10242269 | 2145738 / 4037050 |
+
+`push 200` stops past 1 GB before and after.
+
+- On `exact` and `count` the three counts of the store are flat: from 200 to
+  1200 events the binders go 18351 to 22351, the entries 140485 to 153485
+  (`exact`), about 4 binders and 13 entries per event, where they grew as
+  the square of the events. The peak is halved at 1200 and instructions
+  drop by 39%. Both still grow faster than the events (1.9 for 1.5 times):
+  what is left is not the metas, but the token search over every local and
+  the checkpoints, as the sections above say.
+- `push` is no better: fewer binders, but more entries and terms (push 100:
+  4.0M terms against 2.1M). A meta that stands for a term of the source
+  (each literal `item = i` is one, `literal::deferred`) is read with the
+  values of every level of its scope wherever it is read, since its
+  solution names bindings by their variable; that writes the scope out at
+  each reading, as the spine did, and quote writes it again as `MetaIn`.
+  Reading such a meta as its own scope where the environment is the
+  scope's own path was tried and broke holes of `std/ghost.lus` and
+  `std/bytes.lus`: an unsolved one read so is then moved into the closed
+  binders of a hole with a binding the hole leaves out. Not resolved; the
+  next step is a meta that stands for a term carrying the bindings it may
+  name apart from the others, so it is read as its own scope and only the
+  bindings are given values.
