@@ -1,0 +1,20 @@
+// A field of no byte, an empty record, has no place in the layout of its
+// record: moving it out loads nothing, and its address is the record's
+// (lang.md section 5).
+
+(Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+memory = std.memory;
+Nothing = * type { Nothing };
+Box = type { Box(count: u64, result: u64, none: Nothing) };
+main = function (host: Host) -> Result((host: Host), Exited) {
+    open_heap();
+    .Some(value = (at = box)) = memory.alloc(T = Box).made else { .None { .Error(reason = exit(status = 1)) } };
+    mut box.deref = .Box(count = 2, result = 3, none = .Nothing);
+    memory.move_out(at = box.none.ref);
+    memory.move_out(at = box.count.ref);
+    memory.move_out(at = box.result.ref);
+    memory.free(at = box);
+    close_heap();
+    puts(text = "the empty field moved out with the others");
+    .Ok(value = { })
+};
