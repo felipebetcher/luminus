@@ -46,12 +46,12 @@ Section numbers.
       bound is no premise of the program. *)
   Lemma size_word_spec tid E T Φ :
     (Z.of_nat (ty_size T) < 2 ^ 64)%Z →
-    ▷ Φ #(Z.of_nat (ty_size T)) ⊢ vlwp tid E #(Z.of_nat (ty_size T)) Φ.
-  Proof. iIntros (_) "H". by iApply (vlwp_value _ _ _ (LitV _)). Qed.
+    Φ #(Z.of_nat (ty_size T)) ⊢ vlwp tid E #(Z.of_nat (ty_size T)) Φ.
+  Proof. iIntros (_) "H". iApply (vlwp_value _ _ _ (LitV _)). iExact "H". Qed.
 
   Lemma align_word_spec tid E T Φ :
-    ▷ Φ #(Z.of_nat (ty_align T)) ⊢ vlwp tid E #(Z.of_nat (ty_align T)) Φ.
-  Proof. iIntros "H". by iApply (vlwp_value _ _ _ (LitV _)). Qed.
+    Φ #(Z.of_nat (ty_align T)) ⊢ vlwp tid E #(Z.of_nat (ty_align T)) Φ.
+  Proof. iIntros "H". iApply (vlwp_value _ _ _ (LitV _)). iExact "H". Qed.
 
   (** [address_offset_zero]: the range of the first cells of an array is at
       the address of the array, so it has its number, at any count. *)
