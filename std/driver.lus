@@ -439,6 +439,48 @@ pub step_child = function (
     step(at, got, state = state)
 };
 
+// One step of the machine of an async function, as a child in its parent's
+// slot: the machine is a key, so its step is known where the program is built
+// (lang.md 2.15), and the parent gives it the driver's `Block`, `Later` and
+// `hold` it was given.
+pub step_machine = function (
+    F: const Machine,
+    Block: function (thread: ThreadId) -> tracked Type,
+    Later: function (kept: 0 Leaf) -> 1 Type,
+    hold: function (kept: 0 Leaf, rest: 0 Later(kept)) -> (get: 0 function (u: Unit) -> Later(kept), same: Eq(get(.Unit), rest)),
+    args: 0 F.Args,
+    first: 0 F.State(Later, args),
+    at: Ref(TaskCell(function (state) { F.Output(args) }, first, F.Children(Later, args))),
+    state: 0 F.State(Later, args),
+    cell: Access(at.state.ref, .Init(state)),
+    slot: Access(at.result.ref, .Uninit),
+    kids: F.Kids(Later, args, at.children.ref, state),
+    got: Wake(F.Asks(args, state, Later = Later)),
+    thread: ThreadId,
+    host: Host,
+    root: Mask(thread, .Top),
+    may: Block(thread),
+) -> Result(
+    (
+        host: Host,
+        next: Step(Later),
+        after: 0 F.State(Later, args),
+        cell: CellAfter(function (state) { F.Asks(args, state, Later = Later) }, function (at, state) { F.Kids(Later, args, at, state) }, at, next, after),
+        root: Mask(thread, .Top),
+        may: Block(thread),
+    ),
+    Exited,
+) {
+    step_child(
+        step = F.step(Block = Block, Later = Later, hold = hold, args = args, first = first),
+        at,
+        got,
+        Asks = function (state) { F.Asks(args, state, Later = Later) },
+        Kids = function (at, state) { F.Kids(Later, args, at, state) },
+        state = state,
+    )
+};
+
 // The slot of a child task in its parent's cell: the child's cell at the
 // arguments it started with and its first state, both erased. A cell of
 // `Slot(F = F, Later = Later)` holds a child at any arguments, and an empty

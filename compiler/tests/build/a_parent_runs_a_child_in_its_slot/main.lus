@@ -64,49 +64,6 @@ PKids = function (at: Ref(Kids0), state: PState) -> tracked Type {
     }
 };
 
-// Two contents `.Init` of two values are one only where the values are.
-init_same = function (T: Type, a: T, b: T, same: Eq(Content.Init(a), Content.Init(b))) -> Eq(a, b) {
-    .Refl = same;
-    .Refl
-};
-
-// A step of a child, at the inline driver: the machine is a key, so its step
-// is known where the program is built (lang.md 2.15).
-child_step = function (
-    F: const Machine,
-    args: 0 F.Args,
-    first: 0 F.State(Kept, args),
-    at: Ref(TaskCell(function (state) { F.Output(args) }, first, F.Children(Kept, args))),
-    state: 0 F.State(Kept, args),
-    cell: Access(at.state.ref, .Init(state)),
-    slot: Access(at.result.ref, .Uninit),
-    kids: F.Kids(Kept, args, at.children.ref, state),
-    got: Wake(F.Asks(args, state, Later = Kept)),
-    thread: ThreadId,
-    host: Host,
-    root: Mask(thread, .Top),
-    may: Blocking,
-) -> Result(
-    (
-        host: Host,
-        next: Step(Kept),
-        after: 0 F.State(Kept, args),
-        cell: CellAfter(function (state) { F.Asks(args, state, Later = Kept) }, function (at, state) { F.Kids(Kept, args, at, state) }, at, next, after),
-        root: Mask(thread, .Top),
-        may: Blocking,
-    ),
-    Exited,
-) {
-    driver.step_child(
-        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, first = first),
-        at,
-        got,
-        Asks = function (state) { F.Asks(args, state, Later = Kept) },
-        Kids = function (at, state) { F.Kids(Kept, args, at, state) },
-        state = state,
-    )
-};
-
 PCount = function (state: PState) -> Type { u64 };
 
 nfirst: naps.State(Kept, .Args) = const naps.start(args = .Args, Later = Kept);
@@ -141,8 +98,7 @@ pstep = function (
             child: Ref(Slot(naps, Kept, .Args, nfirst)) = at.children.c0.ref;
             mut child.cell.state = nfirst;
             mut child.cell.ended = .Bell(count = 0, waiter = 0);
-            mut child.cell.children = .NoChildren;
-            .Ok(value = (next = n, after = a, cell = back)) = child_step(at = child.cell.ref, got = .Start(none = .Refl), F = naps, args = .Args, first = nfirst, state = nfirst) else {
+            .Ok(value = (next = n, after = a, cell = back)) = driver.step_machine(at = child.cell.ref, got = .Start(none = .Refl), F = naps, Block = Block, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = .Args, first = nfirst, state = nfirst) else {
                 .Error(reason) { .Error(reason) }
             };
             match n {
@@ -169,7 +125,7 @@ pstep = function (
             held: PKids(at.children.ref, .PAwait(s = s)) = kids;
             woke: Wake(PAsks(.PAwait(s = s))) = cast(value = got, Family = function (x: PState) -> Type { Wake(PAsks(x)) }, eq = sym(is));
             child: Ref(Slot(naps, Kept, .Args, nfirst)) = at.children.c0.ref;
-            .Ok(value = (next = n, after = a, cell = back)) = child_step(at = child.cell.ref, got = woke, F = naps, args = .Args, first = nfirst, state = s) else {
+            .Ok(value = (next = n, after = a, cell = back)) = driver.step_machine(at = child.cell.ref, got = woke, F = naps, Block = Block, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = .Args, first = nfirst, state = s) else {
                 .Error(reason) { .Error(reason) }
             };
             match n {

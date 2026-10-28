@@ -1450,6 +1450,13 @@ pub Content = 0 type (T: Type) {
     pub Init(value: T),
 };
 
+// Two contents `.Init` are one only where their values are: what a read of a
+// cell says of its content says of the value read.
+pub init_same = function (T: Type, a: T, b: T, same: Eq(Content.Init(a), Content.Init(b))) -> Eq(a, b) {
+    .Refl = same;
+    .Refl
+};
+
 // The content of an array Array(T, n) is n cells long. It is the one equation
 // of an array the checker takes on trust (lang.md 2.10). `a` is erased, so it
 // is the content of the array, a List(Content(T)). It is here, with Array, so

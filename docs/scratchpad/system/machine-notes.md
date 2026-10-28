@@ -743,3 +743,19 @@ It prints naps' two lines and "the parent ended with what naps gave", exit
     (LUS4001, used twice);
   - `init_same`, two contents `.Init` equal only where the values are, is a
     lemma of the program; the library has none.
+
+## After #494's answer to the hand-written step
+
+- The 3.4 change of `bc1720e6` is a fix, not a rule: 3.4 already names "a
+  stuck call of a type former" as a former, and the checker forced the call
+  before reading it, so it saw the stuck `match` and no former.
+- `init_same` is in the prelude.
+- The search defect, to fix later: where the result of a branch is a tuple
+  of tokens that holds the parent's empty result access `slot` and the
+  child's `cslot`, at one cell type and at addresses that are two paths, the
+  search states `apart(slot, cslot)` in front of the statement. The move
+  takes both and gives both back renamed; the merge of the branches of the
+  `match` the statement stands in then hands the renamed `slot` back beside
+  the result, and the result holds it too: LUS4001, `slot` used more than
+  once. The generated step states `memory.apart` in a statement of its own
+  first, so the fact is in scope and the search states none.
