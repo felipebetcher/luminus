@@ -1418,6 +1418,7 @@ pub(crate) fn type_of_form<S: Terms>(
         Form::Field(record, field, _) => field_type(kernel, cx, record, field, None, at),
         Form::View(place, access) => view_type(kernel, cx, place, access, at),
         Form::Mend(content, parts) => mend_type(kernel, cx, content, parts, at),
+        Form::Empty(access, parts) => empty_type(kernel, cx, access, parts, at),
         Form::Sized(list, proof) => sized_type(kernel, cx, list, proof, at),
         // The literal is its bytes in an erased position only: in code it
         // is the address of them (`lang.md` 2.11).
@@ -2021,10 +2022,70 @@ fn spine_pairs(left: &[Elim], right: &[Elim]) -> Option<Vec<(Value, Value)>> {
     Some(pairs)
 }
 
+/// True where `expected` is `Ref(F(p))`, the type of `term` is `Ref(S)` of
+/// a some-type `S`, and `F(p)` is the value of `S` at some values of the
+/// parameters it leaves out (`lang.md` 2.10). It is the address of a cell of
+/// `S` in the type of a token at the full type, which `Empty` or a view made:
+/// the token says which values, and the address is one number at each. The
+/// values are read off `F(p)` by [`bind_erased`], and the type at them is
+/// compared by conversion.
+///
+/// # Cost
+///
+/// One typing of `term`, a few `whnf`, one first-order walk of the type of
+/// the value against `F(p)`, and one conversion.
+///
+/// # Called by
+///
+/// `crate::typing::app_type`, for an argument that stands erased.
+pub(crate) fn full_address<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+    expected: &Value,
+) -> Result<bool, Refusal> {
+    let reference = kernel.signature.builtins().global(Known::MemoryRef);
+    let Some(wanted) = arguments(kernel, expected, reference, 1)? else {
+        return Ok(false);
+    };
+    let [wanted] = wanted.as_slice() else {
+        return Ok(false);
+    };
+    let found = type_of(kernel, cx, term)?;
+    let Some(pointed) = arguments(kernel, &found, reference, 1)? else {
+        return Ok(false);
+    };
+    let [pointed] = pointed.as_slice() else {
+        return Ok(false);
+    };
+    let pointed = whnf(kernel, pointed)?;
+    let ValueKind::TupleTy(telescope, None) = pointed.kind() else {
+        return Ok(false);
+    };
+    let telescope = telescope.clone();
+    let list = binders(kernel, &telescope, Origin::CHECKER)?;
+    let Some((last, left)) = some_type(kernel, &telescope, &list) else {
+        return Ok(false);
+    };
+    let (last, count_left) = (last.clone(), left.len());
+    let depth = cx.depth();
+    let vars = fresh(depth, count_left);
+    let value_ty = binder_type(kernel, &telescope, &last, &vars)?;
+    let erased: BTreeSet<Lvl> = vars.iter().filter_map(level_of).collect();
+    let under = Lvl(depth.0.saturating_add(count(count_left)));
+    let mut values = BTreeMap::new();
+    if !bind_erased(kernel, under, &value_ty, wanted, &erased, &mut values)? {
+        return Ok(false);
+    }
+    let at_values = eval::substitute(kernel, &value_ty, &values)?;
+    conv(kernel, under, &at_values, wanted)
+}
+
 /// The type of a view (`lang.md` 2.10, 3.4): an address of a cell of a
 /// some-type, the tuple of the parameters left out and the value, read at the
 /// parameters a value packs, where an access to that same address, or the
-/// shell of its cut, states that the cell holds `.Init(value)`. Its type is a `Ref` of the type of the
+/// shell of its cut, states that the cell holds `.Init(value)`; or at the
+/// full type an access at that address has, which `Empty` gave. Its type is a `Ref` of the type of the
 /// value's last field with each parameter left out the field of `value` at
 /// its place. The access is read erased: the view mentions it and takes
 /// nothing.
@@ -2058,18 +2119,25 @@ fn view_type<S: Terms>(
     let access_ty = type_of(kernel, &cx.erased(), access)?;
     let shell = kernel.signature.builtins().global(Known::MemoryShell);
     let stated = match taken_args(kernel, &access_ty)? {
-        Some((_, record_at, Some(content), _)) => Some((record_at, content)),
+        Some((ty, record_at, Some(content), _)) => Some((ty, record_at, content)),
         _ => match arguments(kernel, &access_ty, shell, 4)?.as_deref() {
-            Some([_, record_at, content, _]) => Some((record_at.clone(), content.clone())),
+            Some([ty, record_at, content, _]) => {
+                Some((ty.clone(), record_at.clone(), content.clone()))
+            }
             _ => None,
         },
     };
-    let Some((record_at, content)) = stated else {
+    let Some((token_ty, record_at, content)) = stated else {
         return Err(kernel.refuse_at(access, Why::Mismatch));
     };
     let address = eval(kernel, cx.env(), place)?;
     if !conv(kernel, cx.depth(), &record_at, &address)? {
         return Err(kernel.refuse_at(access, Why::Mismatch));
+    }
+    // An access at the full type, which an empty cell was taken to, says
+    // which type the cell has: the address is at that one.
+    if !conv(kernel, cx.depth(), &token_ty, &pointee)? {
+        return ref_to(kernel, token_ty, at);
     }
     let init = kernel
         .signature
@@ -2199,6 +2267,65 @@ fn mend_type<S: Terms>(
         [ty.clone(), record_at.clone(), content, part.clone()],
         at,
     )
+}
+
+/// `Empty(access, some, params)` (`lang.md` 2.10): an empty cell of a
+/// some-type is an empty cell of its full type at any values of the
+/// parameters it leaves out, and back. `access` says `.Uninit` and is at the
+/// some-type or at the full type at `params`, each value checked against the
+/// type of its parameter; the access at the other type has the same address
+/// and part, and says `.Uninit` of that type.
+fn empty_type<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    access: TermId,
+    parts: Range<TermId>,
+    at: Origin,
+) -> Result<Value, Refusal> {
+    in_code(kernel, cx, at)?;
+    let parts = kernel.store.terms(parts).to_vec();
+    let Some((&some, params)) = parts.split_first() else {
+        return Err(kernel.refuse(at, Why::Malformed));
+    };
+    let access_ty = type_of(kernel, cx, access)?;
+    let Some((ty, record_at, Some(content), part)) = taken_args(kernel, &access_ty)? else {
+        return Err(kernel.refuse_at(access, Why::Mismatch));
+    };
+    if !matches!(held(kernel, &content)?, Some(Held::Empty)) {
+        return Err(kernel.refuse_at(access, Why::Mismatch));
+    }
+    let erased = cx.erased();
+    let some_ty = eval(kernel, cx.env(), some)?;
+    let normal = whnf(kernel, &some_ty)?;
+    let ValueKind::TupleTy(telescope, None) = normal.kind() else {
+        return Err(kernel.refuse_at(some, Why::Mismatch));
+    };
+    let telescope = telescope.clone();
+    let list = binders(kernel, &telescope, at)?;
+    let Some((last, left)) = some_type(kernel, &telescope, &list) else {
+        return Err(kernel.refuse_at(some, Why::Mismatch));
+    };
+    let (last, left) = (last.clone(), left.to_vec());
+    if left.len() != params.len() {
+        return Err(kernel.refuse(at, Why::Malformed));
+    }
+    let mut values = Vec::with_capacity(params.len());
+    for (binder, &param) in left.iter().zip(params) {
+        let ty = binder_type(kernel, &telescope, binder, &values)?;
+        check(kernel, &erased, param, &ty)?;
+        values.push(eval(kernel, cx.env(), param)?);
+    }
+    let full = binder_type(kernel, &telescope, &last, &values)?;
+    let depth = cx.depth();
+    let other = if conv(kernel, depth, &ty, &some_ty)? {
+        full
+    } else if conv(kernel, depth, &ty, &full)? {
+        some_ty
+    } else {
+        return Err(kernel.refuse_at(access, Why::Mismatch));
+    };
+    let content = uninit(kernel, &other, at)?;
+    access_to(kernel, [other, record_at, content, part], at)
 }
 
 /// The mend of the `Device` of a record (`lang.md` 4.6): the address of

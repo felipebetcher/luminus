@@ -1,0 +1,29 @@
+// An empty cell of a some-type is an empty cell of its full type at any
+// values of the parameters it leaves out, and back (lang.md 2.10). A cell that
+// is not empty is not: its fields hold values of one type, and only a view at
+// the parameters its content states reaches it.
+
+(Ref, Access) = std.memory;
+(TaskCell, Bell) = std.driver;
+memory = std.memory;
+
+Out = function (state: u64) -> Type { u64 };
+
+// Empty: taken at the full type, and back.
+emptied = function (at: Ref(TaskCell(T = Out)), empty: Access(at, .Uninit)) -> (empty) {
+    child: Ref(TaskCell(Out, 7)) = at;
+};
+
+// Its fields written first: the cell is cut, and no access to it is empty.
+written_first = function (at: Ref(TaskCell(T = Out)), empty: Access(at, .Uninit))
+    -> (empty: Access(at.state.ref, 7)) {
+    mut at.state = 7;
+    child: Ref(TaskCell(Out, 7)) = at;   //~ ERROR LUS2001
+};
+
+// Full at the first state 7: it is a cell of `TaskCell(Out, 7)`, and of no
+// other.
+full = function (at: Ref(TaskCell(T = Out)), value: 0 TaskCell(Out, 7), whole: Access(at, .Init(value)))
+    -> (whole) {
+    other: Ref(TaskCell(Out, 8)) = at;   //~ ERROR LUS2001
+};

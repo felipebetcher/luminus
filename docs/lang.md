@@ -2776,6 +2776,22 @@ checker does both, where a field or the whole is asked (section 4.6):
   of the address viewed is refused (LUS4018). A view costs nothing: an erased
   field has no cell, and the layout of a type is the same at every value of
   its erased parameters (section 5), so the two addresses are one number.
+- An empty cell of a some-type is an empty cell of its full type at any
+  values of the parameters it leaves out, and back: `Access(S, at, .Uninit)`
+  is taken as `Access(F(p), at, .Uninit)`, at the same part, and the second
+  as the first. It is a move of the checker (section 4.6), built in, and
+  nothing runs: an empty cell holds no value its parameters must agree with,
+  and the layout is the same at every `p` (section 5). Where `Ref(F(p))` is
+  asked of the address of an empty cell of `S`, the cell is taken at `F(p)`
+  first and the address is viewed at it, by the access at `F(p)`; where an
+  access at `S` is asked of a cell held empty at `F(p)`, or a mend asks a
+  field empty at `S`, it is taken back. A cell that is not empty, or whose
+  access was cut, is not taken: its fields hold values of one type. So a task
+  is started in an empty slot at its first state, its fields stay at that
+  type while it runs, and the slot is taken back at the some-type once they
+  are emptied. After that, a read through an address viewed before finds an
+  empty cell, and a write through it takes the empty cell at the type the
+  view states.
 - `Shell(at, content, part)` is what is left of the access to the record at
   `at` when its fields are taken: its erased fields and its padding. `content`
   is the content the record had where it was cut. It is a token of
@@ -7767,8 +7783,9 @@ six of a `Device` (section 4.2). So the kernel
 counts it as any call, and what the library assumes of memory is in the
 types of those declarations (section 0); the six of a `Device` are
 definitions, and assume nothing. The cell of a local, the
-address of a field and the cut of a record by field, with its mend, are
-built in, and are no declaration.
+address of a field, the cut of a record by field, with its mend, and an
+empty cell of a some-type taken at its full type, and back (section 2.10),
+are built in, and are no declaration.
 
 | Declared | What the checker does with it |
 |---|---|

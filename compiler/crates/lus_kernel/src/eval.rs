@@ -636,7 +636,9 @@ fn eval_form<S: Terms>(
     at: Origin,
 ) -> Result<Value, Refusal> {
     Ok(match form {
-        Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) => new_value(kernel, at)?,
+        Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..) => {
+            new_value(kernel, at)?
+        }
         Form::Frame(cell) => Value::new(ValueKind::Frame(eval(kernel, env, cell)?)),
         Form::Field(record, field, _) => {
             Value::new(ValueKind::FieldAt(eval(kernel, env, record)?, field))

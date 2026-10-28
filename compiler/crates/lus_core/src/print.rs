@@ -839,6 +839,11 @@ impl<'a> Printer<'a> {
                 all.extend_from_slice(self.store.terms(parts));
                 self.form_call("mend", &all, depth);
             }
+            Form::Empty(access, parts) => {
+                let mut all = vec![access];
+                all.extend_from_slice(self.store.terms(parts));
+                self.form_call("empty", &all, depth);
+            }
         }
     }
 

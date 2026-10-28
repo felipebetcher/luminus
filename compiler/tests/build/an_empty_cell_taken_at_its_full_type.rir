@@ -1,0 +1,66 @@
+variant niche Option_ptr { None; Some(ptr); }
+variant ptr_test { equal; differ; }
+layout Bell = struct { i64, i64 }
+layout TaskCell = struct { i64, i64, Bell }
+layout tuple = struct { TaskCell }
+layout Parent = struct { i64, tuple }
+symbol malloc(i64) -> ptr
+symbol exit(int)
+symbol puts(const ptr) -> int
+symbol free(ptr)
+string s0 = "the child ran in the slot at its first state"
+
+function main_dmain() -> () {
+b0():
+    v1 = sizeof Parent
+    v2 = callsymbol malloc(v1)
+    v3 = null
+    v4 = equal v2, v3 : ptr_test
+    switch v4 { equal => b1, differ => b2 }
+b1():
+    v5 = make Option_ptr.None()
+    jump b3(v5)
+b2():
+    v6 = make Option_ptr.Some(v2)
+    jump b3(v6)
+b3(v0: Option_ptr):
+    switch v0 { None => b4, Some => b5 }
+b4():
+    v8 = const 1
+    callsymbol exit(v8)
+    unreachable
+b5(v7: ptr):
+    v9 = fieldaddr v7, Parent, 0
+    v10 = const 1
+    store v9, v10
+    v11 = fieldaddr v7, Parent, 1
+    v12 = fieldaddr v11, TaskCell, 0
+    v13 = const 7
+    store v12, v13
+    v14 = fieldaddr v11, TaskCell, 2
+    v15 = const 0
+    v16 = const 0
+    v17 = fieldaddr v14, Bell, 0
+    store v17, v15
+    v18 = fieldaddr v14, Bell, 1
+    store v18, v16
+    call main_dstep(v11)
+    v19 = fieldaddr v11, TaskCell, 0
+    v20 = load v19 : i64
+    v21 = fieldaddr v11, TaskCell, 2
+    v22 = fieldaddr v21, Bell, 0
+    v23 = load v22 : i64
+    v24 = fieldaddr v21, Bell, 1
+    v25 = load v24 : i64
+    v26 = string s0
+    v27 = callsymbol puts(v26)
+    callsymbol free(v7)
+    return
+}
+
+function main_dstep(v0: ptr noalias readonly nonnull) -> () total {
+b0(v0: ptr):
+    return
+}
+
+main = main_dmain

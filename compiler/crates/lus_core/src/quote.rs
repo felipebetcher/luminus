@@ -696,6 +696,13 @@ fn quote_form<V: Vars, S: Sink>(
                 quote_terms(cx, sink, vars, depth, parts, mode, rec)?,
             )
         }
+        FormValue::Empty(access, parts) => {
+            let access = quote_in(cx, sink, vars, depth, access, mode, rec)?;
+            Form::Empty(
+                access,
+                quote_terms(cx, sink, vars, depth, parts, mode, rec)?,
+            )
+        }
         FormValue::Bytes(id) => Form::Bytes(*id),
         FormValue::Frozen(id) => Form::Frozen(*id),
         FormValue::ConstantRef(id) => Form::ConstantRef(*id),

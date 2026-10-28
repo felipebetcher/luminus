@@ -888,6 +888,13 @@ impl<'a> Walk<'a> {
             Form::Cut(access) => {
                 self.count(access, token, rec)?;
             }
+            // The some-type and the values of its parameters are erased.
+            Form::Empty(access, parts) => {
+                self.count(access, token, rec)?;
+                for part in self.cx.store().terms(parts).to_vec() {
+                    self.erased_position(part, rec)?;
+                }
+            }
             Form::Mend(content, parts) => {
                 self.erased_position(content, rec)?;
                 for part in self.cx.store().terms(parts).to_vec() {

@@ -696,6 +696,14 @@ impl Walk<'_> {
                 Abs::Clean => Abs::Clean,
                 _ => Abs::Mixed,
             },
+            // The access at the other type is the access.
+            Form::Empty(access, _) => match self.abs(access, rec) {
+                Abs::Tok => {
+                    self.uses();
+                    Abs::Tok
+                }
+                other => other,
+            },
             Form::Mend(_, parts) => {
                 let parts = self.all(parts, rec);
                 if parts.iter().all(|part| *part == Abs::Clean) {

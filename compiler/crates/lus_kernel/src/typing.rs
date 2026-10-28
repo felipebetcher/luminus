@@ -2493,7 +2493,8 @@ fn app_type<S: Terms>(
         // that runs is built for: none of these is a mention (`lang.md` 2.8).
         let held = match store.term(arg) {
             Some(Term::Global(id))
-                if (matches!(store.term(fun), Some(Term::Ctor(_))) && ending::held_name(kernel, id))
+                if (matches!(store.term(fun), Some(Term::Ctor(_)))
+                    && ending::held_name(kernel, id))
                     || ((ending::forms_a_type(store, kernel.signature, fun)
                         || (binder.key && cx.position() == Position::Runtime))
                         && ending::held_argument(kernel, id)) =>
@@ -2509,7 +2510,19 @@ fn app_type<S: Terms>(
                     return Err(kernel.refuse_at(arg, Why::Mismatch));
                 }
             }
-            None => check(kernel, &arg_cx, arg, &expected)?,
+            None => {
+                let checked = check(kernel, &arg_cx, arg, &expected);
+                // Where it stands erased, in the type of a token or of a
+                // fact stated of one, the address of a cell of a some-type
+                // stands at the full type a move or a view took it to
+                // (`lang.md` 2.10).
+                if checked.is_err()
+                    && !(arg_cx.position() == Position::Erased
+                        && forms::full_address(kernel, &arg_cx, arg, &expected)?)
+                {
+                    checked?;
+                }
+            }
         }
         // What a key is given in code that runs is closed, and computed as
         // `const` is: a value form, or a `const` that carries one
@@ -3426,7 +3439,10 @@ fn proj_type<S: Terms>(
     // A projection off a record whose fields are known reads one field: the
     // base is no mention, and a field that may not end is refused where it
     // must end (`lang.md` 2.8).
-    let base_ty = match (ending::projection_in(kernel, cx, base, field, at)?, kernel.store.term(base)) {
+    let base_ty = match (
+        ending::projection_in(kernel, cx, base, field, at)?,
+        kernel.store.term(base),
+    ) {
         (true, Some(Term::Global(id))) => global_type(kernel, id, at)?,
         _ => type_of(kernel, cx, base)?,
     };

@@ -319,6 +319,10 @@ impl Rename {
                 let holes = vec![TermId::new(0); parts.len()];
                 Form::Mend(TermId::new(0), cx.store_mut().add_terms(&holes))
             }
+            FormValue::Empty(_, parts) => {
+                let holes = vec![TermId::new(0); parts.len()];
+                Form::Empty(TermId::new(0), cx.store_mut().add_terms(&holes))
+            }
         };
         let parts = self.values(cx, depth, &form.values(), rec)?;
         let made = cx

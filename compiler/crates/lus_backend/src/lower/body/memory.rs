@@ -413,7 +413,7 @@ impl Lowering<'_> {
             }
             Form::ValueFrozen(..) => Vec::new(),
             // Every part of these is a token, and so is what they give.
-            Form::End(..) | Form::Cut(_) | Form::Mend(..) => Vec::new(),
+            Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..) => Vec::new(),
             // A part, the type of a frame mark, the bytes of a literal in an
             // erased position and the fact that holds of it have no bytes.
             Form::Frame(_) | Form::Bytes(_) | Form::Frozen(_) => Vec::new(),

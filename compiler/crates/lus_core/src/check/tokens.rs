@@ -1323,8 +1323,9 @@ impl At<'_> {
 
     /// `View(place, access)` (`lang.md` 2.10, 3.4): the address of a cell of
     /// a some-type, at the parameters its content packs. The access, or the
-    /// shell of its cut, is at that address and states `.Init(value)`; the
-    /// type is a `Ref` of the
+    /// shell of its cut, is at that address and states `.Init(value)`; or it
+    /// is an access at the full type, which `Empty` gave, and the address is
+    /// at that type. The type is a `Ref` of the
     /// type of `value.self`, which names `value`'s erased fields where the
     /// some-type left them out. With no such access the address stays one of
     /// the some-type, as 2.3 has it.
@@ -1361,6 +1362,11 @@ impl At<'_> {
         if !self.same(&held_token.at, &address)? {
             return Err(CoreError::Malformed);
         }
+        // A token at the full type, which an empty cell was taken to, says
+        // which type the cell has: the address is at that one.
+        if !self.same(&held_token.ty, &pointed)? {
+            return ref_of(self.cx, held_token.ty, self.rec).map(Ok);
+        }
         let Held::Full(value) = held(self.cx, &self.names, &held_token.content, self.rec)? else {
             return Err(CoreError::Malformed);
         };
@@ -1368,6 +1374,66 @@ impl At<'_> {
         let (_, inner) =
             crate::check::typing::field_type_at(self.cx, &value, &pointed, number, self.rec)?;
         ref_of(self.cx, inner, self.rec).map(Ok)
+    }
+
+    /// `Empty(access, some, params)` (`lang.md` 2.10): an empty cell of the
+    /// some-type `some` is an empty cell of its full type at `params`, the
+    /// values of the parameters it leaves out, and back. The access says
+    /// `.Uninit`, and is at one of the two types; the access at the other is
+    /// at the same address and part, and says `.Uninit` of that type. Each value is checked against
+    /// the type of its parameter.
+    fn empty(&mut self, access: TermId, parts: &[TermId]) -> Result<Judged, CoreError> {
+        let [some, params @ ..] = parts else {
+            return Err(CoreError::Malformed);
+        };
+        let found = self.type_of(access)?;
+        let given = token(self.cx, &found, self.names.access, self.rec)?;
+        if !matches!(
+            held(self.cx, &self.names, &given.content, self.rec)?,
+            Held::Empty
+        ) {
+            return Err(CoreError::Malformed);
+        }
+        let some_ty = self.value(*some)?;
+        let Value::TupleTy(closure, None) = force_at(self.cx, some_ty.clone(), self.rec)? else {
+            return Err(CoreError::Malformed);
+        };
+        let binders = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let Some((last, left)) = binders.split_last() else {
+            return Err(CoreError::Malformed);
+        };
+        if !is_some_type(self.cx, &binders) || left.len() != params.len() {
+            return Err(CoreError::Malformed);
+        }
+        let mut env = closure.env.clone();
+        for (binder, param) in left.iter().zip(params) {
+            let ty = eval_at(self.cx, &env, binder.ty, self.rec)?;
+            if !typed_against(self.cx, self.levels, self.locals, *param, &ty, self.rec)? {
+                return Err(CoreError::Malformed);
+            }
+            env = env.push(self.value(*param)?);
+        }
+        let full = eval_at(self.cx, &env, last.ty, self.rec)?;
+        let other = if self.same(&given.ty, &some_ty)? {
+            full
+        } else if self.same(&given.ty, &full)? {
+            some_ty
+        } else {
+            return Err(CoreError::Malformed);
+        };
+        let content = self.content(&other, None);
+        Token {
+            ty: other,
+            content,
+            ..given
+        }
+        .ty(self.cx, self.names.access, self.rec)
+        .map(Ok)
     }
 
     /// Whether the definition being checked sees the constructor of the
@@ -1786,6 +1852,10 @@ pub fn form_type(
         Form::Mend(content, parts) => {
             let parts = at.cx.store().terms(parts).to_vec();
             at.mend(content, &parts)
+        }
+        Form::Empty(access, parts) => {
+            let parts = at.cx.store().terms(parts).to_vec();
+            at.empty(access, &parts)
         }
         Form::Bytes(_) | Form::Frozen(_) => at.literal(form),
         Form::ConstantRef(global) | Form::ConstantFrozen(global) => at.constant(form, global),

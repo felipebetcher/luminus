@@ -796,6 +796,10 @@ fn form_parts(cx: &Cx, env: &Env, form: Form, depth: u32) -> Result<FormValue, C
             eval_at(cx, env, content, depth)?,
             eval_list(cx, env, cx.store.terms(parts), depth)?,
         ),
+        Form::Empty(access, parts) => FormValue::Empty(
+            eval_at(cx, env, access, depth)?,
+            eval_list(cx, env, cx.store.terms(parts), depth)?,
+        ),
         Form::Bytes(id) => FormValue::Bytes(id),
         Form::Frozen(id) => FormValue::Frozen(id),
         Form::ConstantRef(id) => FormValue::ConstantRef(id),

@@ -213,6 +213,12 @@ pub enum Form {
     /// is the address of the record, and the `Device` of each field in the
     /// program, in order.
     Mend(TermId, Range<TermId>),
+    /// An empty cell of a some-type taken as an empty cell of its full type
+    /// at some values of the parameters it leaves out, or back: the access,
+    /// whose content is `.Uninit`, then the some-type and those values, in
+    /// order. It gives the access at the other type, at the same address,
+    /// content and part (`lang.md` 2.10). Nothing runs.
+    Empty(TermId, Range<TermId>),
     /// The bytes of a string literal, a `Str`: what the literal is in an
     /// erased position (`lang.md` 2.11).
     Bytes(StrId),
@@ -269,7 +275,7 @@ impl Form {
     pub fn acts(self) -> bool {
         matches!(
             self,
-            Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..)
+            Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..)
         )
     }
 }
