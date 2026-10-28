@@ -223,18 +223,25 @@ pub fn infer_function_of_class(
     // the body (`lang.md` 2.10).
     let nodes = [lus_syntax::ast::NodeId::Expr(body)];
     let is_main = self_as == SelfAs::Definition && signature.runs && defines_main(ctx);
-    let root = match is_main {
-        true => ctx.cx().signature().builtins().first_root,
-        false => None,
+    let (root, blocking) = match is_main {
+        true => {
+            let builtins = ctx.cx().signature().builtins();
+            (builtins.first_root, builtins.first_blocking)
+        }
+        false => (None, None),
     };
     // What `main` holds from its first statement: the `Mask` of the
-    // first thread, then the access to each cell of static memory, then
-    // the `Device` of each declared value (`lang.md` 4.2).
-    let mut held = |ctx: &mut Ctx| match is_main {
+    // first thread, its `Blocking`, then the access to each cell of static
+    // memory, then the `Device` of each declared value (`lang.md` 4.2).
+    let mut statics = |ctx: &mut Ctx| match is_main {
         true => crate::statics::under_accesses(ctx, origin, &mut |ctx| {
             crate::devices::under_devices(ctx, origin, &mut |ctx| check(ctx, body, &result_ty))
         }),
         false => check(ctx, body, &result_ty),
+    };
+    let mut held = |ctx: &mut Ctx| match blocking {
+        Some(blocking) => under_first_root(ctx, blocking, "may", origin, &mut statics),
+        None => statics(ctx),
     };
     let body =
         crate::memory::with_cells(
@@ -244,7 +251,7 @@ pub fn infer_function_of_class(
             body,
             origin,
             &mut |ctx| match root {
-                Some(root) => under_first_root(ctx, root, origin, &mut held),
+                Some(root) => under_first_root(ctx, root, "root", origin, &mut held),
                 None => held(ctx),
             },
         );
@@ -267,12 +274,14 @@ fn defines_main(ctx: &Ctx) -> bool {
         .is_some_and(|definition| ctx.text(definition.sym) == "main")
 }
 
-/// The body of `main`, with the `Mask` of the first thread in scope from
-/// its first statement, with no name (`lang.md` 4.8): a binding around the
-/// body, which the search finds by its type.
+/// The body of `main`, with a token of the first thread in scope from its
+/// first statement, with no name: its `Mask` (`lang.md` 4.8) or its
+/// `Blocking` (`lang.md` 4.2). It is a binding around the body, which the
+/// search finds by its type; `named` is the name the binding carries.
 fn under_first_root(
     ctx: &mut Ctx,
     root: GlobalId,
+    named: &str,
     origin: Origin,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
@@ -281,7 +290,7 @@ fn under_first_root(
     };
     let ty_value = ctx.eval_in(&Env::empty(), ty)?;
     let value = ctx.add(Term::Global(root), origin);
-    let name = ctx.made_name("root");
+    let name = ctx.made_name(named);
     let outer = ctx.locals_len();
     ctx.push_bound(None, name, ty_value, None);
     let body = body(ctx);

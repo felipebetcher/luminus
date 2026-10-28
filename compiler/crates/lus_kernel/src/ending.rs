@@ -376,6 +376,13 @@ struct Facts {
     mentions: Vec<(GlobalId, Origin)>,
     /// The first opaque `Fix` of the body: an `unbounded` loop.
     opaque: Option<Origin>,
+    /// The globals given to a type former, whose identity is all it reads:
+    /// a record there that holds a definition that may not end mentions
+    /// nothing of it (`lang.md` 2.8).
+    formed: Vec<(GlobalId, Origin)>,
+    /// The fields that are globals the body projects off a record whose
+    /// fields are known, each at the place of its projection.
+    projected: Vec<(GlobalId, Origin)>,
     /// The place of the body, or the checker's place when there is none.
     origin: Origin,
     /// The body.
@@ -415,10 +422,149 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
             }
             _ => {}
         }
+        // A projection off a record whose fields are known reads one field,
+        // and nothing of the rest (`lang.md` 2.8).
+        if let Term::Proj(base, field, _) = term
+            && let Some(held) = held_field(store, signature, base, field)
+        {
+            if let Some(Term::Global(id)) = store.term(held) {
+                facts.projected.push((id, origin));
+            }
+            continue;
+        }
+        let global = |part: TermId| matches!(store.term(part), Some(Term::Global(_)));
         parts_into(store, signature, term, &mut parts)?;
+        match term {
+            // A field that is the name of a definition is held, and runs
+            // nothing.
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+                let args = store.terms(args);
+                parts.retain(|part| !(args.contains(&part.term) && global(part.term)));
+            }
+            Term::Tuple(_, fields) => {
+                let fields = store.terms(fields);
+                parts.retain(|part| !(fields.contains(&part.term) && global(part.term)));
+            }
+            // A type former reads the identity of a global it is given.
+            Term::App(head, args) if forms_a_type(store, signature, head) => {
+                let args = store.terms(args);
+                for part in &parts {
+                    if args.contains(&part.term)
+                        && let Some(Term::Global(id)) = store.term(part.term)
+                    {
+                        facts.formed.push((id, store.origin(part.term)?));
+                    }
+                }
+                parts.retain(|part| !(args.contains(&part.term) && global(part.term)));
+            }
+            _ => {}
+        }
         stack.extend(parts.iter().rev().map(|part| part.term));
     }
     Some(facts)
+}
+
+/// The term held at the field `field` of `base`, where `base` is, through
+/// the bodies of globals, a constructor applied in full or a tuple. The
+/// arguments of a constructor are the parameters of its type, then its
+/// fields.
+pub(crate) fn held_field<S: Terms>(store: &S, signature: &Signature, base: TermId, field: u32) -> Option<TermId> {
+    let mut at = base;
+    for _ in 0..MAX_HELD {
+        match store.term(at)? {
+            Term::Global(id) => at = signature.global(id)?.body?,
+            Term::App(head, args) => {
+                let Some(Term::Ctor(ctor)) = store.term(head) else {
+                    return None;
+                };
+                let decl = signature.ctor(ctor)?;
+                let owner = signature.type_con(decl.type_con)?;
+                let params = store.telescope_len(owner.params) as usize;
+                let fields = store.telescope_len(decl.fields) as usize;
+                let args = store.terms(args);
+                if args.len() != params.saturating_add(fields) {
+                    return None;
+                }
+                return args.get(params.saturating_add(field as usize)).copied();
+            }
+            Term::Tuple(_, fields) => return store.terms(fields).get(field as usize).copied(),
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Whether the global is, through the bodies of globals, a constructor or a
+/// tuple that holds in a field the name of a definition that may not end, or
+/// of another such record (`lang.md` 2.8).
+pub(crate) fn holds_endless<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    table: &[bool],
+    id: GlobalId,
+    rec: u32,
+) -> bool {
+    if rec >= MAX_HELD {
+        return false;
+    }
+    let Some(mut at) = signature.global(id).and_then(|decl| decl.body) else {
+        return false;
+    };
+    for _ in 0..MAX_HELD {
+        let fields: &[TermId] = match store.term(at) {
+            Some(Term::Global(other)) => match signature.global(other).and_then(|decl| decl.body) {
+                Some(body) => {
+                    at = body;
+                    continue;
+                }
+                None => return false,
+            },
+            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_))) => store.terms(args),
+            Some(Term::Tuple(_, fields)) => store.terms(fields),
+            _ => return false,
+        };
+        return fields.iter().any(|&field| match store.term(field) {
+            Some(Term::Global(held)) => {
+                entry(table, held) || holds_endless(store, signature, table, held, rec.saturating_add(1))
+            }
+            _ => false,
+        });
+    }
+    false
+}
+
+/// Whether the head of a call is a type former: a `type`, or a global whose
+/// declared type ends in a sort.
+pub(crate) fn forms_a_type<S: Terms>(store: &S, signature: &Signature, head: TermId) -> bool {
+    match store.term(head) {
+        Some(Term::TypeCon(_)) => true,
+        Some(Term::Global(id)) => {
+            let Some(mut at) = signature.global(id).map(|decl| decl.ty) else {
+                return false;
+            };
+            for _ in 0..MAX_HELD {
+                match store.term(at) {
+                    Some(Term::Sort(..)) => return true,
+                    Some(Term::Pi(_, body, _)) => at = body,
+                    _ => return false,
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// How far a record is read through the globals that name it, and through
+/// the records it holds.
+const MAX_HELD: u32 = 64;
+
+/// True where a mention of the global `id` would let what may not end run
+/// where it must end: a definition that may not end, or a record that holds
+/// one (`lang.md` 2.8).
+fn endless<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
+    entry(&kernel.info.may_not_end, id)
+        || holds_endless(kernel.store, kernel.signature, &kernel.info.may_not_end, id, 0)
 }
 
 /// The number of parameters of a global, for its recursive calls: the binders
@@ -631,10 +777,50 @@ pub fn mention_in<S: Terms>(
     id: GlobalId,
     at: Origin,
 ) -> Result<(), Refusal> {
-    if must_end(cx) && entry(&kernel.info.may_not_end, id) {
+    if must_end(cx) && endless(kernel, id) {
         return Err(kernel.refuse(at, Why::Ending(id)));
     }
     Ok(())
+}
+
+/// A projection of the field `field` of `base` where typing stands, at `at`:
+/// where it must end, the field may not be a definition that may not end,
+/// or a record that holds one (`lang.md` 2.8). True when `base` is a global
+/// whose fields are known: the projection reads that field and nothing of
+/// the rest, so the base is no mention.
+pub fn projection_in<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    cx: &Context,
+    base: TermId,
+    field: u32,
+    at: Origin,
+) -> Result<bool, Refusal> {
+    let Some(held) = held_field(kernel.store, kernel.signature, base, field) else {
+        return Ok(false);
+    };
+    if must_end(cx)
+        && let Some(Term::Global(id)) = kernel.store.term(held)
+        && endless(kernel, id)
+    {
+        return Err(kernel.refuse(at, Why::Ending(id)));
+    }
+    Ok(matches!(kernel.store.term(base), Some(Term::Global(_))))
+}
+
+/// True when the global given as a field of a constructor may skip the
+/// check of a mention: a name held in a field runs nothing, the name of a
+/// definition that may not end included (`lang.md` 2.8).
+pub fn held_name<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
+    endless(kernel, id)
+}
+
+/// True when the global given as an argument may skip the check of a
+/// mention: a record that holds what may not end, given to a constructor or
+/// a type former, which hold or read its identity, or to a key of a call
+/// that runs, which is the instance the callee is built for (`lang.md` 2.8).
+pub fn held_argument<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
+    !entry(&kernel.info.may_not_end, id)
+        && holds_endless(kernel.store, kernel.signature, &kernel.info.may_not_end, id, 0)
 }
 
 /// A local function or loop where typing stands, at `at`: an `unbounded`
@@ -696,12 +882,14 @@ fn check_entry<S: Terms>(
     let cycle = cycles.cycle(id);
     // A global of the cycle mentions every other, so they are all true as soon
     // as one has a reason; the reason of `id` itself is named first.
-    let mut reason = own_reason(info, cycle, facts);
+    let table = &info.may_not_end;
+    let endless = |id: GlobalId| entry(table, id) || holds_endless(kernel.store, kernel.signature, table, id, 0);
+    let mut reason = own_reason(info, cycle, facts, &endless);
     if reason.is_none() {
         let theirs = cycle
             .iter()
             .filter_map(|member| cycles.facts(*member))
-            .any(|theirs| own_reason(info, cycle, theirs).is_some());
+            .any(|theirs| own_reason(info, cycle, theirs, &endless).is_some());
         if theirs {
             reason = Some(
                 facts
@@ -725,15 +913,32 @@ fn own_reason(
     info: &lus_core::check::CheckInfo,
     cycle: &[GlobalId],
     facts: &Facts,
+    endless: &dyn Fn(GlobalId) -> bool,
 ) -> Option<Origin> {
     if let Some(origin) = facts.opaque {
         return Some(origin);
     }
-    facts
+    // A mention of a record that holds what may not end counts as one of
+    // what it holds, since what takes the record may project it; given to a
+    // type former it is only its identity, and a projection reads the one
+    // field it names (`lang.md` 2.8).
+    let mentioned = facts
         .mentions
         .iter()
-        .find(|(mentioned, _)| !cycle.contains(mentioned) && entry(&info.may_not_end, *mentioned))
+        .find(|(mentioned, _)| !cycle.contains(mentioned) && endless(*mentioned));
+    let formed = facts
+        .formed
+        .iter()
+        .find(|(given, _)| !cycle.contains(given) && entry(&info.may_not_end, *given));
+    let projected = facts
+        .projected
+        .iter()
+        .find(|(field, _)| !cycle.contains(field) && endless(*field));
+    [mentioned, formed, projected]
+        .into_iter()
+        .flatten()
         .map(|(_, origin)| *origin)
+        .min_by_key(|origin| origin.0)
 }
 
 /// The rules of recursion on the body of `id`: every occurrence of a self

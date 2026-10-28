@@ -1,0 +1,30 @@
+// A former of an instance in a type: `kit.Block(1)` reads the field `Block`
+// of `kit`, a constructor value. The names held in its other fields run
+// nothing there, `go` an action among them (rule 6 of lang.md 1.3), so the
+// call is a term and the type stands.
+
+(Host, puts) = std.effects;
+
+Kit = * type {
+    Kit(
+        Block: function (n: Nat) -> tracked Type,
+        go: function (n: Nat, may: Block(n), host: Host) -> (may, host),
+    ),
+};
+
+use_kit = function (D: const Kit, n: Nat, may: D.Block(n), host: Host) -> (may, host) {
+    D.go();
+};
+
+Gate = tracked type { Gate };
+
+go = function (n: Nat, may: Gate, host: Host) -> (may, host) {
+    puts(text = "through the gate");
+};
+
+kit: Kit = .Kit(go);
+
+main = function (host: Host) -> (host) {
+    (may = back) = use_kit(D = kit, n = 1, may = .Gate);
+    .Gate = back;
+};

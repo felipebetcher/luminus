@@ -1,0 +1,12 @@
+error[LUS5003]: something that may not end is in an erased position
+  --> compiler/tests/check/fail/a_field_that_may_not_end_projected_in_a_proof/main.lus:22:17
+   |
+22 |     no: Empty = ops.forge(x);   //~ ERROR LUS5003
+   |                 ^^^^^^^^^
+
+error[LUS5003]: something that may not end is in an erased position
+  --> compiler/tests/check/fail/a_field_that_may_not_end_projected_in_a_proof/main.lus:27:24
+   |
+27 |     no: Empty = forged(ops, x);   //~ ERROR LUS5003
+   |                        ^^^
+2 errors

@@ -261,13 +261,26 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
         }
         parts.clear();
         push_children(store, cx.signature(), node, &mut parts)?;
+        // A field of a constructor or a tuple that is the name of a
+        // definition is held, and runs nothing: a record that holds one that
+        // may not end reduces, and a projection of that field stops at it
+        // (`lang.md` 2.8).
+        let held = |child: TermId| match node {
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+                store.terms(args).contains(&child) && matches!(store.term(child), Some(Term::Global(_)))
+            }
+            Term::Tuple(_, fields) => {
+                store.terms(fields).contains(&child) && matches!(store.term(child), Some(Term::Global(_)))
+            }
+            _ => false,
+        };
         // The default of a binder is put in at each call that leaves the
         // binder out, and is read there (`lang.md` 2.3), as the table of
         // what may not end reads it.
         todo.extend(
             parts
                 .iter()
-                .filter(|child| !child.default)
+                .filter(|child| !child.default && !held(child.term))
                 .map(|child| child.term),
         );
     }

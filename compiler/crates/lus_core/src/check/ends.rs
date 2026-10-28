@@ -10,6 +10,14 @@
 //! Nothing here evaluates: it reads the terms as they are written. That is
 //! what the rule says, and it is why a mention under a binder, inside a type
 //! or in an argument no caller ever passes counts like any other.
+//!
+//! A name given as a field of a constructor or a tuple is held there and
+//! runs nothing, as an instance of a trait holds the names of its functions.
+//! So a record may hold a definition that may not end and end itself. Such a
+//! record may stand as an argument of a type former, and be the base of a
+//! projection of a field that ends; a projection of the field that may not end
+//! is a mention of that definition, and so is the record anywhere else, where
+//! what takes it may project it (`lang.md` 2.8).
 
 use crate::children::{children, running_parts};
 use crate::error::{CoreError, MAX_DEPTH};
@@ -106,6 +114,67 @@ pub fn term_may_not_end_at(
     if may_not_end_here(store, info, node)? {
         return Ok(Some(origin_of(store, term)?));
     }
+    match node {
+        // A field that is the name of a definition is held, and runs nothing.
+        Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+            for &arg in store.terms(args) {
+                if matches!(store.term(arg), Some(Term::Global(_))) {
+                    continue;
+                }
+                if let Some(origin) = term_may_not_end_at(store, signature, info, arg, next)? {
+                    return Ok(Some(origin));
+                }
+            }
+            return Ok(None);
+        }
+        Term::Tuple(ty, fields) => {
+            if let Some(origin) = term_may_not_end_at(store, signature, info, ty, next)? {
+                return Ok(Some(origin));
+            }
+            for &field in store.terms(fields) {
+                if matches!(store.term(field), Some(Term::Global(_))) {
+                    continue;
+                }
+                if let Some(origin) = term_may_not_end_at(store, signature, info, field, next)? {
+                    return Ok(Some(origin));
+                }
+            }
+            return Ok(None);
+        }
+        // A type former reads of a record its identity: a record that holds
+        // a definition that may not end is no mention of it there.
+        Term::App(head, args) if forms_a_type(store, signature, head) => {
+            for &arg in store.terms(args) {
+                if let Some(Term::Global(id)) = store.term(arg)
+                    && holds_may_not_end(store, signature, info, id)
+                {
+                    continue;
+                }
+                if let Some(origin) = term_may_not_end_at(store, signature, info, arg, next)? {
+                    return Ok(Some(origin));
+                }
+            }
+            return Ok(None);
+        }
+        // A projection off a record whose fields are known reads one field:
+        // the field that may not end is a mention of it, and any other reads
+        // nothing of the rest.
+        Term::Proj(base, field, _) => {
+            if let Some(held) = held_field(store, signature, base, field) {
+                if let Some(Term::Global(id)) = store.term(held)
+                    && (global_may_not_end(info, id) || holds_may_not_end(store, signature, info, id))
+                {
+                    return Ok(Some(origin_of(store, term)?));
+                }
+                return Ok(None);
+            }
+        }
+        // Anywhere else what takes the record may project it.
+        Term::Global(id) if holds_may_not_end(store, signature, info, id) => {
+            return Ok(Some(origin_of(store, term)?));
+        }
+        _ => {}
+    }
     // A mention in the type of a hypothesis counts as one in any other type
     // (`lang.md` 2.6, 2.8). A decided hole holds its goal, which is a type
     // and never runs.
@@ -158,6 +227,98 @@ fn may_not_end_here(store: &TermStore, info: &CheckInfo, node: Term) -> Result<b
         _ => false,
     })
 }
+
+/// The term held at the field `field` of `base`, where `base` is, through
+/// the bodies of globals, a constructor applied in full or a tuple. The
+/// arguments of a constructor are the parameters of its type, then its fields.
+pub fn held_field(store: &TermStore, signature: &Signature, base: TermId, field: u32) -> Option<TermId> {
+    let mut at = base;
+    for _ in 0..MAX_HELD {
+        match store.term(at)? {
+            Term::Global(id) => at = signature.global(id)?.body?,
+            Term::App(head, args) => {
+                let Some(Term::Ctor(ctor)) = store.term(head) else {
+                    return None;
+                };
+                let decl = signature.ctor(ctor)?;
+                let owner = signature.type_con(decl.type_con)?;
+                let params = store.telescope_len(owner.params) as usize;
+                let fields = store.telescope_len(decl.fields) as usize;
+                let args = store.terms(args);
+                if args.len() != params.saturating_add(fields) {
+                    return None;
+                }
+                return args.get(params.saturating_add(field as usize)).copied();
+            }
+            Term::Tuple(_, fields) => return store.terms(fields).get(field as usize).copied(),
+            _ => return None,
+        }
+    }
+    None
+}
+
+/// Whether the global is, through the bodies of globals, a constructor or a
+/// tuple that holds in a field the name of a definition that may not end, or
+/// of another such record.
+pub fn holds_may_not_end(store: &TermStore, signature: &Signature, info: &CheckInfo, id: GlobalId) -> bool {
+    holds_at(store, signature, info, id, 0)
+}
+
+fn holds_at(store: &TermStore, signature: &Signature, info: &CheckInfo, id: GlobalId, rec: u32) -> bool {
+    if rec >= MAX_HELD {
+        return false;
+    }
+    let Some(mut at) = signature.global(id).and_then(|decl| decl.body) else {
+        return false;
+    };
+    for _ in 0..MAX_HELD {
+        let fields: &[TermId] = match store.term(at) {
+            Some(Term::Global(other)) => match signature.global(other).and_then(|decl| decl.body) {
+                Some(body) => {
+                    at = body;
+                    continue;
+                }
+                None => return false,
+            },
+            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_))) => store.terms(args),
+            Some(Term::Tuple(_, fields)) => store.terms(fields),
+            _ => return false,
+        };
+        return fields.iter().any(|&field| match store.term(field) {
+            Some(Term::Global(held)) => {
+                global_may_not_end(info, held) || holds_at(store, signature, info, held, rec.saturating_add(1))
+            }
+            _ => false,
+        });
+    }
+    false
+}
+
+/// Whether the head of a call is a type former: a `type`, or a global whose
+/// declared type ends in a sort.
+pub fn forms_a_type(store: &TermStore, signature: &Signature, head: TermId) -> bool {
+    match store.term(head) {
+        Some(Term::TypeCon(_)) => true,
+        Some(Term::Global(id)) => {
+            let Some(mut at) = signature.global(id).map(|decl| decl.ty) else {
+                return false;
+            };
+            for _ in 0..MAX_HELD {
+                match store.term(at) {
+                    Some(Term::Sort(..)) => return true,
+                    Some(Term::Pi(_, body, _)) => at = body,
+                    _ => return false,
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+/// How far a record is read through the globals that name it, and through
+/// the records it holds.
+const MAX_HELD: u32 = 64;
 
 /// Where a node stands. A node the store does not hold is a fault of the
 /// compiler.

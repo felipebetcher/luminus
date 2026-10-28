@@ -1471,6 +1471,26 @@ fn declare_first_root(ctx: &mut Ctx, mask: GlobalId) {
     ctx.cx_mut().signature_mut().builtins_mut().first_root = Some(global);
 }
 
+/// Declares the `Blocking` of the first thread once the library has
+/// declared `Blocking`. As the `Mask` above, no name of a program reaches
+/// it: it is bound around the body of `main`, and nowhere else (`lang.md`
+/// 4.2).
+fn declare_first_blocking(ctx: &mut Ctx, blocking: GlobalId) {
+    let ty = ctx.add(Term::Global(blocking), Origin::CHECKER);
+    let name = ctx.made_name("Blocking");
+    let global = ctx.declare_global(
+        None,
+        GlobalDecl {
+            name,
+            ty,
+            body: None,
+            unfold: Unfold::Transparent,
+            kind: GlobalKind::Extern,
+        },
+    );
+    ctx.cx_mut().signature_mut().builtins_mut().first_blocking = Some(global);
+}
+
 /// What the checker knows by name (`lang.md` 2.11).
 pub enum Builtin {
     /// A definition, an `extern` or an `axiom`.
@@ -1532,6 +1552,9 @@ pub fn note_known(ctx: &mut Ctx, known: Known, found: Found) -> bool {
     }
     if known == Known::InvariantMask {
         declare_first_root(ctx, id);
+    }
+    if known == Known::EffectsBlocking {
+        declare_first_blocking(ctx, id);
     }
     // A failure here leaves the proofs unset, and then the rules that need
     // them do not fire: the call stays stuck, as with no equation.

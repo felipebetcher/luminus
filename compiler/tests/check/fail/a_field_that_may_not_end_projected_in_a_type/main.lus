@@ -1,0 +1,26 @@
+// `ops` holds `forever`, which may not end, in a field. A name held in a
+// field runs nothing, so `ops` ends, and it stands in a type: given to a
+// type former, and projected at a field that ends. A projection of the field
+// that may not end is a mention of `forever`, which a type may not hold
+// (lang.md 2.8). The marker is on the binder whose type projects it.
+
+Ops = * type { Ops(forever: function (x: u64) -> u64, count: u64) };
+
+forever = function (x: u64) -> u64 {
+    loop (x) unbounded {
+        self(x)
+    }
+};
+
+ops: Ops = .Ops(forever, count = 3);
+
+Held = type (O: Ops) { Held(n: u64) };
+
+fine = function (held: Held(ops), x: u64, same: Eq(ops.count, 3)) -> u64 {
+    x
+};
+
+bad = function (x: u64,
+                same: Eq(ops.forever(x), 0)) -> u64 {   //~ ERROR LUS5003
+    x
+};

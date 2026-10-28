@@ -186,8 +186,9 @@ pub(crate) struct Walk<'a, R> {
     /// The formers whose fields the walk is reading, each at its parameters.
     formers: Vec<(TypeConId, Vec<Value>)>,
     /// The `match`es whose branches the walk is reading, each as the stuck
-    /// value it is: its scrutinee and the terms its branches close over.
-    matches: Vec<Value>,
+    /// value it is, its scrutinee and the terms its branches close over, with
+    /// the level the walk stood at when it opened them.
+    matches: Vec<(Value, Lvl)>,
     /// How many applications of `type`s were read so far.
     read: u32,
 }
@@ -342,10 +343,10 @@ impl<'a, R: Rules> Walk<'a, R> {
         rec: u32,
     ) -> Result<R::Answer, CoreError> {
         for at in 0..self.matches.len() {
-            let Some(held) = self.matches.get(at).cloned() else {
+            let Some((held, opened)) = self.matches.get(at).cloned() else {
                 break;
             };
-            if self.same(&held, whole, rec)? {
+            if self.same(&held, whole, rec)? || self.on_a_piece(&held, opened, whole, rec)? {
                 return Ok(R::neutral());
             }
         }
@@ -354,7 +355,7 @@ impl<'a, R: Rules> Walk<'a, R> {
         }
         self.read = self.read.saturating_add(1);
         let bodies = branch_bodies(self.cx, self.level(), id, env, rec)?;
-        self.matches.push(whole.clone());
+        self.matches.push((whole.clone(), self.level()));
         for body in bodies {
             let base = self.inner.len();
             for name in &body.under {
@@ -369,6 +370,50 @@ impl<'a, R: Rules> Walk<'a, R> {
         }
         self.matches.pop();
         Ok(R::neutral())
+    }
+
+    /// True when `whole` is the `match` `held` again, taking apart a piece of
+    /// what `held` takes apart: a variable a branch of `held` bound, at or
+    /// above the level `opened` the walk stood at when it opened `held`, with
+    /// the rest of the terms it closes over the same. That is a recursive
+    /// definition called on a piece of its argument, as `AllFull` of the
+    /// prelude calls itself on the tail of its list: what it gives there is
+    /// what it gives on the whole, by induction on the value taken apart, so
+    /// it adds nothing, as a `type` met again at the same parameters does
+    /// (`lang.md` 3.6).
+    fn on_a_piece(&mut self, held: &Value, opened: Lvl, whole: &Value, rec: u32) -> Result<bool, CoreError> {
+        let stuck = |value: &Value| match value {
+            Value::Rigid(Head::Var(lvl), spine) => match spine.as_slice() {
+                [Elim::Match(id, env)] => Some((*lvl, *id, env.clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (Some((outer, id, before)), Some((piece, again, after))) = (stuck(held), stuck(whole))
+        else {
+            return Ok(false);
+        };
+        if id != again || piece.0 < opened.0 || before.len() != after.len() {
+            return Ok(false);
+        }
+        let outer = Value::var(outer);
+        for at in 0..before.len() {
+            let level = Lvl(at);
+            let (Some(one), Some(other)) = (before.at_level(level).cloned(), after.at_level(level).cloned())
+            else {
+                return Ok(false);
+            };
+            if self.same(&one, &other, rec)? {
+                continue;
+            }
+            // Where the two differ, `held` has the whole and `whole` a
+            // variable bound inside the walk of `held`.
+            let inside = matches!(&other, Value::Rigid(Head::Var(lvl), spine) if spine.is_empty() && lvl.0 >= opened.0);
+            if !inside || !self.same(&one, &outer, rec)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// A tuple type: its fields.

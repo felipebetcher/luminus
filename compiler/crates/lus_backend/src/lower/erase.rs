@@ -637,9 +637,15 @@ fn open_with(
     let base = depth.0.max(env.len());
     let mut env = env;
     let mut opened = Vec::with_capacity(binders.len());
+    // Each type is kept as it evaluates too: a call of a definition that does
+    // not reduce has the class of the sort it declares, which forcing would
+    // lose to the `match` it unfolds to (rule 2 of `lang.md` 1.3).
+    let mut evaluated = Vec::with_capacity(binders.len());
     for (place, binder) in binders.iter().enumerate() {
         let level = Lvl(base.saturating_add(count(place)));
-        let ty = force(cx, eval(cx, &env, binder.ty)?)?;
+        let value = eval(cx, &env, binder.ty)?;
+        let ty = force(cx, value.clone())?;
+        evaluated.push(value);
         opened.push((ty, binder.written, level));
         env = env.push(Value::var(level));
     }
@@ -650,7 +656,7 @@ fn open_with(
         None => outer(level),
     };
     let mut fields = Vec::with_capacity(opened.len());
-    for (ty, written, level) in opened {
+    for ((ty, written, level), value) in opened.into_iter().zip(evaluated) {
         let binds_type = is_type_or_family(cx, above, &ty)?;
         let class = match written {
             // `tracked T` owns the value out of the program, whatever the
@@ -658,7 +664,7 @@ fn open_with(
             Written::Tracked => Class::Tracked,
             Written::Ghost => Class::Zero,
             Written::Once => Class::One,
-            Written::None => class_of(cx, class::Locals::Lookup(above, &lookup), &ty)?.counts_as(),
+            Written::None => class_of(cx, class::Locals::Lookup(above, &lookup), &value)?.counts_as(),
         };
         let presence = presence_of_class(cx, levels, above, class, &ty)?;
         fields.push(Field {

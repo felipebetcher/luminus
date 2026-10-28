@@ -65,7 +65,7 @@ use super::action::{binds_a_new_value, call_in_erased};
 use super::atomic::{self, Binder, Call, Function, FunctionAt, Runs, Seen, Taken, is_opened};
 use super::chosen::{chosen, holds_chosen, in_the_program, on_no_definition};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
-use super::ends::{global_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
+use super::ends::{global_may_not_end, holds_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
 use super::erased::is_zero_function;
 use super::tokens::{form_type, is_frame};
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
@@ -377,9 +377,9 @@ struct Leaf {
     held: Class,
     /// What was counted there.
     uses: Uses,
-    /// Whether what stands there is the `Mask` of the first thread or
-    /// the access to a cell of static memory, which `main` may leave
-    /// (`lang.md` 4.2).
+    /// Whether what stands there is the `Mask` or the `Blocking` of the
+    /// first thread or the access to a cell of static memory, which `main`
+    /// may leave (`lang.md` 4.2).
     first_root: bool,
 }
 
@@ -1269,6 +1269,18 @@ impl<'a> Walk<'a> {
             }
         }
         for (arg, binder) in args.iter().zip(&opened) {
+            // A key of a call that runs is the instance the callee is built
+            // for: a record that holds a definition that may not end is given
+            // there, and runs where the callee projects it. A constructor
+            // holds what it is given, a parameter of its type included
+            // (`lang.md` 2.8).
+            if let Some(Term::Global(id)) = self.cx.store().term(*arg) {
+                let holds = holds_may_not_end(self.cx.store(), self.cx.signature(), self.info, id);
+                let endless = holds || global_may_not_end(self.info, id);
+                if (builds && endless) || (binder.key && scale != Class::Zero && holds) {
+                    continue;
+                }
+            }
             let position = match builds {
                 true => self.field_position(scale, binder.written, &binder.ty)?,
                 false => {
@@ -1774,9 +1786,10 @@ impl<'a> Walk<'a> {
         if let Some(slot) = self.slots.last_mut() {
             slot.cell = cell.is_some();
         }
-        // The `Mask` of the first thread is bound around the body of
-        // `main` and nowhere else (`lang.md` 4.8).
+        // The `Mask` and the `Blocking` of the first thread are bound
+        // around the body of `main` and nowhere else (`lang.md` 4.2, 4.8).
         let first_root = self.cx.signature().builtins().first_root;
+        let first_blocking = self.cx.signature().builtins().first_blocking;
         // The access to each cell of static memory and the `Device` of each
         // declared value are bound there too (`lang.md` 4.2).
         let signature = self.cx.signature();
@@ -1784,6 +1797,7 @@ impl<'a> Walk<'a> {
             self.cx.store().term(data.value),
             Some(Term::Global(global))
                 if Some(global) == first_root
+                    || Some(global) == first_blocking
                     || signature.static_of_access(global).is_some()
                     || signature.value_of_device(global).is_some()
         );
@@ -2033,9 +2047,9 @@ impl<'a> Walk<'a> {
     }
 
     /// Whether a value of type `ty` is the `Mask` of the first thread,
-    /// `Mask(invariant.first, .Top)`, the access to a cell of static memory,
-    /// or a tuple of nothing else: what a call that gives one back gives
-    /// (`lang.md` 4.2 and 4.8).
+    /// `Mask(invariant.first, .Top)`, a `Blocking`, the access to a cell of
+    /// static memory, or a tuple of nothing else: what a call that gives one
+    /// back gives (`lang.md` 4.2 and 4.8).
     fn is_first_root(&mut self, base: &Value, ty: &Value, rec: u32) -> Result<bool, CoreError> {
         if rec >= MAX_DEPTH {
             return Err(CoreError::TooDeep);
@@ -2062,6 +2076,15 @@ impl<'a> Walk<'a> {
             // A `Device`, whatever its address and its part: a register
             // does not end (`lang.md` 4.2).
             Value::TypeCon(id, _) if Some(id) == builtins.type_con(Known::DeviceDevice) => Ok(true),
+            // The `Blocking` of the first thread ends with the thread
+            // (`lang.md` 4.2).
+            Value::Rigid(Head::Global(id), spine)
+                if builtins.first_blocking.is_some()
+                    && Some(id) == builtins.global(Known::EffectsBlocking)
+                    && spine.is_empty() =>
+            {
+                Ok(true)
+            }
             // The `Mask` of the first thread at `.Top`: every invariant of
             // the thread is closed, and the mask ends with the thread
             // (`lang.md` 4.2).

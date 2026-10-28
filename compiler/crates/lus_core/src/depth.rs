@@ -366,9 +366,12 @@ impl Rules for Mentions<'_> {
         {
             return Ok(unread(walk, whole));
         }
+        // A `Blocking` is of the thread that holds it, as its `Mask` is: it is
+        // never stored either (`lang.md` 4.2, 4.8).
         let never = [
             builtins.global(Known::InvariantMask),
             builtins.global(Known::InvariantOpened),
+            builtins.global(Known::EffectsBlocking),
         ];
         if never.contains(&Some(id)) {
             return Ok(NoMask::No(part(walk, whole)));

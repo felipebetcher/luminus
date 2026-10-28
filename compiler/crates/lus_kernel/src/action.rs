@@ -292,6 +292,15 @@ fn holds_action<S: Terms>(
                 }
                 continue;
             }
+            // A field read off a constructor value, an instance of a trait
+            // named by a global included, is that field: the names held in
+            // the other fields run nothing (rule 6 of `lang.md` 1.3).
+            Term::Proj(base, field, _) => {
+                if let Some(held) = field_of_constructor(kernel, base, field) {
+                    todo.push((held, depth, under));
+                    continue;
+                }
+            }
             // The checker runs the term of a `const`: the body holds its value
             // form only (`lang.md` 2.15).
             Term::Const(_, form) => {
@@ -311,6 +320,34 @@ fn holds_action<S: Terms>(
         }
     }
     Ok(false)
+}
+
+/// The term of the field `field` of `base` where `base` is a constructor
+/// applied in full, read through the bodies of globals that are no
+/// function: `inline.Block` with `inline` a constructor value.
+fn field_of_constructor<S: Terms>(kernel: &Kernel<'_, S>, base: TermId, field: u32) -> Option<TermId> {
+    let store = kernel.store;
+    let mut at = base;
+    for _ in 0..64 {
+        match store.term(at)? {
+            Term::Global(id) => at = kernel.signature.global(id)?.body?,
+            Term::App(head, args) => {
+                let Some(Term::Ctor(ctor)) = store.term(head) else {
+                    return None;
+                };
+                // The arguments are the parameters of the type, then the
+                // fields, as `eval::project` reads them.
+                let (params, fields) = crate::eval::ctor_shape(kernel, ctor)?;
+                let args = store.terms(args);
+                if args.len() != params + fields {
+                    return None;
+                }
+                return args.get(params + field as usize).copied();
+            }
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// True when the value of a closed argument holds an action as it
@@ -629,6 +666,28 @@ pub(crate) fn is_action_call<S: Terms>(
     };
     let args = kernel.store.terms(args);
     Ok(!is_term(kernel, cx, fun, args)?)
+}
+
+/// True when `term` is a call of a tracked function. Such a call is no term
+/// whatever its type, and counts its tokens (rule 6 of `lang.md` 1.3): a
+/// binding of it is in code even where its callee is no action.
+pub(crate) fn calls_tracked<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+) -> Result<bool, Refusal> {
+    let Some(Term::App(fun, _)) = kernel.store.term(term) else {
+        return Ok(false);
+    };
+    let kind = match kernel.store.term(fun) {
+        Some(Term::Global(id)) => class::kind_of_global(kernel, id, Origin::CHECKER)?,
+        _ => {
+            let fun_ty = typing::type_of(kernel, cx, fun)?;
+            let fun_ty = whnf(kernel, &fun_ty)?;
+            class::kind_of_function(kernel, cx, &fun_ty)?
+        }
+    };
+    Ok(kind == Some(Kind::Tracked))
 }
 
 /// The value of `term`, typed already in `cx`. A call that is no term never

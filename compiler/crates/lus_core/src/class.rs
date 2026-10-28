@@ -329,14 +329,16 @@ pub fn formula(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
 /// arguments. It is the fixed point over every former whose class is not
 /// known yet, and each of those is kept in the signature.
 pub fn structural(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
-    structural_as(cx, id, false)
+    structural_as(cx, id, false, false)
 }
 
 /// [`structural`], read as a value in the program reads the fields, or as
-/// one held `tracked` does.
-fn structural_as(cx: &Cx, id: TypeConId, held: bool) -> Result<ClassFormula, CoreError> {
+/// one held `tracked` does, and with every class counted or only what is
+/// known.
+fn structural_as(cx: &Cx, id: TypeConId, held: bool, known: bool) -> Result<ClassFormula, CoreError> {
     let mut fixpoint = Fixpoint {
         held,
+        known,
         ..Fixpoint::default()
     };
     fixpoint.guesses.insert(id, Sym::zero());
@@ -371,9 +373,10 @@ fn structural_as(cx: &Cx, id: TypeConId, held: bool) -> Result<ClassFormula, Cor
     if !fixpoint.tainted {
         for (former, guess) in &fixpoint.guesses {
             let declared = cx.signature().type_con(*former).and_then(|decl| decl.class);
-            match (held, declared) {
-                (false, None) => cx.signature().keep_class_formula(*former, guess.formula()),
-                (true, None | Some(Class::Zero)) => {
+            match (held, known, declared) {
+                (false, false, None) => cx.signature().keep_class_formula(*former, guess.formula()),
+                (false, true, None) => cx.signature().keep_known_formula(*former, guess.formula()),
+                (true, false, None | Some(Class::Zero)) => {
                     cx.signature().keep_held_formula(*former, guess.formula());
                 }
                 _ => {}
@@ -397,6 +400,8 @@ struct Fixpoint {
     tainted: bool,
     /// Whether the fields are read as a value held `tracked` reads them.
     held: bool,
+    /// Whether only what is known is counted.
+    known: bool,
 }
 
 /// The class of the fields of every constructor of a former, over fresh
@@ -409,9 +414,10 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
         .ok_or(CoreError::BadId)?
         .to_vec();
     let ctors = decl.ctors.clone();
-    let held = fixpoint.held;
+    let (held, known) = (fixpoint.held, fixpoint.known);
     let mut walk = Walk::new(cx, Locals::closed_in(cx), Some(fixpoint));
     walk.held = held;
+    walk.known = known;
     walk.own = Some(id);
     walk.params = count(params.len());
     let mut env = Env::empty();
@@ -993,11 +999,16 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// type is of class `0` or `*` here. A mark is read at each instance:
     /// at `0` the field holds a fact, and at `*` it only mentions a value
     /// that has nothing to count (`lang.md` 1.2). A class that waits on a
-    /// parameter is not known to be either, and counts as `tracked`.
+    /// parameter is not known to be either, and counts as `tracked`. The
+    /// mark says the field is used once, so the class its type counts as
+    /// answers even where only what is known counts (rule 6 of `lang.md`
+    /// 1.3).
     fn marked_tracked(&mut self, ty: Value, rec: u32) -> Result<Sym, CoreError> {
         let around = std::mem::replace(&mut self.held, true);
+        let known = std::mem::replace(&mut self.known, false);
         let found = self.class(ty, rec);
         self.held = around;
+        self.known = known;
         let found = found?;
         Ok(
             match found == Sym::zero() || found == Sym::constant(Class4::Many) {
@@ -1018,9 +1029,15 @@ impl<'a, 'f> Walk<'a, 'f> {
             Some(class) => return Ok(Sym::constant(class.into())),
             None => {}
         }
-        let kept = match self.held {
-            true => self.cx.signature().held_formula(id),
-            false => self.cx.signature().class_formula(id),
+        // Only what is known counts: a field that only counts as a class, by
+        // the sort of a parameter or of a field of one, adds nothing, so the
+        // formula of every class does not answer (rule 2 of `lang.md` 1.3).
+        let known = self.known;
+        let kept = match (self.held, known) {
+            (true, false) => self.cx.signature().held_formula(id),
+            (false, false) => self.cx.signature().class_formula(id),
+            (false, true) => self.cx.signature().known_formula(id),
+            (true, true) => None,
         };
         let held = self.held;
         let formula = match kept {
@@ -1035,7 +1052,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                         ClassFormula::Constant(Class::Zero)
                     }
                 },
-                None => structural_as(self.cx, id, held)?,
+                None => structural_as(self.cx, id, held, known)?,
             },
         };
         let found = self.instance(&formula, args, rec)?;

@@ -24,7 +24,7 @@ use lus_core::store::Terms;
 use std::collections::BTreeMap;
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, GlobalId, Lvl, MatchId, Origin, TypeConId};
+use lus_core::ids::{Class, GlobalId, Ix, Lvl, MatchId, Origin, TypeConId};
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::Written;
@@ -99,12 +99,66 @@ pub(crate) struct Walk<'f> {
     judgment: Judgment<'f>,
     pub(crate) bounds: Vec<(Context, Value)>,
     /// What is being read, the outermost first: each former at the
-    /// parameters that make `Self`, and each `match` that does not reduce.
-    reading: Vec<(Head, Value)>,
+    /// parameters that make `Self`, and each `match` that does not reduce,
+    /// with the depth of the context it was opened in.
+    reading: Vec<(Head, Value, Lvl)>,
     /// True once a reach met the limit of 3.6: it does not end.
     endless: bool,
     /// How many types the walk has read.
     reads: u32,
+}
+
+/// The variable a `match` that does not reduce takes apart, when it is a
+/// variable with nothing applied, and the environment of the `match`.
+fn stuck_on_variable(value: &Value) -> Option<(Lvl, MatchId, Env)> {
+    let ValueKind::Var(lvl, spine) = value.kind() else {
+        return None;
+    };
+    match spine.as_slice() {
+        [Elim::Match(id, env)] => Some((*lvl, *id, env.clone())),
+        _ => None,
+    }
+}
+
+/// True when `key` is the `match` `held` again, taking apart a piece of what
+/// `held` takes apart: a variable that a branch of `held` bound, under the
+/// context of depth `opened` that `held` was opened in, with the rest of its
+/// environment the same. That is a recursive definition called on a piece of
+/// its argument, as `AllFull` of the prelude calls itself on the tail of its
+/// list: what it gives there is what it gives on the whole, by induction on
+/// the value taken apart, so it is `Self` and adds nothing, as a `type` met
+/// again at the same parameters does (`lang.md` 3.6).
+fn on_a_piece<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    held: &Value,
+    opened: Lvl,
+    key: &Value,
+) -> Result<bool, Refusal> {
+    let (Some((whole, id, before)), Some((piece, again, after))) =
+        (stuck_on_variable(held), stuck_on_variable(key))
+    else {
+        return Ok(false);
+    };
+    if id != again || piece.0 < opened.0 || before.len() != after.len() {
+        return Ok(false);
+    }
+    let whole = Value::var(whole);
+    for at in 0..before.len() {
+        let (Some(one), Some(other)) = (before.get(Ix(at)), after.get(Ix(at))) else {
+            return Ok(false);
+        };
+        if conv(kernel, cx.depth(), one, other)? {
+            continue;
+        }
+        // Where the two differ, `held` has the whole and `key` a variable
+        // bound inside the walk of `held`.
+        let inside = matches!(other.kind(), ValueKind::Var(lvl, spine) if spine.is_empty() && lvl.0 >= opened.0);
+        if !inside || !conv(kernel, cx.depth(), one, &whole)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 impl<'f> Walk<'f> {
@@ -272,11 +326,14 @@ impl<'f> Walk<'f> {
         read: impl FnOnce(&mut Self, &mut Kernel<'_, S>) -> Result<bool, Refusal>,
     ) -> Result<bool, Refusal> {
         let mut open = 0;
-        for (held_head, held) in &self.reading {
+        for (held_head, held, opened) in &self.reading {
             if *held_head != head {
                 continue;
             }
             if conv(kernel, cx.depth(), held, &key)? {
+                return Ok(true);
+            }
+            if matches!(head, Head::Match(_)) && on_a_piece(kernel, cx, held, *opened, &key)? {
                 return Ok(true);
             }
             open += 1;
@@ -285,7 +342,7 @@ impl<'f> Walk<'f> {
             self.endless = true;
             return Err(kernel.refuse(Origin::CHECKER, Why::Limit));
         }
-        self.reading.push((head, key));
+        self.reading.push((head, key, cx.depth()));
         let answer = read(self, kernel);
         self.reading.pop();
         answer
@@ -386,9 +443,12 @@ impl<'f> Walk<'f> {
             // step, which are not read. Any other reaches what its
             // parameters that are types reach (4.8, 3.6).
             Judgment::NoMask(_) | Judgment::Stored => {
+                // A `Blocking` is of the thread that holds it, as its
+                // `Mask` is, and is never stored either (4.2).
                 let masks = [
                     builtins.global(Known::InvariantMask),
                     builtins.global(Known::InvariantOpened),
+                    builtins.global(Known::EffectsBlocking),
                 ];
                 if masks.contains(&Some(id)) {
                     return Ok(Some(false));

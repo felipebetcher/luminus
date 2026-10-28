@@ -144,6 +144,10 @@ pub struct Builtins {
     /// reaches: it is in scope in `main` from its first statement, and
     /// `main` may leave it (`lang.md` 4.2 and 4.8).
     pub first_root: Option<GlobalId>,
+    /// The `Blocking` of the first thread, which no name of a program
+    /// reaches: it is in scope in `main` from its first statement, and
+    /// `main` may leave it (`lang.md` 4.2).
+    pub first_blocking: Option<GlobalId>,
 }
 
 impl Default for Builtins {
@@ -154,6 +158,7 @@ impl Default for Builtins {
             some_value: None,
             equations: Equations::default(),
             first_root: None,
+            first_blocking: None,
         }
     }
 }
@@ -377,6 +382,10 @@ pub struct Signature {
     /// The same, as a value held `tracked` reads its fields: there a
     /// `0 type` has the class its fields give (`lang.md` 2.4).
     held_formulas: Vec<OnceLock<ClassFormula>>,
+    /// The same, with only what is known counted: a field whose class only
+    /// counts as one, by the sort of a variable or of a field, adds nothing
+    /// (rule 2 of `lang.md` 1.3).
+    known_formulas: Vec<OnceLock<ClassFormula>>,
     /// The top-level definitions written `0 T`: ghost constants, erased
     /// whatever the class of `T`, with no place in code (`lang.md` 1.2).
     ghosts: BTreeSet<GlobalId>,
@@ -975,6 +984,20 @@ impl Signature {
         }
     }
 
+    /// The class formula of a type former with only what is known counted,
+    /// when one was computed since the last change to the formers.
+    pub fn known_formula(&self, id: TypeConId) -> Option<&ClassFormula> {
+        self.known_formulas.get(id.index() as usize)?.get()
+    }
+
+    /// Keeps the class formula of a type former with only what is known
+    /// counted, as [`Signature::keep_class_formula`] keeps the other.
+    pub fn keep_known_formula(&self, id: TypeConId, formula: ClassFormula) {
+        if let Some(cell) = self.known_formulas.get(id.index() as usize) {
+            let _ = cell.set(formula);
+        }
+    }
+
     /// Empties every cached class formula, one cell for each type former.
     fn forget_class_formulas(&mut self) {
         self.formulas.clear();
@@ -982,6 +1005,9 @@ impl Signature {
             .resize_with(self.type_cons.len(), OnceLock::new);
         self.held_formulas.clear();
         self.held_formulas
+            .resize_with(self.type_cons.len(), OnceLock::new);
+        self.known_formulas.clear();
+        self.known_formulas
             .resize_with(self.type_cons.len(), OnceLock::new);
         // Whether a binder holds a code address is read off the class of
         // its type.
@@ -1121,6 +1147,7 @@ impl Signature {
             .zip(theirs.found.iter())
             .all(|(now, was)| set_since(*now, *was, new))
             && set_since(mine.first_root, theirs.first_root, |id| !old_global(&id))
+            && set_since(mine.first_blocking, theirs.first_blocking, |id| !old_global(&id))
             && mine.some_value == theirs.some_value
             && equations_extend(&mine.equations, &theirs.equations);
         builtins

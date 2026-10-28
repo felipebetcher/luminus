@@ -961,6 +961,10 @@ table! {
     /// The token `main` takes and gives back (`lang.md` 5).
     EffectsHost: "effects" "Host" Global;
     EffectsPuts: "effects" "puts" Global;
+    ///
+    /// `Blocking` of `effects.lus`, the right to wait on another agent, of
+    /// which `main` holds one from its first statement (`lang.md` 4.2).
+    EffectsBlocking: "effects" "Blocking" Global;
     EffectsExit: "effects" "exit" Global;
     ///
     /// `Exited` of `effects.lus`, what `exit` gives: a type with no
