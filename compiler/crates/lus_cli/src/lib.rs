@@ -25,7 +25,9 @@ use lus_diag::diagnostic::{Diagnostic, sort};
 use lus_diag::json::quoted;
 use lus_diag::source::SourceMap;
 use lus_elab::top::{Elaboration, elaborate};
-use lus_elab::{DiskFiles, ModuleState, Overlay, Session, collect, load, root_clash};
+use lus_elab::{
+    DiskFiles, ModuleState, Overlay, Session, collect, load, root_clash, target_module,
+};
 use lus_syntax::intern::Interner;
 use lus_syntax::lexer::lex;
 use lus_syntax::parser::parse;
@@ -556,7 +558,7 @@ fn session_of(roots: &[(String, String)], paths: &[String], target: Target) -> S
             let overlay = Overlay {
                 below: &DiskFiles,
                 path: files::target_path(dir),
-                text: files::target_module(target),
+                text: target_module(target.constructor()),
             };
             load(&overlay, roots, paths)
         }

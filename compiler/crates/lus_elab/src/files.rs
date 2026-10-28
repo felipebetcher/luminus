@@ -55,6 +55,23 @@ pub trait Files {
     fn list(&self, dir: &str) -> Option<Vec<String>>;
 }
 
+/// The text of the module `std.target` of a run for the machine that the
+/// constructor `machine` of its `Target` names. The compiler writes this
+/// module and no directory holds it (`lang.md` 6).
+pub fn target_module(machine: &str) -> String {
+    format!(
+        "// target.lus\n\
+         // The machine this run checks and builds for. The compiler writes this\n\
+         // module for each run, from `--target`, and no directory holds it\n\
+         // (lang.md 6). A size, a constant or a record that differs between the\n\
+         // machines is a `match` on `target`, checked for the machine of the run.\n\
+         \n\
+         pub Target = * type {{ pub Arm64Apple, pub X86_64Linux }};\n\
+         \n\
+         pub target: Target = .{machine};\n"
+    )
+}
+
 /// One file held in memory over another file system: the module a run
 /// writes for itself, as `std.target` (`lang.md` 6). Its path reads its
 /// text, has an identity of its own, and is listed in no directory; every

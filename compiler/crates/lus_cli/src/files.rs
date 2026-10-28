@@ -4,7 +4,6 @@
 //! run itself. What is left here is what `dump tokens` and `dump ast` need: one
 //! file, named the way it was given.
 
-use lus_backend::layout::Target;
 use lus_elab::{DiskFiles, Files};
 
 /// The path as the run prints it: the argument as it was given, with a
@@ -23,26 +22,6 @@ pub(crate) fn printed_path(arg: &str) -> String {
         base = "";
     }
     base.to_string()
-}
-
-/// The text of the module `std.target` of a run for `target`, which the
-/// compiler writes and no directory holds (`lang.md` 6).
-pub(crate) fn target_module(target: Target) -> String {
-    let constructor = match target {
-        Target::Arm64Apple => "Arm64Apple",
-        Target::X8664Linux => "X86_64Linux",
-    };
-    format!(
-        "// target.lus\n\
-         // The machine this run checks and builds for. The compiler writes this\n\
-         // module for each run, from `--target`, and no directory holds it\n\
-         // (lang.md 6). A size, a constant or a record that differs between the\n\
-         // machines is a `match` on `target`, checked for the machine of the run.\n\
-         \n\
-         pub Target = * type {{ pub Arm64Apple, pub X86_64Linux }};\n\
-         \n\
-         pub target: Target = .{constructor};\n"
-    )
 }
 
 /// Where the module `std.target` is, under the root `std` given as `dir`:
