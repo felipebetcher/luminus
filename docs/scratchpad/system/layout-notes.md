@@ -1,88 +1,75 @@
 # The layout of a sum over a variable
 
-The work stopped before any rule was written. The refined rule, as it was
-asked, is unsound. Nothing in `lang.md`, `rationale.md` or the checkers was
-changed.
+## The rule as written
 
-## The disagreement, reproduced
+`lang.md` 2.10. A `type` of several constructors is laid out where three
+answers are the same whatever the variables its parameters name:
 
-```
-(Ref) = std.memory;
+1. the tag, pair by pair: the unification of their result types, with
+   only the fields as unknowns, clashes, ends with nothing open, or stops
+   at an equation that names no variable but the fields;
+2. the layout of every field, as for a record;
+3. whether each constructor is built: each field's type, held at `0` or
+   not, has a former at its head or names no variable but the fields.
 
-none_filled = function (T: 1 Type) -> Filled(.None, T = Option(Ref(T))) { _ };
-```
+In (1) and (3) every part of a value counts, indices included, and a
+closure names what it was made under. The rationale entry is edited in
+place under the same heading. 3.1 says `Filled` is read field by field
+only at a type whose layout computes.
 
-`lus check --root std=std main.lus` gives LUS7001: the core accepts, the
-kernel refuses. The core's reading of `Filled` (`lus_core/src/filled.rs`)
-decides by `holds_array`, which never asks whether the layout computes, and
-writes `filled_no_array` with `.Refl` of `has_array(layout(T))`. Under the
-rule as it stands, `layout(Option(Ref(T)))` is stuck in conversion, so that
-`.Refl` does not check. The core is the one in error today. Not fixed: which
-way it is fixed depends on the rule chosen below.
-
-## The case that stops the refinement
-
-The rule asked for two conditions: every pair of result types unifies, or
-does not, whatever the parameters; and every field of every constructor has
-a layout known whatever the variables. Both hold here:
+## The case that shaped condition 3
 
 ```
-(size) = std.memory;
-
-Void = 0 type { };
-Here = 0 type { Here };
-
-W = type (T: 0 Type) {
-    A(x: T),
-    B(n: u64),
-};
-
-at_void: Eq(size(W(Void)), 8) = .Refl;
-at_here: Eq(size(W(Here)), 16) = .Refl;
+W = type (T: Type) { A(x: 0 T), B(n: u64) };
 ```
 
-Both facts check today. `A` and `B` both give `Self(T)`, so they unify for
-every `T`. `x: T` is of class `0` for every `T: 0 Type`, so its layout is
-erased whatever `T`; `n` is a `u64`. Under the two conditions, `W(T)` would be
-laid out in a generic function as two constructors under a tag, 16 bytes,
-and `function (T: 0 Type) -> Eq(size(W(T)), 16) { .Refl }` would check. At
-`T = Void` it gives `Eq(size(W(Void)), 16)`, where `size(W(Void))` computes
-to 8: a proof of `Eq(8, 16)`.
+Both result types are `Self(T)`, and both fields are known. At a `T` of
+no constructor it is `B` alone, 8 bytes. Elsewhere it has a tag, 16
+bytes. With only (1) and (2) a generic function proves
+`Eq(size(W(T)), 16)`, which is false at that `T`. It is now
+`check/fail/filled_at_a_sum_whose_built_constructors_wait_on_a_variable`
+and a kernel test.
 
-The cause is the shape of section 5 "a type of several constructors of
-which every one but one has a field of a type of no constructor is laid out
-as that one alone". Whether a constructor is ever built is a third question,
-beside the tag and the fields. A field whose type is a variable, or a call
-stuck on one, may become a type of no constructor once the variable has a
-value, and the field need not be in the program for it: `x: 0 T` with
-`T: Type`, or `rest: 0 Later(kept)` of `Reply` in `driver.lus` with `Later`
-the function `function (kept) { Void }`, do the same.
+The example first asked for, `type (T: Type) { A(x: Ref(T)): Self(T), B:
+Self(u64) }`, is no Luminus: `T` is then an index and is not in scope in
+the fields. And a type against a type is left open at every instance, so
+it always has a tag. The shape whose tag a parameter decides is
+`type (n: Nat, k: Nat) { A(x: u64): Self(n, n), B(y: u64): Self(n, 0) }`:
+16 bytes at `n = 0`, 8 at `n = 1`.
 
-## What would close it
+## Choices both checkers make the same way
 
-A third condition: whether each constructor is built is the same whatever
-the variables. A field of any constructor, held at `0` or not, whose type is
-a variable, an application of one, or a call stuck on one, leaves the type
-stuck. A field whose type has a closed head (a `type`, `Ref`, `Array`, an
-integer, a tuple type) is decided: `holds_nothing` in both checkers reads
-only the declared constructors of the head, never the indices, so the answer
-does not move under a substitution.
+- Every pair is asked, and every field. One stuck pair, or one stuck
+  field, leaves the type stuck, even where another pair already says
+  there is a tag.
+- A frame mark type is not in the list of formers, so a field of it
+  passes only where it names no variable but the fields.
+- The class of the type is read before the three questions. A type of
+  class `0` or `tracked` is erased whatever they answer.
+- The rule holds out of conversion too: `laid`, `no_byte` and
+  `size_align` under locals give no layout where a local changes an
+  answer.
 
-With it, the rule still reaches `Option(Ref(T))` and `Result(Ref(T), E)` of a
-closed `E`, and `Option` of a record laid out for every parameter, as
-`Option(Vec(T, items, id))`. `W(T)` stays stuck.
+## What it reaches
 
-`Step(Later)` of `driver.lus` is reached by no form of the rule: `Wait`
-holds a `Request(Later)`, whose `Resume` holds `rest: Later(kept)` in the
-program, a field whose layout reads a variable. `Request(Later)`,
-`Raced(Later, ..)`, `Reply(Later, ..)` and `Wake(Later, ..)` are stuck for
-the same reason.
+- `Option(Ref(T))`: one word for every `T`.
+- `Result(Ref(T), E)` of an `E` that is laid out.
+- `Option` of a record laid out for every parameter, as `Vec`.
+- `Step(Later)`, `Request`, `Raced`, `Reply` and `Wake` of `driver.lus`:
+  not reached. `rest: Later(kept)` is a field in the program whose layout
+  a variable gives. That is the record rule's own limit.
 
-## Left to decide
+## Follow-ups
 
-- Whether to write the rule with the third condition. Every other part of
-  the work (the rule in 2.10 and its table row, the rationale entry, the
-  kernel's `several`, the core's `former` with one reading in and out of
-  conversion, the fixtures) waits on it.
-- Where the core's `Filled` reading should ask that the layout computes, so
-  that it refuses what the kernel refuses under whichever rule is chosen.
+- `cargo test -p lus_elab --lib` fails two tests that read the library
+  from disk, on LUS1002 in `std/system.lus`. That is module resolution,
+  before any layout. It is not from this change; it was not traced.
+- The kernel's `record_layout` puts fields at `cx.depth()..`. Under the
+  empty context of `closed_laid` that level can be the level of a
+  variable a parameter names, when a field's class or layout is read.
+  Nothing found breaks on it. Condition 3 uses fresh placeholders and
+  does not share the problem.
+- The kernel reads a closure by its reach, an upper bound on what it
+  names. The core reads the closure's environment. Both count a variable
+  held but not read as named, so they agree, but both refuse a little
+  more than the rule asks.
