@@ -8,13 +8,10 @@
 // the program.
 //
 // The allocator is in the type: `A` defaults to malloc, and a Vec of another
-// allocator is another type, by the token `A.Owned` its block carries. Every
-// function takes the instance as a key, found from the type of the Vec, and
-// those that allocate or free take its state as a token too (lang.md 4.7).
-// One that only reads or writes the Vec takes the key for its layout: the
-// field `A.Owned(buf, 1)` of an erased `A` does not reduce, and a layout does
-// not depend on an erased value (lang.md 5). A key is compiled once per
-// allocator and costs nothing at runtime.
+// allocator is another type, by the token `A.Owned` its block carries. The
+// functions that allocate or free take the instance as a key and its state as
+// a token; the others only mention it in types and take it erased (lang.md
+// 4.7).
 //
 // The block is at `buf`, a Ref(Array(T, nat(cap))). The Vec holds the access to
 // it, `buf_access`, whose content says what the block holds: the items, full,
@@ -98,7 +95,7 @@ pub new = function (
 
 pub size = function (
     T: 1 Type,
-    A: const Allocator,
+    A: 0 Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     read: Access(vector, held),
@@ -117,7 +114,7 @@ pub size = function (
 
 pub get = function (
     T: * Type,
-    A: const Allocator,
+    A: 0 Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     read: Access(vector, held),
@@ -138,7 +135,7 @@ pub get = function (
 // block.
 pub set = function (
     T: * Type,
-    A: const Allocator,
+    A: 0 Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     access: Access(vector, held),
@@ -271,7 +268,7 @@ pub grow = function (
 // nothing, and snoc_spare says what the block holds after it.
 pub push = function (
     T: 1 Type,
-    A: const Allocator,
+    A: 0 Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     access: Access(vector, held),
@@ -302,7 +299,7 @@ pub push = function (
 
 pub clear = function (
     T: * Type,
-    A: const Allocator,
+    A: 0 Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     access: Access(vector, held),
@@ -393,7 +390,7 @@ pub Rest = function (
 // `T` and its `A`.
 pub lend = function (
     T: 1 Type,
-    A: const Allocator,
+    A: 0 Allocator,
     vector: Ref(Vec(T = T, A = A)),
     held: 0 Vec(T = T, A = A),
     access: Access(vector, held),
