@@ -347,6 +347,10 @@ pub enum MachinePart {
     State,
     /// The type of its result.
     Output,
+    /// The record of the slots of the children it awaits.
+    Children,
+    /// What it holds of those slots in each state.
+    Kids,
     /// What it waits for in each state.
     Asks,
     /// The state it starts in, made of its arguments.
@@ -452,13 +456,58 @@ pub const MACHINE_NAMES: &[&str] = &[
     "C",
     "Access",
     "Uninit",
+    "child#",
+    "fut",
+    "Slot",
+    "step_machine",
+    "apart",
+    "move_out",
+    "init_same",
+    "cast",
+    "sym",
+    "Wake",
+    "Shell",
+    "Bell",
+    "Error",
+    "reason",
+    "cell",
+    "slot",
+    "asks",
+    "kids",
+    "left",
+    "right",
+    "ended",
+    "count",
+    "waiter",
+    "children",
+    "content",
+    "Family",
+    "eq",
+    "x",
+    "a",
+    "b",
+    "T",
+    "F",
+    "Ref",
+    "is#",
+    "kids#",
+    "got0#",
+    "slot#",
+    "0",
+    "record",
+    "start_machine",
+    "kids0#",
+    "first#",
+    "Pending",
 ];
 
 impl MachinePart {
     /// The numbered names of [`MACHINE_NAMES`]: `Await1` for the state after
     /// the first `await`, `reply#0` for the reply to the first, `f#0` for
-    /// the first field the checker names, and `asked#0`, `want#0` and
-    /// `same#0` for a request a call builds, each to `MACHINE_LIMIT`.
+    /// the first field the checker names, `asked#0`, `want#0` and `same#0`
+    /// for a request a call builds, and for an `await` on a future the slot
+    /// `c#0`, the child's arguments `a#0` and state `s#0`, and the names the
+    /// step gives what it takes apart there, each to `MACHINE_LIMIT`.
     pub fn numbered() -> impl Iterator<Item = String> {
         (0..MACHINE_LIMIT).flat_map(|at| {
             [
@@ -468,18 +517,36 @@ impl MachinePart {
                 format!("asked#{at}"),
                 format!("want#{at}"),
                 format!("same#{at}"),
+                format!("c#{at}"),
+                format!("a#{at}"),
+                format!("s#{at}"),
+                format!("p#{at}"),
+                format!("e#{at}"),
+                format!("child#{at}"),
+                format!("n#{at}"),
+                format!("after#{at}"),
+                format!("back#{at}"),
+                format!("cslot#{at}"),
+                format!("told#{at}"),
+                format!("r#{at}"),
+                format!("fa#{at}"),
+                format!("fs#{at}"),
+                format!("first#{at}"),
+                format!("fe#{at}"),
             ]
         })
     }
 
     /// Every part, in the order of the definitions.
-    pub const ALL: [MachinePart; 9] = [
+    pub const ALL: [MachinePart; 11] = [
         MachinePart::Plain,
         MachinePart::Args,
         MachinePart::Frame,
         MachinePart::Held,
         MachinePart::State,
         MachinePart::Output,
+        MachinePart::Children,
+        MachinePart::Kids,
         MachinePart::Asks,
         MachinePart::Start,
         MachinePart::Step,
@@ -498,6 +565,8 @@ impl MachinePart {
             MachinePart::Held => "#Held",
             MachinePart::State => "#State",
             MachinePart::Output => "#Output",
+            MachinePart::Children => "#Children",
+            MachinePart::Kids => "#Kids",
             MachinePart::Asks => "#Asks",
             MachinePart::Start => "#start",
             MachinePart::Step => "#step",

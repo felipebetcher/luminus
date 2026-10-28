@@ -439,6 +439,17 @@ pub step_child = function (
     step(at, got, state = state)
 };
 
+// The first state of the machine of an async function at those arguments,
+// where a parent starts it as a child, and that it is that state: the machine
+// is a key, so its start is known where the program is built (lang.md 2.15).
+pub start_machine = function (
+    F: const Machine,
+    Later: function (kept: 0 Leaf) -> 1 Type,
+    args: F.Args,
+) -> (state: F.State(Later, args), same: Eq(state, F.start(args, Later = Later))) {
+    (state = F.start(args, Later = Later), same = .Refl)
+};
+
 // One step of the machine of an async function, as a child in its parent's
 // slot: the machine is a key, so its step is known where the program is built
 // (lang.md 2.15), and the parent gives it the driver's `Block`, `Later` and
@@ -492,14 +503,14 @@ pub Slot = type (F: Machine, Later: function (kept: 0 Leaf) -> 1 Type, args: 0 F
 
 // A call of an async function builds its future and runs nothing: the
 // arguments, and the token that says nothing ran (lang.md 2.5). `first` is the
-// arguments the future holds, found from the value. `Pending` has no bytes and
+// arguments the future holds, and `same` says so. `Pending` has no bytes and
 // is a token, so a future left on the floor is the usage error of a token
 // (LUS4001): await it or give it to a driver. On an error path it is taken
 // apart as any record is, `.Future(state = s, pending = p) = fut; .Pending =
 // p;`, which ends the future and leaves the tokens of `s` to be used.
 pub Pending = tracked type (F: Machine) { pub Pending };
 pub Future = type (F: Machine, first: 0 F.Args) {
-    pub Future(state: F.Args, pending: Pending(F)),
+    pub Future(state: F.Args, pending: Pending(F), same: Eq(state, first)),
 };
 
 // ---- Rights ----------------------------------------------------------------

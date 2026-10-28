@@ -45,6 +45,25 @@ fn refusals(run: &Run) -> Result<Vec<Refused>, Vec<String>> {
         "--format".to_string(),
         "json".to_string(),
     ];
+    // A case of more than one file names its other files from the root
+    // `case`, its own directory.
+    for input in &run.inputs {
+        let Some(dir) = input.parent() else {
+            continue;
+        };
+        let sources = std::fs::read_dir(dir)
+            .map(|files| {
+                files
+                    .filter_map(Result::ok)
+                    .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "lus"))
+                    .count()
+            })
+            .unwrap_or(0);
+        if sources > 1 && input.file_name().is_some_and(|file| file == "main.lus") {
+            args.push("--root".to_string());
+            args.push(format!("case={}", dir.to_string_lossy()));
+        }
+    }
     args.extend(
         run.inputs
             .iter()

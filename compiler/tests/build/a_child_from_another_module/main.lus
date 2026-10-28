@@ -1,0 +1,121 @@
+// A task awaits an async function of another module: the child's machine runs
+// in a slot of the parent's cell, as one of the same module's does (lang.md
+// 2.5). The call names the machine by its path.
+
+(Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(Machine, TaskCell, Instance, Handle, Task) = std.driver;
+(Duration) = std.system;
+(inline, Kept, Block) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+
+sleepers = case.sleepers;
+
+parent = async function () -> u64 {
+    count = await sleepers.naps();
+    puts(text = "the parent saw naps of the other module end");
+    count
+};
+
+// ---- The program ------------------------------------------------------------
+// The machine of an async function is a key, so a function over any of them
+// spawns it: the step at the driver's `Block` and `Later`, and the driver's
+// `hold`, which keeps a `Kept` leaf erased behind a function of `Unit`
+// (lang.md 3.8).
+
+spawn_on_inline = function (
+    F: const Machine,
+    args: 0 F.Args,
+    first: 0 F.State(Kept, args),
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    host: Host,
+    held: Objective(F.Args),
+    cell: Ref(TaskCell(function (state) { F.Output(args) }, first, F.Children(Kept, args))),
+    state: Access(cell.state.ref, .Init(first)),
+    slot: Access(cell.result.ref, .Uninit),
+    kids: F.Kids(Kept, args, cell.children.ref, first),
+    word: Access(cell.ended.ref, .Bell(count = 0, waiter = 0)),
+    fresh: Eq(F.Asks(args, first, Later = Kept), .None),
+    plain: NoMask(F.State(Kept, args)),
+    objective: Objective(F.State(Kept, args)),
+    gives: NoMask(F.Output(args)),
+    slots: NoMask(F.Children(Kept, args)),
+    holds: function (at: Ref(F.Children(Kept, args)), state: F.State(Kept, args)) -> NoMask(F.Kids(Kept, args, at, state)),
+) -> Result(
+    (
+        rt: Instance(inline, inst, thread),
+        on: Handle(inline, inst, 1),
+        root: Mask(thread, .Top),
+        may: Blocking,
+        host: Host,
+        task: Task(inline, inst, cell, function (at, state) { F.Kids(Kept, args, at, state) }),
+    ),
+    Exited,
+) {
+    driver.spawn(
+        cell,
+        rt,
+        on,
+        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, first = first),
+        D = inline,
+        Asks = function (state) { F.Asks(args, state, Later = Kept) },
+        Kids = function (at, state) { F.Kids(Kept, args, at, state) },
+        fresh = fresh,
+        plain = plain,
+        objective = objective,
+        gives = gives,
+        slots = slots,
+        holds = holds,
+    )
+};
+
+naps_in_a_parent = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    host: Host,
+) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host), Exited) {
+    .Some(value = (at = cell)) = memory.alloc(T = parent.Cell(Kept, .Args, parent.start(args = .Args, Later = Kept))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    mut cell.state = const parent.start(args = .Args, Later = Kept);
+    mut cell.ended = .Bell(count = 0, waiter = 0);
+    .Ok(value = (rt = spawned, on = handed, task = child)) =
+        spawn_on_inline(rt, on, cell, F = parent, args = .Args, first = parent.start(args = .Args, Later = Kept), fresh = .Refl) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = reaped, left = ended)) = driver.reap(at = cell, on = handed, task = child) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok = ended else { .Error { .Error(reason = exit(status = 1)) } };
+    match cell.result == 2 {
+        .Yes { puts(text = "the parent ended with what naps gave"); }
+        .No { puts(text = "the parent gave another result"); }
+    };
+    memory.free(at = cell);
+    .Ok(value = (rt = spawned, on = reaped))
+};
+
+main = function (host: Host) -> Result((host: Host), Exited) {
+    open_heap();
+    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after, on = back)) = naps_in_a_parent(rt = here, on = handle) else { .Error(reason) { .Error(reason) } };
+    driver.close(rt = after, on = back);
+    close_heap();
+    .Ok(value = { })
+};
