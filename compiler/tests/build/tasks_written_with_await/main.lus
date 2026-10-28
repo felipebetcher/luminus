@@ -69,6 +69,16 @@ race = async function () -> u64 {
     }
 };
 
+// ---- A child ----------------------------------------------------------------
+// A task that awaits naps runs naps' machine inside its own: what naps waits
+// on, it waits on, and what naps keeps across a stop, it keeps (lang.md 2.5).
+
+parent = async function () -> u64 {
+    count = await naps();
+    puts(text = "the parent saw naps end");
+    count
+};
+
 // ---- The program ------------------------------------------------------------
 // The machine of an async function is a key, so a function over any of them
 // spawns it: the step at the driver's `Block` and `Later`, and the driver's
@@ -151,6 +161,37 @@ sleep_twice = function (
     .Ok(value = (rt = spawned, on = reaped))
 };
 
+naps_in_a_parent = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    host: Host,
+) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host), Exited) {
+    .Some(value = (at = cell)) = memory.alloc(T = parent.Cell(Kept, .Args, parent.start(args = .Args, Later = Kept))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    mut cell.state = const parent.start(args = .Args, Later = Kept);
+    mut cell.ended = .Bell(count = 0, waiter = 0);
+    .Ok(value = (rt = spawned, on = handed, task = child)) =
+        spawn_on_inline(rt, on, cell, F = parent, args = .Args, first = parent.start(args = .Args, Later = Kept), fresh = .Refl) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = reaped, left = ended)) = driver.reap(at = cell, on = handed, task = child) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok = ended else { .Error { .Error(reason = exit(status = 1)) } };
+    match cell.result == 2 {
+        .Yes { puts(text = "the parent ended with what naps gave"); }
+        .No { puts(text = "the parent gave another result"); }
+    };
+    memory.free(at = cell);
+    .Ok(value = (rt = spawned, on = reaped))
+};
+
 race_two = function (
     inst: Name,
     thread: ThreadId,
@@ -189,11 +230,12 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     };
     .Ok(value = (rt = once, on = first)) = sleep_twice(rt = here, on = handle) else { .Error(reason) { .Error(reason) } };
     .Ok(value = (rt = twice, on = second)) = race_two(rt = once, on = first) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = (rt = thrice, on = third)) = naps_in_a_parent(rt = twice, on = second) else { .Error(reason) { .Error(reason) } };
     // A second handle cuts the right in halves; the two merge back to the
     // whole, which `close` asks.
-    (on = one, more = other) = driver.share(on = second);
+    (on = one, more = other) = driver.share(on = third);
     (on = whole) = driver.merge(on = one, more = other);
-    driver.close(rt = twice, on = whole);
+    driver.close(rt = thrice, on = whole);
     close_heap();
     .Ok(value = { })
 };

@@ -68,6 +68,9 @@ pub enum Part {
 /// of one part to the next.
 #[derive(Default)]
 pub struct Machine<'s> {
+    /// The body with each `await` of another async function of the module
+    /// written as that function's body, and its `async` node there.
+    expanded: Option<(&'s Ast, ExprId)>,
     /// The tree of `name#plain`, once built.
     plain: Option<Built<'s>>,
     /// The tree of the other parts, built once from what the plain function
@@ -199,37 +202,32 @@ pub fn prepare<'s>(
     if !ctx.machines().contains_key(&key) {
         ctx.machines_mut().insert(key, Machine::default());
     }
-    let number = u32::try_from(index).unwrap_or(u32::MAX / 4);
-    let built = match part {
-        Part::Of(MachinePart::Plain) => {
-            if ctx
-                .machines()
-                .get(&key)
-                .is_none_or(|known| known.plain.is_none())
-            {
-                let made = build_plain(ctx, function, number.saturating_mul(2).saturating_add(1))?;
-                if let Some(known) = ctx.machines_mut().get_mut(&key) {
-                    known.plain = Some(made);
-                }
-            }
-            plain_of(ctx, key)
+    let number = u32::try_from(index)
+        .unwrap_or(u32::MAX / 4)
+        .saturating_mul(3);
+    if ctx
+        .machines()
+        .get(&key)
+        .is_none_or(|known| known.expanded.is_none())
+    {
+        let made = expand(ctx, function)?;
+        if let Some(known) = ctx.machines_mut().get_mut(&key) {
+            known.expanded = Some(made);
         }
-        _ => {
-            if ctx
-                .machines()
-                .get(&key)
-                .is_none_or(|known| known.parts.is_none())
-            {
-                let number = number.saturating_mul(2).saturating_add(2);
-                let made = build_parts(ctx, key, function, number)?;
-                if let Some(known) = ctx.machines_mut().get_mut(&key) {
-                    known.parts = Some(made);
-                }
-            }
-            parts_of(ctx, key)
-        }
+    }
+    let Some((src, root)) = ctx.machines().get(&key).and_then(|known| known.expanded) else {
+        return Err(never(
+            ctx,
+            function,
+            "an async function that was not expanded",
+        ));
     };
-    let Some((tree, number, defs)) = built else {
+    // The nodes the parts are built from are those of the expanded tree, and
+    // an error is placed where they stand.
+    ctx.set_lowered(Some((src, number.saturating_add(1), root)));
+    let built = build_part(ctx, key, function, (src, root), part, number);
+    ctx.set_lowered(None);
+    let Some((tree, number, defs)) = built? else {
         return Err(never(
             ctx,
             function,
@@ -244,6 +242,47 @@ pub fn prepare<'s>(
             "a part of an async function with no definition",
         )),
     }
+}
+
+/// The tree of a part, built when it is first asked for: the plain
+/// function's, or the other parts' once the plain function is checked.
+#[allow(clippy::type_complexity)]
+fn build_part<'s>(
+    ctx: &mut Ctx<'s>,
+    key: (ModuleId, ExprId),
+    function: ExprId,
+    (src, root): (&'s Ast, ExprId),
+    part: Part,
+    number: u32,
+) -> Elab<Option<(&'s Ast, u32, BTreeMap<Part, (Option<ExprId>, ExprId)>)>> {
+    Ok(match part {
+        Part::Of(MachinePart::Plain) => {
+            if ctx
+                .machines()
+                .get(&key)
+                .is_none_or(|known| known.plain.is_none())
+            {
+                let made = build_plain(ctx, function, (src, root), number.saturating_add(2))?;
+                if let Some(known) = ctx.machines_mut().get_mut(&key) {
+                    known.plain = Some(made);
+                }
+            }
+            plain_of(ctx, key)
+        }
+        _ => {
+            if ctx
+                .machines()
+                .get(&key)
+                .is_none_or(|known| known.parts.is_none())
+            {
+                let made = build_parts(ctx, key, function, (src, root), number.saturating_add(3))?;
+                if let Some(known) = ctx.machines_mut().get_mut(&key) {
+                    known.parts = Some(made);
+                }
+            }
+            parts_of(ctx, key)
+        }
+    })
 }
 
 /// The tree of the plain function of a machine, with its number and its
@@ -575,6 +614,16 @@ struct Gen<'a> {
     /// The name of the async function, which stands for a name that was not
     /// interned.
     fallback: Symbol,
+    /// While a body is expanded: the async functions of the module by name,
+    /// those whose bodies are being written, and why a copy stopped.
+    expand: Option<Expand>,
+}
+
+/// What the expansion of a body knows.
+struct Expand {
+    asyncs: BTreeMap<Symbol, ExprId>,
+    stack: Vec<ExprId>,
+    trouble: Option<(ExprId, String)>,
 }
 
 /// Where a copy found an `await` it cannot write in that tree.
@@ -595,6 +644,7 @@ impl<'a> Gen<'a> {
             plain: None,
             cores: Vec::new(),
             fallback,
+            expand: None,
         }
     }
 
@@ -888,6 +938,11 @@ impl<'a> Gen<'a> {
             Expr::Const(inner) => Expr::Const(self.copy_expr(inner)?),
             Expr::Deref(inner) => Expr::Deref(self.copy_expr(inner)?),
             Expr::AddressOf(inner) => Expr::AddressOf(self.copy_expr(inner)?),
+            Expr::Async(inner) if self.expand.is_some() => Expr::Async(self.copy_expr(inner)?),
+            Expr::Await(inner) if self.expand.is_some() => match self.awaited(inner) {
+                Some(child) => return self.inline(id, inner, child),
+                None => Expr::Await(self.copy_expr(inner)?),
+            },
             Expr::Async(_) | Expr::Await(_) => return Err(Misplaced(id)),
             Expr::Path { base, field } => Expr::Path {
                 base: self.copy_expr(base)?,
@@ -992,6 +1047,236 @@ impl<'a> Gen<'a> {
         Ok(self.out.add_expr(expr, span))
     }
 
+    /// The async function of the module an `await` calls, where it calls one
+    /// by its name.
+    fn awaited(&self, inner: ExprId) -> Option<ExprId> {
+        let expand = self.expand.as_ref()?;
+        let Expr::Call { head, .. } = *self.src.expr(inner) else {
+            return None;
+        };
+        let Expr::Name(name) = *self.src.expr(head) else {
+            return None;
+        };
+        expand.asyncs.get(&name.sym).copied()
+    }
+
+    /// Statements of a block copied into `out`, and its tail, where an
+    /// `await` of another async function that is the value of a statement or
+    /// the tail is written as that function's statements, spliced in, and
+    /// its tail: so the tokens it gives back are in this block's scope, as
+    /// any call's are, and the step reads the same code (`lang.md` 2.7).
+    fn splice_stmts(
+        &mut self,
+        list: &[StmtId],
+        tail: Option<ExprId>,
+        out: &mut Vec<StmtId>,
+    ) -> Result<Option<ExprId>, Misplaced> {
+        for stmt in list {
+            let spliced = match *self.src.stmt(*stmt) {
+                Stmt::Let {
+                    pat,
+                    ty,
+                    value,
+                    exits,
+                } => match *self.src.expr(value) {
+                    Expr::Await(inner) => match self.awaited(inner) {
+                        Some(child) => {
+                            let value = self.inline_into(value, inner, child, out)?;
+                            let pat = self.copy_pat(pat)?;
+                            // The value is the child's tail, read at the
+                            // child's result type where none is written.
+                            let ty = match ty {
+                                Some(ty) => Some(self.copy_expr(ty)?),
+                                None => self.result_of(child)?,
+                            };
+                            let exits = exits.map(|exits| self.copy_branches(exits)).transpose()?;
+                            let span = self.src.stmt_span(*stmt);
+                            out.push(self.out.add_stmt(
+                                Stmt::Let {
+                                    pat,
+                                    ty,
+                                    value,
+                                    exits,
+                                },
+                                span,
+                            ));
+                            true
+                        }
+                        None => false,
+                    },
+                    _ => false,
+                },
+                Stmt::Expr(value) => match *self.src.expr(value) {
+                    Expr::Await(inner) => match self.awaited(inner) {
+                        Some(child) => {
+                            let value = self.inline_into(value, inner, child, out)?;
+                            out.push(self.expr_stmt(value));
+                            true
+                        }
+                        None => false,
+                    },
+                    _ => false,
+                },
+                _ => false,
+            };
+            if !spliced {
+                out.push(self.copy_stmt(*stmt)?);
+            }
+        }
+        match tail {
+            Some(tail) => match *self.src.expr(tail) {
+                Expr::Await(inner) => match self.awaited(inner) {
+                    Some(child) => Ok(Some(self.inline_into(tail, inner, child, out)?)),
+                    None => Ok(Some(self.copy_expr(tail)?)),
+                },
+                _ => Ok(Some(self.copy_expr(tail)?)),
+            },
+            None => Ok(None),
+        }
+    }
+
+    /// The result type of an async function of the module, copied.
+    fn result_of(&mut self, child: ExprId) -> Result<Option<ExprId>, Misplaced> {
+        let result = match *self.src.expr(child) {
+            Expr::Async(inner) => match *self.src.expr(inner) {
+                Expr::Function(id) => self.src.function(id).and_then(|data| data.result),
+                _ => None,
+            },
+            _ => None,
+        };
+        self.copy_opt(result)
+    }
+
+    /// `await child(args)` written into `out` as the child's statements: each
+    /// parameter bound to its argument, then the body's statements; the
+    /// value is the body's tail. See [`Gen::inline`].
+    fn inline_into(
+        &mut self,
+        node: ExprId,
+        call: ExprId,
+        child: ExprId,
+        out: &mut Vec<StmtId>,
+    ) -> Result<ExprId, Misplaced> {
+        let block = self.inline(node, call, child)?;
+        // `inline` built `{ params; { body } }`: its statements are spliced,
+        // and so are the body's, whose tail is the value.
+        let Expr::Block { stmts, tail } = *self.out.tree().expr(block) else {
+            return Err(Misplaced(node));
+        };
+        out.extend_from_slice(self.out.tree().stmt_list(stmts));
+        let Some(body) = tail else {
+            return Err(Misplaced(node));
+        };
+        let Expr::Block { stmts, tail } = *self.out.tree().expr(body) else {
+            return Ok(body);
+        };
+        out.extend_from_slice(self.out.tree().stmt_list(stmts));
+        Ok(tail.unwrap_or_else(|| {
+            let none = self.out.add_stmt_list(&[]);
+            self.out.add_expr(
+                Expr::Block {
+                    stmts: none,
+                    tail: None,
+                },
+                self.span,
+            )
+        }))
+    }
+
+    /// `await child(args)` written as the child's body: a block that binds
+    /// each parameter to its argument, then the body, whose value is the
+    /// value of the `await`. The child's machine runs inside this one: its
+    /// stops are stops of this one, what it keeps across them is kept by
+    /// this one, and what it waits on this one waits on (`lang.md` 2.5). Its
+    /// names end with the block; one that a name in scope here takes is a
+    /// binding of a name already in scope, as anywhere (LUS2032).
+    fn inline(&mut self, node: ExprId, call: ExprId, child: ExprId) -> Result<ExprId, Misplaced> {
+        let stop = |this: &mut Self, why: String| {
+            if let Some(expand) = this.expand.as_mut() {
+                expand.trouble = Some((node, why));
+            }
+            Err(Misplaced(node))
+        };
+        if self
+            .expand
+            .as_ref()
+            .is_some_and(|expand| expand.stack.contains(&child))
+        {
+            return stop(
+                self,
+                "an async function awaits itself through this `await`: recursion is a `loop`, or a task with a cell of its own".to_string(),
+            );
+        }
+        let data = match *self.src.expr(child) {
+            Expr::Async(inner) => match *self.src.expr(inner) {
+                Expr::Function(id) => self.src.function(id).copied(),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(FunctionData {
+            params,
+            body: Some(body),
+            ..
+        }) = data
+        else {
+            return stop(self, "an awaited async function has a body".to_string());
+        };
+        let Expr::Call { args, .. } = *self.src.expr(call) else {
+            return Err(Misplaced(node));
+        };
+        let args: Vec<Arg> = self.src.args(args).to_vec();
+        let binders: Vec<Binder> = self.src.binders(params).to_vec();
+        let mut taken = vec![false; args.len()];
+        let mut stmts = Vec::with_capacity(binders.len());
+        for binder in &binders {
+            let found = args.iter().enumerate().find(|(at, arg)| {
+                !taken[*at]
+                    && match arg.name {
+                        Some(name) => name.sym == binder.name.sym,
+                        None => matches!(*self.src.expr(arg.value), Expr::Name(name) if name.sym == binder.name.sym),
+                    }
+            });
+            let Some((at, arg)) = found else {
+                let text = self.interner.get(binder.name.sym).to_string();
+                return stop(
+                    self,
+                    format!(
+                        "an awaited async function is given each parameter by name: `{text}` is not given"
+                    ),
+                );
+            };
+            taken[at] = true;
+            let value = self.copy_expr(arg.value)?;
+            let ty = self.copy_expr(binder.ty)?;
+            let pat = self.out.add_pat(Pat::Name(binder.name), binder.name.span);
+            stmts.push(self.let_stmt(pat, Some(ty), value, None));
+        }
+        if taken.iter().any(|taken| !taken) {
+            return stop(
+                self,
+                "an argument names no parameter of the awaited async function".to_string(),
+            );
+        }
+        if let Some(expand) = self.expand.as_mut() {
+            expand.stack.push(child);
+        }
+        let body = self.copy_expr(body);
+        if let Some(expand) = self.expand.as_mut() {
+            expand.stack.pop();
+        }
+        let body = body?;
+        let span = self.src.expr_span(node);
+        let stmts = self.out.add_stmt_list(&stmts);
+        Ok(self.out.add_expr(
+            Expr::Block {
+                stmts,
+                tail: Some(body),
+            },
+            span,
+        ))
+    }
+
     fn copy_opt(&mut self, id: Option<ExprId>) -> Result<Option<ExprId>, Misplaced> {
         id.map(|id| self.copy_expr(id)).transpose()
     }
@@ -1007,6 +1292,11 @@ impl<'a> Gen<'a> {
         let span = self.src.expr_span(id);
         let list: Vec<StmtId> = self.src.stmt_list(stmts).to_vec();
         let mut out = Vec::with_capacity(list.len());
+        if self.expand.is_some() {
+            let tail = self.splice_stmts(&list, tail, &mut out)?;
+            let stmts = self.out.add_stmt_list(&out);
+            return Ok(self.out.add_expr(Expr::Block { stmts, tail }, span));
+        }
         for stmt in list {
             if self.plain.is_some() {
                 match *self.src.stmt(stmt) {
@@ -1332,6 +1622,59 @@ fn function_of(ctx: &Ctx, src: &Ast, function: ExprId) -> Elab<(FunctionData, Ex
     Ok((data, body, result))
 }
 
+/// The async function `function` of the module, with each `await` of
+/// another async function of the module written as that function's body
+/// ([`Gen::inline`]), in a tree of its own, and its `async` node there.
+///
+/// # Cost
+///
+/// Copies the body once, and each awaited body once for each `await` of it,
+/// through every level of awaits.
+///
+/// # Called by
+///
+/// [`prepare`].
+fn expand<'s>(ctx: &Ctx<'s>, function: ExprId) -> Elab<(&'s Ast, ExprId)> {
+    let Some(src) = ctx.module_ast() else {
+        return Err(never(ctx, function, "an async function in no module"));
+    };
+    let mut asyncs = BTreeMap::new();
+    for stmt in src.stmt_list(src.top) {
+        if let Stmt::Def {
+            name,
+            value: Some(value),
+            ..
+        } = *src.stmt(*stmt)
+            && matches!(src.expr(value), Expr::Async(_))
+        {
+            asyncs.insert(name.sym, value);
+        }
+    }
+    let fallback = item_sym(ctx, function)
+        .ok_or_else(|| never(ctx, function, "an async function with no name"))?;
+    let mut tree = Gen::new(
+        src,
+        &ctx.session().interner,
+        src.expr_span(function),
+        fallback,
+    );
+    tree.expand = Some(Expand {
+        asyncs,
+        stack: vec![function],
+        trouble: None,
+    });
+    match tree.copy_expr(function) {
+        Ok(root) => {
+            let (tree, _) = tree.finish(&[]);
+            Ok((tree, root))
+        }
+        Err(Misplaced(at)) => match tree.expand.and_then(|expand| expand.trouble) {
+            Some((at, why)) => Err(not_here(ctx, ctx.expr_loc(at), &why)),
+            None => Err(misplaced(ctx, at)),
+        },
+    }
+}
+
 /// The `await`s of a body, in the order of the source.
 fn awaits_of(src: &Ast, body: ExprId) -> Vec<ExprId> {
     let mut found = Vec::new();
@@ -1407,16 +1750,18 @@ fn may_type(tree: &mut Gen) -> ExprId {
 /// `Later` and `Block`, the parameters, a function that answers a request,
 /// and what the driver gives a step. Its result is what it gives back to the
 /// driver and the result of the body.
-fn build_plain<'s>(ctx: &mut Ctx<'s>, function: ExprId, number: u32) -> Elab<Built<'s>> {
-    let Some(src) = ctx.module_ast() else {
-        return Err(never(ctx, function, "an async function in no module"));
-    };
-    let (data, body, result) = function_of(ctx, src, function)?;
+fn build_plain<'s>(
+    ctx: &mut Ctx<'s>,
+    function: ExprId,
+    (src, root): (&'s Ast, ExprId),
+    number: u32,
+) -> Elab<Built<'s>> {
+    let (data, body, result) = function_of(ctx, src, root)?;
     let awaits = awaits_of(src, body);
     if awaits.len() > MACHINE_LIMIT {
         return Err(not_here(
             ctx,
-            ctx.expr_loc(function),
+            ctx.expr_loc(root),
             "an async function stops at 256 `await`s at most",
         ));
     }
@@ -1427,7 +1772,7 @@ fn build_plain<'s>(ctx: &mut Ctx<'s>, function: ExprId, number: u32) -> Elab<Bui
     let interner = &ctx.session().interner;
     let fallback = item_sym(ctx, function)
         .ok_or_else(|| never(ctx, function, "an async function with no name"))?;
-    let mut tree = Gen::new(src, interner, src.expr_span(function), fallback);
+    let mut tree = Gen::new(src, interner, src.expr_span(root), fallback);
     let numbers = awaits
         .iter()
         .enumerate()
@@ -1576,6 +1921,9 @@ enum Shape {
     Await(ExprId, Binding),
     /// It is a `match` with an `await` in a branch.
     Match(Option<(PatId, Option<ExprId>)>, ExprId, Range<Branch>),
+    /// It is a block with an `await` in it: the body of an awaited async
+    /// function, written in.
+    Block(Option<(PatId, Option<ExprId>)>, ExprId),
     /// It holds one where no state can stand.
     Misplaced(ExprId),
 }
@@ -1662,12 +2010,10 @@ fn build_parts<'s>(
     ctx: &mut Ctx<'s>,
     key: (ModuleId, ExprId),
     function: ExprId,
+    (src, root): (&'s Ast, ExprId),
     number: u32,
 ) -> Elab<Built<'s>> {
-    let Some(src) = ctx.module_ast() else {
-        return Err(never(ctx, function, "an async function in no module"));
-    };
-    let (data, body, result) = function_of(ctx, src, function)?;
+    let (data, body, result) = function_of(ctx, src, root)?;
     let awaits = awaits_of(src, body);
     let seen: BTreeMap<usize, Seen> = ctx
         .machines()
@@ -1717,7 +2063,7 @@ fn build_parts<'s>(
     let interner = &ctx.session().interner;
     let fallback = item_sym(ctx, function)
         .ok_or_else(|| never(ctx, function, "an async function with no name"))?;
-    let mut tree = Gen::new(src, interner, src.expr_span(function), fallback);
+    let mut tree = Gen::new(src, interner, src.expr_span(root), fallback);
     let name_text = item_name(ctx, function);
     let data_params: Vec<Binder> = src.binders(data.params).to_vec();
     let mut lowering = Lowering {
@@ -2031,6 +2377,16 @@ impl Lowering<'_, '_, '_, '_> {
                     frames.extend(rest.iter().cloned());
                     return self.cut_match(scrutinee, branches, &Rc::new(frames));
                 }
+                Shape::Block(bind, block) => {
+                    let mut frames = vec![Frame {
+                        bind,
+                        stmts: after,
+                        tail: source_tail,
+                    }];
+                    frames.extend(rest.iter().cloned());
+                    let (inner, inner_tail) = block_parts(self.tree.src, block);
+                    return self.lower(&inner, inner_tail.map(Val::Source), &Rc::new(frames), out);
+                }
                 Shape::Misplaced(node) => return Err(misplaced(self.ctx, node)),
             }
         }
@@ -2055,6 +2411,10 @@ impl Lowering<'_, '_, '_, '_> {
                         .is_none() =>
                     {
                         self.cut_match(scrutinee, branches, rest)
+                    }
+                    Expr::Block { .. } => {
+                        let (inner, inner_tail) = block_parts(self.tree.src, id);
+                        self.lower(&inner, inner_tail.map(Val::Source), rest, out)
                     }
                     _ => Err(misplaced(
                         self.ctx,
@@ -2215,6 +2575,11 @@ fn misplaced_await(src: &Ast, block: ExprId) -> Option<ExprId> {
                     }
                 }
             }
+            Shape::Block(_, block) => {
+                if let Some(at) = misplaced_await(src, block) {
+                    return Some(at);
+                }
+            }
             Shape::Misplaced(at) => return Some(at),
         }
     }
@@ -2228,6 +2593,7 @@ fn misplaced_await(src: &Ast, block: ExprId) -> Option<ExprId> {
             .branches(branches)
             .iter()
             .find_map(|branch| misplaced_await(src, branch.body)),
+        Expr::Block { .. } => misplaced_await(src, tail),
         _ => first_await(src, NodeId::Expr(tail)),
     }
 }
@@ -2279,6 +2645,7 @@ fn shape(src: &Ast, stmt: StmtId) -> Shape {
             } if exits.is_none() && first_await(src, NodeId::Expr(scrutinee)).is_none() => {
                 Shape::Match(Some((pat, ty)), scrutinee, branches)
             }
+            Expr::Block { .. } if exits.is_none() => Shape::Block(Some((pat, ty)), value),
             _ => Shape::Misplaced(first),
         },
         Stmt::Expr(value) => match *src.expr(value) {
@@ -2291,6 +2658,7 @@ fn shape(src: &Ast, stmt: StmtId) -> Shape {
             } if first_await(src, NodeId::Expr(scrutinee)).is_none() => {
                 Shape::Match(None, scrutinee, branches)
             }
+            Expr::Block { .. } => Shape::Block(None, value),
             _ => Shape::Misplaced(first),
         },
         _ => Shape::Misplaced(first),
