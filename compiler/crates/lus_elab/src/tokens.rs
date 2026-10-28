@@ -46,7 +46,7 @@ use crate::ctx::{By, Ctx, LocalKind, Position, TokenUse};
 use crate::error::{Elab, ElabError};
 use crate::hypotheses::line_of;
 
-mod scope;
+pub(crate) mod scope;
 
 use scope::Wanted;
 pub(crate) use scope::{
@@ -2381,7 +2381,7 @@ fn answers(
 
 /// The former a type has at its head, for the two kinds a declaration
 /// names.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub(crate) enum Former {
     /// A type with constructors.
     Type(TypeConId),

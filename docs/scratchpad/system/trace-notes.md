@@ -582,6 +582,41 @@ conv.rs), `lus_elab` (ctx.rs, unify.rs, unify/rename.rs, holes.rs, call.rs,
 tokens.rs, measure_search.rs, matching.rs, error.rs), `lus_decide`
 (closed.rs).
 
+## The token search by an index
+
+Counted with counters not kept, at exact 200 and 1200: 1261 and 5261 reads
+of the scope, which went over 167061 and 5774061 locals and 81441 and
+2883441 uses: every request read every local from the start of the body,
+and rebuilt the table of uses by local (`Uses::noted`).
+
+`tokens::scope::Index`, kept in `Ctx`: the places of the locals that hold
+a token not used, by the former of each token, and apart the places of
+the values a fact of a former may stand in; and the uses by local. A local
+is read into it when a read first meets it (a kept read, as before); a
+place whose tokens are all used leaves the part of the tokens; a
+truncation cuts it; an edit in place reads the local again. A local whose
+read stood on an unknown or a definition is in `volatile` and read at every
+request. Where the scope goes back (a rewind, `enter_scope`, a new
+definition) or a use is taken back (`take_token_uses`, the cut of uses in
+`truncate_locals`), the index is made again on the next read: those are
+constant in the length of a body (65 rewinds, 236 entries, 604 takes at
+both sizes). Under `tried`, each indexed read is checked against a read of
+every local. A read for an error still goes over every local.
+
+After: places read 1350 at exact 200 and 5350 at 1200 (about one per
+read). In push the token places grow with the pushes (16968 at 50, 43718 at
+100): the tokens push leaves in scope, or read as volatile.
+
+| body       | instructions | peak MB | before (instructions) |
+|------------|-------------:|--------:|------:|
+| push 25    | 11.14e9 | 104 | 11.13e9 |
+| push 50    | 13.25e9 | 159 | 13.34e9 |
+| push 100   | 21.75e9 | 451 | 21.80e9 |
+| push 200   | stopped: memory over 1 GB | | |
+| exact 200  | 1.96e9  | 50  | 2.02e9 |
+| exact 1200 | 10.00e9 | 541 | 12.98e9 |
+| count 200  | 1.43e9  | 39  | 1.47e9 |
+| count 1200 | 15.89e9 | 529 | 17.88e9 |
 ## The metas by reference: what was built
 
 A meta refers to its scope instead of copying it.
