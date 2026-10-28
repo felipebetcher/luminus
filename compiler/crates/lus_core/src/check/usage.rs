@@ -65,7 +65,9 @@ use super::action::{binds_a_new_value, call_in_erased};
 use super::atomic::{self, Binder, Call, Function, FunctionAt, Runs, Seen, Taken, is_opened};
 use super::chosen::{chosen, holds_chosen, in_the_program, on_no_definition};
 use super::count::{Count, How, Limit, Tree, Uses, class_times, held_in};
-use super::ends::{global_may_not_end, holds_may_not_end, runtime_may_not_end_at, term_may_not_end_at};
+use super::ends::{
+    global_may_not_end, holds_may_not_end, runtime_may_not_end_at, term_may_not_end_at,
+};
 use super::erased::is_zero_function;
 use super::tokens::{form_type, is_frame};
 use super::typing::{Locals, class_at, enter_branch_at, field_type_at, held_at, leave_branch};
@@ -863,6 +865,17 @@ impl<'a> Walk<'a> {
                     self.count(at, scale, rec)?;
                 }
             },
+            // A view is the address it views; the access that states what
+            // the cell holds is only mentioned (`lang.md` 2.10).
+            Form::View(at, access) => {
+                self.erased_position(access, rec)?;
+                match self.tracked {
+                    true => self.erased_position(at, rec)?,
+                    false => {
+                        self.count(at, scale, rec)?;
+                    }
+                }
+            }
             Form::End(frame, access) => {
                 self.see_cell(term, origin, Class::One, atomic::FRAME);
                 self.no_code_here(origin);

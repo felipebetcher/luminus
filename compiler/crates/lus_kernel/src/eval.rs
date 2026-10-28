@@ -641,6 +641,8 @@ fn eval_form<S: Terms>(
         Form::Field(record, field, _) => {
             Value::new(ValueKind::FieldAt(eval(kernel, env, record)?, field))
         }
+        // A view is the address it views (`lang.md` 2.10).
+        Form::View(place, _) => eval(kernel, env, place)?,
         Form::Bytes(id) => Value::new(ValueKind::Bytes(id)),
         Form::Frozen(id) => Value::new(ValueKind::FrozenStr(id)),
         Form::ConstantRef(id) => Value::new(ValueKind::ConstantAt(id)),

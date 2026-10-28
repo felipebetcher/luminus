@@ -1224,14 +1224,18 @@ Region = heap) { ... }`, `Pool` is `Pool(heap)`.
   buf)` where a `Vec(T = T)` is expected builds the `Vec` and packs it.
 - The cut of an access to a cell of a some-type goes through to the fields
   of its value: the parameters left out are erased and are no cell (section
-  2.10).
+  2.10). Where the access states the content, a field whose type names them
+  is cut at the parameters it states.
 - A parameter left out is reached by its name: `held.items`. So a `type`
   whose parameter and field share a name is an error at its declaration,
   and an index is a parameter there (LUS2037, section 2.4).
 
 A `Ref` is written over a some-type, `Ref(Vec(T = u64))`: the parameters
 left out are erased and are no part of what the address points to (section
-2.10).
+2.10). Where an access to the cell, or the shell of its cut, states that it
+holds `.Init(value)`, the address is also a `Ref` of the full type at the
+parameters `value` packs, and is given where that type is asked: the address
+of the value at those parameters (section 2.10).
 
 **Lambdas.** A lambda's parameter list is positional (section 2.5). It lists
 the binders a call writes, the named ones of a counted callee or the
@@ -2424,6 +2428,7 @@ end, and the end is below `2^64`.
 | `slice` | It owes `Le(add(nat(from), nat(count)), n)`, so the range lies inside the array. A range of no cell at the end of the array has the number of that end, which is below `2^64` and above zero |
 | `retype`, and `bytes_of` and `value_at`, which are it | The same number, and `retype` owes `Le(size(U), size(T))`: the cell at the new type is no larger |
 | a cast between equal types (section 3.4) | The same number, and equal types have one size: a cast goes between `Ref(A)` and `Ref(B)` only with a proof that `A` is `B` |
+| the view of the address of a cell of a some-type at the parameters an access states (below) | The same number: the parameters left out are no cell, and the layout is the same at every value of them (section 5) |
 | a read of a cell that holds a `Ref(T)` | The word is a `Ref(T)` that was made before |
 | `from_exposed` | It gives back `at: Ref(T)`, the address of an access it takes, and `placed` holds of that address at `T` |
 | `from_bytes`, and a read of a cell whose access came from an access to bytes by `as_value`: a `Ref` in a union, in a buffer, in a record copied by its bytes | `Valid` at `Ref(T)` owes the bound: the pieces are those of a `Ref(U)`, the address is not null, and a cell of `T` there ends below `2^64` (section 3.5) |
@@ -2749,6 +2754,28 @@ checker does both, where a field or the whole is asked (section 4.6):
   cell. A tuple type with no field `self` is a record like any other: a cell
   of `(k: 0 u64, v: Point)` is cut into the cell of `v` and a shell that
   holds `k`.
+- A field whose type mentions erased fields only, parameters left out of the
+  type of the record or fields of class `0`, is at the values that the
+  access to the record states, where it states them. With the access
+  `Access(at, .Init(v))`, or the shell its cut left, `Shell(at, .Init(v))`,
+  the address of the field and its cell have the type of the field at the
+  values `v` has there, and no some-type: the shell keeps those fields at
+  those values until the mend, and the mend takes the cells at those types
+  whatever content it gives. The value of a some-type is such a field, and
+  its address is the address of the cell, since the parameters left out are
+  no cell: with `Access(at.slot.ref, .Init(value))` and `value:
+  TaskCell(Out, first)`, `at.slot.ref` is a `Ref(TaskCell(Out, first))`
+  where that type is asked, and `at.slot.result.ref` is a `Ref(Out(first))`.
+  A function written over the exact parameters takes the cell with no copy.
+  Without an access or a shell that states the content, the fields are left
+  out, as above.
+- The view is good only while an access says so. Each use of the address
+  asks an access at the type the view states. When the cells are emptied and
+  mended into the access to the whole cell, its content `.Uninit`, that
+  access is at the some-type: no access at the full type is left, and a use
+  of the address viewed is refused (LUS4018). A view costs nothing: an erased
+  field has no cell, and the layout of a type is the same at every value of
+  its erased parameters (section 5), so the two addresses are one number.
 - `Shell(at, content, part)` is what is left of the access to the record at
   `at` when its fields are taken: its erased fields and its padding. `content`
   is the content the record had where it was cut. It is a token of
@@ -5959,6 +5986,13 @@ type is written nowhere.
 
 How the type of a token in scope is compared with the type a request asks is
 section 4.6: there the address is compared, and the rest is found.
+
+`Ref(S)` of a some-type `S` against `Ref(F(p))` of its full type is no cast:
+`F(p)` is no argument of `Ref(S)`, and no equation stands between them. Where
+an access to the cell or the shell of its cut states `.Init(value)` and `p`
+are the parameters `value` packs, the address is viewed at `F(p)` instead
+(section 2.10). Where no token states the content, it is the ordinary
+mismatch.
 
 ### 3.5 `Valid`
 

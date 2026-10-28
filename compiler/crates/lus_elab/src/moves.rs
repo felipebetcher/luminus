@@ -1117,7 +1117,7 @@ fn cut(
         labels.push(format!("the shell of {place}"));
     }
     match (
-        pieces_of(ctx, made, parts, record.content.as_ref())?,
+        pieces_of(ctx, made, parts, record.content.as_ref(), None)?,
         &record.content,
     ) {
         (Ok(pieces), _) => labels.extend(
@@ -1204,12 +1204,15 @@ fn holds_no_part(
 /// why it is not cut: of an access holding `content`, or of a `Device`
 /// where `content` is `None`. A `Device` gives the `Device` of the cell of
 /// each field in the program and nothing else, and a record with none is
-/// not cut: `made` fails.
+/// not cut: `made` fails. `stated` is the content of the shell of a mend,
+/// which states the erased entries the cells are typed at (`lang.md` 2.10);
+/// `None` reads them off `content`.
 fn pieces_of(
     ctx: &mut Ctx,
     made: &Move,
     (cell, at, part): (&Value, &Value, &Value),
     content: Option<&Value>,
+    stated: Option<&Value>,
 ) -> Elab<Result<Vec<CutPiece>, Refused>> {
     let taken = match content {
         Some(_) => Taken::Access,
@@ -1229,6 +1232,7 @@ fn pieces_of(
             levels,
             &mut locals,
             &whole,
+            stated,
             0,
         )?);
     }
@@ -1527,7 +1531,10 @@ fn mend(
         }
         target = Some(content);
     }
-    let pieces = match pieces_of(ctx, made, record, target.as_ref())? {
+    // The shell states the erased entries the cells are typed at (`lang.md`
+    // 2.10), whatever the content mended to.
+    let stated = shell.as_ref().map(|(_, held)| held.clone());
+    let pieces = match pieces_of(ctx, made, record, target.as_ref(), stated.as_ref())? {
         Ok(pieces) => pieces,
         Err(_) => return Err(made.error()),
     };
@@ -1636,7 +1643,7 @@ fn mended_content(
         return Err(another_content(ctx, made, place, part));
     }
     let as_cut = !others
-        && match pieces_of(ctx, made, record, Some(held))? {
+        && match pieces_of(ctx, made, record, Some(held), Some(held))? {
             Ok(pieces) => holds_every_piece(ctx, made, &pieces, place)?,
             Err(_) => false,
         };
@@ -1651,7 +1658,7 @@ fn mended_content(
         .ctor(Known::PreludeContentCtorUninit)
         .map(|uninit| Value::Ctor(uninit, std::rc::Rc::from(vec![cell.clone()])))
         .ok_or(ElabError::Core(CoreError::BadId))?;
-    let cells = match pieces_of(ctx, made, record, Some(&empty))? {
+    let cells = match pieces_of(ctx, made, record, Some(&empty), Some(held))? {
         Ok(cells) => cells,
         Err(_) => return Err(made.error()),
     };

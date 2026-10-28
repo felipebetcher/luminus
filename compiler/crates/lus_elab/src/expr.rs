@@ -515,6 +515,11 @@ pub fn check_against(
             return crate::content::contents_term(ctx, &elem, term, origin);
         }
     }
+    // An address of a cell of a some-type where the full type is asked is
+    // viewed at the parameters an access to it states (`lang.md` 2.10, 3.4).
+    if let Some(viewed) = crate::memory::view(ctx, term, found, expected, origin)? {
+        return Ok(viewed);
+    }
     let failed = match ctx.unify(origin, found, expected) {
         // The equation holds, or it waits on an unknown. One that waits may
         // still turn out to be a cast, so it is put off with the equation it

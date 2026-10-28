@@ -1,0 +1,32 @@
+error[LUS2002]: cannot infer: cannot infer `full`; write `full = ...`
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:27:21
+   |
+27 |     (got = again) = memory.read(at = child.state.ref);   //~ ERROR LUS2002
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = type: Full(Uninit)
+   = unknown: ?37
+   = binder: full
+   = write: full = ...
+   = waiting: `cast(value = Full(_))` = `?37(at, value, whole'1, placed(whole), whole, placed(whole).aligned, placed(whole).not_null, placed(whole).inside, _'5, at.slot.ref.cut, the shell of at.slot.ref, at.slot.ref.state'1, at.slot.ref.result'1, at.slot.ref.ended'1, _'4, placed(at.slot.ref.state), at.slot.ref.state, placed(at.slot.ref.state).aligned, placed(at.slot.ref.state).not_null, placed(at.slot.ref.state).inside, _'3, placed(at.slot.ref.result), at.slot.ref.result, placed(at.slot.ref.result).aligned, placed(at.slot.ref.result).not_null, placed(at.slot.ref.result).inside, _'2, placed(at.slot.ref.ended), at.slot.ref.ended, placed(at.slot.ref.ended).aligned, placed(at.slot.ref.ended).not_null, placed(at.slot.ref.ended).inside, _'1, memory.move_out(at = child.state.ref), old, memory.move_out(at = child.state.ref).same, memory.move_out(at = child.state.ref).access, _)`
+note: waits on `cast(value = Full(_))` = `?37(at, value, whole'1, placed(whole), whole, placed(whole).aligned, placed(whole).not_null, placed(whole).inside, _'5, at.slot.ref.cut, the shell of at.slot.ref, at.slot.ref.state'1, at.slot.ref.result'1, at.slot.ref.ended'1, _'4, placed(at.slot.ref.state), at.slot.ref.state, placed(at.slot.ref.state).aligned, placed(at.slot.ref.state).not_null, placed(at.slot.ref.state).inside, _'3, placed(at.slot.ref.result), at.slot.ref.result, placed(at.slot.ref.result).aligned, placed(at.slot.ref.result).not_null, placed(at.slot.ref.result).inside, _'2, placed(at.slot.ref.ended), at.slot.ref.ended, placed(at.slot.ref.ended).aligned, placed(at.slot.ref.ended).not_null, placed(at.slot.ref.ended).inside, _'1, memory.move_out(at = child.state.ref), old, memory.move_out(at = child.state.ref).same, memory.move_out(at = child.state.ref).access, _)`
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:27:21
+
+error[LUS4018]: there is no access here: no `memory.Access(at.slot.ref, Uninit)` is in scope for `access`
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:42:5
+   |
+42 |     mut child.deref = .TaskCell(state = 1, result = 2, ended = .Bell(count = 0, waiter = 0));   //~ ERROR LUS4018
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = binder: access
+   = request: memory.Access(at.slot.ref, Uninit)
+
+error[LUS2001]: type mismatch: expected `memory.Ref(driver.TaskCell(Out, first))`, found `memory.Ref(driver.TaskCell(Out, S = u64))`
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:47:40
+   |
+47 |     child: Ref(TaskCell(Out, first)) = at.slot.ref;   //~ ERROR LUS2001
+   |                                        ^^^^^^^^^^^
+   = expected: memory.Ref(driver.TaskCell(Out, first))
+   = found: memory.Ref(driver.TaskCell(Out, S = u64))
+   = difference: at = argument 0, expected = driver.TaskCell(Out, first), found = driver.TaskCell(Out, S = u64)
+note: the argument that differs is a `Type`, and section 3.4 takes no cast there
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:47:40
+3 errors

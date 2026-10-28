@@ -803,6 +803,8 @@ enum Piece {
         ty: Value,
         at: Value,
         holds: Option<Vec<Value>>,
+        /// How many entries the type of the cell leaves out.
+        left_out: usize,
     },
     /// A token the content holds, by its type.
     Token { field: usize, name: Name, ty: Value },
@@ -1000,7 +1002,18 @@ impl At<'_> {
 
     /// What the cut of an access to a record gives for each field that is
     /// not erased, in order.
-    fn pieces(&mut self, whole: &Token) -> Result<Result<Vec<Piece>, Refused>, CoreError> {
+    ///
+    /// `stated` is the content that states the erased entries of the record:
+    /// the content of the access for a cut, the content of the shell for a
+    /// mend. Where it is `.Init`, the cell of a field whose type names erased
+    /// entries only is of its type at the values `stated` has there, as the
+    /// address of that field is (`lang.md` 2.10). Otherwise those entries
+    /// are left out and the cell is of a some-type.
+    fn pieces(
+        &mut self,
+        whole: &Token,
+        stated: &Value,
+    ) -> Result<Result<Vec<Piece>, Refused>, CoreError> {
         let depth = self.depth();
         let fresh = record_of(self.cx, &whole.ty, Under::Fresh(depth), self.rec)?
             .ok_or(CoreError::Malformed)?;
@@ -1012,7 +1025,20 @@ impl At<'_> {
                     .ok_or(CoreError::Malformed)?,
             ),
         };
+        let fixed = match held(self.cx, &self.names, stated, self.rec)? {
+            Held::Full(value) => Some(
+                record_of(self.cx, &whole.ty, Under::Value(&value), self.rec)?
+                    .ok_or(CoreError::Malformed)?,
+            ),
+            Held::Empty | Held::Stuck => None,
+        };
         let classes = fresh.classes(self.cx, self.locals)?;
+        // An entry is erased when the type leaves it out or its field is of
+        // class `0`: the shell keeps it, at the value the content states.
+        let erased = |at: usize| {
+            at < fresh.params || classes.get(at.saturating_sub(fresh.params)) == Some(&Class::Zero)
+        };
+        let erased: Vec<bool> = (0..fresh.entries.len()).map(erased).collect();
         let at_one = self.is_whole(&whole.part)?;
         let mut pieces = Vec::new();
         for (field, class) in classes.into_iter().enumerate() {
@@ -1020,6 +1046,26 @@ impl At<'_> {
             match (class, &full) {
                 (Class::One | Class::Many, _) => {
                     let cell = cell_of(self.cx, depth, &whole.ty, field, self.rec)?;
+                    let names_erased_only = !cell.left_out.is_empty()
+                        && cell
+                            .left_out
+                            .iter()
+                            .all(|at| erased.get(*at) == Some(&true));
+                    if let (true, Some(fixed)) = (names_erased_only, &fixed) {
+                        let holds = match &full {
+                            Some(full) => Some(vec![full.field(field)?.value.clone()]),
+                            None => None,
+                        };
+                        pieces.push(Piece::Cell {
+                            field,
+                            name,
+                            ty: fixed.field(field)?.ty.clone(),
+                            at: Self::field_at(&whole.at, field, name),
+                            holds,
+                            left_out: 0,
+                        });
+                        continue;
+                    }
                     let holds = match &full {
                         Some(full) => {
                             let own = full.params.saturating_add(field);
@@ -1038,6 +1084,7 @@ impl At<'_> {
                         ty: cell.ty,
                         at: Self::field_at(&whole.at, field, name),
                         holds,
+                        left_out: cell.left_out.len(),
                     });
                 }
                 // An empty cell holds no token, and an erased field is kept
@@ -1274,6 +1321,55 @@ impl At<'_> {
         ref_of(self.cx, cell.ty, self.rec).map(Ok)
     }
 
+    /// `View(place, access)` (`lang.md` 2.10, 3.4): the address of a cell of
+    /// a some-type, at the parameters its content packs. The access, or the
+    /// shell of its cut, is at that address and states `.Init(value)`; the
+    /// type is a `Ref` of the
+    /// type of `value.self`, which names `value`'s erased fields where the
+    /// some-type left them out. With no such access the address stays one of
+    /// the some-type, as 2.3 has it.
+    fn view(&mut self, place: TermId, access: TermId) -> Result<Judged, CoreError> {
+        let ty = self.type_of(place)?;
+        let pointed = pointee(self.cx, &ty, self.rec)?.ok_or(CoreError::Malformed)?;
+        let pointed = force_at(self.cx, pointed, self.rec)?;
+        let Value::TupleTy(closure, None) = &pointed else {
+            return Err(CoreError::Malformed);
+        };
+        let binders = self
+            .cx
+            .store()
+            .telescope(closure.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let value_name = self.cx.signature().builtins().some_value;
+        let Some((last, left)) = binders.split_last() else {
+            return Err(CoreError::Malformed);
+        };
+        let some = Some(last.name) == value_name
+            && left.iter().all(|binder| binder.written == Written::Ghost);
+        if !some {
+            return Err(CoreError::Malformed);
+        }
+        // The access to the cell, or the shell its cut left, which keeps the
+        // erased fields at the content the cell had (`lang.md` 2.10).
+        let found = self.type_of(access)?;
+        let held_token = match token(self.cx, &found, self.names.access, self.rec) {
+            Ok(whole) => whole,
+            Err(_) => token(self.cx, &found, self.names.shell, self.rec)?,
+        };
+        let address = self.value(place)?;
+        if !self.same(&held_token.at, &address)? {
+            return Err(CoreError::Malformed);
+        }
+        let Held::Full(value) = held(self.cx, &self.names, &held_token.content, self.rec)? else {
+            return Err(CoreError::Malformed);
+        };
+        let number = u32::try_from(left.len()).map_err(|_| CoreError::Malformed)?;
+        let (_, inner) =
+            crate::check::typing::field_type_at(self.cx, &value, &pointed, number, self.rec)?;
+        ref_of(self.cx, inner, self.rec).map(Ok)
+    }
+
     /// Whether the definition being checked sees the constructor of the
     /// record a cell of this type holds (`lang.md` 2.9): a cell of no record
     /// has nothing to see.
@@ -1299,7 +1395,7 @@ impl At<'_> {
         if !self.sees_record(&whole.ty)? {
             return Ok(Err(Refused::NotVisible));
         }
-        let pieces = match self.pieces(&whole)? {
+        let pieces = match self.pieces(&whole, &whole.content)? {
             Ok(pieces) => pieces,
             Err(refused) => return Ok(Err(refused)),
         };
@@ -1353,7 +1449,7 @@ impl At<'_> {
         if !self.same(&whole.content, &shell.content)? && !self.is_whole(&shell.part)? {
             return Ok(Err(Refused::NotWhole));
         }
-        let pieces = match self.pieces(&whole)? {
+        let pieces = match self.pieces(&whole, &shell.content)? {
             Ok(pieces) => pieces,
             Err(refused) => return Ok(Err(refused)),
         };
@@ -1685,6 +1781,7 @@ pub fn form_type(
         Form::Frame(place) => at.frame(place),
         Form::End(frame, access) => at.end(frame, access),
         Form::Field(place, field, _) => at.field(place, field),
+        Form::View(place, access) => at.view(place, access),
         Form::Cut(access) => at.cut(access),
         Form::Mend(content, parts) => {
             let parts = at.cx.store().terms(parts).to_vec();
@@ -1721,14 +1818,15 @@ pub struct CutPiece {
 /// What the cut of a token of type `access`, an `Access` to a record, gives
 /// for each field that is not erased, in order, under the binders of
 /// `locals`. It is what a mend to that content takes after the shell.
+/// `stated` is the content of that shell, which states the erased entries;
+/// `None` reads them off the content of the access.
 ///
 /// # Cost
 ///
 /// One cut of the access: the record read under fresh variables, once more
 /// under the content when it is `.Init`, a class walk for each field, and
 /// `cell_of` for each field in the program, quadratic in the number of fields
-/// as [`form_type`] says. Then it computes `cell_of` a second time for each
-/// cell piece to count what the type leaves out, so a cell piece is read twice.
+/// as [`form_type`] says.
 ///
 /// # Called by
 ///
@@ -1738,6 +1836,7 @@ pub fn cut_pieces(
     levels: &mut LevelGraph,
     locals: &mut Locals,
     access: &Value,
+    stated: Option<&Value>,
     rec: u32,
 ) -> Result<Result<Vec<CutPiece>, Refused>, CoreError> {
     if rec >= MAX_DEPTH {
@@ -1755,25 +1854,22 @@ pub fn cut_pieces(
     if record_of(at.cx, &whole.ty, Under::Fresh(at.depth()), at.rec)?.is_none() {
         return Err(CoreError::Malformed);
     }
-    let pieces = match at.pieces(&whole)? {
+    let stated = stated.cloned().unwrap_or_else(|| whole.content.clone());
+    let pieces = match at.pieces(&whole, &stated)? {
         Ok(pieces) => pieces,
         Err(refused) => return Ok(Err(refused)),
     };
     let mut out = Vec::with_capacity(pieces.len());
     for piece in &pieces {
         let ty = at.piece_type(piece, &whole.part)?;
-        let (field, name, cell) = match piece {
-            Piece::Cell { field, name, .. } => (*field, *name, true),
-            Piece::Token { field, name, .. } => (*field, *name, false),
-        };
-        let left_out = match cell {
-            true => {
-                let depth = at.depth();
-                cell_of(at.cx, depth, &whole.ty, field, at.rec)?
-                    .left_out
-                    .len()
-            }
-            false => 0,
+        let (field, name, cell, left_out) = match piece {
+            Piece::Cell {
+                field,
+                name,
+                left_out,
+                ..
+            } => (*field, *name, true, *left_out),
+            Piece::Token { field, name, .. } => (*field, *name, false, 0),
         };
         out.push(CutPiece {
             field: count(field),

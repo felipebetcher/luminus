@@ -322,10 +322,12 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
         // (`lang.md` 2.8).
         let held = |child: TermId| match node {
             Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
-                store.terms(args).contains(&child) && matches!(store.term(child), Some(Term::Global(_)))
+                store.terms(args).contains(&child)
+                    && matches!(store.term(child), Some(Term::Global(_)))
             }
             Term::Tuple(_, fields) => {
-                store.terms(fields).contains(&child) && matches!(store.term(child), Some(Term::Global(_)))
+                store.terms(fields).contains(&child)
+                    && matches!(store.term(child), Some(Term::Global(_)))
             }
             _ => false,
         };
@@ -389,7 +391,9 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
                 Some(crate::term::Form::ConstantRef(_) | crate::term::Form::ValueRef(..)) => {
                     return true;
                 }
-                Some(crate::term::Form::Field(base, ..)) => at = base,
+                Some(crate::term::Form::Field(base, ..) | crate::term::Form::View(base, _)) => {
+                    at = base
+                }
                 _ => return false,
             },
             Some(Term::App(head, args)) => {

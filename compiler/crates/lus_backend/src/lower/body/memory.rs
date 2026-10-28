@@ -376,6 +376,9 @@ impl Lowering<'_> {
                 }) => self.cell_of_length(w, ty, origin, rec)?,
                 Err(error) => return Err(error),
             },
+            // A view is the address it views: the access beside it is erased
+            // (`lang.md` 2.10).
+            Form::View(at, _) => return self.lower(w, at, tail, rec),
             Form::Field(at, field, _) => {
                 let found = self.field_in(w.leaves, at, field, origin)?;
                 let base = self.lower(w, at, Tail::No, rec)?;

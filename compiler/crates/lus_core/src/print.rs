@@ -828,6 +828,8 @@ impl<'a> Printer<'a> {
             // The proof of the length is erased, and the list is what the
             // source wrote.
             Form::Sized(list, _) => self.term(list, Place::Head, depth),
+            // A view is the address it views; the access is erased.
+            Form::View(at, _) => self.term(at, Place::Head, depth),
             Form::Cell(part) => self.form_call("cell", &[part], depth),
             Form::Frame(part) => self.form_call("Frame", &[part], depth),
             Form::End(frame, access) => self.form_call("end", &[frame, access], depth),

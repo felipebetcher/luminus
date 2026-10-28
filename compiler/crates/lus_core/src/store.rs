@@ -590,6 +590,7 @@ impl TermStore {
             (Form::Cell(_), [part]) => Form::Cell(*part),
             (Form::Frame(_), [part]) => Form::Frame(*part),
             (Form::Field(_, field, name), [part]) => Form::Field(*part, field, name),
+            (Form::View(..), [at, access]) => Form::View(*at, *access),
             (Form::Cut(_), [part]) => Form::Cut(*part),
             (Form::ValueRef(..), [ty, value]) => Form::ValueRef(*ty, *value),
             (Form::ValueFrozen(..), [ty, value]) => Form::ValueFrozen(*ty, *value),
@@ -1506,6 +1507,7 @@ pub trait Terms {
                 vec![part]
             }
             Form::End(frame, access)
+            | Form::View(frame, access)
             | Form::Sized(frame, access)
             | Form::ValueRef(frame, access)
             | Form::ValueFrozen(frame, access) => vec![frame, access],
@@ -1532,7 +1534,7 @@ pub trait Terms {
                 | Form::Cell(_)
                 | Form::Frame(_)
                 | Form::Sized(..) => Vec::new(),
-                Form::Field(part, ..) | Form::Cut(part) => vec![part],
+                Form::Field(part, ..) | Form::Cut(part) | Form::View(part, _) => vec![part],
                 Form::End(frame, access) => vec![frame, access],
                 Form::Mend(_, parts) => self.terms(parts).to_vec(),
             }

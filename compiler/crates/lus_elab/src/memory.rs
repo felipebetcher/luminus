@@ -1442,6 +1442,27 @@ fn with_place(
             }
             with_base(ctx, base, front, &mut |ctx, place| {
                 materialized(ctx, place, origin, front, &mut |ctx, place| {
+                    // Where a token states the content of a cell of a
+                    // some-type, its fields are at the parameters it states,
+                    // as the cut gives them (`lang.md` 2.10).
+                    let viewed = match is_some_type(ctx, &place.cell)? {
+                        true => stated_view(ctx, place.at, origin, &mut |_, _| Ok(true))?,
+                        false => None,
+                    };
+                    let place = match viewed {
+                        Some((at, at_ty)) => {
+                            let cell = pointee(ctx, &at_ty)?
+                                .ok_or(ElabError::Core(CoreError::Malformed))?;
+                            Place {
+                                at,
+                                at_ty,
+                                cell,
+                                of_field: false,
+                                ..place
+                            }
+                        }
+                        None => place,
+                    };
                     let stand_in = Value::var(Lvl(u32::MAX));
                     // The cell of a some-type is the cell of its value: its
                     // fields are those of the value, and the core numbers
@@ -5624,4 +5645,151 @@ pub(crate) fn field_base(at: &Value) -> Option<Value> {
         (FormValue::Field(base, ..), true) => Some(base.clone()),
         _ => None,
     }
+}
+
+/// A `Ref` of a cell of a some-type where a `Ref` of the full type is asked
+/// (`lang.md` 2.10, 3.4): the view of that address at the parameters an
+/// access to it states, `View(address, access)`. The access is a token in
+/// scope whose content is `.Init(value)`; it is only mentioned, and stays
+/// where it is. `None` where the two types are no such pair, where no access
+/// to the address states its content, or where the view is not of the type
+/// asked: the mismatch is then reported as it would be.
+///
+/// # Cost
+///
+/// One force of each type, then a read of the locals in scope from the
+/// innermost: for each token, one force of its type and, where it is an
+/// access with a content `.Init`, one unification of its address with this
+/// one, under a checkpoint. The first that fits is typed by
+/// `lus_core::check::tokens::form_type` and unified with the type asked.
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::view_type`, the type of a view (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`crate::expr::check_against`].
+pub fn view(
+    ctx: &mut Ctx,
+    term: TermId,
+    found: &Value,
+    expected: &Value,
+    origin: Origin,
+) -> Elab<Option<TermId>> {
+    let Some(pointed) = lus_core::check::tokens::pointee(ctx.cx(), found, 0)? else {
+        return Ok(None);
+    };
+    let Some(wanted) = lus_core::check::tokens::pointee(ctx.cx(), expected, 0)? else {
+        return Ok(None);
+    };
+    // Only where the full type is asked: an unknown pointee takes the
+    // some-type as it is.
+    if !is_some_type(ctx, &pointed)?
+        || is_some_type(ctx, &wanted)?
+        || matches!(ctx.force(&wanted)?, Value::Flex(..))
+    {
+        return Ok(None);
+    }
+    let fits = &mut |ctx: &mut Ctx, ty: &Value| Ok(ctx.unify(origin, ty, expected).is_ok());
+    Ok(stated_view(ctx, term, origin, fits)?.map(|(viewed, _)| viewed))
+}
+
+/// The view of an address of a cell of a some-type at the parameters an
+/// access or a shell in scope states (`lang.md` 2.10): `View(address,
+/// token)` and its type, the first whose type `fits` takes. The token's
+/// content is `.Init(value)`; the token is only mentioned, and stays where
+/// it is. `None` where no token states the content of the cell.
+///
+/// # Cost
+///
+/// A read of the tokens in scope from the innermost, fields of records of
+/// tokens among them: for each, one force of its type and, where it is an
+/// access or a shell with a content `.Init`, one unification of its address
+/// with this one under a checkpoint, one typing of the view by
+/// `lus_core::check::tokens::form_type`, and `fits`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::view_type`, the type of a view.
+///
+/// # Called by
+///
+/// [`view`], and the path of a field of a cell of a some-type in
+/// [`with_place`].
+fn stated_view(
+    ctx: &mut Ctx,
+    term: TermId,
+    origin: Origin,
+    fits: &mut dyn FnMut(&mut Ctx, &Value) -> Elab<bool>,
+) -> Elab<Option<(TermId, Value)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(shell), Some(init)) = (
+        builtins.global(Known::MemoryAccess),
+        builtins.global(Known::MemoryShell),
+        builtins.ctor(Known::PreludeContentCtorInit),
+    ) else {
+        return Ok(None);
+    };
+    let address = ctx.eval(term)?;
+    // Every token in scope, a field of a record of tokens among them, as the
+    // search of `lang.md` 4.6 reads the scope: the access to the cell, or the
+    // shell its cut left, which keeps the erased fields (2.10).
+    let tokens = crate::tokens::unused(ctx)?;
+    for token in tokens {
+        let forced = ctx.force(&token.ty)?;
+        let args = match &forced {
+            Value::Rigid(Head::Global(id), spine)
+            | Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _)
+                if *id == access || *id == shell =>
+            {
+                match spine.as_slice() {
+                    [Elim::App(args)] if args.len() == 4 => args.clone(),
+                    _ => continue,
+                }
+            }
+            _ => continue,
+        };
+        let full = matches!(ctx.force(&args[2])?, Value::Ctor(id, _) if id == init);
+        if !full {
+            continue;
+        }
+        let checkpoint = ctx.checkpoint();
+        if ctx.unify(origin, &args[1], &address).is_err() {
+            ctx.rewind(checkpoint);
+            continue;
+        }
+        let (held, _, _) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+        let form = ctx.cx_mut().store_mut().add_form(Form::View(term, held));
+        let viewed = ctx.add(Term::Form(form), origin);
+        let Ok(ty) = form_judged(ctx, Form::View(term, held))? else {
+            ctx.rewind(checkpoint);
+            continue;
+        };
+        if !fits(ctx, &ty)? {
+            ctx.rewind(checkpoint);
+            continue;
+        }
+        return Ok(Some((viewed, ty)));
+    }
+    Ok(None)
+}
+
+/// Whether a type is a some-type: a tuple type whose last field is the
+/// value, named by the word of the language, every other field erased
+/// (`lang.md` 2.3).
+fn is_some_type(ctx: &Ctx, ty: &Value) -> Elab<bool> {
+    let Value::TupleTy(closure, None) = ctx.force(ty)? else {
+        return Ok(false);
+    };
+    let Some(binders) = ctx.cx().store().telescope(closure.telescope) else {
+        return Ok(false);
+    };
+    let Some((last, left)) = binders.split_last() else {
+        return Ok(false);
+    };
+    Ok(ctx.text_of(last.name) == lus_core::term::SOME_VALUE
+        && left
+            .iter()
+            .all(|binder| binder.written == lus_core::term::Written::Ghost))
 }
