@@ -38,8 +38,14 @@
 //! A request then looks at the tokens that are not used and whose type
 //! former may be the one it asks. Which uses cover a token is looked up by
 //! the local the token starts at.
+//!
+//! The places of those tokens, by former, and the uses, by local, are kept
+//! in an index that follows the scope: a local is read into it when it is
+//! born, and leaves it when its tokens are all used or when it leaves the
+//! scope. A request reads the index, and never the whole scope. Where the
+//! scope goes back or is swapped whole, the index is made again.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use lus_core::ids::Lvl;
@@ -278,22 +284,14 @@ impl Defs {
 
 /// The uses noted, by the local each path starts at, oldest first.
 struct Uses {
-    by_root: BTreeMap<u32, Vec<usize>>,
+    by_root: Rc<BTreeMap<u32, Vec<usize>>>,
 }
 
 impl Uses {
-    fn noted(ctx: &Ctx) -> Uses {
-        let mut by_root: BTreeMap<u32, Vec<usize>> = BTreeMap::new();
-        for (at, used) in ctx.token_uses().iter().enumerate() {
-            by_root.entry(used.root.0).or_default().push(at);
-        }
-        Uses { by_root }
-    }
-
     /// No use: a read that does not ask which uses cover a token.
     fn none() -> Uses {
         Uses {
-            by_root: BTreeMap::new(),
+            by_root: Rc::new(BTreeMap::new()),
         }
     }
 
@@ -313,6 +311,262 @@ impl Uses {
     }
 }
 
+/// Where the tokens of the scope stand, by the former of their type, and
+/// the uses noted, by the local each starts at: what a request for a token
+/// reads in place of the whole scope (`lang.md` 4.6). The values a fact of
+/// a former may stand in are kept the same way, apart. A local is read into
+/// it once, when a read first meets it; a local whose tokens are all used
+/// leaves the part of the tokens.
+///
+/// # Invariants
+///
+/// Where `valid`, each part holds, for each place below its `upto` that a
+/// read of its kind finds something under, the place under the former of
+/// each thing found, or in `volatile` when what its read found may change;
+/// `pending` are places to read again. A place leaves the part of the
+/// tokens only once all its tokens are used. The uses below `uses_seen` are
+/// in `uses`. [`Ctx`] says when the scope or the uses changed in a way the
+/// index does not follow, and it is then made again from the start.
+#[derive(Default)]
+pub(crate) struct Index {
+    valid: bool,
+    tokens: Part,
+    facts: Part,
+    uses: Rc<BTreeMap<u32, Vec<usize>>>,
+    uses_seen: usize,
+}
+
+/// The places one kind of read finds something under, by former.
+#[derive(Default)]
+struct Part {
+    upto: usize,
+    by_former: BTreeMap<Former, BTreeSet<usize>>,
+    formers_of: BTreeMap<usize, Vec<Former>>,
+    volatile: BTreeSet<usize>,
+    pending: BTreeSet<usize>,
+}
+
+impl Part {
+    fn cut_at(&mut self, len: usize) {
+        for places in self.by_former.values_mut() {
+            places.split_off(&len);
+        }
+        self.formers_of.split_off(&len);
+        self.volatile.split_off(&len);
+        self.pending.split_off(&len);
+        self.upto = self.upto.min(len);
+    }
+
+    fn reread(&mut self, at: usize) {
+        if at < self.upto {
+            self.drop_place(at);
+            self.pending.insert(at);
+        }
+    }
+
+    fn drop_place(&mut self, at: usize) {
+        for former in self.formers_of.remove(&at).unwrap_or_default() {
+            if let Some(places) = self.by_former.get_mut(&former) {
+                places.remove(&at);
+            }
+        }
+        self.volatile.remove(&at);
+    }
+
+    /// Reads into the part each local born since and each one changed in
+    /// place.
+    fn bring_up(&mut self, ctx: &mut Ctx, fact: bool, defs: &Defs) -> Elab<()> {
+        let fresh: Vec<usize> = (self.upto..ctx.locals_len())
+            .chain(std::mem::take(&mut self.pending))
+            .collect();
+        self.upto = ctx.locals_len();
+        let mut made = Ok(());
+        for at in fresh {
+            self.drop_place(at);
+            let walked = match under(ctx, at, fact, defs) {
+                Ok(walked) => walked,
+                Err(error) => {
+                    made = Err(error);
+                    self.pending.insert(at);
+                    continue;
+                }
+            };
+            let Some(walked) = walked else {
+                continue;
+            };
+            if walked.candidates.is_empty() {
+                continue;
+            }
+            let kept = ctx
+                .kept(at)
+                .and_then(|kept| kept.of(fact))
+                .is_some_and(|kept| Rc::ptr_eq(kept, &walked));
+            if walked.exactly.is_some() || !kept {
+                self.volatile.insert(at);
+                continue;
+            }
+            let mut formers: Vec<Former> = walked.candidates.iter().map(|one| one.former).collect();
+            formers.sort();
+            formers.dedup();
+            for former in &formers {
+                self.by_former.entry(*former).or_default().insert(at);
+            }
+            self.formers_of.insert(at, formers);
+        }
+        made
+    }
+
+    /// The places of things of `former`, or of any former, in scope order.
+    fn places(&self, former: Option<Former>) -> Vec<usize> {
+        let mut places: BTreeSet<usize> = self.volatile.clone();
+        match former {
+            Some(Former::Other) | None => places.extend(self.formers_of.keys().copied()),
+            Some(former) => {
+                for one in [former, Former::Other] {
+                    if let Some(found) = self.by_former.get(&one) {
+                        places.extend(found.iter().copied());
+                    }
+                }
+            }
+        }
+        places.into_iter().collect()
+    }
+}
+
+impl Index {
+    /// Forgets everything: the next read makes the index again.
+    ///
+    /// # Cost
+    ///
+    /// Constant; the next read pays one read of each local.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx`, where locals are taken back or replaced, and where
+    /// a use is taken back: a local all of whose tokens were used, and so
+    /// left the index, may hold one again.
+    pub(crate) fn forget(&mut self) {
+        self.valid = false;
+    }
+
+    /// The locals from `len` on left the scope.
+    ///
+    /// # Cost
+    ///
+    /// Logarithmic in the places held, and linear in those dropped.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::truncate_locals`.
+    pub(crate) fn cut_at(&mut self, len: usize) {
+        if self.valid {
+            self.tokens.cut_at(len);
+            self.facts.cut_at(len);
+        }
+    }
+
+    /// The local at `at` changed in place: it is read again.
+    ///
+    /// # Cost
+    ///
+    /// Logarithmic in the places held, for each former of the local.
+    ///
+    /// # Called by
+    ///
+    /// `crate::ctx::Ctx::local_mut`.
+    pub(crate) fn reread(&mut self, at: usize) {
+        if self.valid {
+            self.tokens.reread(at);
+            self.facts.reread(at);
+        }
+    }
+}
+
+/// The places a read of `fact` kind for `former`, or for any former,
+/// looks at, in scope order, with the uses: the index brought up to the
+/// scope first.
+///
+/// # Cost
+///
+/// One read of each local born since the last read of that kind and of each
+/// one changed in place, and one look at each use noted since; then the
+/// places of that former, of a former not known, and of locals whose read
+/// may change. A place found to hold only used tokens leaves the index
+/// then.
+///
+/// # Called by
+///
+/// [`read_from`].
+fn indexed(
+    ctx: &mut Ctx,
+    fact: bool,
+    former: Option<Former>,
+    defs: &Defs,
+) -> Elab<(Vec<usize>, Uses)> {
+    let mut index = ctx.take_token_index();
+    if !index.valid {
+        index = Index {
+            valid: true,
+            ..Index::default()
+        };
+    }
+    let noted = ctx.token_uses();
+    if noted.len() > index.uses_seen {
+        let by_root = Rc::make_mut(&mut index.uses);
+        for (at, used) in noted.iter().enumerate().skip(index.uses_seen) {
+            by_root.entry(used.root.0).or_default().push(at);
+        }
+        index.uses_seen = noted.len();
+    }
+    let part = match fact {
+        true => &mut index.facts,
+        false => &mut index.tokens,
+    };
+    let made = part.bring_up(ctx, fact, defs);
+    let places = part.places(former);
+    let uses = Uses {
+        by_root: Rc::clone(&index.uses),
+    };
+    ctx.put_token_index(index);
+    made?;
+    Ok((places, uses))
+}
+
+/// Whether every place from `first` that holds a token not used, or for a
+/// fact a value, whose former may be `former` is among `places`: what a
+/// read of every local finds, against what the index gave.
+fn same_places(
+    ctx: &mut Ctx,
+    places: &[usize],
+    (first, fact): (usize, bool),
+    former: Option<Former>,
+    defs: &Defs,
+    uses: &Uses,
+) -> bool {
+    for at in first..ctx.locals_len() {
+        let Ok(Some(walked)) = under(ctx, at, fact, defs) else {
+            continue;
+        };
+        let holds = walked.candidates.iter().any(|candidate| {
+            (fact || uses.of(ctx, candidate).is_none())
+                && former.is_none_or(|one| may_answer(one, candidate.former))
+        });
+        if holds && !places.contains(&at) {
+            return false;
+        }
+    }
+    true
+}
+
+/// A place the index holds whose tokens are all used leaves it.
+fn spent(ctx: &mut Ctx, at: usize) {
+    let mut index = ctx.take_token_index();
+    if index.valid && !index.tokens.volatile.contains(&at) {
+        index.tokens.drop_place(at);
+    }
+    ctx.put_token_index(index);
+}
+
 /// Everything in scope that a request may look at: the tokens below its
 /// limit and after the binders of the function body it stands in, which
 /// captures none (`lang.md` 2.5), and the ones from `after` on, which a
@@ -320,8 +574,11 @@ impl Uses {
 ///
 /// # Cost
 ///
-/// Makes one [`Defs::in_force`] and one noting of the uses by their local, then
-/// goes over every local from the start of the body to the end of the scope.
+/// Makes one [`Defs::in_force`]. A request for a token and a read for a
+/// fact take the places of the former asked from the [`Index`], which reads
+/// only the locals born or changed since and the uses noted since; a read
+/// for an error goes over every local from the start of the body to the end
+/// of the scope.
 /// Each local is a lookup in what was kept of it, or one read of its record
 /// with `walk` when none holds, which forces the type of each field under it
 /// and compares each with the types above it on the path, so quadratic in the
@@ -349,8 +606,9 @@ pub(super) fn read(
 ///
 /// # Cost
 ///
-/// One look at each local from `from` on: a kept read where it still
-/// holds, one walk of its type otherwise.
+/// One look at each place from `from` on that the [`Index`] gives, or at
+/// each local for a read for an error: a kept read where it still holds,
+/// one walk of its type otherwise.
 ///
 /// # Called by
 ///
@@ -368,11 +626,36 @@ pub(super) fn read_from(
     }
     .max(from);
     let defs = Defs::in_force(ctx);
-    let uses = match wanted {
-        Wanted::Of(_) => Uses::none(),
-        Wanted::All | Wanted::Unused(_) => Uses::noted(ctx),
+    // A request for a token reads the places the index gives; a fact and
+    // an error read every local.
+    let (places, uses): (Vec<usize>, Uses) = match (wanted, fact) {
+        (Wanted::Unused(former), false) => {
+            let (places, uses) = indexed(ctx, false, former, &defs)?;
+            let places: Vec<usize> = places.into_iter().filter(|at| *at >= first).collect();
+            debug_assert!(
+                !ctx.tried() || same_places(ctx, &places, (first, false), former, &defs, &uses),
+                "the index of the tokens misses a place that holds one not used"
+            );
+            (places, uses)
+        }
+        (Wanted::Of(former), true) => {
+            let (places, _) = indexed(ctx, true, Some(former), &defs)?;
+            let places: Vec<usize> = places.into_iter().filter(|at| *at >= first).collect();
+            let none = Uses::none();
+            debug_assert!(
+                !ctx.tried()
+                    || same_places(ctx, &places, (first, true), Some(former), &defs, &none),
+                "the index of the values misses a place that holds one of the former"
+            );
+            (places, none)
+        }
+        (Wanted::Of(_), false) => ((first..ctx.locals_len()).collect(), Uses::none()),
+        _ => {
+            let (_, uses) = indexed(ctx, false, Some(Former::Other), &defs)?;
+            ((first..ctx.locals_len()).collect(), uses)
+        }
     };
-    for at in first..ctx.locals_len() {
+    for at in places {
         if at >= limit && after.is_none_or(|after| at < after) {
             continue;
         }
@@ -380,6 +663,15 @@ pub(super) fn read_from(
             continue;
         };
         out.cut |= walked.cut;
+        if !fact
+            && !walked.candidates.is_empty()
+            && walked
+                .candidates
+                .iter()
+                .all(|candidate| uses.of(ctx, candidate).is_some())
+        {
+            spent(ctx, at);
+        }
         for candidate in &walked.candidates {
             let used = uses.of(ctx, candidate);
             let asked = match wanted {

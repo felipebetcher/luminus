@@ -1117,6 +1117,9 @@ pub struct Ctx<'s> {
     type_names: BTreeMap<TypeDefId, Symbol>,
     /// Where each token in scope that was used went (`lang.md` 4.6).
     token_uses: Vec<TokenUse>,
+    /// The tokens of the scope by the former of their type, and the uses by
+    /// their local, which a request reads (`lang.md` 4.6).
+    token_index: crate::tokens::scope::Index,
     /// The requests for a token that wait for the end of their statement
     /// (`lang.md` 4.6).
     requests: Vec<crate::tokens::Request>,
@@ -1301,6 +1304,7 @@ impl<'s> Ctx<'s> {
             in_body: false,
             type_names: BTreeMap::new(),
             token_uses: Vec::new(),
+            token_index: crate::tokens::scope::Index::default(),
             requests: Vec::new(),
             builds: 0,
             building: Vec::new(),
@@ -1882,6 +1886,13 @@ impl<'s> Ctx<'s> {
 
     /// The local at a place, to change in place, the change logged.
     fn local_mut(&mut self, at: usize) -> Option<&mut Local> {
+        self.token_index.reread(at);
+        self.kept_mut(at)
+    }
+
+    /// The same, for what a read of the local keeps with it, which says
+    /// nothing new of the tokens it holds.
+    fn kept_mut(&mut self, at: usize) -> Option<&mut Local> {
         let old = self.locals.get(at)?.clone();
         self.locals_log.push(LocalsUndo::Changed {
             at,
@@ -1898,6 +1909,9 @@ impl<'s> Ctx<'s> {
 
     /// Takes the locals back to where `mark` changes had been logged.
     fn undo_locals(&mut self, mark: usize) {
+        if self.locals_log.len() > mark {
+            self.token_index.forget();
+        }
         while self.locals_log.len() > mark {
             match self.locals_log.pop() {
                 Some(LocalsUndo::Pushed) => {
@@ -2465,6 +2479,7 @@ impl<'s> Ctx<'s> {
             at: len,
             locals: removed,
         });
+        self.token_index.cut_at(len);
         self.names = None;
         self.scope_types.replace(None);
         self.cx.leave_program(self.depth);
@@ -2472,7 +2487,11 @@ impl<'s> Ctx<'s> {
         // A use of a local that is gone says nothing of the one that takes
         // its level next.
         let depth = self.depth;
+        let uses = self.token_uses.len();
         self.token_uses.retain(|used| used.root < depth);
+        if self.token_uses.len() != uses {
+            self.token_index.forget();
+        }
     }
 
     /// Whether this use of what is kept is one that is tried against a new
@@ -2503,7 +2522,7 @@ impl<'s> Ctx<'s> {
             .locals
             .get(at)
             .is_some_and(|local| local.pushed == pushed)
-            && let Some(local) = self.local_mut(at)
+            && let Some(local) = self.kept_mut(at)
         {
             keep(&mut local.kept);
         }
@@ -2618,6 +2637,7 @@ impl<'s> Ctx<'s> {
         self.position = scope.position;
         self.erased_as = scope.erased_as;
         self.token_uses = scope.uses;
+        self.token_index.forget();
         self.cx.swap_defs(scope.defs);
         self.names = None;
         self.scope_types.replace(None);
@@ -2641,6 +2661,7 @@ impl<'s> Ctx<'s> {
         self.binder_types.clear();
         self.opened.clear();
         self.token_uses.clear();
+        self.token_index.forget();
         self.requests.clear();
         self.builds = 0;
         self.building.clear();
@@ -2803,6 +2824,17 @@ impl<'s> Ctx<'s> {
         self.token_uses.len()
     }
 
+    /// Takes the index of the tokens out, for a read that needs the context
+    /// whole; [`Ctx::put_token_index`] puts it back.
+    pub(crate) fn take_token_index(&mut self) -> crate::tokens::scope::Index {
+        std::mem::take(&mut self.token_index)
+    }
+
+    /// Puts the index of the tokens back.
+    pub(crate) fn put_token_index(&mut self, index: crate::tokens::scope::Index) {
+        self.token_index = index;
+    }
+
     /// Takes out the uses noted since `from`: what one branch used, which
     /// the branch after it does not see (`lang.md` 2.6).
     ///
@@ -2813,6 +2845,7 @@ impl<'s> Ctx<'s> {
         if from >= self.token_uses.len() {
             return Vec::new();
         }
+        self.token_index.forget();
         self.token_uses.split_off(from)
     }
 
@@ -5605,6 +5638,7 @@ impl<'s> Ctx<'s> {
             uses,
         } = scope;
         self.token_uses = uses;
+        self.token_index.forget();
         self.erased_as = erased_as;
         self.undo_locals(locals_log);
         self.opened = opened;
