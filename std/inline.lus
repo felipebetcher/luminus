@@ -188,6 +188,7 @@ park = function (
     cell: Ref(TaskCell(T, first, C)),
     current: 0 S,
     state: Access(cell.state.ref, .Init(current)),
+    filled: Filled(current),
     slot: Access(cell.result.ref, .Uninit),
     kids: Kids(cell.children.ref, current),
     ring: Ring(cell.ended.ref),

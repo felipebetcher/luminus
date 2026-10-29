@@ -298,6 +298,7 @@ pub CellAfter = function (
         .Wait(want) {
             (
                 state: Access(at.state.ref, .Init(after)),
+                filled: Filled(after),
                 slot: Access(at.result.ref, .Uninit),
                 asks: Eq(Asks(after), .Some(value = want)),
                 kids: Kids(at.children.ref, after),
@@ -335,6 +336,7 @@ pub StepOf = function (
         at: Ref(TaskCell(T, first, C)),
         state: 0 S,
         cell: Access(at.state.ref, .Init(state)),
+        filled: Filled(state),
         slot: Access(at.result.ref, .Uninit),
         kids: Kids(at.children.ref, state),
         got: Wake(Asks(state)),
@@ -388,7 +390,7 @@ pub Machine = * type {
         Asks: 0 function (Later: function (kept: 0 Leaf) -> 1 Type, args: 0 Args, state: 0 State(Later, args)) -> Option(Request(Later)),
         start: 0 function (Later: function (kept: 0 Leaf) -> 1 Type, args: 0 Args) -> State(Later, args),
         begin: function (Later: function (kept: 0 Leaf) -> 1 Type, args: Args)
-            -> (state: State(Later, args), same: Eq(state, start(Later, args))),
+            -> (state: State(Later, args), same: Eq(state, start(Later, args)), filled: Filled(state)),
         step: function (
             Block: function (thread: ThreadId) -> tracked Type,
             Later: function (kept: 0 Leaf) -> 1 Type,
@@ -424,6 +426,7 @@ pub step_child = function (
     at: Ref(TaskCell(T, first, C)),
     state: 0 S,
     cell: Access(at.state.ref, .Init(state)),
+    filled: Filled(state),
     slot: Access(at.result.ref, .Uninit),
     kids: Kids(at.children.ref, state),
     got: Wake(Asks(state)),
@@ -442,7 +445,7 @@ pub step_child = function (
     ),
     Exited,
 ) {
-    step(at, got, state = state)
+    step(at, got, state = state, filled = filled)
 };
 
 // The first state of the machine of an async function at those arguments,
@@ -452,7 +455,7 @@ pub start_machine = function (
     F: const Machine,
     Later: function (kept: 0 Leaf) -> 1 Type,
     args: F.Args,
-) -> (state: F.State(Later, args), same: Eq(state, F.start(Later, args))) {
+) -> (state: F.State(Later, args), same: Eq(state, F.start(Later, args)), filled: Filled(state)) {
     F.begin(args, Later = Later)
 };
 
@@ -473,6 +476,7 @@ pub step_machine = function (
     at: Ref(TaskCell(function (state) { F.Output(args) }, first, F.Children(Later, args))),
     state: 0 F.State(Later, args),
     cell: Access(at.state.ref, .Init(state)),
+    filled: Filled(state),
     slot: Access(at.result.ref, .Uninit),
     kids: F.Kids(Later, args, at.children.ref, state),
     got: Wake(F.Asks(args, state, Later = Later)),
@@ -498,6 +502,7 @@ pub step_machine = function (
         Asks = function (state) { F.Asks(args, state, Later = Later) },
         Kids = function (at, state) { F.Kids(Later, args, at, state) },
         state = state,
+        filled = filled,
     )
 };
 
@@ -666,6 +671,7 @@ pub Driver = * type {
             cell: Ref(TaskCell(T, first, C)),
             current: 0 S,
             state: Access(cell.state.ref, .Init(current)),
+            filled: Filled(current),
             slot: Access(cell.result.ref, .Uninit),
             kids: Kids(cell.children.ref, current),
             ring: Ring(cell.ended.ref),
@@ -936,6 +942,7 @@ pub spawn_step = function (
     root: Mask(thread, .Top),
     may: D.Block(thread),
     state: Access(cell.state.ref, .Init(first)),
+    filled: Filled(first),
     slot: Access(cell.result.ref, .Uninit),
     kids: Kids(cell.children.ref, first),
     word: Access(cell.ended.ref, .Bell(count = 0, waiter = 0)),
@@ -965,6 +972,7 @@ pub spawn_step = function (
     loop (
         current: 0 S = first,
         state: Access(cell.state.ref, .Init(current)),
+        filled: Filled(current) = filled,
         slot: Access(cell.result.ref, .Uninit),
         kids: Kids(cell.children.ref, current),
         got: Wake(Asks(current)) = .Start(none = fresh),
@@ -975,7 +983,7 @@ pub spawn_step = function (
         // driver's `Moves` gives is not known to be objective (lang.md 2.5).
         moves: D.Moves(S) = moves,
     ) unbounded {
-        .Ok(value = (next, after = after, cell = left)) = step(at = cell, got, state = current) else {
+        .Ok(value = (next, after = after, cell = left)) = step(at = cell, got, state = current, filled = filled) else {
             .Error(reason) { .Error(reason) }
         };
         match next {
@@ -990,15 +998,15 @@ pub spawn_step = function (
                 ))
             }
             .Wait(want) {
-                (asks = told) = left;
+                (filled = full, asks = told) = left;
                 (rt = there, made) = D.submit(rt = here, want);
                 match made {
                     .Ok(value = answer) {
-                        self(got = .Replied(reply = answer, want = want, same = told), here = there, current = after, moves = moves)
+                        self(got = .Replied(reply = answer, want = want, same = told), here = there, current = after, filled = full, moves = moves)
                     }
                     .Error(reason = (ticket)) {
                         (task = running, right = back) =
-                            D.park(at = shared, cell, ticket, step, Asks = Asks, Kids = Kids, right = r, current = after, ring = bell, asks = told, moves = moves);
+                            D.park(at = shared, cell, ticket, step, Asks = Asks, Kids = Kids, right = r, current = after, filled = full, ring = bell, asks = told, moves = moves);
                         .Ok(value = (
                             rt = .Instance(inner = there),
                             on = .Handle(at = shared, right = back),
@@ -1111,7 +1119,7 @@ pub spawn = function (
     .Future(state = args, pending = p, same = e) = fut;
     .Pending = p;
     .Refl = e;
-    (state = s, same = began) = F.begin(args, Later = D.Later);
+    (state = s, same = began, filled = full) = F.begin(args, Later = D.Later);
     mut at.state = s;
     mut at.ended = .Bell(count = 0, waiter = 0);
     spawn_step(
@@ -1122,6 +1130,7 @@ pub spawn = function (
         D = D,
         Asks = function (state) { F.Asks(first, state, Later = D.Later) },
         Kids = function (at, state) { F.Kids(D.Later, first, at, state) },
+        filled = full,
         fresh = fresh,
         plain = plain,
         moves = moves,

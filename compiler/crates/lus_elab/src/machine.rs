@@ -156,6 +156,9 @@ struct Seen {
     /// state keeps the local by value, and the step gives it a cell of its
     /// own where it binds it again.
     cells: BTreeSet<u32>,
+    /// The levels of the locals with an address: a read of one uses the
+    /// access of its cell.
+    places: BTreeSet<u32>,
 }
 
 /// One local where an `await` stands.
@@ -565,16 +568,16 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
             unused.push((token.root.0, token.steps.len()));
         }
     }
-    let cells = crate::memory::cell_levels(ctx)
-        .into_iter()
-        .map(|(_, cell)| cell.0)
-        .collect();
+    let levels = crate::memory::cell_levels(ctx);
+    let places = levels.iter().map(|(value, _)| value.0).collect();
+    let cells = levels.into_iter().map(|(_, cell)| cell.0).collect();
     Ok(Seen {
         locals: kept,
         unused,
         want: None,
         child: None,
         cells,
+        places,
     })
 }
 
@@ -3121,11 +3124,12 @@ impl Lowering<'_, '_, '_, '_> {
         let target = self.tree.field(at_cell, "state");
         // A state that keeps a token or a value used once is bound once: the
         // write takes what it holds, and the state after names the same
-        // value, not one made again of what is gone.
-        let linear = stop
-            .fields
-            .iter()
-            .any(|field| matches!(field.how, How::Kept(Held::Once | Held::Token)));
+        // value, not one made again of what is gone. So is one that keeps a
+        // local with an address: a read of it uses the access of its cell.
+        let linear = stop.fields.iter().any(|field| {
+            matches!(field.how, How::Kept(Held::Once | Held::Token))
+                || stop.seen.places.contains(&field.level)
+        });
         if linear {
             let ty = match self.names {
                 Some(names) => Some(self.state_of_later(&names)),
@@ -5098,9 +5102,14 @@ impl Lowering<'_, '_, '_, '_> {
     }
 
     /// Whether the equation of the arguments holds the parameter numbered
-    /// `index`: every one but a token. A token in scope is placed and given
-    /// back under a new name as the body reads it (`lang.md` 2.10), so no
-    /// equation keeps its value, and no type reads it.
+    /// `index`: every one but a token and an array held in the program. A
+    /// token in scope is placed and given back under a new name as the body
+    /// reads it (`lang.md` 2.10), so no equation keeps its value, and no
+    /// type reads it. An array held in the program is a value in hand in the
+    /// frame; matched with the equation it would be read as the argument's
+    /// path, which is erased in the step and no value in hand, so nothing
+    /// would say its cells are full (`lang.md` 3.1). No type names the value
+    /// of an array but through a binder held at `0`.
     fn param_equated(&self, index: usize) -> bool {
         let Some(level) = self.param_levels.get(index) else {
             return true;
@@ -5108,7 +5117,18 @@ impl Lowering<'_, '_, '_, '_> {
         self.seen
             .values()
             .find_map(|seen| seen.locals.get(level))
-            .is_none_or(|local| local.held != Held::Token && !local.token)
+            .is_none_or(|local| {
+                let token = local.held == Held::Token || local.token;
+                let array = matches!(local.held, Held::Once | Held::Many)
+                    && self.names_an_array(local.ty);
+                !token && !array
+            })
+    }
+
+    /// Whether a type is an array. An address holds none, whatever it
+    /// points to (`lang.md` 3.1).
+    fn names_an_array(&self, ty: TermId) -> bool {
+        matches!(self.ctx.cx().store().term(ty), Some(Term::Array(..)))
     }
 
     /// Whether the equation of the arguments holds any parameter.
@@ -5496,7 +5516,14 @@ impl Lowering<'_, '_, '_, '_> {
     ///
     /// ```text
     /// function (Later#, args#: name#Args) -> (state: name#State(Later#, args#),
-    ///     same: Eq(state, name#start(Later#, args#))) { (state = ..., same = .Refl) }
+    ///     same: Eq(state, name#start(Later#, args#)), filled: Filled(state))
+    ///     { (state = ..., same = .Refl) }
+    /// ```
+    ///
+    /// The state is built of the arguments, a value in hand, so the checker
+    /// decides that it is full (`lang.md` 3.1).
+    ///
+    /// ```text
     /// ```
     fn begin_def(&mut self, names: &PartNames) -> ExprId {
         let later = later_type(self.tree);
@@ -5517,9 +5544,16 @@ impl Lowering<'_, '_, '_, '_> {
             let list = [self.tree.arg(None, state), self.tree.arg(None, first)];
             self.tree.call(eq, &list)
         };
+        let filled_ty = {
+            let head = self.tree.name("Filled");
+            let state = self.tree.name("state");
+            let arg = self.tree.arg(None, state);
+            self.tree.call(head, &[arg])
+        };
         let fields = [
             self.tree.binder("state", state_ty),
             self.tree.binder("same", same_ty),
+            self.tree.binder("filled", filled_ty),
         ];
         let result = self.tree.tuple_type(&fields);
         let value = self.start_value();
@@ -5733,6 +5767,10 @@ impl Lowering<'_, '_, '_, '_> {
         // state (see `Lowering::written_states`).
         let state = self.tree.pat_named("state");
         params.push((Some("state"), state));
+        // That the state is full: the move out of the cell reads it
+        // (`lang.md` 3.1, 4.11).
+        let filled = self.tree.pat_named("filled#");
+        params.push((Some("filled"), filled));
         for name in GIVEN {
             let pat = self.tree.pat_named(name);
             params.push((Some(name), pat));

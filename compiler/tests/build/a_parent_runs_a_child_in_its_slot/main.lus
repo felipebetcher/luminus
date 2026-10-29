@@ -70,6 +70,7 @@ pstep = function (
     at: Ref(TaskCell(PCount, .PStart, Kids0)),
     state: 0 PState,
     cell: Access(at.state.ref, .Init(state)),
+    filled: Filled(state),
     slot: Access(at.result.ref, .Uninit),
     kids: PKids(at.children.ref, state),
     got: Wake(PAsks(state)),

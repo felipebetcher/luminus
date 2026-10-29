@@ -43,6 +43,7 @@ pub Job = type (S: Type, T: function (state: 0 S) -> Type, first: 0 S, Asks: 0 f
         at: Ref(TaskCell(T, first, C)),
         current: 0 S,
         state: Access(at.state.ref, .Init(current)),
+        filled: Filled(current),
         slot: Access(at.result.ref, .Uninit),
         kids: Kids(at.children.ref, current),
         ring: Ring(at.ended.ref),
@@ -107,10 +108,11 @@ work = function (
     root: Mask(thread, .Top),
     may: Blocking,
 ) -> (host, root, may, result: Done(cell)) {
-    .Job(at = place, want = asked, step, current = now, ring = bell, asks = told) = job;
+    .Job(at = place, want = asked, step, current = now, filled = full, ring = bell, asks = told) = job;
     loop (
         current: 0 S = now,
         state: Access(cell.state.ref, .Init(current)),
+        filled: Filled(current) = full,
         slot: Access(cell.result.ref, .Uninit),
         kids: Kids(cell.children.ref, current),
         want: Request(Kept) = asked,
@@ -118,7 +120,7 @@ work = function (
         bell: Ring(cell.ended.ref) = bell,
     ) unbounded {
         (reply = answer) = perform(want);
-        .Ok(value = (next, after = after, cell = left)) = step(at = place, got = .Replied(reply = answer, want = want, same = asks), state = current) else {
+        .Ok(value = (next, after = after, cell = left)) = step(at = place, got = .Replied(reply = answer, want = want, same = asks), state = current, filled = filled) else {
             .Error(reason) { (result = .Error(reason)) }
         };
         match next {
@@ -128,8 +130,8 @@ work = function (
                 (result = .Ok(value = (value = v, ring = rung)))
             }
             .Wait(want = again) {
-                (asks = again_told) = left;
-                self(want = again, current = after, asks = again_told)
+                (filled = again_full, asks = again_told) = left;
+                self(want = again, current = after, filled = again_full, asks = again_told)
             }
         }
     }
@@ -182,6 +184,7 @@ park = function (
     cell: Ref(TaskCell(T, first, C)),
     current: 0 S,
     state: Access(cell.state.ref, .Init(current)),
+    filled: Filled(current),
     slot: Access(cell.result.ref, .Uninit),
     kids: Kids(cell.children.ref, current),
     ring: Ring(cell.ended.ref),
@@ -197,7 +200,7 @@ park = function (
     step: StepOf(Block, T, first, Asks, Kids),
 ) -> (right: Right(inst, part), task: Worker(cell, inst, Kids)) {
     .Waiting(held) = ticket;
-    job: Job(Asks, Kids, cell) = .Job(at = cell, want = held, step, current = current);
+    job: Job(Asks, Kids, cell) = .Job(at = cell, want = held, step, current = current, filled = filled);
     match threads_of.spawn(state = job, run = function (given) { work(job = given) }) {
         .Ok(value = worker) { (task = .Started(thread = worker)) }
         .Error(reason = (back)) { (task = .Unstarted(job = back, Asks = Asks)) }
