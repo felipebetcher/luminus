@@ -67,37 +67,16 @@ if ! command -v cargo-nextest >/dev/null 2>&1; then
 fi
 
 # ---- the build directory -------------------------------------------------------
-# The build cache workflow (.github/workflows/build-cache.yml) publishes one
-# build directory as the asset of the release `build-cache`: one starting
-# state for every session, whatever its branch. This downloads it into
-# /opt/luminus/target, with the commit it was built at in
-# /opt/luminus/target/commit; `scripts/session-start.sh` then tells cargo what
-# that commit and the session's differ in. Where no asset can be downloaded,
-# the crates are fetched and built for as long as the cache's budget leaves.
+# The build cache workflow publishes one build directory for every session;
+# scripts/build-cache.sh downloads it into /opt/luminus/target, which the
+# session links as `compiler/target`. Where none can be downloaded, the
+# crates are fetched and built for as long as the cache's budget leaves.
 mkdir -p /opt/luminus/target
 export CARGO_TARGET_DIR=/opt/luminus/target
 cd "$repo/compiler"
 owner_repo=$(git remote get-url origin 2>/dev/null | sed -E 's#.*github.com[:/]##; s#\.git$##')
-owner_repo=${owner_repo:-enjoylifefully/luminus}
-# The session's GitHub access is a proxy that serves the REST routes of
-# api.github.com, not GraphQL and not writes to releases, so the asset is
-# found by the REST listing and fetched by its id.
-name=target-x86_64-linux.tar.zst
-id=$(gh api "repos/$owner_repo/releases/tags/build-cache" --jq ".assets[] | select(.name == \"$name\") | .id" 2>/tmp/gh.err | head -1 || true)
-fetched=""
-if [ -n "$id" ]; then
-    if gh api -H "Accept: application/octet-stream" "repos/$owner_repo/releases/assets/$id" > /tmp/target.tar.zst 2>>/tmp/gh.err \
-        || wget -qO /tmp/target.tar.zst "https://github.com/$owner_repo/releases/download/build-cache/$name"; then
-        fetched=$name
-    fi
-fi
-if [ -n "$fetched" ]; then
-    rm -rf /opt/luminus/target
-    tar -C /opt/luminus -xf /tmp/target.tar.zst --zstd || tar -C /opt/luminus -x --use-compress-program=unzstd -f /tmp/target.tar.zst
-    rm -f /tmp/target.tar.zst
-    echo "setup: build directory from $fetched, built at $(head -1 /opt/luminus/target/commit)"
-else
-    echo "setup: no build cache asset reachable ($(cat /tmp/gh.err 2>/dev/null | head -1)); building"
+if ! bash "$repo/scripts/build-cache.sh" "${owner_repo:-enjoylifefully/luminus}"; then
+    echo "setup: building instead"
     cargo fetch
     timeout 200 sh -c 'cargo build --profile checked -p lus_cli --bin lus && cargo build --profile checked -p lus_cli --tests' || true
 fi

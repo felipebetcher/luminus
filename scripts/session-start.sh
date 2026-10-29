@@ -17,8 +17,11 @@ if ! clang-21 --version >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1; t
     bash scripts/cloud-setup.sh >/tmp/luminus-setup.log 2>&1 || echo "session: setup failed, see /tmp/luminus-setup.log"
 fi
 
-# The build directory the setup script downloaded or warmed, kept across
-# sessions by the environment's cache, stands as `compiler/target`.
+# The build directory is the published one (scripts/build-cache.sh), brought
+# up to date here, since the environment's snapshot may hold an older one or
+# none; it stands as `compiler/target`.
+owner_repo=$(git remote get-url origin 2>/dev/null | sed -E 's#.*github.com[:/]##; s#\.git$##')
+bash scripts/build-cache.sh "${owner_repo:-enjoylifefully/luminus}" || true
 if [ -d /opt/luminus/target ] && [ ! -e compiler/target ]; then
     ln -s /opt/luminus/target compiler/target
 fi

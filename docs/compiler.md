@@ -1271,16 +1271,16 @@ the peak from GNU time and the counts, and no instructions.
 On Linux the compiler needs `clang` of LLVM 21 (section 3.8), which Ubuntu
 24.04 does not ship: `scripts/cloud-setup.sh` installs it from apt.llvm.org,
 with the toolchain of `compiler/rust-toolchain.toml` and cargo-nextest, and is
-the setup script of a cloud session's environment. It also downloads the
-build directory that the workflow `.github/workflows/build-cache.yml`
-publishes as the one asset of the release `build-cache`, one starting state
-for every session, so a session starts with the crates compiled; the
-workflow runs when asked, `gh workflow run "build cache" --ref BRANCH`, and
-seldom. `scripts/session-start.sh` runs at
+the setup script of a cloud session's environment. `scripts/build-cache.sh`
+downloads the build directory that the workflow
+`.github/workflows/build-cache.yml` publishes as the one asset of the release
+`build-cache`, one starting state for every session, so a session starts
+with the crates compiled; the workflow runs when asked, `gh workflow run
+"build cache" --ref BRANCH`, and seldom. `scripts/session-start.sh` runs at
 the start of every session, does nothing outside the cloud, and in the cloud
-links that build directory, dates every file older than it except those the
-session's branch changed since the commit it was built at, and starts a build
-in the background. `bench.sh save`
+brings that build directory to the published one, links it, dates every file
+older than it except those the session's branch changed since the commit it
+was built at, and starts a build in the background. `bench.sh save`
 keeps a measurement as the baseline, in `compiler/target/bench/`, and
 `bench.sh` compares the next one with it, line by line. The instructions
 vary by a few tenths of a percent between runs of one binary, where the
