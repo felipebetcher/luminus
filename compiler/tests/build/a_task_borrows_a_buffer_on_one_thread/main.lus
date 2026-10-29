@@ -1,0 +1,111 @@
+// A task on the driver that runs every step on the thread that spawned it
+// borrows a buffer: the address of an array, its length, and the access to
+// it. The access says what that thread has seen, so it is no objective
+// value (lang.md 3.8), and this driver asks nothing of a task's state, as it
+// never moves one to another thread (lang.md 4.11). After the `await` the
+// task reads every cell through the access, and gives it back.
+
+(Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(Instance, Handle) = std.driver;
+(Duration) = std.system;
+(inline, Kept) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+
+// The largest cell of the buffer.
+largest = function (
+    n: u64,
+    values: Ref(Array(u64, nat(n))),
+    items: List(u64),
+    long: Eq(length(items), nat(n)),
+    access: Access(values, items),
+) -> (most: u64, access: Access(values, items)) {
+    loop (i: u64 = 0, most: u64 = 0) {
+        .Yes = i < n else {
+            .No { (most) }
+        };
+        match most < values[i] {
+            .Yes { self(i = i + 1, most = values[i]) }
+            .No { self(i = i + 1, most) }
+        }
+    }
+};
+
+// The largest cell of the buffer, after a sleep. `long` says that the items
+// are as many as the cells (lang.md 2.10).
+largest_later = async function (
+    n: u64,
+    values: Ref(Array(u64, nat(n))),
+    items: List(u64),
+    long: Eq(length(items), nat(n)),
+    access: Access(values, items),
+) -> (most: u64, access: Access(values, items)) {
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
+    match slept {
+        .Ok { puts(text = "slept with the buffer borrowed"); }
+        .Error { puts(text = "the sleep failed"); }
+    };
+    largest(n, values)
+};
+
+lend = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    values: Ref(Array(u64, 4)),
+    items: List(u64),
+    long: Eq(length(items), 4),
+    access: Access(values, items),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    host: Host,
+) -> Result(
+    (rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), access: Access(values, items), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host),
+    Exited,
+) {
+    .Some(value = (at = cell)) = memory.alloc(
+        T = largest_later.Cell(
+            Kept,
+            (n = 4, values, items = items, long = long, access = access),
+            largest_later.start(Kept, (n = 4, values, items = items, long = long, access = access)),
+        ),
+    ).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    // The future is named, so the access it holds is in no type of `spawn`.
+    fut = largest_later(n = 4, values, items = items, long = long, access = access);
+    .Ok(value = (rt = spawned, on = handed, task = running)) = driver.spawn(fut, at = cell, rt, on) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = joined)) = driver.join(at = cell, on = handed, task = running) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (most = m, access = back)) = memory.move_out(at = cell.result.ref);
+    match m == 9 {
+        .Yes { puts(text = "the task gave the largest cell and the access back"); }
+        .No { puts(text = "the task gave another cell"); }
+    };
+    memory.free(at = cell);
+    .Ok(value = (rt = spawned, on = joined, access = back))
+};
+
+main = function (host: Host) -> Result((host: Host), Exited) {
+    open_heap();
+    data: Array(u64, 4) = [3, 9, 4, 1];
+    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after, on = back)) = lend(rt = here, on = handle, values = data.ref) else {
+        .Error(reason) { .Error(reason) }
+    };
+    driver.close(rt = after, on = back);
+    close_heap();
+    .Ok(value = { })
+};

@@ -4,7 +4,8 @@
 //!
 //! The judgment looks at the type, by the walk of [`crate::formation`].
 //! What its rules do not decide is objective when a fact in scope says so
-//! of that very type. What a lambda captures is read held at `0` (2.5).
+//! of that very type. What a lambda captures is read held at `0` (2.5),
+//! where a fact `Capturable` says it as well as one `Objective`.
 
 use lus_core::library::Known;
 use lus_core::store::Terms;
@@ -47,6 +48,38 @@ pub(crate) fn objective_of<S: Terms>(
         },
         _ => None,
     })
+}
+
+/// `P` when `fact` is `Capturable(P)` or `Objective(P)`: what a fact says
+/// of a type held at `0`.
+///
+/// # Cost
+///
+/// At most two [`crate::eval::whnf`] of `fact`.
+///
+/// # Mirrors
+///
+/// [`lus_core::objective::capturable_of`], reading the facts a capture at
+/// 0 reads (`lang.md` 2.5, 3.8).
+///
+/// # Called by
+///
+/// `crate::formation::Walk::open`, `crate::arith::prove_goal`.
+pub(crate) fn captured_of<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    fact: &Value,
+) -> Result<Option<Value>, Refusal> {
+    if let Some(capturable) = kernel.signature.builtins().global(Known::PreludeCapturable) {
+        let normal = whnf(kernel, fact)?;
+        if let ValueKind::Global(id, spine) = normal.kind()
+            && *id == capturable
+            && let [Elim::App(args)] = spine.as_slice()
+            && let [of] = args.as_slice()
+        {
+            return Ok(Some(of.clone()));
+        }
+    }
+    objective_of(kernel, fact)
 }
 
 /// The answer of `Objective` for a declared type of the library that the

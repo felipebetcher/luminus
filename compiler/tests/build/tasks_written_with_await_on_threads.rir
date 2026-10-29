@@ -668,9 +668,9 @@ b14(v38: Stopped_Error_i32):
     v42 = callsymbol puts(v41)
     jump b15()
 b15():
-    v43 = fieldaddr v0, TaskCell, 1
-    v44 = const 2
-    store v43, v44
+    v43 = const 2
+    v44 = fieldaddr v0, TaskCell, 1
+    store v44, v43
     v45 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Done()
     return v45
 }
@@ -856,9 +856,9 @@ b20(v63: Stopped_Error_i32):
     v67 = callsymbol puts(v66)
     jump b21()
 b21():
-    v68 = fieldaddr v0, TaskCell_1, 1
-    v69 = const 1
-    store v68, v69
+    v68 = const 1
+    v69 = fieldaddr v0, TaskCell_1, 1
+    store v69, v68
     v70 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Done()
     return v70
 b22():
@@ -881,9 +881,9 @@ b25(v79: Stopped_Error_i32):
     v83 = callsymbol puts(v82)
     jump b26()
 b26():
-    v84 = fieldaddr v0, TaskCell_1, 1
-    v85 = const 2
-    store v84, v85
+    v84 = const 2
+    v85 = fieldaddr v0, TaskCell_1, 1
+    store v85, v84
     v86 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Done()
     return v86
 }

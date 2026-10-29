@@ -692,16 +692,19 @@ fn prove_goal<S: Terms>(
                 Err(refused)
             }
         }
-        // The facts an `Objective` goal reads are the stored hypotheses.
+        // The facts an `Objective` goal reads are the stored hypotheses. A
+        // goal `Capturable(P)` reads `P` held at `0` (2.5, 3.8).
         Evidence::Objective => {
-            let Some(of) = objective::objective_of(kernel, goal)? else {
-                return Err(refused);
+            let holds = match objective::objective_of(kernel, goal)? {
+                Some(of) => objective::objective(kernel, &scope.cx, &of, &scope.hypotheses)?,
+                None => {
+                    let Some(of) = objective::captured_of(kernel, goal)? else {
+                        return Err(refused);
+                    };
+                    objective::captured(kernel, &scope.cx, &of, &scope.hypotheses)?
+                }
             };
-            if objective::objective(kernel, &scope.cx, &of, &scope.hypotheses)? {
-                Ok(())
-            } else {
-                Err(refused)
-            }
+            if holds { Ok(()) } else { Err(refused) }
         }
         // The facts a `NoMask` goal reads are the stored hypotheses
         // (`lang.md` 4.8).

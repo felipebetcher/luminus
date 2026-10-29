@@ -196,7 +196,7 @@ park = function (
     ticket: NoTicket(inst, n, want),
     asks: Eq(Asks(current), .Some(value = want)),
     plain: NoMask(S),
-    objective: Objective(S),
+    moves: Unit,
     gives: NoMask(T(first)),
     slots: NoMask(C),
     holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
@@ -294,4 +294,4 @@ close_event = function (inst: Name, part: Part, at: Ref(u8), right: Right(inst, 
 // `hold` keeps a leaf the task runs on from erased behind a function of
 // `Unit`: a `Kept` is in the program, and a step generic in its driver's
 // `Later` reaches one only through it (lang.md 4.11).
-pub inline: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) });
+pub inline: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event, Later = Kept, Moves = function (S) { Unit }, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) });

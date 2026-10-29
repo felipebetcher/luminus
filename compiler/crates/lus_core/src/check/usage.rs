@@ -2864,7 +2864,7 @@ impl<'a> Walk<'a> {
         Ok(facts)
     }
 
-    /// The facts `Objective` that the value `base` of type `ty` is or holds
+    /// The facts `Objective` or `Capturable` that the value `base` of type `ty` is or holds
     /// in a field, `fields` fields deep already.
     fn objective_facts_of(
         &mut self,
@@ -2874,14 +2874,14 @@ impl<'a> Walk<'a> {
         known: &mut Vec<Value>,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let former = self
-            .cx
-            .signature()
-            .builtins()
-            .global(Known::PreludeObjective);
-        if super::nosize::is_fact_of(self.cx, former, ty, rec)? {
-            known.push(ty.clone());
-            return Ok(());
+        let builtins = *self.cx.signature().builtins();
+        // A capture is held at `0`, so a fact `Capturable` answers for it
+        // as one `Objective` does (`lang.md` 2.5).
+        for former in [Known::PreludeObjective, Known::PreludeCapturable] {
+            if super::nosize::is_fact_of(self.cx, builtins.global(former), ty, rec)? {
+                known.push(ty.clone());
+                return Ok(());
+            }
         }
         if fields >= FACT_FIELDS {
             return Ok(());

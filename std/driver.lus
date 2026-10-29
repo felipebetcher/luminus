@@ -394,7 +394,7 @@ pub Machine = * type {
             Later: function (kept: 0 Leaf) -> 1 Type,
             hold: function (kept: 0 Leaf, rest: 0 Later(kept)) -> (get: 0 function (u: Unit) -> Later(kept), same: Eq(get(.Unit), rest)),
             args: 0 Args,
-            objective: Objective(Args),
+            capturable: Capturable(Args),
             first: 0 State(Later, args),
         ) -> StepOf(
             Block,
@@ -459,15 +459,16 @@ pub start_machine = function (
 // One step of the machine of an async function, as a child in its parent's
 // slot: the machine is a key, so its step is known where the program is built
 // (lang.md 2.15), and the parent gives it the driver's `Block`, `Later` and
-// `hold` it was given. The step's families capture the arguments, so they are
-// objective (lang.md 2.5, 3.8): the caller, which knows `F`, decides it.
+// `hold` it was given. The step's families capture the arguments, held at 0,
+// so the arguments are `Capturable` (lang.md 2.5, 3.8): the caller, which
+// knows `F`, decides it.
 pub step_machine = function (
     F: const Machine,
     Block: function (thread: ThreadId) -> tracked Type,
     Later: function (kept: 0 Leaf) -> 1 Type,
     hold: function (kept: 0 Leaf, rest: 0 Later(kept)) -> (get: 0 function (u: Unit) -> Later(kept), same: Eq(get(.Unit), rest)),
     args: 0 F.Args,
-    objective: Objective(F.Args),
+    capturable: Capturable(F.Args),
     first: 0 F.State(Later, args),
     at: Ref(TaskCell(function (state) { F.Output(args) }, first, F.Children(Later, args))),
     state: 0 F.State(Later, args),
@@ -491,7 +492,7 @@ pub step_machine = function (
     Exited,
 ) {
     step_child(
-        step = F.step(Block = Block, Later = Later, hold = hold, args = args, objective = objective, first = first),
+        step = F.step(Block = Block, Later = Later, hold = hold, args = args, capturable = capturable, first = first),
         at,
         got,
         Asks = function (state) { F.Asks(args, state, Later = Later) },
@@ -608,6 +609,10 @@ pub Right = function (inst: Name, part: Part) -> tracked Type { Token(rights, in
 // the task with the driver, which runs it on from its loop. `finish` takes a
 // task that ended before it was parked. A task that ran on another thread
 // may have stopped the program, which a reap or a claim then passes up.
+//
+// `Moves` is what the driver asks of a task's state: a driver that runs a
+// step on another thread asks it to be objective, and one that runs every
+// step on the thread that spawned the task asks nothing (lang.md 4.11).
 
 pub Driver = * type {
     pub Driver(
@@ -625,6 +630,7 @@ pub Driver = * type {
         ) -> Type,
         Ticket: function (inst: Name, n: Nat, want: Request(Later)) -> Type,
         Block: function (thread: ThreadId) -> tracked Type,
+        Moves: function (S: Type) -> 0 Type,
         open: function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host)
             -> (root, may, heap, host, made: Option((rt: Loop(inst, thread), at: Ref(Shared(inst))))),
         close: function (
@@ -668,7 +674,7 @@ pub Driver = * type {
             ticket: Ticket(inst, n, want),
             asks: Eq(Asks(current), .Some(value = want)),
             plain: NoMask(S),
-            objective: Objective(S),
+            moves: Moves(S),
             gives: NoMask(T(first)),
             slots: NoMask(C),
             holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
@@ -906,7 +912,9 @@ pub run = function (
 // The steps run here, on the thread that spawns, with what the driver gives a
 // step to wait with, until the task ends or asks for what the driver cannot
 // answer at once; then the driver keeps it, with its ticket. A driver may run
-// it on from another thread, so the state is objective (lang.md 3.8). `kids`
+// it on from another thread, so the state is what the driver's `Moves` asks
+// (lang.md 4.11); the loop captures it at 0, so it is `Capturable` (lang.md
+// 2.5). `kids`
 // is what the task holds of its slots at the start; a task that awaits no
 // child holds `Access(cell.children.ref, .Uninit)`. A driver keeps the slots
 // and what the task holds of them with the task, so neither mentions a mask
@@ -933,7 +941,8 @@ pub spawn_step = function (
     word: Access(cell.ended.ref, .Bell(count = 0, waiter = 0)),
     fresh: Eq(Asks(first), .None),
     plain: NoMask(S),
-    objective: Objective(S),
+    moves: D.Moves(S),
+    capturable: Capturable(S),
     gives: NoMask(T(first)),
     slots: NoMask(C),
     holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
@@ -962,6 +971,9 @@ pub spawn_step = function (
         here: D.Loop(inst, thread),
         bell: Ring(cell.ended.ref),
         r: Right(inst, part),
+        // A binder of the loop, so that no lambda captures it: what a
+        // driver's `Moves` gives is not known to be objective (lang.md 2.5).
+        moves: D.Moves(S) = moves,
     ) unbounded {
         .Ok(value = (next, after = after, cell = left)) = step(at = cell, got, state = current) else {
             .Error(reason) { .Error(reason) }
@@ -982,11 +994,11 @@ pub spawn_step = function (
                 (rt = there, made) = D.submit(rt = here, want);
                 match made {
                     .Ok(value = answer) {
-                        self(got = .Replied(reply = answer, want = want, same = told), here = there, current = after)
+                        self(got = .Replied(reply = answer, want = want, same = told), here = there, current = after, moves = moves)
                     }
                     .Error(reason = (ticket)) {
                         (task = running, right = back) =
-                            D.park(at = shared, cell, ticket, step, Asks = Asks, Kids = Kids, right = r, current = after, ring = bell, asks = told);
+                            D.park(at = shared, cell, ticket, step, Asks = Asks, Kids = Kids, right = r, current = after, ring = bell, asks = told, moves = moves);
                         .Ok(value = (
                             rt = .Instance(inner = there),
                             on = .Handle(at = shared, right = back),
@@ -1064,7 +1076,7 @@ pub spawn = function (
     inst: Name,
     F: const Machine,
     first: 0 F.Args,
-    args_objective: Objective(F.Args),
+    args_capturable: Capturable(F.Args),
     fut: Future(F, first),
     at: Ref(TaskCell(function (state) { F.Output(first) }, F.start(D.Later, first), F.Children(D.Later, first))),
     thread: ThreadId,
@@ -1079,7 +1091,8 @@ pub spawn = function (
     word: Access(at.ended.ref, .Uninit),
     fresh: Eq(F.Asks(first, F.start(D.Later, first), Later = D.Later), .None),
     plain: NoMask(F.State(D.Later, first)),
-    objective: Objective(F.State(D.Later, first)),
+    moves: D.Moves(F.State(D.Later, first)),
+    capturable: Capturable(F.State(D.Later, first)),
     gives: NoMask(F.Output(first)),
     slots: NoMask(F.Children(D.Later, first)),
     holds: function (at: Ref(F.Children(D.Later, first)), state: 0 F.State(D.Later, first)) -> NoMask(F.Kids(D.Later, first, at, state)),
@@ -1105,13 +1118,14 @@ pub spawn = function (
         cell = at,
         rt,
         on,
-        step = F.step(Block = D.Block, Later = D.Later, hold = D.hold, args = first, objective = args_objective, first = F.start(D.Later, first)),
+        step = F.step(Block = D.Block, Later = D.Later, hold = D.hold, args = first, capturable = args_capturable, first = F.start(D.Later, first)),
         D = D,
         Asks = function (state) { F.Asks(first, state, Later = D.Later) },
         Kids = function (at, state) { F.Kids(D.Later, first, at, state) },
         fresh = fresh,
         plain = plain,
-        objective = objective,
+        moves = moves,
+        capturable = capturable,
         gives = gives,
         slots = slots,
         holds = holds,

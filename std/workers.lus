@@ -190,7 +190,7 @@ park = function (
     ticket: Waiting(inst, n, want),
     asks: Eq(Asks(current), .Some(value = want)),
     plain: NoMask(S),
-    objective: Objective(S),
+    moves: Objective(S),
     gives: NoMask(T(first)),
     slots: NoMask(C),
     holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
@@ -305,4 +305,4 @@ close_event = function (inst: Name, part: Part, at: Ref(u8), right: Right(inst, 
     memory.free(at = ev);
 };
 
-pub threads: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) });
+pub threads: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event, Later = Kept, Moves = function (S) { Objective(S) }, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) });

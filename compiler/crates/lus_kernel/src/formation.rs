@@ -768,7 +768,9 @@ impl<'f> Walk<'f> {
         normal: &Value,
     ) -> Result<bool, Refusal> {
         let (known, said): (&[Value], Said<S>) = match self.judgment {
-            Judgment::Objective(known, _) => (known, objective::objective_of),
+            Judgment::Objective(known, Held::AsIs) => (known, objective::objective_of),
+            // Held at `0`, a fact `Capturable` says it too (2.5).
+            Judgment::Objective(known, Held::AtZero) => (known, objective::captured_of),
             Judgment::NoMask(known) => (known, no_mask_of),
             // What the walk does not read is not read for a field: a type
             // variable there is checked where the type is applied (4.8).

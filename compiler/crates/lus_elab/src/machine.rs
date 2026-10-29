@@ -151,6 +151,11 @@ struct Seen {
     /// For an `await` on a future: the machine, as the call of `child#` in
     /// the plain function names it, with how many binders it stands under.
     child: Option<(TermId, u32)>,
+    /// The levels of what the cells of the locals with an address gave. A
+    /// cell is of the frame of the function that runs (`lang.md` 2.10): the
+    /// state keeps the local by value, and the step gives it a cell of its
+    /// own where it binds it again.
+    cells: BTreeSet<u32>,
 }
 
 /// One local where an `await` stands.
@@ -560,11 +565,16 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
             unused.push((token.root.0, token.steps.len()));
         }
     }
+    let cells = crate::memory::cell_levels(ctx)
+        .into_iter()
+        .map(|(_, cell)| cell.0)
+        .collect();
     Ok(Seen {
         locals: kept,
         unused,
         want: None,
         child: None,
+        cells,
     })
 }
 
@@ -2667,13 +2677,31 @@ impl Lowering<'_, '_, '_, '_> {
         self.lower(&stmts, tail, &outer, out)
     }
 
-    /// The end of the body: the result written to its slot, and `.Done`.
+    /// The end of the body: the result bound, written to its slot, and
+    /// `.Done`. The result is bound first, as the plain function binds it: a
+    /// write names the value it writes in the type of the access it gives
+    /// back, and a value that runs an action, as a loop that carries a token
+    /// does, is no term there (rule 6 of `lang.md` 1.3).
     fn done(&mut self, tail: Option<Val>, out: &mut Vec<StmtId>) -> Elab<ExprId> {
         let value = match tail {
             Some(Val::Source(id)) => self.copy_expr(id)?,
             Some(Val::Made(id)) => id,
             None => self.tree.block(&[], None),
         };
+        // `result#: name#Output(args#) = ...;`: a tuple takes its type from
+        // where it stands.
+        let ty = match self.names {
+            Some(names) => {
+                let output = self.tree.name_of(names.output);
+                let args = self.tree.name("args#");
+                let arg = self.tree.arg(None, args);
+                Some(self.tree.call(output, &[arg]))
+            }
+            None => None,
+        };
+        let pat = self.tree.pat_named("result#");
+        out.push(self.tree.let_stmt(pat, ty, value, None));
+        let value = self.tree.name("result#");
         let at = self.tree.name("at#");
         let slot = self.tree.field(at, "result");
         out.push(self.tree.write(slot, value));
@@ -4246,7 +4274,7 @@ impl Lowering<'_, '_, '_, '_> {
             let Some(local) = seen.locals.get(root) else {
                 continue;
             };
-            if excluded(local) || kept.contains_key(root) {
+            if excluded(local) || kept.contains_key(root) || seen.cells.contains(root) {
                 continue;
             }
             if *steps > 0 {
@@ -4990,7 +5018,8 @@ impl Lowering<'_, '_, '_, '_> {
                 let value = self.core_of(eq.value, eq.level, reach.clone());
                 let list = [self.tree.arg(None, of), self.tree.arg(None, value)];
                 let ty = self.tree.call(head, &list);
-                let ty = self.tree.marked(Mark::Zero, ty);
+                // `Eq` is of class `0`, its one constructor holding nothing:
+                // a field holds it erased with no mark (`lang.md` 1.2).
                 fields.push(self.tree.binder_of(eq.field, ty));
             }
             // The arguments of the child a future awaits, erased: its cell is
@@ -5607,8 +5636,8 @@ impl Lowering<'_, '_, '_, '_> {
         let args = self.args_binder(names, true);
         let state = self.state_of_later(names);
         let first = self.tree.marked(Mark::Zero, state);
-        let objective = {
-            let head = self.tree.name("Objective");
+        let capturable = {
+            let head = self.tree.name("Capturable");
             let args_ty = self.tree.name_of(names.args);
             let arg = self.tree.arg(None, args_ty);
             self.tree.call(head, &[arg])
@@ -5618,9 +5647,10 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.binder(LATER, later),
             self.tree.binder(HOLD, hold),
             args,
-            // That the arguments are objective: the step's families capture
-            // them (`lang.md` 2.5, 3.8), and whoever steps it decides it.
-            self.tree.binder("objective#", objective),
+            // That the arguments are objective held at `0`: the step's
+            // families capture them (`lang.md` 2.5, 3.8), and whoever steps
+            // it decides it.
+            self.tree.binder("capturable#", capturable),
             // `first#`: no name of the program is hidden by it.
             self.tree.binder("first#", first),
         ];

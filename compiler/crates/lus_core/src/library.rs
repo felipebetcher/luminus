@@ -87,6 +87,10 @@ table! {
     /// on what a thread has seen (`lang.md` 3.8).
     PreludeObjective: "prelude" "Objective" Global;
     ///
+    /// `Capturable` of the prelude, which says that a type is objective
+    /// held at `0`, as what a lambda captures is (`lang.md` 2.5, 3.8).
+    PreludeCapturable: "prelude" "Capturable" Global;
+    ///
     /// `NoMask` of the prelude, which says that a type mentions no `Mask`
     /// or `Opened` (`lang.md` 4.8).
     PreludeNoMask: "prelude" "NoMask" Global;
