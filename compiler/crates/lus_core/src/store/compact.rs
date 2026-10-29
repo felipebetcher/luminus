@@ -212,14 +212,18 @@ impl Tail {
     /// # Cost
     ///
     /// One [`Tail::term`] for each term of a list past the mark, and one new
-    /// list; a list before the mark is given back as it is.
+    /// list; a list before the mark, or an empty one, is given back as it
+    /// is.
     pub fn list(
         &mut self,
         store: &mut TermStore,
         list: Range<TermId>,
         rec: u32,
     ) -> Result<Range<TermId>, CoreError> {
-        if (list.start as usize) < self.mark.term_lists {
+        // An empty list made before the mark may start at the mark itself:
+        // written again, it would start elsewhere, and a declaration that
+        // holds it would no longer be the one a copy of the signature holds.
+        if list.len == 0 || (list.start as usize) < self.mark.term_lists {
             return Ok(list);
         }
         let from = self.mark.term_lists;

@@ -1929,6 +1929,21 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_list_made_before_the_mark_stays_where_it_was() {
+        let mut store = TermStore::new();
+        let empty = store.add_terms(&[]);
+        let mark = store.mark();
+        let one = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
+        let past = store.add_terms(&[one]);
+        let mut tail = store.cut_back(mark);
+        // The list past the mark is written again first, as a definition
+        // that is kept is; the empty one, which a declaration made before
+        // the mark holds, is the same range after it.
+        assert_eq!(tail.list(&mut store, past, 0).map(|list| list.len), Ok(1));
+        assert_eq!(tail.list(&mut store, empty, 0), Ok(empty));
+    }
+
+    #[test]
     fn an_equal_node_with_the_same_origin_is_the_same_id() {
         let mut store = TermStore::new();
         let one = store.add(Term::Integer(IntegerType::U64, 1), Origin(1));
