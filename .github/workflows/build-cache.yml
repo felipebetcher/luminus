@@ -34,7 +34,6 @@ jobs:
     timeout-minutes: 120
     env:
       CARGO_TARGET_DIR: /opt/luminus/target
-      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v4
       - name: Put the repository where a cloud session has it
@@ -64,7 +63,10 @@ jobs:
         # The tests of lus_cli first, which a session needs first, then the
         # rest; the release binary is built by the session that measures.
         run: |
-          sudo -H env CARGO_TARGET_DIR=/opt/luminus/target CARGO_INCREMENTAL=0 PATH="/root/.cargo/bin:$PATH" bash -c '
+          # The profile is the one a session builds with, incremental included:
+          # the profile is part of cargo's fingerprint, so a cache built with
+          # `CARGO_INCREMENTAL=0` had every crate of the workspace rebuilt.
+          sudo -H env CARGO_TARGET_DIR=/opt/luminus/target PATH="/root/.cargo/bin:$PATH" bash -c '
             set -e
             cd /workspace/luminus/compiler
             git config --global --add safe.directory /workspace/luminus
@@ -80,6 +82,9 @@ jobs:
             # Every executable in deps is a test binary or a stale one; `lus`
             # itself sits in checked/ and stays.
             find target/checked/deps -maxdepth 1 -type f ! -name "*.*" -perm -u+x -delete
+            # The incremental caches are large and no fingerprint names them:
+            # a crate a session changes is compiled once from scratch, then
+            # incrementally.
             rm -rf target/checked/incremental
             tar -cf - target | zstd -T0 -6 -o target.tar.zst
             chown "$SUDO_USER" target.tar.zst target/commit
