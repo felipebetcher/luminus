@@ -522,6 +522,22 @@ fn the_size_of_a_type_that_is_not_closed_is_stuck() {
     );
 }
 
+/// A closed type of several constructors is laid out where a field's type is
+/// a call stuck on a field before it: the `match` it unfolds to waits on that
+/// field and names no other variable, so whether the constructor is built is
+/// the same at every value (`lang.md` 2.10). `Gate(mode)` is `0` by the sort
+/// `Gate` declares (`lang.md` 1.3), so `One` is its `u64`, under a tag.
+#[test]
+fn a_field_stuck_on_a_field_before_it_leaves_the_size_known() {
+    agrees(
+        "Mode = 0 type { A, B };\n\
+         Gate = function (mode: Mode) -> 0 Type { match mode { .A { Unit } .B { Empty } } };\n\
+         pub Item = type { One(mode: Mode, gate: Gate(mode), n: u64), Two(n: u64) };\n\
+         pub sixteen = function (at: Ref(Array(Byte, size(Item))))\n\
+         \x20   -> Ref(Array(Byte, 16)) { at };\n",
+    );
+}
+
 /// A program that every pass accepts and the kernel accepts too. Nothing of
 /// it is kept as a snapshot.
 fn agrees(text: &str) -> Out {
