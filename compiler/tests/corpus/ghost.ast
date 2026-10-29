@@ -14304,6 +14304,565 @@
                       (ctor One))
                     (arg
                       (ctor Refl))))))))))))
+(def (pub) map_join_singletons
+  (function
+    (binder K
+      (type
+        (type)))
+    (binder F
+      (type
+        (mark 0
+          (type))))
+    (binder joins
+      (type
+        (call
+          (name Joins)
+          (arg
+            (name F)))))
+    (binder keys
+      (type
+        (call
+          (name Key)
+          (arg
+            (name K)))))
+    (binder key
+      (type
+        (name K)))
+    (binder a
+      (type
+        (name F)))
+    (binder b
+      (type
+        (name F)))
+    (binder entries
+      (type
+        (call
+          (name Objective)
+          (arg
+            (name F)))))
+    (binder keyed
+      (type
+        (call
+          (name Objective)
+          (arg
+            (name K)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name map_join)
+            (arg
+              (name joins))
+            (arg
+              (call
+                (name map_singleton)
+                (arg
+                  (name keys))
+                (arg
+                  (name key))
+                (arg
+                  (name a))))
+            (arg
+              (call
+                (name map_singleton)
+                (arg
+                  (name keys))
+                (arg
+                  (name key))
+                (arg
+                  (name b))))))
+        (arg
+          (call
+            (name map_singleton)
+            (arg
+              (name keys))
+            (arg
+              (name key))
+            (arg
+              (call
+                (path
+                  (name joins)
+                  join)
+                (arg
+                  (name a))
+                (arg
+                  (name b))))))))
+    (body
+      (block
+        (tail
+          (call
+            (name map_ext)
+            (arg
+              (lambda
+                (field_pat
+                  (name at))
+                (body
+                  (block
+                    (tail
+                      (match
+                        (call
+                          (name eq_positive)
+                          (arg a
+                            (call
+                              (path
+                                (name keys)
+                                at)
+                              (arg
+                                (name key))))
+                          (arg b
+                            (name at)))
+                        (branch
+                          (ctor Yes
+                            (fields
+                              (field_pat proof
+                                (name here))))
+                          (block
+                            (tail
+                              (match
+                                (name here)
+                                (branch
+                                  (ctor Refl)
+                                  (block
+                                    (let
+                                      (name joined)
+                                      (call
+                                        (name find_join)
+                                        (arg
+                                          (name joins))
+                                        (arg
+                                          (call
+                                            (name map_singleton)
+                                            (arg
+                                              (name keys))
+                                            (arg
+                                              (name key))
+                                            (arg
+                                              (name a))))
+                                        (arg
+                                          (call
+                                            (name map_singleton)
+                                            (arg
+                                              (name keys))
+                                            (arg
+                                              (name key))
+                                            (arg
+                                              (name b))))
+                                        (arg
+                                          (call
+                                            (path
+                                              (name keys)
+                                              at)
+                                            (arg
+                                              (name key))))))
+                                    (let
+                                      (name left)
+                                      (call
+                                        (name find_single)
+                                        (arg
+                                          (name K))
+                                        (arg
+                                          (call
+                                            (path
+                                              (name keys)
+                                              at)
+                                            (arg
+                                              (name key))))
+                                        (arg value
+                                          (name a))))
+                                    (let
+                                      (name right)
+                                      (call
+                                        (name find_single)
+                                        (arg
+                                          (name K))
+                                        (arg
+                                          (call
+                                            (path
+                                              (name keys)
+                                              at)
+                                            (arg
+                                              (name key))))
+                                        (arg value
+                                          (name b))))
+                                    (let
+                                      (name both)
+                                      (call
+                                        (name find_single)
+                                        (arg
+                                          (name K))
+                                        (arg
+                                          (call
+                                            (path
+                                              (name keys)
+                                              at)
+                                            (arg
+                                              (name key))))
+                                        (arg value
+                                          (call
+                                            (path
+                                              (name joins)
+                                              join)
+                                            (arg
+                                              (name a))
+                                            (arg
+                                              (name b))))))
+                                    (let
+                                      (name first)
+                                      (call
+                                        (name cong_with)
+                                        (arg
+                                          (lambda
+                                            (field_pat
+                                              (name held))
+                                            (body
+                                              (block
+                                                (tail
+                                                  (call
+                                                    (name Option)
+                                                    (arg
+                                                      (name F))))))))
+                                        (arg
+                                          (lambda
+                                            (field_pat
+                                              (name held))
+                                            (body
+                                              (block
+                                                (tail
+                                                  (call
+                                                    (name Option)
+                                                    (arg
+                                                      (name F))))))))
+                                        (arg
+                                          (lambda
+                                            (field_pat
+                                              (name held))
+                                            (field_pat
+                                              (name x))
+                                            (body
+                                              (block
+                                                (tail
+                                                  (call
+                                                    (name option_join)
+                                                    (arg
+                                                      (name joins))
+                                                    (arg
+                                                      (name x))
+                                                    (arg
+                                                      (name held))))))))
+                                        (arg
+                                          (call
+                                            (name map_find)
+                                            (arg
+                                              (call
+                                                (name map_singleton)
+                                                (arg
+                                                  (name keys))
+                                                (arg
+                                                  (name key))
+                                                (arg
+                                                  (name b))))
+                                            (arg
+                                              (call
+                                                (path
+                                                  (name keys)
+                                                  at)
+                                                (arg
+                                                  (name key))))))
+                                        (arg
+                                          (name left))))
+                                    (let
+                                      (name second)
+                                      (call
+                                        (name cong_with)
+                                        (arg
+                                          (lambda
+                                            (field_pat
+                                              (name held))
+                                            (body
+                                              (block
+                                                (tail
+                                                  (call
+                                                    (name Option)
+                                                    (arg
+                                                      (name F))))))))
+                                        (arg
+                                          (lambda
+                                            (field_pat
+                                              (name held))
+                                            (body
+                                              (block
+                                                (tail
+                                                  (call
+                                                    (name Option)
+                                                    (arg
+                                                      (name F))))))))
+                                        (arg
+                                          (lambda
+                                            (field_pat
+                                              (name held))
+                                            (field_pat
+                                              (name y))
+                                            (body
+                                              (block
+                                                (tail
+                                                  (call
+                                                    (name option_join)
+                                                    (arg
+                                                      (name joins))
+                                                    (arg
+                                                      (name held))
+                                                    (arg
+                                                      (name y))))))))
+                                        (arg
+                                          (call
+                                            (ctor Some)
+                                            (arg value
+                                              (name a))))
+                                        (arg
+                                          (name right))))
+                                    (tail
+                                      (call
+                                        (name trans)
+                                        (arg
+                                          (call
+                                            (name trans)
+                                            (arg
+                                              (call
+                                                (name trans)
+                                                (arg
+                                                  (name joined))
+                                                (arg
+                                                  (name first))))
+                                            (arg
+                                              (name second))))
+                                        (arg
+                                          (call
+                                            (name sym)
+                                            (arg
+                                              (name both))))))))))))
+                        (branch
+                          (ctor No
+                            (fields
+                              (field_pat refutation
+                                (name apart))))
+                          (block
+                            (let
+                              (name joined)
+                              (call
+                                (name find_join)
+                                (arg
+                                  (name joins))
+                                (arg
+                                  (call
+                                    (name map_singleton)
+                                    (arg
+                                      (name keys))
+                                    (arg
+                                      (name key))
+                                    (arg
+                                      (name a))))
+                                (arg
+                                  (call
+                                    (name map_singleton)
+                                    (arg
+                                      (name keys))
+                                    (arg
+                                      (name key))
+                                    (arg
+                                      (name b))))
+                                (arg
+                                  (name at))))
+                            (let
+                              (name left)
+                              (call
+                                (name find_single_other)
+                                (arg
+                                  (name K))
+                                (arg
+                                  (call
+                                    (path
+                                      (name keys)
+                                      at)
+                                    (arg
+                                      (name key))))
+                                (arg
+                                  (name at))
+                                (arg
+                                  (name a))
+                                (arg
+                                  (name apart))))
+                            (let
+                              (name right)
+                              (call
+                                (name find_single_other)
+                                (arg
+                                  (name K))
+                                (arg
+                                  (call
+                                    (path
+                                      (name keys)
+                                      at)
+                                    (arg
+                                      (name key))))
+                                (arg
+                                  (name at))
+                                (arg
+                                  (name b))
+                                (arg
+                                  (name apart))))
+                            (let
+                              (name both)
+                              (call
+                                (name find_single_other)
+                                (arg
+                                  (name K))
+                                (arg
+                                  (call
+                                    (path
+                                      (name keys)
+                                      at)
+                                    (arg
+                                      (name key))))
+                                (arg
+                                  (name at))
+                                (arg
+                                  (call
+                                    (path
+                                      (name joins)
+                                      join)
+                                    (arg
+                                      (name a))
+                                    (arg
+                                      (name b))))
+                                (arg
+                                  (name apart))))
+                            (let
+                              (name first)
+                              (call
+                                (name cong_with)
+                                (arg
+                                  (lambda
+                                    (field_pat
+                                      (name held))
+                                    (body
+                                      (block
+                                        (tail
+                                          (call
+                                            (name Option)
+                                            (arg
+                                              (name F))))))))
+                                (arg
+                                  (lambda
+                                    (field_pat
+                                      (name held))
+                                    (body
+                                      (block
+                                        (tail
+                                          (call
+                                            (name Option)
+                                            (arg
+                                              (name F))))))))
+                                (arg
+                                  (lambda
+                                    (field_pat
+                                      (name held))
+                                    (field_pat
+                                      (name x))
+                                    (body
+                                      (block
+                                        (tail
+                                          (call
+                                            (name option_join)
+                                            (arg
+                                              (name joins))
+                                            (arg
+                                              (name x))
+                                            (arg
+                                              (name held))))))))
+                                (arg
+                                  (call
+                                    (name map_find)
+                                    (arg
+                                      (call
+                                        (name map_singleton)
+                                        (arg
+                                          (name keys))
+                                        (arg
+                                          (name key))
+                                        (arg
+                                          (name b))))
+                                    (arg
+                                      (name at))))
+                                (arg
+                                  (name left))))
+                            (let
+                              (name second)
+                              (call
+                                (name cong_with)
+                                (arg
+                                  (lambda
+                                    (field_pat
+                                      (name held))
+                                    (body
+                                      (block
+                                        (tail
+                                          (call
+                                            (name Option)
+                                            (arg
+                                              (name F))))))))
+                                (arg
+                                  (lambda
+                                    (field_pat
+                                      (name held))
+                                    (body
+                                      (block
+                                        (tail
+                                          (call
+                                            (name Option)
+                                            (arg
+                                              (name F))))))))
+                                (arg
+                                  (lambda
+                                    (field_pat
+                                      (name held))
+                                    (field_pat
+                                      (name y))
+                                    (body
+                                      (block
+                                        (tail
+                                          (call
+                                            (name option_join)
+                                            (arg
+                                              (name joins))
+                                            (arg
+                                              (name held))
+                                            (arg
+                                              (name y))))))))
+                                (arg
+                                  (ctor None))
+                                (arg
+                                  (name right))))
+                            (tail
+                              (call
+                                (name trans)
+                                (arg
+                                  (call
+                                    (name trans)
+                                    (arg
+                                      (call
+                                        (name trans)
+                                        (arg
+                                          (name joined))
+                                        (arg
+                                          (name first))))
+                                    (arg
+                                      (name second))))
+                                (arg
+                                  (call
+                                    (name sym)
+                                    (arg
+                                      (name both))))))))))))))))))))
 (def (pub) VariableMap
   (function
     (binder K

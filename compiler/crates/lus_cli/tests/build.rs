@@ -420,7 +420,16 @@ fn dump_rir_is_its_snapshot(name: String) {
     let std = std_arg();
     let examples = examples_arg();
     let file = main_of(&name);
-    let mut args = vec!["dump", "rir", "--target", "arm64-apple", "--root", &std, "--root", &examples];
+    let mut args = vec![
+        "dump",
+        "rir",
+        "--target",
+        "arm64-apple",
+        "--root",
+        &std,
+        "--root",
+        &examples,
+    ];
     let case = case_root(&name);
     if let Some(case) = &case {
         args.extend(["--root", case.as_str()]);

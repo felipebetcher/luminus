@@ -2052,7 +2052,7 @@ fn full_cell<S: Terms>(
     let Some((last, left)) = some_type(kernel, &telescope, &list) else {
         return Ok(false);
     };
-    let (last, count_left) = (last.clone(), left.len());
+    let (last, count_left) = (*last, left.len());
     let depth = read.depth();
     let vars = fresh(depth, count_left);
     let value_ty = binder_type(kernel, &telescope, &last, &vars)?;
@@ -2198,7 +2198,7 @@ pub(crate) fn full_address<S: Terms>(
     let Some((last, left)) = some_type(kernel, &telescope, &list) else {
         return Ok(false);
     };
-    let (last, count_left) = (last.clone(), left.len());
+    let (last, count_left) = (*last, left.len());
     let depth = cx.depth();
     let vars = fresh(depth, count_left);
     let value_ty = binder_type(kernel, &telescope, &last, &vars)?;
@@ -2244,7 +2244,7 @@ fn view_type<S: Terms>(
     let Some((last, left)) = some_type(kernel, &some, &list) else {
         return Err(kernel.refuse_at(place, Why::Mismatch));
     };
-    let (last, count) = (last.clone(), left.len());
+    let (last, count) = (*last, left.len());
     // The access to the cell, or the shell of its cut: either states the
     // content, and the shell keeps the erased fields at it (`lang.md` 2.10).
     let access_ty = type_of(kernel, &cx.erased(), access)?;
@@ -2436,7 +2436,7 @@ fn empty_type<S: Terms>(
     let Some((last, left)) = some_type(kernel, &telescope, &list) else {
         return Err(kernel.refuse_at(some, Why::Mismatch));
     };
-    let (last, left) = (last.clone(), left.to_vec());
+    let (last, left) = (*last, left.to_vec());
     if left.len() != params.len() {
         return Err(kernel.refuse(at, Why::Malformed));
     }

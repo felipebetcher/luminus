@@ -21,164 +21,169 @@ module std.prelude
   item pub Bool def after 15
   item pub Splits extern after 16
   item pub Objective extern after 17
-  item pub NoMask extern after 18
-  item pub Nat def after 19
-  item pub add def after 20
-  item pub sub def after 21
-  item pub half def after 22
-  item pub pow2 def after 23
-  item pub mul def after 24
-  item div_count def after 25
-  item rem_count def after 26
-  item pub div def after 27
-  item pub rem def after 28
-  item pub Bitwise def after 29
-  item bit def after 30
-  item pub bitwise def after 31
-  item pub lesser def after 32
-  item pub greater def after 33
-  item pub ones def after 34
-  item pub leading_zeros def after 35
-  item pub trailing_zeros def after 36
-  item pub reverse_digits def after 37
-  item pub rotation def after 38
-  item pub Le def after 39
-  item pub Lt def after 40
-  item pub le_zero def after 41
-  item pub le_succ_both def after 42
-  item pub le_trans def after 43
-  item pub le_of_succ_le def after 44
-  item pub le_pred_both def after 45
-  item pub lt_pred def after 46
-  item pub succ_lt_of_lt_lt def after 47
-  item pub le_of_lt def after 48
-  item pub sub_succ def after 49
-  item pub ones_below def after 50
-  item pub leading_zeros_below def after 51
-  item pub trailing_zeros_below def after 52
-  item eq_succ def after 53
-  item pub eq_nat def after 54
-  item pub Int def after 55
-  item pub int_diff def after 56
-  item pub int_neg def after 57
-  item pub magnitude def after 58
-  item pub int_add def after 59
-  item pub int_sub def after 60
-  item pub int_mul def after 61
-  item pub int_div def after 62
-  item pub int_rem def after 63
-  item pub int_floor def after 64
-  item pub int_mod def after 65
-  item pub int_lesser def after 66
-  item pub int_greater def after 67
-  item pub IntLe def after 68
-  item pub IntLt def after 69
-  item pub magnitude_same def after 70
-  item pub depth extern after 71
-  item pub Acc def after 72
-  item pub acc_below def after 73
-  item pub wf_nat def after 74
-  item pub Lex def after 75
-  item pub lex_acc def after 76
-  item pub wf_lex def after 77
-  item pub List def after 78
-  item pub length def after 79
-  item pub append def after 80
-  item pub replicate def after 81
-  item pub take def after 82
-  item pub drop def after 83
-  item pub snoc def after 84
-  item pub set_nth def after 85
-  item pub nth def after 86
-  item pub nth_same def after 87
-  item pub cons_same def after 88
-  item pub append_nil def after 89
-  item pub append_assoc def after 90
-  item pub length_append def after 91
-  item pub length_append_one def after 92
-  item pub length_replicate def after 93
-  item pub length_take def after 94
-  item pub length_take_any def after 95
-  item pub length_drop def after 96
-  item pub length_set_nth def after 97
-  item pub replicate_split def after 98
-  item pub take_append def after 99
-  item pub drop_append def after 100
-  item pub append_take_drop def after 101
-  item pub take_replicate def after 102
-  item pub drop_replicate def after 103
-  item pub take_past def after 104
-  item pub drop_past def after 105
-  item pub Byte extern after 106
-  item pub Scalar def after 107
-  item pub Layout def after 108
-  item pub layout extern after 109
-  item pub size_of def after 110
-  item pub align_of def after 111
-  item pub NoSize def after 112
-  item pub Array extern after 113
-  item pub Content def after 114
-  item pub array_len extern after 115
-  item pub ScalarRep def after 116
-  item pub Rep def after 117
-  item pub rep extern after 118
-  item pub rep_cells def after 119
-  item pub AllFull def after 120
-  item pub OnSide def after 121
-  item pub OnSome def after 122
-  item pub FilledRep def after 123
-  item pub Filled def after 124
-  item pub Solid def after 125
-  item pub Full def after 126
-  item pub full_parts def after 127
-  item pub contents def after 128
-  item pub content_at def after 129
-  item pub update def after 130
-  item pub content_at_update_same def after 131
-  item pub content_at_update_other def after 132
-  item pub content_at_append_left def after 133
-  item pub content_at_append_right def after 134
-  item pub content_at_replicate def after 135
-  item pub content_at_contents def after 136
-  item pub content_at_take def after 137
-  item pub content_at_drop def after 138
-  item pub length_update def after 139
-  item pub length_contents def after 140
-  item pub set_nth_append def after 141
-  item pub update_snoc def after 142
-  item pub snoc_spare def after 143
-  item pub fill_step def after 144
-  item pub fill_done def after 145
-  item pub either def after 146
-  item pub neither def after 147
-  item pub has_array def after 148
-  item pub filled_rep_no_array def after 149
-  item pub filled_no_array def after 150
-  item pub solid_no_array def after 151
-  item held extern after 152
-  item pub FilledCells def after 153
-  item pub filled_cons def after 154
-  item pub filled_append def after 155
-  item pub filled_contents def after 156
-  item pub filled_replicate def after 157
-  item pub filled_take def after 158
-  item pub filled_drop def after 159
-  item pub filled_update def after 160
-  item pub filled_nth def after 161
-  item pub filled_at def after 162
-  item pub take_take def after 163
-  item pub drop_take def after 164
-  item pub drop_drop def after 165
-  item pub drop_one def after 166
-  item pub drop_at def after 167
-  item pub take_one def after 168
-  item pub mend_range def after 169
-  item pub mend_cell def after 170
-  item pub mend_update def after 171
-  item pub mend_update_after def after 172
-  item pub update_same def after 173
-  item pub update_update def after 174
-  item pub array_eq def after 175
+  item pub Capturable extern after 18
+  item pub NoMask extern after 19
+  item pub Nat def after 20
+  item pub add def after 21
+  item pub sub def after 22
+  item pub half def after 23
+  item pub pow2 def after 24
+  item pub mul def after 25
+  item div_count def after 26
+  item rem_count def after 27
+  item pub div def after 28
+  item pub rem def after 29
+  item pub Bitwise def after 30
+  item bit def after 31
+  item pub bitwise def after 32
+  item pub lesser def after 33
+  item pub greater def after 34
+  item pub ones def after 35
+  item pub leading_zeros def after 36
+  item pub trailing_zeros def after 37
+  item pub reverse_digits def after 38
+  item pub rotation def after 39
+  item pub Le def after 40
+  item pub Lt def after 41
+  item pub le_zero def after 42
+  item pub le_succ_both def after 43
+  item pub le_trans def after 44
+  item pub le_of_succ_le def after 45
+  item pub le_pred_both def after 46
+  item pub lt_pred def after 47
+  item pub succ_lt_of_lt_lt def after 48
+  item pub le_of_lt def after 49
+  item pub sub_succ def after 50
+  item pub ones_below def after 51
+  item pub leading_zeros_below def after 52
+  item pub trailing_zeros_below def after 53
+  item eq_succ def after 54
+  item pub eq_nat def after 55
+  item pub Int def after 56
+  item pub int_diff def after 57
+  item pub int_neg def after 58
+  item pub magnitude def after 59
+  item pub int_add def after 60
+  item pub int_sub def after 61
+  item pub int_mul def after 62
+  item pub int_div def after 63
+  item pub int_rem def after 64
+  item pub int_floor def after 65
+  item pub int_mod def after 66
+  item pub int_lesser def after 67
+  item pub int_greater def after 68
+  item pub IntLe def after 69
+  item pub IntLt def after 70
+  item pub magnitude_same def after 71
+  item pub depth extern after 72
+  item pub Acc def after 73
+  item pub acc_below def after 74
+  item pub wf_nat def after 75
+  item pub Lex def after 76
+  item pub lex_acc def after 77
+  item pub wf_lex def after 78
+  item pub List def after 79
+  item pub length def after 80
+  item pub append def after 81
+  item pub replicate def after 82
+  item pub take def after 83
+  item pub drop def after 84
+  item pub snoc def after 85
+  item pub set_nth def after 86
+  item pub nth def after 87
+  item pub nth_same def after 88
+  item pub cons_same def after 89
+  item pub append_nil def after 90
+  item pub append_assoc def after 91
+  item pub append_same def after 92
+  item pub append_nil_front def after 93
+  item pub append_cons_front def after 94
+  item pub length_append def after 95
+  item pub length_append_one def after 96
+  item pub length_replicate def after 97
+  item pub length_take def after 98
+  item pub length_take_any def after 99
+  item pub length_drop def after 100
+  item pub length_set_nth def after 101
+  item pub replicate_split def after 102
+  item pub take_append def after 103
+  item pub drop_append def after 104
+  item pub append_take_drop def after 105
+  item pub take_replicate def after 106
+  item pub drop_replicate def after 107
+  item pub take_past def after 108
+  item pub drop_past def after 109
+  item pub Byte extern after 110
+  item pub Scalar def after 111
+  item pub Layout def after 112
+  item pub layout extern after 113
+  item pub size_of def after 114
+  item pub align_of def after 115
+  item pub NoSize def after 116
+  item pub Array extern after 117
+  item pub Content def after 118
+  item pub init_same def after 119
+  item pub array_len extern after 120
+  item pub ScalarRep def after 121
+  item pub Rep def after 122
+  item pub rep extern after 123
+  item pub rep_cells def after 124
+  item pub AllFull def after 125
+  item pub OnSide def after 126
+  item pub OnSome def after 127
+  item pub FilledRep def after 128
+  item pub Filled def after 129
+  item pub Solid def after 130
+  item pub Full def after 131
+  item pub full_parts def after 132
+  item pub contents def after 133
+  item pub content_at def after 134
+  item pub update def after 135
+  item pub content_at_update_same def after 136
+  item pub content_at_update_other def after 137
+  item pub content_at_append_left def after 138
+  item pub content_at_append_right def after 139
+  item pub content_at_replicate def after 140
+  item pub content_at_contents def after 141
+  item pub content_at_take def after 142
+  item pub content_at_drop def after 143
+  item pub length_update def after 144
+  item pub length_contents def after 145
+  item pub set_nth_append def after 146
+  item pub update_snoc def after 147
+  item pub snoc_spare def after 148
+  item pub fill_step def after 149
+  item pub fill_done def after 150
+  item pub either def after 151
+  item pub neither def after 152
+  item pub has_array def after 153
+  item pub filled_rep_no_array def after 154
+  item pub filled_no_array def after 155
+  item pub solid_no_array def after 156
+  item held extern after 157
+  item pub FilledCells def after 158
+  item pub filled_cons def after 159
+  item pub filled_append def after 160
+  item pub filled_contents def after 161
+  item pub filled_replicate def after 162
+  item pub filled_take def after 163
+  item pub filled_drop def after 164
+  item pub filled_update def after 165
+  item pub filled_nth def after 166
+  item pub filled_at def after 167
+  item pub take_take def after 168
+  item pub drop_take def after 169
+  item pub drop_drop def after 170
+  item pub drop_one def after 171
+  item pub drop_at def after 172
+  item pub take_one def after 173
+  item pub mend_range def after 174
+  item pub mend_cell def after 175
+  item pub mend_update def after 176
+  item pub mend_update_after def after 177
+  item pub update_same def after 178
+  item pub update_update def after 179
+  item pub array_eq def after 180
 module std.machine
   path std/machine.lus
   state ok
@@ -457,107 +462,120 @@ module std.ghost
   item pub map_lookup_delete def after 132
   item pub map_lookup_delete_other def after 133
   item pub map_ext def after 134
-  item pub VariableMap def after 135
-  item pub VariableSet def after 136
-  item pub Multiset def after 137
-  item pub AgreedMap def after 138
-  item pub AgreedSet def after 139
-  item pub agreed_map_twice def after 140
-  item pub agreed_set_twice def after 141
+  item pub map_join_singletons def after 135
+  item pub VariableMap def after 136
+  item pub VariableSet def after 137
+  item pub Multiset def after 138
+  item pub AgreedMap def after 139
+  item pub AgreedSet def after 140
+  item pub agreed_map_twice def after 141
+  item pub agreed_set_twice def after 142
 module std.memory
   path std/memory.lus
   state ok
   reaches std.prelude silent
   reaches std.machine silent
-  item pub Ref extern after 0
-  item pub size def after 1
-  item pub align def after 2
-  item pub retype extern after 3
-  item pub retype_same extern after 4
-  item pub retype_retype extern after 5
-  item pub Above def after 6
-  item pub Part def after 7
-  item above_fraction def after 8
-  item pub part_top def after 9
-  item pub part_bottom def after 10
-  item above_of def after 11
-  item pub part_fraction def after 12
-  item pub part_sum def after 13
-  item pub part_half def after 14
-  item pub part_of def after 15
-  item pub PartLe def after 16
-  item pub PartLt def after 17
-  item pub Access extern after 18
-  item pub Frozen extern after 19
-  item pub Shell extern after 20
-  item pub read extern after 21
-  item pub move_out extern after 22
-  item pub write extern after 23
-  item pub read_at extern after 24
-  item pub move_out_at extern after 25
-  item pub write_at extern after 26
-  item pub at_offset extern after 27
-  item cell_fits def after 28
-  item pub at_cell def after 29
-  item pub index extern after 30
-  item pub slice extern after 31
-  item pub offset_of_offset extern after 32
-  item pub cell_of_offset def after 33
-  item pub offset_whole extern after 34
-  item pub address extern after 35
-  item pub address_retype extern after 36
-  item pub eq_ref extern after 37
-  item pub with_address extern after 38
-  item pub with_address_same extern after 39
-  item pub with_address_twice extern after 40
-  item pub with_address_back def after 41
-  item pub Exposed extern after 42
-  item pub expose extern after 43
-  item pub from_exposed extern after 44
-  item pub Region def after 45
-  item pub heap def after 46
-  item pub Heap def after 47
-  item pub libc def after 48
-  item pub Alloc extern after 49
-  item pub leak extern after 50
-  item pub split_alloc extern after 51
-  item pub join_alloc extern after 52
-  item pub alloc extern after 53
-  item pub alloc_array extern after 54
-  item pub resize_array extern after 55
-  item pub free extern after 56
-  item pub free_array extern after 57
-  item pub free_libc extern after 58
-  item pub move_array extern after 59
-  item pub Allocator def after 60
-  item pub malloc def after 61
-  item pub checker_heap def after 62
-  item pub close_checker_heap def after 63
-  item pub static extern after 64
-  item pub alloca extern after 65
-  item pub forget extern after 66
-  item pub spread extern after 67
-  item pub gather extern after 68
-  item pub split_part extern after 69
-  item pub join_part extern after 70
-  item pub cut extern after 71
-  item pub mend extern after 72
-  item pub as_cell extern after 73
-  item pub as_array extern after 74
-  item pub forget_at def after 75
-  item pub freeze extern after 76
-  item pub thaw extern after 77
-  item pub bounded extern after 78
-  item pub apart extern after 79
-  item le_nat def after 80
-  item meet_address def after 81
-  item apart_first def after 82
-  item meet_apart def after 83
-  item pub apart_ranges def after 84
-  item pub agree extern after 85
-  item pub below_frozen extern after 86
-  item pub Aligned def after 87
-  item pub placed extern after 88
+  reaches std.ghost
+  bound Name = ghost.Name
+  item pub Ref extern after 1
+  item pub size def after 2
+  item pub align def after 3
+  item pub size_word extern after 4
+  item pub align_word extern after 5
+  item pub retype extern after 6
+  item pub retype_same extern after 7
+  item pub retype_retype extern after 8
+  item pub Above def after 9
+  item pub Part def after 10
+  item above_fraction def after 11
+  item pub part_top def after 12
+  item pub part_bottom def after 13
+  item above_of def after 14
+  item pub part_fraction def after 15
+  item pub part_sum def after 16
+  item pub part_half def after 17
+  item pub part_of def after 18
+  item pub PartLe def after 19
+  item pub PartLt def after 20
+  item pub Access extern after 21
+  item pub Frozen extern after 22
+  item pub Shell extern after 23
+  item pub read extern after 24
+  item pub move_out extern after 25
+  item pub write extern after 26
+  item pub read_at extern after 27
+  item pub move_out_at extern after 28
+  item pub write_at extern after 29
+  item pub at_offset extern after 30
+  item cell_fits def after 31
+  item pub at_cell def after 32
+  item pub index extern after 33
+  item pub slice extern after 34
+  item pub offset_of_offset extern after 35
+  item pub cell_of_offset def after 36
+  item pub offset_whole extern after 37
+  item pub address extern after 38
+  item pub address_retype extern after 39
+  item pub address_offset extern after 40
+  item pub eq_ref extern after 41
+  item pub with_address extern after 42
+  item pub with_address_same extern after 43
+  item pub with_address_twice extern after 44
+  item pub with_address_back def after 45
+  item pub Exposed extern after 46
+  item pub expose extern after 47
+  item pub from_exposed extern after 48
+  item pub Region def after 49
+  item pub heap def after 50
+  item pub heap_instance extern after 51
+  item pub Heap def after 52
+  item pub libc def after 53
+  item pub Alloc extern after 54
+  item pub leak extern after 55
+  item pub split_alloc extern after 56
+  item pub join_alloc extern after 57
+  item pub alloc extern after 58
+  item pub alloc_array extern after 59
+  item pub resize_array extern after 60
+  item pub free extern after 61
+  item pub free_array extern after 62
+  item pub free_libc extern after 63
+  item pub move_array extern after 64
+  item pub Allocator def after 65
+  item pub HeapState def after 66
+  item pub HeapAlloc def after 67
+  item pub HeapFits def after 68
+  item heap_split def after 69
+  item heap_join def after 70
+  item heap_leak def after 71
+  item pub malloc def after 72
+  item pub checker_heap def after 73
+  item pub close_checker_heap def after 74
+  item pub static extern after 75
+  item pub alloca extern after 76
+  item pub forget extern after 77
+  item pub spread extern after 78
+  item pub gather extern after 79
+  item pub split_part extern after 80
+  item pub join_part extern after 81
+  item pub cut extern after 82
+  item pub mend extern after 83
+  item pub as_cell extern after 84
+  item pub as_array extern after 85
+  item pub forget_at def after 86
+  item pub freeze extern after 87
+  item pub thaw extern after 88
+  item pub bounded extern after 89
+  item pub apart extern after 90
+  item le_nat def after 91
+  item meet_address def after 92
+  item apart_first def after 93
+  item meet_apart def after 94
+  item pub apart_ranges def after 95
+  item pub agree extern after 96
+  item pub below_frozen extern after 97
+  item pub Aligned def after 98
+  item pub placed extern after 99
 module std.bytes
   path std/bytes.lus
   state ok
@@ -726,12 +744,9 @@ module std.chain
   reaches std.memory
   bound Ref = memory.Ref
   bound Access = memory.Access
-  bound Alloc = memory.Alloc
-  bound Region = memory.Region
   bound Allocator = memory.Allocator
-  bound heap = memory.heap
   bound malloc = memory.malloc
-  item Node def after 1
+  item pub Node def after 1
   item Holds def after 2
   item pub Stack def after 3
   item pub empty def after 4
@@ -769,12 +784,9 @@ module std.dlist
   reaches std.memory
   bound Ref = memory.Ref
   bound Access = memory.Access
-  bound Alloc = memory.Alloc
-  bound Region = memory.Region
   bound Allocator = memory.Allocator
-  bound heap = memory.heap
   bound malloc = memory.malloc
-  item Node def after 1
+  item pub Node def after 1
   item Entry def after 2
   item first_or def after 3
   item last_or def after 4
@@ -810,13 +822,15 @@ module std.effects
   bound Part = memory.Part
   bound Access = memory.Access
   bound Heap = memory.Heap
-  item pub Host extern after 1
-  item pub Str extern after 2
-  item pub puts extern after 3
-  item pub open_heap def after 4
-  item pub close_heap def after 5
-  item pub Exited def after 6
-  item pub exit extern after 7
+  item pub Str extern after 1
+  item pub Event def after 2
+  item pub Host extern after 3
+  item pub puts extern after 4
+  item pub open_heap def after 5
+  item pub close_heap def after 6
+  item pub Blocking extern after 7
+  item pub Exited def after 8
+  item pub exit extern after 9
 module examples.bits
   path examples/bits.lus
   state ok
@@ -869,6 +883,7 @@ module examples.files
   reaches std.machine silent
   reaches std.effects
   reaches std.memory
+  bound Event = effects.Event
   bound Host = effects.Host
   bound Str = effects.Str
   bound puts = effects.puts
@@ -948,6 +963,7 @@ module examples.same_cell
   reaches std.machine silent
   reaches std.effects
   reaches std.memory
+  bound Event = effects.Event
   bound Host = effects.Host
   bound puts = effects.puts
   bound memory = std.memory
@@ -1429,8 +1445,10 @@ module std.system
   reaches std.effects
   reaches std.memory
   reaches std.target
+  bound Event = effects.Event
   bound Host = effects.Host
   bound Str = effects.Str
+  bound Blocking = effects.Blocking
   bound Ref = memory.Ref
   bound Access = memory.Access
   bound Part = memory.Part
@@ -1445,86 +1463,261 @@ module std.system
   item error_cell_done extern after 8
   item pub last_os_error def after 9
   item pub Descriptor def after 10
-  item pub Open def after 11
-  item pub Opened def after 12
-  item close extern after 13
-  item pub close_descriptor def after 14
-  item pub Purpose def after 15
-  item pub Creation def after 16
-  item purpose_flags def after 17
-  item creation_flags def after 18
-  item open extern after 19
-  item pub open_file def after 20
-  item read extern after 21
-  item write extern after 22
-  item pub Came def after 23
-  item pub Wrote def after 24
-  item came_first def after 25
-  item pub read_bytes def after 26
-  item pub write_bytes def after 27
-  item StatusOn def after 28
-  item Status def after 29
-  item blank_status def after 30
-  item fstat extern after 31
-  item pub Kind def after 32
-  item pub FileStatus def after 33
-  item pub file_status def after 34
-  item Time def after 35
-  item pub Instant def after 36
-  item pub Duration def after 37
-  item pub Clock def after 38
-  item clock_number def after 39
-  item clock_gettime extern after 40
-  item pub now def after 41
-  item pub elapsed def after 42
-  item nanosleep extern after 43
-  item pub Woken def after 44
-  item pub sleep def after 45
-  item pub Variable def after 46
-  item getenv extern after 47
-  item pub environment_variable def after 48
-  item InternetAddressOn def after 49
-  item InternetAddress def after 50
-  item internet def after 51
-  item stream def after 52
-  item address_size def after 53
-  item socket_level def after 54
-  item reuse_address def after 55
-  item no_signal_option def after 56
-  item send_flags def after 57
-  item pub Endpoint def after 58
-  item pub loopback def after 59
-  item address_of def after 60
-  item endpoint_of def after 61
-  item socket extern after 62
-  item setsockopt extern after 63
-  item connect extern after 64
-  item bind extern after 65
-  item listen extern after 66
-  item accept extern after 67
-  item getsockname extern after 68
-  item recv extern after 69
-  item send extern after 70
-  item blank_address def after 71
-  item set_option def after 72
-  item quiet def after 73
-  item new_socket def after 74
-  item fail_closing def after 75
-  item pub connect_tcp def after 76
-  item pub listen_tcp def after 77
-  item pub local_endpoint def after 78
-  item pub Accepted def after 79
-  item pub accept_connection def after 80
-  item pub receive_bytes def after 81
-  item pub send_bytes def after 82
-  item Watched def after 83
-  item WatchedCountOn def after 84
-  item WatchedCount def after 85
-  item poll extern after 86
-  item pub Readiness def after 87
-  item wait_for def after 88
-  item pub wait_readable def after 89
-  item pub wait_writable def after 90
+  item pub Waits def after 11
+  item pub Open def after 12
+  item pub Opened def after 13
+  item pub May def after 14
+  item pub Forever def after 15
+  item pub Stopped def after 16
+  item close extern after 17
+  item pub close_descriptor def after 18
+  item pub Purpose def after 19
+  item pub Creation def after 20
+  item purpose_flags def after 21
+  item creation_flags def after 22
+  item open extern after 23
+  item pub open_file def after 24
+  item read extern after 25
+  item write extern after 26
+  item pub Came def after 27
+  item pub Wrote def after 28
+  item came_first def after 29
+  item pub read_bytes def after 30
+  item pub write_bytes def after 31
+  item StatusOn def after 32
+  item Status def after 33
+  item blank_status def after 34
+  item fstat extern after 35
+  item pub Kind def after 36
+  item pub FileStatus def after 37
+  item pub file_status def after 38
+  item Time def after 39
+  item pub Instant def after 40
+  item pub Duration def after 41
+  item pub Clock def after 42
+  item clock_number def after 43
+  item clock_gettime extern after 44
+  item pub now def after 45
+  item pub elapsed def after 46
+  item nanosleep extern after 47
+  item pub Woken def after 48
+  item pub sleep def after 49
+  item pub Variable def after 50
+  item getenv extern after 51
+  item pub environment_variable def after 52
+  item InternetAddressOn def after 53
+  item InternetAddress def after 54
+  item internet def after 55
+  item stream def after 56
+  item address_size def after 57
+  item socket_level def after 58
+  item reuse_address def after 59
+  item no_signal_option def after 60
+  item send_flags def after 61
+  item pub Endpoint def after 62
+  item pub loopback def after 63
+  item address_of def after 64
+  item endpoint_of def after 65
+  item socket extern after 66
+  item setsockopt extern after 67
+  item connect extern after 68
+  item bind extern after 69
+  item listen extern after 70
+  item accept extern after 71
+  item getsockname extern after 72
+  item recv extern after 73
+  item send extern after 74
+  item blank_address def after 75
+  item set_option def after 76
+  item quiet def after 77
+  item new_socket def after 78
+  item fail_closing def after 79
+  item pub connect_tcp def after 80
+  item pub listen_tcp def after 81
+  item pub local_endpoint def after 82
+  item pub Accepted def after 83
+  item pub accept_connection def after 84
+  item pub receive_bytes def after 85
+  item pub send_bytes def after 86
+  item Watched def after 87
+  item WatchedCountOn def after 88
+  item WatchedCount def after 89
+  item poll extern after 90
+  item pub Readiness def after 91
+  item wait_for def after 92
+  item pub wait_readable def after 93
+  item pub wait_writable def after 94
+module std.driver
+  path std/driver.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.memory
+  reaches std.effects
+  reaches std.invariant
+  reaches std.ghost
+  reaches std.system
+  bound Ref = memory.Ref
+  bound Access = memory.Access
+  bound Heap = memory.Heap
+  bound Alloc = memory.Alloc
+  bound Part = memory.Part
+  bound part_sum = memory.part_sum
+  bound part_half = memory.part_half
+  bound PartLe = memory.PartLe
+  bound Event = effects.Event
+  bound Host = effects.Host
+  bound Blocking = effects.Blocking
+  bound Exited = effects.Exited
+  bound exit = effects.exit
+  bound ThreadId = invariant.ThreadId
+  bound Mask = invariant.Mask
+  bound Name = ghost.Name
+  bound Law = ghost.Law
+  bound Token = ghost.Token
+  bound ghost = std.ghost
+  bound Descriptor = system.Descriptor
+  bound Waits = system.Waits
+  bound Open = system.Open
+  bound May = system.May
+  bound Accepted = system.Accepted
+  bound Came = system.Came
+  bound Wrote = system.Wrote
+  bound Stopped = system.Stopped
+  bound Duration = system.Duration
+  item pub Bell def after 6
+  item pub Listen def after 7
+  item pub Ring def after 8
+  item pub Fired def after 9
+  item pub make_event def after 10
+  item pub end_event def after 11
+  item wait_bell extern after 12
+  item ring_bell extern after 13
+  item pub wait_event def after 14
+  item pub wake_event def after 15
+  item pub Free def after 16
+  item pub unblocked def after 17
+  item pub reblocked def after 18
+  item pub Leaf def after 19
+  item pub Answer def after 20
+  item pub Request def after 21
+  item pub Raced def after 22
+  item pub one def after 23
+  item pub any def after 24
+  item pub resume def after 25
+  item pub cancel def after 26
+  item pub Reply def after 27
+  item pub sleep def after 28
+  item pub pause def after 29
+  item pub cancelled def after 30
+  item pub Step def after 31
+  item pub Wake def after 32
+  item pub NoChildren def after 33
+  item pub TaskCell def after 34
+  item pub CellAfter def after 35
+  item pub StepOf def after 36
+  item pub Machine def after 37
+  item pub step_child def after 38
+  item pub start_machine def after 39
+  item pub step_machine def after 40
+  item pub Slot def after 41
+  item pub Pending def after 42
+  item pub Future def after 43
+  item rights_join def after 44
+  item rights_assoc def after 45
+  item rights_comm def after 46
+  item pub rights def after 47
+  item pub Right def after 48
+  item pub Driver def after 49
+  item pub Instance def after 50
+  item pub Handle def after 51
+  item pub Task def after 52
+  item pub open def after 53
+  item pub close def after 54
+  item pub share def after 55
+  item pub merge def after 56
+  item pub run def after 57
+  item pub spawn_step def after 58
+  item pub reap def after 59
+  item pub spawn def after 60
+  item pub join def after 61
+  item pub event def after 62
+  item pub close_event def after 63
+module std.inline
+  path std/inline.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.memory
+  reaches std.effects
+  reaches std.invariant
+  reaches std.ghost
+  reaches std.driver
+  reaches std.system
+  bound Ref = memory.Ref
+  bound Access = memory.Access
+  bound Heap = memory.Heap
+  bound Alloc = memory.Alloc
+  bound Part = memory.Part
+  bound Event = effects.Event
+  bound Host = effects.Host
+  bound Blocking = effects.Blocking
+  bound Exited = effects.Exited
+  bound ThreadId = invariant.ThreadId
+  bound Mask = invariant.Mask
+  bound Name = ghost.Name
+  bound Driver = driver.Driver
+  bound Right = driver.Right
+  bound Leaf = driver.Leaf
+  bound Answer = driver.Answer
+  bound Request = driver.Request
+  bound Reply = driver.Reply
+  bound Raced = driver.Raced
+  bound Step = driver.Step
+  bound Wake = driver.Wake
+  bound TaskCell = driver.TaskCell
+  bound CellAfter = driver.CellAfter
+  bound StepOf = driver.StepOf
+  bound Bell = driver.Bell
+  bound Listen = driver.Listen
+  bound Ring = driver.Ring
+  bound Fired = driver.Fired
+  bound cancelled = driver.cancelled
+  bound unblocked = driver.unblocked
+  bound reblocked = driver.reblocked
+  bound make_event = driver.make_event
+  bound end_event = driver.end_event
+  bound wait_event = driver.wait_event
+  bound wake_event = driver.wake_event
+  bound Stopped = system.Stopped
+  bound Error = system.Error
+  bound ghost = std.ghost
+  bound memory = std.memory
+  bound system = std.system
+  item nowhere def after 9
+  item pub Idle def after 10
+  item pub Nowhere def after 11
+  item pub Block def after 12
+  item pub Finished def after 13
+  item pub Kept def after 14
+  item later def after 15
+  item kept def after 16
+  item pub NoTicket def after 17
+  item open def after 18
+  item close def after 19
+  item turn def after 20
+  item failed def after 21
+  item perform_leaf def after 22
+  item pub perform def after 23
+  item submit def after 24
+  item try_claim def after 25
+  item park def after 26
+  item finish def after 27
+  item reap def after 28
+  item claim def after 29
+  item event def after 30
+  item close_event def after 31
+  item pub inline def after 32
 module std.threads
   path std/threads.lus
   state ok
@@ -1532,7 +1725,9 @@ module std.threads
   reaches std.machine silent
   reaches std.effects
   reaches std.invariant
+  bound Event = effects.Event
   bound Host = effects.Host
+  bound Blocking = effects.Blocking
   bound ThreadId = invariant.ThreadId
   bound Mask = invariant.Mask
   item pub Thread extern after 2
@@ -1554,7 +1749,9 @@ module examples.arc_shared
   bound arc = std.arc
   bound threads = std.threads
   bound Arc = arc.Arc
+  bound Event = effects.Event
   bound Host = effects.Host
+  bound Blocking = effects.Blocking
   bound exit = effects.exit
   bound open_heap = effects.open_heap
   bound close_heap = effects.close_heap
@@ -1583,7 +1780,9 @@ module examples.flag
   bound Name = ghost.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
+  bound Event = effects.Event
   bound Host = effects.Host
+  bound Blocking = effects.Blocking
   bound exit = effects.exit
   bound Exited = effects.Exited
   bound ThreadId = invariant.ThreadId
@@ -1619,7 +1818,9 @@ module examples.halves
   bound threads = std.threads
   bound Ref = memory.Ref
   bound Access = memory.Access
+  bound Event = effects.Event
   bound Host = effects.Host
+  bound Blocking = effects.Blocking
   bound exit = effects.exit
   bound Exited = effects.Exited
   bound ThreadId = invariant.ThreadId
@@ -1647,7 +1848,9 @@ module examples.mutex_counter
   bound Ref = memory.Ref
   bound Access = memory.Access
   bound ghost = std.ghost
+  bound Event = effects.Event
   bound Host = effects.Host
+  bound Blocking = effects.Blocking
   bound exit = effects.exit
   bound Exited = effects.Exited
   bound ThreadId = invariant.ThreadId
@@ -1679,9 +1882,8 @@ module std.vec
   bound memory = std.memory
   bound trade = std.trade
   bound Ref = memory.Ref
-  bound Region = memory.Region
+  bound Part = memory.Part
   bound Access = memory.Access
-  bound Alloc = memory.Alloc
   bound Shell = memory.Shell
   bound Allocator = memory.Allocator
   bound at_cell = memory.at_cell
@@ -1728,3 +1930,72 @@ module examples.lend
   bound vec = std.vec
   bound trade = std.trade
   item main def after 3
+module std.workers
+  path std/workers.lus
+  state ok
+  reaches std.prelude silent
+  reaches std.machine silent
+  reaches std.memory
+  reaches std.effects
+  reaches std.invariant
+  reaches std.ghost
+  reaches std.driver
+  reaches std.inline
+  reaches std.threads
+  bound Ref = memory.Ref
+  bound Access = memory.Access
+  bound Heap = memory.Heap
+  bound Alloc = memory.Alloc
+  bound Part = memory.Part
+  bound Event = effects.Event
+  bound Host = effects.Host
+  bound Blocking = effects.Blocking
+  bound Exited = effects.Exited
+  bound exit = effects.exit
+  bound ThreadId = invariant.ThreadId
+  bound Mask = invariant.Mask
+  bound Name = ghost.Name
+  bound Driver = driver.Driver
+  bound Right = driver.Right
+  bound Leaf = driver.Leaf
+  bound Request = driver.Request
+  bound Reply = driver.Reply
+  bound Step = driver.Step
+  bound Wake = driver.Wake
+  bound TaskCell = driver.TaskCell
+  bound CellAfter = driver.CellAfter
+  bound StepOf = driver.StepOf
+  bound Bell = driver.Bell
+  bound Listen = driver.Listen
+  bound Ring = driver.Ring
+  bound Fired = driver.Fired
+  bound make_event = driver.make_event
+  bound end_event = driver.end_event
+  bound wake_event = driver.wake_event
+  bound Kept = inline.Kept
+  bound perform = inline.perform
+  bound Thread = threads.Thread
+  bound threads_of = std.threads
+  bound ghost = std.ghost
+  bound memory = std.memory
+  item nowhere def after 10
+  item pub Loop def after 11
+  item pub Shared def after 12
+  item pub Block def after 13
+  item pub Waiting def after 14
+  item pub Job def after 15
+  item pub Done def after 16
+  item pub Worker def after 17
+  item work def after 18
+  item open def after 19
+  item close def after 20
+  item turn def after 21
+  item submit def after 22
+  item try_claim def after 23
+  item park def after 24
+  item finish def after 25
+  item reap def after 26
+  item claim def after 27
+  item event def after 28
+  item close_event def after 29
+  item pub threads def after 30

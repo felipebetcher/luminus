@@ -1,0 +1,2467 @@
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Access))
+    (field_pat
+      (name Heap))
+    (field_pat
+      (name Alloc))
+    (field_pat
+      (name Part)))
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Event))
+    (field_pat
+      (name Host))
+    (field_pat
+      (name Blocking))
+    (field_pat
+      (name Exited)))
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name ThreadId))
+    (field_pat
+      (name Mask)))
+  (path
+    (name std)
+    invariant))
+(let
+  (tuple
+    (field_pat
+      (name Name)))
+  (path
+    (name std)
+    ghost))
+(let
+  (tuple
+    (field_pat
+      (name Driver))
+    (field_pat
+      (name Right))
+    (field_pat
+      (name Leaf))
+    (field_pat
+      (name Answer))
+    (field_pat
+      (name Request))
+    (field_pat
+      (name Reply))
+    (field_pat
+      (name Raced))
+    (field_pat
+      (name Step))
+    (field_pat
+      (name Wake))
+    (field_pat
+      (name TaskCell))
+    (field_pat
+      (name CellAfter))
+    (field_pat
+      (name StepOf))
+    (field_pat
+      (name Bell))
+    (field_pat
+      (name Listen))
+    (field_pat
+      (name Ring))
+    (field_pat
+      (name Fired))
+    (field_pat
+      (name cancelled))
+    (field_pat
+      (name unblocked))
+    (field_pat
+      (name reblocked))
+    (field_pat
+      (name make_event))
+    (field_pat
+      (name end_event))
+    (field_pat
+      (name wait_event))
+    (field_pat
+      (name wake_event)))
+  (path
+    (name std)
+    driver))
+(let
+  (tuple
+    (field_pat
+      (name Stopped))
+    (field_pat
+      (name Error)))
+  (path
+    (name std)
+    system))
+(def ghost
+  (path
+    (name std)
+    ghost))
+(def memory
+  (path
+    (name std)
+    memory))
+(def system
+  (path
+    (name std)
+    system))
+(def nowhere
+  (call
+    (path
+      (name memory)
+      static)
+    (arg value
+      (number 0))
+    (arg T
+      (name u8))))
+(def (pub) Idle
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder home
+      (type
+        (name ThreadId)))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (name u8))))))
+(def (pub) Nowhere
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (name u8))))))
+(def (pub) Block
+  (function
+    (binder thread
+      (type
+        (name ThreadId)))
+    (result
+      (mark tracked
+        (type)))
+    (body
+      (block
+        (tail
+          (name Blocking))))))
+(def (pub) Finished
+  (type_def
+    (params
+      (binder S
+        (type
+          (type)))
+      (binder T
+        (type
+          (function
+            (binder state
+              (type
+                (mark 0
+                  (name S))))
+            (result
+              (type)))))
+      (binder first
+        (type
+          (mark 0
+            (name S))))
+      (binder C
+        (type
+          (type)))
+      (binder at
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name TaskCell)
+                (arg
+                  (name T))
+                (arg
+                  (name first))
+                (arg
+                  (name C)))))))
+      (binder inst
+        (type
+          (name Name)))
+      (binder Kids
+        (type
+          (function
+            (binder at
+              (type
+                (call
+                  (name Ref)
+                  (arg
+                    (name C)))))
+            (binder state
+              (type
+                (mark 0
+                  (name S))))
+            (result
+              (mark tracked
+                (type)))))))
+    (ctor_decl (pub) Finished
+      (fields
+        (binder value
+          (type
+            (mark 0
+              (call
+                (name T)
+                (arg
+                  (name first))))))
+        (binder result
+          (type
+            (call
+              (name Access)
+              (arg
+                (address_of
+                  (path
+                    (name at)
+                    result)))
+              (arg
+                (call
+                  (ctor Init)
+                  (arg
+                    (name value)))))))
+        (binder state
+          (type
+            (call
+              (name Access)
+              (arg
+                (address_of
+                  (path
+                    (name at)
+                    state)))
+              (arg
+                (ctor Uninit)))))
+        (binder kids
+          (type
+            (call
+              (name Access)
+              (arg
+                (address_of
+                  (path
+                    (name at)
+                    children)))
+              (arg
+                (ctor Uninit)))))
+        (binder ring
+          (type
+            (call
+              (name Ring)
+              (arg
+                (address_of
+                  (path
+                    (name at)
+                    ended))))))))))
+(def (pub) Kept
+  (type_def
+    (params
+      (binder kept
+        (type
+          (name Leaf))))
+    (ctor_decl Kept
+      (fields
+        (binder leaf
+          (type
+            (name Leaf))))
+      (type
+        (call
+          (self_type)
+          (arg
+            (name leaf)))))))
+(def later
+  (function
+    (binder leaf
+      (type
+        (name Leaf)))
+    (result
+      (tuple_type
+        (binder rest
+          (type
+            (call
+              (name Kept)
+              (arg
+                (name leaf)))))))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg rest
+              (call
+                (ctor Kept)
+                (arg
+                  (name leaf))))))))))
+(def kept
+  (function
+    (binder kept
+      (type
+        (mark 0
+          (name Leaf))))
+    (binder rest
+      (type
+        (call
+          (name Kept)
+          (arg
+            (name kept)))))
+    (result
+      (tuple_type
+        (binder leaf
+          (type
+            (name Leaf)))
+        (binder same
+          (type
+            (call
+              (name Eq)
+              (arg
+                (name leaf))
+              (arg
+                (name kept)))))))
+    (body
+      (block
+        (let
+          (ctor Kept
+            (fields
+              (field_pat
+                (name leaf))))
+          (name rest))
+        (tail
+          (tuple
+            (arg
+              (name leaf))
+            (arg same
+              (ctor Refl))))))))
+(def (pub) NoTicket
+  (mark tracked
+    (type_def
+      (params
+        (binder inst
+          (type
+            (name Name)))
+        (binder n
+          (type
+            (name Nat)))
+        (binder want
+          (type
+            (call
+              (name Request)
+              (arg
+                (name Kept)))))))))
+(def open
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder root
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (ctor Top)))))
+    (binder may
+      (type
+        (name Blocking)))
+    (binder heap
+      (type
+        (name Heap)))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (result
+      (tuple_type
+        (given root)
+        (given may)
+        (given heap)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder made
+          (type
+            (call
+              (name Option)
+              (arg
+                (tuple_type
+                  (binder rt
+                    (type
+                      (name u8)))
+                  (binder at
+                    (type
+                      (call
+                        (name Ref)
+                        (arg
+                          (name u8))))))))))))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg made
+              (call
+                (ctor Some)
+                (arg value
+                  (tuple
+                    (arg rt
+                      (number 0))
+                    (arg at
+                      (name nowhere))))))))))))
+(def close
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder rt
+      (type
+        (name u8)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u8)))))
+    (binder right
+      (type
+        (call
+          (name Right)
+          (arg
+            (name inst))
+          (arg
+            (number 1)))))
+    (binder heap
+      (type
+        (name Heap)))
+    (result
+      (tuple_type
+        (given heap)))
+    (body
+      (block
+        (expr
+          (call
+            (path
+              (name ghost)
+              forget)
+            (arg own
+              (name right))))))))
+(def turn
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder rt
+      (type
+        (name u8)))
+    (binder root
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (ctor Top)))))
+    (binder may
+      (type
+        (name Blocking)))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (result
+      (call
+        (name Result)
+        (arg
+          (tuple_type
+            (binder rt
+              (type
+                (name u8)))
+            (binder root
+              (type
+                (call
+                  (name Mask)
+                  (arg
+                    (name thread))
+                  (arg
+                    (ctor Top)))))
+            (binder may
+              (type
+                (name Blocking)))
+            (binder host
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (call
+                      (name append)
+                      (arg
+                        (hole))
+                      (arg
+                        (name done)))))))
+            (binder left
+              (type
+                (name usize)))))
+        (arg
+          (name Exited))))
+    (body
+      (block
+        (tail
+          (call
+            (ctor Ok)
+            (arg value
+              (tuple
+                (arg
+                  (name rt))
+                (arg left
+                  (number 0))))))))))
+(def failed
+  (function
+    (binder T
+      (type
+        (mark 1
+          (type))))
+    (binder got
+      (type
+        (call
+          (name Result)
+          (arg
+            (name T))
+          (arg
+            (name Error)))))
+    (result
+      (call
+        (name Result)
+        (arg
+          (name T))
+        (arg
+          (name Stopped))))
+    (body
+      (block
+        (tail
+          (match
+            (name got)
+            (branch
+              (ctor Ok
+                (fields
+                  (field_pat
+                    (name value))))
+              (block
+                (tail
+                  (call
+                    (ctor Ok)
+                    (arg
+                      (name value))))))
+            (branch
+              (ctor Error
+                (fields
+                  (field_pat
+                    (name reason))))
+              (block
+                (tail
+                  (call
+                    (ctor Error)
+                    (arg reason
+                      (call
+                        (ctor Failed)
+                        (arg error
+                          (name reason))))))))))))))
+(def perform_leaf
+  (function
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder root
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (ctor Top)))))
+    (binder may
+      (type
+        (name Blocking)))
+    (binder leaf
+      (type
+        (name Leaf)))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (result
+      (tuple_type
+        (given root)
+        (given may)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder reply
+          (type
+            (call
+              (name Answer)
+              (arg
+                (name leaf)))))))
+    (body
+      (block
+        (tail
+          (match
+            (name leaf)
+            (branch
+              (ctor Read
+                (fields
+                  (field_pat
+                    (name file))
+                  (field_pat
+                    (name buffer))
+                  (field_pat
+                    (name size))
+                  (field_pat waits
+                    (name waits))
+                  (field_pat free
+                    (name free))))
+              (block
+                (expr
+                  (call
+                    (path
+                      (name system)
+                      wait_readable)
+                    (arg
+                      (name file))
+                    (arg milliseconds
+                      (number -1))
+                    (arg waits
+                      (name waits))))
+                (let
+                  (tuple
+                    (field_pat may
+                      (name clear)))
+                  (call
+                    (name unblocked)
+                    (arg waits
+                      (name waits))
+                    (arg free
+                      (name free))))
+                (let
+                  (tuple
+                    (field_pat
+                      (name result))
+                    (field_pat may
+                      (name back))
+                    (field_pat fresh
+                      (name fresh)))
+                  (call
+                    (path
+                      (name system)
+                      read_bytes)
+                    (arg
+                      (name file))
+                    (arg
+                      (name buffer))
+                    (arg
+                      (name size))
+                    (arg waits
+                      (name waits))
+                    (arg may
+                      (name clear))))
+                (expr
+                  (call
+                    (name reblocked)
+                    (arg waits
+                      (name waits))
+                    (arg free
+                      (name free))
+                    (arg may
+                      (name back))))
+                (tail
+                  (tuple
+                    (arg reply
+                      (call
+                        (ctor Read)
+                        (arg result
+                          (call
+                            (name failed)
+                            (arg got
+                              (name result))))
+                        (arg fresh
+                          (name fresh))))))))
+            (branch
+              (ctor Write
+                (fields
+                  (field_pat
+                    (name file))
+                  (field_pat
+                    (name buffer))
+                  (field_pat
+                    (name count))
+                  (field_pat waits
+                    (name waits))
+                  (field_pat free
+                    (name free))))
+              (block
+                (expr
+                  (call
+                    (path
+                      (name system)
+                      wait_writable)
+                    (arg
+                      (name file))
+                    (arg milliseconds
+                      (number -1))
+                    (arg waits
+                      (name waits))))
+                (let
+                  (tuple
+                    (field_pat may
+                      (name clear)))
+                  (call
+                    (name unblocked)
+                    (arg waits
+                      (name waits))
+                    (arg free
+                      (name free))))
+                (let
+                  (tuple
+                    (field_pat
+                      (name result))
+                    (field_pat may
+                      (name back)))
+                  (call
+                    (path
+                      (name system)
+                      write_bytes)
+                    (arg
+                      (name file))
+                    (arg
+                      (name buffer))
+                    (arg
+                      (name count))
+                    (arg waits
+                      (name waits))
+                    (arg may
+                      (name clear))))
+                (expr
+                  (call
+                    (name reblocked)
+                    (arg waits
+                      (name waits))
+                    (arg free
+                      (name free))
+                    (arg may
+                      (name back))))
+                (tail
+                  (tuple
+                    (arg reply
+                      (call
+                        (ctor Write)
+                        (arg result
+                          (call
+                            (name failed)
+                            (arg got
+                              (name result))))))))))
+            (branch
+              (ctor Accept
+                (fields
+                  (field_pat
+                    (name file))))
+              (block
+                (expr
+                  (call
+                    (path
+                      (name system)
+                      wait_readable)
+                    (arg
+                      (name file))
+                    (arg milliseconds
+                      (number -1))
+                    (arg waits
+                      (ctor NonBlocking))))
+                (let
+                  (tuple
+                    (field_pat
+                      (name result)))
+                  (call
+                    (path
+                      (name system)
+                      accept_connection)
+                    (arg listener
+                      (name file))
+                    (arg waits
+                      (ctor NonBlocking))
+                    (arg may
+                      (ctor Unit))))
+                (tail
+                  (tuple
+                    (arg reply
+                      (call
+                        (ctor Accept)
+                        (arg result
+                          (call
+                            (name failed)
+                            (arg got
+                              (name result))))))))))
+            (branch
+              (ctor Sleep
+                (fields
+                  (field_pat
+                    (name duration))))
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name result)))
+                  (call
+                    (path
+                      (name system)
+                      sleep)
+                    (arg
+                      (name duration))))
+                (tail
+                  (match
+                    (name result)
+                    (branch
+                      (ctor Ok)
+                      (block
+                        (tail
+                          (tuple
+                            (arg reply
+                              (call
+                                (ctor Sleep)
+                                (arg result
+                                  (call
+                                    (ctor Ok)
+                                    (arg value
+                                      (ctor Unit))))))))))
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat reason
+                            (ctor Woken
+                              (fields
+                                (field_pat
+                                  (name error)))))))
+                      (block
+                        (tail
+                          (tuple
+                            (arg reply
+                              (call
+                                (ctor Sleep)
+                                (arg result
+                                  (call
+                                    (ctor Error)
+                                    (arg reason
+                                      (call
+                                        (ctor Failed)
+                                        (arg
+                                          (name error))))))))))))))))
+            (branch
+              (ctor Notify
+                (fields
+                  (field_pat
+                    (name ev))))
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name result))
+                    (field_pat listen
+                      (name heard)))
+                  (call
+                    (name wait_event)
+                    (arg
+                      (name ev))))
+                (tail
+                  (tuple
+                    (arg reply
+                      (call
+                        (ctor Notify)
+                        (arg
+                          (name result))
+                        (arg listen
+                          (name heard))))))))
+            (branch
+              (ctor Pause)
+              (block
+                (tail
+                  (tuple
+                    (arg reply
+                      (call
+                        (ctor Pause)
+                        (arg result
+                          (ctor Unit))))))))))))))
+(def (pub) perform
+  (function
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder root
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (ctor Top)))))
+    (binder may
+      (type
+        (name Blocking)))
+    (binder want
+      (type
+        (call
+          (name Request)
+          (arg
+            (name Kept)))))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (result
+      (tuple_type
+        (given root)
+        (given may)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder reply
+          (type
+            (call
+              (name Reply)
+              (arg
+                (name want)))))))
+    (body
+      (block
+        (tail
+          (match
+            (name want)
+            (branch
+              (ctor One
+                (fields
+                  (field_pat
+                    (name leaf))))
+              (block
+                (let
+                  (tuple
+                    (field_pat reply
+                      (name answer)))
+                  (call
+                    (name perform_leaf)
+                    (arg
+                      (name leaf))))
+                (tail
+                  (tuple
+                    (arg reply
+                      (call
+                        (ctor One)
+                        (arg
+                          (name answer))))))))
+            (branch
+              (ctor Any
+                (fields
+                  (field_pat
+                    (name first))
+                  (field_pat
+                    (name second))))
+              (block
+                (let
+                  (tuple
+                    (field_pat reply
+                      (name answer)))
+                  (call
+                    (name perform_leaf)
+                    (arg leaf
+                      (name first))))
+                (let
+                  (tuple
+                    (field_pat rest
+                      (name left)))
+                  (call
+                    (name later)
+                    (arg leaf
+                      (name second))))
+                (tail
+                  (tuple
+                    (arg reply
+                      (call
+                        (ctor Any)
+                        (arg raced
+                          (call
+                            (ctor First)
+                            (arg reply
+                              (name answer))
+                            (arg rest
+                              (name left))))))))))
+            (branch
+              (ctor Resume
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name leaf))
+                    (field_pat same
+                      (name same)))
+                  (call
+                    (name kept)
+                    (arg
+                      (name rest))))
+                (let
+                  (tuple
+                    (field_pat reply
+                      (name answer)))
+                  (call
+                    (name perform_leaf)
+                    (arg
+                      (name leaf))))
+                (tail
+                  (match
+                    (name same)
+                    (branch
+                      (ctor Refl)
+                      (block
+                        (tail
+                          (tuple
+                            (arg reply
+                              (call
+                                (ctor Resume)
+                                (arg
+                                  (name answer))))))))))))
+            (branch
+              (ctor Cancel
+                (fields
+                  (field_pat
+                    (name rest))))
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name leaf))
+                    (field_pat same
+                      (name same)))
+                  (call
+                    (name kept)
+                    (arg
+                      (name rest))))
+                (let
+                  (tuple
+                    (field_pat reply
+                      (name answer)))
+                  (call
+                    (name cancelled)
+                    (arg
+                      (name leaf))))
+                (tail
+                  (match
+                    (name same)
+                    (branch
+                      (ctor Refl)
+                      (block
+                        (tail
+                          (tuple
+                            (arg reply
+                              (call
+                                (ctor Cancel)
+                                (arg
+                                  (name answer))))))))))))))))))
+(def submit
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder rt
+      (type
+        (name u8)))
+    (binder root
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (ctor Top)))))
+    (binder may
+      (type
+        (name Blocking)))
+    (binder want
+      (type
+        (call
+          (name Request)
+          (arg
+            (name Kept)))))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (result
+      (tuple_type
+        (binder rt
+          (type
+            (name u8)))
+        (binder root
+          (type
+            (call
+              (name Mask)
+              (arg
+                (name thread))
+              (arg
+                (ctor Top)))))
+        (binder may
+          (type
+            (name Blocking)))
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder made
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name Reply)
+                  (arg
+                    (name want))))
+              (arg
+                (tuple_type
+                  (binder n
+                    (type
+                      (name Nat)))
+                  (binder ticket
+                    (type
+                      (call
+                        (name NoTicket)
+                        (arg
+                          (name inst))
+                        (arg
+                          (name n))
+                        (arg
+                          (name want))))))))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat reply
+              (name answer)))
+          (call
+            (name perform)
+            (arg
+              (name want))))
+        (tail
+          (tuple
+            (arg
+              (name rt))
+            (arg made
+              (call
+                (ctor Ok)
+                (arg value
+                  (name answer))))))))))
+(def try_claim
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder n
+      (type
+        (name Nat)))
+    (binder want
+      (type
+        (mark 0
+          (call
+            (name Request)
+            (arg
+              (name Kept))))))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder rt
+      (type
+        (name u8)))
+    (binder root
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (ctor Top)))))
+    (binder ticket
+      (type
+        (call
+          (name NoTicket)
+          (arg
+            (name inst))
+          (arg
+            (name n))
+          (arg
+            (name want)))))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (result
+      (tuple_type
+        (binder rt
+          (type
+            (name u8)))
+        (binder root
+          (type
+            (call
+              (name Mask)
+              (arg
+                (name thread))
+              (arg
+                (ctor Top)))))
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder made
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name Reply)
+                  (arg
+                    (name want))))
+              (arg
+                (call
+                  (name NoTicket)
+                  (arg
+                    (name inst))
+                  (arg
+                    (name n))
+                  (arg
+                    (name want)))))))))
+    (body
+      (block
+        (tail
+          (match
+            (name ticket)))))))
+(def park
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder S
+      (type
+        (type)))
+    (binder T
+      (type
+        (function
+          (binder state
+            (type
+              (mark 0
+                (name S))))
+          (result
+            (type)))))
+    (binder first
+      (type
+        (mark 0
+          (name S))))
+    (binder Asks
+      (type
+        (mark 0
+          (function
+            (binder state
+              (type
+                (mark 0
+                  (name S))))
+            (result
+              (call
+                (name Option)
+                (arg
+                  (call
+                    (name Request)
+                    (arg
+                      (name Kept))))))))))
+    (binder C
+      (type
+        (type)))
+    (binder Kids
+      (type
+        (function
+          (binder at
+            (type
+              (call
+                (name Ref)
+                (arg
+                  (name C)))))
+          (binder state
+            (type
+              (mark 0
+                (name S))))
+          (result
+            (mark tracked
+              (type))))))
+    (binder part
+      (type
+        (name Part)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u8)))))
+    (binder right
+      (type
+        (call
+          (name Right)
+          (arg
+            (name inst))
+          (arg
+            (name part)))))
+    (binder cell
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name TaskCell)
+              (arg
+                (name T))
+              (arg
+                (name first))
+              (arg
+                (name C)))))))
+    (binder current
+      (type
+        (mark 0
+          (name S))))
+    (binder state
+      (type
+        (call
+          (name Access)
+          (arg
+            (address_of
+              (path
+                (name cell)
+                state)))
+          (arg
+            (call
+              (ctor Init)
+              (arg
+                (name current)))))))
+    (binder filled
+      (type
+        (call
+          (name Filled)
+          (arg
+            (name current)))))
+    (binder slot
+      (type
+        (call
+          (name Access)
+          (arg
+            (address_of
+              (path
+                (name cell)
+                result)))
+          (arg
+            (ctor Uninit)))))
+    (binder kids
+      (type
+        (call
+          (name Kids)
+          (arg
+            (address_of
+              (path
+                (name cell)
+                children)))
+          (arg
+            (name current)))))
+    (binder ring
+      (type
+        (call
+          (name Ring)
+          (arg
+            (address_of
+              (path
+                (name cell)
+                ended))))))
+    (binder n
+      (type
+        (name Nat)))
+    (binder want
+      (type
+        (mark 0
+          (call
+            (name Request)
+            (arg
+              (name Kept))))))
+    (binder ticket
+      (type
+        (call
+          (name NoTicket)
+          (arg
+            (name inst))
+          (arg
+            (name n))
+          (arg
+            (name want)))))
+    (binder asks
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name Asks)
+              (arg
+                (name current))))
+          (arg
+            (call
+              (ctor Some)
+              (arg value
+                (name want)))))))
+    (binder plain
+      (type
+        (call
+          (name NoMask)
+          (arg
+            (name S)))))
+    (binder moves
+      (type
+        (name Unit)))
+    (binder gives
+      (type
+        (call
+          (name NoMask)
+          (arg
+            (call
+              (name T)
+              (arg
+                (name first)))))))
+    (binder slots
+      (type
+        (call
+          (name NoMask)
+          (arg
+            (name C)))))
+    (binder holds
+      (type
+        (function
+          (binder at
+            (type
+              (call
+                (name Ref)
+                (arg
+                  (name C)))))
+          (binder state
+            (type
+              (mark 0
+                (name S))))
+          (result
+            (call
+              (name NoMask)
+              (arg
+                (call
+                  (name Kids)
+                  (arg
+                    (name at))
+                  (arg
+                    (name state)))))))))
+    (binder step
+      (type
+        (call
+          (name StepOf)
+          (arg
+            (name Block))
+          (arg
+            (name T))
+          (arg
+            (name first))
+          (arg
+            (name Asks))
+          (arg
+            (name Kids)))))
+    (result
+      (tuple_type
+        (binder right
+          (type
+            (call
+              (name Right)
+              (arg
+                (name inst))
+              (arg
+                (name part)))))
+        (binder task
+          (type
+            (call
+              (name Finished)
+              (arg
+                (name cell))
+              (arg
+                (name inst))
+              (arg
+                (name Kids)))))))
+    (body
+      (block
+        (tail
+          (match
+            (name ticket)))))))
+(def finish
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder S
+      (type
+        (type)))
+    (binder T
+      (type
+        (function
+          (binder state
+            (type
+              (mark 0
+                (name S))))
+          (result
+            (type)))))
+    (binder first
+      (type
+        (mark 0
+          (name S))))
+    (binder C
+      (type
+        (type)))
+    (binder Kids
+      (type
+        (function
+          (binder at
+            (type
+              (call
+                (name Ref)
+                (arg
+                  (name C)))))
+          (binder state
+            (type
+              (mark 0
+                (name S))))
+          (result
+            (mark tracked
+              (type))))))
+    (binder cell
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name TaskCell)
+              (arg
+                (name T))
+              (arg
+                (name first))
+              (arg
+                (name C)))))))
+    (binder value
+      (type
+        (mark 0
+          (call
+            (name T)
+            (arg
+              (name first))))))
+    (binder result
+      (type
+        (call
+          (name Access)
+          (arg
+            (address_of
+              (path
+                (name cell)
+                result)))
+          (arg
+            (call
+              (ctor Init)
+              (arg
+                (name value)))))))
+    (binder state
+      (type
+        (call
+          (name Access)
+          (arg
+            (address_of
+              (path
+                (name cell)
+                state)))
+          (arg
+            (ctor Uninit)))))
+    (binder kids
+      (type
+        (call
+          (name Access)
+          (arg
+            (address_of
+              (path
+                (name cell)
+                children)))
+          (arg
+            (ctor Uninit)))))
+    (binder ring
+      (type
+        (call
+          (name Ring)
+          (arg
+            (address_of
+              (path
+                (name cell)
+                ended))))))
+    (result
+      (tuple_type
+        (binder task
+          (type
+            (call
+              (name Finished)
+              (arg
+                (name cell))
+              (arg
+                (name inst))
+              (arg
+                (name Kids)))))))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg task
+              (call
+                (ctor Finished)
+                (arg value
+                  (name value))))))))))
+(def reap
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder S
+      (type
+        (type)))
+    (binder T
+      (type
+        (function
+          (binder state
+            (type
+              (mark 0
+                (name S))))
+          (result
+            (type)))))
+    (binder first
+      (type
+        (mark 0
+          (name S))))
+    (binder C
+      (type
+        (type)))
+    (binder Kids
+      (type
+        (function
+          (binder at
+            (type
+              (call
+                (name Ref)
+                (arg
+                  (name C)))))
+          (binder state
+            (type
+              (mark 0
+                (name S))))
+          (result
+            (mark tracked
+              (type))))))
+    (binder cell
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name TaskCell)
+              (arg
+                (name T))
+              (arg
+                (name first))
+              (arg
+                (name C)))))))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder part
+      (type
+        (name Part)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u8)))))
+    (binder right
+      (type
+        (call
+          (name Right)
+          (arg
+            (name inst))
+          (arg
+            (name part)))))
+    (binder root
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (ctor Top)))))
+    (binder task
+      (type
+        (call
+          (name Finished)
+          (arg
+            (name cell))
+          (arg
+            (name inst))
+          (arg
+            (name Kids)))))
+    (binder may
+      (type
+        (name Blocking)))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (result
+      (call
+        (name Result)
+        (arg
+          (tuple_type
+            (binder right
+              (type
+                (call
+                  (name Right)
+                  (arg
+                    (name inst))
+                  (arg
+                    (name part)))))
+            (binder root
+              (type
+                (call
+                  (name Mask)
+                  (arg
+                    (name thread))
+                  (arg
+                    (ctor Top)))))
+            (binder may
+              (type
+                (name Blocking)))
+            (binder host
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (call
+                      (name append)
+                      (arg
+                        (hole))
+                      (arg
+                        (name done)))))))
+            (binder left
+              (type
+                (call
+                  (name Result)
+                  (arg
+                    (tuple_type
+                      (binder value
+                        (type
+                          (mark 0
+                            (call
+                              (name T)
+                              (arg
+                                (name first))))))
+                      (binder result
+                        (type
+                          (call
+                            (name Access)
+                            (arg
+                              (address_of
+                                (path
+                                  (name cell)
+                                  result)))
+                            (arg
+                              (call
+                                (ctor Init)
+                                (arg
+                                  (name value)))))))
+                      (binder state
+                        (type
+                          (call
+                            (name Access)
+                            (arg
+                              (address_of
+                                (path
+                                  (name cell)
+                                  state)))
+                            (arg
+                              (ctor Uninit)))))
+                      (binder kids
+                        (type
+                          (call
+                            (name Access)
+                            (arg
+                              (address_of
+                                (path
+                                  (name cell)
+                                  children)))
+                            (arg
+                              (ctor Uninit)))))
+                      (binder ring
+                        (type
+                          (call
+                            (name Ring)
+                            (arg
+                              (address_of
+                                (path
+                                  (name cell)
+                                  ended))))))))
+                  (arg
+                    (call
+                      (name Finished)
+                      (arg
+                        (name cell))
+                      (arg
+                        (name inst))
+                      (arg
+                        (name Kids)))))))))
+        (arg
+          (name Exited))))
+    (body
+      (block
+        (let
+          (ctor Finished
+            (fields
+              (field_pat value
+                (name v))))
+          (name task))
+        (tail
+          (call
+            (ctor Ok)
+            (arg value
+              (tuple
+                (arg left
+                  (call
+                    (ctor Ok)
+                    (arg value
+                      (tuple
+                        (arg value
+                          (name v))))))))))))))
+(def claim
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder S
+      (type
+        (type)))
+    (binder T
+      (type
+        (function
+          (binder state
+            (type
+              (mark 0
+                (name S))))
+          (result
+            (type)))))
+    (binder first
+      (type
+        (mark 0
+          (name S))))
+    (binder C
+      (type
+        (type)))
+    (binder Kids
+      (type
+        (function
+          (binder at
+            (type
+              (call
+                (name Ref)
+                (arg
+                  (name C)))))
+          (binder state
+            (type
+              (mark 0
+                (name S))))
+          (result
+            (mark tracked
+              (type))))))
+    (binder cell
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name TaskCell)
+              (arg
+                (name T))
+              (arg
+                (name first))
+              (arg
+                (name C)))))))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder part
+      (type
+        (name Part)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u8)))))
+    (binder right
+      (type
+        (call
+          (name Right)
+          (arg
+            (name inst))
+          (arg
+            (name part)))))
+    (binder root
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (ctor Top)))))
+    (binder task
+      (type
+        (call
+          (name Finished)
+          (arg
+            (name cell))
+          (arg
+            (name inst))
+          (arg
+            (name Kids)))))
+    (binder fired
+      (type
+        (call
+          (name Fired)
+          (arg
+            (address_of
+              (path
+                (name cell)
+                ended))))))
+    (binder may
+      (type
+        (name Blocking)))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (result
+      (call
+        (name Result)
+        (arg
+          (tuple_type
+            (binder right
+              (type
+                (call
+                  (name Right)
+                  (arg
+                    (name inst))
+                  (arg
+                    (name part)))))
+            (binder root
+              (type
+                (call
+                  (name Mask)
+                  (arg
+                    (name thread))
+                  (arg
+                    (ctor Top)))))
+            (binder may
+              (type
+                (name Blocking)))
+            (binder host
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (call
+                      (name append)
+                      (arg
+                        (hole))
+                      (arg
+                        (name done)))))))
+            (binder value
+              (type
+                (mark 0
+                  (call
+                    (name T)
+                    (arg
+                      (name first))))))
+            (binder result
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (address_of
+                      (path
+                        (name cell)
+                        result)))
+                  (arg
+                    (call
+                      (ctor Init)
+                      (arg
+                        (name value)))))))
+            (binder state
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (address_of
+                      (path
+                        (name cell)
+                        state)))
+                  (arg
+                    (ctor Uninit)))))
+            (binder kids
+              (type
+                (call
+                  (name Access)
+                  (arg
+                    (address_of
+                      (path
+                        (name cell)
+                        children)))
+                  (arg
+                    (ctor Uninit)))))
+            (binder ring
+              (type
+                (call
+                  (name Ring)
+                  (arg
+                    (address_of
+                      (path
+                        (name cell)
+                        ended))))))))
+        (arg
+          (name Exited))))
+    (body
+      (block
+        (let
+          (ctor Finished
+            (fields
+              (field_pat value
+                (name v))))
+          (name task))
+        (tail
+          (call
+            (ctor Ok)
+            (arg value
+              (tuple
+                (arg value
+                  (name v))))))))))
+(def event
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder part
+      (type
+        (name Part)))
+    (binder thread
+      (type
+        (name ThreadId)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u8)))))
+    (binder right
+      (type
+        (call
+          (name Right)
+          (arg
+            (name inst))
+          (arg
+            (name part)))))
+    (binder root
+      (type
+        (call
+          (name Mask)
+          (arg
+            (name thread))
+          (arg
+            (ctor Top)))))
+    (binder heap
+      (type
+        (name Heap)))
+    (result
+      (tuple_type
+        (binder right
+          (type
+            (call
+              (name Right)
+              (arg
+                (name inst))
+              (arg
+                (name part)))))
+        (binder root
+          (type
+            (call
+              (name Mask)
+              (arg
+                (name thread))
+              (arg
+                (ctor Top)))))
+        (binder heap
+          (type
+            (name Heap)))
+        (binder made
+          (type
+            (call
+              (name Option)
+              (arg
+                (tuple_type
+                  (binder ev
+                    (type
+                      (call
+                        (name Ref)
+                        (arg
+                          (name Bell)))))
+                  (binder listen
+                    (type
+                      (call
+                        (name Listen)
+                        (arg
+                          (name ev)))))
+                  (binder ring
+                    (type
+                      (call
+                        (name Ring)
+                        (arg
+                          (name ev)))))
+                  (binder alloc
+                    (type
+                      (call
+                        (name Alloc)
+                        (arg
+                          (name ev))))))))))))
+    (body
+      (block
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (tuple
+                  (field_pat at
+                    (name ev))))))
+          (path
+            (call
+              (path
+                (name memory)
+                alloc)
+              (arg T
+                (name Bell)))
+            made)
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (tuple
+                    (arg made
+                      (ctor None))))))))
+        (write
+          (deref
+            (name ev))
+          (call
+            (ctor Bell)
+            (arg count
+              (number 0))
+            (arg waiter
+              (number 0))))
+        (let
+          (tuple
+            (field_pat listen
+              (name ear))
+            (field_pat ring
+              (name bell)))
+          (call
+            (name make_event)
+            (arg
+              (name ev))))
+        (tail
+          (tuple
+            (arg made
+              (call
+                (ctor Some)
+                (arg value
+                  (tuple
+                    (arg
+                      (name ev))
+                    (arg listen
+                      (name ear))
+                    (arg ring
+                      (name bell))))))))))))
+(def close_event
+  (function
+    (binder inst
+      (type
+        (name Name)))
+    (binder part
+      (type
+        (name Part)))
+    (binder at
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name u8)))))
+    (binder right
+      (type
+        (call
+          (name Right)
+          (arg
+            (name inst))
+          (arg
+            (name part)))))
+    (binder ev
+      (type
+        (call
+          (name Ref)
+          (arg
+            (name Bell)))))
+    (binder listen
+      (type
+        (call
+          (name Listen)
+          (arg
+            (name ev)))))
+    (binder ring
+      (type
+        (call
+          (name Ring)
+          (arg
+            (name ev)))))
+    (binder alloc
+      (type
+        (call
+          (name Alloc)
+          (arg
+            (name ev)))))
+    (binder heap
+      (type
+        (name Heap)))
+    (result
+      (tuple_type
+        (binder right
+          (type
+            (call
+              (name Right)
+              (arg
+                (name inst))
+              (arg
+                (name part)))))
+        (binder heap
+          (type
+            (name Heap)))))
+    (body
+      (block
+        (expr
+          (call
+            (name end_event)
+            (arg
+              (name ev))
+            (arg listen
+              (name listen))
+            (arg ring
+              (name ring))))
+        (expr
+          (call
+            (path
+              (name memory)
+              free)
+            (arg at
+              (name ev))))))))
+(def (pub) inline
+  (type
+    (name Driver))
+  (call
+    (ctor Driver)
+    (arg
+      (name open))
+    (arg
+      (name close))
+    (arg
+      (name turn))
+    (arg
+      (name park))
+    (arg
+      (name finish))
+    (arg
+      (name submit))
+    (arg
+      (name try_claim))
+    (arg
+      (name reap))
+    (arg
+      (name claim))
+    (arg
+      (name event))
+    (arg
+      (name close_event))
+    (arg Later
+      (name Kept))
+    (arg Moves
+      (lambda
+        (field_pat
+          (name S))
+        (body
+          (block
+            (tail
+              (name Unit))))))
+    (arg hold
+      (lambda
+        (field_pat
+          (name kept))
+        (field_pat rest
+          (name rest))
+        (body
+          (block
+            (tail
+              (tuple
+                (arg
+                  (lambda
+                    (field_pat
+                      (name u))
+                    (body
+                      (block
+                        (tail
+                          (name rest))))))
+                (arg
+                  (ctor Refl))))))))))

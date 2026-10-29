@@ -3661,7 +3661,7 @@ fn decided_type<S: Terms>(
 /// # Cost
 ///
 /// One lookup of the hole, one [`goal_is_type`] of its goal and one
-/// [`eval`] of it.
+/// [`eval()`] of it.
 ///
 /// # Called by
 ///

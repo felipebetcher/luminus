@@ -407,7 +407,10 @@ fn left_out_of_cell(
     binders: &[Binder],
     args: &[Value],
 ) -> Elab<Vec<bool>> {
-    let may: Vec<bool> = binders.iter().map(|binder| is_left_out(ctx, binder)).collect();
+    let may: Vec<bool> = binders
+        .iter()
+        .map(|binder| is_left_out(ctx, binder))
+        .collect();
     let laid = |ctx: &Ctx, given: Vec<Value>| -> Elab<bool> {
         let types = ctx.types_in_scope();
         let ty = Value::TypeCon(id, given.into());

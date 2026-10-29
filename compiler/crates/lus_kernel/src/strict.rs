@@ -1645,7 +1645,13 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         let branches = store.branches(data.branches);
         // What still waits here is erased: a proof, as the fuel of a loop
         // is. It is read as the checker reads erased code (`lang.md` 2.15).
-        let scrutinee = if waits(&scrutinee) && symbol(&scrutinee).is_none() {
+        // A type of one constructor with no field has one branch, whatever
+        // the proof reduces to, and nothing of it runs (`lang.md` 1.3, rule
+        // 5): it is not read. A proof of an equation between two lists the
+        // run builds, as a `cast` of an access a loop writes holds, would
+        // otherwise be computed at each turn, over the whole list.
+        let nothing_to_read = self.only_ctor(data.type_con).is_some();
+        let scrutinee = if waits(&scrutinee) && symbol(&scrutinee).is_none() && !nothing_to_read {
             apart(self.kernel, |kernel| eval::whnf(kernel, &scrutinee))?
         } else {
             scrutinee

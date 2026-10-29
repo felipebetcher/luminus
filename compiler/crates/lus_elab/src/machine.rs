@@ -405,7 +405,7 @@ pub fn await_here(ctx: &mut Ctx, expr: ExprId, request: ExprId) -> Elab<(TermId,
 /// it is read from, and one lookup of a local by name for each variable; a
 /// transparent binding is walked again where it is reached. Then one
 /// evaluation and one inference of the result's type through
-/// [`crate::expr::infer_core`].
+/// [`type_of_core`], as [`crate::expr::infer`] reads it.
 ///
 /// # Called by
 ///
@@ -3220,10 +3220,7 @@ impl Lowering<'_, '_, '_, '_> {
                 || stop.seen.places.contains(&field.level)
         });
         if linear {
-            let ty = match self.names {
-                Some(names) => Some(self.state_of_later(&names)),
-                None => None,
-            };
+            let ty = self.names.map(|names| self.state_of_later(&names));
             let pat = self.tree.pat_named(WRITTEN);
             out.push(self.tree.let_stmt(pat, ty, state, None));
             let value = self.tree.name(WRITTEN);
@@ -3578,7 +3575,7 @@ impl Lowering<'_, '_, '_, '_> {
         let mut restarts = BTreeSet::new();
         for state in &states {
             if let Some(ty) = state.ty
-                && is_given(&self.tree, state.name.sym)
+                && is_given(self.tree, state.name.sym)
             {
                 let mut walk = Free {
                     src: self.tree.src,
@@ -3592,7 +3589,7 @@ impl Lowering<'_, '_, '_, '_> {
         let mut copied = Vec::with_capacity(states.len() + 4);
         let mut equations: Vec<(Symbol, ExprId, ExprId)> = Vec::new();
         for state in &states {
-            let given = is_given(&self.tree, state.name.sym);
+            let given = is_given(self.tree, state.name.sym);
             if given || restarts.contains(&state.name.sym) {
                 let start = match (given, state.start) {
                     (true, _) => self.tree.name_of(state.name.sym),

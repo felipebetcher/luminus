@@ -343,8 +343,10 @@ position that runs or is tracked is reported at the mention (LUS4002).
      sort that ends the type of the field: `algebra.Valid(value)` is `0`
      with `Valid: function (a: M) -> 0 Type` (section 4.9).
    - A projection that does not reduce, to a field whose type is a marked
-     sort, has the class that sort says, as a type variable has: `A.State`
-     with `State: tracked Type` counts as `tracked` (section 4.7).
+     sort, has the class that sort says, as a type variable has:
+     `A.Instance` with `Instance: 0 Type` is `0`, and `A.Owned(inst, buf,
+     1)`, an application of one, counts as `tracked` with `Owned: function
+     (…) -> tracked Type` (section 4.7).
    - A call of a definition that does not reduce has the class of the sort
      that its definition declares, as an application of a variable has. A
      sort `0 Type` or `* Type` gives that class: `Fits(op, a, b)` with `->
@@ -481,7 +483,7 @@ position that runs or is tracked is reported at the mention (LUS4002).
    a binder in the program that holds a code address is closed (section
    2.15) and holds no action. The first test is by the type of the callee,
    whatever its head: a definition, a declared function, a parameter, or a
-   field of a key, `A.alloc(T = Node)` with `A: const Allocator(id)`
+   field of a key, `A.alloc(T = Node)` with `A: const Allocator`
    (section 4.7). The last is about binders in the program: an argument
    for an erased binder is only mentioned. A closed argument is read as it
    computes: `pick(1)`, with `pick = function (a: u64) -> Option(Step) {
@@ -501,9 +503,9 @@ position that runs or is tracked is reported at the mention (LUS4002).
 
    A constructor application is no call. So an instance of a trait is a
    value form (section 2.15), and no action: `malloc` of `memory.lus` is
-   the constructor `.Allocator` applied to the names of five functions. It
-   unfolds, and a projection of it reduces: `Eq(memory.malloc.State,
-   memory.Heap)` stands in a type. A former applied to the name of an
+   the constructor `.Allocator` applied to the names of the functions and
+   the types that fill it. It unfolds, and a projection of it reduces:
+   `Eq(memory.malloc.Owned, memory.HeapAlloc)` stands in a type. A former applied to the name of an
    action, `Kept(odd)`, stands in a type too: the binders of a former are
    erased, so the function is only mentioned.
 
@@ -987,18 +989,18 @@ the tokens in scope for it (section 4.6). A binder declared `0` is
 ```
 pub get = function (
     T: * Type,
-    id: Region,
-    A: 0 Allocator(id),
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    A: 0 Allocator,
+    inst: A.Instance,
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     read: Access(vector, held, part = _),
     index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
     solid: Solid(T),
 ) -> (got: T, same: Eq(got, nth(held.items, nat(index), in_bounds)), read) { ... };
 
-(got = found, same = found_eq) = vec.get(vector, index = mid);   // T, id, A, held, read, in_bounds and solid are left out
-(made) = memory.alloc(T = u64);                                  // nothing gives T; the Heap is found
+(got = found, same = found_eq) = vec.get(vector, index = mid);   // T, A, inst, held, read, in_bounds and solid are left out
+(made) = memory.alloc(T = u64);                                  // nothing gives T; the Heap and its instance are found
 memory.free(at = cell);                                          // the Heap, the access and the Alloc are found
 memory.leak(at = table);                                         // a tracked function names `at`, declared `*`
 .Some(value = x)
@@ -1042,8 +1044,8 @@ pow2(64)                                // w occurs nowhere: positional
 .LeStep(rest)                           // Le is `0`; k occurs in the type of rest
 .LeStep(rest, k = k)
 .Cons(x, rest)                          // List is a `0 type`
-Vec(items)                              // T from items, A the default, id from A
-Vec(items, mine)                        // A by position, id from mine
+Vec(items)                              // T from items, A and inst the defaults
+Vec(items, mine)                        // A by position, inst the default: mine's home
 Vec(items, T = u64)
 at_offset(at, from, count = k)          // count occurs in the result: by name, or from the expected type
 Access(at, value)                       // T from at, part the default
@@ -1146,13 +1148,13 @@ other entries are known, `e` is put in and checked against the binder's type
 at that call; one that does not fit is an error at the call, which names the
 binder and its value (LUS2022).
 
-`Vec` declares `id: Region, A: Allocator(id) = memory.malloc` (section 4.7):
-`id` has no default, and is implicit, found from the type of `A`.
-`memory.malloc` is an `Allocator(heap)`, so `Vec(items)` takes `malloc` and
-`heap`, and a `Vec` of another allocator writes it, `Vec(items, mine)`, or
-with its identity too, `Vec(items, id = r, A = mine)`, with `id` by name since
-it is implicit. The same holds for constructor fields, tuple fields, lambda
-binders and loop states.
+`Vec` declares `A: Allocator = memory.malloc, inst: A.Instance =
+A.home(.Unit)` (section 4.7): the default of `inst` mentions `A`, and is put
+in at the `A` the call has. So `Vec(items)` takes `malloc` and its one
+instance, `heap_instance`, a `Vec` of another allocator writes it,
+`Vec(items, mine)`, at its home, and a `Vec` on another instance of it writes
+that too, `Vec(items, mine, place)`. The same holds for constructor fields,
+tuple fields, lambda binders and loop states.
 
 An implicit binder may have a default. Unification comes first: the default
 is what the call gets where nothing in its statement fixes the binder, and it
@@ -1166,7 +1168,11 @@ The default of an erased callee goes in once its entries and the expected
 type are in. The default of a counted callee goes in where its statement
 ends, once the tokens and the hypotheses that answer the propositions of the
 call fixed what they fix. What still waits on it is then asked again: the
-`state: A.State` that `vec.new` asks is found once `A` is `malloc`. A later
+`state: A.State(inst)` that `vec.new` asks is found once `A` is `malloc`
+and `inst` its home. A binder whose type is a former of a key, as
+`A.State(inst)` is with `A: const Allocator`, is a token or a value by the
+key the call fixes: a token is found so, and a value is written by the call
+(section 4.7). A later
 statement never changes what a call took. With `mk = function (n: Nat = 0)
 -> Is(n)`, `w = mk();` gives `w` the type `Is(0)`, and a later `w` where an
 `Is(5)` is expected is a mismatch.
@@ -1253,8 +1259,9 @@ former with every positional parameter written by name leaves none out, and
 is written by position (LUS2020). A
 parameter with a default takes it, and an implicit parameter that those fix
 is found as in any call, and is not left out: in `Vec(T = u64)`, `A` is
-`memory.malloc` and `id` is `heap`, found from the type of `A`. A `Vec` of
-any `items` and of another allocator is `Vec(T = u64, A = mine)`.
+`memory.malloc` and `inst` is its home, `heap_instance`. A `Vec` of any
+`items` on an instance `place` of another allocator is `Vec(T = u64, A =
+mine, inst = place)`.
 
 A some-type is a tuple type (section 2.13): the parameters left out, each an
 erased field, in the order of the declaration, then the value, in a field
@@ -1264,8 +1271,8 @@ source has that name: a tuple type is a some-type exactly when its last
 field is named `self`. A tuple type that the source writes with erased
 fields, `(k: 0 u64, v: Point)`, is no some-type. It is a record, and an
 access to a cell of it is cut field by field (section 2.10). When no
-parameter is left out a some-type is the type itself: with `Pool = type (id:
-Region = heap) { ... }`, `Pool` is `Pool(heap)`.
+parameter is left out a some-type is the type itself: with `Pool = type (A:
+Allocator = memory.malloc) { ... }`, `Pool` is `Pool(memory.malloc)`.
 
 - A value of the full type where the some-type is expected is packed: the
   parameters left out are read off its type.
@@ -1551,7 +1558,7 @@ type that is not of class `0`, `.LeStep(rest)` and `.Cons(x, rest)` for a `0
 type`. A pattern follows the same class (section 2.6).
 
 **A default on a parameter.** A `type` is an erased callee, so any of its
-parameters may have a default (section 2.3): with `A: Allocator(id) =
+parameters may have a default (section 2.3): with `A: Allocator =
 memory.malloc` in the parameters of `Vec`, `Vec(items)` is `Vec(items, A =
 memory.malloc)` (section 4.7).
 
@@ -2961,7 +2968,9 @@ checker does both, where a field or the whole is asked (section 4.6):
   asked. It comes out as itself when the part is 1. Below 1 it comes out only
   when it is an `Access`, an `Alloc`, a `Device` (section 4.2), a `Stake`
   (section 4.8) or a `Seen` (section 4.10), the five tokens that have a part,
-  at its part scaled by the part of the cell, `part_of(outer, inner)`. A content that holds any other
+  or the token of an allocator, `A.Owned(inst, T, at, part)` with `A` an
+  `Allocator`, whose record splits and joins it (section 4.7), at its part
+  scaled by the part of the cell, `part_of(outer, inner)`. A content that holds any other
   token is not cut below 1: "the content holds a `Prophecy`" (LUS4019).
   `Splits` says it of a type (section 3.7).
 - Where the constructor is not visible the access is not cut, and no token
@@ -3258,6 +3267,27 @@ None of the three has a condition: the laws ask nothing of the numbers `i`,
 cell of `T` there may end above `2^64`, and the address of a field of it would
 be zero. The checker states the laws where it cuts an
 access (section 4.6), and 3.2 reads them where it compares two addresses.
+
+The number of a range is its array's and its offset. `address_offset` of
+`memory.lus` says so, the arithmetic of offsets on numbers, as
+`offset_of_offset` is on addresses:
+
+```
+pub extern address_offset: function (
+    T: 1 Type,
+    n: Nat,
+    at: Ref(Array(T, n)),
+    i: Nat,
+    k: Nat,
+    within: Le(add(i, k), n),
+) -> Eq(nat(address(at = at_offset(at, i, count = k))), add(nat(address(at)), mul(i, size(T))));
+```
+
+Only the number is said, since the two addresses are of two types. `within`
+keeps the range inside the array, so the sum is below `2^64`. A program
+calls it; the checker never states it. An allocator that carves cells from
+one block reads the number of each cell off its place: its alignment, and
+that two cells at two places are two addresses (section 4.7).
 
 `x[i].ref` is `index(at = x.ref, i).cell` where it runs, and `at_cell(x.ref,
 nat(i))` in an erased position (above). An access to an array is cut at an
@@ -4901,7 +4931,7 @@ LUS2018 where it is written. A function type with a key or a `Type` or family
 binder may be written, but no value of it is in the
 program: a value of it is held at `0`, or is a key or a field of a key, and
 every call through it is then direct (section 4.7), as through
-`A: const Allocator(id)`. A binder or a result in the program of a type that
+`A: const Allocator`. A binder or a result in the program of a type that
 holds such a function type, itself or in a field at any depth, is LUS2018. A
 call through a function value has no definition to copy, so nothing could
 choose. In a function the checker runs, a binder written `const T` is a
@@ -6605,7 +6635,15 @@ bound that is a binder inside `P` leaves `depth(P)` an atom.
 On
 a type variable `depth(P)` is an atom of 3.1,
 and so is `depth(R(value))` on an application of a variable, and `depth` of a
-call of a definition that does not reduce. So a generic
+call of a definition that does not reduce, unless a fact in scope bounds
+it: `Le(depth(P), depth(Q))`, `Lt(depth(P), .Succ(depth(Q)))`, or a function
+type that ends in one. Where `P` is that part at an instance that matching
+finds, as for a fact of 3.7, the part reaches what `Q` reaches there. A fact
+whose bound is not a `depth(Q)` is a fact of 3.1 and bounds no part. The
+decided term of the hole holds each fact that bounded a part. So the law
+`shallow` of an allocator, `Lt(depth(Owned(inst, at, part)),
+.Succ(depth(T)))`, bounds the token of a cell by its type where the token is
+`A.Owned(…)` and nothing computes it (section 4.7). So a generic
 declaration takes the fact as a parameter, `deep: Lt(depth(P), level)`, and a
 call decides it at its `P`. `create` owes it of a content that is a family over
 the name of its invariant, `deep: function (name: Name) -> Lt(depth(P(name)),
@@ -6625,7 +6663,9 @@ It is what a split by part asks (section 4.6), so an access of a part below 1
 never holds a token with no part, at any depth. A hole of that type is decided
 by looking at `T`:
 
-- an `Alloc`, a `Stake`, a `Seen` and a `Shell` have a part: each splits. A `Shell` holds the erased fields and the padding of a record,
+- an `Alloc`, a `Stake`, a `Seen` and a `Shell` have a part: each splits, and
+  so does the token of an allocator, `A.Owned(inst, T, at, part)` with `A`
+  an `Allocator`, whose `split` and `join` are in its record (section 4.7). A `Shell` holds the erased fields and the padding of a record,
   and no token;
 - an `Access` to a cell of `U` has a part, and its content is split with it:
   it splits when `U` does;
@@ -6932,9 +6972,20 @@ sum_half = function (state: Half, thread: ThreadId, done: List(Event), host: Hos
 ```
 
 **`Heap`.** `Heap` is the state of `malloc`, the allocator of the library
-(section 4.7). It is a token with no index, data of `memory.lus`, `pub Heap =
-tracked type { pub Heap };`. It says nothing of memory, so one made from
-nothing proves nothing, and its constructor is exported. `open_heap` gives
+(section 4.7). It is a token indexed by the instance of `malloc`, data of
+`memory.lus`:
+
+```
+pub extern heap_instance: Name;
+pub Heap = tracked type (inst: Name = heap_instance) { pub Heap };
+```
+
+The program has one `Heap`, so `malloc` has one instance, a constant
+`Name`, the default of the index: `Heap` is `Heap(heap_instance)`, and a
+call finds the instance from the `Heap` in scope, so a program that uses
+`malloc` writes no name. No ghost state is made at it. A `Heap` says
+nothing of memory, so one made from nothing proves nothing, and its
+constructor is exported. `open_heap` gives
 one for the `Host`, and `close_heap` takes one back. Both are tracked
 functions with a body, so neither is code: `open_heap();` puts a `Heap` in
 scope, with no name. Allocating and freeing take the `Heap` and give it
@@ -6954,24 +7005,27 @@ pub libc: Region = .Libc;
 pub extern Alloc: function (T: Type, at: Ref(T), by: Region = heap, part: Part = 1) -> tracked Type;
 ```
 
-`Alloc(at, by, part)` is the right to free the allocation at `at`. `by` is
-the identity of who gave the memory, a `Region`: erased data whose
-constructors are not exported, so a program builds none, and an allocator of
-a program declares its own as a constant: two allocators never have the
-same one. `heap` is that of `malloc`, and `libc` that of C's `free`. An `Alloc` has a part, as an access has. `Alloc(at)` is the whole
+`Alloc(at, by, part)` is the right to free the allocation at `at`, which C
+gave. `by` is the kind of that memory, a `Region`: erased data whose
+constructors are not exported, so a program builds none. `heap` is memory
+that `malloc` gave, which a `Heap` counts, and `libc` memory that another
+function of C gave, which C's `free` takes back and no `Heap` counts. A
+`Region` is no identity of an allocator: an allocator written in Luminus
+declares the token of its own cells beside its record (section 4.7). An
+`Alloc` has a part, as an access has. `Alloc(at)` is the whole
 one, of `heap`, and only the whole one frees. So a value that holds an
 `Alloc` is cut below 1 as one that holds an access is (section 2.10), and
 what is shared is not freed until its parts are joined.
 
 **Allocation.** An allocator gives and takes back cells by five operations,
-the fields of `Allocator(id)` (section 4.7). For `malloc` they are the
-externs of `memory.lus` over `Heap`:
+the fields of `Allocator` (section 4.7). For `malloc` they are the externs
+of `memory.lus` over `Heap(inst)`:
 
 ```
-pub extern alloc: function (T: 1 Type, state: Heap)
+pub extern alloc: function (T: 1 Type, inst: Name, state: Heap(inst), fits: Unit)
     -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at))));
 
-pub extern alloc_array: function (T: 1 Type, state: Heap, count: usize)
+pub extern alloc_array: function (T: 1 Type, inst: Name, state: Heap(inst), count: usize, fits: Unit)
     -> (
         state,
         made: Option((
@@ -6984,13 +7038,15 @@ pub extern alloc_array: function (T: 1 Type, state: Heap, count: usize)
 pub extern resize_array: function (
     T: 1 Type,
     n: Nat,
-    state: Heap,
+    inst: Name,
+    state: Heap(inst),
     at: Ref(Array(T, n)),
     cells: 0 Array(T, n),
     count: usize,
     spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
     access: Access(at, cells),
     alloc: Alloc(at),
+    fits: Unit,
 ) -> (
     state,
     made: Result(
@@ -7003,13 +7059,24 @@ pub extern resize_array: function (
     ),
 );
 
-pub extern free: function (T: 1 Type, state: Heap, at: Ref(T),
-                           access: Access(at, .Uninit), alloc: Alloc(at))
-    -> (state);
+pub extern free: function (
+    T: 1 Type,
+    inst: Name,
+    state: Heap(inst),
+    at: Ref(T),
+    access: Access(at, .Uninit),
+    alloc: Alloc(at),
+) -> (state);
 
-pub extern free_array: function (T: 1 Type, n: Nat, state: Heap, at: Ref(Array(T, n)),
-                                 access: Access(at, [.Uninit; n]), alloc: Alloc(at))
-    -> (state);
+pub extern free_array: function (
+    T: 1 Type,
+    n: Nat,
+    inst: Name,
+    state: Heap(inst),
+    at: Ref(Array(T, n)),
+    access: Access(at, [.Uninit; n]),
+    alloc: Alloc(at),
+) -> (state);
 
 pub extern move_array: function (
     T: 1 Type,
@@ -7026,7 +7093,10 @@ pub extern move_array: function (
 
 Each takes the `Heap` and gives it back as `state`, and a call names only
 what is in the program: `memory.alloc(T = u64)`, `memory.free(at = cell)`
-(section 2.3).
+(section 2.3). `inst` is found from the `Heap` in scope, and `fits`, the
+premise of `malloc` on a type, is `Unit`, which a call finds. Both are
+erased: they are there so that the five fill the record of `malloc` as they
+are (section 4.7).
 
 - `alloc` is `malloc(size(T))`, with `T` known after monomorphization.
   `alloc_array` is `malloc` of `count` times `size(T)`, the product checked.
@@ -7050,6 +7120,20 @@ what is in the program: `memory.alloc(T = u64)`, `memory.free(at = cell)`
 After a `free` no access to the cell and no `Alloc` of it is in scope. A
 read through the address is LUS4018, and so is a second `free`: the address
 is a word nobody can use (section 2.10).
+
+**Sizes as words.** `size(T)` and `align(T)` are numbers of the checker. An
+allocator written in Luminus moves its top by the size of a cell, so it has
+them as words of the program:
+
+```
+pub extern size_word: function (T: Type) -> (n: usize, same: Eq(nat(n), size(T)));
+pub extern align_word: function (T: Type) -> (n: usize, same: Eq(nat(n), align(T)));
+```
+
+A type is closed at each instance, so the backend writes each as a constant
+of the instance, from its table of layouts (section 5). A type whose layout
+waits on a count that runs, `Array(T, nat(count))`, has no constant: its
+size is the count times `size_word(T)`, the product checked.
 
 **Leaks.** Nothing drops a value used once, so nothing leaks without a word.
 An `Alloc` left at the `}` of its scope is the usage error of 1.1 (section
@@ -7090,8 +7174,8 @@ turn, before `self(...)`, as the cell of any block of the body does. The
 block saves the stack pointer where the cell starts and restores it at its
 `}` (section 5), so the frame does not grow from turn to turn.
 
-**C's memory.** `libc` is the identity of memory that C allocated and that
-C's `free` takes back. Nothing allocates in it from Luminus, so it has a
+**C's memory.** `libc` is the kind of memory that another function of C
+gave, and that C's `free` takes back. Nothing allocates in it from Luminus, so it has a
 `free` and no `Allocator`:
 
 ```
@@ -8186,51 +8270,163 @@ the module `ord` inside its function, as any local hides a top-level name
 (section 2.9): such a function binds what it needs first, `max =
 std.ord.max;`, or names its parameter `order`.
 
-**A trait with a type in it.** `Allocator` hands out cells tied to the
-instance, so it is indexed by an erased identity, and the `Alloc` of each
-cell carries it. Its five operations have the types of the externs of
-section 4.2, with `State` in the place of `Heap` and `id` on every `Alloc`:
+**A trait with a type in it.** `Allocator` hands out cells and takes them
+back. It chooses the type of its instances, `Instance`, and three formers
+over an instance: `State(inst)`, what a program holds to reach it,
+`Owned(inst, at, part)`, the right to free a cell it gave, and `Fits(T)`,
+what it asks of the type of a cell. Its five operations have the types of
+the externs of section 4.2, with `State(inst)` in the place of `Heap(inst)`,
+`Owned(inst, …)` in the place of `Alloc` and `Fits(T)` in the place of
+`Unit`. `split`, `join` and `leak` are the moves of `split_alloc`,
+`join_alloc` and `leak` over `Owned`:
 
 ```
-pub Allocator = * type (id: Region) {
+pub Allocator = * type {
     pub Allocator(
-        State: tracked Type,
-        alloc: function (T: 1 Type, state: State)
-            -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Alloc(at, id)))),
+        Instance: 0 Type,
+        State: function (inst: Instance) -> 1 Type,
+        Owned: function (inst: Instance, T: Type, at: Ref(T), part: Part) -> tracked Type,
+        Fits: function (T: Type) -> 0 Type,
+        alloc: function (T: 1 Type, inst: Instance, state: State(inst), fits: Fits(T))
+            -> (
+                state,
+                made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Owned(inst, at, 1))),
+            ),
         alloc_array: ...,
         resize: ...,
-        free: function (T: 1 Type, state: State, at: Ref(T),
-                        access: Access(at, .Uninit), alloc: Alloc(at, id))
-            -> (state),
+        free: function (
+            T: 1 Type,
+            inst: Instance,
+            state: State(inst),
+            at: Ref(T),
+            access: Access(at, .Uninit),
+            alloc: Owned(inst, at, 1),
+        ) -> (state),
         free_array: ...,
+        split: tracked function (
+            inst: Instance,
+            T: Type,
+            at: Ref(T),
+            p: Part,
+            q: Part,
+            alloc: Owned(inst, at, part_sum(p, q)),
+        ) -> (left: Owned(inst, at, p), right: Owned(inst, at, q)),
+        join: ...,
+        leak: tracked function (inst: Instance, T: Type, at: Ref(T), part: Part, alloc: Owned(inst, at, part)),
+        plain: function (inst: Instance, T: Type, at: Ref(T), part: Part, plain: NoMask(T))
+            -> NoMask(Owned(inst, at, part)),
+        objective: function (inst: Instance, T: Type, at: Ref(T), part: Part) -> Objective(Owned(inst, at, part)),
+        shallow: function (inst: Instance, T: Type, at: Ref(T), part: Part)
+            -> Lt(depth(Owned(inst, at, part)), .Succ(depth(T))),
+        objective_instance: Objective(Instance),
+        home: function (here: Unit) -> Instance,
     ),
 };
 
-pub malloc: Allocator(heap) = .Allocator(alloc, alloc_array, resize = resize_array, free, free_array);
+pub malloc: Allocator = .Allocator(
+    alloc,
+    alloc_array,
+    resize = resize_array,
+    free,
+    free_array,
+    Instance = Name,
+    State = HeapState,
+    Owned = HeapAlloc,
+    Fits = HeapFits,
+    split = heap_split,
+    join = heap_join,
+    leak = heap_leak,
+    home = function (here) { heap_instance },
+);
 ```
 
-`malloc` is the one instance of the library, and its identity is `heap`, an
-erased constant. It is a value form: a constructor applied to the names of
-five functions. A constructor application is no call, so `malloc` is no
-action, though the five are: it unfolds, `memory.malloc.State` reduces to
-`Heap` in a type, and a `Vec`, whose parameter `A` is an instance, stands in
-a type (rule 6 of 1.3). `State` is a `tracked Type`: the state of an allocator is a
-token, taken and given back by each operation. It is erased and found from
-the type of `alloc`: for `malloc` it is `Heap`. A projection to it,
-`A.State`, has the class its sort says, `tracked` (rule 2 of 1.3), so a
-binder `state: A.State` is found at a call. An `Alloc(at, id)` says which
-allocator gave the cell, so only an `Allocator(id)` takes it back, and the
-`Alloc` of another allocator does not answer its request (section 4.6).
-There is no receipt beside the `Alloc`. An instance gets its memory from the
+`malloc` is the one instance of the library. Its `Instance` is `Name`, its
+home `heap_instance`, its state `Heap(inst)`, its token an `Alloc` of `heap`
+at its part, and its `Fits` is `Unit`; `heap_split`, `heap_join` and
+`heap_leak` are `split_alloc`, `join_alloc` and `leak` at `heap`. It is a
+value form: a constructor applied to the names of the functions and the
+types that fill it. A constructor application is no call, so `malloc` is no
+action, though its functions are: it unfolds, `memory.malloc.Owned` reduces
+to `HeapAlloc` in a type, and a `Vec`, whose parameter `A` is an instance,
+stands in a type (rule 6 of 1.3).
+
+A state is a value of class `1`, what a program holds to reach the
+instance: the words of an arena's top and count, with the tokens of its
+block beside them. `malloc`'s is a `Heap(inst)`, a token with no byte, which
+stands where `1 Type` is asked, since the class of a type is a bound (rule 2
+of 1.3). A binder whose type is a former of a key, `state: A.State(inst)`
+with `A: const Allocator`, is a token or a value by the key a call fixes. A
+call that leaves it out asks the tokens in scope for it where the call ends,
+after the key and its defaults are known (section 2.3); where it is a value,
+the call writes it. So a program of `malloc` writes no state, and a program
+of an arena writes its own.
+
+`home` gives the instance a type names where it names none: the default of
+`inst` in `Vec` is `A.home(.Unit)`. It is a function of `Unit` so that the
+record is objective whatever `Instance` is (section 3.8).
+`objective_instance` says that an instance is objective, for a lambda that
+captures one.
+
+`plain`, `objective` and `shallow` are laws on the token, as `trans` and
+`total` are laws of `Ord`: it mentions no `Mask` where the type of its cell
+mentions none, it is objective, and it reaches no more than the type of its
+cell (sections 3.6, 3.8, 4.8). An instance leaves the four laws out, and a
+hole decides each at its types. A generic function that holds the token
+where a judgment is asked binds them, and they are facts in scope.
+
+The token of an allocator has a part, its last argument, and the record's
+`split` and `join` are its moves. So a cut below part 1 gives it at its part
+scaled, as it gives an `Alloc`, and `Splits` holds of it (sections 2.10,
+3.7): a `Vec` read through half of its access gives half of its
+`A.Owned(inst, buf, 1)`, where a content that holds a token with no part is
+LUS4019. A record that leaves `split` out is LUS2002, and one whose `split`
+keeps the token whole is LUS2001: a token whose part says nothing has no
+`split` of that type, so no instance of such a token is written.
+
+The one who writes an allocator declares its `Owned` beside the record, a
+`tracked type` of its own or a function to one. The `Owned` of two records
+are two formers, so the token of one does not answer a request of the other
+(section 4.6). A token that holds another, as one over `malloc` holds an
+`Alloc`, keeps its constructor private: in its own module the checker opens
+it to reach the token inside (section 4.1), and nowhere else (LUS4022).
+There is no receipt beside the token. An instance gets its memory from the
 access to a block that it holds, cut by range, which is checked, or from an
 `extern`, which is that instance's trust boundary and nothing else's.
+
+**An allocator written in Luminus.** An arena over one block of words from
+`malloc` fills the record with no `extern`:
+
+- its instance is `Id(name, words, block)`: the name of a ghost state and the
+  block. Its state and the token of each cell name the block through it, so
+  nothing is agreed on at run time;
+- its state is a `type` with bytes: the base, the top, the count of cells
+  out, and the size, each a word, with the access to the words past the top,
+  the `Alloc` of the block, the access of each chunk, and the authority of
+  the ghost state beside them;
+- a cell of `T` is the front of the fewest words that hold it, one at least,
+  with `size_word(T)` words (section 4.2); its `Fits(T)` asks a whole
+  layout, a size above 0, and an alignment that divides 8, which a hole
+  computes on a closed `T`; the cell is aligned by `address_offset` (section
+  2.10);
+- its `Owned(inst, T, at, part)` holds a fragment of the ghost state at the
+  slot of the cell, at `part`. `free` joins the fragment at part 1 to the
+  authority, which says the slot is out, and the access goes back into the
+  slot. `join` reads the numbers of the cells: two slots at one address are
+  at one place, so they are one;
+- `resize` gives `.Error`: an arena never moves a cell, and `vec.grow` takes
+  a new one;
+- closing the arena checks at run time that no cell is out, a count the ghost
+  state ties to the tokens, and gives the block back to `malloc`.
+
+`compiler/tests/build/an_arena` is that program: a `Vec` on the arena grows,
+takes two items, reads them back, and is freed, and the arena after it.
 
 **Fixing an instance in a type.** A type may take an instance as a parameter
 with a default, and the instance is then in the type, for good, and costs
 nothing:
 
 ```
-pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory.malloc) {
+pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: A.Instance = A.home(.Unit)) {
     Vec(
         len: usize,
         cap: usize,
@@ -8238,7 +8434,7 @@ pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory
         len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
         buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
-        alloc: Alloc(buf, id),
+        alloc: A.Owned(inst, buf, 1),
     ),
 };
 ```
@@ -8247,33 +8443,38 @@ pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory
 given for an array of `nat(cap)` cells, and the two facts are what decide its
 length (section 2.10).
 
-`Vec(items)` is a `Vec` of `malloc`, and `Vec(items, A = mine)` one of
-another allocator, which is another type by its `id`. `id` is implicit,
-found from the type of `A`. A function that mentions `A` only in types takes
-it erased, `A: 0 Allocator(id)`, and writes it in the type of its vector,
-`Ref(Vec(T = T, A = A))`: `size`, `get`, `set`, `push`, `clear`, `lend`. A
-function that calls through `A` takes it as a key, `A: const Allocator(id)`,
-and its state as a token: `new`, `grow`, `free`. A call through a field of
-the key, `A.alloc(T = Node)`, takes the state and gives it back with a new
-cell: it is no term, by the type of the field (rule 6 of 1.3). `Allocator`
-is `*`, so `A: Allocator(id)` alone would be a record of code addresses
-passed at every call, and every call through it indirect.
+`Vec(items)` is a `Vec` of `malloc`, and `Vec(items, A = mine, inst =
+place)` one on an instance of another allocator, which is another type by
+its token and by its instance. A function that mentions `A` only in types
+takes it erased, `A: 0 Allocator`, with `inst: A.Instance`, and writes both
+in the type of its vector, `Ref(Vec(T = T, A = A, inst = inst))`: `size`,
+`get`, `set`, `push`, `clear`, `lend`. A function that calls through `A`
+takes it as a key, `A: const Allocator`, and its state: `new`, `grow`,
+`free`. A call through a field of the key, `A.alloc(T = Node)`, takes the
+state and gives it back with a new cell: it is no term, by the type of the
+field (rule 6 of 1.3). `Allocator` is `*`, so `A: Allocator` alone would be
+a record of code addresses passed at every call, and every call through it
+indirect.
 
 ```
 pub new = function (
     T: 1 Type,
-    id: Region,
-    A: const Allocator(id) = memory.malloc,
-    state: A.State,
+    A: const Allocator = memory.malloc,
+    inst: A.Instance = A.home(.Unit),
+    state: A.State(inst),
     cap: usize,
-) -> (state, made: Option(Vec(.Nil, T = T, A = A))) { ... };
+    fits: A.Fits(T),
+) -> (state, made: Option(Vec(.Nil, T = T, A = A, inst = inst))) { ... };
 
 .Some(value = numbers) = vec.new(cap = 16, T = u64).made else {
     .None { ... }
-};                                 // `A` is `malloc`, `id` is `heap`, and the `Heap` in scope is found
+};                                 // `A` is `malloc`, `inst` is `heap_instance`, and the `Heap` in scope is found
 ```
 
-`A.State` does not determine `A`, so `A` is the default or is given by name.
+`A.State(inst)` does not determine `A`, so `A` is the default or is given by
+name. On an arena the state is a value and is written: `vec.new(state =
+mine, cap = 16, T = u64, A = arena, inst = place)`. A generic function
+that calls through `A` writes its state and binds the one that comes back.
 
 **Fix or constrain.** Bodies that differ only in the operations take the
 trait: one body, and the instance at the call. Bodies that differ are two
@@ -9028,10 +9229,10 @@ takes it back for the access to the vector:
 ```
 pub lend = function (
     T: 1 Type,
-    id: Region,
-    A: 0 Allocator(id),
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    A: 0 Allocator,
+    inst: A.Instance,
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
     index: usize,
     in_bounds: Lt(nat(index), length(held.items)),
@@ -9061,11 +9262,14 @@ lent, and the `Trade` shows that depth in its type.
 part too (section 4.8). A call writes nothing for it, and it is decided at
 the `T` of the call. `objective` says that `T` holds no fact of a thread:
 the `step` of the trade names `held`, and a lambda captures only what is
-objective (section 2.5). It is decided at the `T` of the call too.
+objective (section 2.5). It is decided at the `T` of the call too. `lend`
+binds the laws `plain`, `objective` and `shallow` of `A` in its body: they
+say of the token of the block what `make` owes of what it keeps (section
+4.7).
 
 What `back` keeps is the access to the `Vec`, cut: the cells of its three
 fields and its shell, the block before the element and the block after it,
-and the `Alloc` of the block. Its `step` mends the block from the two ranges
+and the token of the block, `A.Owned(inst, buf, 1)`. Its `step` mends the block from the two ranges
 and the cell that comes back, and the `Vec` from its fields and its shell,
 which gives `Access(vector, held)` (section 2.10).
 
@@ -10028,7 +10232,12 @@ definition and every tracked function. After that:
   the C compiler of the target does. A type with one constructor has no tag;
   `Dec` is one tag; a tuple is its fields in the program, in order. A field
   held at `0` or `tracked` has no representation, and every other field
-  takes the bytes and the alignment of its own layout. A field of no size
+  takes the bytes and the alignment of its own layout. A field whose type
+  is not known at the arguments, where it waits on an erased value, has the
+  class it has under the parameters of its type as they are declared, where
+  that class is `tracked` or `0`: such a type is a member of `tracked Type`
+  or `0 Type` at every argument, so it has no byte at any. `A.Owned(inst,
+  buf, 1)` of a `Vec` whose `A` is erased is such a field (section 4.7). A field of no size
   (section 3.3) takes no byte and keeps its alignment: `Array(u64, 0)`
   aligns the record as a `u64` does, as a C array of no element, and one
   at alignment 1 moves no other field. A type of class `0` or `tracked`
@@ -10583,7 +10792,7 @@ the compiler's.
 | `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `append_same`, `append_nil_front`, `append_cons_front`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
-| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
+| `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`, and `address_offset`, the law of their numbers; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Alloc`; the trait `Allocator` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, with `HeapState`, `HeapAlloc` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Str`, `Event`, `Host`, whose index is the trace, `puts`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `Clock`, `now`, `elapsed`, `Woken`, `sleep`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`; `Readiness`, `wait_readable`, `wait_writable` (below) |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |

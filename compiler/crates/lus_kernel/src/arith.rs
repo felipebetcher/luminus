@@ -1978,7 +1978,7 @@ impl Translation {
                 if let [pred] = args.as_slice() {
                     let mut count = 1i64;
                     let mut pred = pred.clone();
-                    let heads = rule_heads(&builtins);
+                    let heads = rule_heads(builtins);
                     loop {
                         // What a rule reads as it is written is read so, as
                         // `read_term` would, and only a computed `.Succ` is
@@ -2069,12 +2069,12 @@ impl Translation {
         }
         // A call of a function a rule reads that the rule did not read is
         // read through its definition.
-        if is_call_of(value, &rule_heads(&builtins)) {
+        if is_call_of(value, &rule_heads(builtins)) {
             return self.through_definition(kernel, value);
         }
         // Any other term is computed as conversion computes it, as far as
         // a call of a function a rule reads.
-        let normal = whnf_to(kernel, value, &rule_heads(&builtins))?;
+        let normal = whnf_to(kernel, value, &rule_heads(builtins))?;
         self.computed(kernel, value, &normal)
     }
 
@@ -2088,7 +2088,7 @@ impl Translation {
         if is_call_of(value, &[builtins.global(Known::PreludeBitwise)]) {
             return self.atom(kernel, value);
         }
-        match unfold_once_to(kernel, value, &rule_heads(&builtins))? {
+        match unfold_once_to(kernel, value, &rule_heads(builtins))? {
             Some(normal) => self.computed(kernel, value, &normal),
             None => self.atom(kernel, value),
         }
@@ -2116,7 +2116,7 @@ impl Translation {
             {
                 self.term(kernel, normal)
             }
-            _ if is_call_of(normal, &rule_heads(&builtins)) => self.term(kernel, normal),
+            _ if is_call_of(normal, &rule_heads(builtins)) => self.term(kernel, normal),
             _ => self.atom(kernel, value),
         }
     }
@@ -2429,12 +2429,12 @@ impl Translation {
         }
         // A call of a function a rule reads that the rule did not read is
         // read through its definition.
-        if is_call_of(value, &int_rule_heads(&builtins)) {
+        if is_call_of(value, &int_rule_heads(builtins)) {
             return self.int_through_definition(kernel, value);
         }
         // Any other term is computed as conversion computes it, as far as
         // a call of a function a rule reads.
-        let normal = whnf_to(kernel, value, &int_rule_heads(&builtins))?;
+        let normal = whnf_to(kernel, value, &int_rule_heads(builtins))?;
         self.int_computed(kernel, value, &normal)
     }
 
@@ -2448,7 +2448,7 @@ impl Translation {
         value: &Value,
     ) -> Read {
         let builtins = lus_core::signature::Signature::builtins(kernel.signature);
-        match unfold_once_to(kernel, value, &int_rule_heads(&builtins))? {
+        match unfold_once_to(kernel, value, &int_rule_heads(builtins))? {
             Some(normal) => self.int_computed(kernel, value, &normal),
             None => self.int_atom(kernel, value),
         }
@@ -2468,7 +2468,7 @@ impl Translation {
         if let Some(read) = self.int_ctor(kernel, normal)? {
             return Ok(read);
         }
-        if is_call_of(normal, &int_rule_heads(&builtins)) {
+        if is_call_of(normal, &int_rule_heads(builtins)) {
             return self.int(kernel, normal);
         }
         self.int_atom(kernel, value)
@@ -2692,7 +2692,7 @@ impl Translation {
         let Some(nat_of) = builtins.global(Known::MachineNat) else {
             return Ok(None);
         };
-        let normal = whnf_to(kernel, value, &rule_heads(&builtins))?;
+        let normal = whnf_to(kernel, value, &rule_heads(builtins))?;
         let ValueKind::Global(id, spine) = normal.kind() else {
             return Ok(None);
         };

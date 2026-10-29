@@ -46,15 +46,15 @@ use lus_kernel::eval::eval;
 use lus_kernel::value::Env;
 
 #[allow(dead_code)]
-#[path = "refuse/fixture.rs"]
+#[path = "lus_kernel/refuse/fixture.rs"]
 mod fixture;
 
 #[allow(dead_code)]
-#[path = "refuse/tokens.rs"]
+#[path = "lus_kernel/refuse/tokens.rs"]
 mod tokens;
 
 #[allow(dead_code)]
-#[path = "refuse/forms.rs"]
+#[path = "lus_kernel/refuse/forms.rs"]
 mod forms;
 
 // ---- the mutations ------------------------------------------------------------

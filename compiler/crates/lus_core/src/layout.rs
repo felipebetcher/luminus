@@ -823,8 +823,9 @@ fn former_at_head(cx: &Cx, forced: &Value) -> Result<bool, CoreError> {
 /// element or a length, or in what a function, a function type or a tuple
 /// type was made under, which is read whole and not opened. A variable
 /// `made` defines is read as its definition. What the walk cannot read
-/// counts as naming one: a `match` that waits, a loop, a binding, a decided
-/// hole, and an unknown.
+/// counts as naming one: a loop, a binding, a decided hole, and an unknown.
+/// A `match` that waits names what it waits on and what its branches were
+/// made under.
 ///
 /// # Cost
 ///
@@ -851,6 +852,16 @@ fn names_below(
         }
         Ok(false)
     };
+    let in_env = |env: &Env| -> Result<bool, CoreError> {
+        for at in 0..env.len() {
+            if let Some(one) = env.lookup(Ix(at))
+                && names_below(cx, one, below, made, next)?
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    };
     let in_spine = |spine: &Spine| -> Result<bool, CoreError> {
         for elim in spine {
             let named = match elim {
@@ -858,19 +869,12 @@ fn names_below(
                 // arguments are.
                 Elim::App(args) | Elim::Scope(args) => any(args)?,
                 Elim::Proj(..) => false,
-                Elim::Match(..) => true,
+                // A `match` that waits is read by what its branches were
+                // made under, as a function is: what it waits on is the
+                // rest of the value.
+                Elim::Match(_, held) => in_env(held)?,
             };
             if named {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    };
-    let in_env = |env: &Env| -> Result<bool, CoreError> {
-        for at in 0..env.len() {
-            if let Some(one) = env.lookup(Ix(at))
-                && names_below(cx, one, below, made, next)?
-            {
                 return Ok(true);
             }
         }

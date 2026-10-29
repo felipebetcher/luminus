@@ -51,7 +51,7 @@ use std::rc::Rc;
 use lus_core::ids::Lvl;
 use lus_core::value::Value;
 
-use super::{Candidate, Former, Scan, Whole, held_of_local, may_answer, path_of_value, walk};
+use super::{Candidate, Former, Path, Scan, Whole, held_of_local, may_answer, path_of_value, walk};
 use crate::ctx::{Ctx, Local, LocalKind, TokenUse};
 use crate::error::Elab;
 use crate::holes::decides_a_hole;
@@ -302,12 +302,7 @@ impl Uses {
             .get(&candidate.root.0)?
             .iter()
             .filter_map(|at| noted.get(*at))
-            .find(|used| {
-                used.fields
-                    .iter()
-                    .zip(&candidate.steps)
-                    .all(|(used, (asked, _))| used == asked)
-            })
+            .find(|used| candidate.steps.agrees_with(&used.fields))
     }
 }
 
@@ -772,7 +767,7 @@ fn read_under(
 ) -> Elab<Scan> {
     let node = Candidate {
         root,
-        steps: Vec::new(),
+        steps: Path::root(),
         value: value.clone(),
         ty: ty.clone(),
         used: None,

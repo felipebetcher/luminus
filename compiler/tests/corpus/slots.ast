@@ -2294,7 +2294,10 @@
   (function
     (binder host
       (type
-        (name Host)))
+        (call
+          (name Host)
+          (arg
+            (ctor Nil)))))
     (result
       (name Exited))
     (body

@@ -680,7 +680,9 @@ former is written.
 
 The names: `Splits` (`Splits T`), `Objective` (`Objective P`, and
 `objective c` on a code), `NoMask` (`True`: a content of the model may
-hold a mask, and the rule that none is stored is the checker's), `depth`
+hold a mask, and the rule that none is stored is the checker's),
+`Capturable` (`True`: what a lambda captures is held at 0, which the
+model erases, and the rule that it is objective is the checker's), `depth`
 (`below c l`), `Array` (`array T n`), `Byte` (`byte_ty`), `layout`
 (`ty_layout T`) and `rep` (`ty_view T`). `NoSize` and `Filled` are
 definitions of the library. The lemmas read `NoSize(T)` as

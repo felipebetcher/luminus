@@ -1,7 +1,11 @@
 (let
   (tuple
     (field_pat
-      (name Host)))
+      (name Event))
+    (field_pat
+      (name Host))
+    (field_pat
+      (name Blocking)))
   (path
     (name std)
     effects))
@@ -55,9 +59,18 @@
             (binder thread
               (type
                 (name ThreadId)))
+            (binder done
+              (type
+                (call
+                  (name List)
+                  (arg
+                    (name Event)))))
             (binder host
               (type
-                (name Host)))
+                (call
+                  (name Host)
+                  (arg
+                    (name done)))))
             (binder root
               (type
                 (call
@@ -66,10 +79,24 @@
                     (name thread))
                   (arg
                     (ctor Top)))))
+            (binder may
+              (type
+                (name Blocking)))
             (result
               (tuple_type
-                (given host)
+                (binder host
+                  (type
+                    (call
+                      (name Host)
+                      (arg
+                        (call
+                          (name append)
+                          (arg
+                            (hole))
+                          (arg
+                            (name done)))))))
                 (given root)
+                (given may)
                 (binder result
                   (type
                     (call
@@ -112,8 +139,15 @@
             (name Thread)
             (arg
               (name R)))))
+      (binder may
+        (type
+          (name Blocking)))
       (result
-        (name R)))))
+        (tuple_type
+          (given may)
+          (binder result
+            (type
+              (name R))))))))
 (def (pub) Running
   (type_def
     (params
@@ -164,9 +198,18 @@
           (binder thread
             (type
               (name ThreadId)))
+          (binder done
+            (type
+              (call
+                (name List)
+                (arg
+                  (name Event)))))
           (binder host
             (type
-              (name Host)))
+              (call
+                (name Host)
+                (arg
+                  (name done)))))
           (binder root
             (type
               (call
@@ -175,10 +218,24 @@
                   (name thread))
                 (arg
                   (ctor Top)))))
+          (binder may
+            (type
+              (name Blocking)))
           (result
             (tuple_type
-              (given host)
+              (binder host
+                (type
+                  (call
+                    (name Host)
+                    (arg
+                      (call
+                        (name append)
+                        (arg
+                          (hole))
+                        (arg
+                          (name done)))))))
               (given root)
+              (given may)
               (binder result
                 (type
                   (call
@@ -188,9 +245,18 @@
     (binder thread
       (type
         (name ThreadId)))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
     (binder host
       (type
-        (name Host)))
+        (call
+          (name Host)
+          (arg
+            (name done)))))
     (binder root
       (type
         (call
@@ -199,10 +265,24 @@
             (name thread))
           (arg
             (ctor Top)))))
+    (binder may
+      (type
+        (name Blocking)))
     (result
       (tuple_type
-        (given host)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
         (given root)
+        (given may)
         (binder running
           (type
             (call
@@ -278,8 +358,15 @@
           (name Running)
           (arg
             (name R)))))
+    (binder may
+      (type
+        (name Blocking)))
     (result
-      (name R))
+      (tuple_type
+        (given may)
+        (binder result
+          (type
+            (name R)))))
     (body
       (block
         (tail
@@ -303,4 +390,6 @@
                     (name here))))
               (block
                 (tail
-                  (name here))))))))))
+                  (tuple
+                    (arg result
+                      (name here))))))))))))

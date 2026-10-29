@@ -17,9 +17,10 @@
 # and the branches has grown enough to be worth a run.
 #   gh workflow run "build cache" --ref BRANCH
 #
-# The asset holds the libraries, the fingerprints and the `lus` binary, not
-# the test executables: those are relinked by cargo when a session needs
-# them, in seconds each, and they are twenty times the size of the rest.
+# The asset holds the libraries, the fingerprints, the `lus` binary and the
+# test executables. Each crate's plain tests are one test binary, 23 in all,
+# so they are kept: a session runs its tests with nothing to link. On Linux
+# they link with lld (compiler/.cargo/config.toml).
 name: build cache
 on:
   workflow_dispatch:
@@ -48,6 +49,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang-21 lld-21 zstd
           sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 210
+          sudo update-alternatives --install /usr/bin/ld.lld ld.lld /usr/bin/ld.lld-21 210
       - name: rustup and the toolchain of rust-toolchain.toml, under /root
         run: |
           sudo -H bash -c '
@@ -79,9 +81,6 @@ jobs:
             cd /opt/luminus
             git -C /workspace/luminus rev-parse HEAD > target/commit
             (cd /workspace/luminus/compiler && rustc -V) >> target/commit
-            # Every executable in deps is a test binary or a stale one; `lus`
-            # itself sits in checked/ and stays.
-            find target/checked/deps -maxdepth 1 -type f ! -name "*.*" -perm -u+x -delete
             # The incremental caches are large and no fingerprint names them:
             # a crate a session changes is compiled once from scratch, then
             # incrementally.

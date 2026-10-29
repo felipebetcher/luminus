@@ -11,20 +11,84 @@
   (path
     (name std)
     memory))
-(extern (pub) Host
-  (type
-    (mark tracked
-      (type))))
 (extern (pub) Str
   (type
     (mark *
       (type))))
+(def (pub) Event
+  (mark 0
+    (type_def
+      (ctor_decl (pub) Read
+        (fields
+          (binder descriptor
+            (type
+              (name i32)))
+          (binder bytes
+            (type
+              (call
+                (name List)
+                (arg
+                  (name u8)))))))
+      (ctor_decl (pub) Wrote
+        (fields
+          (binder descriptor
+            (type
+              (name i32)))
+          (binder bytes
+            (type
+              (call
+                (name List)
+                (arg
+                  (name u8)))))))
+      (ctor_decl (pub) Put
+        (fields
+          (binder text
+            (type
+              (name Str)))))
+      (ctor_decl (pub) Slept
+        (fields
+          (binder seconds
+            (type
+              (name i64)))
+          (binder nanoseconds
+            (type
+              (name i64)))))
+      (ctor_decl (pub) Spawned)
+      (ctor_decl (pub) Joined
+        (fields
+          (binder did
+            (type
+              (call
+                (name List)
+                (arg
+                  (self_type))))))))))
+(extern (pub) Host
+  (type
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
+      (result
+        (mark tracked
+          (type))))))
 (extern (pub) puts
   (type
     (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
       (binder host
         (type
-          (name Host)))
+          (call
+            (name Host)
+            (arg
+              (name done)))))
       (binder text
         (type
           (call
@@ -50,14 +114,36 @@
               (name part)))))
       (result
         (tuple_type
-          (given host)
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (call
+                        (ctor Put)
+                        (arg
+                          (name bytes))))
+                    (arg
+                      (name done)))))))
           (given read))))))
 (def (pub) open_heap
   (mark tracked
     (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
       (binder host
         (type
-          (name Host)))
+          (call
+            (name Host)
+            (arg
+              (name done)))))
       (result
         (tuple_type
           (given host)
@@ -73,9 +159,18 @@
 (def (pub) close_heap
   (mark tracked
     (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
       (binder host
         (type
-          (name Host)))
+          (call
+            (name Host)
+            (arg
+              (name done)))))
       (binder heap
         (type
           (name Heap)))
@@ -87,15 +182,28 @@
           (let
             (ctor Heap)
             (name heap)))))))
+(extern (pub) Blocking
+  (type
+    (mark tracked
+      (type))))
 (def (pub) Exited
   (mark tracked
     (type_def)))
 (extern (pub) exit
   (type
     (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
       (binder host
         (type
-          (name Host)))
+          (call
+            (name Host)
+            (arg
+              (name done)))))
       (binder status
         (type
           (name u64)))

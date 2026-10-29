@@ -5747,7 +5747,8 @@ pub fn view(
     // Where it stands erased, in a type, the address is at the full type the
     // type names: a token says which values the cell has, and the address is
     // one number at each (`lang.md` 2.10).
-    if ctx.position() == crate::ctx::Position::Erased && full_fits(ctx, &pointed, &wanted, origin)? {
+    if ctx.position() == crate::ctx::Position::Erased && full_fits(ctx, &pointed, &wanted, origin)?
+    {
         return Ok(Some(term));
     }
     // An empty cell is taken at the full type asked first, and the address
@@ -5998,7 +5999,12 @@ fn full_fits(ctx: &mut Ctx, some: &Value, full: &Value, origin: Origin) -> Elab<
     let Value::TupleTy(closure, None) = ctx.force(some)? else {
         return Ok(false);
     };
-    let Some(binders) = ctx.cx().store().telescope(closure.telescope).map(<[_]>::to_vec) else {
+    let Some(binders) = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .map(<[_]>::to_vec)
+    else {
         return Ok(false);
     };
     let Some((last, left)) = binders.split_last() else {
