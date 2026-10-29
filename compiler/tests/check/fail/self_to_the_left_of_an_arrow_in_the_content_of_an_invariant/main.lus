@@ -1,0 +1,13 @@
+// `Invariant` is a declared former, and its content `P` is a `tracked Type`,
+// so `Self` inside it is read as in any type (lang.md 2.4). Here the content
+// is a tuple whose field is a function that takes a `Bad`: `Self` stands to
+// the left of an arrow, which no fact or token makes positive. The marker is
+// on the field.
+
+(Name) = std.ghost;
+(Invariant) = std.invariant;
+
+Bad = type {
+    Leaf,
+    Node(n: Name, fact: Invariant(n, (k: 0 function (x: Self) -> u64), .Atomic, 1)),   //~ ERROR LUS5004
+};
