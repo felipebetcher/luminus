@@ -1,6 +1,6 @@
 variant Option { None; Some; }
 variant niche Option_ptr { None; Some(ptr); }
-variant counts_x23_Frame_i64_i64_i64 { Start; Await1(i64, i64, i64); }
+variant counts_x23_Frame_i64_i64 { Start; Await1(i64, i64); }
 variant ptr_test { equal; differ; }
 variant Dec { Yes; No; }
 variant Error_i32 { NotPermitted; NotFound; Interrupted; InputOutput; BadDescriptor; WouldBlock; OutOfMemory; PermissionDenied; AlreadyExists; NotADirectory; IsADirectory; InvalidArgument; TooManyFilesInSystem; TooManyOpenFiles; NoSpaceLeft; ReadOnlyFileSystem; BrokenPipe; NameTooLong; SymbolicLinkLoop; InProgress; AddressInUse; AddressNotAvailable; NetworkUnreachable; ConnectionAborted; ConnectionReset; NotConnected; TimedOut; ConnectionRefused; HostUnreachable; Other(i32); }
@@ -27,7 +27,7 @@ variant Clock { Monotonic; Calendar; }
 variant Result_Error_i32_i64 { Ok; Error(Woken); }
 variant Result_i64 { Ok(i64); Error; }
 layout Header = struct { i64, i64, i64, i64 }
-layout TaskCell = struct { Header, i64, counts_x23_Frame_i64_i64_i64 }
+layout TaskCell = struct { Header, i64, counts_x23_Frame_i64_i64 }
 layout Endpoint = struct { i32, i16 }
 layout Accepted = struct { i32, Endpoint }
 layout Bound = struct { i64, Shielded }
@@ -143,7 +143,7 @@ b0():
     return v0
 }
 
-function std_ddriver_dstart__at_d6(v0: ptr nonnull) -> (counts_x23_Frame_i64_i64_i64) total {
+function std_ddriver_dstart__at_d6(v0: ptr nonnull) -> (counts_x23_Frame_i64_i64) total {
 b0(v0: ptr):
     v1 = call main_dcounts_x23_start(v0)
     return v1
@@ -162,9 +162,9 @@ b0():
     return
 }
 
-function main_dcounts_x23_start(v0: ptr noalias readonly nonnull) -> (counts_x23_Frame_i64_i64_i64) total {
+function main_dcounts_x23_start(v0: ptr noalias readonly nonnull) -> (counts_x23_Frame_i64_i64) total {
 b0(v0: ptr):
-    v1 = make counts_x23_Frame_i64_i64_i64.Start()
+    v1 = make counts_x23_Frame_i64_i64.Start()
     return v1
 }
 
@@ -265,36 +265,37 @@ b17(v38: Error_i32):
 
 function main_dcounts_x23_step(v0: ptr nonnull, v1: ptr nonnull, v2: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32) -> (Step_Op_i32_ptr_i64_i32_ptr_i64_i32_ptr_ptr_code_i64_Shielded) {
 b0(v0: ptr, v1: ptr, v2: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32):
-    v3 = load v0 : counts_x23_Frame_i64_i64_i64
+    v3 = load v0 : counts_x23_Frame_i64_i64
     switch v3 { Start => b1, Await1 => b2 }
 b1():
     switch v2 { Start => b3, Replied => b4 }
-b2(v4: i64, v5: i64, v6: i64):
+b2(v4: i64, v5: i64):
+    v22 = const 2
     v23 = make Option_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32.Some(v2)
-    jump b8(v5, v6, v23)
+    jump b8(v4, v5, v23)
 b3():
-    v8 = const 2
-    v9 = const 3
-    v10 = const 0
-    jump b5(v9, v10)
-b4(v7: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32):
+    v7 = const 2
+    v8 = const 3
+    v9 = const 0
+    jump b5(v8, v9)
+b4(v6: Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32):
     unreachable
-b5(v11: i64, v12: i64):
-    v13 = const 0
-    v14 = compare ult i64 v13, v11 : Dec
-    switch v14 { Yes => b6, No => b7 }
+b5(v10: i64, v11: i64):
+    v12 = const 0
+    v13 = compare ult i64 v12, v10 : Dec
+    switch v13 { Yes => b6, No => b7 }
 b6():
-    v15 = const 1000000
-    v16 = call main_dwake__at(v15)
-    v17, v18, v19 = call std_ddriver_dsleep__until(v16)
-    v20 = make counts_x23_Frame_i64_i64_i64.Await1(v8, v11, v12)
-    store v0, v20
-    v21 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_ptr_ptr_code_i64_Shielded.Wait(v17, v18, v19)
-    return v21
+    v14 = const 1000000
+    v15 = call main_dwake__at(v14)
+    v16, v17, v18 = call std_ddriver_dsleep__until(v15)
+    v19 = make counts_x23_Frame_i64_i64.Await1(v10, v11)
+    store v0, v19
+    v20 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_ptr_ptr_code_i64_Shielded.Wait(v16, v17, v18)
+    return v20
 b7():
-    store v1, v12
-    v22 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_ptr_ptr_code_i64_Shielded.Done()
-    return v22
+    store v1, v11
+    v21 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_ptr_ptr_code_i64_Shielded.Done()
+    return v21
 b8(v24: i64, v25: i64, v26: Option_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32):
     switch v26 { None => b9, Some => b10 }
 b9():
@@ -307,7 +308,7 @@ b11():
     v30 = const 1000000
     v31 = call main_dwake__at(v30)
     v32, v33, v34 = call std_ddriver_dsleep__until(v31)
-    v35 = make counts_x23_Frame_i64_i64_i64.Await1(v4, v24, v25)
+    v35 = make counts_x23_Frame_i64_i64.Await1(v24, v25)
     store v0, v35
     v36 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_ptr_ptr_code_i64_Shielded.Wait(v32, v33, v34)
     return v36
@@ -336,7 +337,7 @@ b18():
 b19():
     v47 = const 1
     v48 = int subnuw i64 v24, v47
-    v49 = int addnuw i64 v25, v4
+    v49 = int addnuw i64 v25, v22
     v50 = make Option_Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32.None()
     jump b8(v48, v49, v50)
 b20():
