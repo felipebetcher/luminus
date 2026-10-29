@@ -1,0 +1,16 @@
+// `depth(P)` in a goal of 3.1 is the larger of the bounds `P` reaches, and a
+// part of `P` that nothing computes is one of them, `depth` of that part
+// (lang.md 3.6). `Alloc(at, heap, part)` reaches what `T` reaches, so its
+// depth is `depth(T)`, which a fact in scope bounds.
+
+(Ref, Alloc, Part, heap) = std.memory;
+
+bounded = function (T: Type, at: Ref(T), part: Part, shallow: Le(depth(T), 0)) -> u64 {
+    fact: Le(depth(Alloc(at, heap, part)), 0) = _;
+    0
+};
+
+same = function (T: Type, at: Ref(T), part: Part) -> u64 {
+    fact: Le(depth(Alloc(at, heap, part)), depth(T)) = _;
+    0
+};

@@ -2748,10 +2748,11 @@ impl Translation {
     /// The bounds are read in order, and folded from the first: each next
     /// one makes an unknown `m` of the larger so far `a` and it, `b`, with
     /// `m = a` when `a - b >= 0` and `m = b` when `b - a - 1 >= 0`, as a
-    /// truncated `sub` is read. A part of `P` that nothing computes, and a
-    /// bound that is a binder inside `P`, leave `depth(P)` an atom. A
-    /// `depth` of a type convertible with an earlier one is that one's
-    /// unknown, and its bounds are still read.
+    /// truncated `sub` is read. A part of `P` that nothing computes is one
+    /// more bound, `depth` of that part, an atom; where that part is `P`
+    /// itself, `depth(P)` is that atom. A bound that is a binder inside `P`
+    /// leaves `depth(P)` an atom. A `depth` of a type convertible with an
+    /// earlier one is that one's unknown, and its bounds are still read.
     fn depth<S: Terms>(
         &mut self,
         kernel: &mut Kernel<'_, S>,
@@ -2767,10 +2768,21 @@ impl Translation {
         let mut bounds = Vec::with_capacity(reached.len());
         for (cx, bound) in reached {
             let normal = whnf(kernel, &bound)?;
-            let uncomputed = matches!(normal.kind(), ValueKind::Global(id, _) if *id == depth);
             // A bound under binders of `P` that names one of them.
             let inside = cx.depth() != self.cx.depth() && !normal.reach().within(self.cx.depth());
-            if inside || uncomputed {
+            // `depth` of a part that nothing computes is read as an atom of
+            // its own, unless that part is `P`: it would be read again.
+            let itself = match normal.kind() {
+                ValueKind::Global(id, spine) if *id == depth => match spine.as_slice() {
+                    [Elim::App(args)] => match args.as_slice() {
+                        [part] => crate::conv::conv(kernel, self.depth, part, of)?,
+                        _ => true,
+                    },
+                    _ => true,
+                },
+                _ => false,
+            };
+            if inside || itself {
                 return self.atom(kernel, value);
             }
             bounds.push(bound);

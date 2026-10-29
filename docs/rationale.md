@@ -1065,7 +1065,7 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 ### 3.6 Depth
 
-**`depth(P)` is computed wherever it stands, not only inside `Lt(depth(P), level)`.** 3.6 defines it by looking at `P`, so a goal that names it elsewhere, `Le(depth(P), 2)` or a sum of two depths, means the same number. Read as an atom there, it decided nothing that the type already says. Rejected: a second goal form for each shape a depth may stand in.
+**`depth(P)` is computed wherever it stands, not only inside `Lt(depth(P), level)`.** 3.6 defines it by looking at `P`, so a goal that names it elsewhere, `Le(depth(P), 2)` or a sum of two depths, means the same number. Read as an atom there, it decided nothing that the type already says. A part that nothing computes is a bound there as it is in the goal form, `depth` of that part: `depth(Alloc(at, heap, part))` is `depth(T)`, which a fact on `depth(T)` in scope bounds. Rejected: a second goal form for each shape a depth may stand in; `depth(P)` an atom wherever a part of `P` is not computed, which left `depth(Alloc(at, heap, part))` unrelated to `depth(T)`, though 3.6 makes them one number.
 
 **The level of an invariant is above the depth of its content, and the checker computes the depth.** Levels keep a content from opening the invariant that holds it. PulseCore has a scheme by levels, mechanized. Verus avoids the paradox by having no closure in erased code. A `Trade` is one, so it counts in the depth. Without the premise on depth the rules prove `False`: the model has that proof, so the premise is needed and not only enough. Rejected: a level written by hand, with the rule of one more for each nesting.
 

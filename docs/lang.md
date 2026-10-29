@@ -6392,7 +6392,9 @@ Wherever else `depth(P)` stands in a goal of 3.1, it is computed: it is `0`
 when `P` reaches no bound, that bound when it reaches one, and the larger of
 the bounds when it reaches several, an unknown that two guarded facts tie to
 each pair, as the truncated `sub` is read. A part of `P` that nothing
-computes, and a bound that is a binder inside `P`, leave `depth(P)` an atom.
+computes is one more bound, `depth` of that part, an atom, as in the goal
+form: with `at: Ref(T)`, `depth(Alloc(at, heap, part))` is `depth(T)`. A
+bound that is a binder inside `P` leaves `depth(P)` an atom.
 On
 a type variable `depth(P)` is an atom of 3.1,
 and so is `depth(R(value))` on an application of a variable, and `depth` of a
