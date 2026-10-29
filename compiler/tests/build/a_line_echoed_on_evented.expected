@@ -1,0 +1,6 @@
+the client connected
+the listener took the connection
+the line came back
+the last read reached its deadline
+the echo ended
+exit 0
