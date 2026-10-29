@@ -754,3 +754,29 @@ The bodies are those of the sections above (`count` here starts at
   next step is a meta that stands for a term carrying the bindings it may
   name apart from the others, so it is read as its own scope and only the
   bindings are given values.
+
+## Where paths meet, the trace is a field (for lang.md 2.6 and 2.8)
+
+Proposed sentences, for whoever writes lang.md:
+
+- 2.6: "Where the branches of a `match` leave the `Host` with different
+  traces, what each branch did is a field of the branch's value, and the
+  trace after the `match` is that field in front of the trace the `match`
+  started with, whatever the scrutinee."
+- 2.8 (loops): "A loop that carries the `Host` as a state and is not the end
+  of its body gives the `Host` back beside its value at every exit: at the
+  trace the loop started from, behind what the loop did, which is a field
+  of its value. A loop whose value takes the `Host` gives nothing back
+  beside it."
+
+Two defects this settled, both of the trace leaning on a reduction the
+kernel may not make (rule 6 of lang.md 1.3): the finder's step left a
+`.Cons` in front, and the bottom, to conversion, which reduced `append`
+over a trace resting on a value read at run time through a definition a
+branch made; and the merge of a `match` on a variable wrote the trace as a
+`match` of the variable over the traces. Each step is now a lemma of the
+prelude (`append_nil_front`, `cons_same` with `append_cons_front`,
+`append_same`, `append_assoc`), and the trace always leaves a `match` as a
+field. The disagreement itself, that the elaborator reduces through a
+branch's definition a call rule 6 says is no term, is #522's, with
+`m10.lus` as its reproduction.

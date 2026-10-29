@@ -570,7 +570,10 @@ pub fn before_value(ctx: &mut Ctx, frame: &ExitFrame) -> Elab<Vec<bool>> {
     }
     let mut held = Vec::with_capacity(frame.tokens.len());
     for token in &frame.tokens {
-        held.push(tokens::holds_a_part(ctx, &token.ty)?);
+        // A `Host` a state carried is asked at the exit by its trace, which
+        // the loop changed: whether it is held is what that ask finds.
+        let traced = token.open.iter().any(|open| open.trace.is_some());
+        held.push(traced || tokens::holds_a_part(ctx, &token.ty)?);
     }
     Ok(held)
 }
@@ -958,6 +961,78 @@ fn host_at_start(
     one.path = None;
     one.open = vec![open];
     Ok(Some(one))
+}
+
+/// The `Host` a state of a loop carries, as an exit gives it back after
+/// the loop: at the trace the loop started from, behind what the loop did,
+/// which is a field of the exit's value (`lang.md` 2.6, 2.14, 4.2). `ty` is
+/// the type of the state at its start value. `None` for any other type.
+///
+/// # Cost
+///
+/// One read of the former of the type, and one [`trace_field`].
+///
+/// # Called by
+///
+/// `crate::loops::loop_pass`.
+pub(crate) fn host_of_state(
+    ctx: &mut Ctx,
+    name: Name,
+    text: String,
+    ty: &Value,
+) -> Elab<Option<Leaving>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(host), Some(append), Some(nil)) = (
+        builtins.global(Known::EffectsHost),
+        builtins.global(Known::PreludeAppend),
+        builtins.ctor(Known::PreludeListCtorNil),
+    ) else {
+        return Ok(None);
+    };
+    let Value::Rigid(head, spine) = ctx.force(ty)? else {
+        return Ok(None);
+    };
+    let ([Elim::App(args)], Head::Global(global)) = (spine.as_slice(), &head) else {
+        return Ok(None);
+    };
+    let ([trace], true) = (&**args, *global == host) else {
+        return Ok(None);
+    };
+    // A state starts with nothing ran: `append(.Nil, done)` starts at
+    // `done`.
+    let before = match trace.call() {
+        Some((called, [_, front, rest]))
+            if called == append
+                && matches!(ctx.force(front)?, Value::Ctor(id, _) if id == nil) =>
+        {
+            rest.clone()
+        }
+        _ => trace.clone(),
+    };
+    let at_start = Value::Rigid(head.clone(), Spine::one(Elim::App([before.clone()].into())));
+    // Any other trace says which argument is the trace, and its type.
+    let elsewhere = Value::Rigid(
+        head.clone(),
+        Spine::one(Elim::App([Value::var(Lvl(1 << 30))].into())),
+    );
+    let Some((mut open, _)) = contents_that_differ_from(ctx, &at_start, &elsewhere)?
+        .into_iter()
+        .next()
+    else {
+        return Ok(None);
+    };
+    open.left.clear();
+    open.trace = trace_field(ctx, &at_start, &open, Some(&before))?;
+    if open.trace.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(Leaving {
+        name,
+        text,
+        ty: at_start,
+        path: None,
+        open: vec![open],
+    }))
 }
 
 /// The trace of the one `Host` among the tokens in scope, where there is
@@ -1429,6 +1504,15 @@ fn exit_of_loop(
     let mut terms = Vec::new();
     for (number, token) in frame.tokens.iter().enumerate() {
         let back = frame.back.get(number).copied().unwrap_or(false);
+        // The `Host` a state carried leaves at the trace the loop started
+        // from, behind what the loop did (`lang.md` 2.14, 4.2).
+        if back && token.open.iter().any(|open| open.trace.is_some()) {
+            match ask_leaving(ctx, token, frame.depth(), origin)? {
+                Ok(found) => terms.extend(found),
+                Err(went) => return Err(not_as_found(ctx, here, token, "exit", &went)),
+            }
+            continue;
+        }
         let held_before = before.get(number).copied().unwrap_or(false);
         if !held_before {
             // The body used it up or left it with another type.

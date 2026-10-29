@@ -128,6 +128,10 @@ struct Hidden {
     /// Whether the exits of the loop are ends of a path around it, which
     /// asks there what it leaves: the loop then passes its tokens on.
     passes_on: bool,
+    /// The `Host` a state of the loop carries, which every exit gives back
+    /// after the tokens it captured: no hidden state, since the state
+    /// carries it from turn to turn (`lang.md` 2.14, 4.2).
+    states_back: Vec<Leaving>,
 }
 
 impl Hidden {
@@ -138,7 +142,20 @@ impl Hidden {
             .zip(&self.back)
             .filter(|(_, back)| **back)
             .map(|(token, _)| token.clone())
+            .chain(self.states_back.iter().cloned())
             .collect()
+    }
+
+    /// Every token an exit gives back or the value takes, captured first,
+    /// with whether an exit gives it back.
+    fn at_exits(&self) -> (Vec<Leaving>, Vec<bool>, Vec<Option<Loc>>) {
+        let mut all = self.all.clone();
+        all.extend(self.states_back.iter().cloned());
+        let mut back = self.back.clone();
+        back.extend(self.states_back.iter().map(|_| true));
+        let mut took = self.took.clone();
+        took.extend(self.states_back.iter().map(|_| None));
+        (all, back, took)
     }
 }
 
@@ -229,6 +246,8 @@ struct Pass {
     captured: Vec<Leaving>,
     /// For each token the pass carried, the first exit whose value took it.
     took: Vec<Option<Loc>>,
+    /// The `Host` each state carries, as an exit gives it back.
+    host_states: Vec<Leaving>,
 }
 
 /// One state of a loop, as [`loop_pass`] declares it.
@@ -281,6 +300,7 @@ fn loop_pass(
     let mut firsts: Vec<TermId> = Vec::with_capacity(states.len());
     let mut first_values: Vec<Value> = Vec::with_capacity(states.len());
     let mut starts: Vec<Start> = Vec::with_capacity(states.len());
+    let mut host_states: Vec<Leaving> = Vec::new();
     let hidden = carried.iter().map(StateOf::Carried);
     let hidden = hidden.chain(tokens.all.iter().map(StateOf::Token));
     let all: Vec<StateOf<'_>> = states.iter().map(StateOf::Written).chain(hidden).collect();
@@ -467,6 +487,12 @@ fn loop_pass(
         };
         firsts.push(first);
         first_values.push(start.value.clone());
+        if let Some(sym) = start.sym {
+            let text = ctx.text(sym).to_string();
+            if let Some(host) = meets::host_of_state(ctx, start.name, text, &start.ty)? {
+                host_states.push(host);
+            }
+        }
         starts.push(start);
         declared.push(Declared {
             sym,
@@ -497,7 +523,10 @@ fn loop_pass(
     // A loop that gives nothing back gives its value alone.
     let given_back = tokens.given_back();
     let wraps = wraps && (!carried.is_empty() || !given_back.is_empty());
-    let (result, exit) = match (carried.is_empty() && tokens.all.is_empty(), wraps) {
+    let (result, exit) = match (
+        carried.is_empty() && tokens.all.is_empty() && tokens.states_back.is_empty(),
+        wraps,
+    ) {
         (true, _) => (result, None),
         (false, wraps) => {
             let tuple = match wraps {
@@ -630,6 +659,7 @@ fn loop_pass(
         changes,
         captured,
         took,
+        host_states,
     })
 }
 
@@ -683,7 +713,31 @@ fn loop_term(
         }
     }
     let carried = carried_changes(ctx, depth, &written, &first.changes)?;
-    if carried.is_empty() && first.captured.is_empty() {
+    // A loop in tail position of a branch or of another loop ends their
+    // paths where it leaves: what those leave is asked there, of the
+    // tokens this loop holds, and the loop gives nothing back itself.
+    // So does a loop that jumps to a loop outside it: its exits give the
+    // value of that loop.
+    let leaves = exit_leaves(ctx, data.body);
+    let passes_on = jumps_out(ctx, data, depth)
+        || ctx.exit_frames().last().is_some_and(|frame| {
+            (frame.meet.is_some() || frame.passes_on)
+                && leaves.iter().any(|leaf| frame.leaves.contains(leaf))
+        });
+    // Anywhere else, a loop with an exit gives back the `Host` a state of
+    // it carries, at the trace it started from, behind what it did, which
+    // is a field of its value (`lang.md` 2.14, 4.2).
+    // A value that takes a Host, the result of a body the loop ends, takes
+    // the one the state carries: nothing is given back beside it.
+    let value_takes = match expected {
+        Some(ty) => holds_a_host(ctx, ty, 0)?,
+        None => false,
+    };
+    let states_back = match !passes_on && !value_takes && has_exit(ctx, data) {
+        true => first.host_states.clone(),
+        false => Vec::new(),
+    };
+    if carried.is_empty() && first.captured.is_empty() && states_back.is_empty() {
         for rebind in first.changes {
             ctx.note_rebind(rebind);
         }
@@ -696,22 +750,12 @@ fn loop_term(
     // value takes is seen at the exits, and the loop is then elaborated
     // again with that known.
     let count = first.captured.len();
-    // A loop in tail position of a branch or of another loop ends their
-    // paths where it leaves: what those leave is asked there, of the
-    // tokens this loop holds, and the loop gives nothing back itself.
-    // So does a loop that jumps to a loop outside it: its exits give the
-    // value of that loop.
-    let leaves = exit_leaves(ctx, data.body);
-    let passes_on = jumps_out(ctx, data, depth)
-        || ctx.exit_frames().last().is_some_and(|frame| {
-            (frame.meet.is_some() || frame.passes_on)
-                && leaves.iter().any(|leaf| frame.leaves.contains(leaf))
-        });
     let mut tokens = Hidden {
         back: vec![!passes_on && has_exit(ctx, data); count],
         took: vec![None; count],
         all: first.captured,
         passes_on,
+        states_back,
     };
     // A loop that jumps to a loop outside it stands in tail position of that
     // one, so nothing after it reads what it changed: its exits give the
@@ -1656,14 +1700,69 @@ pub(crate) fn called_loop(ctx: &Ctx, expr: ExprId) -> Option<Lvl> {
         .map(|local| local.level)
 }
 
+/// Whether a type holds a `Host`: is one, or holds one in a field of a
+/// tuple or in an argument of a type (`lang.md` 4.2).
+///
+/// # Cost
+///
+/// One force of the type and of each part read, down to a depth of 64.
+///
+/// # Called by
+///
+/// [`loop_term`].
+fn holds_a_host(ctx: &mut Ctx, ty: &Value, rec: u32) -> Elab<bool> {
+    if rec >= 64 {
+        return Ok(false);
+    }
+    let host = ctx.cx().signature().builtins().global(Known::EffectsHost);
+    match ctx.force(ty)? {
+        Value::Rigid(lus_core::value::Head::Global(global), _) if Some(global) == host => Ok(true),
+        Value::TypeCon(_, args) => {
+            for arg in args.iter() {
+                if holds_a_host(ctx, arg, rec + 1)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        Value::TupleTy(closure, _) => {
+            let binders = ctx
+                .cx()
+                .store()
+                .telescope(closure.telescope)
+                .ok_or(CoreError::BadId)?
+                .to_vec();
+            let mut env = closure.env.clone();
+            for binder in &binders {
+                let field = ctx.eval_in(&env, binder.ty)?;
+                if holds_a_host(ctx, &field, rec + 1)? {
+                    return Ok(true);
+                }
+                env = env.push(Value::var(Lvl(ctx.depth().0.saturating_add(env.len()))));
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
 /// The hidden states of the loop whose name is at that level, and the
-/// tokens it captures.
+/// tokens it captures. The `Host` a written state carries is given back at
+/// the exits only: the state itself carries it to the next turn.
 fn hidden_of(ctx: &mut Ctx, level: Lvl) -> Option<(Vec<Carried>, Vec<Leaving>)> {
     ctx.exit_frames()
         .iter()
         .rev()
         .find(|frame| frame.of_loop && frame.self_level == level)
-        .map(|frame| (frame.carried.clone(), frame.tokens.clone()))
+        .map(|frame| {
+            let captured = frame
+                .tokens
+                .iter()
+                .filter(|token| token.open.iter().all(|open| open.trace.is_none()))
+                .cloned()
+                .collect();
+            (frame.carried.clone(), captured)
+        })
 }
 
 /// Whether a path through the body of a loop leaves it with a value: an
@@ -2297,9 +2396,10 @@ fn fix_term(
     let framed = match &plan.exit {
         Some(exit) => {
             let result = ctx.eval_in(&under_state, exit.value)?;
-            let meet = match exit.tokens.all.is_empty() || exit.tokens.passes_on {
+            let (at_exits, back, took) = exit.tokens.at_exits();
+            let meet = match at_exits.is_empty() || exit.tokens.passes_on {
                 true => None,
-                false => Some(meets::start_turns(ctx, exit.tokens.all.len())),
+                false => Some(meets::start_turns(ctx, at_exits.len())),
             };
             ctx.exit_frames().push(ExitFrame {
                 self_level,
@@ -2308,9 +2408,9 @@ fn fix_term(
                 result,
                 tuple: result_ty.clone(),
                 carried: exit.carried.clone(),
-                tokens: exit.tokens.all.clone(),
-                back: exit.tokens.back.clone(),
-                took: exit.tokens.took.clone(),
+                tokens: at_exits,
+                back,
+                took,
                 meet,
                 of_loop: true,
                 passes_on: exit.tokens.passes_on,
