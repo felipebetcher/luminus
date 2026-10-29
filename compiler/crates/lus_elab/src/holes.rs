@@ -1960,15 +1960,19 @@ impl Decide<'_> {
         // (`lang.md` 2.10). A local that binds nothing, as the self name of
         // a definition, carries the level of the binder after it, and is not
         // that binder.
+        // The first local that binds each level, read once for the site.
+        let in_hand: BTreeMap<Lvl, bool> = site.map_or_else(BTreeMap::new, |site| {
+            let mut found = BTreeMap::new();
+            for local in site.locals.iter().filter(|local| local.kind.binds()) {
+                found.entry(local.level).or_insert(local.in_hand);
+            }
+            found
+        });
         let program = (0..parts.names.len())
             .map(|at| {
-                site.and_then(|site| {
-                    let level = site.binders.get(at)?;
-                    site.locals
-                        .iter()
-                        .find(|local| local.level == *level && local.kind.binds())
-                })
-                .is_some_and(|local| local.in_hand)
+                site.and_then(|site| site.binders.get(at))
+                    .and_then(|level| in_hand.get(level).copied())
+                    .unwrap_or(false)
             })
             .collect();
         let mut scope = Scope {

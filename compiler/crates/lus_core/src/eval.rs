@@ -537,6 +537,25 @@ impl Cx {
         self.program.retain(|level| level.0 < depth.0);
     }
 
+    /// Takes every variable of the program away and gives them, for a scope
+    /// of its own that puts them back with [`Cx::give_program`].
+    ///
+    /// # Cost
+    ///
+    /// Constant: it moves the list.
+    pub fn take_program(&mut self) -> Vec<Lvl> {
+        std::mem::take(&mut self.program)
+    }
+
+    /// Puts back the variables of the program [`Cx::take_program`] took.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it moves the list.
+    pub fn give_program(&mut self, program: Vec<Lvl>) {
+        self.program = program;
+    }
+
     /// Whether the variable at a level is a variable of the program.
     ///
     /// # Cost

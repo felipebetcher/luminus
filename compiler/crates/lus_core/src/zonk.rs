@@ -63,12 +63,14 @@ pub fn zonk(cx: &mut Cx, depth: Lvl, term: TermId) -> Result<TermId, CoreError> 
 /// Walks the whole of `term` once as a tree, through [`map_children`]: no memo
 /// table, so a shared node is read once per place. Nodes with no solved meta
 /// in them add nothing to the store and come back as the same id. At each
-/// solved meta node, or call headed by one, it does three things: builds an
-/// environment of one fresh variable per binder in scope (linear in `depth`),
-/// runs [`eval_at`] on the node, and runs [`quote_at`] on the value in `Folded`
-/// mode, which quotes the whole solution; then it zonks what that wrote, once
-/// more. So a solved meta costs the size of its solution plus `depth`, at
-/// each place it occurs. A decided hole is zonked once for each state of the
+/// solved meta node, or call headed by one, it does three things: it reads
+/// the node under fresh variables, a meta alone through the environment its
+/// scope keeps for that ([`crate::meta::MetaStore::open_env`]) and a call
+/// with [`eval_at`] under the environment of fresh variables of `depth`, made
+/// once per depth; it runs [`quote_at`] on the value in `Folded` mode, which
+/// quotes the whole solution; then it zonks what that wrote, once more. So a
+/// solved meta alone costs the size of its solution at each place it
+/// occurs, and a call headed by one that plus the levels its scope keeps. A decided hole is zonked once for each state of the
 /// metas, through the memo of the store.
 ///
 /// # Invariants
@@ -419,8 +421,17 @@ fn same_count(cx: &Cx, old: TelescopeId, new: TelescopeId) -> Result<(), CoreErr
 /// under, and written back out with no glued call unfolded and no solved
 /// unknown left in it.
 fn solution_of(cx: &mut Cx, depth: Lvl, node: TermId, rec: u32) -> Result<TermId, CoreError> {
-    let env = fresh_env(depth);
-    let value = eval_at(cx, &env, node, rec)?;
+    let alone = match cx.store().term(node) {
+        Some(Term::Meta(meta)) => read_open(cx, meta, rec)?,
+        _ => None,
+    };
+    let value = match alone {
+        Some(value) => value,
+        None => {
+            let env = cx.metas().fresh_env(depth);
+            eval_at(cx, &env, node, rec)?
+        }
+    };
     let written = quote_at(cx, depth, &value, QuoteMode::Folded, rec)?;
     // A solution may hold a decided hole whose goal was written before an
     // unknown in it was solved, and quoting writes that hole as it stands.
@@ -429,9 +440,30 @@ fn solution_of(cx: &mut Cx, depth: Lvl, node: TermId, rec: u32) -> Result<TermId
     zonk_at(cx, depth, written, rec.saturating_add(1))
 }
 
-/// An environment of `depth` fresh variables: the context the term stands in.
-fn fresh_env(depth: Lvl) -> Env {
-    Env::empty().extend((0..depth.0).map(|level| Value::var(Lvl(level))))
+/// The value a solved meta read alone in its own scope stands for under
+/// fresh variables, as [`eval_at`] gives it there, or `None` where the
+/// store cannot tell it at once. Each level a solution may name is then
+/// its variable, so a meta whose scope holds no transparent binding is its
+/// solution as it was given; any other is the term of its solution read in
+/// [`crate::meta::MetaStore::open_env`]. Neither reads one value per level
+/// of the scope, as the reading of [`eval_at`] under fresh variables does,
+/// so a definition's metas are written back in the size of their solutions
+/// and not in that times the depth of the body.
+fn read_open(cx: &Cx, meta: MetaId, rec: u32) -> Result<Option<Value>, CoreError> {
+    let metas = cx.metas();
+    let (Some(depth), Some(term)) = (
+        metas.scope(meta).map(|scope| scope.depth),
+        metas.solution_term(meta),
+    ) else {
+        return Ok(None);
+    };
+    if metas.reads_own_scope(meta, &metas.fresh_env(depth)) {
+        return Ok(metas.lookup(meta).cloned());
+    }
+    match metas.open_env(meta) {
+        Some(env) => Ok(Some(eval_at(cx, &env, term, rec)?)),
+        None => Ok(None),
+    }
 }
 
 /// Adds a node in the place of another one, with the origin that one had. A

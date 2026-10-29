@@ -801,7 +801,7 @@ pub(crate) struct Abstraction {
 
 impl HoleSite {
     /// Lets go of what the site copied of its scope, once the hole is
-    /// decided: the locals, the definitions, the environment, the
+    /// decided for good: the locals, the definitions, the environment, the
     /// hypotheses and the uses. What says where the hole is and which
     /// unknown it is stays.
     ///
@@ -811,7 +811,7 @@ impl HoleSite {
     ///
     /// # Called by
     ///
-    /// [`Ctx::begin_definition`].
+    /// [`Ctx::begin_definition`], [`Ctx::decide_in_place`].
     fn forget_scope(&mut self) {
         self.locals = Vec::new();
         self.defs = SavedDefs::default();
@@ -996,13 +996,46 @@ enum Replaced {
     Type(TypeConId, TypeInfo),
 }
 
+/// The scope [`Ctx::put_aside`] put away while a hole is decided.
+struct Aside {
+    locals: Vec<Local>,
+    opened: Vec<(usize, Opened)>,
+    env: Env,
+    depth: Lvl,
+    uses: Vec<TokenUse>,
+    defs: SavedDefs,
+    program: Vec<Lvl>,
+    names: Option<Rc<[Name]>>,
+    types: ScopeTypes,
+}
+
+/// The types of the binders among the first `locals` locals, the outermost
+/// first, as [`Ctx::types_in_scope`] gives them.
+#[derive(Default)]
+struct ScopeTypes {
+    types: Rc<Vec<Value>>,
+    locals: usize,
+}
+
+impl ScopeTypes {
+    /// The locals are cut at `len`, which leaves `depth` binders.
+    fn cut(&mut self, len: usize, depth: Lvl) {
+        if self.locals > len {
+            self.locals = len;
+            Rc::make_mut(&mut self.types).truncate(depth.0 as usize);
+        }
+    }
+}
+
 /// Everything the elaborator carries while it works on one definition.
 ///
 /// # Invariants
 ///
 /// The locals are a stack. `env` holds one value for each local that binds
-/// ([`LocalKind::binds`]) and `depth` is its length. `names` and `scope_types`
-/// are caches of the locals and are emptied by every change to them. `pushes`
+/// ([`LocalKind::binds`]) and `depth` is its length. `names` is a cache of
+/// the locals and is emptied by every change to them; `scope_types` holds the
+/// types of the binders among the first locals it read, is cut where the
+/// locals are, and is emptied by every other change to them. `pushes`
 /// only grows, so each [`Local::pushed`] is unique, and the tables keyed by it
 /// (`binder_types`) stay right while a local stays at its place.
 /// `asked_memo` and `asked_memo_index` hold the same entries, one by position
@@ -1022,8 +1055,8 @@ pub struct Ctx<'s> {
     depth: Lvl,
     names: Option<Rc<[Name]>>,
     /// The type of every binder in scope, the outermost first, read once
-    /// for the scope as it stands.
-    scope_types: RefCell<Option<Rc<[Value]>>>,
+    /// for each local.
+    scope_types: RefCell<ScopeTypes>,
     /// The contexts printed last, with the texts of their names, the one
     /// printed most recently first. A text is read off the names alone, and
     /// a name keeps its text, so an entry never goes stale.
@@ -1339,7 +1372,7 @@ impl<'s> Ctx<'s> {
             env: Env::empty(),
             depth: Lvl(0),
             names: None,
-            scope_types: RefCell::new(None),
+            scope_types: RefCell::new(ScopeTypes::default()),
             print_scopes: RefCell::new(Vec::new()),
             position: Position::Runtime,
             origins: Vec::new(),
@@ -2653,7 +2686,7 @@ impl<'s> Ctx<'s> {
         });
         self.token_index.cut_at(len);
         self.names = None;
-        self.scope_types.replace(None);
+        self.scope_types.borrow_mut().cut(len, self.depth);
         self.cx.leave_program(self.depth);
         self.cx.drop_names_from(self.depth);
         // A use of a local that is gone says nothing of the one that takes
@@ -2705,21 +2738,28 @@ impl<'s> Ctx<'s> {
     ///
     /// # Cost
     ///
-    /// Constant when the cached list stands. Otherwise one pass over the
-    /// locals, cloning the type of each that binds (a pointer copy each), kept
-    /// until the locals change.
-    pub fn types_in_scope(&self) -> Rc<[Value]> {
-        if let Some(types) = self.scope_types.borrow().as_ref() {
-            return Rc::clone(types);
+    /// One pointer copy of the type of each local that binds pushed since the
+    /// last call, kept until the locals are cut below them or change
+    /// otherwise: constant per statement in a body that only grows. A caller
+    /// that still holds the list when it grows makes it copied once.
+    pub fn types_in_scope(&self) -> Rc<Vec<Value>> {
+        let mut cache = self.scope_types.borrow_mut();
+        if cache.locals > self.locals.len() {
+            *cache = ScopeTypes::default();
         }
-        let types: Rc<[Value]> = self
-            .locals
-            .iter()
-            .filter(|local| local.kind.binds())
-            .map(|local| local.ty.clone())
-            .collect();
-        self.scope_types.replace(Some(Rc::clone(&types)));
-        types
+        if let Some(pushed) = self.locals.get(cache.locals..)
+            && !pushed.is_empty()
+        {
+            let types = Rc::make_mut(&mut cache.types);
+            types.extend(
+                pushed
+                    .iter()
+                    .filter(|local| local.kind.binds())
+                    .map(|local| local.ty.clone()),
+            );
+            cache.locals = self.locals.len();
+        }
+        Rc::clone(&cache.types)
     }
 
     /// A local that is a name for a value: erased, defined as the value, so
@@ -2829,9 +2869,57 @@ impl<'s> Ctx<'s> {
         self.token_index.forget();
         self.cx.swap_defs(scope.defs);
         self.names = None;
-        self.scope_types.replace(None);
+        self.scope_types.replace(ScopeTypes::default());
         self.tell_program();
         was
+    }
+
+    /// Puts the scope away for a decision of a hole, which reads its goal
+    /// under the binders it is closed over, by levels of their own: the
+    /// locals, the opened records, the uses of tokens, the definitions of the
+    /// branches and the variables of the program. [`Ctx::put_back`] puts
+    /// them back as they stood. Nothing in between reads or changes the
+    /// locals, so, unlike [`Ctx::enter_scope`], nothing is copied or logged:
+    /// a decision in a long body does not keep a copy of its scope for the
+    /// rest of the definition.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it moves what it puts away.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::decide_hole_turns`], [`Ctx::ask_at`].
+    fn put_aside(&mut self) -> Aside {
+        Aside {
+            locals: std::mem::take(&mut self.locals),
+            opened: std::mem::take(&mut self.opened),
+            env: std::mem::take(&mut self.env),
+            depth: std::mem::replace(&mut self.depth, Lvl(0)),
+            uses: std::mem::take(&mut self.token_uses),
+            defs: self.cx.swap_defs(SavedDefs::default()),
+            program: self.cx.take_program(),
+            names: self.names.take(),
+            types: self.scope_types.replace(ScopeTypes::default()),
+        }
+    }
+
+    /// Puts back what [`Ctx::put_aside`] put away.
+    ///
+    /// # Cost
+    ///
+    /// Constant, but for the definitions of the branches the decision may
+    /// have given, which it drops.
+    fn put_back(&mut self, aside: Aside) {
+        self.locals = aside.locals;
+        self.opened = aside.opened;
+        self.env = aside.env;
+        self.depth = aside.depth;
+        self.token_uses = aside.uses;
+        self.cx.swap_defs(aside.defs);
+        self.cx.give_program(aside.program);
+        self.names = aside.names;
+        self.scope_types.replace(aside.types);
     }
 
     /// Drops every local. A definition starts with none.
@@ -2860,7 +2948,7 @@ impl<'s> Ctx<'s> {
         self.env = Env::empty();
         self.depth = Lvl(0);
         self.names = None;
-        self.scope_types.replace(None);
+        self.scope_types.replace(ScopeTypes::default());
         self.cx.leave_program(Lvl(0));
     }
 
@@ -3611,16 +3699,17 @@ impl<'s> Ctx<'s> {
         self.pushes = self.pushes.saturating_add(1);
         local.pushed = self.pushes;
         if local.kind.binds() {
-            // A transparent binding is in the environment as its value, so
-            // no value holds its variable and no solution names it.
-            let kept = !matches!(local.kind, LocalKind::Defined(_));
             let parent = self.scope_node();
+            let defined = match &local.kind {
+                LocalKind::Defined(value) => Some(value.clone()),
+                _ => None,
+            };
             let node = self.cx.metas_mut().push_scope(
                 parent,
                 local.name,
                 local.ty.clone(),
                 local.mark.unwrap_or(Mark::Many),
-                kept,
+                defined,
             );
             local.scope = Some(node);
             // The environment keeps the type of a variable: a call through
@@ -3647,7 +3736,6 @@ impl<'s> Ctx<'s> {
         self.locals.push(local);
         self.locals_log.push(LocalsUndo::Pushed);
         self.names = None;
-        self.scope_types.replace(None);
     }
 
     // ---- the position ------------------------------------------------------
@@ -3994,7 +4082,19 @@ impl<'s> Ctx<'s> {
             return Ok(());
         }
         match self.decide_hole_here(meta) {
-            Ok(true) => self.decided_in_place.push(origin),
+            Ok(true) => {
+                self.decided_in_place.push(origin);
+                // Its site is read again only for a hole still open, or one
+                // a search decides again (`asked_by`): the copy of the scope
+                // goes now, not at the end of the definition, so a body of
+                // many such holes does not hold a scope for each.
+                if let Some(site) = self.hole_sites.last_mut()
+                    && site.meta == Some(meta)
+                    && site.asked_by.is_none()
+                {
+                    site.forget_scope();
+                }
+            }
             Ok(false) => {}
             // Not proved here: the end of the definition decides it again and
             // reports it there, after what fails before it.
@@ -4499,16 +4599,7 @@ impl<'s> Ctx<'s> {
             // The hole is read under the binders of its own site, as it is
             // at the end of the definition: what this scope defines is put
             // away meanwhile.
-            let here = self.enter_scope(Scope {
-                locals: Vec::new(),
-                opened: Vec::new(),
-                env: Env::empty(),
-                depth: Lvl(0),
-                defs: SavedDefs::default(),
-                position: self.position,
-                erased_as: self.erased_as,
-                uses: Vec::new(),
-            });
+            let here = self.put_aside();
             let Ctx {
                 cx,
                 levels,
@@ -4534,7 +4625,7 @@ impl<'s> Ctx<'s> {
                 .keeping(hole_reads)
                 .searching(measures);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
-            self.enter_scope(here);
+            self.put_back(here);
             if solved? {
                 return Ok(true);
             }
@@ -4631,16 +4722,7 @@ impl<'s> Ctx<'s> {
         // the end of the definition: the locals of this scope, what its
         // branches define and which of its variables run are named by
         // levels of their own, and are put away meanwhile.
-        let here = self.enter_scope(Scope {
-            locals: Vec::new(),
-            opened: Vec::new(),
-            env: Env::empty(),
-            depth: Lvl(0),
-            defs: SavedDefs::default(),
-            position: self.position,
-            erased_as: self.erased_as,
-            uses: Vec::new(),
-        });
+        let here = self.put_aside();
         let base = self.meta_base;
         let measures = self.searched_measures();
         let Ctx {
@@ -4672,7 +4754,7 @@ impl<'s> Ctx<'s> {
             .searching(measures);
         let answered = holes.ask(cx, levels, closed, site);
         let binders = holes.take_binders();
-        self.enter_scope(here);
+        self.put_back(here);
         Ok((answered?, binders))
     }
 
@@ -5950,7 +6032,7 @@ impl<'s> Ctx<'s> {
         self.position = position;
         self.cx.swap_defs(defs);
         self.names = None;
-        self.scope_types.replace(None);
+        self.scope_types.replace(ScopeTypes::default());
         self.tell_program();
         // Origin `n` is the site at `n - 1`, so the ones kept are those up to
         // the number of sites there were.

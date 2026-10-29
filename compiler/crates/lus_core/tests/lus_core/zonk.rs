@@ -57,7 +57,7 @@ fn fresh_in(cx: &mut Cx, number: u32, depth: u32) -> MetaId {
     for _ in 0..depth {
         node = Some(
             cx.metas_mut()
-                .push_scope(node, Name(0), ty.clone(), Mark::Many, true),
+                .push_scope(node, Name(0), ty.clone(), Mark::Many, None),
         );
     }
     let scope = lus_core::meta::MetaScope {
