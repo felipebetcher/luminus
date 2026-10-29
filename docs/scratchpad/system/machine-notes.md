@@ -28,22 +28,13 @@ not done, not decided, or found and not fixed.
 
 ## Found, not fixed
 
-- **An array kept by value across an `await`.** The stop no longer keeps
-  the cell a local with an address gets from its binding (2.10): the state
-  keeps the local by value, and the step gives it a cell again where it
-  binds it. What is left:
-  - the step reads its state out of the cell, and 3.1 asks `Filled` of a
-    state that holds an array: "Where the layout is stuck (section 2.10),
-    `Filled` does not compute, and only a fact gives it", and "`.Init(cells)`
-    of an array whose cells are not known is not full". The state is an
-    erased binder, not a value in hand, and `StepOf` carries no `Filled`
-    of it. A fix: the step's cell access carries `Filled(state)` (or the
-    machine `Solid` of its state), which each stop gives, as it writes a
-    value in hand;
-  - an array parameter (`async function (cells: Array(u64, 4))`) also gives
-    LUS9003, "a core term that cannot be";
-  - an array local written before the `await` and read after it gives
-    LUS4019: its cell is not whole at the `}` of its scope in the stop.
+- **An async function with no `await` and an array argument** fails: with
+  no stop the lowering sees no local, so it reads every argument as in the
+  equation and none as an array (LUS9003 and a missing `f#224`).
+- **An argument list with an array and an access together**: the future's
+  body is a block when an argument is an array, which gives its cell, and
+  a block states the facts of an access, which renames it, so `same` of
+  the future fails. Not tried.
 - **A loop as the body's tail after an `await`**, reading through a token,
   is LUS7001 in the kernel: it reads another problem for a decided hole
   (with #522). The same loop in a function called there checks.
