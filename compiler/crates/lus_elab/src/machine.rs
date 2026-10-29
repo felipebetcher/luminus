@@ -3004,6 +3004,35 @@ fn zonk_seen(ctx: &mut Ctx, seen: Seen) -> Elab<Seen> {
 }
 
 /// The levels of the plain function a term names, under `depth` binders.
+/// The levels below `depth` a term names, as [`free_levels`], but for the
+/// proof in a `Sized`: the list it sizes is read, and its length proof is
+/// not.
+fn levels_held(cx: &Cx, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreError> {
+    let mut found = BTreeSet::new();
+    let mut todo = vec![(term, 0u32)];
+    while let Some((term, inside)) = todo.pop() {
+        let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+        if let Term::Var(Ix(ix)) = node {
+            if ix >= inside
+                && let Some(level) = depth.checked_sub((ix - inside).saturating_add(1))
+            {
+                found.insert(level);
+            }
+            continue;
+        }
+        if let Term::Form(form) = node
+            && let Some(lus_core::term::Form::Sized(list, _)) = cx.store().form(form)
+        {
+            todo.push((list, inside));
+            continue;
+        }
+        for child in children(cx.store(), cx.signature(), node)? {
+            todo.push((child.term, inside.saturating_add(child.binders)));
+        }
+    }
+    Ok(found)
+}
+
 fn free_levels(cx: &Cx, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreError> {
     let mut found = BTreeSet::new();
     let mut todo = vec![(term, 0u32)];
@@ -5069,6 +5098,12 @@ impl Lowering<'_, '_, '_, '_> {
             if excluded(local) || *level < keys {
                 continue;
             }
+            // A token the body used before the stop is not there to keep: in
+            // a loop the code after names a state again where `self` gives it
+            // anew.
+            if local.held == Held::Token && !seen.unused.iter().any(|(root, _, _)| root == level) {
+                continue;
+            }
             let how = match (local.held, self.alias_held(&seen, *level, local)) {
                 // A local with an address is read through its cell; the
                 // state keeps what the cell holds, by value, and the step
@@ -5089,12 +5124,20 @@ impl Lowering<'_, '_, '_, '_> {
             };
             kept.insert(*level, how);
         }
+        // A token the request names goes into the request where the call
+        // that answers it takes it, after the scope was noted: the reply
+        // gives it back, and the state does not keep it (`lang.md` 4.11).
+        let into_request = match child {
+            Some(_) => BTreeSet::new(),
+            None => self.named_in_value(&seen, want, want_level)?,
+        };
         // The tokens nothing used yet: the code after finds them by type.
         for (root, steps, path) in &seen.unused {
             let Some(local) = seen.locals.get(root) else {
                 continue;
             };
             if excluded(local)
+                || into_request.contains(root)
                 || kept.contains_key(root)
                 || seen.cells.contains(root)
                 || awaited.contains(root)
@@ -5420,6 +5463,31 @@ impl Lowering<'_, '_, '_, '_> {
         let named = level.checked_sub(ix.checked_add(1)?)?;
         let held = seen.locals.get(&named)?.held;
         (held != Held::Erased).then_some(held)
+    }
+
+    /// The locals a value holds, through the transparent bindings it reads:
+    /// as [`Lowering::through_values`], but not the proof that a list given
+    /// for an array is as long as it, which nothing computes on and which
+    /// may name the whole scope.
+    fn named_in_value(&self, seen: &Seen, term: TermId, depth: u32) -> Elab<BTreeSet<u32>> {
+        let mut out = BTreeSet::new();
+        let mut todo = vec![(term, depth)];
+        let mut read = BTreeSet::new();
+        while let Some((term, depth)) = todo.pop() {
+            for level in levels_held(self.ctx.cx(), term, depth)? {
+                match seen.locals.get(&level).and_then(|local| local.value) {
+                    Some(value) => {
+                        if read.insert(level) {
+                            todo.push((value, level));
+                        }
+                    }
+                    None => {
+                        out.insert(level);
+                    }
+                }
+            }
+        }
+        Ok(out)
     }
 
     fn through_values(&self, seen: &Seen, term: TermId, depth: u32) -> Elab<BTreeSet<u32>> {
