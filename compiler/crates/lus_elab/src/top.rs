@@ -1383,8 +1383,7 @@ pub(crate) fn marked_misfit(binder: &str, ty: &str, class: &str) -> String {
 }
 
 /// Why LUS4025 stands (`lang.md` 4.8).
-const NEVER_STORED: &str =
-    "a mask or an open invariant is a binder or a result of a function, and nothing else";
+const NEVER_STORED: &str = "a mask, an open invariant or a `Blocking` is a binder or a result of a function, and nothing else";
 
 /// LUS4025: a type that is kept mentions a `Mask` or an `Opened`, which are
 /// binders and results of functions and nothing else (`lang.md` 4.8). `scope`

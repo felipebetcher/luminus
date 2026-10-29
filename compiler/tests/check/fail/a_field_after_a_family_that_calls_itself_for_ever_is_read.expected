@@ -1,4 +1,4 @@
-error[LUS4025]: a mask or an open invariant is stored: nothing says that `R`, in the field `other` mentions no mask: a fact `NoMask(R)` in scope decides it
+error[LUS4025]: a mask, an open invariant or a `Blocking` is stored: nothing says that `R`, in the field `other` mentions no mask: a fact `NoMask(R)` in scope decides it
   --> compiler/tests/check/fail/a_field_after_a_family_that_calls_itself_for_ever_is_read/main.lus:12:5
    |
 12 |     take(x = h)   //~ ERROR LUS4025

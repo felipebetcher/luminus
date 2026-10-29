@@ -4000,7 +4000,7 @@ impl Decide<'_> {
                  function, and nothing else"
             ),
             true => format!(
-                "`{shown}` mentions `{held}`{stands}: a mask or an open invariant is a binder \
+                "`{shown}` mentions `{held}`{stands}: a mask, an open invariant or a `Blocking` is a binder \
                  or a result of a function, and nothing else"
             ),
             false => format!(

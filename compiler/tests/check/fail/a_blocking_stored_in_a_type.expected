@@ -1,4 +1,4 @@
-error[LUS4025]: a mask or an open invariant is stored: `effects.Blocking` is a field of a `type`: a mask or an open invariant is a binder or a result of a function, and nothing else
+error[LUS4025]: a mask, an open invariant or a `Blocking` is stored: `effects.Blocking` is a field of a `type`: a mask, an open invariant or a `Blocking` is a binder or a result of a function, and nothing else
  --> compiler/tests/check/fail/a_blocking_stored_in_a_type/main.lus:8:33
   |
 8 | Kept = type { Kept(n: u64, may: Blocking) };   //~ ERROR LUS4025

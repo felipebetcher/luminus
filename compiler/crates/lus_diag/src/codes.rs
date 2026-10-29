@@ -223,7 +223,7 @@ codes! {
     /// A `Mask` or an `Opened` in the type of a field, of a state given to
     /// `spawn`, of the content of an invariant or of the kept part of a
     /// `Trade`.
-    MASK_OR_OPEN_INVARIANT_STORED = 4025, "a mask or an open invariant is stored";
+    MASK_OR_OPEN_INVARIANT_STORED = 4025, "a mask, an open invariant or a `Blocking` is stored";
     /// An atomic instruction given an order that it does not admit: a load
     /// at an order that releases, a store at one that acquires, a fence at
     /// `.Relaxed`.
