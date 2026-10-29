@@ -2,7 +2,7 @@
 // and is given an array of its own beside it. The future gathers the two
 // with no statement, so the access is not placed and given back under
 // another name there, and the array needs no cell there (lang.md 2.10,
-// 4.6). The future is bound to a name before it is spawned: it holds an
+// 4.6). The future is bound to a name before it is run: it holds an
 // array, so the name is a local with an address, whose cell leaves out
 // `first` and keeps `F`, which the layout reads. After the `await` the task
 // reads the lent cells through the access and a cell of its array, and
@@ -12,13 +12,20 @@
 (Ref, Access, Heap) = std.memory;
 (Name) = std.ghost;
 (ThreadId, Mask) = std.invariant;
-(Instance, Handle) = std.driver;
-(Duration) = std.system;
-(inline, Kept) = std.inline;
+(Loop, TaskCell) = std.driver;
+(inline) = std.inline;
+(Instant, Duration, never) = std.system;
 memory = std.memory;
 driver = std.driver;
+system = std.system;
 
 short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
 
 // The largest cell of the buffer.
 largest = function (
@@ -49,7 +56,8 @@ largest_later = async function (
     access: Access(values, items),
     own: Array(u64, 2),
 ) -> (most: u64, first: u64, access: Access(values, items)) {
-    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
+    (until) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until).await;
     match slept {
         .Ok { puts(text = "slept with the buffer borrowed and an array kept"); }
         .Error { puts(text = "the sleep failed"); }
@@ -61,8 +69,7 @@ largest_later = async function (
 lend = function (
     inst: Name,
     thread: ThreadId,
-    rt: Instance(inline, inst, thread),
-    on: Handle(inline, inst, 1),
+    rt: Loop(inline, inst, thread),
     values: Ref(Array(u64, 4)),
     items: List(u64),
     long: Eq(length(items), 4),
@@ -73,29 +80,16 @@ lend = function (
     done: List(Event),
     host: Host(done),
 ) -> Result(
-    (rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), access: Access(values, items), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
+    (rt: Loop(inline, inst, thread), access: Access(values, items), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
     Exited,
 ) {
     .Some(value = (at = cell)) = memory.alloc(
-        T = largest_later.Cell(
-            Kept,
-            (n = 4, values, own = [6, 1], items = items, long = long, access = access),
-            largest_later.start(Kept, (n = 4, values, own = [6, 1], items = items, long = long, access = access)),
-        ),
+        T = TaskCell(largest_later, (n = 4, values, own = [6, 1], items = items, long = long, access = access)),
     ).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
     fut = largest_later(n = 4, values, own = [6, 1], items = items, long = long, access = access);
-    .Ok(value = (rt = spawned, on = handed, task = running)) = driver.spawn(
-        fut,
-        at = cell,
-        rt,
-        on,
-        first = (n = 4, values, own = [6, 1], items = items, long = long, access = access),
-    ) else {
-        .Error(reason) { .Error(reason) }
-    };
-    .Ok(value = (on = joined)) = driver.join(at = cell, on = handed, task = running) else {
+    .Ok(value = (rt = again)) = driver.block_on(fut, at = cell, rt, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (most = m, first = f, access = back)) = memory.move_out(at = cell.result.ref);
@@ -109,19 +103,19 @@ lend = function (
         .No { puts(text = "the task gave another cell"); }
     };
     memory.free(at = cell);
-    .Ok(value = (rt = spawned, on = joined, access = back))
+    .Ok(value = (rt = again, access = back))
 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     data: Array(u64, 4) = [3, 9, 4, 1];
-    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+    .Some(value = (rt = here)) = driver.open(D = inline).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after, on = back)) = lend(rt = here, on = handle, values = data.ref) else {
+    .Ok(value = (rt = after)) = lend(rt = here, values = data.ref) else {
         .Error(reason) { .Error(reason) }
     };
-    driver.close(rt = after, on = back);
+    driver.close(rt = after);
     close_heap();
     .Ok(value = { })
 };
