@@ -528,7 +528,7 @@ end_settle = tracked function (
 };
 
 // 2 is not 1: the value a join writes on a driver that blocks.
-two_open = function (value: u64, two: Eq(value, 2)) -> Not(Eq(value, 1)) {
+pub two_open = function (value: u64, two: Eq(value, 2)) -> Not(Eq(value, 1)) {
     function (e: Eq(value, 1)) -> Empty {
         at_two = cong(function (x: u64) -> Nat { nat(x) }, two);
         at_one = cong(function (x: u64) -> Nat { nat(x) }, e);
@@ -537,7 +537,7 @@ two_open = function (value: u64, two: Eq(value, 2)) -> Not(Eq(value, 1)) {
 };
 
 // 0 is not 1: no one waits on a task that runs.
-zero_open = function (value: u64, zero: Eq(value, 0)) -> Not(Eq(value, 1)) {
+pub zero_open = function (value: u64, zero: Eq(value, 0)) -> Not(Eq(value, 1)) {
     function (e: Eq(value, 1)) -> Empty {
         at_zero = cong(function (x: u64) -> Nat { nat(x) }, zero);
         at_one = cong(function (x: u64) -> Nat { nat(x) }, e);
@@ -698,7 +698,7 @@ meet_settle = tracked function (
 // side that waits: at .Acquire where it fails, so that a 1 it finds is a
 // write it has seen. The same instruction writes a waiter in, from 0, and
 // takes it out, back to 0. `note` is what the new value guards.
-meet = function (
+pub meet = function (
     Done: function (m: Name, w: View) -> 0 Type,
     word: Ref(u64),
     waiter: Waiter(Done, word),
@@ -1933,7 +1933,7 @@ failed = function (T: 1 Type, got: Result(T, system.Error)) -> Result(T, Stopped
 };
 
 // Two contents that are one value hold one value.
-inited = function (T: 1 Type, a: 0 T, b: 0 T, same: Eq(Content.Init(a), Content.Init(b))) -> Eq(b, a) {
+pub inited = function (T: 1 Type, a: 0 T, b: 0 T, same: Eq(Content.Init(a), Content.Init(b))) -> Eq(b, a) {
     .Refl = same;
     .Refl
 };
