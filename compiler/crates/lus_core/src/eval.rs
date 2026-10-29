@@ -119,6 +119,23 @@ impl Names {
         self.nodes.get(node? as usize)?.value.as_ref()
     }
 
+    /// The first level past every name in force.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the levels past the last name in force that the table has
+    /// held.
+    ///
+    /// # Called by
+    ///
+    /// [`Cx::past_defs`].
+    fn past(&self) -> u32 {
+        self.by_level
+            .iter()
+            .rposition(Option::is_some)
+            .map_or(0, |at| u32::try_from(at.saturating_add(1)).unwrap_or(u32::MAX))
+    }
+
     /// How many nodes a state is long.
     fn depth(&self, state: Option<u32>) -> u32 {
         state
@@ -808,15 +825,16 @@ impl Cx {
         Some(&found.value)
     }
 
-    /// The first level past every variable a branch gave a definition:
-    /// `Lvl(0)` when none is in force. A closed type read with its binders
-    /// opened from there names no defined variable, so what a branch said of
-    /// a local is never read as said of a binder (`lang.md` 2.6).
+    /// The first level past every variable a branch gave a definition and
+    /// every variable that is a name: `Lvl(0)` when none is in force. A
+    /// closed type read with its binders opened from there names no defined
+    /// variable, so what a branch said of a local, or what a name stands
+    /// for, is never read as said of a binder (`lang.md` 2.6, 4.2).
     ///
     /// # Cost
     ///
-    /// Linear in the number of local definitions in force: it takes the largest
-    /// level among them.
+    /// Linear in the number of local definitions in force, and in the levels
+    /// past the last name in force that the table of names has held.
     pub fn past_defs(&self) -> Lvl {
         self.ask_defs();
         let past = self
@@ -825,7 +843,7 @@ impl Cx {
             .map(|def| def.level.0.saturating_add(1))
             .max()
             .unwrap_or(0);
-        Lvl(past)
+        Lvl(past.max(self.names.past()))
     }
 
     /// Allows that many more calls, and says how many were allowed before.

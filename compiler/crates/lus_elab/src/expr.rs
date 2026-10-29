@@ -520,6 +520,13 @@ pub fn check_against(
     if let Some(widened) = crate::trace::widen(ctx, term, found, expected, origin)? {
         return Ok(widened);
     }
+    // A token written where its trace is asked as `append(did, done)` gives
+    // `did` as the search would (`lang.md` 4.2).
+    let fitted = crate::trace::fit_written(ctx, term, found, expected, origin)?;
+    let (term, found) = match &fitted {
+        Some((term, found)) => (*term, found),
+        None => (term, found),
+    };
     let failed = match ctx.unify(origin, found, expected) {
         // The equation holds, or it waits on an unknown. One that waits may
         // still turn out to be a cast, so it is put off with the equation it

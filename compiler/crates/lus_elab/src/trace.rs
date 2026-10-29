@@ -176,7 +176,7 @@ pub(crate) fn hides_trace(ctx: &Ctx, tuple: &Value, depth: Lvl) -> Elab<bool> {
 ///
 /// # Called by
 ///
-/// `crate::tokens::same_argument`, [`widen`].
+/// `crate::tokens::same_argument`, [`widen`], [`fit_written`].
 pub(crate) fn find(
     ctx: &mut Ctx,
     held: &Value,
@@ -599,6 +599,55 @@ fn call(
     let head = ctx.add(Term::Global(global), at.origin);
     let range = ctx.cx_mut().store_mut().add_terms(&terms);
     Ok(ctx.add(Term::App(head, range), at.origin))
+}
+
+/// A token written where one whose trace is asked as `append(did, done)`
+/// is expected: `did` is found from the trace the token holds, as the
+/// search finds it for a token it gives, and the token is cast along the
+/// proof where conversion alone does not say it (`lang.md` 4.2). It gives
+/// the term and its type; `None` where nothing is asked so, and the two
+/// types are then unified as they are.
+///
+/// # Cost
+///
+/// One force of each type and one [`find`] for the one argument asked so.
+///
+/// # Called by
+///
+/// `crate::expr::check_against`, before the two types are unified.
+pub(crate) fn fit_written(
+    ctx: &mut Ctx,
+    term: TermId,
+    found: &Value,
+    expected: &Value,
+    origin: Origin,
+) -> Elab<Option<(TermId, Value)>> {
+    let (have, want) = (ctx.force(found)?, ctx.force(expected)?);
+    let (Some((have_former, held)), Some((want_former, asked))) =
+        (lus_core::value::Former::of(&have), lus_core::value::Former::of(&want))
+    else {
+        return Ok(None);
+    };
+    if have_former != want_former || held.len() != asked.len() {
+        return Ok(None);
+    }
+    for (place, (written, held)) in asked.iter().zip(held.iter()).enumerate() {
+        let Some((did, item, done)) = asked_did(ctx, written)? else {
+            continue;
+        };
+        if !crate::equal_types::is_known(ctx, held)? || !crate::equal_types::is_known(ctx, &done)? {
+            continue;
+        }
+        let Some(fit) = find(ctx, held, &done, &item, origin)? else {
+            return Ok(None);
+        };
+        ctx.unify(origin, &fit.did, &did)?;
+        let Some(proof) = fit.proof else {
+            return Ok(Some((term, found.clone())));
+        };
+        return crate::equal_types::cast_along(ctx, origin, term, found, (place, written), proof);
+    }
+    Ok(None)
 }
 
 /// A function whose type writes its trace, where one whose trace its body

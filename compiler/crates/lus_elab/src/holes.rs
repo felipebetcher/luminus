@@ -354,7 +354,7 @@ pub struct Decide<'a> {
     /// The unknowns of the measures the checker is still searching.
     measures: Vec<MetaId>,
     /// True while a goal is decided under the facts its variables reach
-    /// ([`Decide::ring`]): what is read of those facts is kept with that
+    /// ([`Decide::rings`]): what is read of those facts is kept with that
     /// scope alone, and never for the holes after it.
     ringed: Cell<bool>,
 }
