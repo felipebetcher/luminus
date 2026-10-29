@@ -445,6 +445,27 @@ In `std/driver.lus`, `Seats` had a parameter `capturable: Capturable(F.Args)` an
 
 An async function with a parameter `at: Ref(GroupCell(F, n))` fails with LUS2001, "expected `spawn_in#Kids(at, State(...))`, found `memory.Access(at, Uninit)`": the step's binder `at`, the address of the slots, and the parameter share the name. Renamed `gc`, it passes.
 
+## 7. The way back from a cell laid over another's bytes misses the address law
+
+A cell of `Ref(u64)` laid over the bytes of a `u64` cell, `value_at(raw = bytes_of(at = word))`, is given back empty as the `u64` cell. The checker makes the move lang.md 2.10 states for the way back: `as_bytes`, then the law `bytes_of_value_at`, then `as_uninit` at `bytes_of(word)`. That last move owes `Aligned(u64, bytes_of(word))`, and the hole fails. Its counterexample gives `bytes_of(value_at(raw = bytes_of(word)))` and `bytes_of(word)` two numbers, though the move it just made says the two addresses are one. The law moved the access and was not stated for the arithmetic. The same two moves written by hand check once `bytes.bytes_of_address` of both cells is in scope.
+
+```lus
+(Ref, Access) = std.memory;
+bytes = std.bytes;
+
+back = function (word: Ref(u64), view: Access(bytes.value_at(raw = bytes.bytes_of(at = word), T = Ref(u64)), .Uninit))
+    -> (access: Access(word, .Uninit)) {
+};
+```
+
+```
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `memory.Aligned(u64, bytes.bytes_of(at = word))`, and these numbers break it
+ --> main.lus:5:40
+  = counterexample: nat(memory.address(at = bytes.bytes_of(at = bytes.value_at(raw = bytes.bytes_of(at = word))))) = 8, nat(memory.address(at = bytes.value_at(raw = bytes.bytes_of(at = word)))) = 8, nat(memory.address(at = bytes.bytes_of(at = word))) = 1
+```
+
+The way there, from the access to `word` to the cell at `value_at(raw = bytes_of(at = word))`, is not made at all (LUS4018 at the write). lang.md 2.10 states it only from an access held at `raw`, so a program calls `bytes.as_bytes` first.
+
 ## Left on the driver
 
 - `inline` performs `Notify` with no deadline: `wait_bell` waits until the bell rings, whatever the request's bound.
@@ -802,4 +823,42 @@ once = async function (n: Nat, buffer: Ref(Array(u8, n)), held: Bytes(buffer), b
 };
 
 main = function () -> u8 { 0 };
+
+# A checker defect found by evented
+
+## 7. A token from a reply, kept across a later `await`, loses its descriptor
+
+The reply of a `.Connect` gives the socket's `Open` back, typed at the reply's erased `file`, which the reply's index ties to the request's. Used before the next `await`, it is found at the descriptor the program named. Kept across a later `await`, the state keeps the token at that erased field and not the equation, and a call that asks `Open(file, …)` after it fails. The same holds of `.Accept` and `.Ready`. A program keeps the equation itself: it binds the reply's `file = f` and `here: Eq(f, file) = .Refl;` after the first `await`, and writes `.Refl = here;` after the next.
+
+```lus
+(Event, Host, puts) = std.effects;
+(Descriptor, Open, Endpoint) = std.system;
+driver = std.driver;
+system = std.system;
+
+keep = function (done: List(Event), host: Host(done), file: Descriptor, open: Open(file, .NonBlocking))
+    -> (host: Host(append(_, done)), open) { };
+
+connects_then_keeps = async function (file: Descriptor, given: Open(file, .NonBlocking), to: Endpoint) -> u64 {
+    .Connect(result = joined, open = back) = driver.connect(file, to, bound = driver.no_bound, open = given).await;
+    .Ok = joined else {
+        .Error {
+            system.close_descriptor(file, open = back);
+            0
+        }
+    };
+    .Sleep(result = slept) = driver.sleep_until(until = 0).await;
+    (open = kept) = keep(file, open = back);
+    system.close_descriptor(file, open = kept);
+    0
+};
+```
+
+```
+error[LUS2001]: type mismatch: expected `system.Open(args#.file, NonBlocking)`, found `system.Open(f#1, NonBlocking)`
+  --> main.lus:18:39
+   |
+18 |     (open = kept) = keep(file, open = back);
+   |                                       ^^^^
+note: the equation section 3.4 could not prove: `Eq(f#1, args#.file)`
 ```

@@ -14,7 +14,7 @@
 
 (Ref, Access, Shell, Heap, size, Part, part_sum, part_half) = std.memory;
 memory = std.memory;
-(Event, Host, Blocking, Exited, exit, fork_host, join_host) = std.effects;
+(Event, Host, Blocking, Exited, exit, fork_host, join_host, Aside, set_aside, take_back, put_back) = std.effects;
 (ThreadId, Mask, Invariant, Stake, Permanent, Kind) = std.invariant;
 invariant = std.invariant;
 (Name, Algebra) = std.ghost;
@@ -23,7 +23,8 @@ ghost = std.ghost;
 atomic = std.atomic;
 (Tickets) = std.mutex;
 mutex = std.mutex;
-(Thread) = std.threads;
+(Thread, Running) = std.threads;
+threads = std.threads;
 bytes = std.bytes;
 (Descriptor, Waits, Open, May, Accepted, Came, Wrote, Stopped, Instant, never, Endpoint, Interest) = std.system;
 system = std.system;
@@ -132,9 +133,18 @@ pub Joinable = function (Done: function (m: Name, w: View) -> 0 Type) -> tracked
 
 // The four words of a spawned task that belong to the driver that runs it:
 // the next cell in its ready list, the code address that resumes the task,
-// its flags, ended and stopped, and who waits for its end. The program
-// allocates the cell and never reads the header.
-pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64) };
+// its flags, ended and stopped, who waits for its end, and the word whose
+// first write publishes the task's start. The program allocates the cell and
+// never reads the header.
+pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64, start: u64) };
+
+// The phase of each value of the `start` word: it is written once, by
+// `prepare`, which makes it atomic, and never after. The cell is made atomic
+// only for its Seen: the whole Seen, which `.Spawn` hands the driver, says
+// that the thread that holds it has seen the first write, under whose view
+// `prepare` put the task's tokens. So a spawn holds no fact of a thread, which
+// a request may not (lang.md 2.5, 4.10).
+pub start_rule = function (value: u64) -> Phase { .Open };
 
 // ---- The end of a spawned task ---------------------------------------------
 // A spawn is answered while the child may still run, so the parent holds a
@@ -829,6 +839,7 @@ pub Promised = tracked type (Done: function (m: Name, w: View) -> 0 Type, head: 
         link: Access(bytes.value_at(raw = bytes.bytes_of(at = head.link.ref), T = Lane), .Init(lane)),
         flags: Content(u64),
         flagged: Access(head.flags.ref, flags),
+        start: Access(head.start.ref, .Uninit),
         waiter: Waiter(Done, head.waiter.ref),
     ),
 };
@@ -837,8 +848,8 @@ pub Promised = tracked type (Done: function (m: Name, w: View) -> 0 Type, head: 
 // program holds. A request carries the two words and the tokens apart: a
 // field of a request whose type took `Done` would have no layout, since the
 // request binds `Done` (lang.md section 5).
-pub Pending = type (Done: function (m: Name, w: View) -> 0 Type, head: Ref(Header)) {
-    pub Pending(place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
+pub Child = type (Done: function (m: Name, w: View) -> 0 Type, head: Ref(Header)) {
+    pub Child(place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
 };
 
 // The header's `link` and `flags` words, empty: what a spawn hands its driver
@@ -879,17 +890,23 @@ pub surely = function (head: 0 Ref(Header), id: Name, lane: 0 Lane, joined: Resu
     }
 };
 
-// Lays the handle of no thread over the `link` word, which is empty: the
-// cell of a u64 becomes its bytes, and the bytes a cell of a `Lane`, whose
-// layout is one word and whole (lang.md 2.10).
-pub no_thread = function (head: Ref(Header), link: Access(head.link.ref, .Uninit))
-    -> (link: Access(bytes.value_at(raw = bytes.bytes_of(at = head.link.ref), T = Lane), .Init(.None))) {
+// Lays a handle of a thread, or of none, over the `link` word, which is
+// empty: the cell of a u64 becomes its bytes, and the bytes a cell of a
+// `Lane`, whose layout is one word and whole (lang.md 2.10).
+pub lay = function (head: Ref(Header), link: Access(head.link.ref, .Uninit), handle: Lane)
+    -> (link: Access(bytes.value_at(raw = bytes.bytes_of(at = head.link.ref), T = Lane), .Init(handle))) {
     (aligned = word_aligned) = memory.placed(at = head.link.ref);
     raw_aligned = bytes.aligned_bytes(head.link.ref, word_aligned);
     (bytes = raw) = bytes.as_bytes(at = head.link.ref);
     (cell = laid) = bytes.as_uninit(raw = bytes.bytes_of(at = head.link.ref), T = Lane, whole = .Refl, aligned = raw_aligned, access = raw);
     lane = bytes.value_at(raw = bytes.bytes_of(at = head.link.ref), T = Lane);
-    mut lane.deref = .None;
+    mut lane.deref = handle;
+};
+
+// The handle of no thread, where the task ran on the thread that spawned it.
+pub no_thread = function (head: Ref(Header), link: Access(head.link.ref, .Uninit))
+    -> (link: Access(bytes.value_at(raw = bytes.bytes_of(at = head.link.ref), T = Lane), .Init(.None))) {
+    lay(head, handle = .None, link = link)
 };
 
 // The other way: a handle of no thread is taken out, and the word is a u64
@@ -918,6 +935,125 @@ pub unlaid = function (head: Ref(Header), link: Access(bytes.value_at(raw = byte
     same = bytes.value_at_bytes_of(at = head.link.ref);
 };
 
+// Where a driver that performs each request at once runs the tasks a task
+// spawns: on the thread that asks, to its end inside the spawn, or each on a
+// thread of its own. A spawned task's `run` is made where the task is
+// prepared, which names no driver, so the driver hands it this word, and the
+// task's own spawns are performed the same way. The word is not the perform
+// itself: a function over `Request` inside a request would name the type it
+// is a field of (lang.md 2.4).
+pub Spawning = * type { pub Here, pub Apart };
+
+// ---- The mailbox of a spawned task -----------------------------------------
+// A driver that returns to its loop between two steps of a task shares a
+// mailbox with it. The step hands up its request by value in its result, with
+// an invariant at the index of that request that it made. The driver writes
+// the reply into the `mail` cell of the task's cell and puts it in that
+// invariant, and the step takes it out at its next resume. A request may hand
+// over a task, with a mailbox of its own, so these types and `Op` are one
+// cycle (lang.md 2.4).
+
+pub Request: Type;
+pub Reply: function (want: 0 Request) -> Type;
+
+// What the driver writes for a task: the request it answers, erased, and the
+// reply. It is one type at every request, so a cell of it is the mailbox.
+pub Letter = type { pub Letter(want: 0 Request, reply: Reply(want)) };
+
+// What the invariant of an answer holds: nothing yet, or the reply to `want`
+// in the mailbox `box`. The step makes it at the request it hands up, so its
+// index is the request the task asked; the driver fills it, the step takes
+// it. A value held `tracked` has no tag, so two tickets of ghost state say
+// which it is: `Pending` holds the one of `wake`, which the driver takes out
+// and hands to the step, and `Answered` the one of `fill`, which the driver
+// holds until it fills the answer. Each side, with its ticket in hand, finds
+// the content it expects (`pending`, `filled`).
+pub Answer = tracked type (box: Ref(Letter), want: Request, wake: Name, fill: Name) {
+    pub Pending(ticket: Tickets(wake, 1, 1)),
+    pub Answered(
+        letter: 0 Letter,
+        same: Eq(letter.want, want),
+        access: Access(box, .Init(letter)),
+        ticket: Tickets(fill, 1, 1),
+    ),
+};
+
+// The level of the invariant of an answer: a reply reaches no Mask.
+pub answer_level: Nat = 1;
+
+// What a step leaves for its driver. The task ended, with its ended cell,
+// which the driver hands to `finish`; or it asks `want`, which the driver
+// takes by value with its tokens, with the empty mailbox, the answer to fill,
+// a half of its Stake and the ticket of `fill`, and the invariant `m` of what
+// the task keeps until its next step, whose fact the family `Parked` names.
+// Both invariants are of the thread that steps the task, which steps it again.
+pub Stepped = type (
+    Done: function (m: Name, w: View) -> 0 Type,
+    Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
+    thread: ThreadId,
+) {
+    pub Ended(task: Joinable(Done)),
+    pub Asked(
+        want: Request,
+        box: Ref(Letter),
+        s: Name,
+        wake: Name,
+        fill: Name,
+        answer: Invariant(s, Answer(box, want, wake, fill), .Local(thread), answer_level),
+        half: Stake(s, 1/2),
+        ticket: Tickets(fill, 1, 1),
+        empty: Access(box, .Uninit),
+        m: Name,
+        parked: Parked(m, s, wake, thread),
+        stake: Stake(m, 1),
+    ),
+};
+
+// How a driver wakes a step: the first time with the Stake of the invariant
+// `n` of the cell's tokens, put there under the view `v`; after, with the
+// half of the Stake of the answer it filled, the ticket of `wake` it took out
+// of it, and what the step left.
+pub Woken = type (
+    n: Name,
+    v: View,
+    Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
+    thread: ThreadId,
+) {
+    pub First(saw: In(v), stake: Stake(n, 1)),
+    pub Again(
+        s: Name,
+        wake: Name,
+        half: Stake(s, 1/2),
+        ticket: Tickets(wake, 1, 1),
+        m: Name,
+        parked: Parked(m, s, wake, thread),
+        stake: Stake(m, 1),
+    ),
+};
+
+// One step of a spawned task where the driver chooses: a function of the
+// cell's address seen as its bytes, as `RunOf` is. It names no request in a
+// binder: there `Request` would stand to the left of an arrow in `Op`
+// (lang.md 2.4). What it hands up is in its result, and the reply comes in
+// through the invariant of the answer. It takes no `Blocking`: a step never
+// blocks.
+pub StepOf = function (
+    size: Nat,
+    cell: Ref(Array(u8, size)),
+    n: Name,
+    v: View,
+    Done: function (m: Name, w: View) -> 0 Type,
+    Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
+) -> Type {
+    function (
+        at: Ref(Array(u8, size)),
+        same: Eq(at, cell),
+        thread: ThreadId,
+        root: Mask(thread, .Top),
+        woken: Woken(n, v, Parked, thread),
+    ) -> Result((root: Mask(thread, .Top), stepped: Stepped(Done, Parked, thread)), Exited)
+};
+
 // What runs a spawned task where the driver chooses: a function of the cell's
 // address, seen as its bytes, so that its type names no machine; a request
 // cannot name one, since a machine names its requests (lang.md 2.4). It takes
@@ -926,7 +1062,8 @@ pub unlaid = function (head: Ref(Header), link: Access(bytes.value_at(raw = byte
 // `Blocking`, and gives what the parent joins: the ended cell in a new
 // invariant, whose fact the family `Done` of the request names. A type in the
 // request in its place would sit a level above what it holds, and a task
-// holds a view, which is above every request (lang.md 1.4).
+// holds a view, which is above every request (lang.md 1.4). The driver's own
+// Host is lent to it set aside, for the threads its spawns start.
 pub RunOf = function (size: Nat, cell: Ref(Array(u8, size)), n: Name, v: View, Done: function (m: Name, w: View) -> 0 Type) -> Type {
     function (
         at: Ref(Array(u8, size)),
@@ -936,7 +1073,10 @@ pub RunOf = function (size: Nat, cell: Ref(Array(u8, size)), n: Name, v: View, D
         may: Blocking,
         saw: In(v),
         stake: Stake(n, 1),
-    ) -> Result((root: Mask(thread, .Top), may: Blocking, task: Joinable(Done)), Exited)
+        spawning: Spawning,
+        spent: List(Event),
+        aside: Aside(spent),
+    ) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), task: Joinable(Done)), Exited)
 };
 
 // The head of a group's cell: who sleeps on the group, the mask of its
@@ -981,13 +1121,17 @@ pub Op = type {
     pub Spawn(
         size: Nat,
         n: Name,
-        v: View,
+        sid: Name,
+        first: Write,
         Done: function (m: Name, w: View) -> 0 Type,
         cell: Ref(Array(u8, size)),
-        run: RunOf(cell, n, v, Done),
+        run: RunOf(cell, n, view(first), Done),
+        Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
+        step: StepOf(cell, n, view(first), Done, Parked),
         stake: Stake(n, 1),
-        saw: In(v),
         head: Ref(Header),
+        begun: Cell(head.start.ref, sid, start_rule, 0, first),
+        seen: Seen(head.start.ref, sid, 1),
         words: Words(head),
         ender: Ender(Done, head.waiter.ref),
         waiter: Waiter(Done, head.waiter.ref),
@@ -1011,8 +1155,11 @@ pub Request = type { pub Request(op: Op, bound: Bound) };
 // layout at every request, the largest of its constructors with no tag
 // (lang.md section 5). The fields of the request are erased here, and found
 // from the index. A read either ran, and its bytes came or the system failed
-// it, or it was stopped before it ran, and gives the buffer back as it was:
-// a stopped reply consumed nothing.
+// it, or it was stopped, and gives the buffer back full, at a content it does
+// not name, and no bytes: a stopped read consumed nothing of the stream. A
+// driver that reads before it waits may have read nothing into it by then,
+// or a system that failed the call may have written into it, and no reader
+// may take the buffer as it was (lang.md 4.11).
 pub Reply = type (want: Request) {
     pub Read(
         file: 0 Descriptor,
@@ -1054,7 +1201,9 @@ pub Reply = type (want: Request) {
         bound: 0 Bound,
         why: Stopped,
         open: Open(file, waits),
-        access: Access(buffer, before),
+        after: 0 Array(u8, n),
+        access: Access(buffer, after),
+        still: Filled(after),
     ): Self(.Request(
         op = .Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = before, access = lent, whole = whole, full = full),
         bound,
@@ -1101,12 +1250,16 @@ pub Reply = type (want: Request) {
         size: Nat,
         cell: 0 Ref(Array(u8, size)),
         n: Name,
-        v: View,
+        sid: Name,
+        first: Write,
         Done: function (m: Name, w: View) -> 0 Type,
-        run: 0 RunOf(cell, n, v, Done),
+        run: 0 RunOf(cell, n, view(first), Done),
+        Parked: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
+        step: 0 StepOf(cell, n, view(first), Done, Parked),
         given: 0 Stake(n, 1),
-        saw: In(v),
         head: 0 Ref(Header),
+        begun: 0 Cell(head.start.ref, sid, start_rule, 0, first),
+        seen: 0 Seen(head.start.ref, sid, 1),
         lent: 0 Words(head),
         ender: 0 Ender(Done, head.waiter.ref),
         waiter: 0 Waiter(Done, head.waiter.ref),
@@ -1114,7 +1267,7 @@ pub Reply = type (want: Request) {
         key: u64,
         held: Promised(Done, head),
     ): Self(.Request(
-        op = .Spawn(cell, run, head, size = size, n = n, v = v, Done = Done, stake = given, saw = saw, words = lent, ender = ender, waiter = waiter),
+        op = .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parked, stake = given, begun = begun, seen = seen, words = lent, ender = ender, waiter = waiter),
         bound,
     )),
     pub Join(
@@ -1402,9 +1555,10 @@ pub Future = 1 type (F: Machine, first: 0 F.Args) {
 
 // The cell a program allocates to spawn a task, or to run one with
 // `block_on`. Its layout names no driver: a body that spawns prepares the
-// child's cell, and names none (lang.md 4.11).
+// child's cell, and names none (lang.md 4.11). `mail` is where a driver that
+// steps the task writes the reply to its request.
 pub TaskCell = type (F: Machine, args: 0 F.Args) {
-    pub TaskCell(header: Header, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
+    pub TaskCell(header: Header, mail: Letter, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
 };
 
 // The level of the invariants that carry a task's tokens: above what its
@@ -1420,6 +1574,7 @@ pub Fresh = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args))
     pub Fresh(
         shell: Shell(at, .Uninit),
         header: Access(at.header.ref, .Uninit),
+        mail: Access(at.mail.ref, .Uninit),
         frame: Shell(at.frame.ref, .Uninit),
         state: 0 F.State(args),
         own: Own(F, args, at.frame.ref, at.result.ref, state),
@@ -1434,6 +1589,7 @@ pub Ended = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args))
     pub Ended(
         shell: Shell(at, .Uninit),
         header: Access(at.header.ref, .Uninit),
+        mail: Access(at.mail.ref, .Uninit),
         frame: Shell(at.frame.ref, .Uninit),
         state: Access(at.frame.state.ref, .Uninit),
         slots: Access(at.frame.slots.ref, .Uninit),
@@ -1457,6 +1613,7 @@ pub Started = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args
         bits: 0 Array(Byte, size(u64)),
         run: Access(bytes.bytes_of(at = at.header.run.ref), bits),
         aligned: memory.Aligned(u64, bytes.bytes_of(at = at.header.run.ref)),
+        mail: Access(at.mail.ref, .Uninit),
         frame: Shell(at.frame.ref, .Uninit),
         state: 0 F.State(args),
         own: Own(F, args, at.frame.ref, at.result.ref, state),
@@ -1473,6 +1630,7 @@ pub Closed = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)
         bits: 0 Array(Byte, size(u64)),
         run: Access(bytes.bytes_of(at = at.header.run.ref), bits),
         aligned: memory.Aligned(u64, bytes.bytes_of(at = at.header.run.ref)),
+        mail: Access(at.mail.ref, .Uninit),
         frame: Shell(at.frame.ref, .Uninit),
         state: Access(at.frame.state.ref, .Uninit),
         slots: Access(at.frame.slots.ref, .Uninit),
@@ -1481,6 +1639,37 @@ pub Closed = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)
         did: List(Event),
         host: Host(did),
     ),
+};
+
+// What a spawned task keeps between two steps on a driver that steps it: the
+// cell as `Started` holds it, at the state it stopped in, which asked the
+// request that the answer `s` is at, with a half of the Stake of that answer.
+// The other half is the driver's, which fills the answer.
+pub Asleep = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), s: Name, wake: Name, thread: ThreadId) {
+    pub Asleep(
+        shell: Shell(at, .Uninit),
+        header: Shell(at.header.ref, .Uninit),
+        bits: 0 Array(Byte, size(u64)),
+        run: Access(bytes.bytes_of(at = at.header.run.ref), bits),
+        aligned: memory.Aligned(u64, bytes.bytes_of(at = at.header.run.ref)),
+        frame: Shell(at.frame.ref, .Uninit),
+        state: 0 F.State(args),
+        own: Own(F, args, at.frame.ref, at.result.ref, state),
+        want: 0 Request,
+        asks: Eq(F.Awaiting(args, state), .Some(value = want)),
+        fill: Name,
+        answer: Invariant(s, Answer(at.mail.ref, want, wake, fill), .Local(thread), answer_level),
+        half: Stake(s, 1/2),
+        did: List(Event),
+        host: Host(did),
+    ),
+};
+
+// The family of the fact of the invariant that holds an asleep task, as a
+// request names it, of the thread that steps the task.
+pub parked_of = function (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), capturable: Capturable(F.Args))
+    -> { function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type } {
+    function (m, s, wake, thread) { Invariant(m, Asleep(at, s, wake, thread), .Local(thread), level_of(F, args)) }
 };
 
 // The family of the fact of the invariant that holds a spawned task's ended
@@ -1498,7 +1687,7 @@ pub done_of = function (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), 
 // names the cell's address, so the cell does not move from the spawn to the
 // join.
 pub Task = function (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), capturable: Capturable(F.Args)) -> Type {
-    Pending(done_of(at, capturable), at.header.ref)
+    Child(done_of(at, capturable), at.header.ref)
 };
 
 // The cell back from its bytes: the address of a cell seen as its bytes and
@@ -1526,6 +1715,35 @@ closed_at = tracked function (F: 0 Machine, args: 0 F.Args, at: 0 Ref(TaskCell(F
     -> (held: Closed(at)) {
     .Refl = is;
 };
+
+asleep_at = tracked function (
+    F: 0 Machine,
+    args: 0 F.Args,
+    at: 0 Ref(TaskCell(F, args)),
+    back: 0 Ref(TaskCell(F, args)),
+    s: Name,
+    wake: Name,
+    thread: ThreadId,
+    is: Eq(back, at),
+    held: Asleep(at, s, wake, thread),
+) -> (held: Asleep(back, s, wake, thread)) {
+    .Refl = is;
+};
+
+slept_at = tracked function (
+    F: 0 Machine,
+    args: 0 F.Args,
+    at: 0 Ref(TaskCell(F, args)),
+    back: 0 Ref(TaskCell(F, args)),
+    s: Name,
+    wake: Name,
+    thread: ThreadId,
+    is: Eq(back, at),
+    held: Asleep(back, s, wake, thread),
+) -> (held: Asleep(at, s, wake, thread)) {
+    .Refl = is;
+};
+
 
 // ---- Performing a request with the thread's Blocking --------------------
 // What `inline` does with every request, and what a spawned task's `run`
@@ -1640,7 +1858,7 @@ joining_of = function (
     }
 };
 
-joining = function (
+pub joining = function (
     head: 0 Ref(Header),
     id: Name,
     lane: 0 Lane,
@@ -1652,23 +1870,183 @@ joining = function (
     joining_of(shielded = bound.shielded, until = bound.until, result, head = head, id = id, lane = lane)
 };
 
+// What the thread of a spawned task is given: the task's cell and its `run`,
+// what `run` takes out of the invariant, and the side of the promise that
+// ends the task. The state of a thread moves once, through its start, which
+// synchronizes (lang.md 4.2), so nothing here need be objective.
+Job = type {
+    Job(
+        size: Nat,
+        n: Name,
+        v: View,
+        Done: function (m: Name, w: View) -> 0 Type,
+        cell: Ref(Array(u8, size)),
+        run: RunOf(cell, n, v, Done),
+        stake: Stake(n, 1),
+        saw: In(v),
+        head: Ref(Header),
+        ender: Ender(Done, head.waiter.ref),
+    ),
+};
+
+// The thread of a spawned task: it runs the task to its end with this
+// thread's Blocking, the task's own spawns on threads of their own, and ends
+// the promise of its end. The thread's Host is the driver's here: the task
+// runs on its own. Whoever joins it waits on the thread first, so no one is
+// woken at the end.
+work = function (job: Job, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+    -> (host: Host(append(_, done)), root: Mask(thread, .Top), may: Blocking, result: Exits) {
+    .Job(cell, run, head, stake = whole, saw = seen, ender = ends) = job;
+    (aside = mine) = set_aside(host = host);
+    .Ok(value = (aside = back, task = ended_task)) = run(at = cell, spawning = .Apart, same = .Refl, thread = thread, saw = seen, stake = whole, aside = mine) else {
+        .Error(reason) { (result = .Error(reason)) }
+    };
+    (host = again) = take_back(aside = back);
+    finish(word = head.waiter.ref, ender = ends, task = ended_task);
+    (result = .Ok(value = .Unit), host = again)
+};
+
+// Whether the end word was found at 1.
+Probed = * type { Ended, Running };
+
+// Looks at the end word without waiting: an exchange of 0 for 2, which finds
+// 1 where the task ended, and, where it wrote 2, the exchange back. A task
+// that ends between the two finds 2 and writes 1 over it, which the second
+// exchange finds.
+probe = function (Done: function (m: Name, w: View) -> 0 Type, word: Ref(u64), waiter: Waiter(Done, word), thread: ThreadId, root: Mask(thread, .Top))
+    -> (waiter: Waiter(Done, word), root: Mask(thread, .Top), probed: Probed) {
+    (met, waiter = written) = meet(word, expected = 0, desired = 2, waiter = waiter, was_open = zero_open(.Refl), open = two_open(.Refl));
+    match met {
+        .Over { (probed = .Ended, waiter = written) }
+        .Other { (probed = .Running, waiter = written) }
+        .Waiting {
+            (met = undone, waiter = back) = meet(word, expected = 2, desired = 0, waiter = written, was_open = two_open(.Refl), open = zero_open(.Refl));
+            match undone {
+                .Over { (probed = .Ended, waiter = back) }
+                .Waiting { (probed = .Running, waiter = back) }
+                .Other { (probed = .Running, waiter = back) }
+            }
+        }
+    }
+};
+
+// How long a join with a deadline sleeps between two looks: a thread has no
+// wait with a deadline (threads.lus), so the join looks at the end word every
+// millisecond until the deadline.
+tick: u64 = 1000000;
+
+// Looks at the end word until the task ended or the clock reads `until`.
+// With no deadline it does not look: the thread is joined at once, which
+// waits for the end.
+waited = function (
+    Done: function (m: Name, w: View) -> 0 Type,
+    word: Ref(u64),
+    waiter: Waiter(Done, word),
+    until: Instant,
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    done: List(Event),
+    host: Host(done),
+) -> (host: Host(append(_, done)), root: Mask(thread, .Top), waiter: Waiter(Done, word), probed: Probed) {
+    .No = until == never else { .Yes { (probed = .Ended, waiter = waiter) } };
+    loop (
+        waiter: Waiter(Done, word) = waiter,
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+        root: Mask(thread, .Top),
+    ) unbounded {
+        (probed, waiter = looked) = probe(word, waiter = waiter);
+        .Running = probed else { .Ended { (probed = .Ended, waiter = looked) } };
+        (result = clock) = system.now(clock = .Monotonic);
+        .Ok(value = now) = clock else { .Error { (probed = .Running, waiter = looked) } };
+        .Yes = now < until else { .No { (probed = .Running, waiter = looked) } };
+        next = system.after(now, duration = tick);
+        wake: Instant = match next < until {
+            .Yes { next }
+            .No { until }
+        };
+        system.sleep_until(until = wake);
+        self(waiter = looked)
+    }
+};
+
+// Joins the thread in `link`, where there is one, with this thread's
+// Blocking: what it gives is the task's end, or the stop of the program.
+join_worker = function (handle: Lane, done: List(Event), host: Host(done), may: Blocking)
+    -> (host: Host(append(_, done)), may: Blocking, result: Exits) {
+    match handle {
+        .Some(value = worker) {
+            (result = ran) = threads.join(thread = worker);
+            (result = ran)
+        }
+        .None { (result = .Ok(value = .Unit)) }
+    }
+};
+
+// The join of a task that may run on a thread of its own: once the task
+// ended, the thread is joined, with this thread's Blocking, and the handle in
+// `link` is none again, so the join meets the end word at 1 (`join_ended`).
+// With no deadline it waits for the thread; with one it looks at the end
+// word until then, and gives the task back as it was where it has not ended.
+join_thread = function (
+    Done: function (m: Name, w: View) -> 0 Type,
+    head: 0 Ref(Header),
+    place: Ref(Header),
+    here: Eq(place, head),
+    held: Promised(Done, head),
+    until: Instant,
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    done: List(Event),
+    host: Host(done),
+) -> Result(
+    (
+        root: Mask(thread, .Top),
+        may: Blocking,
+        host: Host(append(_, done)),
+        held: Promised(Done, head),
+        result: Result(Joined(head, held.waiter.id, held.lane), Stopped),
+    ),
+    Exited,
+) {
+    .Refl = here;
+    .Promised(lane = old, flagged = flags, waiter = waits) = held;
+    (probed = seen, waiter = looked) = waited(word = place.waiter.ref, until, waiter = waits);
+    .Ended = seen else {
+        .Running { .Ok(value = (result = .Error(reason = .TimedOut), held = .Promised(lane = old, flagged = flags, waiter = looked))) }
+    };
+    lane = bytes.value_at(raw = bytes.bytes_of(at = place.link.ref), T = Lane);
+    (got = handle, same = was) = memory.move_out(at = lane);
+    (result = exits) = join_worker(handle);
+    .Ok = exits else { .Error(reason) { .Error(reason) } };
+    mut lane.deref = .None;
+    (result, held = back) = join_ended(place, here = .Refl, held = .Promised(lane = .None, flagged = flags, waiter = looked));
+    .Ok(value = (result, held = back))
+};
+
 // Performs one request with the blocking call of system.lus, on the thread
 // that asks, and gives its reply. A spawned task runs to its end here, with
-// this thread's Blocking; a join and a cancel of it find it ended. No task is
-// stopped on this thread, so no reply is `.Cancelled`.
+// this thread's Blocking, or on a thread of its own, as `spawning` says; a
+// join waits for that thread. The task's effects are on its Host, and the
+// driver's, the start and the join of a thread, on the one set aside (lang.md
+// 4.11).
 pub perform = function (
     thread: ThreadId,
     root: Mask(thread, .Top),
     may: Blocking,
     want: Request,
+    spawning: Spawning,
+    spent: List(Event),
+    aside: Aside(spent),
     done: List(Event),
     host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), reply: Reply(want)), Exited) {
+) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), host: Host(append(_, done)), reply: Reply(want)), Exited) {
     .Request(op, bound) = want;
     match op {
-        .Read(file, buffer, size, waits = waits, free = free) {
+        .Read(file, buffer, size, waits = waits, free = free, full = full) {
             (result = found) = wait_ready(file, interest = .Readable, until = bound.until, waits = waits);
-            .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .ReadStopped(why))) } };
+            .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .ReadStopped(why, still = full))) } };
             (may = clear) = unblocked(waits = waits, free = free);
             (result, may = back, fresh = fresh) = system.read_bytes(file, buffer, size, waits = waits, may = clear);
             reblocked(waits = waits, free = free, may = back);
@@ -1716,19 +2094,57 @@ pub perform = function (
             }
         }
         .Yield { .Ok(value = (reply = .Yield(result = .Ok(value = .Unit)))) }
-        .Spawn(cell, run, head, stake = whole, saw = saw, words = .Words(link = link, flags = flags), ender = ender, waiter = waiter) {
-            .Ok(value = (task = ended_task)) = run(at = cell, same = .Refl, thread = thread, saw = saw, stake = whole) else {
-                .Error(reason) { .Error(reason) }
-            };
-            // Nobody waits yet: the spawn has not been answered.
-            finish(word = head.waiter.ref, ender = ender, task = ended_task);
-            (link = laid) = no_thread(head, link = link);
-            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, waiter = waiter))))
+        .Spawn(cell, run, head, size = size, n = n, first = first, Done = Done, stake = whole, begun = begun, seen = seen, words = .Words(link = link, flags = flags), ender = ender, waiter = waiter) {
+            // The whole Seen of the start word says that this thread has
+            // seen its first write, under whose view the child's tokens wait;
+            // the word is plain again after, the driver's until the join.
+            (saw = saw) = atomic.whole_seen(at = head.start.ref, cell = begun, seen = seen);
+            (access = started) = atomic.unshare(at = head.start.ref);
+            (access = start) = memory.forget(at = head.start.ref, access = started);
+            match spawning {
+                .Here {
+                    .Ok(value = (aside = back, task = ended_task)) = run(at = cell, spawning, same = .Refl, thread = thread, saw = saw, stake = whole, aside = aside) else {
+                        .Error(reason) { .Error(reason) }
+                    };
+                    // Nobody waits yet: the spawn has not been answered.
+                    finish(word = head.waiter.ref, ender = ender, task = ended_task);
+                    (link = laid) = no_thread(head, link = link);
+                    .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, start = start, waiter = waiter)), aside = back))
+                }
+                .Apart {
+                    job: Job = .Job(cell, run, head, size = size, n = n, v = view(first), Done = Done, stake = whole, saw = saw, ender = ender);
+                    (host = mine) = take_back(aside = aside);
+                    (running, host = after) = threads.start(
+                        state = job,
+                        run = function (given, thread = t, done = d, host = h, root = r, may = m) { work(job = given, thread = t, host = h, root = r, may = m) },
+                        R = function (state) { Exits },
+                        host = mine,
+                    );
+                    (aside = back) = put_back(done = spent, host = after);
+                    match running {
+                        .Started(thread = made) {
+                            (link = laid) = lay(head, handle = .Some(value = made), link = link);
+                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, start = start, waiter = waiter)), aside = back))
+                        }
+                        .Done(result = here) {
+                            // No thread could be made, and the task ran to its
+                            // end here, as `threads.start` does (lang.md 4.2).
+                            .Ok = here else { .Error(reason) { .Error(reason) } };
+                            (link = laid) = no_thread(head, link = link);
+                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, start = start, waiter = waiter)), aside = back))
+                        }
+                    }
+                }
+            }
         }
         .Join(place, key, here = here, held = held) {
-            (result = joined, held = back) = join_ended(place, here = here, held = held, thread = thread);
-            (result = answer) = joining(bound, result = joined);
-            .Ok(value = (reply = .Join(key, result = answer, held = back)))
+            (host = mine) = take_back(aside = aside);
+            .Ok(value = (result = joined, host = after, held = back)) = join_thread(place, until = bound.until, here = here, held = held, thread = thread, host = mine) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (result = answer, host = later) = joining(bound, result = joined, host = after);
+            (aside = again) = put_back(done = spent, host = later);
+            .Ok(value = (reply = .Join(key, result = answer, held = back), aside = again))
         }
         .Cancel(key, held = held) { .Ok(value = (reply = .Cancel(key, held = held))) }
         // A member ends inside its spawn here, so there is nothing to wait
@@ -1741,7 +2157,9 @@ pub perform = function (
 
 // Runs a task from the state in its frame to its end, on this thread: each
 // step in turn, and each request it hands up performed at once. Every step
-// runs on the Host it is given, so the trace is the task's own.
+// runs on the Host it is given, so the trace is the task's own; the driver's
+// is set aside. `inline` and `workers` are this loop, with the spawns of
+// their tasks performed here and apart.
 pub drive = function (
     F: const Machine,
     args: 0 F.Args,
@@ -1750,16 +2168,20 @@ pub drive = function (
     state: 0 F.State(args),
     own: Own(F, args, at, out, state),
     fresh: Eq(F.Awaiting(args, state), .None),
+    spawning: Spawning,
+    spent: List(Event),
+    aside: Aside(spent),
     thread: ThreadId,
     root: Mask(thread, .Top),
     may: Blocking,
     done: List(Event),
     host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), own: After(F, args, at, out, .Done, state)), Exited) {
+) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), host: Host(append(_, done)), own: After(F, args, at, out, .Done, state)), Exited) {
     loop (
         current: 0 F.State(args) = state,
         own: Own(F, args, at, out, current) = own,
         got: Wake(F.Awaiting(args, current)) = .Start(none = fresh),
+        aside: Aside(spent) = aside,
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
         root: Mask(thread, .Top),
@@ -1769,14 +2191,40 @@ pub drive = function (
             .Error(reason) { .Error(reason) }
         };
         match next {
-            .Done { .Ok(value = (own = left)) }
+            .Done { .Ok(value = (aside = aside, own = left)) }
             .Wait(want) {
                 (access = a, filled = f, result = r, slots = k, asks = told) = left;
-                .Ok(value = (reply = answer)) = perform(want, thread = thread) else { .Error(reason) { .Error(reason) } };
-                self(got = .Replied(reply = answer, want = want, same = told), current = after, own = (access = a, filled = f, result = r, slots = k))
+                .Ok(value = (reply = answer, aside = back)) = perform(want, spawning, thread = thread, aside = aside) else { .Error(reason) { .Error(reason) } };
+                self(got = .Replied(reply = answer, want = want, same = told), current = after, own = (access = a, filled = f, result = r, slots = k), aside = back)
             }
         }
     }
+};
+
+// Runs the root task of `block_on` to its end on this thread, with this
+// thread's Blocking: the `block_on` of a driver that performs each request at
+// once. `inline` and `workers` are this, and differ only in `spawning`. The
+// caller's Host is the driver's, set aside while the task runs on its own.
+pub drive_root = function (
+    F: const Machine,
+    args: 0 F.Args,
+    at: Ref(TaskCell(F, args)),
+    spawning: Spawning,
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    fresh: Fresh(at),
+    done: List(Event),
+    host: Host(done),
+) -> Result((root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
+    .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
+    (aside = mine) = set_aside(host = host);
+    .Ok(value = (aside = back, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
+        drive(at = at.frame.ref, out = at.result.ref, spawning, F = F, args = args, state = first, own = tokens, fresh = none, aside = mine, host = child) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (host = again) = take_back(aside = back);
+    .Ok(value = (host = again, ended = .Ended(shell = sh, header = hd, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran)))
 };
 
 // Runs a spawned task to its end: takes the cell's typed tokens out of the
@@ -1802,22 +2250,25 @@ run_task = function (
     slots: NoMask(F.Slots(args)),
     holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
-) -> Result((root: Mask(thread, .Top), may: Blocking, task: Joinable(done_of(at, capturable))), Exited) {
+    spawning: Spawning,
+    spent: List(Event),
+    aside: Aside(spent),
+) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), task: Joinable(done_of(at, capturable))), Exited) {
     cell = memory.retype(at = word, U = TaskCell(F, args));
     e = cell_of(same);
     (inside = packed) = invariant.cancel(handle = fact, stake = stake);
     (held = mine) = atomic.at_elim(saw = saw, kept = packed);
-    (held = .Started(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, frame = fr, state = first, own = tokens, fresh = none, host = child)) =
+    (held = .Started(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child)) =
         started_at(at = at, back = cell, is = e, held = mine);
-    .Ok(value = (host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
-        drive(at = cell.frame.ref, out = cell.result.ref, F = F, args = args, state = first, own = tokens, fresh = none, host = child) else {
+    .Ok(value = (aside = lent, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
+        drive(at = cell.frame.ref, out = cell.result.ref, spawning, F = F, args = args, state = first, own = tokens, fresh = none, aside = aside, host = child) else {
         .Error(reason) { .Error(reason) }
     };
     (held = over) = closed_at(
         at = at,
         back = cell,
         is = e,
-        held = .Closed(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
+        held = .Closed(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, mail = ml, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
     );
     (v = w, saw = seen, kept = back) = atomic.at_intro(P = Closed(at), held = over);
     (name = m, handle = ended, left = again) = invariant.create(
@@ -1828,7 +2279,7 @@ run_task = function (
         level = level_of(F, args),
         fill = function (name = own) { },
     );
-    .Ok(value = (task = (m = m, stake = again, w = w, seen = seen, fact = ended)))
+    .Ok(value = (aside = lent, task = (m = m, stake = again, w = w, seen = seen, fact = ended)))
 };
 
 // The `run` of a spawned task: a lambda made where F is known, whose type
@@ -1847,8 +2298,279 @@ pub make_run = function (
     holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
 ) -> RunOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, v, done_of(at, capturable)) {
-    function (word, same = here, thread = t, root = mask, may = may, saw = s, stake = whole) {
-        run_task(word, at = at, fact = fact, same = here, may = may, saw = s, stake = whole)
+    function (word, how, same = here, thread = t, root = mask, may = may, saw = s, stake = whole, spent = before, aside = lent) {
+        run_task(word, spawning = how, at = at, fact = fact, same = here, may = may, saw = s, stake = whole, aside = lent)
+    }
+};
+
+// The answer, once the step that holds the ticket of `wake` took it: filled,
+// since the content holds that ticket only while it is pending.
+filled = tracked function (
+    box: 0 Ref(Letter),
+    want: 0 Request,
+    wake: Name,
+    fill: Name,
+    ticket: Tickets(wake, 1, 1),
+    inside: Answer(box, want, wake, fill),
+) -> (letter: 0 Letter, same: Eq(letter.want, want), access: Access(box, .Init(letter))) {
+    match inside {
+        .Pending(ticket = other) { match twice(one = ticket, other = other) { } }
+        .Answered(letter = l, same = e, access = full, ticket = spent) {
+            ghost.forget(own = spent);
+            ghost.forget(own = ticket);
+            (letter = l, same = e, access = full)
+        }
+    }
+};
+
+// The answer, once the driver that holds the ticket of `fill` opened it:
+// pending, since the content holds that ticket only once it is filled. It
+// gives the ticket of `wake`, which the driver hands to the step.
+pending = tracked function (
+    box: 0 Ref(Letter),
+    want: 0 Request,
+    wake: Name,
+    fill: Name,
+    ticket: Tickets(fill, 1, 1),
+    inside: Answer(box, want, wake, fill),
+) -> (ticket: Tickets(fill, 1, 1), waking: Tickets(wake, 1, 1)) {
+    match inside {
+        .Pending(ticket = w) { (ticket = ticket, waking = w) }
+        .Answered(ticket = other) { match twice(one = ticket, other = other) { } }
+    }
+};
+
+// What the driver does with a reply: writes it into the mailbox of the task
+// that asked `want`, and fills the answer with it. It gives back the half of
+// the answer's Stake, and the ticket of `wake` that wakes the step: the
+// driver calls `step` with `.Again` and these. On a thread whose `Mask` it
+// holds, as the answer is of that thread.
+pub answer = function (
+    want: 0 Request,
+    box: Ref(Letter),
+    s: Name,
+    wake: Name,
+    fill: Name,
+    thread: ThreadId,
+    fact: Invariant(s, Answer(box, want, wake, fill), .Local(thread), answer_level),
+    half: Stake(s, 1/2),
+    ticket: Tickets(fill, 1, 1),
+    empty: Access(box, .Uninit),
+    reply: Reply(want),
+    root: Mask(thread, .Top),
+) -> (half: Stake(s, 1/2), waking: Tickets(wake, 1, 1), root: Mask(thread, .Top)) {
+    (access = full) = memory.write(at = box, value = .Letter(reply, want = want), access = empty);
+    (inside = was) = invariant.open(handle = fact, stake = half);
+    (ticket = mine, waking = w) = pending(ticket = ticket, inside = was);
+    invariant.close(handle = fact, inside = .Answered(letter = .Letter(reply, want = want), same = .Refl, access = full, ticket = mine));
+    (waking = w)
+};
+
+// Steps a woken task once, on this thread, at its cell `cell`, which is `at`:
+// its ended cell in a new invariant where it ends, as `run_task` leaves it;
+// where it asks, the answer to its request, at that request, and what it
+// keeps in an invariant of this thread, with the request handed up by value.
+stepped_from = function (
+    F: const Machine,
+    args: 0 F.Args,
+    at: 0 Ref(TaskCell(F, args)),
+    cell: Ref(TaskCell(F, args)),
+    is: Eq(cell, at),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    shell: Shell(cell, .Uninit),
+    header: Shell(cell.header.ref, .Uninit),
+    bits: 0 Array(Byte, size(u64)),
+    run: Access(bytes.bytes_of(at = cell.header.run.ref), bits),
+    aligned: memory.Aligned(u64, bytes.bytes_of(at = cell.header.run.ref)),
+    mail: Access(cell.mail.ref, .Uninit),
+    frame: Shell(cell.frame.ref, .Uninit),
+    state: 0 F.State(args),
+    own: Own(F, args, cell.frame.ref, cell.result.ref, state),
+    woke: Wake(F.Awaiting(args, state)),
+    did: List(Event),
+    host: Host(did),
+    plain: NoMask(F.State(args)),
+    gives: NoMask(F.Output(args)),
+    slots: NoMask(F.Slots(args)),
+    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    capturable: Capturable(F.Args),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
+) -> Result((root: Mask(thread, .Top), stepped: Stepped(done_of(at, capturable), parked_of(at, capturable), thread)), Exited) {
+    .Ok(value = (next, host = ran, after = later, own = left)) =
+        step_machine(at = cell.frame.ref, out = cell.result.ref, got = woke, F = F, args = args, state = state, own = own) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match next {
+        .Done {
+            (access = gone, value = value, result = filled, slots = empty) = left;
+            (held = over) = closed_at(
+                at = at,
+                back = cell,
+                is = is,
+                held = .Closed(state = gone, slots = empty, value = value, result = filled, host = ran),
+            );
+            (v = w, saw = seen, kept = back) = atomic.at_intro(P = Closed(at), held = over);
+            (name = m, handle = ended, left = again) = invariant.create(
+                P = function (name) { At(Closed(at), w) },
+                Left = function (name) { Stake(name, 1) },
+                Kept = (kept: At(Closed(at), w)),
+                kind = .Atomic,
+                level = level_of(F, args),
+                fill = function (name = own) { },
+            );
+            .Ok(value = (stepped = .Ended(task = (m = m, stake = again, w = w, seen = seen, fact = ended))))
+        }
+        .Wait(want) {
+            (access = a, filled = f, result = r, slots = k, asks = told) = left;
+            (name = wake, token = waking) = ghost.start(law = mutex.issued(1), state = 1);
+            (name = fill, token = filling) = ghost.start(law = mutex.issued(1), state = 1);
+            (name = s, handle = answer, left = whole) = invariant.create(
+                P = function (name) { Answer(cell.mail.ref, want, wake, fill) },
+                Left = function (name) { Stake(name, 1) },
+                Kept = (ticket: Tickets(wake, 1, 1)),
+                kind = .Local(thread),
+                level = answer_level,
+                kept = (ticket = waking),
+                fill = function (kept = (ticket = t)) { (inside = .Pending(ticket = t)) },
+            );
+            (held = kept) = slept_at(
+                at = at,
+                back = cell,
+                s = s,
+                wake = wake,
+                is = is,
+                held = .Asleep(state = later, own = (access = a, filled = f, result = r, slots = k), want = want, asks = told, fill = fill, answer = answer, host = ran),
+            );
+            (name = m, handle = parked, left = again) = invariant.create(
+                P = function (name) { Asleep(at, s, wake, thread) },
+                Left = function (name) { Stake(name, 1) },
+                Kept = (kept: Asleep(at, s, wake, thread)),
+                kind = .Local(thread),
+                level = level_of(F, args),
+                deep = function (name) { asleep(s, wake, thread) },
+                kept = (kept),
+                fill = function (kept = (kept = held)) { (inside = held) },
+            );
+            .Ok(value = (stepped = .Asked(
+                want,
+                box = cell.mail.ref,
+                s = s,
+                wake = wake,
+                fill = fill,
+                answer = answer,
+                ticket = filling,
+                empty = mail,
+                m = m,
+                parked = parked,
+                stake = again,
+            )))
+        }
+    }
+};
+
+// One step of a spawned task, as a driver that steps it calls it: wakes the
+// task from what `prepare` put in the invariant `n`, or from what the last
+// step left and the answer the driver filled, and steps it once. `word` is
+// the cell's address as its bytes, which is the cell (`cell_of`). The
+// ticket of `wake` that wakes it is the one the answer held while pending,
+// so the answer it takes is filled (`filled`).
+step_task = function (
+    F: const Machine,
+    args: 0 F.Args,
+    at: 0 Ref(TaskCell(F, args)),
+    v: View,
+    n: Name,
+    fact: Invariant(n, At(Started(at), v), .Atomic, level_of(F, args)),
+    word: Ref(Array(u8, size(TaskCell(F, args)))),
+    same: Eq(word, memory.retype(at, U = Array(u8, size(TaskCell(F, args))))),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    plain: NoMask(F.State(args)),
+    gives: NoMask(F.Output(args)),
+    slots: NoMask(F.Slots(args)),
+    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    capturable: Capturable(F.Args),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
+    woken: Woken(n, v, parked_of(at, capturable), thread),
+) -> Result((root: Mask(thread, .Top), stepped: Stepped(done_of(at, capturable), parked_of(at, capturable), thread)), Exited) {
+    cell = memory.retype(at = word, U = TaskCell(F, args));
+    e = cell_of(same);
+    match woken {
+        .First(saw = first_saw, stake = whole) {
+            (inside = packed) = invariant.cancel(handle = fact, stake = whole);
+            (held = mine) = atomic.at_elim(saw = first_saw, kept = packed);
+            (held = .Started(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child)) =
+                started_at(at = at, back = cell, is = e, held = mine);
+            stepped_from(
+                cell,
+                woke = .Start(none = none),
+                at = at,
+                is = e,
+                shell = sh,
+                header = hd,
+                bits = b,
+                run = word_run,
+                aligned = run_aligned,
+                mail = ml,
+                frame = fr,
+                state = first,
+                own = tokens,
+                did = .Nil,
+                host = child,
+                asleep = asleep,
+            )
+        }
+        .Again(half = theirs, ticket = waking, parked = kept_fact, stake = whole) {
+            (inside = kept) = invariant.cancel(handle = kept_fact, stake = whole);
+            (held = .Asleep(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, frame = fr, state = now, own = tokens, want = asked, asks = told, answer = answer, half = mine, did = did, host = child)) =
+                asleep_at(at = at, back = cell, is = e, held = kept);
+            (inside = given) = invariant.cancel(handle = answer);
+            (letter = l, same = to, access = full) = filled(ticket = waking, inside = given);
+            (got = letter, same = was, access = ml) = memory.move_out(at = cell.mail.ref, access = full);
+            .Refl = was;
+            .Refl = to;
+            .Letter(reply = r, want = w) = letter;
+            stepped_from(
+                cell,
+                woke = .Replied(reply = r, want = w, same = told),
+                at = at,
+                is = e,
+                shell = sh,
+                header = hd,
+                bits = b,
+                run = word_run,
+                aligned = run_aligned,
+                mail = ml,
+                frame = fr,
+                state = now,
+                own = tokens,
+                did = did,
+                host = child,
+                asleep = asleep,
+            )
+        }
+    }
+};
+
+// The `step` of a spawned task: a lambda made where F is known, whose type
+// names no machine, as `make_run` makes `run`.
+pub make_step = function (
+    F: const Machine,
+    args: 0 F.Args,
+    at: 0 Ref(TaskCell(F, args)),
+    v: View,
+    n: Name,
+    fact: Invariant(n, At(Started(at), v), .Atomic, level_of(F, args)),
+    plain: NoMask(F.State(args)),
+    gives: NoMask(F.Output(args)),
+    slots: NoMask(F.Slots(args)),
+    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    capturable: Capturable(F.Args),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
+) -> StepOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, v, done_of(at, capturable), parked_of(at, capturable)) {
+    function (word, how, same = here, thread = t, root = mask) {
+        step_task(word, woken = how, at = at, fact = fact, same = here, asleep = asleep)
     }
 };
 
@@ -1904,6 +2626,7 @@ pub prepare = function (
     holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
     deep: Lt(depth(Started(at)), level_of(F, args)),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(Asleep(at, s, wake, t)), level_of(F, args)),
     thread: ThreadId,
     root: Mask(thread, .Top),
     done: List(Event),
@@ -1911,20 +2634,24 @@ pub prepare = function (
 ) -> (
     host: Host(.Cons(.Spawned, done)),
     root: Mask(thread, .Top),
-    v: View,
-    saw: In(v),
+    sid: Name,
+    first: Write,
+    begun: Cell(at.header.start.ref, sid, start_rule, 0, first),
+    seen: Seen(at.header.start.ref, sid, 1),
     n: Name,
     stake: Stake(n, 1),
-    fact: Invariant(n, At(Started(at), v), .Atomic, level_of(F, args)),
-    run: RunOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, v, done_of(at, capturable)),
+    fact: Invariant(n, At(Started(at), view(first)), .Atomic, level_of(F, args)),
+    run: RunOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, view(first), done_of(at, capturable)),
+    step: StepOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, view(first), done_of(at, capturable), parked_of(at, capturable)),
     words: Words(at.header.ref),
     ender: Ender(done_of(at, capturable), at.header.waiter.ref),
     waiter: Waiter(done_of(at, capturable), at.header.waiter.ref),
 ) {
     .Future(args = values, same = e) = fut;
-    (state = first, filled = full, fresh = none, slots = held) = start_at(values, at = at.frame.slots.ref, F = F, args = args, same = e);
-    mut at.frame.state = first;
+    (state = initial, filled = full, fresh = none, slots = held) = start_at(values, at = at.frame.slots.ref, F = F, args = args, same = e);
+    mut at.frame.state = initial;
     mut at.header.waiter = 0;
+    mut at.header.start = 0;
     (aligned = word_aligned) = memory.placed(at = at.header.run.ref);
     run_aligned = bytes.aligned_bytes(at.header.run.ref, word_aligned);
     (bytes = run_bytes) = bytes.as_bytes(at = at.header.run.ref);
@@ -1935,12 +2662,14 @@ pub prepare = function (
         unmasked = function () { _ },
     );
     (host = mine, child = theirs) = fork_host();
-    (v = v, saw = saw, kept = kept) = atomic.at_intro(
+    (id = sid, w = first, cell = begun, seen = whole, published = kept) = atomic.share(
+        at = at.header.start.ref,
+        rule = start_rule,
         P = Started(at),
-        held = .Started(bits = bytes.content_bytes(.Uninit, T = u64), run = run_bytes, aligned = run_aligned, state = first, own = (filled = full, slots = held), fresh = none, host = theirs),
+        publish = .Started(bits = bytes.content_bytes(.Uninit, T = u64), run = run_bytes, aligned = run_aligned, state = initial, own = (filled = full, slots = held), fresh = none, host = theirs),
     );
-    (n = n, fact = fact) = seal(F, at = at, v = v, kept = kept, deep = deep);
-    (run = make_run(at = at, fact = fact), host = mine, v = v, saw = saw, n = n, words = .Words, ender = ends, waiter = waits)
+    (n = n, fact = fact) = seal(F, at = at, v = view(first), kept = kept, deep = deep);
+    (run = make_run(at = at, fact = fact), step = make_step(at = at, fact = fact, asleep = asleep), host = mine, sid = sid, first = first, begun = begun, seen = whole, n = n, words = .Words, ender = ends, waiter = waits)
 };
 
 // Hands a prepared task to the driver: a `.Spawn` request, whose reply is
@@ -1950,12 +2679,15 @@ pub spawn = function (
     F: const Machine,
     args: 0 F.Args,
     at: Ref(TaskCell(F, args)),
-    v: View,
-    saw: In(v),
+    sid: Name,
+    first: Write,
+    begun: Cell(at.header.start.ref, sid, start_rule, 0, first),
+    seen: Seen(at.header.start.ref, sid, 1),
     n: Name,
     stake: Stake(n, 1),
     capturable: Capturable(F.Args),
-    run: RunOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, v, done_of(at, capturable)),
+    run: RunOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, view(first), done_of(at, capturable)),
+    step: StepOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, view(first), done_of(at, capturable), parked_of(at, capturable)),
     words: Words(at.header.ref),
     ender: Ender(done_of(at, capturable), at.header.waiter.ref),
     waiter: Waiter(done_of(at, capturable), at.header.waiter.ref),
@@ -1965,13 +2697,17 @@ pub spawn = function (
         op = .Spawn(
             cell = memory.retype(at, U = Array(u8, size(TaskCell(F, args)))),
             run,
+            step,
             head = at.header.ref,
             size = size(TaskCell(F, args)),
             n = n,
-            v = v,
+            sid = sid,
+            first = first,
             Done = done_of(at, capturable),
+            Parked = parked_of(at, capturable),
             stake = stake,
-            saw = saw,
+            begun = begun,
+            seen = seen,
             words = words,
             ender = ender,
             waiter = waiter,
@@ -1984,13 +2720,17 @@ pub spawn = function (
             op = .Spawn(
                 cell = memory.retype(at, U = Array(u8, size(TaskCell(F, args)))),
                 run,
+                step,
                 head = at.header.ref,
                 size = size(TaskCell(F, args)),
                 n = n,
-                v = v,
+                sid = sid,
+                first = first,
                 Done = done_of(at, capturable),
+                Parked = parked_of(at, capturable),
                 stake = stake,
-                saw = saw,
+                begun = begun,
+                seen = seen,
                 words = words,
                 ender = ender,
                 waiter = waiter,
@@ -2014,7 +2754,7 @@ pub spawned = function (
     key: u64,
     held: Promised(done_of(at, capturable), at.header.ref),
 ) -> (task: Task(at, capturable)) {
-    (task = .Pending(place = at.header.ref, key, here = .Refl, held = held))
+    (task = .Child(place = at.header.ref, key, here = .Refl, held = held))
 };
 
 // Asks for a task's end, within `bound`: a `.Join` request, whose reply
@@ -2022,18 +2762,18 @@ pub spawned = function (
 // asks once the task has ended, or why it gave up waiting. It takes the task
 // at the `Done` of the reply that gave it, so what a state keeps of the task
 // is the request's as it is.
-pub join = function (Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), task: Pending(Done, head), bound: Bound)
+pub join = function (Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), task: Child(Done, head), bound: Bound)
     -> (want: Request, same: Eq(want, .Request(op = .Join(place = task.place, key = task.key, Done = Done, head = head, here = task.here, held = task.held), bound))) {
-    .Pending(place, key, here = here, held = held) = task;
+    .Child(place, key, here = here, held = held) = task;
     (want = .Request(op = .Join(place, key, Done = Done, head = head, here = here, held = held), bound), same = .Refl)
 };
 
 // Stops a task: a `.Cancel` request, whose reply gives the Task back. The
 // task's request in flight, or its next one, ends `.Cancelled` unless it is
 // shielded; the task unwinds by its own code and ends, and is joined.
-pub cancel = function (Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), task: Pending(Done, head))
+pub cancel = function (Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), task: Child(Done, head))
     -> (want: Request, same: Eq(want, .Request(op = .Cancel(place = task.place, key = task.key, Done = Done, head = head, here = task.here, held = task.held), bound = no_bound))) {
-    .Pending(place, key, here = here, held = held) = task;
+    .Child(place, key, here = here, held = held) = task;
     (want = .Request(op = .Cancel(place, key, Done = Done, head = head, here = here, held = held), bound = no_bound), same = .Refl)
 };
 
@@ -2065,6 +2805,7 @@ pub ended = function (
     root: Mask(thread, .Top),
     shell: Shell(at, .Uninit),
     header: Access(at.header.ref, .Uninit),
+    mail: Access(at.mail.ref, .Uninit),
     frame: Shell(at.frame.ref, .Uninit),
     state: Access(at.frame.state.ref, .Uninit),
     slots: Access(at.frame.slots.ref, .Uninit),
@@ -2813,6 +3554,7 @@ pub MemberStarted = tracked type (F: Machine, args: 0 F.Args, cell: Ref(TaskCell
         shell: Shell(cell, .Uninit, T = TaskCell(F, args)),
         header: Shell(cell.header.ref, .Uninit),
         run: Access(run_slot(h = cell.header.ref), .Init(head)),
+        mail: Access(cell.mail.ref, .Uninit),
         frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
         state: 0 F.State(args),
         own: Own(F, args, cell.frame.ref, cell.result.ref, state),
@@ -2830,6 +3572,7 @@ pub MemberClosed = tracked type (F: Machine, args: 0 F.Args, cell: Ref(TaskCell(
         shell: Shell(cell, .Uninit, T = TaskCell(F, args)),
         header: Shell(cell.header.ref, .Uninit),
         run: Access(run_slot(h = cell.header.ref), .Init(head)),
+        mail: Access(cell.mail.ref, .Uninit),
         frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
         state: Access(cell.frame.state.ref, .Uninit, T = F.State(args)),
         slots: Access(cell.frame.slots.ref, .Uninit, T = F.Slots(args)),
@@ -2852,6 +3595,52 @@ pub member_done = function (
     capturable: Capturable(F.Args),
 ) -> { function (m: Name, w: View) -> 0 Type } {
     function (m, w) { Invariant(m, At(MemberClosed(args, cell, head, ids, part, F = F), w), .Atomic, level_of(F, args)) }
+};
+
+// What a member keeps between two steps on a driver that steps it: what
+// `Asleep` keeps, with the run word and its part of the right, as
+// `MemberStarted` holds them.
+pub MemberAsleep = tracked type (
+    F: Machine,
+    args: 0 F.Args,
+    cell: Ref(TaskCell(F = F)),
+    head: Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    s: Name,
+    wake: Name,
+    thread: ThreadId,
+) {
+    pub MemberAsleep(
+        shell: Shell(cell, .Uninit, T = TaskCell(F, args)),
+        header: Shell(cell.header.ref, .Uninit),
+        run: Access(run_slot(h = cell.header.ref), .Init(head)),
+        frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
+        state: 0 F.State(args),
+        own: Own(F, args, cell.frame.ref, cell.result.ref, state),
+        want: 0 Request,
+        asks: Eq(F.Awaiting(args, state), .Some(value = want)),
+        fill: Name,
+        answer: Invariant(s, Answer(cell.mail.ref, want, wake, fill), .Local(thread), answer_level),
+        half: Stake(s, 1/2),
+        did: List(Event),
+        host: Host(did),
+        words: WordsFact(head, ids),
+        right: Right(head, ids, part),
+    ),
+};
+
+// The family of the fact of the invariant that holds an asleep member.
+pub member_parked = function (
+    F: Machine,
+    args: 0 F.Args,
+    cell: Ref(TaskCell(F = F)),
+    head: Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    capturable: Capturable(F.Args),
+) -> { function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type } {
+    function (m, s, wake, thread) { Invariant(m, MemberAsleep(args, cell, head, ids, part, s, wake, thread, F = F), .Local(thread), level_of(F, args)) }
 };
 
 // What a seat holds: its empty cell, or what the group holds of its member,
@@ -3277,9 +4066,65 @@ right_at = tracked function (
 };
 
 
+// The group's part of a member's end: the seat's bit set in `ended` with one
+// `fetch_or`, and `waiter` read. The group is the address in the run word.
+member_end = function (
+    F: const Machine,
+    seat: Ref(TaskCell(F = F)),
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    run: Access(run_slot(h = seat.header.ref), .Init(head)),
+    words: WordsFact(head, ids),
+    right: Right(head, ids, part),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (root: Mask(thread, .Top), run: Access(run_slot(h = seat.header.ref), .Init(head)), words: WordsFact(head, ids), right: Right(head, ids, part)) {
+    (got = group, same = was) = memory.read(at = run_slot(h = seat.header.ref), access = run);
+    is_head: Eq(head, group) = _;
+    // The seat's bit, from the addresses: the seats follow the head, one
+    // cell each. It is a hint: a joiner that finds the bit takes the member's
+    // end from its end word, so a wrong bit costs a look and nothing else.
+    (n = stride) = memory.size_word(T = TaskCell(F = F));
+    (n = skip) = memory.size_word(T = GroupHead);
+    (diff = from) = sub_wrap(a = memory.address(at = seat), b = memory.address(at = group));
+    (diff = past) = sub_wrap(a = from, b = skip);
+    index: u64 = match div_checked(a = past, b = stride) {
+        .Ok(value = (quotient)) { quotient }
+        .Error { 0 }
+    };
+    low = index % 64;
+    bit = 1 << low;
+    (stake = part_stake, ended = ended_seen, waiter = waiter_seen) = right;
+    (words = there, right = (stake = moved_stake, ended = moved_ended, waiter = moved_waiter)) = right_at(
+        a = head,
+        b = group,
+        same = is_head,
+        words = words,
+        right = (stake = part_stake, ended = ended_seen, waiter = waiter_seen),
+    );
+    (saw = nothing) = atomic.in_none();
+    (inside = (ended = flags)) = invariant.open(handle = there);
+    (seen = lent, saw = here) = atomic.seq_rmw(at = group.ended.ref, by = bit, op = .Or, cell = flags, seen = moved_ended, saw = nothing);
+    invariant.close(handle = there);
+    (held = ended_back) = atomic.at_elim(saw = here, kept = lent);
+    (inside = (waiter = word_waiter)) = invariant.open(handle = there);
+    (got = sleeper, seen = lent_w, saw = here_w) = atomic.seq_load(at = group.waiter.ref, cell = word_waiter, seen = moved_waiter, saw = here);
+    invariant.close(handle = there);
+    (held = waiter_back) = atomic.at_elim(saw = here_w, kept = lent_w);
+    (words = shared_back, right = right_back) = right_at(
+        a = group,
+        b = head,
+        same = sym(is_head),
+        words = there,
+        right = (ended = ended_back, waiter = waiter_back),
+    );
+    (words = shared_back, right = right_back)
+};
+
 // Runs a member to its end: takes its tokens out of the invariant `n`, steps
-// it, sets its bit of the group's `ended`, reads `waiter`, and puts the
-// ended cell and its part of the right in a new invariant.
+// it, does the group's part of its end, and puts the ended cell and its part
+// of the right in a new invariant.
 run_member = function (
     F: const Machine,
     args: 0 F.Args,
@@ -3302,55 +4147,21 @@ run_member = function (
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Slots(args)),
     holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
-) -> Result((root: Mask(thread, .Top), may: Blocking, task: Joinable(member_done(args, cell, head, ids, part, capturable, F = F))), Exited) {
+    spawning: Spawning,
+    spent: List(Event),
+    aside: Aside(spent),
+) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), task: Joinable(member_done(args, cell, head, ids, part, capturable, F = F))), Exited) {
     seat = memory.retype(at = word, U = TaskCell(F = F));
     e = seat_of(same);
     (inside = packed) = invariant.cancel(handle = fact, stake = stake);
     (held = mine) = atomic.at_elim(saw = saw, kept = packed);
-    (held = .MemberStarted(shell = sh, header = hd, run = slot, frame = fr, state = first, own = tokens, fresh = none, host = child, words = shared, right = (stake = part_stake, ended = ended_seen, waiter = waiter_seen))) =
+    (held = .MemberStarted(shell = sh, header = hd, run = slot, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child, words = shared, right = part_right)) =
         member_started_at(cell = cell, back = seat, is = e, held = mine);
-    .Ok(value = (host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
-        drive(at = seat.frame.ref, out = seat.result.ref, F = F, args = args, state = first, own = tokens, fresh = none, host = child) else {
+    .Ok(value = (aside = lent, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
+        drive(at = seat.frame.ref, out = seat.result.ref, spawning, F = F, args = args, state = first, own = tokens, fresh = none, aside = aside, host = child) else {
         .Error(reason) { .Error(reason) }
     };
-    // The group, from the run word, and the seat's bit of `ended`.
-    (got = group, same = was) = memory.read(at = run_slot(h = seat.header.ref));
-    is_head: Eq(head, group) = _;
-    // The seat's bit, from the addresses: the seats follow the head, one
-    // cell each. It is a hint: a joiner that finds the bit takes the member's
-    // end from its end word, so a wrong bit costs a look and nothing else.
-    (n = stride) = memory.size_word(T = TaskCell(F = F));
-    (n = skip) = memory.size_word(T = GroupHead);
-    (diff = from) = sub_wrap(a = memory.address(at = seat), b = memory.address(at = group));
-    (diff = past) = sub_wrap(a = from, b = skip);
-    index: u64 = match div_checked(a = past, b = stride) {
-        .Ok(value = (quotient)) { quotient }
-        .Error { 0 }
-    };
-    low = index % 64;
-    bit = 1 << low;
-    (words = there, right = (stake = moved_stake, ended = moved_ended, waiter = moved_waiter)) = right_at(
-        a = head,
-        b = group,
-        same = is_head,
-        words = shared,
-        right = (stake = part_stake, ended = ended_seen, waiter = waiter_seen),
-    );
-    (inside = (ended = flags)) = invariant.open(handle = there);
-    (seen = lent, saw = here) = atomic.seq_rmw(at = group.ended.ref, by = bit, op = .Or, cell = flags, seen = moved_ended);
-    invariant.close(handle = there);
-    (held = ended_back) = atomic.at_elim(saw = here, kept = lent);
-    (inside = (waiter = word_waiter)) = invariant.open(handle = there);
-    (got = sleeper, seen = lent_w, saw = here_w) = atomic.seq_load(at = group.waiter.ref, cell = word_waiter, seen = moved_waiter, saw = here);
-    invariant.close(handle = there);
-    (held = waiter_back) = atomic.at_elim(saw = here_w, kept = lent_w);
-    (words = shared_back, right = right_back) = right_at(
-        a = group,
-        b = head,
-        same = sym(is_head),
-        words = there,
-        right = (ended = ended_back, waiter = waiter_back),
-    );
+    (run = slot_back, right = right_back) = member_end(seat, head = head, ids = ids, part = part, run = slot, words = shared, right = part_right);
     (held = over) = member_closed_at(
         cell = cell,
         back = seat,
@@ -3358,6 +4169,8 @@ run_member = function (
         held = .MemberClosed(
             shell = sh,
             header = hd,
+            run = slot_back,
+            mail = ml,
             frame = fr,
             state = gone,
             slots = empty,
@@ -3376,7 +4189,7 @@ run_member = function (
         level = level_of(F, args),
         fill = function (name = own) { },
     );
-    .Ok(value = (task = (m = m, stake = again, w = w, seen = seen, fact = ended)))
+    .Ok(value = (aside = lent, task = (m = m, stake = again, w = w, seen = seen, fact = ended)))
 };
 
 // The `run` of a member: a lambda made where F is known, whose type names
@@ -3397,8 +4210,313 @@ make_member_run = function (
     slots: NoMask(F.Slots(args)),
     holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
 ) -> RunOf(memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))), n, v, member_done(args, cell, head, ids, part, capturable, F = F)) {
-    function (word, same = here, thread = t, root = mask, may = may, saw = s, stake = whole) {
-        run_member(word, cell = cell, head = head, ids = ids, part = part, capturable = capturable, fact = fact, same = here, may = may, saw = s, stake = whole)
+    function (word, how, same = here, thread = t, root = mask, may = may, saw = s, stake = whole, spent = before, aside = lent) {
+        run_member(word, spawning = how, cell = cell, head = head, ids = ids, part = part, capturable = capturable, fact = fact, same = here, may = may, saw = s, stake = whole, aside = lent)
+    }
+};
+
+member_asleep_at = tracked function (
+    F: 0 Machine,
+    args: 0 F.Args,
+    cell: 0 Ref(TaskCell(F = F)),
+    back: 0 Ref(TaskCell(F = F)),
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    s: Name,
+    wake: Name,
+    thread: ThreadId,
+    is: Eq(back, cell),
+    held: MemberAsleep(args, cell, head, ids, part, s, wake, thread, F = F),
+) -> (held: MemberAsleep(args, back, head, ids, part, s, wake, thread, F = F)) {
+    .Refl = is;
+};
+
+member_slept_at = tracked function (
+    F: 0 Machine,
+    args: 0 F.Args,
+    cell: 0 Ref(TaskCell(F = F)),
+    back: 0 Ref(TaskCell(F = F)),
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    s: Name,
+    wake: Name,
+    thread: ThreadId,
+    is: Eq(back, cell),
+    held: MemberAsleep(args, back, head, ids, part, s, wake, thread, F = F),
+) -> (held: MemberAsleep(args, cell, head, ids, part, s, wake, thread, F = F)) {
+    .Refl = is;
+};
+
+// Steps a woken member once, as `stepped_from` steps a task: where it ends,
+// the group's part of its end and its ended cell in a new invariant; where
+// it asks, what it keeps in an invariant of this thread.
+member_stepped_from = function (
+    F: const Machine,
+    args: 0 F.Args,
+    cell: 0 Ref(TaskCell(F = F)),
+    seat: Ref(TaskCell(F = F)),
+    is: Eq(seat, cell),
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    capturable: Capturable(F.Args),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    shell: Shell(seat, .Uninit, T = TaskCell(F, args)),
+    header: Shell(seat.header.ref, .Uninit),
+    run: Access(run_slot(h = seat.header.ref), .Init(head)),
+    mail: Access(seat.mail.ref, .Uninit),
+    frame: Shell(seat.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
+    state: 0 F.State(args),
+    own: Own(F, args, seat.frame.ref, seat.result.ref, state),
+    woke: Wake(F.Awaiting(args, state)),
+    did: List(Event),
+    host: Host(did),
+    words: WordsFact(head, ids),
+    right: Right(head, ids, part),
+    plain: NoMask(F.State(args)),
+    gives: NoMask(F.Output(args)),
+    slots: NoMask(F.Slots(args)),
+    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(MemberAsleep(args, cell, head, ids, part, s, wake, t, F = F)), level_of(F, args)),
+) -> Result((
+    root: Mask(thread, .Top),
+    stepped: Stepped(member_done(args, cell, head, ids, part, capturable, F = F), member_parked(args, cell, head, ids, part, capturable, F = F), thread),
+), Exited) {
+    .Ok(value = (next, host = ran, after = later, own = left)) =
+        step_machine(at = seat.frame.ref, out = seat.result.ref, got = woke, F = F, args = args, state = state, own = own) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match next {
+        .Done {
+            (access = gone, value = value, result = filled, slots = empty) = left;
+            (run = slot_back, right = right_back) = member_end(seat, head = head, ids = ids, part = part, run = run, words = words, right = right);
+            (held = over) = member_closed_at(
+                cell = cell,
+                back = seat,
+                is = is,
+                held = .MemberClosed(
+                    shell = shell,
+                    header = header,
+                    run = slot_back,
+                    mail = mail,
+                    frame = frame,
+                    state = gone,
+                    slots = empty,
+                    value = value,
+                    result = filled,
+                    host = ran,
+                    right = right_back,
+                ),
+            );
+            (v = w, saw = seen, kept = back) = atomic.at_intro(P = MemberClosed(args, cell, head, ids, part, F = F), held = over);
+            (name = m, handle = ended, left = again) = invariant.create(
+                P = function (name) { At(MemberClosed(args, cell, head, ids, part, F = F), w) },
+                Left = function (name) { Stake(name, 1) },
+                Kept = (kept: At(MemberClosed(args, cell, head, ids, part, F = F), w)),
+                kind = .Atomic,
+                level = level_of(F, args),
+                fill = function (name = own) { },
+            );
+            .Ok(value = (stepped = .Ended(task = (m = m, stake = again, w = w, seen = seen, fact = ended))))
+        }
+        .Wait(want) {
+            (access = a, filled = f, result = r, slots = k, asks = told) = left;
+            (name = wake, token = waking) = ghost.start(law = mutex.issued(1), state = 1);
+            (name = fill, token = filling) = ghost.start(law = mutex.issued(1), state = 1);
+            (name = s, handle = answer, left = whole) = invariant.create(
+                P = function (name) { Answer(seat.mail.ref, want, wake, fill) },
+                Left = function (name) { Stake(name, 1) },
+                Kept = (ticket: Tickets(wake, 1, 1)),
+                kind = .Local(thread),
+                level = answer_level,
+                kept = (ticket = waking),
+                fill = function (kept = (ticket = t)) { (inside = .Pending(ticket = t)) },
+            );
+            (held = kept) = member_slept_at(
+                cell = cell,
+                back = seat,
+                s = s,
+                wake = wake,
+                is = is,
+                held = .MemberAsleep(
+                    shell = shell,
+                    header = header,
+                    run = run,
+                    frame = frame,
+                    state = later,
+                    own = (access = a, filled = f, result = r, slots = k),
+                    want = want,
+                    asks = told,
+                    fill = fill,
+                    answer = answer,
+                    host = ran,
+                    words = words,
+                    right = right,
+                ),
+            );
+            (name = m, handle = parked, left = again) = invariant.create(
+                P = function (name) { MemberAsleep(args, cell, head, ids, part, s, wake, thread, F = F) },
+                Left = function (name) { Stake(name, 1) },
+                Kept = (kept: MemberAsleep(args, cell, head, ids, part, s, wake, thread, F = F)),
+                kind = .Local(thread),
+                level = level_of(F, args),
+                deep = function (name) { asleep(s, wake, thread) },
+                kept = (kept),
+                fill = function (kept = (kept = held)) { (inside = held) },
+            );
+            .Ok(value = (stepped = .Asked(
+                want,
+                box = seat.mail.ref,
+                s = s,
+                wake = wake,
+                fill = fill,
+                answer = answer,
+                ticket = filling,
+                empty = mail,
+                m = m,
+                parked = parked,
+                stake = again,
+            )))
+        }
+    }
+};
+
+// One step of a member, as `step_task` is one step of a task.
+step_member = function (
+    F: const Machine,
+    args: 0 F.Args,
+    cell: 0 Ref(TaskCell(F = F)),
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    capturable: Capturable(F.Args),
+    v: View,
+    n: Name,
+    fact: Invariant(n, At(MemberStarted(args, cell, head, ids, part, F = F), v), .Atomic, level_of(F, args)),
+    word: Ref(Array(u8, size(TaskCell(F = F)))),
+    same: Eq(word, memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F))))),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    plain: NoMask(F.State(args)),
+    gives: NoMask(F.Output(args)),
+    slots: NoMask(F.Slots(args)),
+    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(MemberAsleep(args, cell, head, ids, part, s, wake, t, F = F)), level_of(F, args)),
+    woken: Woken(n, v, member_parked(args, cell, head, ids, part, capturable, F = F), thread),
+) -> Result((
+    root: Mask(thread, .Top),
+    stepped: Stepped(member_done(args, cell, head, ids, part, capturable, F = F), member_parked(args, cell, head, ids, part, capturable, F = F), thread),
+), Exited) {
+    seat = memory.retype(at = word, U = TaskCell(F = F));
+    e = seat_of(same);
+    match woken {
+        .First(saw = first_saw, stake = whole) {
+            (inside = packed) = invariant.cancel(handle = fact, stake = whole);
+            (held = mine) = atomic.at_elim(saw = first_saw, kept = packed);
+            (held = .MemberStarted(shell = sh, header = hd, run = slot, mail = ml, frame = fr, state = first, own = tokens, fresh = none, host = child, words = shared, right = part_right)) =
+                member_started_at(cell = cell, back = seat, is = e, held = mine);
+            member_stepped_from(
+                seat,
+                woke = .Start(none = none),
+                cell = cell,
+                is = e,
+                head = head,
+                ids = ids,
+                part = part,
+                capturable = capturable,
+                shell = sh,
+                header = hd,
+                run = slot,
+                mail = ml,
+                frame = fr,
+                state = first,
+                own = tokens,
+                did = .Nil,
+                host = child,
+                words = shared,
+                right = part_right,
+                asleep = asleep,
+            )
+        }
+        .Again(half = theirs, ticket = waking, parked = kept_fact, stake = whole) {
+            (inside = kept) = invariant.cancel(handle = kept_fact, stake = whole);
+            (held = .MemberAsleep(
+                shell = sh,
+                header = hd,
+                run = slot,
+                frame = fr,
+                state = now,
+                own = tokens,
+                want = asked,
+                asks = told,
+                answer = answer,
+                half = mine,
+                did = did,
+                host = child,
+                words = shared,
+                right = part_right,
+            )) = member_asleep_at(cell = cell, back = seat, is = e, held = kept);
+            (inside = given) = invariant.cancel(handle = answer);
+            (letter = l, same = to, access = full) = filled(ticket = waking, inside = given);
+            (got = letter, same = was, access = ml) = memory.move_out(at = seat.mail.ref, access = full);
+            .Refl = was;
+            .Refl = to;
+            .Letter(reply = r, want = w) = letter;
+            member_stepped_from(
+                seat,
+                woke = .Replied(reply = r, want = w, same = told),
+                cell = cell,
+                is = e,
+                head = head,
+                ids = ids,
+                part = part,
+                capturable = capturable,
+                shell = sh,
+                header = hd,
+                run = slot,
+                mail = ml,
+                frame = fr,
+                state = now,
+                own = tokens,
+                did = did,
+                host = child,
+                words = shared,
+                right = part_right,
+                asleep = asleep,
+            )
+        }
+    }
+};
+
+// The `step` of a member, as `make_step` makes the `step` of a task.
+make_member_step = function (
+    F: const Machine,
+    args: 0 F.Args,
+    cell: 0 Ref(TaskCell(F = F)),
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    capturable: Capturable(F.Args),
+    v: View,
+    n: Name,
+    fact: Invariant(n, At(MemberStarted(args, cell, head, ids, part, F = F), v), .Atomic, level_of(F, args)),
+    plain: NoMask(F.State(args)),
+    gives: NoMask(F.Output(args)),
+    slots: NoMask(F.Slots(args)),
+    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    asleep: function (s: Name, wake: Name, t: ThreadId) -> Lt(depth(MemberAsleep(args, cell, head, ids, part, s, wake, t, F = F)), level_of(F, args)),
+) -> StepOf(
+    memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
+    n,
+    v,
+    member_done(args, cell, head, ids, part, capturable, F = F),
+    member_parked(args, cell, head, ids, part, capturable, F = F),
+) {
+    function (word, how, same = here, thread = t, root = mask) {
+        step_member(word, woken = how, cell = cell, head = head, ids = ids, part = part, capturable = capturable, fact = fact, same = here, asleep = asleep)
     }
 };
 
@@ -3412,7 +4530,8 @@ seat_full = tracked function (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, ar
 // Prepares a member in an empty seat, as `prepare` prepares a task: the
 // future taken apart, the first state written, the run word laid as the
 // address of the group's head, the promise of its end, and the member's
-// tokens in an invariant at a new name, with its part of the right.
+// tokens, with its part of the right, published by the start word and in an
+// invariant at a new name.
 member_prepare = function (
     F: const Machine,
     args: 0 F.Args,
@@ -3431,6 +4550,8 @@ member_prepare = function (
     capturable: Capturable(F.Args),
     deep: function (cell: Ref(TaskCell(F = F)), head: Ref(GroupHead), ids: GroupIds, part: Part)
         -> Lt(depth(MemberStarted(args, cell, head, ids, part, F = F)), level_of(F, args)),
+    asleep: function (cell: Ref(TaskCell(F = F)), head: Ref(GroupHead), ids: GroupIds, part: Part, s: Name, wake: Name, t: ThreadId)
+        -> Lt(depth(MemberAsleep(args, cell, head, ids, part, s, wake, t, F = F)), level_of(F, args)),
     thread: ThreadId,
     root: Mask(thread, .Top),
     done: List(Event),
@@ -3438,20 +4559,30 @@ member_prepare = function (
 ) -> (
     host: Host(.Cons(.Spawned, done)),
     root: Mask(thread, .Top),
-    v: View,
-    saw: In(v),
+    sid: Name,
+    first: Write,
+    begun: Cell(cell.header.start.ref, sid, start_rule, 0, first),
+    seen: Seen(cell.header.start.ref, sid, 1),
     n: Name,
     stake: Stake(n, 1),
-    run: RunOf(memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))), n, v, member_done(args, cell, head, ids, part, capturable, F = F)),
+    run: RunOf(memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))), n, view(first), member_done(args, cell, head, ids, part, capturable, F = F)),
+    step: StepOf(
+        memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
+        n,
+        view(first),
+        member_done(args, cell, head, ids, part, capturable, F = F),
+        member_parked(args, cell, head, ids, part, capturable, F = F),
+    ),
     words: Words(cell.header.ref),
     ender: Ender(member_done(args, cell, head, ids, part, capturable, F = F), cell.header.waiter.ref),
     waiter: Waiter(member_done(args, cell, head, ids, part, capturable, F = F), cell.header.waiter.ref),
 ) {
     .Future(args = values, same = e) = fut;
     seat_full(F, at = cell, args = args);
-    (state = first, filled = full, fresh = none, slots = held) = start_at(values, at = cell.frame.slots.ref, F = F, args = args, same = e);
-    mut cell.frame.state = first;
+    (state = initial, filled = full, fresh = none, slots = held) = start_at(values, at = cell.frame.slots.ref, F = F, args = args, same = e);
+    mut cell.frame.state = initial;
     mut cell.header.waiter = 0;
+    mut cell.header.start = 0;
     // The run word becomes a cell of the head's address.
     (aligned = word_aligned) = memory.placed(at = cell.header.run.ref);
     raw_aligned = bytes.aligned_bytes(cell.header.run.ref, word_aligned);
@@ -3466,20 +4597,43 @@ member_prepare = function (
         unmasked = function () { _ },
     );
     (host = mine, child = theirs) = fork_host();
-    (v = v, saw = saw, kept = kept) = atomic.at_intro(
+    (id = sid, w = first, cell = begun, seen = whole, published = kept) = atomic.share(
+        at = cell.header.start.ref,
+        rule = start_rule,
         P = MemberStarted(args, cell, head, ids, part, F = F),
-        held = .MemberStarted(state = first, own = (filled = full, slots = held), fresh = none, host = theirs, words = words, right = right),
+        publish = .MemberStarted(state = initial, own = (filled = full, slots = held), fresh = none, host = theirs, words = words, right = right),
     );
     (name = n, handle = fact, left = stake) = invariant.create(
-        P = function (name) { At(MemberStarted(args, cell, head, ids, part, F = F), v) },
+        P = function (name) { At(MemberStarted(args, cell, head, ids, part, F = F), view(first)) },
         Left = function (name) { Stake(name, 1) },
-        Kept = (kept: At(MemberStarted(args, cell, head, ids, part, F = F), v)),
+        Kept = (kept: At(MemberStarted(args, cell, head, ids, part, F = F), view(first))),
         kind = .Atomic,
         level = level_of(F, args),
-        deep = function (name) { at_depth(MemberStarted(args, cell, head, ids, part, F = F), v, level_of(F, args), deep(cell, head, ids, part)) },
+        deep = function (name) { at_depth(MemberStarted(args, cell, head, ids, part, F = F), view(first), level_of(F, args), deep(cell, head, ids, part)) },
         fill = function (name = own) { },
     );
-    (run = make_member_run(cell = cell, head = head, ids = ids, part = part, capturable = capturable, fact = fact), host = mine, v = v, saw = saw, n = n, stake = stake, words = .Words, ender = ends, waiter = waits)
+    (
+        run = make_member_run(cell = cell, head = head, ids = ids, part = part, capturable = capturable, fact = fact),
+        step = make_member_step(
+            cell = cell,
+            head = head,
+            ids = ids,
+            part = part,
+            capturable = capturable,
+            fact = fact,
+            asleep = function (s, wake, t) { asleep(cell, head, ids, part, s, wake, t) },
+        ),
+        host = mine,
+        sid = sid,
+        first = first,
+        begun = begun,
+        seen = whole,
+        n = n,
+        stake = stake,
+        words = .Words,
+        ender = ends,
+        waiter = waits,
+    )
 };
 
 // Hands a prepared member to the driver: a `.Spawn` request, as `spawn`.
@@ -3491,11 +4645,20 @@ pub member_spawn = function (
     ids: GroupIds,
     part: Part,
     capturable: Capturable(F.Args),
-    v: View,
-    saw: In(v),
+    sid: Name,
+    first: Write,
+    begun: Cell(cell.header.start.ref, sid, start_rule, 0, first),
+    seen: Seen(cell.header.start.ref, sid, 1),
     n: Name,
     stake: Stake(n, 1),
-    run: RunOf(memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))), n, v, member_done(args, cell, head, ids, part, capturable, F = F)),
+    run: RunOf(memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))), n, view(first), member_done(args, cell, head, ids, part, capturable, F = F)),
+    step: StepOf(
+        memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
+        n,
+        view(first),
+        member_done(args, cell, head, ids, part, capturable, F = F),
+        member_parked(args, cell, head, ids, part, capturable, F = F),
+    ),
     words: Words(cell.header.ref),
     ender: Ender(member_done(args, cell, head, ids, part, capturable, F = F), cell.header.waiter.ref),
     waiter: Waiter(member_done(args, cell, head, ids, part, capturable, F = F), cell.header.waiter.ref),
@@ -3505,13 +4668,17 @@ pub member_spawn = function (
         op = .Spawn(
             cell = memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
             run,
+            step,
             head = cell.header.ref,
             size = size(TaskCell(F = F)),
             n = n,
-            v = v,
+            sid = sid,
+            first = first,
             Done = member_done(args, cell, head, ids, part, capturable, F = F),
+            Parked = member_parked(args, cell, head, ids, part, capturable, F = F),
             stake = stake,
-            saw = saw,
+            begun = begun,
+            seen = seen,
             words = words,
             ender = ender,
             waiter = waiter,
@@ -3524,13 +4691,17 @@ pub member_spawn = function (
             op = .Spawn(
                 cell = memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
                 run,
+                step,
                 head = cell.header.ref,
                 size = size(TaskCell(F = F)),
                 n = n,
-                v = v,
+                sid = sid,
+                first = first,
                 Done = member_done(args, cell, head, ids, part, capturable, F = F),
+                Parked = member_parked(args, cell, head, ids, part, capturable, F = F),
                 stake = stake,
-                saw = saw,
+                begun = begun,
+                seen = seen,
                 words = words,
                 ender = ender,
                 waiter = waiter,
@@ -3638,6 +4809,8 @@ pub place = function (
     capturable: Capturable(F.Args),
     deep: function (cell: Ref(TaskCell(F = F)), head: Ref(GroupHead), ids: GroupIds, part: Part)
         -> Lt(depth(MemberStarted(args, cell, head, ids, part, F = F)), level_of(F, args)),
+    asleep: function (cell: Ref(TaskCell(F = F)), head: Ref(GroupHead), ids: GroupIds, part: Part, s: Name, wake: Name, t: ThreadId)
+        -> Lt(depth(MemberAsleep(args, cell, head, ids, part, s, wake, t, F = F)), level_of(F, args)),
     thread: ThreadId,
     root: Mask(thread, .Top),
     done: List(Event),
@@ -3652,15 +4825,24 @@ pub place = function (
             at_seat: Eq(cell, memory.at_cell(at.seats.ref, nat(s))),
             ids: GroupIds,
             kept: Part,
-            v: View,
-            saw: In(v),
+            sid: Name,
+            first: Write,
+            begun: Cell(cell.header.start.ref, sid, start_rule, 0, first),
+            seen: Seen(cell.header.start.ref, sid, 1),
             nm: Name,
             stake: Stake(nm, 1),
             run: RunOf(
                 memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
                 nm,
-                v,
+                view(first),
                 member_done(args, cell, at.head.ref, ids, part_half(kept), capturable, F = F),
+            ),
+            step: StepOf(
+                memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
+                nm,
+                view(first),
+                member_done(args, cell, at.head.ref, ids, part_half(kept), capturable, F = F),
+                member_parked(args, cell, at.head.ref, ids, part_half(kept), capturable, F = F),
             ),
             words: Words(cell.header.ref),
             ender: Ender(member_done(args, cell, at.head.ref, ids, part_half(kept), capturable, F = F), cell.header.waiter.ref),
@@ -3736,7 +4918,7 @@ pub place = function (
             (left = mine, right = theirs) = invariant.split_stake(p = half, q = half, stake = whole);
             (left = ended_mine, right = ended_theirs) = atomic.split_seen(at = at.head.ended.ref, p = half, q = half, seen = seen_ended);
             (left = waiter_mine, right = waiter_theirs) = atomic.split_seen(at = at.head.waiter.ref, p = half, q = half, seen = seen_waiter);
-            (run, v = v, saw = seen, n = name, stake = sealed, words = words, ender = ender, waiter = waiter) = member_prepare(
+            (run, step, sid = sid, first = first, begun = begun, seen = seen, n = name, stake = sealed, words = words, ender = ender, waiter = waiter) = member_prepare(
                 fut,
                 cell,
                 head = at.head.ref,
@@ -3749,6 +4931,7 @@ pub place = function (
                 right = (stake = theirs, ended = ended_theirs, waiter = waiter_theirs),
                 capturable = capturable,
                 deep = deep,
+                asleep = asleep,
             );
             (
                 placed = .Ok(
@@ -3756,11 +4939,14 @@ pub place = function (
                         s,
                         cell,
                         run,
+                        step,
                         at_seat = at_seat,
                         ids = ids,
                         kept = kept,
-                        v = v,
-                        saw = seen,
+                        sid = sid,
+                        first = first,
+                        begun = begun,
+                        seen = seen,
                         nm = name,
                         stake = sealed,
                         words = words,
@@ -3974,6 +5160,7 @@ pub Joining = tracked type (
         rest: Without(at.head.ref, ids, at.seats.ref, slots, nat(s), F = F, n = n),
         cshell: Shell(cell, .Uninit, T = TaskCell(F, args)),
         header: Access(cell.header.ref, .Uninit),
+        mail: Access(cell.mail.ref, .Uninit),
         frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
         state: Access(cell.frame.state.ref, .Uninit, T = F.State(args)),
         frame_slots: Access(cell.frame.slots.ref, .Uninit, T = F.Slots(args)),
@@ -4548,7 +5735,8 @@ pub Driver = * type {
         Send: function (S: Type) -> 0 Type,
         open: function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done))
             -> (root, may, heap, host: Host(append(_, done)), made: Option(Loop(inst, thread))),
-        close: function (inst: Name, thread: ThreadId, rt: Loop(inst, thread), heap: Heap) -> (heap),
+        close: function (inst: Name, thread: ThreadId, rt: Loop(inst, thread), heap: Heap, done: List(Event), host: Host(done))
+            -> (heap, host: Host(append(_, done))),
         block_on: function (
             inst: Name,
             thread: ThreadId,
@@ -4606,8 +5794,10 @@ pub open = function (
 };
 
 // Closes it. Every Task is linear and `block_on` returns once its root has
-// ended, so no task is left on the loop (lang.md 4.11).
-pub close = function (D: const Driver, inst: Name, thread: ThreadId, rt: Loop(D, inst, thread), heap: Heap) -> (heap) {
+// ended, so no task is left on the loop (lang.md 4.11). A loop may hold a
+// descriptor of the system, which a call with the Host closes.
+pub close = function (D: const Driver, inst: Name, thread: ThreadId, rt: Loop(D, inst, thread), heap: Heap, done: List(Event), host: Host(done))
+    -> (heap, host: Host(append(_, done))) {
     .Loop(inner = state) = rt;
     D.close(rt = state);
 };
@@ -4640,6 +5830,7 @@ pub block_on = function (
         host: Host(append(_, done)),
         shell: Shell(at, .Uninit),
         header: Access(at.header.ref, .Uninit),
+        mail: Access(at.mail.ref, .Uninit),
         frame: Shell(at.frame.ref, .Uninit),
         state: Access(at.frame.state.ref, .Uninit),
         slots: Access(at.frame.slots.ref, .Uninit),
