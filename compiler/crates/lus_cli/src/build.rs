@@ -162,11 +162,21 @@ fn compiled(
     Ok((clang, ir))
 }
 
-/// `lus dump rir`: the runtime IR of the program, for this machine's target,
-/// in its text form.
-pub(crate) fn dump_rir(entry: &Entry, out: &mut dyn Write, err: &mut dyn Write) -> u8 {
+/// `lus dump rir`: the runtime IR of the program, for `target` or this
+/// machine's, in its text form.
+pub(crate) fn dump_rir(
+    entry: &Entry,
+    target: Option<Target>,
+    out: &mut dyn Write,
+    err: &mut dyn Write,
+) -> u8 {
     let mut clock = Clock::new();
-    match lowered(entry, default_target(), &mut clock, err) {
+    match lowered(
+        entry,
+        target.unwrap_or_else(default_target),
+        &mut clock,
+        err,
+    ) {
         Ok(program) => {
             let _ = write!(out, "{}", print_program(&program));
             0
