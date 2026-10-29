@@ -591,7 +591,13 @@ fn timings_prints_the_time_of_each_phase_and_the_counts_to_standard_error() {
             "unfoldings",
             "terms in the store",
             "telescope binders",
-            "argument entries"
+            "argument entries",
+            "terms the signature reaches",
+            "argument entries the signature reaches",
+            "telescope binders the signature reaches",
+            "metas",
+            "scope nodes",
+            "name nodes"
         ],
         "{err}"
     );
