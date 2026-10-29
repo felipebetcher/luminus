@@ -10729,7 +10729,8 @@ definition and every tracked function. After that:
   `Byte` is one byte, at alignment 1: the byte type `b8` where the LLVM in
   use has it, and `i8` with no `noundef` where it has not (section 2.10). A
   `Thread(R)` is one word, and a function value, a code address, one word
-  aligned to the word. A record or a tuple with no field in the program left
+  aligned to the word, whatever its type names: a field of a function type
+  has that layout where the types of its binders are stuck. A record or a tuple with no field in the program left
   has the size 0 and the alignment 1.
   `size(T)` of `memory.lus` is the size in bytes that this layout gives `T`,
   padding included (section 2.10);
