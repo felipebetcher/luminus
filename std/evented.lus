@@ -209,14 +209,7 @@ Parked = type (want: Request) {
         same: Eq(want, .Request(op = .Cancel(place, key, Done = Done, head = head, here = here, held = given), bound)),
     ),
     Grouping(group: Ref(GroupHead), bound: driver.Bound, same: Eq(want, .Request(op = .JoinNext(group), bound))),
-    Stopping(
-        group: Ref(GroupHead),
-        live: u64,
-        seats: u64,
-        stride: u64,
-        bound: driver.Bound,
-        same: Eq(want, .Request(op = .CancelAll(group, live, seats, stride), bound)),
-    ),
+    Stopping(group: Ref(GroupHead), bound: driver.Bound, same: Eq(want, .Request(op = .CancelAll(group), bound))),
 };
 
 // What a request gave at once: its reply, or what waits.
@@ -249,9 +242,12 @@ two_up = function (value: u64, low: Lt(1, nat(value))) -> Not(Eq(value, 1)) {
     }
 };
 
-// The join of a task, from the end word: the value `mine` written over 0, or
-// found again, where the task runs; 1 where it ended, and then the cell is
-// whole once `link` holds no thread. `mine` is 2 and more.
+// The join of a task, from the end word: the value `mine` written where
+// the word held `expected`, or found there, where the task runs; 1 where it
+// ended, and then the cell is whole once `link` holds no thread. A write
+// starts from the value it finds and keeps the stop bit (driver.stop_bit).
+// `mine` is 0, to take a join back, or the joiner's own value, 2 and more;
+// a word that holds another joiner's value is an error.
 join_once = function (
     Done: function (m: Name, w: View) -> 0 Type,
     head: 0 Ref(Header),
@@ -260,35 +256,51 @@ join_once = function (
     held: Promised(Done, head),
     expected: u64,
     mine: u64,
+    other: u64,
     was_open: Not(Eq(expected, 1)),
-    open: Not(Eq(mine, 1)),
     thread: ThreadId,
     root: Mask(thread, .Top),
 ) -> (root: Mask(thread, .Top), held: Promised(Done, head), result: Option(Result(driver.Joined(head, held.waiter.id, held.lane), Stopped))) {
     .Refl = here;
     .Promised(lane = old, flagged = flags, waiter = waits) = held;
-    (met, waiter = back) = driver.meet(word = place.waiter.ref, expected, desired = mine, waiter = waits, was_open = was_open, open = open);
-    match met {
-        .Waiting { (result = .None, held = .Promised(lane = old, flagged = flags, waiter = back)) }
-        .Other(found) {
-            match found == mine {
-                .Yes { (result = .None, held = .Promised(lane = old, flagged = flags, waiter = back)) }
-                .No { (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, flagged = flags, waiter = back)) }
-            }
-        }
-        .Over(over = ended) {
-            lane = bytes.value_at(raw = bytes.bytes_of(at = place.link.ref), T = driver.Lane);
-            (got = handle, same = was) = memory.move_out(at = lane);
-            .None = handle else {
-                .Some(value = thread_made) {
-                    mut lane.deref = .Some(value = thread_made);
-                    .Refl = driver.inited(was);
-                    (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, flagged = flags, waiter = back))
+    loop (expected: u64 = expected, was_open: Not(Eq(expected, 1)) = was_open, waits: driver.Waiter(Done, place.waiter.ref) = waits, root: Mask(thread, .Top)) unbounded {
+        kept = expected & driver.stop_bit;
+        desired = kept | mine;
+        .No(refutation = open) = desired == 1 else {
+            .Yes { (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, flagged = flags, waiter = waits)) }
+        };
+        (met, waiter = back) = driver.meet(word = place.waiter.ref, expected, desired, waiter = waits, was_open = was_open, open = open);
+        match met {
+            .Waiting { (result = .None, held = .Promised(lane = old, flagged = flags, waiter = back)) }
+            .Other(found) {
+                .No(refutation = not_one) = found == 1 else {
+                    .Yes { (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, flagged = flags, waiter = back)) }
+                };
+                low = found & const not(a = driver.stop_bit).result;
+                match low == mine {
+                    .Yes { (result = .None, held = .Promised(lane = old, flagged = flags, waiter = back)) }
+                    .No {
+                        match low == other {
+                            .Yes { self(expected = found, was_open = not_one, waits = back) }
+                            .No { (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, flagged = flags, waiter = back)) }
+                        }
+                    }
                 }
-            };
-            mut lane.deref = .None;
-            .Refl = driver.inited(was);
-            (result = .Some(value = .Ok(value = .Joined(ended, .Refl))), held = .Promised(lane = .None, flagged = flags, waiter = back))
+            }
+            .Over(over = ended) {
+                lane = bytes.value_at(raw = bytes.bytes_of(at = place.link.ref), T = driver.Lane);
+                (got = handle, same = was) = memory.move_out(at = lane);
+                .None = handle else {
+                    .Some(value = thread_made) {
+                        mut lane.deref = .Some(value = thread_made);
+                        .Refl = driver.inited(was);
+                        (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, flagged = flags, waiter = back))
+                    }
+                };
+                mut lane.deref = .None;
+                .Refl = driver.inited(was);
+                (result = .Some(value = .Ok(value = .Joined(ended, .Refl))), held = .Promised(lane = .None, flagged = flags, waiter = back))
+            }
         }
     }
 };
@@ -350,7 +362,7 @@ try_now = function (
             (tried = .Waiting(parked = .Spawning(cell, run, step, head, bound, size = size, n = n, sid = sid, first = first, Done = Done, Parks = Parks, given = whole, began = begun, saw = seen, lent = words, ends = ender, waits = waiter, stake = whole, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter, same = .Refl)), bound)
         }
         .Join(place, key, Done = Done, head = head, here = here, held = held) {
-            (result = found, held = back) = join_once(place, expected = 0, mine, here = here, held = held, was_open = driver.zero_open(.Refl), open = two_up(mine, low));
+            (result = found, held = back) = join_once(place, expected = 0, mine, other = 0, here = here, held = held, was_open = driver.zero_open(.Refl));
             match found {
                 .Some(value = joined) {
                     match joined {
@@ -372,7 +384,7 @@ try_now = function (
         // A group's join waits until a task of the loop ends: the program
         // looks at the group again then (lang.md 4.11).
         .JoinNext(group) { (tried = .Waiting(parked = .Grouping(group, bound, same = .Refl)), bound) }
-        .CancelAll(group, live, seats, stride) { (tried = .Waiting(parked = .Stopping(group, live, seats, stride, bound, same = .Refl)), bound) }
+        .CancelAll(group) { (tried = .Waiting(parked = .Stopping(group, bound, same = .Refl)), bound) }
     }
 };
 
@@ -449,7 +461,7 @@ retry = function (
         }
         .Joining(place, key, bound, Done = Done, head = head, here = here, given = given, held = held, same = same) {
             .Refl = same;
-            (result = found, held = back) = join_once(place, expected = mine, mine, here = here, held = held, was_open = two_up(mine, low), open = two_up(mine, low));
+            (result = found, held = back) = join_once(place, expected = mine, mine, other = 0, here = here, held = held, was_open = two_up(mine, low));
             match found {
                 .None { (tried = .Waiting(parked = .Joining(place, key, bound, here = here, given = given, held = back, same = .Refl))) }
                 .Some(value = joined) {
@@ -477,7 +489,7 @@ retry = function (
             .Refl = same;
             (tried = .Answered(reply = .JoinNext(result = .Ok(value = .Unit))))
         }
-        .Stopping(group, live, seats, stride, bound, same = same) { (tried = .Waiting(parked = .Stopping(group, live, seats, stride, bound, same = same))) }
+        .Stopping(group, bound, same = same) { (tried = .Waiting(parked = .Stopping(group, bound, same = same))) }
     }
 };
 
@@ -537,7 +549,7 @@ give_up = function (
             .Ok(value = reason) = gave_up(shielded = bound.shielded, until = bound.until, why) else {
                 .Error { (tried = .Waiting(parked = .Joining(place, key, bound, here = here, given = given, held = held, same = .Refl))) }
             };
-            (result = found, held = back) = join_once(place, expected = mine, mine = 0, here = here, held = held, was_open = two_up(mine, low), open = driver.zero_open(.Refl));
+            (result = found, held = back) = join_once(place, expected = mine, mine = 0, other = mine, here = here, held = held, was_open = two_up(mine, low));
             match found {
                 .Some(value = joined) {
                     match joined {
@@ -558,7 +570,7 @@ give_up = function (
             .Refl = same;
             (tried = .Answered(reply = .JoinNext(result = .Error(reason = why))))
         }
-        .Stopping(group, live, seats, stride, bound, same = same) { (tried = .Waiting(parked = .Stopping(group, live, seats, stride, bound, same = same))) }
+        .Stopping(group, bound, same = same) { (tried = .Waiting(parked = .Stopping(group, bound, same = same))) }
     }
 };
 
@@ -583,7 +595,6 @@ Seat = type (thread: ThreadId) {
         ender: Ender(Done, head.waiter.ref),
         saw: atomic.In(view(first)),
         stake: Stake(n, 1),
-        stop: u64,
     ),
     Woke(
         size: Nat,
@@ -602,7 +613,6 @@ Seat = type (thread: ThreadId) {
         m: Name,
         parked: Parks(m, s, wake, thread),
         stake: Stake(m, 1),
-        stop: u64,
     ),
     Asleep(
         size: Nat,
@@ -628,7 +638,6 @@ Seat = type (thread: ThreadId) {
         parked: Parks(m, s, wake, thread),
         stake: Stake(m, 1),
         bound: driver.Bound,
-        stop: u64,
     ),
 };
 
@@ -852,122 +861,109 @@ mine_of = function (who: u64) -> (mine: u64, low: Lt(1, nat(mine))) {
     }
 };
 
-// Whether the header at `address` is one that a stop names: the one at
-// `base` where `stride` is 0, else that of a seat `i` of an array of cells at
-// `base`, `stride` bytes each, with the bit `i` of `live` set.
-named_by = function (address: u64, base: u64, stride: u64, live: u64) -> u64 {
-    (diff = d) = sub_wrap(a = address, b = base);
-    match stride == 0 {
-        .Yes {
-            match d == 0 {
-                .Yes { 1 }
-                .No { 0 }
-            }
-        }
-        .No {
-            i = d / stride;
-            match i < 64 {
-                .Yes {
-                    match live >> i & 1 == 1 {
-                        .Yes { 1 }
-                        .No { 0 }
-                    }
-                }
-                .No { 0 }
-            }
-        }
-    }
-};
-
-// Stops the task at seat `i` where a stop names its header: its seat is
-// marked stopped, so that its next request ends `.Cancelled`, and the request
-// it waits on ends so now, unless it is shielded. A seat that a stop does not
-// name is left as it was (lang.md 4.11).
-stop_seat = function (
-    thread: ThreadId,
-    places: 0 Places(thread),
-    root: Mask(thread, .Top),
-    tasks: Tasks(places),
-    i: u64,
-    base: u64,
-    stride: u64,
-    live: u64,
-    done: List(Event),
-    host: Host(done),
-) -> Result((root: Mask(thread, .Top), tasks: Tasks(places), host: Host(append(_, done))), Exited) {
-    (tasks = out, old = seat) = swap_seat(tasks, i, seat = .Free);
-    match seat {
-        .Free { .Ok(value = (tasks = out)) }
-        .Fresh(cell, step, head, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, saw = saw, stake = stake) {
-            set: u64 = match named_by(address = memory.address(at = head), base, stride, live) == 1 {
-                .Yes { 1 }
-                .No { stop }
-            };
-            .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat = .Fresh(cell, step, head, stop = set, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, saw = saw, stake = stake)) else { .Error(reason) { .Error(reason) } };
-            .Ok(value = (tasks = back))
-        }
-        .Woke(cell, step, head, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, ticket = ticket, m = m, parked = parked, stake = stake) {
-            set: u64 = match named_by(address = memory.address(at = head), base, stride, live) == 1 {
-                .Yes { 1 }
-                .No { stop }
-            };
-            .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat = .Woke(cell, step, head, stop = set, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, ticket = ticket, m = m, parked = parked, stake = stake)) else { .Error(reason) { .Error(reason) } };
-            .Ok(value = (tasks = back))
-        }
-        .Asleep(cell, step, head, waiting, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) {
-            .Yes = named_by(address = memory.address(at = head), base, stride, live) == 1 else {
-                .No {
-                    .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat = .Asleep(cell, step, head, waiting, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake)) else { .Error(reason) { .Error(reason) } };
-                    .Ok(value = (tasks = back))
-                }
-            };
-            .No = bound.shielded else {
-                .Yes {
-                    .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat = .Asleep(cell, step, head, waiting, box, bound, stop = 1, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake)) else { .Error(reason) { .Error(reason) } };
-                    .Ok(value = (tasks = back))
-                }
-            };
-            (mine, low = low) = mine_of(who = who_of(i));
-            (tried) = give_up(parked = waiting, why = .Cancelled, mine, want = want, low = low);
-            match tried {
-                .Answered(reply) {
-                    (half = back_half, waking = waking) = driver.answer(box, reply, want = want, s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, empty = empty);
-                    .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat = .Woke(cell, step, head, stop = 1, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake)) else { .Error(reason) { .Error(reason) } };
-                    (tasks = timed) = set_until(tasks = back, i, until = never);
-                    (tasks = queued) = queue(tasks = timed, i, bits = 0);
-                    .Ok(value = (tasks = queued))
-                }
-                .Waiting(parked = kept) {
-                    .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat = .Asleep(cell, step, head, waiting = kept, box, bound, stop = 1, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake)) else { .Error(reason) { .Error(reason) } };
-                    .Ok(value = (tasks = back))
-                }
-            }
-        }
-    }
-};
-
 // How many seats have been used: every task sits below it.
 used = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), fresh: u64) {
     .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
     (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f), fresh)
 };
 
-// Stops each task whose header a stop names, seat by seat.
-stop_all = function (
+// Wakes the task at seat `i` where its end word is stopped and the request
+// it waits on is not shielded: the request ends `.Cancelled` now, and the
+// task is queued with that answer (lang.md 4.11). `head` names the header a
+// `.Cancel` stopped, and 0 any header, for a group's. A task that runs reads
+// its stop at its next request.
+wake_stopped = function (
     thread: ThreadId,
     places: 0 Places(thread),
     root: Mask(thread, .Top),
     tasks: Tasks(places),
-    base: u64,
-    stride: u64,
-    live: u64,
+    i: u64,
+    named: u64,
+    done: List(Event),
+    host: Host(done),
+) -> Result((root: Mask(thread, .Top), tasks: Tasks(places), host: Host(append(_, done))), Exited) {
+    (tasks = out, old = seat) = swap_seat(tasks, i, seat = .Free);
+    .Asleep(cell, step, head, waiting, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) = seat else {
+        _ {
+            .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = (tasks = back))
+        }
+    };
+    address = memory.address(at = head);
+    (stop, ender = looked) = driver.stopped(word = head.waiter.ref, ender = ender);
+    wakes: u64 = match stop {
+        .Go { 0 }
+        .Halt {
+            match bound.shielded {
+                .Yes { 0 }
+                .No {
+                    match named == 0 {
+                        .Yes { 1 }
+                        .No {
+                            match named == address {
+                                .Yes { 1 }
+                                .No { 0 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    };
+    .Yes = wakes == 1 else {
+        .No {
+            .Ok(value = (tasks = back)) = put_seat(
+                tasks = out,
+                i,
+                seat = .Asleep(cell, step, head, waiting, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
+            ) else {
+                .Error(reason) { .Error(reason) }
+            };
+            .Ok(value = (tasks = back))
+        }
+    };
+    (mine, low = low) = mine_of(who = who_of(i));
+    (tried) = give_up(parked = waiting, why = .Cancelled, mine, want = want, low = low);
+    match tried {
+        .Answered(reply) {
+            (half = back_half, waking = waking) = driver.answer(box, reply, want = want, s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, empty = empty);
+            .Ok(value = (tasks = back)) = put_seat(
+                tasks = out,
+                i,
+                seat = .Woke(cell, step, head, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake),
+            ) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (tasks = timed) = set_until(tasks = back, i, until = never);
+            (tasks = queued) = queue(tasks = timed, i, bits = 0);
+            .Ok(value = (tasks = queued))
+        }
+        .Waiting(parked = kept) {
+            .Ok(value = (tasks = back)) = put_seat(
+                tasks = out,
+                i,
+                seat = .Asleep(cell, step, head, waiting = kept, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
+            ) else {
+                .Error(reason) { .Error(reason) }
+            };
+            .Ok(value = (tasks = back))
+        }
+    }
+};
+
+// Wakes every stopped task of the loop that sleeps, seat by seat.
+wake_all_stopped = function (
+    thread: ThreadId,
+    places: 0 Places(thread),
+    root: Mask(thread, .Top),
+    tasks: Tasks(places),
     done: List(Event),
     host: Host(done),
 ) -> Result((root: Mask(thread, .Top), tasks: Tasks(places), host: Host(append(_, done))), Exited) {
     (tasks = counted, fresh) = used(tasks);
     loop (i: u64 = 0, tasks: Tasks(places) = counted, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
         .Yes = i < fresh else { .No { .Ok(value = (tasks)) } };
-        .Ok(value = (tasks = after)) = stop_seat(tasks, i, base, stride, live) else { .Error(reason) { .Error(reason) } };
+        .Ok(value = (tasks = after)) = wake_stopped(tasks, i, named = 0) else { .Error(reason) { .Error(reason) } };
         self(i = i + 1, tasks = after)
     }
 };
@@ -1007,7 +1003,7 @@ perform = function (
             .Ok(value = (tasks = placed)) = put_seat(
                 tasks = took,
                 i = j,
-                seat = .Fresh(cell, step, head, stop = 0, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, saw = in_view, stake = whole),
+                seat = .Fresh(cell, step, head, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, saw = in_view, stake = whole),
             ) else {
                 .Error(reason) { .Error(reason) }
             };
@@ -1016,16 +1012,21 @@ perform = function (
         }
         .Cancelling(place, key, bound, Done = Done, head = head, here = here, given = given, held = held, same = same) {
             .Refl = same;
-            .Ok(value = (tasks = after)) = stop_seat(tasks, i = key, base = memory.address(at = place), stride = 0, live = 1) else {
+            .Refl = here;
+            // The stop bit set in the task's end word; the task reads it at
+            // its next request, and what it sleeps on ends now.
+            .Promised(lane = old, flagged = flags, waiter = waits) = held;
+            (waiter = stopping) = driver.halt(word = place.waiter.ref, waiter = waits);
+            .Ok(value = (tasks = after)) = wake_stopped(tasks, i = key, named = memory.address(at = place)) else {
                 .Error(reason) { .Error(reason) }
             };
-            .Ok(value = (tasks = after, tried = .Answered(reply = .Cancel(key, held = held))))
+            .Ok(value = (tasks = after, tried = .Answered(reply = .Cancel(key, held = .Promised(lane = old, flagged = flags, waiter = stopping)))))
         }
-        .Stopping(group, live, seats, stride, bound, same = same) {
+        // The program set the stop bit of each live member (driver.stop_all):
+        // what a member sleeps on ends now.
+        .Stopping(group, bound, same = same) {
             .Refl = same;
-            // A stride of 0 names one header: no group has one.
-            .No = stride == 0 else { .Yes { .Ok(value = (tasks, tried = .Answered(reply = .CancelAll))) } };
-            .Ok(value = (tasks = after)) = stop_all(tasks, base = seats, stride, live) else {
+            .Ok(value = (tasks = after)) = wake_all_stopped(tasks) else {
                 .Error(reason) { .Error(reason) }
             };
             .Ok(value = (tasks = after, tried = .Answered(reply = .CancelAll)))
@@ -1238,7 +1239,6 @@ settle = function (
     step: StepOf(cell, n, view(first), Done, Parks),
     head: Ref(Header),
     ender: Ender(Done, head.waiter.ref),
-    stop: u64,
     stepped: driver.Stepped(Done, Parks, thread),
 ) -> Result((host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, tasks: Tasks(places), over: u64, joiner: u64), Exited) {
     .Asked(want, box, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) = stepped else {
@@ -1251,8 +1251,11 @@ settle = function (
     .Ok(value = (tasks = begun, tried = first_try, bound, until, group)) = begin(held, tasks, want, who = who_of(i)) else {
         .Error(reason) { .Error(reason) }
     };
-    (tried = tried) = match stop == 1 {
-        .Yes {
+    // A stopped task's request that waits, and is not shielded, ends
+    // `.Cancelled` (lang.md 4.11): the stop is the high bit of its end word.
+    (stop, ender = looked) = driver.stopped(word = head.waiter.ref, ender = ender);
+    (tried = tried) = match stop {
+        .Halt {
             match bound.shielded {
                 .No {
                     match first_try {
@@ -1266,7 +1269,7 @@ settle = function (
                 .Yes { (tried = first_try) }
             }
         }
-        .No { (tried = first_try) }
+        .Go { (tried = first_try) }
     };
     match tried {
         .Answered(reply) {
@@ -1274,7 +1277,7 @@ settle = function (
             .Ok(value = (tasks = placed)) = put_seat(
                 tasks = begun,
                 i,
-                seat = .Woke(cell, step, head, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake),
+                seat = .Woke(cell, step, head, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake),
             ) else {
                 .Error(reason) { .Error(reason) }
             };
@@ -1285,7 +1288,7 @@ settle = function (
             .Ok(value = (tasks = placed)) = put_seat(
                 tasks = begun,
                 i,
-                seat = .Asleep(cell, step, head, waiting, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
+                seat = .Asleep(cell, step, head, waiting, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = looked, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
             ) else {
                 .Error(reason) { .Error(reason) }
             };
@@ -1333,7 +1336,6 @@ resume = function (
     parked: Parks(m, s, wake, thread),
     stake: Stake(m, 1),
     bound: driver.Bound,
-    stop: u64,
 ) -> Result((host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, tasks: Tasks(places), over: u64, joiner: u64), Exited) {
     match tried {
         .Answered(reply) {
@@ -1342,7 +1344,7 @@ resume = function (
             .Ok(value = (stepped)) = step(at = cell, woken = .Again(s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake), same = .Refl) else {
                 .Error(reason) { .Error(reason) }
             };
-            settle(held, tasks = timed, i, cell, step, head, stop, stepped, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender)
+            settle(held, tasks = timed, i, cell, step, head, stepped, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender)
         }
         .Waiting(parked = kept) {
             // A group's wait looks again at the next end.
@@ -1353,7 +1355,7 @@ resume = function (
             .Ok(value = (tasks = placed)) = put_seat(
                 tasks,
                 i,
-                seat = .Asleep(cell, step, head, waiting = kept, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
+                seat = .Asleep(cell, step, head, waiting = kept, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
             ) else {
                 .Error(reason) { .Error(reason) }
             };
@@ -1384,31 +1386,31 @@ visit = function (
     (tasks = out, old = seat) = swap_seat(tasks, i, seat = .Free);
     match seat {
         .Free { .Ok(value = (tasks = out, over = 0, joiner = 0)) }
-        .Fresh(cell, step, head, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, saw = saw, stake = stake) {
+        .Fresh(cell, step, head, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, saw = saw, stake = stake) {
             .Ok(value = (stepped)) = step(at = cell, woken = .First(saw = saw, stake = stake), same = .Refl) else { .Error(reason) { .Error(reason) } };
-            settle(held, tasks = out, i, cell, step, head, stop, stepped, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender)
+            settle(held, tasks = out, i, cell, step, head, stepped, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender)
         }
-        .Woke(cell, step, head, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, ticket = ticket, m = m, parked = parked, stake = stake) {
+        .Woke(cell, step, head, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, ticket = ticket, m = m, parked = parked, stake = stake) {
             .Ok(value = (stepped)) = step(at = cell, woken = .Again(s = s, wake = wake, half = half, ticket = ticket, m = m, parked = parked, stake = stake), same = .Refl) else {
                 .Error(reason) { .Error(reason) }
             };
-            settle(held, tasks = out, i, cell, step, head, stop, stepped, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender)
+            settle(held, tasks = out, i, cell, step, head, stepped, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender)
         }
-        .Asleep(cell, step, head, waiting, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) {
+        .Asleep(cell, step, head, waiting, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) {
             (tasks = looked, until) = until_of(tasks = out, i);
             (mine, low = low) = mine_of(who = who_of(i));
             match now < until {
                 .Yes {
                     (to = bits) = convert_wrap(x = mark & low_bits, sign = .Unsigned, width = .W32);
                     (tried) = retry(parked = waiting, bits, now, mine, want = want, low = low);
-                    .Ok(value = (tasks = later, over, joiner)) = resume(held, tasks = looked, i, mark, cell, step, head, tried, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) else {
+                    .Ok(value = (tasks = later, over, joiner)) = resume(held, tasks = looked, i, mark, cell, step, head, tried, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) else {
                         .Error(reason) { .Error(reason) }
                     };
                     .Ok(value = (tasks = later, over, joiner))
                 }
                 .No {
                     (tried) = give_up(parked = waiting, why = .TimedOut, mine, want = want, low = low);
-                    .Ok(value = (tasks = later, over, joiner)) = resume(held, tasks = looked, i, mark, cell, step, head, tried, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) else {
+                    .Ok(value = (tasks = later, over, joiner)) = resume(held, tasks = looked, i, mark, cell, step, head, tried, box, bound, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) else {
                         .Error(reason) { .Error(reason) }
                     };
                     .Ok(value = (tasks = later, over, joiner))
