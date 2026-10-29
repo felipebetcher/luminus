@@ -30,7 +30,9 @@ use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{
     Cx, OpenBinder, Unfolding, close_body, eval_at, force_at, force_at_with, open_telescope,
 };
-use crate::ids::{FixId, GlobalId, IdHash, Lvl, MatchId, Name, TelescopeId, TermId, TypeConId};
+use crate::ids::{
+    CtorId, FixId, GlobalId, IdHash, Lvl, MatchId, Name, TelescopeId, TermId, TypeConId,
+};
 use crate::term::{Binder, Term};
 use crate::value::{Closure, Elim, Env, Head, Spine, UnfoldHead, Value};
 
@@ -86,6 +88,7 @@ pub fn check(
             look: Looking::Types(group),
             opened: &opened,
             read: &read,
+            skip_params: false,
         };
         for field in fields_of(cx, id)? {
             if let Some(reason) = run.positive(field.ty, field.at)? {
@@ -257,6 +260,10 @@ struct Run<'a> {
     opened: &'a RefCell<Vec<Opened>>,
     /// What `occurs` found in the shared parts it read.
     read: &'a RefCell<Read>,
+    /// Whether the walk skips the parameters of a constructor. It does inside
+    /// an argument of a declared former whose binder is not a `Type`: typing
+    /// fixes them from what the walk reads where it stands (rule 6).
+    skip_params: bool,
 }
 
 /// A part of a value that copies share: a glued call, by what it calls and
@@ -320,9 +327,10 @@ impl Hash for Shared {
 /// many places, costs one reading.
 #[derive(Default)]
 struct Read {
-    /// What was found, by the part and the number of the stack of
-    /// definitions it was read inside.
-    found: HashMap<(Shared, u32), Option<Hit>, IdHash>,
+    /// What was found, by the part, the number of the stack of definitions
+    /// it was read inside, and whether the parameters of a constructor were
+    /// skipped.
+    found: HashMap<(Shared, u32, bool), Option<Hit>, IdHash>,
     /// The number of each stack of definitions the walk has stood inside,
     /// by the stack under it and the definition on top. The empty stack is
     /// `0`.
@@ -486,7 +494,10 @@ impl Run<'_> {
 
     /// Rule 6: a global with no body, applied. It is taken to be positive in
     /// the arguments whose binder is a `Type`, which is what `Ref(Self)`
-    /// needs, and nothing may occur in the others.
+    /// needs, and nothing may occur in the others but in the parameters of a
+    /// constructor: those repeat the type the value has there, which the
+    /// arguments before it fix, so `Access(at, .Uninit)` over a cell of
+    /// `Option(Self)` passes (`lang.md` 2.4).
     fn in_declared(
         &self,
         id: GlobalId,
@@ -522,7 +533,7 @@ impl Run<'_> {
                 if let Some(reason) = self.positive(arg.clone(), at)? {
                     return Ok(Some(reason));
                 }
-            } else if let Some(hit) = self.occurs(arg.clone(), at)? {
+            } else if let Some(hit) = self.skipping_params().occurs(arg.clone(), at)? {
                 return Ok(Some(Reason::new(hit, NOT_A_TYPE).by_function(id)));
             }
         }
@@ -564,7 +575,14 @@ impl Run<'_> {
                 }
                 self.occurs_in_all(&args, at)
             }
-            Value::Ctor(_, args) => self.occurs_in_all(&args, at),
+            Value::Ctor(id, args) => {
+                let skip = if self.skip_params {
+                    ctor_params(self.cx, id)?.min(args.len())
+                } else {
+                    0
+                };
+                self.occurs_in_all(args.get(skip..).unwrap_or_default(), at)
+            }
             // The type a tuple was written with is not compared anywhere,
             // and every field of it is a field of the tuple.
             Value::Tuple(_, fields) => self.occurs_in_all(&fields, at),
@@ -812,7 +830,9 @@ impl Run<'_> {
     /// the definitions the walk stands inside now.
     fn read_before(&self, shared: &Shared) -> Option<Option<Hit>> {
         let read = self.read.borrow();
-        read.found.get(&(shared.clone(), read.stack())).copied()
+        read.found
+            .get(&(shared.clone(), read.stack(), self.skip_params))
+            .copied()
     }
 
     /// Reads a shared part, and keeps what it found when the reading rests
@@ -823,7 +843,7 @@ impl Run<'_> {
         shared: Shared,
         read: impl FnOnce(&Self) -> Result<Option<Hit>, CoreError>,
     ) -> Result<Option<Hit>, CoreError> {
-        let key = (shared, self.read.borrow().stack());
+        let key = (shared, self.read.borrow().stack(), self.skip_params);
         let reads = self.cx.def_reads();
         let found = read(self)?;
         if self.cx.def_reads() == reads {
@@ -852,6 +872,14 @@ impl Run<'_> {
     fn leave(&self) {
         self.opened.borrow_mut().pop();
         self.read.borrow_mut().path.pop();
+    }
+
+    /// The same run, skipping the parameters of a constructor.
+    fn skipping_params(&self) -> Run<'_> {
+        Run {
+            skip_params: true,
+            ..*self
+        }
     }
 
     /// The binders of a closure, with a fresh variable for each one. The
@@ -922,6 +950,13 @@ fn open_binders(
     Ok((open, env))
 }
 
+/// How many parameters of its type a constructor is applied to before its
+/// fields.
+fn ctor_params(cx: &Cx, id: CtorId) -> Result<usize, CoreError> {
+    let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
+    Ok(params_of(cx, decl.type_con)?.len())
+}
+
 /// The parameters of a type former.
 fn params_of(cx: &Cx, id: TypeConId) -> Result<Vec<Binder>, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
@@ -966,6 +1001,7 @@ fn fill_positive_params(
                     look: Looking::Param(Lvl(place)),
                     opened: &opened,
                     read: &read,
+                    skip_params: false,
                 };
                 if !uses_positively(&run, id)? {
                     set_flag(info, id, place)?;
