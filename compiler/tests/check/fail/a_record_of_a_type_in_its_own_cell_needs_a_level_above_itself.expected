@@ -1,0 +1,23 @@
+error[LUS2006]: universe levels form a cycle: the universe levels of these definitions need each other around a cycle
+  --> compiler/tests/check/fail/a_record_of_a_type_in_its_own_cell_needs_a_level_above_itself/main.lus:11:32
+   |
+11 |     h: Holder = .Holder(n, T = List(u64));   //~ ERROR LUS2006
+   |                                ^^^^^^^^^
+   = definitions: Holder, probe, Access, Rep
+note: `Holder` needs a level above this one
+  --> compiler/tests/check/fail/a_record_of_a_type_in_its_own_cell_needs_a_level_above_itself/main.lus:8:27
+note: `Holder` needs a level at least this high
+  --> compiler/tests/check/fail/a_record_of_a_type_in_its_own_cell_needs_a_level_above_itself/main.lus:8:27
+note: `Holder` needs a level at least this high
+  --> compiler/tests/check/fail/a_record_of_a_type_in_its_own_cell_needs_a_level_above_itself/main.lus:8:27
+note: `probe` needs a level at least this high
+  --> compiler/tests/check/fail/a_record_of_a_type_in_its_own_cell_needs_a_level_above_itself/main.lus:11:5
+note: `Access` needs a level at least this high
+  --> std/memory.lus:218:68
+note: `Rep` needs a level at least this high
+  --> std/prelude.lus:1507:43
+note: `Rep` needs a level at least this high
+  --> std/prelude.lus:1507:30
+note: `probe` needs a level at least this high
+  --> compiler/tests/check/fail/a_record_of_a_type_in_its_own_cell_needs_a_level_above_itself/main.lus:11:32
+1 error

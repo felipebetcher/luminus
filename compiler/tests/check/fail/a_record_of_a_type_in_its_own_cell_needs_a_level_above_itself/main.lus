@@ -1,0 +1,14 @@
+// `Holder` holds a `Type`, so it lives a level above the types it holds,
+// and here it holds `List(u64)`. Taking `h.ref` makes `h` a local with an
+// address (lang.md 2.10), and the checker writes the type of its cell, an
+// `Access` to a `Holder` whose content is a `List` of contents: `Holder` at
+// most at the level of `List`'s parameter. The levels of the types the
+// checker writes join the graph (lang.md 1.4), and go around a cycle.
+
+Holder = type { Holder(T: Type, n: u64) };
+
+probe = function (n: u64) -> u64 {
+    h: Holder = .Holder(n, T = List(u64));   //~ ERROR LUS2006
+    at = h.ref;
+    at.n
+};

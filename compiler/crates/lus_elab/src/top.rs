@@ -1813,11 +1813,29 @@ fn item_of(session: &Session, module: ModuleId, stmt: StmtId) -> Option<ItemRef>
 }
 
 /// LUS2006: the universe levels of the run go around a cycle (`lang.md` 1.4).
+/// The types the checker wrote in the bodies join the graph first: they are
+/// types of the program as much as the ones the source wrote.
 fn universe_cycle(run: &mut Elaboration) {
+    let count = run.ctx.cx().signature().global_count();
+    let globals: Vec<GlobalId> = (0..count).map(GlobalId::new).collect();
+    let (cx, levels) = run.ctx.core_mut();
+    // A body the checker cannot read here is one a pass over the core
+    // reports.
+    let _ = lus_core::check::written::check_group(cx, levels, &globals);
     let Err(cycle) = run.ctx.levels().check() else {
         return;
     };
-    let Some(first) = cycle.edges().first().copied() else {
+    // The cycle is shown where it closes: at the definition checked last,
+    // the program's own where the cycle goes through it, as the library is
+    // checked first.
+    let Some(first) = cycle
+        .edges()
+        .iter()
+        .filter(|edge| !edge.origin.is_checker())
+        .max_by_key(|edge| edge.origin.0)
+        .or(cycle.edges().first())
+        .copied()
+    else {
         return;
     };
     let mut names: Vec<String> = Vec::new();
