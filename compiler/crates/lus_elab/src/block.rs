@@ -1989,7 +1989,7 @@ pub(crate) fn tail_value(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<
         return Ok(term);
     }
     if !asks_for_no_value(ctx, expected)? {
-        let term = check(ctx, tail, expected)?;
+        let term = checked_tail(ctx, tail, expected)?;
         let origin = ctx.origin_of_expr(tail);
         return Ok(exited_end(ctx, term, expected, expected, origin)?.unwrap_or(term));
     }
@@ -2015,6 +2015,41 @@ pub(crate) fn tail_value(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<
             }
             let origin = ctx.origin_of_expr(tail);
             check_against(ctx, term, &found, expected, origin)
+        }
+    }
+}
+
+/// The last expression of a block checked against the type the place asks
+/// for. A call whose `Host` that check does not find, where the place hides
+/// its trace, is called as it stands and given back with what it did
+/// behind what came before it (`lang.md` 4.2): an effect in tail position
+/// after another needs no binding.
+///
+/// # Cost
+///
+/// One [`check`]; where the tail is a call and the place hides a trace, one
+/// [`Ctx::checkpoint`] before it, and on the failure that it reads, one
+/// [`Ctx::rewind`] and one [`crate::trace::tail_call`].
+fn checked_tail(ctx: &mut Ctx, tail: ExprId, expected: &Value) -> Elab<TermId> {
+    if !crate::trace::is_tail_call(ctx, tail, expected)? {
+        return check(ctx, tail, expected);
+    }
+    let checkpoint = ctx.checkpoint();
+    let failed = match check(ctx, tail, expected) {
+        Err(ElabError::Plain(diagnostic)) if diagnostic.code == codes::NO_ACCESS_HERE => diagnostic,
+        other => return other,
+    };
+    ctx.rewind(checkpoint);
+    let checkpoint = ctx.checkpoint();
+    let origin = ctx.origin_of_expr(tail);
+    match crate::trace::tail_call(ctx, tail, expected, origin) {
+        Ok(Some(term)) => Ok(term),
+        // A request a move answers, or a call to bind in front, stands on
+        // what was made: the statement is elaborated again with it.
+        Err(error @ (ElabError::Move(_) | ElabError::Bind(_))) => Err(error),
+        Ok(None) | Err(_) => {
+            ctx.rewind(checkpoint);
+            Err(ElabError::Plain(failed))
         }
     }
 }
