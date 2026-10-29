@@ -120,7 +120,7 @@ use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::GlobalKind;
 use lus_core::strict::{self, Stop};
-use lus_core::term::{FixKind, PiClass, Range, Term};
+use lus_core::term::{FixKind, PiClass, Range, Term, Written};
 use lus_core::value::{Closure, Env, Head, UnfoldHead, Value};
 
 use super::elide::{Role, Roles};
@@ -4503,6 +4503,15 @@ impl<'a> Lowering<'a> {
         let ty = self.value_here(data.ty, origin)?;
         let (class, presence) =
             let_presence(self.cx, self.levels, self.info, &self.scope, id, &ty)?;
+        // A binding whose body gives back what it bound, and nothing else,
+        // is its value where it stands: a call in tail position stays one,
+        // and inside a recursion cycle a jump (`lang.md` 5).
+        if matches!(tail, Tail::To(_))
+            && presence != Presence::Erased
+            && gives_back(self.cx, data.ty, data.body)
+        {
+            return self.lower(w, data.value, tail, rec);
+        }
         let new = binds_a_new_value(self.cx, self.scope.locals(), data.value, 0)
             .map_err(|error| core_error(origin, error))?;
         // `[e; n]` bound to a name is kept as its element, so that a write
@@ -5897,6 +5906,73 @@ fn alias_target_once(cx: &Cx, global: GlobalId) -> GlobalId {
     match decl.body.and_then(|body| cx.store().term(body)) {
         Some(Term::Global(next)) => next,
         _ => global,
+    }
+}
+
+/// Whether the body of a binding gives back the value it bound and does
+/// nothing else: the binding itself, or a tuple of the binding's fields in
+/// their order, each as it is or cast along an equation, where every other
+/// field of either tuple is written `0`. Such a tuple has the leaves of the
+/// value bound, in order, and an erased field runs nothing. The checker
+/// writes one where it gives back a call with what it did in front of a
+/// trace (`lang.md` 4.2).
+///
+/// # Cost
+///
+/// One read of each field of the two tuples.
+fn gives_back(cx: &Cx, bound: TermId, body: TermId) -> bool {
+    let store = cx.store();
+    let (asked, fields) = match store.term(body) {
+        Some(Term::Var(Ix(0))) => return true,
+        Some(Term::Tuple(ty, fields)) => match store.term(ty) {
+            Some(Term::TupleTy(asked, _)) => (asked, store.terms(fields)),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let (Some(Term::TupleTy(held, _)), Some(asked)) = (store.term(bound), store.telescope(asked))
+    else {
+        return false;
+    };
+    let Some(held) = store.telescope(held) else {
+        return false;
+    };
+    if fields.len() != asked.len() {
+        return false;
+    }
+    let cast = cx.signature().builtins().global(Known::PreludeCast);
+    let erased = |binders: &[lus_core::term::Binder]| {
+        binders
+            .iter()
+            .all(|binder| binder.written == Written::Ghost)
+    };
+    let mut next = 0;
+    for (field, binder) in fields.iter().zip(asked) {
+        match field_of_bound(cx, cast, *field) {
+            Some(at) if at >= next && held.get(next..at).is_some_and(erased) => next = at + 1,
+            None if binder.written == Written::Ghost => {}
+            _ => return false,
+        }
+    }
+    held.get(next..).is_some_and(erased)
+}
+
+/// The number of the field of the innermost binding a term gives: that
+/// field, or a cast of it (`cast` of the prelude, whose fifth argument is
+/// the value).
+fn field_of_bound(cx: &Cx, cast: Option<GlobalId>, term: TermId) -> Option<usize> {
+    let store = cx.store();
+    match store.term(term)? {
+        Term::Proj(base, number, _) if store.term(base) == Some(Term::Var(Ix(0))) => {
+            usize::try_from(number).ok()
+        }
+        Term::App(head, args) if cast.is_some() && store.term(head) == cast.map(Term::Global) => {
+            match store.terms(args) {
+                [_, _, _, _, value, _] => field_of_bound(cx, cast, *value),
+                _ => None,
+            }
+        }
+        _ => None,
     }
 }
 
