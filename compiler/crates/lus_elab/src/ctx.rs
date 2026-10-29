@@ -864,7 +864,9 @@ pub struct Checkpoint {
 }
 
 /// An expression of the source, by its module and its place in the tree,
-/// which stays the same when a rewind hands the origins out again.
+/// which stays the same when a rewind hands the origins out again. A tree
+/// the checker wrote in the module's place is a tree of its own, as the key
+/// of an origin says (`Ctx::tree_key`).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct SourceExpr {
     module: u32,
@@ -4801,18 +4803,14 @@ impl<'s> Ctx<'s> {
         self.fuelled = fuelled.iter().map(|site| (*site, ())).collect();
     }
 
-    /// Whether the `loop` or the function this expression of the module being
+    /// Whether the `loop` or the function this expression of the tree being
     /// elaborated writes takes a fuel the checker makes.
     ///
     /// # Cost
     ///
     /// One lookup in a map: logarithmic in the sites.
     pub fn is_fuelled(&self, expr: ExprId) -> bool {
-        let site = SourceExpr {
-            module: self.module.index(),
-            expr: index_of(expr.index()),
-        };
-        self.fuelled.contains_key(&site)
+        self.fuelled.contains_key(&self.written(expr))
     }
 
     /// The expression an origin was made for, when it was made for one. It is
@@ -4837,15 +4835,15 @@ impl<'s> Ctx<'s> {
             })
     }
 
-    /// The expression of the module being elaborated, as [`Ctx::written_at`]
-    /// names it.
+    /// The expression of the tree being elaborated, the module's or one the
+    /// checker wrote in its place, as [`Ctx::written_at`] names it.
     ///
     /// # Cost
     ///
     /// Constant.
     pub fn written(&self, expr: ExprId) -> SourceExpr {
         SourceExpr {
-            module: self.module.index(),
+            module: self.tree_key(),
             expr: index_of(expr.index()),
         }
     }
