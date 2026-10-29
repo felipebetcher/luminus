@@ -604,11 +604,19 @@ pub file_status = function (done: List(Event), host: Host(done), file: Descripto
 // Seconds and nanoseconds, each an integer.
 Time = type { Time(seconds: i64, nanoseconds: i64) };
 
-// A moment on a clock, and a length of time. `nanoseconds` is below one
-// second in each that the system gives; `sleep` refuses one that is not,
-// `.InvalidArgument`.
-pub Instant = type { pub Instant(seconds: i64, nanoseconds: i64) };
-pub Duration = type { pub Duration(seconds: i64, nanoseconds: i64) };
+// A moment on a clock, in nanoseconds from the clock's own start, and a length
+// of time in nanoseconds. One word each: a deadline is compared in one
+// instruction and moved by one add, and a u64 of nanoseconds spans 584 years.
+// A deadline is an Instant, absolute, so a deadline over several calls is one
+// number and a periodic one does not drift (lang.md 6).
+pub Instant = u64;
+pub Duration = u64;
+
+// The Instant that never comes: a deadline of `never` is no deadline.
+pub never: Instant = 18446744073709551615;
+
+// Nanoseconds in a second.
+billion: u64 = 1000000000;
 
 // A clock that only goes forward, from some moment of its own, and the clock
 // of the calendar, from 1970, which the system may set back.
@@ -633,41 +641,62 @@ extern clock_gettime: function (
     access: Access(at, before),
 ) -> (host: Host(append(_, done)), after: 0 Time, access: Access(at, after), status: i32);
 
+// `EOVERFLOW`: a time the clock gives that no Instant holds.
+overflow_number: i32 = const match target { .Arm64Apple { 84 } .X86_64Linux { 75 } };
+
+// A `timespec` in nanoseconds, or `.None` where it is below zero or past
+// `never`: the calendar may be set before 1970.
+nanoseconds_of = function (time: Time) -> Option(u64) {
+    .Some(value = (to = seconds)) = convert_checked(x = time.seconds, sign = .Unsigned, width = .W64) else {
+        .None { .None }
+    };
+    .Ok(value = (product = whole)) = mul_checked(a = seconds, b = billion) else { .Error { .None } };
+    .Some(value = (to = part)) = convert_checked(x = time.nanoseconds, sign = .Unsigned, width = .W64) else {
+        .None { .None }
+    };
+    .Ok(value = (sum)) = add_checked(a = whole, b = part) else { .Error { .None } };
+    .Some(value = sum)
+};
+
+// The `timespec` of a count of nanoseconds. The seconds are below 2^35 and the
+// rest below a billion, so each fits an i64 and its bits are its value.
+time_of = function (nanoseconds: u64) -> Time {
+    (to = seconds) = convert_wrap(x = nanoseconds / billion, sign = .Signed, width = .W64);
+    (to = rest) = convert_wrap(x = nanoseconds % billion, sign = .Signed, width = .W64);
+    .Time(seconds, nanoseconds = rest)
+};
+
 // The time on a clock now.
 pub now = function (done: List(Event), host: Host(done), clock: Clock) -> (host: Host(append(_, done)), result: Result(Instant, Error)) {
     cell: Time = .Time(seconds = 0, nanoseconds = 0);
     (status) = clock_gettime(clock = clock_number(clock), at = cell.ref);
-    match status == 0 {
-        .Yes {
-            (result = .Ok(value = .Instant(seconds = cell.seconds, nanoseconds = cell.nanoseconds)))
-        }
+    .Yes = status == 0 else {
         .No {
             (error) = last_os_error();
             (result = .Error(reason = error))
         }
+    };
+    match nanoseconds_of(time = cell) {
+        .Some(value = instant) { (result = .Ok(value = instant)) }
+        .None { (result = .Error(reason = .Other(number = overflow_number))) }
     }
 };
 
-// The time from `earlier` to `later`, or `.None` where it does not fit an
-// i64 of seconds. Each instant is of the one clock.
+// The time from `earlier` to `later`, or `.None` where `later` is before
+// `earlier`. Each instant is of the one clock.
 pub elapsed = function (earlier: Instant, later: Instant) -> Option(Duration) {
-    .Ok(value = (diff = seconds)) = sub_checked(a = later.seconds, b = earlier.seconds) else {
+    match sub_checked(a = later, b = earlier) {
+        .Ok(value = (diff)) { .Some(value = diff) }
         .Error { .None }
-    };
-    .Ok(value = (diff = nanoseconds)) =
-        sub_checked(a = later.nanoseconds, b = earlier.nanoseconds) else {
-        .Error { .None }
-    };
-    match nanoseconds < 0 {
-        .No { .Some(value = .Duration(seconds, nanoseconds)) }
-        .Yes {
-            // A second is borrowed.
-            .Ok(value = (diff = fewer)) = sub_checked(a = seconds, b = 1) else { .Error { .None } };
-            .Ok(value = (sum = rest)) = add_checked(a = nanoseconds, b = 1000000000) else {
-                .Error { .None }
-            };
-            .Some(value = .Duration(seconds = fewer, nanoseconds = rest))
-        }
+    }
+};
+
+// The instant `duration` after `now`, or `never` where that is past what a u64
+// holds: a deadline too far to reach is no deadline.
+pub after = function (now: Instant, duration: Duration) -> Instant {
+    match add_checked(a = now, b = duration) {
+        .Ok(value = (sum)) { sum }
+        .Error { never }
     }
 };
 
@@ -683,21 +712,82 @@ extern nanosleep: function (
     left_access: Access(left, before),
 ) -> (host: Host(append(_, done)), asked_read, after: 0 Time, left_access: Access(left, after), status: i32);
 
+// macOS has no `clock_nanosleep`.
+extern clock_nanosleep: function (
+    done: List(Event),
+    host: Host(done),
+    clock: i32,
+    flags: i32,
+    asked: Ref(Time),
+    asked_value: 0 Time,
+    part: Part,
+    asked_read: Access(asked, asked_value, part),
+    left: Ref(Time),
+    before: 0 Time,
+    left_access: Access(left, before),
+) -> (host: Host(append(_, done)), asked_read, after: 0 Time, left_access: Access(left, after), status: i32);
+
+// `TIMER_ABSTIME`: the time asked is an instant of the clock.
+absolute: i32 = 1;
+
 // What stopped a sleep early: the error, `.Interrupted` for a signal, and the
 // time that was left.
 pub Woken = type { pub Woken(error: Error, left: Duration) };
 
 // Waits for `duration`, on the monotonic clock.
 pub sleep = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), result: Result(Unit, Woken)) {
-    asked: Time = .Time(seconds = duration.seconds, nanoseconds = duration.nanoseconds);
+    asked: Time = time_of(nanoseconds = duration);
     left: Time = .Time(seconds = 0, nanoseconds = 0);
     (status) = nanosleep(asked = asked.ref, left = left.ref);
-    match status == 0 {
-        .Yes { (result = .Ok(value = .Unit)) }
-        .No {
-            (error) = last_os_error();
-            rest: Duration = .Duration(seconds = left.seconds, nanoseconds = left.nanoseconds);
-            (result = .Error(reason = .Woken(error, left = rest)))
+    .No = status == 0 else { .Yes { (result = .Ok(value = .Unit)) } };
+    (error) = last_os_error();
+    // C leaves what was left of what was asked, so it fits.
+    rest: Duration = match nanoseconds_of(time = left) {
+        .Some(value) { value }
+        .None { duration }
+    };
+    (result = .Error(reason = .Woken(error, left = rest)))
+};
+
+// One `clock_nanosleep` to `until` on the monotonic clock. It gives the
+// error number itself, and C writes no rest where the time is absolute.
+sleep_to = function (done: List(Event), host: Host(done), until: Instant) -> (host: Host(append(_, done)), status: i32) {
+    asked: Time = time_of(nanoseconds = until);
+    unused: Time = .Time(seconds = 0, nanoseconds = 0);
+    (status) = clock_nanosleep(
+        clock = const clock_number(clock = .Monotonic),
+        flags = absolute,
+        asked = asked.ref,
+        left = unused.ref,
+    );
+    (status)
+};
+
+// Waits until the monotonic clock reads `until`; an instant that has passed
+// returns at once. A signal ends it early, `.Interrupted`, and the same call
+// with the same `until` waits for the rest. On Linux it is one
+// `clock_nanosleep` to the instant; macOS has none, so it reads the clock and
+// sleeps the difference.
+pub sleep_until = function (done: List(Event), host: Host(done), until: Instant) -> (host: Host(append(_, done)), result: Result(Unit, Error)) {
+    match target {
+        .Arm64Apple {
+            .Ok(value = start) = now(clock = .Monotonic).result else {
+                .Error(reason) { (result = .Error(reason)) }
+            };
+            .Some(value = rest) = elapsed(earlier = start, later = until) else {
+                .None { (result = .Ok(value = .Unit)) }
+            };
+            match sleep(duration = rest).result {
+                .Ok { (result = .Ok(value = .Unit)) }
+                .Error(reason = .Woken(error)) { (result = .Error(reason = error)) }
+            }
+        }
+        .X86_64Linux {
+            (status) = sleep_to(until);
+            match status == 0 {
+                .Yes { (result = .Ok(value = .Unit)) }
+                .No { (result = .Error(reason = error_of(number = status))) }
+            }
         }
     }
 };

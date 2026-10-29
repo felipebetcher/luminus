@@ -2,47 +2,47 @@ variant Option_i8_ptr { None; Some(tuple); }
 variant niche Option_ptr { None; Some(ptr); }
 variant Nap { Fresh; Once; Twice; }
 variant ptr_test { equal; differ; }
-variant Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr { Read(i32, ptr, i64); Write(i32, ptr, i64); Accept(i32); Sleep(Duration); Notify(ptr); Pause; }
-variant Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr { One(Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr); Any(Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr); Resume(Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr); Cancel(Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr); }
-variant Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code { Started(ptr); Unstarted(Job); Ended; }
+variant Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr { Read(i32, ptr, i64); Write(i32, ptr, i64); Accept(i32); Sleep(i64); Notify(ptr); Pause; }
+variant Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr { One(Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr); Any(Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr); Resume(Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr); Cancel(Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr); }
+variant Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code { Started(ptr); Unstarted(Job); Ended; }
 variant Error_i32 { NotPermitted; NotFound; Interrupted; InputOutput; BadDescriptor; WouldBlock; OutOfMemory; PermissionDenied; AlreadyExists; NotADirectory; IsADirectory; InvalidArgument; TooManyFilesInSystem; TooManyOpenFiles; NoSpaceLeft; ReadOnlyFileSystem; BrokenPipe; NameTooLong; SymbolicLinkLoop; InProgress; AddressInUse; AddressNotAvailable; NetworkUnreachable; ConnectionAborted; ConnectionReset; NotConnected; TimedOut; ConnectionRefused; HostUnreachable; Other(i32); }
 variant Stopped_Error_i32 { Failed(Error_i32); Cancelled; }
 variant Result_i64_Stopped_Error_i32 { Ok(i64); Error(Stopped_Error_i32); }
 variant Result_i32_i32_i16_Stopped_Error_i32 { Ok(Accepted); Error(Stopped_Error_i32); }
 variant Result_Stopped_Error_i32 { Ok; Error(Stopped_Error_i32); }
 variant untagged Answer_held { Read(Result_i64_Stopped_Error_i32); Write(Result_i64_Stopped_Error_i32); Accept(Result_i32_i32_i16_Stopped_Error_i32); Sleep(Result_Stopped_Error_i32); Notify(Result_Stopped_Error_i32); Pause; }
-variant Raced_held { First(Answer_held, Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr); Second(Answer_held, Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr); }
+variant Raced_held { First(Answer_held, Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr); Second(Answer_held, Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr); }
 variant Raced_tag { First; Second; }
 variant untagged Reply_held { One(Answer_held); Any(Raced_held); Resume(Answer_held); Cancel(Answer_held); }
 variant Wake_held { Start; Replied(Reply_held); }
 variant Wake_tag { Start; Replied; }
-variant Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr { Done; Wait(Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr); }
-variant Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code { Ok; Error(Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code); }
+variant Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr { Done; Wait(Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr); }
+variant Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code { Ok; Error(Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code); }
 variant Dec { Yes; No; }
 variant Race { Fresh; Racing; AfterShort; AfterLong; }
-variant Result_held { Ok(Reply_held); Error(Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr); }
+variant Result_held { Ok(Reply_held); Error(Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr); }
 variant Result_tag { Ok; Error; }
-variant Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code { Ok(ptr); Error(tuple_2); }
+variant Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code { Ok(ptr); Error(tuple_2); }
 variant Readiness { Ready; TimedOut; }
 variant Result_Readiness_Error_i32 { Ok(Readiness); Error(Error_i32); }
 variant Result_i64_Error_i32 { Ok(i64); Error(Error_i32); }
 variant Result_i32_i32_i16_Error_i32 { Ok(Accepted); Error(Error_i32); }
-variant Result_Error_i32_i64_i64 { Ok; Error(Woken); }
+variant Result_Error_i32_i64 { Ok; Error(Woken); }
 variant Option_i64 { None; Some(i64); }
 variant u64_checked { value(i64); overflow; }
 variant Result_i32_Error_i32 { Ok(i32); Error(Error_i32); }
+variant Result_i64 { Ok(i64); Error; }
 layout tuple = struct { i8, ptr }
 layout Bell = struct { i64, i64 }
 layout TaskCell = struct { Nap, i64, Bell }
-layout Duration = struct { i64, i64 }
-layout Job = struct { ptr, Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, code }
+layout Job = struct { ptr, Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, code }
 layout Endpoint = struct { i32, i16 }
 layout Accepted = struct { i32, Endpoint }
 layout TaskCell_1 = struct { Race, i64, Bell }
 layout tuple_1 = struct { i8, Result_held }
 layout tuple_2 = struct { Job }
 layout thread = struct { i64, code, Job }
-layout Woken = struct { Error_i32, Duration }
+layout Woken = struct { Error_i32, i64 }
 layout __ = struct { i8, i8, i16, i32, i64 }
 layout Time = struct { i64, i64 }
 layout Watched = struct { i32, i16, i16 }
@@ -149,7 +149,7 @@ b6():
     v27 = const 2
     v28 = compare eq i64 v26, v27 : Dec
     switch v28 { Yes => b8, No => b9 }
-b7(v24: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code):
+b7(v24: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code):
     v33 = const 1
     callsymbol exit(v33)
     unreachable
@@ -206,7 +206,7 @@ b6():
     v27 = const 1
     v28 = compare eq i64 v26, v27 : Dec
     switch v28 { Yes => b8, No => b9 }
-b7(v24: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code):
+b7(v24: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code):
     v33 = const 1
     callsymbol exit(v33)
     unreachable
@@ -247,7 +247,7 @@ b0():
     return v2
 }
 
-function std_ddriver_dspawn__step_d8(v0: ptr nonnull, v1: i8, v2: ptr nonnull, v3: code) -> (i8, ptr, Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
+function std_ddriver_dspawn__step_d8(v0: ptr nonnull, v1: i8, v2: ptr nonnull, v3: code) -> (i8, ptr, Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) {
 b0(v0: ptr, v1: i8, v2: ptr, v3: code):
     v4 = fieldaddr v0, TaskCell, 2
     v5 = slot Wake_held
@@ -255,14 +255,14 @@ b0(v0: ptr, v1: i8, v2: ptr, v3: code):
     store v5, v6
     jump b1(v1)
 b1(v10: i8):
-    v11 = callcode v3(v0, v5) : (ptr, ptr) -> (Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr)
+    v11 = callcode v3(v0, v5) : (ptr, ptr) -> (Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr)
     switch v11 { Done => b2, Wait => b3 }
 b2():
     v13 = fieldaddr v0, TaskCell, 2
     call std_ddriver_dwake__event(v13)
     v14 = call std_dworkers_dfinish_d16(v0)
     return v10, v2, v14
-b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
+b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr):
     v15 = slot Result_held
     v16 = call std_dworkers_dsubmit(v10, v12, v15)
     v17 = load v15 : Result_tag
@@ -283,12 +283,12 @@ b4():
 b5():
     v28 = const 8
     v29 = elemaddr inbounds v15, byte, v28
-    v30 = load v29 : Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr
+    v30 = load v29 : Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr
     v31 = call std_dworkers_dpark_d18(v2, v0, v30, v3)
     return v16, v2, v31
 }
 
-function main_dnaps(v0: ptr nonnull, v1: ptr) -> (Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr) total {
+function main_dnaps(v0: ptr nonnull, v1: ptr) -> (Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr) total {
 b0(v0: ptr, v1: ptr):
     v2 = fieldaddr v0, TaskCell, 0
     v3 = load v2 : Nap
@@ -297,93 +297,91 @@ b1():
     v4 = load v1 : Wake_tag
     switch v4 { Start => b4, Replied => b5 }
 b2():
-    v12 = load v1 : Wake_tag
-    switch v12 { Start => b6, Replied => b7 }
+    v11 = load v1 : Wake_tag
+    switch v11 { Start => b6, Replied => b7 }
 b3():
-    v32 = load v1 : Wake_tag
-    switch v32 { Start => b11, Replied => b12 }
+    v30 = load v1 : Wake_tag
+    switch v30 { Start => b11, Replied => b12 }
 b4():
     v5 = fieldaddr v0, TaskCell, 0
     v6 = make Nap.Once()
     store v5, v6
-    v7 = const 0
-    v8 = const 1000000
-    v9 = make Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Sleep(v7, v8)
-    v10 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.One(v9)
-    v11 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Wait(v10)
-    return v11
+    v7 = const 1000000
+    v8 = make Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Sleep(v7)
+    v9 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.One(v8)
+    v10 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Wait(v9)
+    return v10
 b5():
     unreachable
 b6():
     unreachable
 b7():
-    v13 = const 8
-    v14 = elemaddr inbounds v1, byte, v13
-    v15 = const 0
-    v16 = elemaddr inbounds v14, byte, v15
-    v17 = const 0
-    v18 = elemaddr inbounds v16, byte, v17
-    v19 = load v18 : Result_Stopped_Error_i32
-    switch v19 { Ok => b8, Error => b9 }
+    v12 = const 8
+    v13 = elemaddr inbounds v1, byte, v12
+    v14 = const 0
+    v15 = elemaddr inbounds v13, byte, v14
+    v16 = const 0
+    v17 = elemaddr inbounds v15, byte, v16
+    v18 = load v17 : Result_Stopped_Error_i32
+    switch v18 { Ok => b8, Error => b9 }
 b8():
-    v21 = string s4
-    v22 = callsymbol puts(v21)
+    v20 = string s4
+    v21 = callsymbol puts(v20)
     jump b10()
-b9(v20: Stopped_Error_i32):
-    v23 = string s5
-    v24 = callsymbol puts(v23)
+b9(v19: Stopped_Error_i32):
+    v22 = string s5
+    v23 = callsymbol puts(v22)
     jump b10()
 b10():
-    v25 = fieldaddr v0, TaskCell, 0
-    v26 = make Nap.Twice()
-    store v25, v26
-    v27 = const 0
-    v28 = const 1000000
-    v29 = make Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Sleep(v27, v28)
-    v30 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.One(v29)
-    v31 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Wait(v30)
-    return v31
+    v24 = fieldaddr v0, TaskCell, 0
+    v25 = make Nap.Twice()
+    store v24, v25
+    v26 = const 1000000
+    v27 = make Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Sleep(v26)
+    v28 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.One(v27)
+    v29 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Wait(v28)
+    return v29
 b11():
     unreachable
 b12():
-    v33 = const 8
-    v34 = elemaddr inbounds v1, byte, v33
+    v31 = const 8
+    v32 = elemaddr inbounds v1, byte, v31
+    v33 = const 0
+    v34 = elemaddr inbounds v32, byte, v33
     v35 = const 0
     v36 = elemaddr inbounds v34, byte, v35
-    v37 = const 0
-    v38 = elemaddr inbounds v36, byte, v37
-    v39 = load v38 : Result_Stopped_Error_i32
-    switch v39 { Ok => b13, Error => b14 }
+    v37 = load v36 : Result_Stopped_Error_i32
+    switch v37 { Ok => b13, Error => b14 }
 b13():
-    v41 = string s6
+    v39 = string s6
+    v40 = callsymbol puts(v39)
+    jump b15()
+b14(v38: Stopped_Error_i32):
+    v41 = string s7
     v42 = callsymbol puts(v41)
     jump b15()
-b14(v40: Stopped_Error_i32):
-    v43 = string s7
-    v44 = callsymbol puts(v43)
-    jump b15()
 b15():
-    v45 = fieldaddr v0, TaskCell, 1
-    v46 = const 2
-    store v45, v46
-    v47 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Done()
-    return v47
+    v43 = fieldaddr v0, TaskCell, 1
+    v44 = const 2
+    store v43, v44
+    v45 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Done()
+    return v45
 }
 
-function std_ddriver_dreap_d10(v0: ptr nonnull, v1: ptr nonnull, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) -> (ptr, Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
-b0(v0: ptr, v1: ptr, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code):
+function std_ddriver_dreap_d10(v0: ptr nonnull, v1: ptr nonnull, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) -> (ptr, Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) {
+b0(v0: ptr, v1: ptr, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code):
     v3 = call std_dworkers_dreap_d19(v0, v1, v2)
     switch v3 { Ok => b1, Error => b2 }
 b1():
     v5 = fieldaddr v0, TaskCell, 2
-    v6 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Ok()
+    v6 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Ok()
     return v1, v6
-b2(v4: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code):
-    v7 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Error(v4)
+b2(v4: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code):
+    v7 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Error(v4)
     return v1, v7
 }
 
-function std_ddriver_dspawn__step_d11(v0: ptr nonnull, v1: i8, v2: ptr nonnull, v3: code) -> (i8, ptr, Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
+function std_ddriver_dspawn__step_d11(v0: ptr nonnull, v1: i8, v2: ptr nonnull, v3: code) -> (i8, ptr, Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) {
 b0(v0: ptr, v1: i8, v2: ptr, v3: code):
     v4 = fieldaddr v0, TaskCell_1, 2
     v5 = slot Wake_held
@@ -391,14 +389,14 @@ b0(v0: ptr, v1: i8, v2: ptr, v3: code):
     store v5, v6
     jump b1(v1)
 b1(v10: i8):
-    v11 = callcode v3(v0, v5) : (ptr, ptr) -> (Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr)
+    v11 = callcode v3(v0, v5) : (ptr, ptr) -> (Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr)
     switch v11 { Done => b2, Wait => b3 }
 b2():
     v13 = fieldaddr v0, TaskCell_1, 2
     call std_ddriver_dwake__event(v13)
     v14 = call std_dworkers_dfinish_d20(v0)
     return v10, v2, v14
-b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
+b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr):
     v15 = slot Result_held
     v16 = call std_dworkers_dsubmit(v10, v12, v15)
     v17 = load v15 : Result_tag
@@ -419,12 +417,12 @@ b4():
 b5():
     v28 = const 8
     v29 = elemaddr inbounds v15, byte, v28
-    v30 = load v29 : Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr
+    v30 = load v29 : Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr
     v31 = call std_dworkers_dpark_d21(v2, v0, v30, v3)
     return v16, v2, v31
 }
 
-function main_drace(v0: ptr nonnull, v1: ptr) -> (Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr) total {
+function main_drace(v0: ptr nonnull, v1: ptr) -> (Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr) total {
 b0(v0: ptr, v1: ptr):
     v2 = fieldaddr v0, TaskCell_1, 0
     v3 = load v2 : Race
@@ -433,150 +431,148 @@ b1():
     v4 = load v1 : Wake_tag
     switch v4 { Start => b5, Replied => b6 }
 b2():
-    v15 = load v1 : Wake_tag
-    switch v15 { Start => b7, Replied => b8 }
+    v13 = load v1 : Wake_tag
+    switch v13 { Start => b7, Replied => b8 }
 b3():
-    v55 = load v1 : Wake_tag
-    switch v55 { Start => b17, Replied => b18 }
+    v53 = load v1 : Wake_tag
+    switch v53 { Start => b17, Replied => b18 }
 b4():
-    v71 = load v1 : Wake_tag
-    switch v71 { Start => b22, Replied => b23 }
+    v69 = load v1 : Wake_tag
+    switch v69 { Start => b22, Replied => b23 }
 b5():
     v5 = fieldaddr v0, TaskCell_1, 0
     v6 = make Race.Racing()
     store v5, v6
-    v7 = const 0
-    v8 = const 1000000
-    v9 = make Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Sleep(v7, v8)
-    v10 = const 0
-    v11 = const 2000000
-    v12 = make Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Sleep(v10, v11)
-    v13 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Any(v9, v12)
-    v14 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Wait(v13)
-    return v14
+    v7 = const 1000000
+    v8 = make Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Sleep(v7)
+    v9 = const 2000000
+    v10 = make Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Sleep(v9)
+    v11 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Any(v8, v10)
+    v12 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Wait(v11)
+    return v12
 b6():
     unreachable
 b7():
     unreachable
 b8():
-    v16 = const 8
-    v17 = elemaddr inbounds v1, byte, v16
-    v18 = const 0
-    v19 = elemaddr inbounds v17, byte, v18
-    v20 = load v19 : Raced_tag
-    switch v20 { First => b9, Second => b10 }
+    v14 = const 8
+    v15 = elemaddr inbounds v1, byte, v14
+    v16 = const 0
+    v17 = elemaddr inbounds v15, byte, v16
+    v18 = load v17 : Raced_tag
+    switch v18 { First => b9, Second => b10 }
 b9():
-    v21 = const 8
-    v22 = elemaddr inbounds v19, byte, v21
-    v23 = const 40
-    v24 = elemaddr inbounds v19, byte, v23
-    v25 = load v24 : Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr
-    v26 = const 0
-    v27 = elemaddr inbounds v22, byte, v26
-    v28 = load v27 : Result_Stopped_Error_i32
-    switch v28 { Ok => b11, Error => b12 }
+    v19 = const 8
+    v20 = elemaddr inbounds v17, byte, v19
+    v21 = const 40
+    v22 = elemaddr inbounds v17, byte, v21
+    v23 = load v22 : Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr
+    v24 = const 0
+    v25 = elemaddr inbounds v20, byte, v24
+    v26 = load v25 : Result_Stopped_Error_i32
+    switch v26 { Ok => b11, Error => b12 }
 b10():
-    v38 = const 8
-    v39 = elemaddr inbounds v19, byte, v38
-    v40 = const 40
-    v41 = elemaddr inbounds v19, byte, v40
-    v42 = load v41 : Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr
-    v43 = const 0
-    v44 = elemaddr inbounds v39, byte, v43
-    v45 = load v44 : Result_Stopped_Error_i32
-    switch v45 { Ok => b14, Error => b15 }
+    v36 = const 8
+    v37 = elemaddr inbounds v17, byte, v36
+    v38 = const 40
+    v39 = elemaddr inbounds v17, byte, v38
+    v40 = load v39 : Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr
+    v41 = const 0
+    v42 = elemaddr inbounds v37, byte, v41
+    v43 = load v42 : Result_Stopped_Error_i32
+    switch v43 { Ok => b14, Error => b15 }
 b11():
-    v30 = string s8
+    v28 = string s8
+    v29 = callsymbol puts(v28)
+    jump b13()
+b12(v27: Stopped_Error_i32):
+    v30 = string s9
     v31 = callsymbol puts(v30)
     jump b13()
-b12(v29: Stopped_Error_i32):
-    v32 = string s9
-    v33 = callsymbol puts(v32)
-    jump b13()
 b13():
-    v34 = fieldaddr v0, TaskCell_1, 0
-    v35 = make Race.AfterShort()
-    store v34, v35
-    v36 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Resume(v25)
-    v37 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Wait(v36)
-    return v37
+    v32 = fieldaddr v0, TaskCell_1, 0
+    v33 = make Race.AfterShort()
+    store v32, v33
+    v34 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Resume(v23)
+    v35 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Wait(v34)
+    return v35
 b14():
-    v47 = string s10
+    v45 = string s10
+    v46 = callsymbol puts(v45)
+    jump b16()
+b15(v44: Stopped_Error_i32):
+    v47 = string s11
     v48 = callsymbol puts(v47)
     jump b16()
-b15(v46: Stopped_Error_i32):
-    v49 = string s11
-    v50 = callsymbol puts(v49)
-    jump b16()
 b16():
-    v51 = fieldaddr v0, TaskCell_1, 0
-    v52 = make Race.AfterLong()
-    store v51, v52
-    v53 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Resume(v42)
-    v54 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Wait(v53)
-    return v54
+    v49 = fieldaddr v0, TaskCell_1, 0
+    v50 = make Race.AfterLong()
+    store v49, v50
+    v51 = make Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Resume(v40)
+    v52 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Wait(v51)
+    return v52
 b17():
     unreachable
 b18():
-    v56 = const 8
-    v57 = elemaddr inbounds v1, byte, v56
+    v54 = const 8
+    v55 = elemaddr inbounds v1, byte, v54
+    v56 = const 0
+    v57 = elemaddr inbounds v55, byte, v56
     v58 = const 0
     v59 = elemaddr inbounds v57, byte, v58
-    v60 = const 0
-    v61 = elemaddr inbounds v59, byte, v60
-    v62 = load v61 : Result_Stopped_Error_i32
-    switch v62 { Ok => b19, Error => b20 }
+    v60 = load v59 : Result_Stopped_Error_i32
+    switch v60 { Ok => b19, Error => b20 }
 b19():
-    v64 = string s12
+    v62 = string s12
+    v63 = callsymbol puts(v62)
+    jump b21()
+b20(v61: Stopped_Error_i32):
+    v64 = string s13
     v65 = callsymbol puts(v64)
     jump b21()
-b20(v63: Stopped_Error_i32):
-    v66 = string s13
-    v67 = callsymbol puts(v66)
-    jump b21()
 b21():
-    v68 = fieldaddr v0, TaskCell_1, 1
-    v69 = const 1
-    store v68, v69
-    v70 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Done()
-    return v70
+    v66 = fieldaddr v0, TaskCell_1, 1
+    v67 = const 1
+    store v66, v67
+    v68 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Done()
+    return v68
 b22():
     unreachable
 b23():
-    v72 = const 8
-    v73 = elemaddr inbounds v1, byte, v72
+    v70 = const 8
+    v71 = elemaddr inbounds v1, byte, v70
+    v72 = const 0
+    v73 = elemaddr inbounds v71, byte, v72
     v74 = const 0
     v75 = elemaddr inbounds v73, byte, v74
-    v76 = const 0
-    v77 = elemaddr inbounds v75, byte, v76
-    v78 = load v77 : Result_Stopped_Error_i32
-    switch v78 { Ok => b24, Error => b25 }
+    v76 = load v75 : Result_Stopped_Error_i32
+    switch v76 { Ok => b24, Error => b25 }
 b24():
-    v80 = string s14
+    v78 = string s14
+    v79 = callsymbol puts(v78)
+    jump b26()
+b25(v77: Stopped_Error_i32):
+    v80 = string s15
     v81 = callsymbol puts(v80)
     jump b26()
-b25(v79: Stopped_Error_i32):
-    v82 = string s15
-    v83 = callsymbol puts(v82)
-    jump b26()
 b26():
-    v84 = fieldaddr v0, TaskCell_1, 1
-    v85 = const 2
-    store v84, v85
-    v86 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr.Done()
-    return v86
+    v82 = fieldaddr v0, TaskCell_1, 1
+    v83 = const 2
+    store v82, v83
+    v84 = make Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr.Done()
+    return v84
 }
 
-function std_ddriver_dreap_d13(v0: ptr nonnull, v1: ptr nonnull, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) -> (ptr, Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
-b0(v0: ptr, v1: ptr, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code):
+function std_ddriver_dreap_d13(v0: ptr nonnull, v1: ptr nonnull, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) -> (ptr, Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) {
+b0(v0: ptr, v1: ptr, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code):
     v3 = call std_dworkers_dreap_d22(v0, v1, v2)
     switch v3 { Ok => b1, Error => b2 }
 b1():
     v5 = fieldaddr v0, TaskCell_1, 2
-    v6 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Ok()
+    v6 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Ok()
     return v1, v6
-b2(v4: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code):
-    v7 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Error(v4)
+b2(v4: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code):
+    v7 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Error(v4)
     return v1, v7
 }
 
@@ -591,14 +587,14 @@ b0(v0: ptr):
     return
 }
 
-function std_dworkers_dfinish_d16(v0: ptr nonnull) -> (Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) total {
+function std_dworkers_dfinish_d16(v0: ptr nonnull) -> (Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) total {
 b0(v0: ptr):
-    v1 = make Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Ended()
+    v1 = make Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Ended()
     return v1
 }
 
-function std_dworkers_dsubmit(v0: i8, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: ptr nonnull deref 80) -> (i8) total {
-b0(v0: i8, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: ptr):
+function std_dworkers_dsubmit(v0: i8, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v2: ptr nonnull deref 80) -> (i8) total {
+b0(v0: i8, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v2: ptr):
     v4 = make Result_tag.Error()
     store v2, v4
     v5 = const 8
@@ -607,8 +603,8 @@ b0(v0: i8, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr
     return v0
 }
 
-function std_dworkers_dpark_d18(v0: ptr nonnull, v1: ptr nonnull, v2: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v3: code) -> (Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
-b0(v0: ptr, v1: ptr, v2: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v3: code):
+function std_dworkers_dpark_d18(v0: ptr nonnull, v1: ptr nonnull, v2: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v3: code) -> (Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) {
+b0(v0: ptr, v1: ptr, v2: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v3: code):
     v4 = code std_dworkers_dpark_dlambda_d0
     v6 = sizeof thread
     v7 = callsymbol malloc(v6)
@@ -633,47 +629,47 @@ b2():
     callsymbol free(v7)
     jump b4()
 b3():
-    v18 = make Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Ok(v7)
+    v18 = make Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Ok(v7)
     jump b5(v18)
 b4():
-    v19 = make Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Error(v1, v2, v3)
+    v19 = make Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Error(v1, v2, v3)
     jump b5(v19)
-b5(v5: Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code):
+b5(v5: Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code):
     switch v5 { Ok => b6, Error => b7 }
 b6(v20: ptr):
-    v24 = make Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Started(v20)
+    v24 = make Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Started(v20)
     return v24
-b7(v21: ptr, v22: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v23: code):
-    v25 = make Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Unstarted(v21, v22, v23)
+b7(v21: ptr, v22: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v23: code):
+    v25 = make Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Unstarted(v21, v22, v23)
     return v25
 }
 
-function std_dworkers_dreap_d19(v0: ptr nonnull, v1: ptr nonnull, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) -> (Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
-b0(v0: ptr, v1: ptr, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code):
+function std_dworkers_dreap_d19(v0: ptr nonnull, v1: ptr nonnull, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) -> (Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) {
+b0(v0: ptr, v1: ptr, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code):
     switch v2 { Started => b1, Unstarted => b2, Ended => b3 }
 b1(v3: ptr):
     v7 = load v3 : i64
     threadjoin v7
     callsymbol free(v3)
-    v8 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Ok()
+    v8 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Ok()
     return v8
-b2(v4: ptr, v5: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v6: code):
+b2(v4: ptr, v5: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v6: code):
     v9 = const 1
     callsymbol exit(v9)
     unreachable
 b3():
-    v10 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Ok()
+    v10 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Ok()
     return v10
 }
 
-function std_dworkers_dfinish_d20(v0: ptr nonnull) -> (Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) total {
+function std_dworkers_dfinish_d20(v0: ptr nonnull) -> (Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) total {
 b0(v0: ptr):
-    v1 = make Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Ended()
+    v1 = make Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Ended()
     return v1
 }
 
-function std_dworkers_dpark_d21(v0: ptr nonnull, v1: ptr nonnull, v2: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v3: code) -> (Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
-b0(v0: ptr, v1: ptr, v2: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v3: code):
+function std_dworkers_dpark_d21(v0: ptr nonnull, v1: ptr nonnull, v2: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v3: code) -> (Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) {
+b0(v0: ptr, v1: ptr, v2: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v3: code):
     v4 = code std_dworkers_dpark_dlambda_d1
     v6 = sizeof thread
     v7 = callsymbol malloc(v6)
@@ -698,36 +694,36 @@ b2():
     callsymbol free(v7)
     jump b4()
 b3():
-    v18 = make Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Ok(v7)
+    v18 = make Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Ok(v7)
     jump b5(v18)
 b4():
-    v19 = make Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Error(v1, v2, v3)
+    v19 = make Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Error(v1, v2, v3)
     jump b5(v19)
-b5(v5: Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code):
+b5(v5: Result_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code):
     switch v5 { Ok => b6, Error => b7 }
 b6(v20: ptr):
-    v24 = make Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Started(v20)
+    v24 = make Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Started(v20)
     return v24
-b7(v21: ptr, v22: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v23: code):
-    v25 = make Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Unstarted(v21, v22, v23)
+b7(v21: ptr, v22: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v23: code):
+    v25 = make Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Unstarted(v21, v22, v23)
     return v25
 }
 
-function std_dworkers_dreap_d22(v0: ptr nonnull, v1: ptr nonnull, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) -> (Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
-b0(v0: ptr, v1: ptr, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code):
+function std_dworkers_dreap_d22(v0: ptr nonnull, v1: ptr nonnull, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) -> (Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code) {
+b0(v0: ptr, v1: ptr, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code):
     switch v2 { Started => b1, Unstarted => b2, Ended => b3 }
 b1(v3: ptr):
     v7 = load v3 : i64
     threadjoin v7
     callsymbol free(v3)
-    v8 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Ok()
+    v8 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Ok()
     return v8
-b2(v4: ptr, v5: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v6: code):
+b2(v4: ptr, v5: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v6: code):
     v9 = const 1
     callsymbol exit(v9)
     unreachable
 b3():
-    v10 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code.Ok()
+    v10 = make Result_Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_code.Ok()
     return v10
 }
 
@@ -739,23 +735,23 @@ b0(v0: ptr):
     v4 = fieldaddr v3, Job, 0
     v5 = load v4 : ptr
     v6 = fieldaddr v3, Job, 1
-    v7 = load v6 : Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr
+    v7 = load v6 : Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr
     v8 = fieldaddr v3, Job, 2
     v9 = load v8 : code
-    callcode v2(v5, v7, v9) : (ptr, Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, code) -> ()
+    callcode v2(v5, v7, v9) : (ptr, Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, code) -> ()
     return
 }
 
-function std_dworkers_dpark_dlambda_d0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> () {
-b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code):
+function std_dworkers_dpark_dlambda_d0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v2: code) -> () {
+b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v2: code):
     call std_dworkers_dwork_d23(v0, v1, v2)
     return
 }
 
-function std_dworkers_dwork_d23(v0: ptr nonnull, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> () {
-b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code):
+function std_dworkers_dwork_d23(v0: ptr nonnull, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v2: code) -> () {
+b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v2: code):
     jump b1(v1)
-b1(v3: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
+b1(v3: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr):
     v4 = slot Reply_held
     call std_dinline_dperform(v3, v4)
     v5 = slot Wake_held
@@ -765,26 +761,26 @@ b1(v3: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32
     v8 = elemaddr inbounds v5, byte, v7
     v9 = sizeof Reply_held
     v10 = callsymbol memcpy(v8, v4, v9)
-    v11 = callcode v2(v0, v5) : (ptr, ptr) -> (Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr)
+    v11 = callcode v2(v0, v5) : (ptr, ptr) -> (Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr)
     switch v11 { Done => b2, Wait => b3 }
 b2():
     v13 = fieldaddr v0, TaskCell, 2
     call std_ddriver_dwake__event(v13)
     return
-b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
+b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr):
     jump b1(v12)
 }
 
-function std_dworkers_dpark_dlambda_d1(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> () {
-b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code):
+function std_dworkers_dpark_dlambda_d1(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v2: code) -> () {
+b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v2: code):
     call std_dworkers_dwork_d24(v0, v1, v2)
     return
 }
 
-function std_dworkers_dwork_d24(v0: ptr nonnull, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> () {
-b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code):
+function std_dworkers_dwork_d24(v0: ptr nonnull, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v2: code) -> () {
+b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v2: code):
     jump b1(v1)
-b1(v3: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
+b1(v3: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr):
     v4 = slot Reply_held
     call std_dinline_dperform(v3, v4)
     v5 = slot Wake_held
@@ -794,20 +790,20 @@ b1(v3: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32
     v8 = elemaddr inbounds v5, byte, v7
     v9 = sizeof Reply_held
     v10 = callsymbol memcpy(v8, v4, v9)
-    v11 = callcode v2(v0, v5) : (ptr, ptr) -> (Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr)
+    v11 = callcode v2(v0, v5) : (ptr, ptr) -> (Step_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr)
     switch v11 { Done => b2, Wait => b3 }
 b2():
     v13 = fieldaddr v0, TaskCell_1, 2
     call std_ddriver_dwake__event(v13)
     return
-b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
+b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr):
     jump b1(v12)
 }
 
-function std_dinline_dperform(v0: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v1: ptr nonnull deref 72) -> () {
-b0(v0: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v1: ptr):
+function std_dinline_dperform(v0: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v1: ptr nonnull deref 72) -> () {
+b0(v0: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v1: ptr):
     switch v0 { One => b1, Any => b2, Resume => b3, Cancel => b4 }
-b1(v2: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
+b1(v2: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr):
     v7 = slot Answer_held
     call std_dinline_dperform__leaf(v2, v7)
     v8 = slot Reply_held
@@ -818,7 +814,7 @@ b1(v2: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
     v13 = sizeof Reply_held
     v14 = callsymbol memcpy(v1, v8, v13)
     return
-b2(v3: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v4: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
+b2(v3: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v4: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr):
     v15 = slot Answer_held
     call std_dinline_dperform__leaf(v3, v15)
     v16 = call std_dinline_dlater(v4)
@@ -840,7 +836,7 @@ b2(v3: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v4: Leaf_i32_ptr_i64_i32_pt
     v30 = sizeof Reply_held
     v31 = callsymbol memcpy(v1, v25, v30)
     return
-b3(v5: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
+b3(v5: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr):
     v32 = call std_dinline_dkept(v5)
     v33 = slot Answer_held
     call std_dinline_dperform__leaf(v32, v33)
@@ -852,7 +848,7 @@ b3(v5: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
     v39 = sizeof Reply_held
     v40 = callsymbol memcpy(v1, v34, v39)
     return
-b4(v6: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
+b4(v6: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr):
     v41 = call std_dinline_dkept(v6)
     v42 = slot Answer_held
     call std_ddriver_dcancelled(v41, v42)
@@ -866,139 +862,64 @@ b4(v6: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
     return
 }
 
-function std_dinline_dperform__leaf(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v1: ptr nonnull deref 32) -> () {
-b0(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v1: ptr):
+function std_dinline_dperform__leaf(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v1: ptr nonnull deref 32) -> () {
+b0(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v1: ptr):
     switch v0 { Read => b1, Write => b2, Accept => b3, Sleep => b4, Notify => b5, Pause => b6 }
 b1(v2: i32, v3: ptr, v4: i64):
-    v12 = const i32 4294967295
-    v13 = call std_dsystem_dwait__readable(v2, v12)
-    v14 = call std_dsystem_dread__bytes(v2, v3, v4)
-    v15 = call std_dinline_dfailed_d32(v14)
-    v16 = slot Answer_held
-    v17 = const 0
-    v18 = elemaddr inbounds v16, byte, v17
-    store v18, v15
-    v19 = sizeof Answer_held
-    v20 = callsymbol memcpy(v1, v16, v19)
+    v11 = const i32 4294967295
+    v12 = call std_dsystem_dwait__readable(v2, v11)
+    v13 = call std_dsystem_dread__bytes(v2, v3, v4)
+    v14 = call std_dinline_dfailed_d32(v13)
+    v15 = slot Answer_held
+    v16 = const 0
+    v17 = elemaddr inbounds v15, byte, v16
+    store v17, v14
+    v18 = sizeof Answer_held
+    v19 = callsymbol memcpy(v1, v15, v18)
     return
 b2(v5: i32, v6: ptr, v7: i64):
-    v21 = const i32 4294967295
-    v22 = call std_dsystem_dwait__writable(v5, v21)
-    v23 = call std_dsystem_dwrite__bytes(v5, v6, v7)
-    v24 = call std_dinline_dfailed_d35(v23)
-    v25 = slot Answer_held
-    v26 = const 0
-    v27 = elemaddr inbounds v25, byte, v26
-    store v27, v24
-    v28 = sizeof Answer_held
-    v29 = callsymbol memcpy(v1, v25, v28)
+    v20 = const i32 4294967295
+    v21 = call std_dsystem_dwait__writable(v5, v20)
+    v22 = call std_dsystem_dwrite__bytes(v5, v6, v7)
+    v23 = call std_dinline_dfailed_d35(v22)
+    v24 = slot Answer_held
+    v25 = const 0
+    v26 = elemaddr inbounds v24, byte, v25
+    store v26, v23
+    v27 = sizeof Answer_held
+    v28 = callsymbol memcpy(v1, v24, v27)
     return
 b3(v8: i32):
-    v30 = const i32 4294967295
-    v31 = call std_dsystem_dwait__readable(v8, v30)
-    v32 = call std_dsystem_daccept__connection(v8)
-    v33 = call std_dinline_dfailed_d37(v32)
-    v34 = slot Answer_held
-    v35 = const 0
-    v36 = elemaddr inbounds v34, byte, v35
-    store v36, v33
-    v37 = sizeof Answer_held
-    v38 = callsymbol memcpy(v1, v34, v37)
+    v29 = const i32 4294967295
+    v30 = call std_dsystem_dwait__readable(v8, v29)
+    v31 = call std_dsystem_daccept__connection(v8)
+    v32 = call std_dinline_dfailed_d37(v31)
+    v33 = slot Answer_held
+    v34 = const 0
+    v35 = elemaddr inbounds v33, byte, v34
+    store v35, v32
+    v36 = sizeof Answer_held
+    v37 = callsymbol memcpy(v1, v33, v36)
     return
-b4(v9: i64, v10: i64):
-    v39 = call std_dsystem_dsleep(v9, v10)
-    switch v39 { Ok => b7, Error => b8 }
-b5(v11: ptr):
-    v56 = call std_ddriver_dwait__event(v11)
-    v57 = slot Answer_held
-    v58 = const 0
-    v59 = elemaddr inbounds v57, byte, v58
-    store v59, v56
-    v60 = sizeof Answer_held
-    v61 = callsymbol memcpy(v1, v57, v60)
+b4(v9: i64):
+    v38 = call std_dsystem_dsleep(v9)
+    switch v38 { Ok => b7, Error => b8 }
+b5(v10: ptr):
+    v54 = call std_ddriver_dwait__event(v10)
+    v55 = slot Answer_held
+    v56 = const 0
+    v57 = elemaddr inbounds v55, byte, v56
+    store v57, v54
+    v58 = sizeof Answer_held
+    v59 = callsymbol memcpy(v1, v55, v58)
     return
 b6():
-    v62 = slot Answer_held
-    v63 = sizeof Answer_held
-    v64 = callsymbol memcpy(v1, v62, v63)
+    v60 = slot Answer_held
+    v61 = sizeof Answer_held
+    v62 = callsymbol memcpy(v1, v60, v61)
     return
 b7():
-    v43 = make Result_Stopped_Error_i32.Ok()
-    v44 = slot Answer_held
-    v45 = const 0
-    v46 = elemaddr inbounds v44, byte, v45
-    store v46, v43
-    v47 = sizeof Answer_held
-    v48 = callsymbol memcpy(v1, v44, v47)
-    return
-b8(v40: Error_i32, v41: i64, v42: i64):
-    v49 = make Stopped_Error_i32.Failed(v40)
-    v50 = make Result_Stopped_Error_i32.Error(v49)
-    v51 = slot Answer_held
-    v52 = const 0
-    v53 = elemaddr inbounds v51, byte, v52
-    store v53, v50
-    v54 = sizeof Answer_held
-    v55 = callsymbol memcpy(v1, v51, v54)
-    return
-}
-
-function std_dinline_dlater(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr) -> (Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr) total {
-b0(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
-    return v0
-}
-
-function std_dinline_dkept(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr) -> (Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr) total {
-b0(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
-    return v0
-}
-
-function std_ddriver_dcancelled(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v1: ptr nonnull deref 32) -> () total {
-b0(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v1: ptr):
-    switch v0 { Read => b1, Write => b2, Accept => b3, Sleep => b4, Notify => b5, Pause => b6 }
-b1(v2: i32, v3: ptr, v4: i64):
-    v12 = make Stopped_Error_i32.Cancelled()
-    v13 = make Result_i64_Stopped_Error_i32.Error(v12)
-    v14 = slot Answer_held
-    v15 = const 0
-    v16 = elemaddr inbounds v14, byte, v15
-    store v16, v13
-    v17 = sizeof Answer_held
-    v18 = callsymbol memcpy(v1, v14, v17)
-    return
-b2(v5: i32, v6: ptr, v7: i64):
-    v19 = make Stopped_Error_i32.Cancelled()
-    v20 = make Result_i64_Stopped_Error_i32.Error(v19)
-    v21 = slot Answer_held
-    v22 = const 0
-    v23 = elemaddr inbounds v21, byte, v22
-    store v23, v20
-    v24 = sizeof Answer_held
-    v25 = callsymbol memcpy(v1, v21, v24)
-    return
-b3(v8: i32):
-    v26 = make Stopped_Error_i32.Cancelled()
-    v27 = make Result_i32_i32_i16_Stopped_Error_i32.Error(v26)
-    v28 = slot Answer_held
-    v29 = const 0
-    v30 = elemaddr inbounds v28, byte, v29
-    store v30, v27
-    v31 = sizeof Answer_held
-    v32 = callsymbol memcpy(v1, v28, v31)
-    return
-b4(v9: i64, v10: i64):
-    v33 = make Stopped_Error_i32.Cancelled()
-    v34 = make Result_Stopped_Error_i32.Error(v33)
-    v35 = slot Answer_held
-    v36 = const 0
-    v37 = elemaddr inbounds v35, byte, v36
-    store v37, v34
-    v38 = sizeof Answer_held
-    v39 = callsymbol memcpy(v1, v35, v38)
-    return
-b5(v11: ptr):
-    v40 = make Stopped_Error_i32.Cancelled()
-    v41 = make Result_Stopped_Error_i32.Error(v40)
+    v41 = make Result_Stopped_Error_i32.Ok()
     v42 = slot Answer_held
     v43 = const 0
     v44 = elemaddr inbounds v42, byte, v43
@@ -1006,10 +927,85 @@ b5(v11: ptr):
     v45 = sizeof Answer_held
     v46 = callsymbol memcpy(v1, v42, v45)
     return
+b8(v39: Error_i32, v40: i64):
+    v47 = make Stopped_Error_i32.Failed(v39)
+    v48 = make Result_Stopped_Error_i32.Error(v47)
+    v49 = slot Answer_held
+    v50 = const 0
+    v51 = elemaddr inbounds v49, byte, v50
+    store v51, v48
+    v52 = sizeof Answer_held
+    v53 = callsymbol memcpy(v1, v49, v52)
+    return
+}
+
+function std_dinline_dlater(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr) -> (Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr) total {
+b0(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr):
+    return v0
+}
+
+function std_dinline_dkept(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr) -> (Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr) total {
+b0(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr):
+    return v0
+}
+
+function std_ddriver_dcancelled(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v1: ptr nonnull deref 32) -> () total {
+b0(v0: Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, v1: ptr):
+    switch v0 { Read => b1, Write => b2, Accept => b3, Sleep => b4, Notify => b5, Pause => b6 }
+b1(v2: i32, v3: ptr, v4: i64):
+    v11 = make Stopped_Error_i32.Cancelled()
+    v12 = make Result_i64_Stopped_Error_i32.Error(v11)
+    v13 = slot Answer_held
+    v14 = const 0
+    v15 = elemaddr inbounds v13, byte, v14
+    store v15, v12
+    v16 = sizeof Answer_held
+    v17 = callsymbol memcpy(v1, v13, v16)
+    return
+b2(v5: i32, v6: ptr, v7: i64):
+    v18 = make Stopped_Error_i32.Cancelled()
+    v19 = make Result_i64_Stopped_Error_i32.Error(v18)
+    v20 = slot Answer_held
+    v21 = const 0
+    v22 = elemaddr inbounds v20, byte, v21
+    store v22, v19
+    v23 = sizeof Answer_held
+    v24 = callsymbol memcpy(v1, v20, v23)
+    return
+b3(v8: i32):
+    v25 = make Stopped_Error_i32.Cancelled()
+    v26 = make Result_i32_i32_i16_Stopped_Error_i32.Error(v25)
+    v27 = slot Answer_held
+    v28 = const 0
+    v29 = elemaddr inbounds v27, byte, v28
+    store v29, v26
+    v30 = sizeof Answer_held
+    v31 = callsymbol memcpy(v1, v27, v30)
+    return
+b4(v9: i64):
+    v32 = make Stopped_Error_i32.Cancelled()
+    v33 = make Result_Stopped_Error_i32.Error(v32)
+    v34 = slot Answer_held
+    v35 = const 0
+    v36 = elemaddr inbounds v34, byte, v35
+    store v36, v33
+    v37 = sizeof Answer_held
+    v38 = callsymbol memcpy(v1, v34, v37)
+    return
+b5(v10: ptr):
+    v39 = make Stopped_Error_i32.Cancelled()
+    v40 = make Result_Stopped_Error_i32.Error(v39)
+    v41 = slot Answer_held
+    v42 = const 0
+    v43 = elemaddr inbounds v41, byte, v42
+    store v43, v40
+    v44 = sizeof Answer_held
+    v45 = callsymbol memcpy(v1, v41, v44)
+    return
 b6():
-    v47 = slot Answer_held
-    v48 = sizeof Answer_held
-    v49 = callsymbol memcpy(v1, v47, v48)
+    v46 = slot Answer_held
+    v47 = sizeof Answer_held
+    v48 = callsymbol memcpy(v1, v46, v47)
     return
 }
 
@@ -1158,35 +1154,43 @@ b2(v4: Error_i32):
     return v7
 }
 
-function std_dsystem_dsleep(v0: i64, v1: i64) -> (Result_Error_i32_i64_i64) {
-b0(v0: i64, v1: i64):
-    v2 = slot Time
-    v3 = fieldaddr v2, Time, 0
-    store v3, v0
-    v4 = fieldaddr v2, Time, 1
+function std_dsystem_dsleep(v0: i64) -> (Result_Error_i32_i64) {
+b0(v0: i64):
+    v1, v2 = call std_dsystem_dtime__of(v0)
+    v3 = slot Time
+    v4 = fieldaddr v3, Time, 0
     store v4, v1
-    v5 = const 0
+    v5 = fieldaddr v3, Time, 1
+    store v5, v2
     v6 = const 0
-    v7 = slot Time
-    v8 = fieldaddr v7, Time, 0
-    store v8, v5
-    v9 = fieldaddr v7, Time, 1
+    v7 = const 0
+    v8 = slot Time
+    v9 = fieldaddr v8, Time, 0
     store v9, v6
-    v10 = callsymbol nanosleep(v2, v7)
-    v11 = const i32 0
-    v12 = compare eq i32 v10, v11 : Dec
-    switch v12 { Yes => b1, No => b2 }
+    v10 = fieldaddr v8, Time, 1
+    store v10, v7
+    v11 = callsymbol nanosleep(v3, v8)
+    v12 = const i32 0
+    v13 = compare eq i32 v11, v12 : Dec
+    switch v13 { Yes => b1, No => b2 }
 b1():
-    v13 = make Result_Error_i32_i64_i64.Ok()
-    return v13
+    v14 = make Result_Error_i32_i64.Ok()
+    return v14
 b2():
-    v14 = call std_dsystem_dlast__os__error()
-    v15 = fieldaddr v7, Time, 0
-    v16 = load v15 : i64
-    v17 = fieldaddr v7, Time, 1
-    v18 = load v17 : i64
-    v19 = make Result_Error_i32_i64_i64.Error(v14, v16, v18)
-    return v19
+    v15 = call std_dsystem_dlast__os__error()
+    v16 = fieldaddr v8, Time, 0
+    v17 = load v16 : i64
+    v18 = fieldaddr v8, Time, 1
+    v19 = load v18 : i64
+    v20 = call std_dsystem_dnanoseconds__of(v17, v19)
+    switch v20 { None => b3, Some => b4 }
+b3():
+    jump b5(v0)
+b4(v21: i64):
+    jump b5(v21)
+b5(v22: i64):
+    v23 = make Result_Error_i32_i64.Error(v15, v22)
+    return v23
 }
 
 function std_ddriver_dwait__event(v0: ptr nonnull) -> (Result_Stopped_Error_i32) {
@@ -1259,6 +1263,80 @@ b2():
     v7 = callsymbol close(v0)
     v8 = make Result_i32_Error_i32.Error(v6)
     return v8
+}
+
+function std_dsystem_dtime__of(v0: i64) -> (i64, i64) total {
+b0(v0: i64):
+    v1 = const 1000000000
+    v2 = int udiv i64 v0, v1
+    v3 = convert i64 to i64 v2
+    v4 = const 1000000000
+    v5 = int urem i64 v0, v4
+    v6 = convert i64 to i64 v5
+    return v3, v6
+}
+
+function std_dsystem_dnanoseconds__of(v0: i64, v1: i64) -> (Option_i64) total {
+b0(v0: i64, v1: i64):
+    v2 = convert checked signed i64 to i64 v0 : u64_checked
+    switch v2 { value => b1, overflow => b2 }
+b1(v3: i64):
+    v5 = make Option_i64.Some(v3)
+    jump b3(v5)
+b2():
+    v6 = make Option_i64.None()
+    jump b3(v6)
+b3(v4: Option_i64):
+    switch v4 { None => b4, Some => b5 }
+b4():
+    v8 = make Option_i64.None()
+    return v8
+b5(v7: i64):
+    v9 = const 1000000000
+    v10 = checked mul i64 v7, v9 : u64_checked
+    switch v10 { value => b6, overflow => b7 }
+b6(v11: i64):
+    v13 = make Result_i64.Ok(v11)
+    jump b8(v13)
+b7():
+    v14 = make Result_i64.Error()
+    jump b8(v14)
+b8(v12: Result_i64):
+    switch v12 { Ok => b9, Error => b10 }
+b9(v15: i64):
+    v16 = convert checked signed i64 to i64 v1 : u64_checked
+    switch v16 { value => b11, overflow => b12 }
+b10():
+    v31 = make Option_i64.None()
+    return v31
+b11(v17: i64):
+    v19 = make Option_i64.Some(v17)
+    jump b13(v19)
+b12():
+    v20 = make Option_i64.None()
+    jump b13(v20)
+b13(v18: Option_i64):
+    switch v18 { None => b14, Some => b15 }
+b14():
+    v22 = make Option_i64.None()
+    return v22
+b15(v21: i64):
+    v23 = checked add i64 v15, v21 : u64_checked
+    switch v23 { value => b16, overflow => b17 }
+b16(v24: i64):
+    v26 = make Result_i64.Ok(v24)
+    jump b18(v26)
+b17():
+    v27 = make Result_i64.Error()
+    jump b18(v27)
+b18(v25: Result_i64):
+    switch v25 { Ok => b19, Error => b20 }
+b19(v28: i64):
+    v29 = make Option_i64.Some(v28)
+    return v29
+b20():
+    v30 = make Option_i64.None()
+    return v30
 }
 
 function std_dsystem_derror__of(v0: i32) -> (Error_i32) total {

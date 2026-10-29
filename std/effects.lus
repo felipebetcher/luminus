@@ -33,7 +33,6 @@ pub Event = 0 type {
     pub Read(descriptor: i32, bytes: List(u8)),
     pub Wrote(descriptor: i32, bytes: List(u8)),
     pub Put(text: Str),
-    pub Slept(seconds: i64, nanoseconds: i64),
     pub Spawned,
     pub Joined(did: List(Self)),
 };

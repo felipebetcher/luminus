@@ -21,7 +21,7 @@
 memory = std.memory;
 driver = std.driver;
 
-short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+short: Duration = 1000000;
 
 // The largest cell of the buffer, after a sleep.
 // `long` says that the items are as many as the cells (lang.md 2.10).
