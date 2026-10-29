@@ -105,3 +105,14 @@ fn primaries() {
         "a = Type;\nb = _;\nc = self;\nd = Self;\ne = \"text\";\nf = 12;\ng = name;\n",
     );
 }
+
+#[test]
+fn await_after_a_postfix_expression() {
+    // `.await` stands where a projection does: `f().await.x` is the field
+    // `x` of the reply, and `.await` follows a constructor too (`lang.md`
+    // 2.5).
+    snap(
+        "await",
+        "a = async function () -> u64 {\n    x = f().await.x;\n    .One(answer = got) = .One(leaf = l).await;\n    x\n};\n",
+    );
+}

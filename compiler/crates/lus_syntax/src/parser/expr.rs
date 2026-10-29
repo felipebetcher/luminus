@@ -200,8 +200,9 @@ impl Parser<'_> {
         })
     }
 
-    /// A primary and every `( args )`, `. name`, `. deref`, `. ref` and
-    /// `[ index ]` after it. No postfix follows a primary that ends in `}`, so that a `.` after a
+    /// A primary and every `( args )`, `. name`, `. deref`, `. ref`, `. await`
+    /// and `[ index ]` after it: `e.await` stands where a projection does, so
+    /// `f().await.x` reads in the order it runs (`lang.md` 2.5). No postfix follows a primary that ends in `}`, so that a `.` after a
     /// block starts what comes next.
     fn operand(&mut self) -> Parsed<ExprId> {
         let mut expr = self.primary()?;
@@ -232,6 +233,12 @@ impl Parser<'_> {
                     let end = self.bump().span;
                     let span = self.builder.expr_span(expr).join(end);
                     expr = self.builder.add_expr(Expr::Deref(expr), span);
+                }
+                TokenKind::Dot if self.peek_ahead(1) == TokenKind::KwAwait => {
+                    self.bump();
+                    let end = self.bump().span;
+                    let span = self.builder.expr_span(expr).join(end);
+                    expr = self.builder.add_expr(Expr::Await(expr), span);
                 }
                 TokenKind::Dot if self.peek_ahead(1) == TokenKind::KwRef => {
                     self.bump();
@@ -317,12 +324,6 @@ impl Parser<'_> {
             TokenKind::KwMatch => self.match_expr(),
             TokenKind::KwLoop => self.loop_expr(),
             TokenKind::KwAsync => self.async_function(),
-            TokenKind::KwAwait => self.nested(|parser| {
-                let start = parser.bump().span;
-                let inner = parser.operand()?;
-                let span = start.join(parser.builder.expr_span(inner));
-                Ok(parser.builder.add_expr(Expr::Await(inner), span))
-            }),
             _ => Err(self.syntax_error(&[AN_EXPRESSION])),
         }
     }

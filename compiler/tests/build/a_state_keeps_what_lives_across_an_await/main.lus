@@ -17,12 +17,12 @@ short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
 
 keeps = async function (count: u64) -> u64 {
     half = count / 2;
-    .One(answer = .Sleep(result = slept)) = await .One(leaf = .Sleep(duration = short));
+    .One(answer = .Sleep(result = slept)) = .One(leaf = .Sleep(duration = short)).await;
     match slept {
         .Ok { puts(text = "slept once"); }
         .Error { puts(text = "the first sleep failed"); }
     };
-    .One(answer = .Sleep(result = again)) = await .One(leaf = .Sleep(duration = short));
+    .One(answer = .Sleep(result = again)) = .One(leaf = .Sleep(duration = short)).await;
     match again {
         .Ok { puts(text = "slept twice"); }
         .Error { puts(text = "the second sleep failed"); }
@@ -32,7 +32,7 @@ keeps = async function (count: u64) -> u64 {
 
 // The value it gives is its argument, and its type says so.
 echoes = async function (count: u64) -> (value: u64, same: Eq(value, count)) {
-    .One(answer = .Sleep(result = slept)) = await driver.sleep(duration = short);
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
     match slept {
         .Ok { puts(text = "slept before the echo"); }
         .Error { puts(text = "the sleep before the echo failed"); }

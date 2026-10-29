@@ -309,7 +309,7 @@ pub enum Expr {
     /// and is resumed (`lang.md` 2.5). It stands only as the value of a
     /// definition of the top level.
     Async(ExprId),
-    /// `await e`: where the innermost async body stops until `e` is answered.
+    /// `e.await`: where the innermost async body stops until `e` is answered.
     Await(ExprId),
     /// One part of what the checker makes of an async function: the value of
     /// a definition the parser writes beside the one of the program. The

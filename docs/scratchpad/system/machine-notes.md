@@ -5,7 +5,7 @@ differ from the ones before them (the `Machine` record, what is not done),
 they are what stands.
 
 Stage 2 of 7g. The compiler accepts `name = async function (...) -> R { ...
-await e ... }` and lowers it to a step of the type `StepOf` of
+e.await ... }` and lowers it to a step of the type `StepOf` of
 `std/driver.lus`. The program of `tasks_on_the_inline_driver`, rewritten
 with `async function` and `await`, checks in `lus_core` and `lus_kernel`,
 builds, and prints the six lines with exit 0. The stage is not killed.
@@ -47,7 +47,7 @@ and then elaborates as any definition. Nothing is a new core form;
 1. `name#plain` is the body as written, in a plain function over the
    driver's `Later` and `Block`, the parameters, a function `perform#`
    that answers a request, and what the driver gives (`thread`, `host`,
-   `root`, `may`). `pat = await e;` is a marker, then `(reply = reply#k)
+   `root`, `may`). `pat = e.await;` is a marker, then `(reply = reply#k)
    = perform#(want = e); pat = reply#k;`. This is "the body is checked as
    any body" of 2b, literally: a real definition, checked by the passes
    and the kernel.
@@ -203,13 +203,13 @@ pub Machine = * type {
   cells, one per await on a future (Zig's embedding, no overlap), cut at
   spawn and lent to each step. That changes `StepOf`, `spawn`, `inline`
   and `workers`. `Future` and `Pending` are not added, since nothing
-  would use them. `await driver.sleep(short)` is written here as `await
-  .One(leaf = .Sleep(duration = short))`, which is what a leaf of 2b is
+  would use them. `driver.sleep(short).await` is written here as
+  `.One(leaf = .Sleep(duration = short)).await`, which is what a leaf of 2b is
   once inlined.
 - **A request built by a call.** A call that makes a `Request` is an
   action (rule 6 of 1.3): it is bound in front of its statement, and the
   reply's type is `Reply(x)` of that opaque `x`. So `.One(answer = ...) =
-  await sleep(duration = short)`, with `sleep` a plain function, is
+  sleep(duration = short).await`, with `sleep` a plain function, is
   refused in the body itself: the pattern cannot refute `.Any`,
   `.Resume`, `.Cancel` (LUS2014). The same holds in a plain function
   that calls a performer. Leaves as async functions (2b) need the
@@ -239,16 +239,26 @@ pub Machine = * type {
 
 ## lang.md changes
 
-- **2.1, reserved words**: add `async` and `await`.
+- **2.1, reserved words**: add `async` and `await`. `await` stands after
+  a dot only, as `ref` and `deref` do.
   - Rationale (2.1): the words of Rust, Swift, JavaScript, Python, C#;
     2b, "the words, and what was rejected".
+  - Rationale (2.5), the postfix form: `e.await` has no precedence
+    question, `f().await.x` reads in the order it runs, where the prefix
+    `await f().x` means `await (f().x)` in JavaScript and Python, and a
+    chain needs no parentheses. Rejected: the prefix `await e`, familiar,
+    for that ambiguity; `await(e)`, a prefix with parentheses, which looks
+    like the application of something that is no term of the core.
 - **2.5, Functions**, after the bullet on `0 function` and `tracked
   function`, add:
   > `name = async function (binders) -> T { body }` is a definition of
   > the top level, and its value is a `Machine` of `driver.lus`: the
   > checker makes the states of the body, what it waits on in each, and
-  > its step. The body is checked as any body, with `await e` the reply
-  > to the request `e`, of type `Reply(e)`. An `await` stands as the
+  > its step. The body is checked as any body, with `e.await` the reply
+  > to the request `e`, of type `Reply(e)`, or the result of the future
+  > `e`. The form is `e.await`, after any postfix expression, where a
+  > projection or a constructor's fields stand; `await` is a reserved
+  > word, so no field is named `await`. An `await` stands as the
   > value of a statement, at the end of a block, or in a branch of a
   > `match` or the body of a `loop` that is one, in the body of an async
   > function, and nowhere else (LUS0005): not in the start value of a
@@ -364,15 +374,15 @@ pub sleep = function (Later: function (kept: 0 Leaf) -> 1 Type, duration: Durati
     -> (want: Request(Later), same: Eq(want, .One(leaf = .Sleep(duration)))) { ... };
 ```
 
-and `pause` the same. The lowering writes, for `await f(args)` with `f` no
+and `pause` the same. The lowering writes, for `f(args).await` with `f` no
 constructor: `asked#k: (want: Request(Later#), same: Eq(want, _)) = f(args);
 (want = want#k, same = same#k) = asked#k; .Refl = same#k;`, then hands up
 `want#k`. The written type fixes `Later`; the hole is the request the call
 states. The state reads the request off `same#k`'s type, as it reads a
 transparent binding through its value. `naps` now awaits
 `driver.sleep(duration = short)`; its reply is still `Reply(want)`, matched
-`.One(answer = .Sleep(result = slept))`. 2b's form, `(result) = await
-driver.sleep(...)`, needs `sleep` as an async function; with 1 below that
+`.One(answer = .Sleep(result = slept))`. 2b's form, `(result) =
+driver.sleep(...).await`, needs `sleep` as an async function; with 1 below that
 is a child awaited, and is not written yet.
 
 ### 4. A result that names a parameter: the state is over the arguments
@@ -405,7 +415,7 @@ leaves it to the checker, which decides it at the arguments.
 
 ### 1. `await` on another async function: its body written in
 
-`await child(args)`, with `child` an async function of the module, is
+`child(args).await`, with `child` an async function of the module, is
 written as the child's body before anything is lowered: each parameter
 bound to its argument (`p: T = a`), the body's statements spliced into the
 block of the await, the body's tail the value, at the child's result type
@@ -440,7 +450,7 @@ What it costs, and what it does not do yet:
 - Only an async function of the same module, called by its name.
 - `Future(F, first)` and `Pending(F)` are not added: nothing builds or
   takes a future yet. The first use is a future that is a value (`fut =
-  child(args); ... await fut`, or `driver.spawn(fut, ...)`), which needs
+  child(args); ... fut.await`, or `driver.spawn(fut, ...)`), which needs
   the call of an async function to build `.Future(state = args, pending =
   .Pending)`; with `Args` and `start` the spawn of a future is `start(args)`
   written to the cell.
@@ -687,11 +697,11 @@ with no bytes, so a future left on the floor is the usage error of a token
   move), mends the record of slots to `.Uninit`, and runs the code after the
   `await` with the result. The child's state is never copied into the
   parent's frame: it is in the slot.
-- **The start of a child.** At `await fut` the parent takes `fut` apart
+- **The start of a child.** At `fut.await` the parent takes `fut` apart
   (`.Pending = p`), takes the empty slot at `Slot(F, Later, a, F.start(a))`,
   writes the child's state and bell, and steps the child once at once, so
   the parent stops only where the child asks something.
-- **The plain function.** `await fut` there is a call of one more given
+- **The plain function.** `fut.await` there is a call of one more given
   function, `child#`, generic in the machine: it takes the future and gives
   `F.Output(fut.state)` and the tokens that `Output` names, so the body is
   checked as any body and the scope is noted at the marker, as for a request.
@@ -852,7 +862,7 @@ erased, every fact the checker holds of what it keeps**, a hypothesis of a
 test whose type names only kept values, and the definition of a kept local
 bound to a value, as an equation. It is erased, so it costs nothing that
 runs. Without a loop the same loss should make `.Yes = 0 < x else { ...
-}; await e; x - 1` fail in the step where the plain function checks; it
+}; e.await; x - 1` fail in the step where the plain function checks; it
 could not be seen yet, since that body stops earlier on the defect below.
 
 ### A meet defect, in hand-written code

@@ -7,7 +7,7 @@
 driver = std.driver;
 
 nap = async function (times: u64) -> u64 {
-    .One(answer = .Sleep(result = slept)) = await driver.sleep(duration = .Duration(seconds = 0, nanoseconds = 1000000));
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = .Duration(seconds = 0, nanoseconds = 1000000)).await;
     match slept {
         .Ok { puts(text = "slept"); }
         .Error { puts(text = "the sleep failed"); }

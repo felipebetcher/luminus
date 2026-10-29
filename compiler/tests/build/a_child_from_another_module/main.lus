@@ -16,7 +16,7 @@ driver = std.driver;
 sleepers = case.sleepers;
 
 parent = async function () -> u64 {
-    count = await sleepers.naps();
+    count = sleepers.naps().await;
     puts(text = "the parent saw naps of the other module end");
     count
 };

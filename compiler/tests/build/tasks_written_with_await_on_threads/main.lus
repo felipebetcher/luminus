@@ -25,12 +25,12 @@ long: Duration = .Duration(seconds = 0, nanoseconds = 2000000);
 // ---- Sleeping twice ---------------------------------------------------------
 
 naps = async function () -> u64 {
-    .One(answer = .Sleep(result = slept)) = await driver.sleep(duration = short);
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
     match slept {
         .Ok { puts(text = "slept once"); }
         .Error { puts(text = "the first sleep failed"); }
     };
-    .One(answer = .Sleep(result = again)) = await driver.sleep(duration = short);
+    .One(answer = .Sleep(result = again)) = driver.sleep(duration = short).await;
     match again {
         .Ok { puts(text = "slept twice"); }
         .Error { puts(text = "the second sleep failed"); }
@@ -45,14 +45,14 @@ naps = async function () -> u64 {
 
 // Which sleep came first: 1 for the short one, 2 for the long one.
 race = async function () -> u64 {
-    .Any(raced) = await .Any(first = .Sleep(duration = short), second = .Sleep(duration = long));
+    .Any(raced) = .Any(first = .Sleep(duration = short), second = .Sleep(duration = long)).await;
     match raced {
         .First(reply = .Sleep(result = came), rest) {
             match came {
                 .Ok { puts(text = "the short sleep came first"); }
                 .Error { puts(text = "the short sleep failed first"); }
             };
-            .Resume(answer = .Sleep(result = slept)) = await .Resume(rest);
+            .Resume(answer = .Sleep(result = slept)) = .Resume(rest).await;
             match slept {
                 .Ok { puts(text = "the long sleep came too"); }
                 .Error { puts(text = "the long sleep failed"); }
@@ -64,7 +64,7 @@ race = async function () -> u64 {
                 .Ok { puts(text = "the long sleep came first"); }
                 .Error { puts(text = "the long sleep failed first"); }
             };
-            .Resume(answer = .Sleep(result = slept)) = await .Resume(rest);
+            .Resume(answer = .Sleep(result = slept)) = .Resume(rest).await;
             match slept {
                 .Ok { puts(text = "the short sleep came too"); }
                 .Error { puts(text = "the short sleep failed"); }
@@ -79,7 +79,7 @@ race = async function () -> u64 {
 // on, it waits on, and what naps keeps across a stop, it keeps (lang.md 2.5).
 
 parent = async function () -> u64 {
-    count = await naps();
+    count = naps().await;
     puts(text = "the parent saw naps end");
     count
 };

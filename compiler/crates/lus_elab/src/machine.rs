@@ -1,5 +1,5 @@
 //! Async functions (`lang.md` 2.5): what the checker makes of
-//! `name = async function (params) -> R { ... await e ... }`.
+//! `name = async function (params) -> R { ... e.await ... }`.
 //!
 //! The parser puts eleven definitions before the program's: `name#plain`,
 //! `name#Args`, `name#Frame`, `name#Held`, `name#State`, `name#Output`,
@@ -13,7 +13,7 @@
 //!
 //! - `name#plain` is the body as the program wrote it, in a plain function
 //!   given the driver's `Later`, a function that answers a request and one
-//!   that awaits a future: each `await e` on a request is `want#k = e` and a
+//!   that awaits a future: each `e.await` on a request is `want#k = e` and a
 //!   call of `perform#`, each on a future a call of `child#`. It is the body
 //!   checked as any body. Where each `await` stands, the checker notes what
 //!   is in scope ([`Seen`]).
@@ -1117,7 +1117,7 @@ impl<'a> Gen<'a> {
         Ok(self.out.add_expr(Expr::Block { stmts, tail }, span))
     }
 
-    /// In the plain tree, the statement in front of an `await e` and the call
+    /// In the plain tree, the statement in front of an `e.await` and the call
     /// that stands for it: the marker, where the checker notes the scope, and
     /// `perform#(want = e).reply`. The reply's type names the request as
     /// written, so a `match` on it sees its constructors, as the step's does
@@ -1728,11 +1728,11 @@ fn misplaced(ctx: &Ctx, at: ExprId) -> ElabError {
 /// How the value of an `await` is taken.
 #[derive(Clone, Copy)]
 enum Binding {
-    /// `pat [: ty] = await e [else { ... }];`
+    /// `pat [: ty] = e.await [else { ... }];`
     Let(PatId, Option<ExprId>, Option<Range<Branch>>),
-    /// `await e;`
+    /// `e.await;`
     Expr,
-    /// `await e` at the end of a block: its value is the block's.
+    /// `e.await` at the end of a block: its value is the block's.
     Tail,
 }
 

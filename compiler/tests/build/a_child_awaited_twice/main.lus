@@ -18,12 +18,12 @@ long: Duration = .Duration(seconds = 0, nanoseconds = 2000000);
 // ---- Sleeping twice ---------------------------------------------------------
 
 naps = async function () -> u64 {
-    .One(answer = .Sleep(result = slept)) = await driver.sleep(duration = short);
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
     match slept {
         .Ok { puts(text = "slept once"); }
         .Error { puts(text = "the first sleep failed"); }
     };
-    .One(answer = .Sleep(result = again)) = await driver.sleep(duration = short);
+    .One(answer = .Sleep(result = again)) = driver.sleep(duration = short).await;
     match again {
         .Ok { puts(text = "slept twice"); }
         .Error { puts(text = "the second sleep failed"); }
@@ -34,9 +34,9 @@ naps = async function () -> u64 {
 // ---- A child, twice ---------------------------------------------------------
 
 parent = async function () -> u64 {
-    first = await naps();
+    first = naps().await;
     puts(text = "the parent saw the first naps end");
-    second = await naps();
+    second = naps().await;
     puts(text = "the parent saw the second naps end");
     match first == second {
         .Yes { puts(text = "the two gave the same"); }

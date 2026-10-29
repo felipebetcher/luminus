@@ -25,7 +25,7 @@ counts = async function () -> u64 {
             .No { left }
         };
         next = left - 1;
-        .One(answer = .Sleep(result = slept)) = await driver.sleep(duration = short);
+        .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
         match slept {
             .Ok { puts(text = "slept in the loop"); }
             .Error { puts(text = "a sleep in the loop failed"); }
@@ -44,7 +44,7 @@ rounds = async function () -> u64 {
             .Yes = 0 < left else {
                 .No { left }
             };
-            .One(answer = .Sleep(result = slept)) = await driver.sleep(duration = short);
+            .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
             match slept {
                 .Ok { puts(text = "slept in the inner loop"); }
                 .Error { puts(text = "a sleep in the inner loop failed"); }
