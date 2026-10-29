@@ -872,6 +872,11 @@ fn held_by_name<S: Terms>(
 /// each field a [`binder_type`], one [`crate::size::is_erased`] and one
 /// [`in_hand_typed`] of the field, so it recurses over the parts.
 ///
+/// # Mirrors
+///
+/// [`lus_core::filled::in_hand_typed`], a tuple or a constructor of values
+/// in hand (`lang.md` 2.10).
+///
 /// # Called by
 ///
 /// `crate::typing::app_type`, `crate::typing::Context::held_in_program`.
