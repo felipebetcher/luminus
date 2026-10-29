@@ -2474,6 +2474,17 @@ fn one_statement(
                 crate::names::bind_module(ctx, pat, value, target)?;
                 return statements(ctx, block, rest, tail, expected);
             }
+            // The step of an async function binds a local to its cell in
+            // the task's frame (`lang.md` 2.10, 4.11).
+            if let Expr::InFrame(address) = ctx.expr(value)
+                && let Pat::Name(name) = ctx.pat(pat)
+                && ty.is_none()
+                && exits.is_none()
+            {
+                return crate::memory::in_frame(ctx, name.sym, address, origin, &mut |ctx| {
+                    statements(ctx, block, rest, tail, expected)
+                });
+            }
             let named = match ctx.pat(pat) {
                 Pat::Name(name) => Some(name.sym),
                 _ => None,

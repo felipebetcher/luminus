@@ -162,6 +162,12 @@ enum Reach {
     Name(Symbol),
     /// By its value, a term under as many binders as its level.
     Value(TermId),
+    /// By a field of a name in scope: a parameter, by its number among the
+    /// fields of `args#`, and its name.
+    Field(Symbol, u32, Symbol),
+    /// The cell of a local in the frame, which a term names only by its
+    /// address: by the name in scope that is the address.
+    Cell(Symbol),
 }
 
 /// What is in scope where an `await` of the plain function stands, written
@@ -188,6 +194,38 @@ struct Seen {
     /// The levels of the locals with an address: a read of one uses the
     /// access of its cell.
     places: BTreeSet<u32>,
+    /// The locals with an address a binding of the source made, by the
+    /// level of their value: the ones whose cell the frame may hold.
+    frames: BTreeMap<u32, SeenPlace>,
+}
+
+/// A local with an address where an `await` stands, as the frame of the
+/// task may hold its cell (`lang.md` 2.10, 4.11).
+#[derive(Clone)]
+struct SeenPlace {
+    /// Its name, or none for the cell of an `alloca`.
+    sym: Option<Symbol>,
+    /// The level of what its cell gave.
+    cell: u32,
+    /// The statement that bound it.
+    site: Span,
+    /// The type of its cell, under as many binders as the level of its
+    /// value, where it is the type of the local.
+    ty: Option<TermId>,
+    /// What its cell holds there.
+    held: CellHeld,
+}
+
+/// What the cell of a local with an address holds where an `await` stands,
+/// by the access in scope.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum CellHeld {
+    /// A value: `.Init(v)`.
+    Full,
+    /// Nothing: `.Uninit`.
+    Empty,
+    /// No access is in scope, or its content is neither.
+    Other,
 }
 
 /// One local where an `await` stands.
@@ -490,6 +528,22 @@ impl Reaching<'_, '_> {
             .store()
             .term(term)
             .ok_or(ElabError::Core(CoreError::BadId))?;
+        // The address of a cell in the frame, by the local that holds it.
+        if let Term::Proj(base, 0, _) = node
+            && let Some(Term::Var(Ix(ix))) = self.ctx.cx().store().term(base)
+            && ix >= inside
+            && let Some(level) = depth.checked_sub((ix - inside).saturating_add(1))
+            && let Some(Reach::Cell(address)) = self.reach.get(&level).cloned()
+        {
+            let here = self.named(address)?;
+            let at = self.ctx.depth();
+            return Ok(lus_core::weaken::weaken(
+                self.ctx.cx_mut(),
+                here,
+                at,
+                inside,
+            )?);
+        }
         if let Term::Var(Ix(ix)) = node {
             if ix < inside {
                 return Ok(term);
@@ -539,6 +593,12 @@ impl Reaching<'_, '_> {
         match how {
             Reach::Name(sym) => self.named(sym),
             Reach::Value(value) => self.term(value, level, 0, rec + 1),
+            Reach::Field(base, number, field) => {
+                let base = self.named(base)?;
+                let name = self.ctx.name(field);
+                Ok(self.ctx.add(Term::Proj(base, number, name), self.origin))
+            }
+            Reach::Cell(_) => Err(ElabError::Core(CoreError::BadId)),
         }
     }
 
@@ -612,6 +672,49 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
     let levels = crate::memory::cell_levels(ctx);
     let places = levels.iter().map(|(value, _)| value.0).collect();
     let cells = levels.into_iter().map(|(_, cell)| cell.0).collect();
+    let mut frames = BTreeMap::new();
+    for place in crate::memory::places(ctx)? {
+        // The cell of an `alloca` has no name of the source, and no local
+        // but the cell.
+        let alloca = place.value == place.cell;
+        let sym = match alloca {
+            true => None,
+            false => match place.sym {
+                Some(sym) => Some(sym),
+                None => continue,
+            },
+        };
+        let level = place.value;
+        // The cell has the type of the local where it leaves no parameter
+        // out (`lang.md` 2.10).
+        let ty = match ctx.local(level.0 as usize) {
+            Some(_) if alloca => Some(quote(ctx.cx_mut(), level, &place.ty, QuoteMode::Folded)?),
+            Some(local) => {
+                let local_ty = local.ty.clone();
+                let of_cell = quote(ctx.cx_mut(), level, &place.ty, QuoteMode::Folded)?;
+                let of_local = quote(ctx.cx_mut(), level, &local_ty, QuoteMode::Folded)?;
+                (of_cell == of_local).then_some(of_cell)
+            }
+            None => None,
+        };
+        let held = match crate::memory::held_at(ctx, &place.at)? {
+            Some((content, _)) if crate::memory::is_uninit(ctx, &content)? => CellHeld::Empty,
+            Some((content, _)) if crate::memory::held_value(ctx, &content)?.is_some() => {
+                CellHeld::Full
+            }
+            _ => CellHeld::Other,
+        };
+        frames.insert(
+            level.0,
+            SeenPlace {
+                sym,
+                cell: place.cell.0,
+                site: place.site.span,
+                ty,
+                held,
+            },
+        );
+    }
     Ok(Seen {
         locals: kept,
         unused,
@@ -619,6 +722,7 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
         child: None,
         cells,
         places,
+        frames,
     })
 }
 
@@ -738,6 +842,9 @@ struct Gen<'a> {
     /// The `await`s of the source on a future, by their nodes: the call of an
     /// async function, or a local bound to one (`lang.md` 2.5).
     futures: BTreeSet<ExprId>,
+    /// The names a copy reads as fields of `args#`: the parameters, where a
+    /// type of the frame names them (`lang.md` 4.11).
+    through_args: BTreeSet<Symbol>,
 }
 
 /// Where a copy found an `await` it cannot write in that tree.
@@ -759,6 +866,7 @@ impl<'a> Gen<'a> {
             cores: Vec::new(),
             fallback,
             futures: BTreeSet::new(),
+            through_args: BTreeSet::new(),
         }
     }
 
@@ -1061,6 +1169,11 @@ impl<'a> Gen<'a> {
     fn copy_expr(&mut self, id: ExprId) -> Result<ExprId, Misplaced> {
         let span = self.src.expr_span(id);
         let expr = match *self.src.expr(id) {
+            Expr::Name(name) if self.through_args.contains(&name.sym) => {
+                let base = self.name("args#");
+                let path = Expr::Path { base, field: name };
+                return Ok(self.out.add_expr(path, span));
+            }
             leaf @ (Expr::Error
             | Expr::Type
             | Expr::SelfFn
@@ -1081,6 +1194,7 @@ impl<'a> Gen<'a> {
             Expr::Const(inner) => Expr::Const(self.copy_expr(inner)?),
             Expr::Deref(inner) => Expr::Deref(self.copy_expr(inner)?),
             Expr::AddressOf(inner) => Expr::AddressOf(self.copy_expr(inner)?),
+            Expr::InFrame(inner) => Expr::InFrame(self.copy_expr(inner)?),
             Expr::Async(_) | Expr::Await(_) => return Err(Misplaced(id)),
             Expr::Path { base, field } => Expr::Path {
                 base: self.copy_expr(base)?,
@@ -2394,6 +2508,10 @@ enum How {
     Erased,
     /// A fact of numbers, of a type of class `0`, erased by its class.
     Fact,
+    /// A local with an address whose cell is the frame's `l#k`: the state
+    /// keeps what the cell holds erased, with `Filled` of it, and the access
+    /// to the cell is among the tokens of the slots (`lang.md` 2.10, 4.11).
+    Frame(usize),
 }
 
 /// What a state of the frame keeps, and the request it waits on.
@@ -2411,6 +2529,15 @@ struct Stop {
     /// For an `await` on a future: the machine awaited, a term under as
     /// many binders as it says.
     child: Option<(TermId, u32)>,
+    /// The facts the stop keeps that name the address of a cell in the
+    /// frame, which only `SlotAccess` can state: a state is over the
+    /// arguments, and names no frame (`lang.md` 4.11). Each is named
+    /// `kf#i`.
+    kids_facts: Vec<Field>,
+    /// The names the program gave the address of each cell of an `alloca`
+    /// in the frame, by their level, with the cell's number: the step binds
+    /// them to that address again where it resumes.
+    frame_addresses: Vec<(u32, Symbol, usize)>,
 }
 
 /// What the loops written around a resumed turn share (see
@@ -2446,6 +2573,11 @@ fn erased_fields(tree: &Gen, at: usize, stop: &Stop) -> BTreeSet<Symbol> {
         .map(|field| field.field)
         .collect();
     out.extend(stop.eqs.iter().map(|eq| eq.field));
+    for field in &stop.fields {
+        if let How::Frame(_) = field.how {
+            out.insert(tree.sym(&format!("f{}", tree.interner.get(field.field))));
+        }
+    }
     if stop.child.is_some() {
         out.insert(tree.sym(&format!("fa#{at}")));
         out.insert(tree.sym(&format!("fs#{at}")));
@@ -2537,6 +2669,125 @@ struct Lowering<'g, 'a, 'c, 's> {
     /// the first `await` on the same callee, whose slot every `await` on it
     /// shares (`lang.md` 4.11).
     slots: BTreeMap<usize, usize>,
+    /// The locals with an address whose cell is in the frame, `l#k` of the
+    /// record of slots, by `k` (`lang.md` 2.10, 4.11).
+    frame_cells: Vec<FrameCell>,
+    /// The statement of the source that binds each, by `k`.
+    frame_stmts: BTreeMap<StmtId, usize>,
+}
+
+/// A local with an address whose scope holds an `await`: its cell is a
+/// field of the record of slots, at one offset in every state, and the step
+/// reads and writes it there (`lang.md` 2.10, 4.11).
+#[derive(Clone)]
+struct FrameCell {
+    /// The name of the local, or none for the cell of an `alloca`.
+    sym: Option<Symbol>,
+    /// The statement that binds it.
+    site: Span,
+    /// The type of its cell, under `depth` binders of the plain function.
+    ty: TermId,
+    depth: u32,
+    /// The statements after its binding in its block, and the block's
+    /// value: its scope.
+    scope: Rc<[lus_syntax::ast::NodeId]>,
+}
+
+/// The locals with an address that a binding `name = e;` of the source
+/// makes and whose scope holds an `await`, each with its statement: their
+/// cells are in the frame (`lang.md` 2.10, 4.11). A cell whose type names a
+/// value of the body has no layout the frame can give it, and stays a local
+/// of the step.
+fn frame_cells_of(
+    cx: &Cx,
+    src: &Ast,
+    body: ExprId,
+    seen: &BTreeMap<usize, Rc<Seen>>,
+    (keys, params): (usize, usize),
+) -> Elab<(Vec<FrameCell>, BTreeMap<StmtId, usize>)> {
+    use lus_syntax::ast::NodeId;
+    let mut lets: BTreeMap<(u32, u32, Option<Symbol>), StmtId> = BTreeMap::new();
+    let mut scopes: BTreeMap<StmtId, Vec<NodeId>> = BTreeMap::new();
+    let mut todo = vec![NodeId::Expr(body)];
+    while let Some(node) = todo.pop() {
+        if let NodeId::Expr(expr) = node
+            && let Expr::Block { stmts, tail } = *src.expr(expr)
+        {
+            let list = src.stmt_list(stmts);
+            for (at, stmt) in list.iter().enumerate() {
+                let mut scope: Vec<NodeId> = list
+                    .get(at + 1..)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|after| NodeId::Stmt(*after))
+                    .collect();
+                scope.extend(tail.map(NodeId::Expr));
+                scopes.insert(*stmt, scope);
+            }
+        }
+        if let NodeId::Stmt(stmt) = node
+            && let Stmt::Let {
+                pat,
+                value,
+                exits: None,
+                ..
+            } = *src.stmt(stmt)
+        {
+            match *src.pat(pat) {
+                Pat::Name(name) => {
+                    let span = src.stmt_span(stmt);
+                    lets.insert((span.start, span.end, Some(name.sym)), stmt);
+                }
+                // The cell of an `alloca` is told by the call.
+                Pat::Tuple { .. } => {
+                    let span = src.expr_span(value);
+                    lets.insert((span.start, span.end, None), stmt);
+                }
+                _ => {}
+            }
+        }
+        // A function or a lambda in the body is a body of its own.
+        if let NodeId::Expr(expr) = node
+            && matches!(src.expr(expr), Expr::Function(_) | Expr::Lambda { .. })
+        {
+            continue;
+        }
+        todo.extend(src.children(node));
+    }
+    // A type of a cell names the keys and the parameters, which every part
+    // reaches, and no other local.
+    let reached = u32::try_from(keys.saturating_add(params)).unwrap_or(u32::MAX);
+    let mut cells: Vec<FrameCell> = Vec::new();
+    let mut stmts = BTreeMap::new();
+    for one in seen.values() {
+        for (level, place) in &one.frames {
+            let Some(ty) = place.ty else {
+                continue;
+            };
+            let key = (place.site.start, place.site.end, place.sym);
+            let Some(stmt) = lets.get(&key) else {
+                continue;
+            };
+            if stmts.contains_key(stmt) {
+                continue;
+            }
+            if free_levels(cx, ty, *level)?
+                .iter()
+                .any(|named| *named >= reached)
+            {
+                continue;
+            }
+            stmts.insert(*stmt, cells.len());
+            cells.push(FrameCell {
+                sym: place.sym,
+                site: place.site,
+                ty,
+                depth: *level,
+                scope: scopes.get(stmt).cloned().unwrap_or_default().into(),
+            });
+        }
+    }
+    Ok((cells, stmts))
 }
 
 /// The first field number of the equations of the parameters in what a
@@ -2630,6 +2881,13 @@ fn build_parts<'s>(
         .map(|(at, one)| (at, Rc::new(one)))
         .collect();
     let slots = slots_by_callee(ctx, &zonked);
+    let (frame_cells, frame_stmts) = frame_cells_of(
+        ctx.cx(),
+        src,
+        body,
+        &zonked,
+        (key_count, all_params.len().saturating_sub(key_count)),
+    )?;
     let interner = &ctx.session().interner;
     let fallback = item_sym(ctx, function)
         .ok_or_else(|| never(ctx, function, "an async function with no name"))?;
@@ -2664,6 +2922,8 @@ fn build_parts<'s>(
         got: None,
         child_args: None,
         slots,
+        frame_cells,
+        frame_stmts,
     };
     let defs = lowering.parts(&name_text, &data, body, result)?;
     let (tree, cores) = tree.finish(&[]);
@@ -3000,7 +3260,19 @@ fn zonk_seen(ctx: &mut Ctx, seen: Seen) -> Elab<Seen> {
         };
         locals.insert(level, SeenLocal { ty, value, ..local });
     }
-    Ok(Seen { locals, ..seen })
+    let mut frames = BTreeMap::new();
+    for (level, place) in seen.frames {
+        let ty = match place.ty {
+            Some(ty) => Some(zonk(ctx.cx_mut(), Lvl(level), ty)?),
+            None => None,
+        };
+        frames.insert(level, SeenPlace { ty, ..place });
+    }
+    Ok(Seen {
+        locals,
+        frames,
+        ..seen
+    })
 }
 
 /// The levels of the plain function a term names, under `depth` binders.
@@ -3189,9 +3461,8 @@ impl Lowering<'_, '_, '_, '_> {
         let got = self.tree.name("got#");
         out.push(self.tree.let_stmt(start, None, got, Some(exits)));
         // The parameters are the arguments the task started with.
-        if self.any_equated() {
-            out.push(self.held_refl(&format!("f#{EQS}")));
-        }
+        let all: Vec<Option<Symbol>> = self.params.iter().map(|param| Some(*param)).collect();
+        self.held_refls(&all, &mut out);
         let (stmts, tail) = block_parts(self.tree.src, body);
         let tail = self.lower(
             &stmts,
@@ -3209,6 +3480,14 @@ impl Lowering<'_, '_, '_, '_> {
         let held = self.tree.name("held#");
         let value = self.tree.field(held, field);
         self.tree.let_stmt(refl, None, value, None)
+    }
+
+    /// `.Refl = held#.f#i;` for each parameter kept equal to its argument,
+    /// in the order of the parameters.
+    fn held_refls(&mut self, values: &[Option<Symbol>], out: &mut Vec<StmtId>) {
+        for index in self.equated_in(values) {
+            out.push(self.held_refl(&format!("f#{}", EQS + index)));
+        }
     }
 
     /// `.Refl = name;`.
@@ -3242,10 +3521,18 @@ impl Lowering<'_, '_, '_, '_> {
                 _ => None,
             };
             match shape(self.tree.src, *stmt) {
-                Shape::Plain => {
-                    let copied = self.plain_stmt(*stmt, rest)?;
-                    out.push(copied);
-                }
+                Shape::Plain => match self.frame_stmts.get(stmt).copied() {
+                    Some(k) => {
+                        let span = self.tree.span;
+                        self.tree.span = self.tree.src.stmt_span(*stmt);
+                        self.frame_binding(*stmt, k, out)?;
+                        self.tree.span = span;
+                    }
+                    None => {
+                        let copied = self.plain_stmt(*stmt, rest)?;
+                        out.push(copied);
+                    }
+                },
                 Shape::Await(node, binding, around) => {
                     let cont = Cont {
                         binding,
@@ -3297,7 +3584,6 @@ impl Lowering<'_, '_, '_, '_> {
             && let Some(frame) = rest.get(at)
             && let Some((looped, within)) = frame.looped
         {
-            let _ = looped;
             let (head, from) = match within {
                 Within::Inside(_, from) => (self.tree.expr(Expr::SelfFn), from),
                 Within::Around(label, from) => (self.tree.expr(Expr::Name(label)), from),
@@ -3313,6 +3599,14 @@ impl Lowering<'_, '_, '_, '_> {
             if from {
                 let none = self.tree.ctor("None");
                 copied.push(self.tree.arg(Some(FROM), none));
+            }
+            // What each cell in the frame holds at the next turn.
+            for k in self.frame_cells_live_at(looped) {
+                let Some(cell) = self.frame_cells.get(k).and_then(|cell| cell.sym) else {
+                    continue;
+                };
+                let value = self.tree.name_of(cell);
+                copied.push(self.tree.arg(Some(&format!("fc#{k}")), value));
             }
             let args = self.tree.out.add_args(&copied);
             return Ok(self.tree.expr(Expr::Call { head, args }));
@@ -3833,6 +4127,21 @@ impl Lowering<'_, '_, '_, '_> {
             let pat = self.tree.pat_named(&format!("h#{index}"));
             out.push(self.tree.let_stmt(pat, Some(ty), hole, None));
         }
+        // `hf#i: Filled(x) = _;` for each local whose cell is in the frame:
+        // decided where the stop stands, from what the cell holds there.
+        for (index, field) in stop.fields.iter().enumerate() {
+            let How::Frame(k) = field.how else {
+                continue;
+            };
+            let local = self.frame_name(field, k);
+            let head = self.tree.name("Filled");
+            let of = self.tree.name_of(local);
+            let arg = self.tree.arg(None, of);
+            let ty = self.tree.call(head, &[arg]);
+            let hole = self.tree.expr(Expr::Hole);
+            let pat = self.tree.pat_named(&format!("hf#{index}"));
+            out.push(self.tree.let_stmt(pat, Some(ty), hole, None));
+        }
         let state = self.state_value(at, stop)?;
         let at_cell = self.tree.name("at#");
         let target = self.tree.field(at_cell, "state");
@@ -3842,7 +4151,7 @@ impl Lowering<'_, '_, '_, '_> {
         // local with an address: a read of it uses the access of its cell.
         let linear = stop.fields.iter().any(|field| {
             matches!(field.how, How::Kept(Held::Once | Held::Token))
-                || stop.seen.places.contains(&field.level)
+                || stop.seen.places.contains(&field.level) && !matches!(field.how, How::Frame(_))
         });
         if linear {
             let ty = self.names.map(|names| self.state_at(&names));
@@ -3864,6 +4173,22 @@ impl Lowering<'_, '_, '_, '_> {
         let mut first = Vec::new();
         let mut erased = Vec::new();
         for (index, field) in stop.fields.iter().enumerate() {
+            // What the cell in the frame holds, read in a type, and that it
+            // is filled: no byte of it is written (`lang.md` 4.11).
+            if let How::Frame(k) = field.how {
+                let local = self.frame_name(field, k);
+                let value = self.tree.name_of(local);
+                erased.push(Arg {
+                    name: Some(Ident::new(field.field, self.tree.span)),
+                    value,
+                });
+                let value = self.tree.name(&format!("hf#{index}"));
+                erased.push(Arg {
+                    name: Some(Ident::new(self.filled_sym(field.field), self.tree.span)),
+                    value,
+                });
+                continue;
+            }
             let Some(user) = field.user else {
                 if field.how == How::Fact {
                     let value = self.tree.name(&format!("h#{index}"));
@@ -3893,7 +4218,7 @@ impl Lowering<'_, '_, '_, '_> {
                         value,
                     });
                 }
-                How::Erased | How::Fact => {
+                How::Erased | How::Fact | How::Frame(_) => {
                     let value = self.tree.name_of(user);
                     erased.push(Arg {
                         name: field_name,
@@ -3925,9 +4250,9 @@ impl Lowering<'_, '_, '_, '_> {
         };
         // Each parameter kept equal to the argument it is.
         let mut entries: Vec<Arg> = Vec::new();
-        if self.params_kept(stop) {
+        for index in self.equated_in(&self.param_fields(stop)) {
             let value = self.tree.ctor("Refl");
-            entries.push(self.tree.arg(Some(&format!("f#{EQS}")), value));
+            entries.push(self.tree.arg(Some(&format!("f#{}", EQS + index)), value));
         }
 
         let held_value = if entries.is_empty() {
@@ -3989,7 +4314,21 @@ impl Lowering<'_, '_, '_, '_> {
         };
         let mut binders = BTreeMap::new();
         let mut fields = Vec::new();
+        let mut in_frame = Vec::new();
         for field in &stop.fields {
+            // A local whose cell is in the frame is bound to that cell
+            // again; what the state keeps of it is read in types only.
+            if let How::Frame(k) = field.how {
+                let user = self.frame_name(field, k);
+                binders.insert(field.level, user);
+                let content = self.text(field.field).replacen("f#", "fv#", 1);
+                let content = self.tree.sym(&content);
+                fields.push((field.field, self.tree.pat_name(content)));
+                let filled = self.filled_sym(field.field);
+                fields.push((filled, self.tree.pat_name(filled)));
+                in_frame.push((user, k));
+                continue;
+            }
             let name = match field.user {
                 Some(user) if !renamed.contains(&user) => user,
                 _ => field.field,
@@ -4018,6 +4357,17 @@ impl Lowering<'_, '_, '_, '_> {
         );
         let mut out = Vec::new();
         self.opened(&mut out);
+        for (user, k) in in_frame {
+            out.push(self.bind_in_frame(user, k));
+        }
+        // The names of the address of the cell of an `alloca` in the frame.
+        for (level, name, k) in stop.frame_addresses.clone() {
+            let place = self.frame_place(k);
+            let address = self.tree.expr(Expr::AddressOf(place));
+            let pat = self.tree.pat_name(name);
+            out.push(self.tree.let_stmt(pat, None, address, None));
+            binders.insert(level, name);
+        }
         // Each kept local bound to a value is that value again.
         for eq in &stop.eqs {
             let name = self.text(eq.field).to_string();
@@ -4056,9 +4406,8 @@ impl Lowering<'_, '_, '_, '_> {
         out: &mut Vec<StmtId>,
     ) -> Elab<ExprId> {
         if let Some(machine) = stop.child {
-            if self.params_kept(stop) {
-                out.push(self.held_refl(&format!("f#{EQS}")));
-            }
+            let kept = self.param_fields(stop);
+            self.held_refls(&kept, out);
             return self.step_child(at, machine, false, cont, out);
         }
         // `.Replied(reply = reply#, same = asked#) = got# else { .Start(none = none#) { match none# { } } };`
@@ -4081,9 +4430,8 @@ impl Lowering<'_, '_, '_, '_> {
         let got = self.got_name();
         out.push(self.tree.let_stmt(replied, None, got, Some(exits)));
         out.push(self.refl("asked#"));
-        if self.params_kept(stop) {
-            out.push(self.held_refl(&format!("f#{EQS}")));
-        }
+        let kept = self.param_fields(stop);
+        self.held_refls(&kept, out);
         let reply = self.tree.name(&reply_name);
         self.go_on(cont, reply, out)
     }
@@ -4320,6 +4668,7 @@ impl Lowering<'_, '_, '_, '_> {
             start: Some(start),
         });
         copied.extend(kids);
+        copied.extend(self.frame_states(looped, true));
         // `.Some(value = (label = t#i, ...)) { .Refl = t#i; ... }`.
         let mut pats = Vec::with_capacity(entries.len());
         let mut names = Vec::with_capacity(entries.len());
@@ -4771,10 +5120,16 @@ impl Lowering<'_, '_, '_, '_> {
             // on the callee takes it at its own (`lang.md` 2.10). No other
             // child runs: awaits run one after another.
             let emptied = self.tree.path(&["std", "driver", "emptied"]);
+            // Where the frame holds cells of locals, only the child's slot
+            // is asked empty: the cells hold what they hold (`lang.md` 4.11).
             let address = {
                 let at_name = self.tree.name("at#");
                 let slots = self.tree.field(at_name, "slots");
-                self.tree.expr(Expr::AddressOf(slots))
+                let place = match self.frame_cells.is_empty() {
+                    true => slots,
+                    false => self.tree.field(slots, &format!("c#{}", self.slot_of(at))),
+                };
+                self.tree.expr(Expr::AddressOf(place))
             };
             let list = [self.tree.arg(Some("at"), address)];
             let call = self.tree.call(emptied, &list);
@@ -4819,6 +5174,7 @@ impl Lowering<'_, '_, '_, '_> {
             });
         }
         copied.extend(self.written_states(false));
+        copied.extend(self.frame_states(looped, false));
         let depth = after.iter().filter(|frame| frame.looped.is_some()).count();
         let label = match data.label {
             Some(label) => label,
@@ -4910,7 +5266,12 @@ impl Lowering<'_, '_, '_, '_> {
             ty: Some(ty),
             start: None,
         });
-        if let Some(names) = self.names.filter(|_| !self.futures.is_empty()) {
+        // With cells in the frame, the tokens of the slots are a state of
+        // their own, `cells#` (see `Lowering::frame_states`).
+        if let Some(names) = self
+            .names
+            .filter(|_| !self.futures.is_empty() && self.frame_cells.is_empty())
+        {
             let uninit = self.tree.ctor("Uninit");
             let empty = token(self, "slots", uninit);
             let ty = match resumed {
@@ -5070,9 +5431,14 @@ impl Lowering<'_, '_, '_, '_> {
                 continue;
             }
             let how = match (local.held, self.alias_held(&seen, *level, local)) {
-                // A local with an address is read through its cell; the
-                // state keeps what the cell holds, by value, and the step
-                // gives it a cell again where it binds it (`lang.md` 2.10).
+                // A local with an address whose cell is in the frame stays
+                // there: the state keeps what it holds erased (`lang.md`
+                // 2.10, 4.11).
+                _ if let Some(k) = self.frame_of(&seen, *level) => How::Frame(k),
+                // Any other local with an address is read through its cell;
+                // the state keeps what the cell holds, by value, and the
+                // step gives it a cell again where it binds it (`lang.md`
+                // 2.10).
                 (Held::Erased, _) if seen.places.contains(level) => How::Kept(Held::Many),
                 // A name bound to another local, `first = reply#0`, is kept
                 // as that local is held: the code after reads it in the
@@ -5088,6 +5454,17 @@ impl Lowering<'_, '_, '_, '_> {
                 (held, _) => How::Kept(held),
             };
             kept.insert(*level, how);
+        }
+        // A cell in the frame that holds a value is kept so, named after the
+        // stop or not: its access is among the tokens of the slots, and the
+        // cell ends where its local's scope does (`lang.md` 2.10, 4.11).
+        for (level, place) in &seen.frames {
+            if place.held != CellHeld::Full || place.sym.is_none() || kept.contains_key(level) {
+                continue;
+            }
+            if let Some(k) = self.frame_of(&seen, *level) {
+                kept.insert(*level, How::Frame(k));
+            }
         }
         // The tokens nothing used yet: the code after finds them by type.
         for (root, steps, path) in &seen.unused {
@@ -5166,11 +5543,41 @@ impl Lowering<'_, '_, '_, '_> {
             }
             kept.insert(level, How::Erased);
         }
+        // The address of the cell of an `alloca` in the frame is the same at
+        // every step: the step binds its names to it again where it resumes,
+        // and the state keeps none of them (`lang.md` 4.11).
+        let mut frame_addresses = Vec::new();
+        for (cell, place) in &seen.frames {
+            if place.sym.is_some() {
+                continue;
+            }
+            let Some(k) = self.frame_of(&seen, *cell) else {
+                continue;
+            };
+            let Some(name) = self.alloca_address_name(k) else {
+                continue;
+            };
+            let found = seen
+                .locals
+                .iter()
+                .rev()
+                .find(|(level, local)| **level > *cell && local.sym == Some(name));
+            if let Some((level, _)) = found {
+                kept.remove(level);
+                frame_addresses.push((*level, name, k));
+            }
+        }
+        let in_frame = |level: &u32| {
+            self.frame_of(&seen, *level).is_some()
+                || frame_addresses.iter().any(|(at, _, _)| at == level)
+        };
         // The facts the checker holds of what is kept: each local whose type
-        // is a fact of numbers that names only kept values, so that the code
-        // after the stop is checked under what the code before it knew
-        // (`lang.md` 2.5). A fact has no bytes, and the stop leaves it out,
-        // for the checker to decide again (`lang.md` 3.1).
+        // is a fact of numbers or an equation of addresses that names only
+        // kept values, so that the code after the stop is checked under what
+        // the code before it knew (`lang.md` 2.5). A fact has no bytes, and
+        // the stop leaves it out, for the checker to decide again (`lang.md`
+        // 3.1). One that names a cell in the frame is kept in `SlotAccess`.
+        let mut kids_levels = Vec::new();
         for (level, local) in &seen.locals {
             if kept.contains_key(level)
                 || local.held == Held::Token
@@ -5184,24 +5591,33 @@ impl Lowering<'_, '_, '_, '_> {
             if names.is_empty()
                 || !names
                     .iter()
-                    .all(|named| *named < keys || kept.contains_key(named))
+                    .all(|named| *named < keys || kept.contains_key(named) || in_frame(named))
             {
                 continue;
             }
             // A fact of the cell of a local, where it is placed, is of that
             // cell, which ends at the stop: the step gives the local a cell
             // of its own, and states it again there (`lang.md` 2.10, 4.6).
-            if names.iter().any(|named| seen.cells.contains(named)) {
+            // A cell in the frame does not end, and keeps its address.
+            if names
+                .iter()
+                .any(|named| seen.cells.contains(named) && self.frame_of(&seen, *named).is_none())
+            {
                 continue;
             }
-            kept.insert(*level, How::Fact);
+            match names.iter().any(in_frame) {
+                true => kids_levels.push(*level),
+                false => {
+                    kept.insert(*level, How::Fact);
+                }
+            }
         }
         // What the types of those name, erased, each with the kept local it
         // is read for, which an error names.
         let mut todo: Vec<TermId> = Vec::new();
         let mut depths: Vec<u32> = Vec::new();
         let mut owners: Vec<u32> = Vec::new();
-        for level in kept.keys() {
+        for level in kept.keys().chain(&kids_levels) {
             if let Some(local) = seen.locals.get(level) {
                 todo.push(local.ty);
                 depths.push(*level);
@@ -5211,7 +5627,11 @@ impl Lowering<'_, '_, '_, '_> {
         while let (Some(term), Some(depth), Some(owner)) = (todo.pop(), depths.pop(), owners.pop())
         {
             for level in self.through_values(&seen, term, depth)? {
-                if kept.contains_key(&level) || seen.cells.contains(&level) || level < keys {
+                if kept.contains_key(&level)
+                    || seen.cells.contains(&level)
+                    || level < keys
+                    || in_frame(&level)
+                {
                     continue;
                 }
                 let Some(local) = seen.locals.get(&level) else {
@@ -5263,6 +5683,19 @@ impl Lowering<'_, '_, '_, '_> {
                 ty: local.ty,
             });
         }
+        let mut kids_facts = Vec::new();
+        for (index, level) in kids_levels.iter().enumerate() {
+            let Some(local) = seen.locals.get(level) else {
+                continue;
+            };
+            kids_facts.push(Field {
+                level: *level,
+                field: self.tree.sym(&format!("kf#{index}")),
+                user: None,
+                how: How::Fact,
+                ty: local.ty,
+            });
+        }
         // The definition of each kept local bound to a value whose value
         // names only kept values, as an equation kept erased.
         let mut eqs = Vec::new();
@@ -5302,6 +5735,8 @@ impl Lowering<'_, '_, '_, '_> {
             });
         }
         Ok(Stop {
+            kids_facts,
+            frame_addresses,
             seen,
             fields,
             eqs,
@@ -5309,6 +5744,294 @@ impl Lowering<'_, '_, '_, '_> {
             want_level,
             child,
         })
+    }
+
+    /// The frame cell of the local at that level where an `await` saw it,
+    /// when its cell is one.
+    fn frame_of(&self, seen: &Seen, level: u32) -> Option<usize> {
+        let place = seen
+            .frames
+            .get(&level)
+            .or_else(|| seen.frames.values().find(|place| place.cell == level))?;
+        self.frame_cells
+            .iter()
+            .position(|cell| cell.sym == place.sym && cell.site == place.site)
+    }
+
+    /// The cells in the frame whose local is in scope where the loop of
+    /// the source `looped` is: its value is in the cell at every turn.
+    fn frame_cells_live_at(&self, looped: ExprId) -> Vec<usize> {
+        use lus_syntax::ast::NodeId;
+        let src = self.tree.src;
+        let within = |scope: &[NodeId]| {
+            let mut todo: Vec<NodeId> = scope.to_vec();
+            while let Some(node) = todo.pop() {
+                if node == NodeId::Expr(looped) {
+                    return true;
+                }
+                todo.extend(src.children(node));
+            }
+            false
+        };
+        self.frame_cells
+            .iter()
+            .enumerate()
+            .filter(|(_, cell)| cell.sym.is_some() && within(&cell.scope))
+            .map(|(k, _)| k)
+            .collect()
+    }
+
+    /// The states a loop the step writes carries the cells of the frame in
+    /// (`lang.md` 2.14): what each cell whose local is in scope holds, that
+    /// it is filled, and the tokens of the record of slots, each slot of a
+    /// child empty. Nothing writes them in a turn but a stop or the end,
+    /// which leave the loop. In a loop written where a stop resumes
+    /// (`resumed`), the first turn holds what the state read holds, as the
+    /// slots of `Lowering::written_states` do.
+    ///
+    /// ```text
+    /// fc#k: 0 T = x, ffc#k: 0 Filled(fc#k),
+    /// cells#: (record: std.memory.Shell(at#.slots.ref, .Uninit),
+    ///          c#j: std.memory.Access(at#.slots.c#j.ref, .Uninit), ...,
+    ///          l#k: std.memory.Access(at#.slots.l#k.ref, .Init(fc#k)), ...),
+    /// ```
+    fn frame_states(&mut self, looped: ExprId, resumed: bool) -> Vec<LoopState> {
+        if self.frame_cells.is_empty() {
+            return Vec::new();
+        }
+        let live = self.frame_cells_live_at(looped);
+        let mut states = Vec::new();
+        for k in &live {
+            let Some(cell) = self.frame_cells.get(*k).cloned() else {
+                continue;
+            };
+            let Some(sym) = cell.sym else {
+                continue;
+            };
+            let reach = self.params_reach();
+            let ty = self.core_of(cell.ty, cell.depth, reach);
+            let ty = self.tree.marked(Mark::Zero, ty);
+            let start = self.tree.name_of(sym);
+            states.push(LoopState {
+                name: self.tree.ident(&format!("fc#{k}")),
+                ty: Some(ty),
+                start: Some(start),
+            });
+            let head = self.tree.name("Filled");
+            let of = self.tree.name(&format!("fc#{k}"));
+            let arg = self.tree.arg(None, of);
+            let ty = self.tree.call(head, &[arg]);
+            let ty = self.tree.marked(Mark::Zero, ty);
+            states.push(LoopState {
+                name: self.tree.ident(&format!("ffc#{k}")),
+                ty: Some(ty),
+                start: None,
+            });
+        }
+        let mut binders = Vec::new();
+        let slots = {
+            let at = self.tree.name("at#");
+            let slots = self.tree.field(at, "slots");
+            self.tree.expr(Expr::AddressOf(slots))
+        };
+        let uninit = self.tree.ctor("Uninit");
+        let shell = self.tree.path(&["std", "memory", "Shell"]);
+        let list = [self.tree.arg(None, slots), self.tree.arg(None, uninit)];
+        let ty = self.tree.call(shell, &list);
+        binders.push(self.tree.binder("record", ty));
+        let mut slots: Vec<usize> = self.slots.values().copied().collect();
+        slots.sort_unstable();
+        slots.dedup();
+        for slot in slots {
+            let name = format!("c#{slot}");
+            let at = self.tree.name("at#");
+            let place = self.tree.field(at, "slots");
+            let place = self.tree.field(place, &name);
+            let place = self.tree.expr(Expr::AddressOf(place));
+            let uninit = self.tree.ctor("Uninit");
+            let access = self.tree.path(&["std", "memory", "Access"]);
+            let list = [self.tree.arg(None, place), self.tree.arg(None, uninit)];
+            let ty = self.tree.call(access, &list);
+            binders.push(self.tree.binder(&name, ty));
+        }
+        for k in 0..self.frame_cells.len() {
+            let place = self.frame_place(k);
+            let place = self.tree.expr(Expr::AddressOf(place));
+            let content = match live.contains(&k) {
+                true => {
+                    let init = self.tree.ctor("Init");
+                    let value = self.tree.name(&format!("fc#{k}"));
+                    let arg = self.tree.arg(None, value);
+                    self.tree.call(init, &[arg])
+                }
+                false => self.tree.ctor("Uninit"),
+            };
+            let access = self.tree.path(&["std", "memory", "Access"]);
+            let list = [self.tree.arg(None, place), self.tree.arg(None, content)];
+            let ty = self.tree.call(access, &list);
+            binders.push(self.tree.binder(&format!("l#{k}"), ty));
+        }
+        let mut ty = self.tree.tuple_type(&binders);
+        if let Some(names) = self.names.filter(|_| resumed) {
+            let held = self.kids_of(&names, "whole#");
+            let held = self.tree.block(&[], Some(held));
+            let turns = self.tree.block(&[], Some(ty));
+            let some = self.tree.pat_ctor("Some", &[]);
+            let none = self.tree.pat_ctor("None", &[]);
+            let from = self.tree.name(FROM);
+            let chosen = self.tree.matching(from, &[(some, held), (none, turns)]);
+            ty = self.tree.block(&[], Some(chosen));
+        }
+        states.push(LoopState {
+            name: self.tree.ident("cells#"),
+            ty: Some(ty),
+            start: None,
+        });
+        states
+    }
+
+    /// The binding of the source that makes the cell of the frame numbered
+    /// `k`, written in the step (`lang.md` 2.10, 4.11). `x = e;` writes `e`
+    /// to the cell and binds `x` to it. `(at, access) = alloca(...)`, the
+    /// cell of an `alloca`, binds `at` to the address of the cell and
+    /// `access` to its access, empty.
+    fn frame_binding(&mut self, stmt: StmtId, k: usize, out: &mut Vec<StmtId>) -> Elab<()> {
+        let bad = || ElabError::Core(CoreError::BadId);
+        let Stmt::Let { pat, value, .. } = *self.tree.src.stmt(stmt) else {
+            return Err(bad());
+        };
+        if let Some(sym) = self.frame_cells.get(k).and_then(|cell| cell.sym) {
+            let value = self.copy_expr(value)?;
+            let place = self.frame_place(k);
+            out.push(self.tree.write(place, value));
+            out.push(self.bind_in_frame(sym, k));
+            return Ok(());
+        }
+        let Pat::Tuple(fields) = *self.tree.src.pat(pat) else {
+            return Err(bad());
+        };
+        let fields: Vec<FieldPat> = self.tree.src.field_pats(fields).to_vec();
+        for (position, field) in fields.iter().enumerate() {
+            let label = field.name.map(|name| self.text(name.sym).to_string());
+            let is_access = match label.as_deref() {
+                Some("at") => false,
+                Some("access") => true,
+                Some(_) => return Err(bad()),
+                None => position == 1,
+            };
+            let named = match *self.tree.src.pat(field.pat) {
+                Pat::Name(name) => name.sym,
+                Pat::Wildcard => continue,
+                _ => return Err(bad()),
+            };
+            let place = self.frame_place(k);
+            let address = self.tree.expr(Expr::AddressOf(place));
+            if !is_access {
+                let pat = self.tree.pat_name(named);
+                out.push(self.tree.let_stmt(pat, None, address, None));
+                continue;
+            }
+            // `(access = name) = std.driver.emptied(at = at#.slots.l#k.ref);`
+            let emptied = self.tree.path(&["std", "driver", "emptied"]);
+            let arg = self.tree.arg(Some("at"), address);
+            let call = self.tree.call(emptied, &[arg]);
+            let access = self.tree.sym("access");
+            let bound = self.tree.pat_name(named);
+            let pat = self.tree.pat_tuple(&[(Some(access), bound)]);
+            out.push(self.tree.let_stmt(pat, None, call, None));
+        }
+        Ok(())
+    }
+
+    /// Each parameter the state keeps equal to its argument, reached as
+    /// its field of `args#`, which every part over the arguments binds.
+    fn params_reach(&self) -> Rc<BTreeMap<u32, Reach>> {
+        let args = self.tree.sym("args#");
+        let mut reach = BTreeMap::new();
+        for (number, (level, sym)) in self.param_levels.iter().zip(&self.params).enumerate() {
+            if !self.param_equated(number) {
+                continue;
+            }
+            let number = u32::try_from(number).unwrap_or(u32::MAX);
+            reach.insert(*level, Reach::Field(args, number, *sym));
+        }
+        Rc::new(reach)
+    }
+
+    /// `at#.slots.l#k`: the cell of the frame numbered `k`.
+    fn frame_place(&mut self, k: usize) -> ExprId {
+        let at = self.tree.name("at#");
+        let slots = self.tree.field(at, "slots");
+        self.tree.field(slots, &format!("l#{k}"))
+    }
+
+    /// `name = in_frame(at#.slots.l#k.ref);`: the local bound to its cell in
+    /// the frame, with nothing written (`lang.md` 2.10, 4.11).
+    fn bind_in_frame(&mut self, name: Symbol, k: usize) -> StmtId {
+        let place = self.frame_place(k);
+        let address = self.tree.expr(Expr::AddressOf(place));
+        let value = self.tree.expr(Expr::InFrame(address));
+        let pat = self.tree.pat_name(name);
+        self.tree.let_stmt(pat, None, value, None)
+    }
+
+    /// The name the binding of the cell of an `alloca` numbered `k` gives
+    /// its address: the first entry of its pattern, or the one labelled
+    /// `at`.
+    fn alloca_address_name(&self, k: usize) -> Option<Symbol> {
+        let src = self.tree.src;
+        let (stmt, _) = self.frame_stmts.iter().find(|(_, number)| **number == k)?;
+        let Stmt::Let { pat, .. } = *src.stmt(*stmt) else {
+            return None;
+        };
+        let Pat::Tuple(fields) = *src.pat(pat) else {
+            return None;
+        };
+        for (position, field) in src.field_pats(fields).iter().enumerate() {
+            let at = match field.name {
+                Some(name) => self.text(name.sym) == "at",
+                None => position == 0,
+            };
+            if at && let Pat::Name(name) = *src.pat(field.pat) {
+                return Some(name.sym);
+            }
+        }
+        None
+    }
+
+    /// The reach of a fact `SlotAccess` keeps: what the state keeps by its
+    /// fields, and a cell in the frame, or a name of its address, by
+    /// `la#k`, which `SlotAccess` binds to the address.
+    fn kids_reach(&mut self, stop: &Stop) -> Elab<Rc<BTreeMap<u32, Reach>>> {
+        let mut reach = (*self.field_reach(stop)?).clone();
+        for (level, place) in &stop.seen.frames {
+            if let Some(k) = self.frame_of(&stop.seen, *level) {
+                reach.insert(place.cell, Reach::Cell(self.tree.sym(&format!("la#{k}"))));
+            }
+        }
+        for (level, _, k) in &stop.frame_addresses {
+            reach.insert(*level, Reach::Name(self.tree.sym(&format!("la#{k}"))));
+        }
+        Ok(Rc::new(reach))
+    }
+
+    /// The name the program reads a local whose cell is in the frame by.
+    fn frame_name(&self, field: &Field, k: usize) -> Symbol {
+        match (
+            field.user,
+            self.frame_cells.get(k).and_then(|cell| cell.sym),
+        ) {
+            (Some(user), _) => user,
+            (None, Some(sym)) => sym,
+            (None, None) => field.field,
+        }
+    }
+
+    /// The field of a state that says what the field `f#i` keeps of a cell
+    /// in the frame is filled: `ff#i`.
+    fn filled_sym(&self, field: Symbol) -> Symbol {
+        let text = format!("f{}", self.text(field));
+        self.tree.sym(&text)
     }
 
     /// Whether a type is of class `0` by its head: a former declared `0`, or
@@ -5364,15 +6087,46 @@ impl Lowering<'_, '_, '_, '_> {
             return false;
         };
         let builtins = cx.signature().builtins();
+        // `Eq` written in a signature is the global the prelude defines it
+        // by, a function to the type: the same equation.
+        let is_eq = |head: TermId| match store.term(head) {
+            Some(Term::TypeCon(id)) => builtins.type_con(Known::PreludeEq) == Some(id),
+            Some(Term::Global(id)) => cx
+                .signature()
+                .global(id)
+                .and_then(|decl| decl.body)
+                .and_then(|body| match store.term(body) {
+                    Some(Term::Lam(_, inner)) => store.term(inner),
+                    other => other,
+                })
+                .is_some_and(|inner| {
+                    matches!(inner, Term::App(head, _)
+                    if matches!(store.term(head), Some(Term::TypeCon(found))
+                        if builtins.type_con(Known::PreludeEq) == Some(found)))
+                }),
+            _ => false,
+        };
         match store.term(head) {
-            Some(Term::Global(_)) => self.declared_zero(ty),
-            Some(Term::TypeCon(id)) if builtins.type_con(Known::PreludeLe) == Some(id) => true,
-            Some(Term::TypeCon(id)) if builtins.type_con(Known::PreludeEq) == Some(id) => {
+            _ if is_eq(head) => {
                 let over = store.terms(args).first().and_then(|over| store.term(*over));
                 let number = |known: Known| builtins.type_con(known);
-                matches!(over, Some(Term::TypeCon(found))
-                    if Some(found) == number(Known::PreludeNat) || Some(found) == number(Known::PreludeInt))
+                // An equation of two addresses, as `index` gives of the
+                // address of a cell (`lang.md` 2.5, 3.2).
+                let address = |head: TermId| {
+                    matches!(store.term(head), Some(Term::Global(found))
+                        if Some(found) == builtins.global(Known::MemoryRef))
+                };
+                match over {
+                    Some(Term::TypeCon(found)) => {
+                        Some(found) == number(Known::PreludeNat)
+                            || Some(found) == number(Known::PreludeInt)
+                    }
+                    Some(Term::App(head, _)) => address(head),
+                    _ => false,
+                }
             }
+            Some(Term::Global(_)) => self.declared_zero(ty),
+            Some(Term::TypeCon(id)) if builtins.type_con(Known::PreludeLe) == Some(id) => true,
             _ => false,
         }
     }
@@ -5700,6 +6454,10 @@ impl Lowering<'_, '_, '_, '_> {
         for field in &stop.fields {
             reach.insert(field.level, Reach::Name(field.field));
         }
+        // A parameter the state keeps equal to its argument is read as the
+        // argument: every part over the arguments names it so, and the step
+        // makes the two one where it matches the equation (`lang.md` 4.11).
+        reach.extend((*self.params_reach()).clone());
         Ok(Rc::new(reach))
     }
 
@@ -5778,11 +6536,24 @@ impl Lowering<'_, '_, '_, '_> {
     /// one for each `await`, with what its state keeps in the program and
     /// erased.
     fn frame_def(&mut self, params: &[Binder], stops: &[(usize, Stop)]) -> Elab<ExprId> {
+        // The type of a parameter names the parameters before it as the
+        // arguments they equal, as every type of the frame does:
+        // `Ref(Array(u64, args#.n))`.
+        let all: Vec<Option<Symbol>> = self.params.iter().map(|param| Some(*param)).collect();
+        let equated = self.equated_in(&all);
         let mut copied = Vec::with_capacity(params.len());
-        for binder in params {
+        for (at, binder) in params.iter().enumerate() {
+            self.tree.through_args = equated
+                .iter()
+                .filter(|index| **index < at)
+                .filter_map(|index| self.params.get(*index).copied())
+                .collect();
+            let ty = self.copy_expr(binder.ty);
+            self.tree.through_args.clear();
+            let ty = ty?;
             copied.push(Binder {
                 name: binder.name,
-                ty: self.copy_expr(binder.ty)?,
+                ty,
                 default: None,
             });
         }
@@ -5820,12 +6591,22 @@ impl Lowering<'_, '_, '_, '_> {
                         }
                         ty
                     }
-                    How::Erased if !self.zero_field(stop, field) => {
+                    How::Erased | How::Frame(_) if !self.zero_field(stop, field) => {
                         self.tree.marked(Mark::Zero, ty)
                     }
-                    How::Erased | How::Fact => ty,
+                    How::Erased | How::Fact | How::Frame(_) => ty,
                 };
                 fields.push(self.tree.binder_of(field.field, ty));
+                // What a cell in the frame holds is filled, as a state
+                // written whole is (`lang.md` 3.1, 4.11).
+                if let How::Frame(_) = field.how {
+                    let head = self.tree.name("Filled");
+                    let of = self.tree.name_of(field.field);
+                    let arg = self.tree.arg(None, of);
+                    let ty = self.tree.call(head, &[arg]);
+                    let filled = self.filled_sym(field.field);
+                    fields.push(self.tree.binder_of(filled, ty));
+                }
             }
             for eq in &stop.eqs {
                 let head = self.tree.name("Eq");
@@ -5860,8 +6641,11 @@ impl Lowering<'_, '_, '_, '_> {
         // A field whose type names a key has its class at each instance,
         // so the frame of a function with keys says none (`lang.md` 1.3).
         let mark = (!runs_once && self.keys.is_empty()).then_some(Mark::Many);
-        let keys = self.key_binders(true)?;
-        Ok(self.tree.type_def(mark, &keys, &ctors))
+        let mut binders = self.key_binders(true)?;
+        if let Some(names) = self.names {
+            binders.push(self.args_binder(&names, true));
+        }
+        Ok(self.tree.type_def(mark, &binders, &ctors))
     }
 
     /// `name#Args`: the parameters as a tuple type; with none, a type of one
@@ -5906,15 +6690,6 @@ impl Lowering<'_, '_, '_, '_> {
                     .map(|field| field.field)
             })
             .collect()
-    }
-
-    /// Whether the state of this stop keeps a parameter the equation of the
-    /// arguments holds, and so holds that equation.
-    fn params_kept(&self, stop: &Stop) -> bool {
-        self.param_fields(stop)
-            .iter()
-            .enumerate()
-            .any(|(index, field)| field.is_some() && self.param_equated(index))
     }
 
     /// Whether the equation of the arguments holds the parameter numbered
@@ -5974,77 +6749,43 @@ impl Lowering<'_, '_, '_, '_> {
                 .is_ok_and(|levels| levels.iter().any(|level| *level < keys))
     }
 
-    /// Whether the equation of the arguments holds any parameter.
-    fn any_equated(&self) -> bool {
-        (0..self.params.len()).any(|index| self.param_equated(index))
-    }
-
-    /// `Eq((p = value, ...), (p = args#.p, ...), T = (p: P, ...))`: the
-    /// parameters the state keeps, each the field `values` names, equal to
-    /// the arguments; a token is left out (see [`Lowering::param_equated`]).
-    /// A parameter the state does not keep is not read, and its type may
-    /// name one it keeps, so it is left out too. One equation of the two tuples, typed
-    /// by the parameters' own telescope, casts no parameter along the
-    /// parameters its type names: matched, it gives each field in the order
-    /// of the type (`lang.md` 2.6, 2.13).
+    /// `f#i: Eq(value, args#.p)` for each parameter the state keeps, each
+    /// the field `values` names, equal to its argument; a token is left
+    /// out (see [`Lowering::param_equated`]). A type of the frame names a
+    /// parameter as its argument (`lang.md` 4.11), so both sides of each
+    /// equation have one type, whatever the parameters before it, and
+    /// matched in the order of the parameters each makes the field its
+    /// argument.
     ///
-    /// Cost: linear in the parameters, with a copy of each type.
-    /// Invariants: `values` has one entry per parameter; the type of a
-    /// parameter in the equation names only parameters in it, as the state
-    /// keeps what the types of what it keeps name.
+    /// Cost: linear in the parameters.
+    /// Invariants: `values` has one entry per parameter.
     /// Mirrors: [`Lowering::args_value`], which builds the tuple of them all.
     /// Called by: [`Lowering::held_def`].
-    fn args_eq(&mut self, binders: &[Binder], values: &[Option<Symbol>]) -> Elab<ExprId> {
-        let params = self.params.clone();
-        let equated: Vec<usize> = (0..params.len())
-            .filter(|index| self.param_equated(*index))
-            .filter(|index| values.get(*index).is_some_and(Option::is_some))
-            .collect();
-        // A tuple of erased fields only takes two or more by position.
-        let positional = equated.len() >= 2 && equated.iter().all(|index| !self.param_runs(*index));
-        let mut fields = Vec::with_capacity(equated.len());
-        let mut left = Vec::with_capacity(equated.len());
-        let mut right = Vec::with_capacity(equated.len());
-        for index in equated {
-            let (Some(param), Some(binder), Some(value)) =
-                (params.get(index), binders.get(index), values.get(index))
+    fn args_eqs(&mut self, values: &[Option<Symbol>]) -> Vec<Binder> {
+        let mut eqs = Vec::new();
+        for index in self.equated_in(values) {
+            let (Some(Some(value)), Some(param)) =
+                (values.get(index), self.params.get(index).copied())
             else {
                 continue;
             };
-            fields.push(Binder {
-                name: binder.name,
-                ty: self.copy_expr(binder.ty)?,
-                default: None,
-            });
-            let Some(field) = value else {
-                continue;
-            };
-            let left_value = self.tree.name_of(*field);
-            let pun = *field == *param;
-            let mut entry = self.args_entry(index, *param, left_value, pun);
-            if positional {
-                entry.name = None;
-            }
-            left.push((index, entry));
-            let right_value = self.arg_of(*param);
-            let mut entry = self.args_entry(index, *param, right_value, false);
-            if positional {
-                entry.name = None;
-            }
-            right.push((index, entry));
+            let left = self.tree.name_of(*value);
+            let right = self.arg_of(param);
+            let head = self.tree.name("Eq");
+            let list = [self.tree.arg(None, left), self.tree.arg(None, right)];
+            let ty = self.tree.call(head, &list);
+            eqs.push(self.tree.binder(&format!("f#{}", EQS + index), ty));
         }
-        let left = self.runs_first(left);
-        let right = self.runs_first(right);
-        let left = self.tree.tuple(&left);
-        let right = self.tree.tuple(&right);
-        let ty = self.tree.tuple_type(&fields);
-        let eq = self.tree.name("Eq");
-        let list = [
-            self.tree.arg(None, left),
-            self.tree.arg(None, right),
-            self.tree.arg(Some("T"), ty),
-        ];
-        Ok(self.tree.call(eq, &list))
+        eqs
+    }
+
+    /// The numbers of the parameters kept equal to their arguments among
+    /// those `values` names a field for.
+    fn equated_in(&self, values: &[Option<Symbol>]) -> Vec<usize> {
+        (0..self.params.len())
+            .filter(|index| self.param_equated(*index))
+            .filter(|index| values.get(*index).is_some_and(Option::is_some))
+            .collect()
     }
 
     /// `args#.param`.
@@ -6052,17 +6793,6 @@ impl Lowering<'_, '_, '_, '_> {
         let base = self.tree.name("args#");
         let field = Ident::new(param, self.tree.span);
         self.tree.expr(Expr::Path { base, field })
-    }
-
-    /// An entry of a value of `name#Args`: a parameter held in the program
-    /// and given its own name is the bare name, which `name = name` written
-    /// out is not; any other is `param = value` (`lang.md` 2.13).
-    fn args_entry(&self, index: usize, param: Symbol, value: ExprId, pun: bool) -> Arg {
-        let named = !(pun && self.param_runs(index));
-        Arg {
-            name: named.then(|| Ident::new(param, self.tree.span)),
-            value,
-        }
     }
 
     /// `name#Held`: of each state of the frame, the equation of each
@@ -6085,12 +6815,8 @@ impl Lowering<'_, '_, '_, '_> {
         binders.push(self.tree.binder("args#", args_ty));
         binders.push(self.tree.binder("frame", frame_ty));
         let start = self.start_pattern(params);
-        let mut eqs = Vec::new();
-        if self.any_equated() {
-            let values: Vec<Option<Symbol>> = params.iter().map(|param| Some(*param)).collect();
-            let ty = self.args_eq(binders_of, &values)?;
-            eqs.push(self.tree.binder(&format!("f#{EQS}"), ty));
-        }
+        let values: Vec<Option<Symbol>> = params.iter().map(|param| Some(*param)).collect();
+        let eqs = self.args_eqs(&values);
         let start_held = self.tuple_or_unit(&eqs);
         let mut branches = vec![(start, self.tree.block(&[], Some(start_held)))];
         for at in 0..self.numbers.len() {
@@ -6121,12 +6847,8 @@ impl Lowering<'_, '_, '_, '_> {
             let pat = self
                 .tree
                 .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
-            let mut held = Vec::new();
-            if self.params_kept(&stop) {
-                let values = self.param_fields(&stop);
-                let ty = self.args_eq(binders_of, &values)?;
-                held.push(self.tree.binder(&format!("f#{EQS}"), ty));
-            }
+            let values = self.param_fields(&stop);
+            let held = self.args_eqs(&values);
             let held = self.tuple_or_unit(&held);
             branches.push((pat, self.tree.block(&[], Some(held))));
         }
@@ -6155,9 +6877,11 @@ impl Lowering<'_, '_, '_, '_> {
         let frame_ty = self.frame_at(names);
         let args_name = self.tree.name("args#");
         let frame_name = self.tree.name("frame");
+        // The type of `frame` names the arguments, so they are given by
+        // name, after it (`lang.md` 2.3).
         let args = vec![
-            self.tree.arg(None, args_name),
             self.tree.arg(None, frame_name),
+            self.tree.arg(Some("args#"), args_name),
         ];
         let held_ty = self.keyed(names.held, args, true);
         let fields = vec![
@@ -6422,12 +7146,16 @@ impl Lowering<'_, '_, '_, '_> {
         } else {
             self.tree.call(start, &fields)
         };
-        let held = if self.any_equated() {
+        let all: Vec<Option<Symbol>> = self.params.iter().map(|param| Some(*param)).collect();
+        let mut eqs = Vec::new();
+        for index in self.equated_in(&all) {
             let refl = self.tree.ctor("Refl");
-            let eq = self.tree.arg(Some(&format!("f#{EQS}")), refl);
-            self.tree.held_tuple(&[eq])
-        } else {
+            eqs.push(self.tree.arg(Some(&format!("f#{}", EQS + index)), refl));
+        }
+        let held = if eqs.is_empty() {
             self.tree.ctor("Unit")
+        } else {
+            self.tree.held_tuple(&eqs)
         };
         let args = [
             self.tree.arg(Some("frame"), frame),
@@ -6465,7 +7193,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// Invariants: none.
     /// Mirrors: none.
     /// Called by: [`Lowering::args_value`], [`Lowering::start_pattern`],
-    /// [`Lowering::start_value`], [`Lowering::args_eq`].
+    /// [`Lowering::start_value`].
     fn runs_first<T>(&self, entries: Vec<(usize, T)>) -> Vec<T> {
         let (runs, rest): (Vec<_>, Vec<_>) = entries
             .into_iter()
@@ -6802,6 +7530,13 @@ impl Lowering<'_, '_, '_, '_> {
             let ty = self.tree.call(slot, &[arg]);
             fields.push(self.tree.binder(&format!("c#{at}"), ty));
         }
+        // The cells of the locals with an address whose scope holds an
+        // `await`, each at one offset in every state (`lang.md` 2.10, 4.11).
+        for (k, cell) in self.frame_cells.clone().iter().enumerate() {
+            let reach = self.params_reach();
+            let ty = self.core_of(cell.ty, cell.depth, reach);
+            fields.push(self.tree.binder(&format!("l#{k}"), ty));
+        }
         // An empty record is copied as its no bytes are.
         let mark = fields.is_empty().then_some(Mark::Many);
         let name = self.tree.sym("Children");
@@ -6868,8 +7603,22 @@ impl Lowering<'_, '_, '_, '_> {
                 let pat =
                     self.tree
                         .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
-                let empty = self.empty_kids();
-                branches.push((pat, empty));
+                let held = match stop
+                    .fields
+                    .iter()
+                    .any(|field| matches!(field.how, How::Frame(_)))
+                    || !stop.kids_facts.is_empty()
+                    || stop.seen.frames.iter().any(|(level, place)| {
+                        place.held == CellHeld::Other && self.frame_of(&stop.seen, *level).is_some()
+                    }) {
+                    true => {
+                        let held = self.frame_tokens(&stop, &slots)?;
+                        let stmts = self.frame_addresses_in_kids();
+                        self.tree.block(&stmts, Some(held))
+                    }
+                    false => self.empty_kids(),
+                };
+                branches.push((pat, held));
                 continue;
             };
             let field = self.tree.sym(&format!("fa#{at}"));
@@ -6882,8 +7631,9 @@ impl Lowering<'_, '_, '_, '_> {
                 .tree
                 .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
             let reach = self.field_reach(&stop)?;
-            let held = self.slot_tokens(machine, &reach, at, &slots);
-            branches.push((pat, self.tree.block(&[], Some(held))));
+            let held = self.slot_tokens(machine, &reach, at, &slots, &stop)?;
+            let stmts = self.frame_addresses_in_kids();
+            branches.push((pat, self.tree.block(&stmts, Some(held))));
         }
         // The state taken apart by a `match`, as each branch of the frame is:
         // a fact of all of them is read branch by branch (`lang.md` 4.8).
@@ -6912,7 +7662,8 @@ impl Lowering<'_, '_, '_, '_> {
         reach: &Rc<BTreeMap<u32, Reach>>,
         at: usize,
         slots: &[usize],
-    ) -> ExprId {
+        stop: &Stop,
+    ) -> Elab<ExprId> {
         let address = |tree: &mut Gen, path: &[&str]| -> ExprId {
             let mut base = tree.name("at");
             for step in path {
@@ -7003,12 +7754,100 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.call(kids, &list)
         };
         binders.push(self.tree.binder("kids", kids));
-        self.tree.tuple_type(&binders)
+        binders.extend(self.frame_binders(stop)?);
+        Ok(self.tree.tuple_type(&binders))
     }
 
-    /// `name#Frame`.
+    /// The tuple type of the tokens the task holds of its slots at a stop
+    /// that awaits no future, where the frame holds a cell that holds a
+    /// value: the shell of the record, each slot empty, and the access to
+    /// each cell of the frame.
+    fn frame_tokens(&mut self, stop: &Stop, slots: &[usize]) -> Elab<ExprId> {
+        let mut binders = Vec::new();
+        let at_name = self.tree.name("at");
+        let uninit = self.tree.ctor("Uninit");
+        let shell = self.tree.path(&["std", "memory", "Shell"]);
+        let list = [self.tree.arg(None, at_name), self.tree.arg(None, uninit)];
+        let ty = self.tree.call(shell, &list);
+        binders.push(self.tree.binder("record", ty));
+        for slot in slots {
+            let name = format!("c#{slot}");
+            let ty = self.cell_access(&name, None);
+            binders.push(self.tree.binder(&name, ty));
+        }
+        binders.extend(self.frame_binders(stop)?);
+        Ok(self.tree.tuple_type(&binders))
+    }
+
+    /// `la#k = at.l#k.ref;` for each cell of the frame: the name a fact
+    /// `SlotAccess` keeps reads its address by.
+    fn frame_addresses_in_kids(&mut self) -> Vec<StmtId> {
+        let mut stmts = Vec::new();
+        for k in 0..self.frame_cells.len() {
+            let at = self.tree.name("at");
+            let place = self.tree.field(at, &format!("l#{k}"));
+            let address = self.tree.expr(Expr::AddressOf(place));
+            let pat = self.tree.pat_named(&format!("la#{k}"));
+            stmts.push(self.tree.let_stmt(pat, None, address, None));
+        }
+        stmts
+    }
+
+    /// The access to each cell of the frame at a stop: at what the state
+    /// keeps of it, or empty where the stop keeps none, and the facts the
+    /// stop keeps of the cells (`lang.md` 4.11).
+    fn frame_binders(&mut self, stop: &Stop) -> Elab<Vec<Binder>> {
+        let mut binders = Vec::new();
+        for k in 0..self.frame_cells.len() {
+            let kept = stop.fields.iter().find(|field| field.how == How::Frame(k));
+            // A cell whose access the stop does not hold, as one given to a
+            // task it spawned, is none of these tokens.
+            let elsewhere = stop.seen.frames.iter().any(|(level, place)| {
+                place.held == CellHeld::Other && self.frame_of(&stop.seen, *level) == Some(k)
+            });
+            if kept.is_none() && elsewhere {
+                continue;
+            }
+            let name = format!("l#{k}");
+            let ty = self.cell_access(&name, kept.map(|field| field.field));
+            binders.push(self.tree.binder(&name, ty));
+        }
+        if !stop.kids_facts.is_empty() {
+            let reach = self.kids_reach(stop)?;
+            for fact in &stop.kids_facts {
+                let ty = self.core_of(fact.ty, fact.level, reach.clone());
+                binders.push(self.tree.binder_of(fact.field, ty));
+            }
+        }
+        Ok(binders)
+    }
+
+    /// `std.memory.Access(at.name.ref, .Init(value))`, or `.Uninit` with no
+    /// value.
+    fn cell_access(&mut self, name: &str, value: Option<Symbol>) -> ExprId {
+        let at_name = self.tree.name("at");
+        let place = self.tree.field(at_name, name);
+        let place = self.tree.expr(Expr::AddressOf(place));
+        let content = match value {
+            Some(value) => {
+                let init = self.tree.ctor("Init");
+                let value = self.tree.name_of(value);
+                let arg = self.tree.arg(None, value);
+                self.tree.call(init, &[arg])
+            }
+            None => self.tree.ctor("Uninit"),
+        };
+        let access = self.tree.path(&["std", "memory", "Access"]);
+        let list = [self.tree.arg(None, place), self.tree.arg(None, content)];
+        self.tree.call(access, &list)
+    }
+
+    /// `name#Frame(args#)`.
     fn frame_at(&mut self, names: &PartNames) -> ExprId {
-        self.keyed(names.frame, Vec::new(), false)
+        let args = self.tree.name("args#");
+        let arg = self.tree.arg(None, args);
+        let found = self.keys_in_args();
+        self.keyed(names.frame, vec![arg], found)
     }
 
     /// `name#Children(args)`: the record of the slots, at those arguments.

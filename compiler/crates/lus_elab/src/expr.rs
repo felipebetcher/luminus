@@ -888,6 +888,12 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
             let ty = crate::machine::type_of_core(ctx, term, &value)?;
             Ok((term, ty))
         }
+        // Only the step of an async function writes one, as the value of a
+        // binding, which `crate::block` reads before it gets here.
+        Expr::InFrame(_) => Err(ElabError::never_reached(
+            ctx.expr_loc(expr),
+            "the cell of a local in a task's frame, outside a binding",
+        )),
         // A file the parser could not read is not checked, so nothing reaches
         // this; it is here so that no input can make the checker panic.
         Expr::Error => Err(ElabError::never_reached(

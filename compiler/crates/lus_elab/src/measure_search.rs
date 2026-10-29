@@ -540,7 +540,8 @@ impl Walk<'_, '_> {
             | Expr::List(_)
             | Expr::Repeat { .. }
             | Expr::Machine { .. }
-            | Expr::Core(_) => {}
+            | Expr::Core(_)
+            | Expr::InFrame(_) => {}
         }
     }
 
