@@ -47,8 +47,7 @@ naps = function (
     may: Blocking,
 ) -> Result(
     (
-        done: List(Event),
-        host: Host(done),
+        host: Host(append(_, done)),
         next: Step(Kept),
         after: 0 Nap,
         cell: CellAfter(naps_ask, at, next, after),
@@ -132,8 +131,7 @@ race = function (
     may: Blocking,
 ) -> Result(
     (
-        done: List(Event),
-        host: Host(done),
+        host: Host(append(_, done)),
         next: Step(Kept),
         after: 0 Race,
         cell: CellAfter(race_ask, at, next, after),
@@ -218,7 +216,7 @@ sleep_twice = function (
     heap: Heap,
     done: List(Event),
     host: Host(done),
-) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done)), Exited) {
+) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
     .Some(value = (at = sleeper)) = memory.alloc(T = TaskCell(Count, .Fresh)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
@@ -250,7 +248,7 @@ race_two = function (
     heap: Heap,
     done: List(Event),
     host: Host(done),
-) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done)), Exited) {
+) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
     .Some(value = (at = racer)) = memory.alloc(T = TaskCell(First, .Fresh)).made else {
         .None { .Error(reason = exit(status = 1)) }
     };

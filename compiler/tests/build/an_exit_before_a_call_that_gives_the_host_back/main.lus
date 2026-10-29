@@ -5,12 +5,12 @@
 
 (Event, Host, puts) = std.effects;
 
-poke = function (done: List(Event), host: Host(done), n: u64) -> (done: List(Event), host: Host(done), reply: u64) {
+poke = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(append(_, done)), reply: u64) {
     puts(text = "poked");
     (reply = n)
 };
 
-run = function (done: List(Event), host: Host(done), x: u64) -> (done: List(Event), host: Host(done), result: u64) {
+run = function (done: List(Event), host: Host(done), x: u64) -> (host: Host(append(_, done)), result: u64) {
     kept: u64 = {
         .Yes = 0 < x else { .No { 0 } };
         (reply = r) = poke(n = x);
