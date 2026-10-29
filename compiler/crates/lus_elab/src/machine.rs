@@ -1244,7 +1244,13 @@ impl<'a> Gen<'a> {
             false => (PERFORM, "want", "reply"),
         };
         let callee = self.name(callee);
-        let arg = self.arg(Some(entry), value);
+        // A bare name of the entry's own name fills it by that name
+        // (`lang.md` 2.13): a parameter `fut` is given as `fut`.
+        let named = match *self.out.tree().expr(value) {
+            Expr::Name(name) => self.interner.get(name.sym) != entry,
+            _ => true,
+        };
+        let arg = self.arg(named.then_some(entry), value);
         let call = self.call(callee, &[arg]);
         let reply = self.field(call, field);
         self.span = span;
@@ -1537,10 +1543,10 @@ fn function_of(ctx: &Ctx, src: &Ast, function: ExprId) -> Elab<(FunctionData, Ex
 }
 
 /// The `await`s of a body on a future (`lang.md` 2.5): of a call of an
-/// async function of this module or of another, or of a local the body binds
-/// to such a call. The checker tells them apart from the `await`s of a
-/// request here, by what the source writes; a future that comes as a
-/// parameter is not told apart, and is read as a request.
+/// async function of this module or of another, of a local the body binds
+/// to such a call, and of a parameter or a local whose written type is a
+/// `Future`. The checker tells them apart from the `await`s of a request
+/// here, by what the source writes.
 ///
 /// # Cost
 ///
@@ -1550,15 +1556,26 @@ fn function_of(ctx: &Ctx, src: &Ast, function: ExprId) -> Elab<(FunctionData, Ex
 /// # Called by
 ///
 /// [`build_plain`], [`build_parts`].
-fn future_awaits(ctx: &mut Ctx, src: &Ast, body: ExprId) -> BTreeSet<ExprId> {
+fn future_awaits(
+    ctx: &mut Ctx,
+    src: &Ast,
+    params: Range<Binder>,
+    body: ExprId,
+) -> BTreeSet<ExprId> {
     use lus_syntax::ast::NodeId;
-    let mut bound = BTreeSet::new();
+    let mut bound: BTreeSet<Symbol> = src
+        .binders(params)
+        .iter()
+        .filter(|binder| written_future(ctx, src, binder.ty))
+        .map(|binder| binder.name.sym)
+        .collect();
     let mut todo = vec![NodeId::Expr(body)];
     while let Some(node) = todo.pop() {
         if let NodeId::Stmt(id) = node
-            && let Stmt::Let { pat, value, .. } = *src.stmt(id)
+            && let Stmt::Let { pat, ty, value, .. } = *src.stmt(id)
             && let Pat::Name(name) = *src.pat(pat)
-            && calls_an_async_function(ctx, src, value)
+            && (calls_an_async_function(ctx, src, value)
+                || ty.is_some_and(|ty| written_future(ctx, src, ty)))
         {
             bound.insert(name.sym);
         }
@@ -1574,6 +1591,28 @@ fn future_awaits(ctx: &mut Ctx, src: &Ast, body: ExprId) -> BTreeSet<ExprId> {
             _ => false,
         })
         .collect()
+}
+
+/// Whether a written type is a `Future` of `driver.lus`, applied or not.
+fn written_future(ctx: &Ctx, src: &Ast, ty: ExprId) -> bool {
+    use lus_core::library::Known;
+    let mut head = ty;
+    loop {
+        match *src.expr(head) {
+            Expr::Marked { inner, .. } => head = inner,
+            Expr::Call { head: called, .. } => {
+                head = called;
+                break;
+            }
+            _ => break,
+        }
+    }
+    let future = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .type_con(Known::DriverFuture);
+    future.is_some() && crate::names::type_named(ctx, head) == future
 }
 
 /// Whether an expression is a call of an async function: its callee names a
@@ -1720,7 +1759,7 @@ fn build_plain<'s>(
     }
     let fallback = item_sym(ctx, function)
         .ok_or_else(|| never(ctx, function, "an async function with no name"))?;
-    let futures = future_awaits(ctx, src, body);
+    let futures = future_awaits(ctx, src, data.params, body);
     let interner = &ctx.session().interner;
     let mut tree = Gen::new(src, interner, src.expr_span(root), fallback);
     tree.futures = futures;
@@ -2348,7 +2387,7 @@ fn build_parts<'s>(
     // `child#`.
     let calls = performed(ctx, function, data.params.len.saturating_add(1), 1)?;
     let machines = performed(ctx, function, data.params.len.saturating_add(2), 0)?;
-    let futures = future_awaits(ctx, src, body);
+    let futures = future_awaits(ctx, src, data.params, body);
     if calls.len().saturating_add(machines.len()) == zonked.len() {
         let mut calls = calls.into_iter();
         let mut machines = machines.into_iter();
@@ -4636,6 +4675,30 @@ impl Lowering<'_, '_, '_, '_> {
             }
         };
         let child = seen.child.filter(|_| seen.want.is_none());
+        // The future an `await` waits on is made and taken apart where it
+        // stands, before the stop: what its operand reads by name went into
+        // it, and does not live across the stop (`lang.md` 2.5).
+        let awaited: BTreeSet<u32> = match (child, *self.tree.src.expr(node)) {
+            (Some(_), Expr::Await(operand)) => {
+                let mut walk = Free {
+                    src: self.tree.src,
+                    bound: Vec::new(),
+                    out: BTreeSet::new(),
+                };
+                walk.expr(operand);
+                walk.out
+                    .iter()
+                    .filter_map(|sym| {
+                        seen.locals
+                            .iter()
+                            .rev()
+                            .find(|(_, local)| local.sym == Some(*sym))
+                            .map(|(level, _)| *level)
+                    })
+                    .collect()
+            }
+            _ => BTreeSet::new(),
+        };
         let excluded = |local: &SeenLocal| {
             local.sym.is_some_and(|sym| {
                 let text = self.tree.interner.get(sym);
@@ -4680,7 +4743,11 @@ impl Lowering<'_, '_, '_, '_> {
             let Some(local) = seen.locals.get(root) else {
                 continue;
             };
-            if excluded(local) || kept.contains_key(root) || seen.cells.contains(root) {
+            if excluded(local)
+                || kept.contains_key(root)
+                || seen.cells.contains(root)
+                || awaited.contains(root)
+            {
                 continue;
             }
             // What holds the access of the cell of a local, as `placed`
@@ -5474,6 +5541,8 @@ impl Lowering<'_, '_, '_, '_> {
         let _ = next;
         // A frame that holds nothing used once is copied as its bytes are; a
         // type with no field in the program would be of class `0` unmarked.
+        // The state that holds the frame is used once where it is.
+        self.frame_runs_once = runs_once;
         let mark = (!runs_once).then_some(Mark::Many);
         // A machine with slots keeps its children's states, at the driver's
         // `Later`, in erased fields: the layout is the same at every `Later`.
