@@ -41,6 +41,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A function with a binder known to be used once is never erased by a result of class `0`, and a `0 function` writes `0` on a token.** An erased function counts nothing, so a token it took would be taken where nothing is counted. In Verus a permission taken that way proved `false` (4.6). Rejected: a result of class `0` erasing the function whatever its binders, the earlier rule, under which such a function took its tokens where nothing is counted.
 
+**`0 function` on a function that its result erases already is an error.** The mark says nothing the result does not say, and a mark that changes nothing is an error (1.2). The kernel asks it of every `0 function` it types, so the checker asks it wherever the type is written. Rejected: asking it of the type of a definition only, under which a `0` written inside a body passed the checker and the kernel refused it.
+
 **A function whose result is a type is erased whatever its binders are.** No code makes a type, so "it runs" says nothing of such a function, and reading it so made `Read = function (state: Holder) -> Type` an error on a binder that nothing could use. It gives a type and no proof, so mentioning a value used once proves nothing with it, which is what the rule above guards. It is the rule a `type` already has for its value parameters (2.3), and a type former written as a function is the same thing (2.5). Rejected: asking `0 function (state: 0 Holder) -> Type`, two marks that say what the result says already.
 
 **A binder of a class not known does not make a function run.** `sym` and `trans` are lemmas over any `T`. Read with "what is not known counts as `1`", `a: T` would make each of them run, and no proof could call them. An erased function holds every binder at `0`, so at an instance where `T` is a token it only mentions it, and nothing is taken where nothing is counted. Rejected: `0 function` on every lemma over a type variable, a mark on the common case.
@@ -116,6 +118,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 ### 1.4 Universes
 
 **Universe levels: one constraint graph, no cycle through `<`, no level polymorphism.** The oldest algorithm that works, typical ambiguity in Coq, fits in a page. Level polymorphism costs level variables in every signature of the core, for one definition at two levels that depend on each other, which no library here needs. Levels are erased, so a later change cannot reach a running program. Rejected: level polymorphism, for the cost above.
+
+**A type the checker writes is in the graph of levels.** It is a type of the program: the type of a binding that the source left to inference, and the type of the cell of a local with an address. The kernel types every binding, so a cycle through a type that only the checker wrote is a cycle of the program. Rejected: collecting the levels of what the source writes only, under which the checker accepted such a cycle and the kernel refused it.
 
 **`X : c Type` is decided by the class of `X`, not by conversion.** The classes nest: a copyable value can be used exactly once, so `1 Type` holds every `*` type. Conversion is symmetric. So sorts convert by level alone. Rejected: sorts compared by conversion with their marks, which is symmetric where membership is not.
 
@@ -276,6 +280,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A result with nothing to name is found, and the body has no value.** Every field of a result of class `tracked` is found, as a found binder is at a call, so a tuple written at the end of the body would have no entry.
 
 **A function type carries the marks of its binders.** A mark changes what a call gives: `x: 0 u64` takes nothing where `x: u64` takes a word. Two lambdas are compared with their marks for the same reason (2.3). Rejected: a function type with no mark on its binders, compared binder for binder under renaming, the earlier rule, under which a binder `x: 0 u64` and a binder `x: u64` gave one function type.
+
+**Two function types are one when they are of one kind, and a kind that is computed is read with nothing known of the variables.** A `0` written on one type and a class computed on the other say the same where the computed class is `0`: `function (d: Nat) -> Nat` is erased by its result, and it is a `0 function (x: A) -> B` where `cong` asks one. A type variable leaves the computed kind running, so one kind holds at every instance. Rejected: comparing the marks before `function` as written, under which the prelude wrote a `0` that LUS2018 refuses on the lambdas it gives to `cong`; a rule of its own for a lambda written with its signature, which conversion covers.
 
 **A `function` without `->` has no value.** A function that keeps what it takes, as `free_libc` does, has nothing to give back.
 

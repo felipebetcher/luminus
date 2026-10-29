@@ -544,7 +544,10 @@ a type at level `a` used where one at level `b` is expected: a type at one
 level is also a type at every level above. The level of a `type` is at
 least the level of every field of its constructors; its parameters do not
 count. The constraints of a whole program form one graph, and the program
-is accepted when no cycle of the graph goes through a `<` (LUS2006). There
+is accepted when no cycle of the graph goes through a `<` (LUS2006). A type
+the checker writes is a type of the program, and its constraints are in the
+graph: the type of a binding that the source left to inference, and the
+type of the cell of a local with an address. There
 is no level polymorphism: a definition has one level for each `Type` in it,
 the same at every use. Levels are erased with the types.
 
@@ -5191,7 +5194,9 @@ A proposition is read by its head as written, before it is computed.
 and `PartLt(p, q)` one in `memory.lus`, and it is not unfolded: each is a goal
 form where its call stands. Only when the head as
 written is no goal form is the proposition computed, and the result read if
-its head is one.
+its head is one. It is computed one call at a time, and read as soon as its
+head is a goal form: a call of a definition whose body is `PartLe(p, q)`
+is read as that order, and not as the body of `PartLe`.
 
 There are two sorts of unknown. An unknown of the first, the integer sort,
 stands for a natural number and carries `x >= 0`. A term of type `Int` may be
