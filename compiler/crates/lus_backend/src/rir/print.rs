@@ -712,19 +712,11 @@ fn print_op(program: &Program, op: &Op, out: &mut String) {
                 ty_text(program, Ty::Variant(*dec))
             );
         }
-        Op::AtomicAdd { at, by, order } => {
+        Op::AtomicRmw { op, at, by, order } => {
             let _ = write!(
                 out,
-                "atomicadd {} {}, {}",
-                order.text(),
-                value_text(*at),
-                value_text(*by)
-            );
-        }
-        Op::AtomicSub { at, by, order } => {
-            let _ = write!(
-                out,
-                "atomicsub {} {}, {}",
+                "atomic{} {} {}, {}",
+                op.text(),
                 order.text(),
                 value_text(*at),
                 value_text(*by)

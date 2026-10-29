@@ -179,7 +179,7 @@ use crate::rir::build::{Body, BuildError, Builder, is_name};
 use crate::rir::verify::{crosses, holds_code, holds_float};
 use crate::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Export, FloatCompare, FloatTest,
-    FuncId, IntOp, Lay, LayoutId, Op, Order, Program, SignOp, SymbolId, Ty, UnaryOp, ValueId,
+    FuncId, IntOp, Lay, LayoutId, Op, Order, Program, Rmw, SignOp, SymbolId, Ty, UnaryOp, ValueId,
     VariantId, WideOp, Wrap, is_c_scalar, passes_unpromoted,
 };
 
@@ -230,8 +230,8 @@ pub enum Row {
     /// `compare_exchange(at, expected, desired, success, failure, ..)` of
     /// `atomic.lus`: `AtomicExchange`.
     AtomicCompareExchange,
-    /// `rmw(at, by, op, order, ..)` of `atomic.lus`: `AtomicAdd` or
-    /// `AtomicSub`, as the key `op` says.
+    /// `rmw(at, by, op, order, ..)` of `atomic.lus`: `AtomicRmw` by the
+    /// operation the key `op` names.
     AtomicRmw,
     /// `fence(order, ..)` of `atomic.lus`: `Fence`.
     AtomicFence,
@@ -243,8 +243,8 @@ pub enum Row {
     /// `seq_compare_exchange(at, expected, desired, ..)` of `atomic.lus`:
     /// `AtomicExchange` at `seqcell` for both outcomes.
     SeqCompareExchange,
-    /// `seq_rmw(at, by, op, ..)` of `atomic.lus`: `AtomicAdd` or
-    /// `AtomicSub` at `seqcell`, as the key `op` says.
+    /// `seq_rmw(at, by, op, ..)` of `atomic.lus`: `AtomicRmw` at `seqcell`,
+    /// by the operation the key `op` names.
     SeqRmw,
     /// `read(T, at, part, device, plain)` of `device.lus`: a volatile load of
     /// each leaf of `T`.
@@ -1000,7 +1000,7 @@ impl Externs {
             },
             Row::AtomicRmw => match ask.orders()?[..] {
                 [order] => Kind::AtomicArith {
-                    sub: ask.subtracts()?,
+                    op: ask.rmw_op()?,
                     order,
                 },
                 _ => return Err(ask.not_admitted()),
@@ -1024,7 +1024,7 @@ impl Externs {
                 dec: ask.found_and_decision()?,
             },
             Row::SeqRmw => Kind::AtomicArith {
-                sub: ask.subtracts()?,
+                op: ask.rmw_op()?,
                 order: Order::SequentialCell,
             },
             Row::Address => Kind::Address,
@@ -2408,11 +2408,11 @@ impl Ask<'_, '_> {
         Ok(orders)
     }
 
-    /// Whether the key `op` of an update in place names `.Sub`: a
+    /// The operation the key `op` of an update in place names: a
     /// constructor of `Rmw` of `atomic.lus`, closed at every instance
     /// (`lang.md` 2.15 and 4.10), and the one key of the call that is no
     /// order.
-    fn subtracts(&mut self) -> Result<bool, LowerError> {
+    fn rmw_op(&mut self) -> Result<Rmw, LowerError> {
         for arg in self.call.args {
             let (Presence::Erased, Some(value)) = (arg.presence, &arg.value) else {
                 continue;
@@ -2428,15 +2428,16 @@ impl Ask<'_, '_> {
                 .ctor(ctor)
                 .map(|decl| (self.names)(decl.name))
                 .ok_or_else(|| self.internal("a key names a constructor the signature lacks"))?;
-            let sub = match name.as_str() {
-                "Add" => false,
-                "Sub" => true,
-                _ => continue,
+            let Some(op) = Rmw::ALL
+                .into_iter()
+                .find(|op| name.eq_ignore_ascii_case(op.text()))
+            else {
+                continue;
             };
             if !fields.is_empty() {
                 return Err(self.internal("an operation with fields"));
             }
-            return Ok(sub);
+            return Ok(op);
         }
         Err(self.internal("an update in place with no operation"))
     }
@@ -2847,9 +2848,9 @@ enum Kind {
         failure: Order,
         dec: VariantId,
     },
-    /// `rmw`: an add, or a subtract when `sub` says so.
+    /// `rmw`: the update by the operation `op`.
     AtomicArith {
-        sub: bool,
+        op: Rmw,
         order: Order,
     },
     Fence {
@@ -3297,20 +3298,13 @@ impl Plan {
                     dec: *dec,
                 })?)
             }
-            Kind::AtomicArith { sub, order } => {
+            Kind::AtomicArith { op, order } => {
                 let [cell, by] = out.ones()?;
-                let order = *order;
-                value(out.op(match sub {
-                    true => Op::AtomicSub {
-                        at: cell,
-                        by,
-                        order,
-                    },
-                    false => Op::AtomicAdd {
-                        at: cell,
-                        by,
-                        order,
-                    },
+                value(out.op(Op::AtomicRmw {
+                    op: *op,
+                    at: cell,
+                    by,
+                    order: *order,
                 })?)
             }
             Kind::Fence { order } => {

@@ -297,6 +297,154 @@ error[LUS2002]: cannot infer: cannot infer `access`; write `access = ...`
 
 A fourth, LUS9003 when the step of an async function asks a single slot empty at `Slot(F = F)`, does not reproduce at the merged shape: it came from the step passing the machine as a term it built badly. The step asks the whole record of slots empty, and asking one slot also checks.
 
+# Two kernel refusals found by the groups
+
+Each program is checked with the library of the repository:
+
+```
+compiler/target/debug/lus check --root std=std DIR/main.lus
+```
+
+## 7. A match on `rem(a, 2)` whose branches are holes is refused by the kernel
+
+The checker accepts `and_bit`, and the kernel refuses it (LUS7001, "the type of this term is not the type its place asks for"). The `.Zero` case of `s` matches on `rem(a, 2)` and closes each branch with a hole; with the match replaced by one hole, `.Zero { _ }`, both accept it. The match refines the goal and not the hypothesis `unfold`, so the two sides may read the branch's goal at different types.
+
+```lus
+// Bit `s` of `x`.
+bit_at = function (x: Nat, s: Nat) -> Nat {
+    match s {
+        .Zero { rem(x, 2) }
+        .Succ(t) { self(half(x), t) }
+    }
+};
+
+both = function (x: Nat, y: Nat) -> Nat {
+    match x {
+        .Zero { 0 }
+        .Succ(_) { y }
+    }
+};
+
+// One step of `bitwise(.And)`.
+and_step = function (w1: Nat, a: Nat, b: Nat) -> Eq(
+    bitwise(.And, .Succ(w1), a, b),
+    add(both(rem(a, 2), rem(b, 2)), add(bitwise(.And, w1, half(a), half(b)), bitwise(.And, w1, half(a), half(b)))),
+) {
+    .Refl
+};
+
+and_bit = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: Lt(s, w))
+    -> Eq(bit_at(bitwise(.And, w, a, b), s), both(bit_at(a, s), bit_at(b, s))) {
+    match w {
+        .Zero { absurd() }
+        .Succ(w1) {
+            unfold = and_step(w1, a, b);
+            small: Lt(both(rem(a, 2), rem(b, 2)), 2) = match rem(a, 2) {
+                .Zero { _ }
+                .Succ(_) { _ }
+            };
+            match s {
+                .Zero {
+                    match rem(a, 2) {
+                        .Zero { _ }
+                        .Succ(_) { _ }
+                    }
+                }
+                .Succ(t) {
+                    down: Eq(half(bitwise(.And, w, a, b)), bitwise(.And, w1, half(a), half(b))) = _;
+                    trans(cong(function (x) { bit_at(x, t) }, down), self(w1, half(a), half(b), t, _))
+                }
+            }
+        }
+    }
+};
+
+main = function () -> u8 { 0 };```
+
+```
+error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+  --> main.lus:24:1
+   |
+24 | and_bit = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: Lt(s, w))
+```
+
+## 8. `bitwise` at a closed width: the checker reduces it in a hole's goal, the kernel reads an atom
+
+The prelude says `bitwise` is an atom to a hole. In the goal of a hole, the checker reads `bitwise(.And, 0, a, b)` as `0` and the kernel as an atom, so the certificate does not match (LUS7001). Writing the proof as a term, `le_zero(n = a)`, passes both.
+
+```lus
+and_le_zero = function (a: Nat, b: Nat) -> Le(bitwise(.And, 0, a, b), a) {
+    _
+};
+
+main = function () -> u8 { 0 };
+```
+
+```
+error[LUS7001]: the kernel refuses a definition the checker accepted: the kernel reads another problem for a decided hole than its certificate was found for
+ --> main.lus:1:1
+  = first difference: fact 0, read from the goal; the checker read 1 unknowns and the kernel 2
+```
+
+# Four more found by the groups
+
+## 18. An indexed family whose `Self` leaves an implicit parameter out is refused by the kernel
+
+The checker accepts `Cells`; the kernel refuses it (LUS7001, "the type of this term is not the type its place asks for"). `n` is implicit in `Self(at, .Nil)`, found from the type of `at`. Written out, `Self(at, .Nil, n = k)` and the same in the two other `Self`, both accept it.
+
+```lus
+(Ref, Access) = std.memory;
+memory = std.memory;
+
+// The cells from `base` on, one access for each item of the list.
+Cells = tracked type (n: Nat, base: Ref(Array(u64, n)), l: List(u64)) {
+    Empty(k: Nat, at: 0 Ref(Array(u64, k)), rest: Access(at, .Uninit)): Self(at, .Nil),
+    More(
+        k: Nat,
+        at: 0 Ref(Array(u64, k)),
+        x: u64,
+        r: List(u64),
+        cell: Access(memory.at_cell(at, 0), .Uninit),
+        rest: Self(memory.at_offset(at, 1, count = sub(k, 1)), r),
+    ): Self(at, .Cons(x, r)),
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 19. A call that gives back what a `const` key names is refused by the kernel where its result is not used
+
+The checker accepts `first`; the kernel refuses it (LUS7001, "a call that is no term stands where no code is"). `seat` takes `F: const Machine` and its result names `F`; a call of `memory.index` in its place passes both.
+
+```lus
+(Ref) = std.memory;
+(Machine, TaskCell) = std.driver;
+memory = std.memory;
+
+Seats = type (F: Machine, n: Nat) { Seats(word: u64, seats: Array(TaskCell(F = F), n)) };
+
+// The address of seat `s`.
+seat = function (F: const Machine, n: Nat, at: Ref(Seats(F, n)), s: u64, inside: Lt(nat(s), n))
+    -> (cell: Ref(TaskCell(F = F)), same: Eq(cell, memory.at_cell(at.seats.ref, nat(s)))) {
+    memory.index(at = at.seats.ref, i = s)
+};
+
+first = function (F: const Machine, n: Nat, at: Ref(Seats(F, n)), s: u64, inside: Lt(nat(s), n)) -> u64 {
+    (cell, same = e) = seat(at, s, F = F, n = n);
+    s
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 20. A `Capturable` parameter of an indexed tracked family, passed into a lambda family in a field, is refused by the kernel's positivity
+
+In `std/driver.lus`, `Seats` had a parameter `capturable: Capturable(F.Args)` and its field `seat: SeatOf(...)` built `Promised(member_done(..., capturable), ...)`, where `member_done` is a lambda family. The checker accepts it; the kernel refuses (LUS7001, "a type is mentioned where it is not strictly positive", field 4). With the same proof carried in each list item instead of a parameter, both accept it.
+
+## 21. A parameter named `at` of an async function meets the step's own `at`
+
+An async function with a parameter `at: Ref(GroupCell(F, n))` fails with LUS2001, "expected `spawn_in#Kids(at, State(...))`, found `memory.Access(at, Uninit)`": the step's binder `at`, the address of the slots, and the parameter share the name. Renamed `gc`, it passes.
+
 ## 7. The way back from a cell laid over another's bytes misses the address law
 
 A cell of `Ref(u64)` laid over the bytes of a `u64` cell, `value_at(raw = bytes_of(at = word))`, is given back empty as the `u64` cell. The checker makes the move lang.md 2.10 states for the way back: `as_bytes`, then the law `bytes_of_value_at`, then `as_uninit` at `bytes_of(word)`. That last move owes `Aligned(u64, bytes_of(word))`, and the hole fails. Its counterexample gives `bytes_of(value_at(raw = bytes_of(word)))` and `bytes_of(word)` two numbers, though the move it just made says the two addresses are one. The law moved the access and was not stated for the arithmetic. The same two moves written by hand check once `bytes.bytes_of_address` of both cells is in scope.
@@ -414,3 +562,394 @@ The tuple `driver.prepare` gives holds `fact`, the erased fact of the invariant 
 - `inline` performs `Notify` with no deadline: `wait_bell` waits until the bell rings, whatever the request's bound.
 - The `Output` of a machine is a `Type`, so a task cannot hand tokens back in its result. A task that allocates the cell of a task it spawns opens a Heap of its own from its Host, and frees the cell before it ends.
 - A task an async function spawns is typed by the `.Spawn` reply at the reply's own `Done`, which only the equation of the reply's index ties to the cell. A state keeps no such equation, so the body calls `driver.spawned(at, task)` to hold it at `Task(at)` before an `await`. Keeping the reply's index equation in the state would remove that call.
+
+# Checker defects found by io.lus
+
+The same command checks each program. Three are fixed, each with a
+program of `compiler/tests/build`; the rest are open.
+
+## 7. An access to an erased array among the arguments of an async function runs the checker out of memory
+
+Open; a session of its own has it. An async function whose arguments hold
+`cells: 0 Array(u8, n)` and an `Access(buffer, cells)`, kept across one
+sleep, takes 8 to 14 GB and is killed. It checks in 1.5 s where the
+content is written out (`Access(buffer, [.Uninit, .Uninit, .Uninit, .Uninit])`),
+where it is `items: List(u8)` with `long: Eq(length(items), nat(n))` (the
+form `io.lus` takes), and where `cells` is kept with no access. `n`
+known or not, `Filled(cells)` or not, `long` given or not, change
+nothing. A sample under gdb: `call::left_out_lengths` ->
+`memory::left_out_with_length` -> `Ctx::hole_for_left_out` ->
+`decide_in_place` -> `holes::Decide::arithmetic_goal` ->
+`decided_meta` -> `closing` -> `holes::unfolded` -> `quote::quote_kept`,
+then thousands of frames of `quote_in`/`quote_terms` and later
+`eval_at`/`eval_list`, under `check_constructor` in the step.
+
+```lus
+(Ref, Access) = std.memory;
+(Bound) = std.driver;
+driver = std.driver;
+
+once = async function (buffer: Ref(Array(u8, 4)), cells: 0 Array(u8, 4), access: Access(buffer, cells), bound: Bound) -> (access: Access(buffer, cells), ok: u8) {
+    .Sleep(result = slept) = driver.sleep_until(until = bound.until).await;
+    (ok = 1)
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 8. A function whose result names an access in an equation is refused
+
+Open. A builder of a read or a write request, as `driver.lus` writes one
+for every other request, gives `(want, same: Eq(want, ...))`; where the
+value names an `Access` parameter, the expected type names it `lent'1`.
+An `Open` or a `Stake` in the same place checks. So `driver.lus` has
+no `read` and no `write` builder, and `io.lus` builds both requests
+where it awaits them.
+
+```lus
+(Ref, Access) = std.memory;
+
+pub Hold = type { pub Hold(n: Nat, buffer: Ref(Array(u8, n)), before: 0 Array(u8, n), access: Access(buffer, before)) };
+
+pub a = function (n: Nat, buffer: Ref(Array(u8, n)), before: 0 Array(u8, n), lent: Access(buffer, before))
+    -> (want: Hold, same: Eq(want, .Hold(buffer, n = n, before = before, access = lent))) {
+    (want = .Hold(buffer, n = n, before = before, access = lent), same = .Refl)
+};
+
+main = function () -> u8 { 0 };
+```
+
+```
+error[LUS2001]: type mismatch: expected `Hold(buffer, access = lent'1)`, found `Hold(buffer, access = lent)`
+ --> main.lus:7:13
+  = difference: at = argument 3, expected = lent'1, found = lent
+```
+
+## 9. A request written where it is awaited kept the tokens it takes
+
+Fixed in `ffedd05`, with `a_request_written_at_its_await_takes_its_token`.
+A request that is a constructor or a local takes its tokens where
+`perform#` stands, after the scope of the `await` is noted, so the state
+kept them as tokens nothing used: after the stop `open` and
+`reply#0.open` both answered (LUS4020). A builder call took them before
+the note, which hid it.
+
+## 10. A loop around an await could not hand a token on from turn to turn
+
+Fixed in `8ecc9a4`, with `a_loop_hands_its_token_on_through_each_wait`.
+Where a stop inside a loop resumes, the loop is written again with every
+state starting from what the state kept. Four causes, one after the
+other, on a loop whose turn gives its `Open` state to a request:
+
+- the state kept the `Open` by name, since the next turn's body names it,
+  though the request had taken it;
+- a `self` that writes a token state got `from# = .None` after it, which
+  the order of a call refuses (LUS2020, "`usable` is a token; write it
+  after `from#`");
+- with nothing kept, the loop had nothing to start the state from; a proof
+  state whose type names a state before it started from a field typed by
+  that state's field (LUS2001, `Eq(f#12, cast(value = f#12))`);
+- the loop's states were typed by the kept copies of the parameters,
+  matched to the arguments only inside the first turn (LUS2001,
+  `Access(args#.buffer, args#.items)` against `Access(buffer, items)`).
+
+## 11. A loop that writes a buffer at each turn
+
+Fixed in `fa85585`, with `a_loop_writes_a_buffer_to_a_connection`. A
+`self` in a branch of a `match` with no `await`, in a loop written
+again, was copied with no `from#` (LUS2009, "`usable` is not a binder").
+And `indices::recursive_ctor` evaluated every field type of a
+constructor under its parameters alone, which the fields of `Reply`,
+typed by the request their type is indexed by, do not allow (LUS9003, "a
+core term that cannot be").
+
+## 12. The length proof of a list given for an array names every local
+
+Open. A request whose `cells` is a list given for an array,
+`cells = contents(items)`, holds a `Sized` whose proof is a decided hole
+applied to the whole scope of its site. The state keeps an erased copy of
+what the request names, through that proof too, and asks a name for each:
+a parameter a loop's capture hides, an unnamed local, or what the driver
+gives, `perform#` (LUS2044). `io.lus` builds the content in a plain
+function, `cut_from`, whose result names nothing of the loop.
+
+```lus
+(Event, Host) = std.effects;
+(Ref, Access) = std.memory;
+(Bound, Free, Request) = std.driver;
+(Descriptor, Waits, Open, Stopped) = std.system;
+
+remaining = function (size: usize, count: usize, sent: usize, within: Le(nat(count), nat(size)), below: Le(nat(sent), nat(count)))
+    -> (left: usize, same: Eq(nat(left), sub(nat(count), nat(sent))), fits: Le(nat(left), nat(size))) {
+    left = count - sent;
+    (left)
+};
+
+advance = function (count: usize, sent: usize, left: usize, written: usize, same: Eq(nat(left), sub(nat(count), nat(sent))), below: Le(nat(sent), nat(count)), wrote: Le(nat(written), nat(left)))
+    -> (sent: usize, below: Le(nat(sent), nat(count))) {
+    (sent = sent + written)
+};
+
+write_all = async function (
+    file: Descriptor,
+    waits: Waits,
+    open: Open(file, waits),
+    free: Free(waits),
+    size: usize,
+    buffer: Ref(Array(u8, nat(size))),
+    items: List(u8),
+    long: Eq(length(items), nat(size)),
+    access: Access(buffer, items),
+    count: usize,
+    within: Le(nat(count), nat(size)),
+    full: Filled(contents(items), T = Array(u8, nat(size))),
+    bound: Bound,
+) -> (sent: usize, below: Le(nat(sent), nat(count)), result: Result(Unit, Stopped), open: Open(file, waits), access: Access(buffer, items)) {
+    cells: 0 Array(u8, nat(size)) = contents(items);
+    loop (sent: usize = 0, below: Le(nat(sent), nat(count)), ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, waits), whole: Access(buffer, items)) unbounded {
+        .No = sent == count else { .Yes { (sent, result = .Ok(value = .Unit), open = usable, access = whole) } };
+        (left, same = counted, fits = fits) = remaining(size, count, sent, within = within, below = below);
+        asked: Request = .Request(op = .Write(file, buffer, count = left, waits = waits, open = usable, free = free, n = nat(size), cells = cells, access = whole, within = fits, full = full), bound);
+        reply = asked.await;
+        .Write(result = went, open = back, access = given) = reply;
+        .Ok(value = .Wrote(written, below = wrote)) = went else { .Error(reason) { (sent, result = .Error(reason), open = back, access = given) } };
+        (sent = next, below = under) = advance(count, sent, left, written, same = counted, below = below, wrote = wrote);
+        self(sent = next, below = under, usable = back, whole = given)
+    }
+};
+
+main = function () -> u8 { 0 };
+```
+
+```
+error[LUS2044]: what lives across an `await` cannot be kept: this request names a value with no name, which the state keeps a copy of: bind it to a name
+  --> main.lus:37:17
+```
+
+## 13. The kernel refuses the first turn of a loop written again where it mixes a state with what the state kept
+
+Open. In the first turn of a loop written again, the checker takes a
+state and the field it starts from as one, by the equation `from#` hands
+on (`.Refl = t#i` with `Eq(sent, f#11)`); the kernel does not refine
+there, and refuses a kept fact typed by `f#11` given where the code reads
+`sent` (LUS7001, at a `Le(nat(f#11), ...)` against `Le(nat(sent), ...)`).
+The same shape with no buffer, a fact about `sent` used after the stop
+with `sent` itself, checks. `io.lus` copies the state into a local
+before the stop and names only the copy after it.
+
+```lus
+(Event, Host) = std.effects;
+(Ref, Access, at_offset) = std.memory;
+memory = std.memory;
+(Bound, Free) = std.driver;
+driver = std.driver;
+(Descriptor, Waits, Open, Stopped) = std.system;
+
+// A range at one count is the range at a count equal to it.
+recount = function (n: Nat, buffer: Ref(Array(u8, n)), from: Nat, s: Nat, t: Nat, same: Eq(s, t), piece: Ref(Array(u8, s)), at: Eq(piece, at_offset(buffer, from, count = s)))
+    -> Eq(cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(u8, c)) }, eq = same), at_offset(buffer, from, count = t)) {
+    match same {
+        .Refl { at }
+    }
+};
+
+
+cut_from = function (
+    size: usize,
+    buffer: Ref(Array(u8, nat(size))),
+    items: List(u8),
+    long: Eq(length(items), nat(size)),
+    access: Access(buffer, items),
+    from: usize,
+    within: Le(nat(from), nat(size)),
+) -> (
+    piece: Ref(Array(u8, sub(nat(size), nat(from)))),
+    on: Eq(piece, at_offset(buffer, nat(from), count = sub(nat(size), nat(from)))),
+    cells: 0 Array(u8, sub(nat(size), nat(from))),
+    is: Eq(cells, drop(nat(from), contents(items))),
+    full: Filled(cells),
+    front: Access(at_offset(buffer, 0, count = nat(from)), take(nat(from), contents(items))),
+    lent: Access(piece, cells),
+) {
+    rest = size - from;
+    (piece, same = sliced) = memory.slice(at = buffer, from, count = rest);
+    counted: Eq(nat(rest), sub(nat(size), nat(from))) = _;
+    at = cast(value = piece, Family = function (c: Nat) -> Type { Ref(Array(u8, c)) }, eq = counted);
+    on = recount(buffer, nat(from), counted, sliced);
+    (left = front, right = back) = memory.cut(at = buffer, k = nat(from), access = access);
+    lent = cast(value = back, Family = function (a: Ref(Array(u8, sub(nat(size), nat(from))))) -> tracked Type { Access(a, drop(nat(from), contents(items))) }, eq = sym(on));
+    (piece = at, on = on, cells = drop(nat(from), contents(items)), is = .Refl, front = front, lent = lent)
+};
+
+mend_from = function (
+    size: usize,
+    buffer: Ref(Array(u8, nat(size))),
+    items: List(u8),
+    long: Eq(length(items), nat(size)),
+    from: usize,
+    within: Le(nat(from), nat(size)),
+    piece: Ref(Array(u8, sub(nat(size), nat(from)))),
+    on: Eq(piece, at_offset(buffer, nat(from), count = sub(nat(size), nat(from)))),
+    cells: 0 Array(u8, sub(nat(size), nat(from))),
+    is: Eq(cells, drop(nat(from), contents(items))),
+    front: Access(at_offset(buffer, 0, count = nat(from)), take(nat(from), contents(items))),
+    lent: Access(piece, cells),
+) -> (access: Access(buffer, items)) {
+    .Refl = is;
+    back = cast(value = lent, Family = function (a: Ref(Array(u8, sub(nat(size), nat(from))))) -> tracked Type { Access(a, drop(nat(from), contents(items))) }, eq = on);
+    (access = mended) = memory.mend(at = buffer, k = nat(from), within = within, left = front, right = back);
+    (access = cast(value = mended, Family = function (c: Array(u8, nat(size))) -> tracked Type { Access(buffer, c) }, eq = array_eq(append_take_drop(nat(from), items = contents(items)), n = nat(size))))
+};
+
+remaining = function (size: usize, count: usize, sent: usize, within: Le(nat(count), nat(size)), below: Le(nat(sent), nat(count)))
+    -> (left: usize, ends: Le(add(nat(sent), nat(left)), nat(count)), fits: Le(nat(left), sub(nat(size), nat(sent))), inside: Le(nat(sent), nat(size))) {
+    left = count - sent;
+    (left)
+};
+
+advance = function (count: usize, sent: usize, left: usize, written: usize, ends: Le(add(nat(sent), nat(left)), nat(count)), wrote: Le(nat(written), nat(left)))
+    -> (sent: usize, below: Le(nat(sent), nat(count))) {
+    (sent = sent + written)
+};
+
+one = function (left: usize) -> (written: usize, wrote: Le(nat(written), nat(left))) { (written = 0) };
+
+twice = async function (file: Descriptor, waits: Waits, open: Open(file, waits), free: Free(waits), size: usize, buffer: Ref(Array(u8, nat(size))), items: List(u8), long: Eq(length(items), nat(size)), access: Access(buffer, items), count: usize, within: Le(nat(count), nat(size)), bound: Bound)
+    -> (sent: usize, below: Le(nat(sent), nat(count)), result: Result(Unit, Stopped), open: Open(file, waits), access: Access(buffer, items)) {
+    loop (sent: usize = 0, below: Le(nat(sent), nat(count)), ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, waits), whole: Access(buffer, items)) unbounded {
+        .No = sent == count else { .Yes { (sent, result = .Ok(value = .Unit), open = usable, access = whole) } };
+        (left, ends = ends, fits = fits, inside = inside) = remaining(size, count, sent, within = within, below = below);
+        (piece, on = on, cells = cells, is = is, full = full, front = front, lent = lent) = cut_from(size, buffer, from = sent, items = items, long = long, access = whole, within = inside);
+        .Ready(result = got, open = back) = driver.ready(file, interest = .Readable, bound, waits = waits, open = usable, free = free).await;
+        (access = again) = mend_from(size, buffer, from = sent, piece, items = items, long = long, within = inside, on = on, cells = cells, is = is, front = front, lent = lent);
+        .Ok = got else { .Error(reason) { (sent, result = .Error(reason), open = back, access = again) } };
+        (written, wrote = wrote) = one(left);
+        (sent = next, below = under) = advance(count, sent, left, written, ends = ends, wrote = wrote);
+        self(sent = next, below = under, usable = back, whole = again)
+    }
+};
+
+main = function () -> u8 { 0 };
+```
+
+```
+error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+  --> main.lus:77:1
+   = definition: main.twice#step
+```
+
+## 14. The checker panics on a fact about a loop state used after a stop
+
+Open, and older than the fixes above: the binary of `5c87472` panics too.
+
+```lus
+(Event, Host) = std.effects;
+(Bound, Free) = std.driver;
+driver = std.driver;
+(Descriptor, Waits, Open, Stopped) = std.system;
+
+bounded = function (count: u64, sent: u64, below: Le(nat(sent), nat(count))) -> Le(nat(sent), nat(count)) { below };
+
+look = function (count: u64, sent: u64, inside: Le(nat(sent), nat(count))) -> u64 { sent };
+
+counts = async function (file: Descriptor, waits: Waits, free: Free(waits), count: u64, bound: Bound, open: Open(file, waits))
+    -> (sent: u64, open: Open(file, waits)) {
+    loop (sent: u64 = 0, below: Le(nat(sent), nat(count)), ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, waits)) unbounded {
+        .No = sent == count else { .Yes { (sent, open = usable) } };
+        inside = bounded(count, sent, below);
+        next = sent + 1;
+        .Ready(open = back) = driver.ready(file, interest = .Readable, bound, waits = waits, open = usable, free = free).await;
+        seen = look(count, sent, inside = inside);
+        self(sent = next, usable = back)
+    }
+};
+
+main = function () -> u8 { 0 };
+```
+
+```
+thread '<unnamed>' panicked at crates/lus_elab/src/hypotheses.rs:1053:5:
+what was kept of a hypothesis is not what the scope holds
+```
+
+## 15. A child's result typed by its arguments loses them where the parent resumes
+
+Open. A parent that awaits a child whose result holds
+`access: Access(buffer, items)`, `buffer` and `items` among the child's
+arguments, gets the access at `Access(ra#1.buffer, ra#1.items)` after the
+stop; nothing ties `ra#1` to the values the parent passed, so the parent
+cannot give it back at `Access(buffer, items)` (LUS2001, "expected
+`Access(args#.buffer, args#.items)`, found `Access(ra#1.buffer, ra#1.items)`").
+Left unnamed, the field is LUS4023 and LUS5003. The shape: `sends` awaits
+`pushes(file = s, size, buffer, bound, items = items, long = long, open = linked)`,
+where `pushes` is the loop of `a_loop_writes_a_buffer_to_a_connection`.
+
+## 16. A loop cannot start after a stop with the Host as a state
+
+Open, and maybe a rule to write rather than a defect. After an `await`,
+the `Host` is at a trace no name reaches, so a loop written there cannot
+type `host: Host(append(ran, done))` (LUS4018, "`host` went to ...") nor
+`Host(append(ran, _))` (LUS2001, "expected `Nil`, found
+`driver.connect(...).await._`"). Every loop that awaits starts where its
+body starts; a loop after a connect is a child of its own.
+
+## 17. Smaller ones
+
+- A local named `want` awaited, `want = ...; reply = want.await;`, is
+  LUS2020 "write `want`: a bare name fills the binder of its name":
+  `perform#` takes its request by the binder `want`.
+- A `tracked` record among the arguments of an async function counts its
+  token twice (LUS4001, "`_._.held.access` ... used more than once"):
+
+```lus
+(Ref, Access) = std.memory;
+(Bound) = std.driver;
+driver = std.driver;
+
+pub Bytes = tracked type (n: Nat, at: Ref(Array(u8, n))) { pub Bytes(cells: 0 Array(u8, n), access: Access(at, cells), full: Filled(cells)) };
+
+once = async function (n: Nat, buffer: Ref(Array(u8, n)), held: Bytes(buffer), bound: Bound) -> (held: Bytes(buffer), ok: u8) {
+    .Sleep(result = slept) = driver.sleep_until(until = bound.until).await;
+    (ok = 1)
+};
+
+main = function () -> u8 { 0 };
+
+# A checker defect found by evented
+
+## 7. A token from a reply, kept across a later `await`, loses its descriptor
+
+The reply of a `.Connect` gives the socket's `Open` back, typed at the reply's erased `file`, which the reply's index ties to the request's. Used before the next `await`, it is found at the descriptor the program named. Kept across a later `await`, the state keeps the token at that erased field and not the equation, and a call that asks `Open(file, …)` after it fails. The same holds of `.Accept` and `.Ready`. A program keeps the equation itself: it binds the reply's `file = f` and `here: Eq(f, file) = .Refl;` after the first `await`, and writes `.Refl = here;` after the next.
+
+```lus
+(Event, Host, puts) = std.effects;
+(Descriptor, Open, Endpoint) = std.system;
+driver = std.driver;
+system = std.system;
+
+keep = function (done: List(Event), host: Host(done), file: Descriptor, open: Open(file, .NonBlocking))
+    -> (host: Host(append(_, done)), open) { };
+
+connects_then_keeps = async function (file: Descriptor, given: Open(file, .NonBlocking), to: Endpoint) -> u64 {
+    .Connect(result = joined, open = back) = driver.connect(file, to, bound = driver.no_bound, open = given).await;
+    .Ok = joined else {
+        .Error {
+            system.close_descriptor(file, open = back);
+            0
+        }
+    };
+    .Sleep(result = slept) = driver.sleep_until(until = 0).await;
+    (open = kept) = keep(file, open = back);
+    system.close_descriptor(file, open = kept);
+    0
+};
+```
+
+```
+error[LUS2001]: type mismatch: expected `system.Open(args#.file, NonBlocking)`, found `system.Open(f#1, NonBlocking)`
+  --> main.lus:18:39
+   |
+18 |     (open = kept) = keep(file, open = back);
+   |                                       ^^^^
+note: the equation section 3.4 could not prove: `Eq(f#1, args#.file)`
+```

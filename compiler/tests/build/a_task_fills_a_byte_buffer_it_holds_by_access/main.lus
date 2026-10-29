@@ -1,0 +1,93 @@
+// A task holds a buffer by its access across a sleep: the address of an
+// array of bytes it does not own, and the access, whose content is an erased
+// array (lang.md 2.10). The state keeps the address and the token, and the
+// content goes with the token, erased (lang.md 2.5). After the wake the task
+// writes the bytes a read would bring into the buffer, and reads them back.
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(Loop, TaskCell) = std.driver;
+(inline) = std.inline;
+(Instant, Duration, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// Sleeps, then fills the first two bytes of the buffer and gives their sum.
+fill_later = async function (
+    n: u64,
+    buffer: Ref(Array(u8, nat(n))),
+    cells: 0 Array(u8, nat(n)),
+    access: Access(buffer, cells),
+) -> (sum: u8, after: 0 Array(u8, nat(n)), access: Access(buffer, after)) {
+    (until) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until).await;
+    match slept {
+        .Ok { puts(text = "slept with the buffer held"); }
+        .Error { puts(text = "the sleep failed"); }
+    };
+    .Yes = 1 < n else {
+        .No { (sum = 0) }
+    };
+    mut buffer[0] = 104;
+    mut buffer[1] = 105;
+    (sum = buffer[0] + buffer[1])
+};
+
+lend = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Loop(inline, inst, thread),
+    values: Ref(Array(u8, 16)),
+    cells: 0 Array(u8, 16),
+    access: Access(values, cells),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result(
+    (rt: Loop(inline, inst, thread), after: 0 Array(u8, 16), access: Access(values, after), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
+    Exited,
+) {
+    .Some(value = (at = cell)) = memory.alloc(
+        T = TaskCell(fill_later, (n = 16, buffer = values, cells = cells, access = access)),
+    ).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    fut = fill_later(n = 16, buffer = values, cells = cells, access = access);
+    .Ok(value = (rt = again)) = driver.block_on(fut, at = cell, rt, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (sum = s, after = filled, access = back)) = memory.move_out(at = cell.result.ref);
+    match s == 209 {
+        .Yes { puts(text = "the task filled the buffer and gave the access back"); }
+        .No { puts(text = "the task gave another sum"); }
+    };
+    memory.free(at = cell);
+    .Ok(value = (rt = again, after = filled, access = back))
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    data: Array(u8, 16) = [0; 16];
+    .Some(value = (rt = here)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = lend(rt = here, values = data.ref) else {
+        .Error(reason) { .Error(reason) }
+    };
+    driver.close(rt = after);
+    close_heap();
+    .Ok(value = { })
+};

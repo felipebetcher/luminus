@@ -557,6 +557,10 @@ answer = function (
             .Ok(value = (reply = .Sleep(result = slept), still = ready))
         }
         .Yield { .Ok(value = (reply = .Yield(result = .Ok(value = .Unit)), still = full)) }
+        // A group's join is answered at once: `next` looks at the seats again,
+        // and the program asks again while none ended (lang.md 4.11).
+        .JoinNext { .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), still = full)) }
+        .CancelAll { .Ok(value = (reply = .CancelAll, still = full)) }
         .Spawn {
             puts(text = "evented: a spawned task is not stepped by this driver");
             .Error(reason = exit(status = 70))

@@ -41,7 +41,7 @@ use lus_backend::rir::print::print_program;
 use lus_backend::rir::verify::verify;
 use lus_backend::rir::{
     BlockId, CArg, CType, CheckedOp, Compare, CtorDef, End, Function, IntOp, Lay, Op, Order,
-    Program, Ty, ValueId, VariantId, Wrap,
+    Program, Rmw, Ty, ValueId, VariantId, Wrap,
 };
 use lus_core::check::{CheckInfo, Kind};
 use lus_core::eval::{Cx, eval};
@@ -1036,7 +1036,8 @@ fn each_atomic_instruction_is_one_instruction_at_the_order_of_its_key() {
         let (at, by) = (add.params()[0].0, add.params()[1].0);
         assert_eq!(
             ops_of(add),
-            vec![Op::AtomicAdd {
+            vec![Op::AtomicRmw {
+                op: Rmw::Add,
                 at,
                 by,
                 order: Order::Relaxed
@@ -1046,7 +1047,8 @@ fn each_atomic_instruction_is_one_instruction_at_the_order_of_its_key() {
         let (at, by) = (sub.params()[0].0, sub.params()[1].0);
         assert_eq!(
             ops_of(sub),
-            vec![Op::AtomicSub {
+            vec![Op::AtomicRmw {
+                op: Rmw::Sub,
                 at,
                 by,
                 order: Order::Sequential

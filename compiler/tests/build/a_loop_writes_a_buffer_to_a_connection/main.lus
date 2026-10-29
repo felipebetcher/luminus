@@ -1,0 +1,88 @@
+// A task writes the whole of a buffer it borrows to a connected socket at
+// each turn of a loop: the turn gives the socket's Open and the buffer's
+// access to the write, and takes them back from the reply (lang.md 4.11).
+// The connection waits in the listener's backlog until `main` accepts it,
+// after the task ended, and reads what came.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access) = std.memory;
+(TaskCell, Request, Bound) = std.driver;
+(inline) = std.inline;
+(Descriptor, Open) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+// Writes the whole buffer twice to the connected socket: 1 where a write
+// failed, the socket's Open and the buffer back.
+pushes = async function (
+    file: Descriptor,
+    size: usize,
+    buffer: Ref(Array(u8, nat(size))),
+    items: List(u8),
+    long: Eq(length(items), nat(size)),
+    within: Le(nat(size), nat(size)),
+    full: Filled(contents(items), T = Array(u8, nat(size))),
+    bound: Bound,
+    open: Open(file, .NonBlocking),
+    access: Access(buffer, items),
+) -> (writes: u64, open: Open(file, .NonBlocking), access: Access(buffer, items)) {
+    loop (turns: u64 = 2, writes: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done)), usable: Open(file, .NonBlocking), whole: Access(buffer, items)) unbounded {
+        .Yes = 0 < turns else { .No { (writes, open = usable, access = whole) } };
+        next = turns - 1;
+        asked: Request = .Request(op = .Write(file, buffer, count = size, waits = .NonBlocking, open = usable, free = .Unit, n = nat(size), cells = contents(items), access = whole, within = within, full = full), bound);
+        reply = asked.await;
+        .Write(result = went, open = back, access = given) = reply;
+        match went {
+            .Ok { self(turns = next, writes, usable = back, whole = given) }
+            .Error { self(turns = next, writes = 1, usable = back, whole = given) }
+        }
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok(value = .Opened(file = l, open = lo)) =
+        system.listen_tcp(at = .Endpoint(address = system.loopback, port = 0), backlog = 1, mode = .NonBlocking).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = at) = system.local_endpoint(socket = l).result else { .Error { .Error(reason = exit(status = 1)) } };
+    .Ok(value = .Opened(file = s, open = blocking)) = system.connect_tcp(to = at).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = o) = system.set_nonblocking(file = s, open = blocking).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    data: Array(u8, 4) = [104, 105, 33, 10];
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(pushes, (file = s, size = 4, buffer = data.ref, bound = driver.no_bound, open = o))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    fut = pushes(file = s, size = 4, buffer = data.ref, bound = driver.no_bound, open = o);
+    .Ok(value = (rt = again)) = driver.block_on(fut, at = cell, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (writes = n, open = done_with)) = memory.move_out(at = cell.result.ref);
+    system.close_descriptor(file = s, open = done_with);
+    match n == 0 {
+        .Yes { puts(text = "the task wrote the buffer twice"); }
+        .No { puts(text = "the task wrote another count"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = again);
+    .Ok(value = .Accepted(file = c, open = co)) =
+        system.accept_connection(listener = l, waits = .NonBlocking, may = .Unit, mode = .Blocking).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    room: Array(u8, 8) = [0, 0, 0, 0, 0, 0, 0, 0];
+    (result = first) = system.read_bytes(file = c, buffer = room.ref, size = 8, open = co);
+    .Ok(value = .Came(count = k)) = first else { .Error { .Error(reason = exit(status = 1)) } };
+    match k == 0 {
+        .Yes { puts(text = "nothing came"); }
+        .No { puts(text = "the bytes came to the listener"); }
+    };
+    system.close_descriptor(file = c);
+    system.close_descriptor(file = l);
+    close_heap();
+    .Ok(value = { })
+};

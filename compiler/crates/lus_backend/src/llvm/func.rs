@@ -763,11 +763,8 @@ impl<'a> Func<'a> {
                 (*success, *failure),
                 *dec,
             ),
-            Op::AtomicAdd { at, by, order } => {
-                self.atomic_arith(out, inst, "add", *at, *by, *order)
-            }
-            Op::AtomicSub { at, by, order } => {
-                self.atomic_arith(out, inst, "sub", *at, *by, *order)
+            Op::AtomicRmw { op, at, by, order } => {
+                self.atomic_arith(out, inst, op.text(), *at, *by, *order)
             }
             Op::Fence { order } => {
                 self.no_result(inst, "fence")?;
