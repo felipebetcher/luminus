@@ -15,15 +15,18 @@
 //! evaluator makes its value only when a type, a class or the value written
 //! back reads it. So the erased `fuel.below(_)` of a loop costs one small
 //! cell a turn and keeps of its turn only what it names, and running it
-//! could only get stuck where the program does not. The fuel of a turn names
-//! the fuel of the turn before, as its proof does, so those cells are kept
-//! for as long as the loop runs. When the lazy evaluator makes a value, it is given
+//! could only get stuck where the program does not. The fuel of a turn is a
+//! field of the fuel of the turn before, which it keeps unless the field is
+//! bound apart, as below. When the lazy evaluator makes a value, it is given
 //! the variables the term names and nothing else, so a value it makes holds
 //! no erased chain it does not need. A type is read for its class by its
 //! head first, as it is written, so that a class never runs a call that a
 //! type names (`lang.md` 1.1). A `match` on a value of a type of class `0`
 //! with one constructor, the fuel of a loop, takes that branch without
-//! running its scrutinee, and each field is delayed too (`lang.md` 1.3).
+//! running its scrutinee, and each field is delayed too (`lang.md` 1.3). A
+//! run first binds those fields apart from the scrutinee, so that the fuel of
+//! a turn does not keep the fuel of the turn before, and runs again with each
+//! field projected only where it reads one ([`Fields`]).
 //! A binding whose value is a call that is no term, or the end of the cell
 //! of a local, is never erased: it runs where it is written, in the order of
 //! its block, as `close_checker_heap` does (rule 6 of 1.3, 2.15).
@@ -40,7 +43,7 @@
 //! is named: a runtime variable, an `extern` with no equation, a definition
 //! that may not end, a function that needs a cell.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 
@@ -202,12 +205,13 @@ pub struct Scope<'a> {
 /// [`normalize`], `lus_elab::constant::run`,
 /// `lus_backend::lower::body::Lowering::closed_form`.
 pub fn evaluate(cx: &Cx, scope: &Scope<'_>, term: TermId) -> Result<(Value, u64), Stop> {
-    let mut run = Run::new(cx, scope);
-    let vars = Vars::over(scope.env.clone());
-    let value = run.eval(&vars, term)?;
-    let value = run.whnf(value)?;
-    run.value_form(&value)?;
-    Ok((value, run.steps))
+    let mut apart = Run::new(cx, scope, Fields::Apart);
+    let answer = apart.evaluate(term);
+    if !apart.read_apart.get() {
+        return answer;
+    }
+    drop(apart);
+    Run::new(cx, scope, Fields::Projected).evaluate(term)
 }
 
 /// Writes a value form back as a term under the binders of a scope of that
@@ -273,6 +277,30 @@ enum Make {
     /// A field of the value of the term, by its number and its name: what a
     /// branch binds from an erased scrutinee it never ran.
     Field(u32, Name),
+    /// The same, in a run that reads the fields of such a scrutinee apart
+    /// from it ([`Fields::Apart`]): it names nothing, and a run that makes it
+    /// is run again with each field projected from its scrutinee.
+    Apart,
+}
+
+/// How a run binds the fields of an erased scrutinee of one constructor that
+/// it never ran (`lang.md` 1.3).
+///
+/// The fuel of a loop is one: each turn takes it apart and gives the next
+/// turn a field of it, applied. A field that names its scrutinee keeps the
+/// fuel of the turn before, which keeps the one before it, so a loop of `n`
+/// turns would hold `n` fuels while it runs, though nothing reads them. A
+/// run first binds such fields apart, naming nothing, and only where it
+/// reads one is it run again with each field projected: the value and the
+/// steps are those of the second run then, and of the first otherwise,
+/// which are the same whenever no field is read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Fields {
+    /// Each field names nothing; making one is noted, and the run is run
+    /// again.
+    Apart,
+    /// Each field is its scrutinee's, made when it is read.
+    Projected,
 }
 
 /// An erased part, kept as the term and what it stands under. Its value is
@@ -468,6 +496,11 @@ struct Run<'c, 's> {
     erased_globals: BTreeMap<GlobalId, bool>,
     /// The checker's memory (`lang.md` 2.15).
     memory: memory::Memory,
+    /// How the fields of an erased scrutinee of one constructor are bound.
+    fields: Fields,
+    /// Whether a field bound apart was read: the run is then to be run
+    /// again with each field projected.
+    read_apart: Cell<bool>,
 }
 
 /// How many turns [`Run::whnf`] takes that are no reduction, such as seeing
@@ -475,7 +508,7 @@ struct Run<'c, 's> {
 const SEEING_LIMIT: u32 = 100_000;
 
 impl<'c, 's> Run<'c, 's> {
-    fn new(cx: &'c Cx, scope: &'s Scope<'s>) -> Self {
+    fn new(cx: &'c Cx, scope: &'s Scope<'s>, fields: Fields) -> Self {
         Run {
             cx,
             scope,
@@ -488,7 +521,18 @@ impl<'c, 's> Run<'c, 's> {
             ends: BTreeMap::new(),
             erased_globals: BTreeMap::new(),
             memory: memory::Memory::default(),
+            fields,
+            read_apart: Cell::new(false),
         }
+    }
+
+    /// The run of `term` to its value form, and the steps it took.
+    fn evaluate(&mut self, term: TermId) -> Result<(Value, u64), Stop> {
+        let vars = Vars::over(self.scope.env.clone());
+        let value = self.eval(&vars, term)?;
+        let value = self.whnf(value)?;
+        self.value_form(&value)?;
+        Ok((value, self.steps))
     }
 
     /// Counts one reduction, and cuts the evaluation short past the limit.
@@ -597,6 +641,10 @@ impl<'c, 's> Run<'c, 's> {
                 todo.pop();
                 continue;
             }
+            if let Make::Apart = next.make {
+                self.read_apart.set(true);
+                return Err(Stop::Core(CoreError::Malformed));
+            }
             let free = self.free(next.term, next.depth())?;
             let before = todo.len();
             for &ix in free.iter() {
@@ -612,6 +660,7 @@ impl<'c, 's> Run<'c, 's> {
             let env = self.env_of(&next)?;
             let value = eval::eval(self.cx, &env, next.term)?;
             let value = match next.make {
+                Make::Apart => return Err(Stop::Core(CoreError::Malformed)),
                 Make::Value => value,
                 Make::Refl => eval::refl_of(self.cx, &value, 0)?.ok_or(CoreError::Malformed)?,
                 Make::Field(field, name) => eval::project(self.cx, value, field, name)?,
@@ -1710,7 +1759,19 @@ impl<'c, 's> Run<'c, 's> {
                 let mut body_vars = vars.clone();
                 for (at, field) in fields.iter().enumerate() {
                     let at = u32::try_from(at).map_err(|_| CoreError::Malformed)?;
-                    let slot = self.delay(vars, data.scrutinee, Make::Field(at, field.name))?;
+                    let slot = match self.fields {
+                        Fields::Projected => {
+                            self.delay(vars, data.scrutinee, Make::Field(at, field.name))?
+                        }
+                        Fields::Apart => Slot::Delayed(Rc::new(Delayed {
+                            base: Env::empty(),
+                            bound: 0,
+                            named: RefCell::new(Vec::new()),
+                            term: data.scrutinee,
+                            make: Make::Apart,
+                            made: OnceCell::new(),
+                        })),
+                    };
                     body_vars = body_vars.push(slot);
                 }
                 let hypotheses = self

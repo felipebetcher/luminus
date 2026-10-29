@@ -167,6 +167,31 @@ pub fn normalize_within<S: Terms>(
     limit: u64,
 ) -> Result<Outcome, Refusal> {
     let at = kernel.store.origin(term).unwrap_or(Origin::CHECKER);
+    // The fields of an erased proof of one constructor are symbols in a
+    // first run, so that the fuel of a turn keeps nothing of the turns
+    // before it. A run that leaves one in its result, or stops, is run again
+    // with each such proof reduced.
+    match run_strict(kernel, cx, term, ty, limit, at, true)? {
+        (outcome, false) => return Ok(outcome),
+        (Outcome::Value(value), true) => discard([value]),
+        (_, true) => {}
+    }
+    run_strict(kernel, cx, term, ty, limit, at, false).map(|(outcome, _)| outcome)
+}
+
+/// One strict run of [`normalize_within`], with the fields of an erased
+/// proof of one constructor read apart from it or not, and whether the run
+/// is to be made again without: it read them apart and left one in its
+/// result, or stopped, or was refused.
+fn run_strict<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    term: TermId,
+    ty: &Value,
+    limit: u64,
+    at: Origin,
+    apart_fields: bool,
+) -> Result<(Outcome, bool), Refusal> {
     let mut machine = Machine {
         kernel,
         cx,
@@ -183,22 +208,53 @@ pub fn normalize_within<S: Terms>(
         steps: 0,
         limit,
         at,
+        apart_fields,
+        apart: BTreeSet::new(),
     };
-    let value = match machine.run(Control::Eval(term, cx.env().clone()))? {
-        Ok(value) => value,
-        Err(stuck) => return Ok(Outcome::Stuck(stuck)),
+    let ran = machine.run(Control::Eval(term, cx.env().clone()));
+    let again = !machine.apart.is_empty();
+    let value = match ran {
+        Ok(Ok(value)) => value,
+        Ok(Err(stuck)) => return Ok((Outcome::Stuck(stuck), again)),
+        Err(_) if again => return Ok((Outcome::Stuck(Stuck::Other), true)),
+        Err(refusal) => return Err(refusal),
     };
     match machine.read_back(&value, ty) {
-        Ok(None) => Ok(Outcome::Value(value)),
+        Ok(None) => {
+            let again = again && holds_symbol(&value, &machine.apart);
+            Ok((Outcome::Value(value), again))
+        }
         Ok(Some(stuck)) => {
             discard([value]);
-            Ok(Outcome::Stuck(stuck))
+            Ok((Outcome::Stuck(stuck), again))
+        }
+        Err(_) if again => {
+            discard([value]);
+            Ok((Outcome::Stuck(Stuck::Other), true))
         }
         Err(refusal) => {
             discard([value]);
             Err(refusal)
         }
     }
+}
+
+/// True when a value holds one of `symbols` anywhere, in an erased part or
+/// in what a function captured too.
+fn holds_symbol(value: &Value, symbols: &BTreeSet<Lvl>) -> bool {
+    let mut todo = vec![value.clone()];
+    let mut seen: BTreeSet<usize> = BTreeSet::new();
+    let mut envs: BTreeSet<usize> = BTreeSet::new();
+    while let Some(value) = todo.pop() {
+        if !seen.insert(value.address()) {
+            continue;
+        }
+        if symbol(&value).is_some_and(|level| symbols.contains(&level)) {
+            return true;
+        }
+        children_of(&value, &mut envs, &mut todo);
+    }
+    false
 }
 
 /// True when `term`, evaluated strictly, is the value form `form`: what a
@@ -697,6 +753,11 @@ struct Machine<'k, 'a, 'c, S: Terms> {
     limit: u64,
     /// Where a refusal of the whole evaluation stands.
     at: Origin,
+    /// Whether the fields of an erased proof of one constructor that has
+    /// not reduced are symbols, without reducing it.
+    apart_fields: bool,
+    /// The symbols made so.
+    apart: BTreeSet<Lvl>,
 }
 
 // The frames and the values kept may hold a long list the run built, which
@@ -1651,7 +1712,14 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         // run builds, as a `cast` of an access a loop writes holds, would
         // otherwise be computed at each turn, over the whole list.
         let nothing_to_read = self.only_ctor(data.type_con).is_some();
-        let scrutinee = if waits(&scrutinee) && symbol(&scrutinee).is_none() && !nothing_to_read {
+        // In a run that reads its fields apart, an erased proof of one
+        // constructor is not reduced either: each field is a symbol.
+        let apart_here = self.apart_fields && self.erased_one_ctor(data.type_con);
+        let scrutinee = if waits(&scrutinee)
+            && symbol(&scrutinee).is_none()
+            && !nothing_to_read
+            && !apart_here
+        {
             apart(self.kernel, |kernel| eval::whnf(kernel, &scrutinee))?
         } else {
             scrutinee
@@ -1696,6 +1764,13 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
                     .find(|branch| branch.ctor == Some(ctor))
                     .map(|branch| (branch, Vec::new())),
                 None => match self.token_fields(data.type_con, &scrutinee, at)? {
+                    Some((ctor, fields)) if apart_here => {
+                        self.apart.extend(fields.iter().filter_map(symbol));
+                        branches
+                            .iter()
+                            .find(|branch| branch.ctor == Some(ctor))
+                            .map(|branch| (branch, fields))
+                    }
                     Some((ctor, fields)) => branches
                         .iter()
                         .find(|branch| branch.ctor == Some(ctor))
@@ -1734,6 +1809,14 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         };
         let fields = self.kernel.signature.ctor(only)?.fields;
         (self.kernel.store.telescope_len(fields) == 0).then_some(only)
+    }
+
+    /// Whether a type former is declared `0` and has exactly one
+    /// constructor, whatever its fields.
+    fn erased_one_ctor(&self, type_con: Option<lus_core::ids::TypeConId>) -> bool {
+        type_con
+            .and_then(|id| self.kernel.signature.type_con(id))
+            .is_some_and(|decl| decl.class == Some(Class::Zero) && decl.ctors.len() == 1)
     }
 
     /// The fields of a scrutinee with nothing to read, of a type of one
