@@ -10384,10 +10384,11 @@ The program allocates a `TaskCell` empty, as `memory.alloc` gives it, and
 never reads its header. The header is the same 32 bytes on every driver, so
 a body that spawns lays out the cell of its child without naming a driver.
 A driver lays a type of its own over a word, as a union of section 2.10:
-`link`, the next cell in a list the driver keeps; `run`, the code address
-that resumes the task; `flags`, whether the task ended and whether it is
-stopped; `waiter`, who waits for its end, a task that joins it or a group
-and a seat. A driver that has no use for a word leaves it.
+`link`, the next cell in a list the driver keeps, or the handle of the
+task's thread; `run`, the code address that resumes the task; `flags`, the
+driver's own; `waiter`, the end word: whether the task ended, whether it
+is stopped, and who waits for its end, a task that joins it or a group
+(below). A driver that has no use for a word leaves it.
 
 The cell is indexed by the arguments, not by a state: the result's type is
 `Output(args)` at every state, and a join reads the result at the
@@ -10529,17 +10530,25 @@ task's state, which is in a cell that only a join gives back: no read, write
 or free of the buffer checks, and no task is dropped with a request out.
 
 **The stop.** A task is stopped by `.Cancel`, a request of the task that
-holds its promise: the driver sets the stop flag in the stopped task's
-header, and cancels what that task has in flight at once. The stop is a
-level: the driver reads the flag before it performs each request of the
-task, and a request handed up with `.Wait` ends `.Cancelled` at once, with
-nothing done, now and at every request after. A request handed up with
-`.WaitShielded` is performed as if the task were not stopped, so a stopped task unwinds by its
-own code: it gives back its buffers, and closes its descriptors with
-shielded requests. Then it ends, and the one that holds its promise joins
-it. `.Cancel` gives the promise back and writes no event. `.Yield` of a
-stopped task handed up with `.Wait` ends `.Cancelled`, so a loop that only
-computes is stopped where it yields.
+holds its promise: the driver sets bit 63 of the stopped task's end word
+with `halt`, a compare and exchange through the parent's side of the word
+from the value it finds to that value with the bit, which ends at `1` or
+where the bit is set; and it cancels what that task has in flight at once,
+where it can. The stop is a level: before each request of the task, the
+driver loads the end word once, at `.Relaxed`, through the child's side of
+it, and a stop the load misses is read at the next request. Where the bit
+is set, a request handed up with `.Wait` ends `.Cancelled` at once, with
+nothing done, now and at every request after, and a read ends
+`.ReadStopped`; a `.Join` or `.JoinNext` reads its own `shielded` field
+instead of the tag. `.Spawn` and `.Cancel` are never stopped, and the root
+of `block_on` is never stopped, since no one holds its promise. A request
+handed up with `.WaitShielded` is performed as if the task were not
+stopped, so a stopped task unwinds by its own code: it gives back its
+buffers, and closes its descriptors with shielded requests. Then it ends,
+and the one that holds its promise joins it. `.Cancel` gives the promise
+back and writes no event. `.Yield` of a stopped task handed up with
+`.Wait` ends `.Cancelled`, so a loop that only computes is stopped where it
+yields.
 
 **No waker.** A request is the registration: the step hands it up, and the
 driver keeps the task by a key it gives the system, `data` of an epoll
@@ -10656,7 +10665,10 @@ run, so what the parent holds is a promise of the task's end, not the
 ended cell: the header's `waiter` word, atomic, under a permanent
 `.Atomic` invariant. The word is `1` once the task ended, and nothing
 writes it after; `0` is no one waiting; any other value is the waiter's
-own, a join's key or a group's address. The child's end, `finish`, is one
+own, a join's key or a group's address, below bit 63. Bit 63 is the stop
+(below), so a waiter writes its value by a compare and exchange from what
+it finds, and keeps the bit; `1` stays final, so a task that ended is never
+stopped. The child's end, `finish`, is one
 compare and exchange to `1`, and the value it replaced tells its driver
 whom to wake; a waiter's, `meet`, is one exchange of its value over `0`,
 or finds `1`. The ended cell rides in the invariant's content under the
@@ -10708,8 +10720,9 @@ seat holds and keeps the accesses of the free ones.
   `.None` where no seat is live. With `until` at `0` it waits for nothing.
 - `driver.release(group, seat)` takes the seat's result back at `.Uninit`,
   once the caller has moved the value out, and frees the seat.
-- `driver.cancel_all(group).await` is a `.CancelAll` request: it stops
-  every live member. `driver.shutdown(group).await` stops them, then joins
+- `driver.cancel_all(group).await` sets the stop bit of each live seat
+  with `halt`, then sends a `.CancelAll` request, for a driver that wakes
+  the requests its members have parked. `driver.shutdown(group).await` stops them, then joins
   and releases each, and asks that `F.Output` is of class `*`.
 
 The trace of a group is what the program did in its order: one `.Spawned`
@@ -10781,7 +10794,9 @@ millisecond until the task ended or the clock reads `until`, then answers
 deadline, and `system.lus` makes no descriptor a thread could wake
 another through. For the same reason a stop reaches a task on `workers` at
 its next request, and a request it is blocked in runs to its end or its
-deadline.
+deadline. A `.JoinNext` sleeps one tick of a millisecond and answers, and
+the program looks again; a member that ran on a thread of its own is
+joined with `join` at `forever`.
 
 **`evented`.** `evented` of `evented.lus` runs every task on one thread
 over epoll or kqueue, chosen by `match target`, edge-triggered, through
