@@ -265,6 +265,32 @@ fn a_type_that_holds_itself_further_on_is_declared_at_once() {
     assert!(kernel < 10_000.0, "{err}");
 }
 
+/// A loop whose array state starts from a closed `[0; 256]`: its `Filled`
+/// at the entry is a tuple 256 deep, which the read of the scope goes down
+/// once. Both checkers take it at once.
+fn a_loop_over_a_closed_array_is_checked_at_once() {
+    let repo = lus_testkit::repo_root();
+    let std_root = format!("std={}", repo.join("std").to_string_lossy());
+    let file = repo
+        .join("compiler/tests/holes/ok/a_loop_over_a_closed_array_of_256_cells/main.lus")
+        .to_string_lossy()
+        .into_owned();
+    let args: Vec<String> = ["check", "--root", &std_root, &file, "--timings"]
+        .iter()
+        .map(|arg| (*arg).to_string())
+        .collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = lus_testkit::with_big_stack(|| lus_cli::run(&args, &mut out, &mut err));
+    let err = String::from_utf8_lossy(&err).into_owned();
+    assert_eq!(status, 0, "{}{err}", String::from_utf8_lossy(&out));
+    let types = lap(&err, "types and holes");
+    let kernel = lap(&err, "kernel");
+    println!("types and holes {types:.1} ms, kernel {kernel:.1} ms");
+    assert!(types < 10_000.0, "{err}");
+    assert!(kernel < 10_000.0, "{err}");
+}
+
 /// The integer types of a library of a test, as `machine.lus` declares
 /// them (`lang.md` 2.11): `u64` is a definition of `Integer`, the declared
 /// type the backend's table holds.
@@ -1722,6 +1748,10 @@ fn main() {
         support::plain(
             "the_kernel_refuses_nothing_the_checker_accepts",
             the_kernel_refuses_nothing_the_checker_accepts,
+        ),
+        support::plain(
+            "a_loop_over_a_closed_array_is_checked_at_once",
+            a_loop_over_a_closed_array_is_checked_at_once,
         ),
         support::plain(
             "a_type_that_holds_itself_further_on_is_declared_at_once",

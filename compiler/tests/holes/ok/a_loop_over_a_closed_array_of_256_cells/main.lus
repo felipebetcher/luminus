@@ -1,0 +1,27 @@
+// A loop fills an array whose state starts from a closed `[0; 256]`: its
+// `Filled` at the entry is a tuple 256 deep, one level a cell. The read of
+// the scope for tokens and facts goes down it once, and compares no tuple
+// type with the ones above it: a tuple type is computed, and ends
+// (lang.md 2.10, 3.1). It checks at once.
+
+(Ref, Access) = std.memory;
+
+ident = function (n: u64, small: Le(nat(n), 15)) -> u64 {
+    perm1: Array(u8, 256) = [0; 256];
+    start: (
+        p1: 0 Array(u8, 256),
+        p1_filled: Filled(p1),
+        p1_access: Access(perm1.ref, p1),
+    ) = loop (
+        i: u64 = 0,
+        p1: 0 Array(u8, 256) = [0; 256],
+        p1_filled: Filled(p1) = _,
+        p1_access: Access(perm1.ref, p1),
+    ) {
+        .Yes = i < n else { .No { (p1) } };
+        (to = item) = convert(x = i, sign = .Unsigned, width = .W8);
+        mut perm1[i] = item;
+        self(i = i + 1)
+    };
+    0
+};
