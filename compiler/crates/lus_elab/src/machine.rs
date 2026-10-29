@@ -1601,10 +1601,11 @@ fn function_of(ctx: &Ctx, src: &Ast, function: ExprId) -> Elab<(FunctionData, Ex
 }
 
 /// The `await`s of a body on a future (`lang.md` 2.5): of a call of an
-/// async function of this module or of another, of a local the body binds
-/// to such a call, and of a parameter or a local whose written type is a
-/// `Future`. The checker tells them apart from the `await`s of a request
-/// here, by what the source writes.
+/// async function of this module or of another, or of a function declared to
+/// give a `Future`, of a local the body binds to such a call, and of a
+/// parameter or a local whose written type is a `Future`. The checker tells
+/// them apart from the `await`s of a request here, by what the source writes
+/// and what the callees declare.
 ///
 /// # Cost
 ///
@@ -1632,7 +1633,7 @@ fn future_awaits(
         if let NodeId::Stmt(id) = node
             && let Stmt::Let { pat, ty, value, .. } = *src.stmt(id)
             && let Pat::Name(name) = *src.pat(pat)
-            && (calls_an_async_function(ctx, src, value)
+            && (gives_a_future(ctx, src, value)
                 || ty.is_some_and(|ty| written_future(ctx, src, ty)))
         {
             bound.insert(name.sym);
@@ -1643,12 +1644,51 @@ fn future_awaits(
         .into_iter()
         .filter(|node| match *src.expr(*node) {
             Expr::Await(inner) => {
-                calls_an_async_function(ctx, src, inner)
+                gives_a_future(ctx, src, inner)
                     || matches!(*src.expr(inner), Expr::Name(name) if bound.contains(&name.sym))
             }
             _ => false,
         })
         .collect()
+}
+
+/// Whether an expression is a call that gives a future: of an async
+/// function, or of a function whose declared result is a `Future`, as a
+/// helper that builds one is (`lang.md` 2.5).
+fn gives_a_future(ctx: &mut Ctx, src: &Ast, expr: ExprId) -> bool {
+    use lus_core::library::Known;
+    if calls_an_async_function(ctx, src, expr) {
+        return true;
+    }
+    let Expr::Call { head, .. } = *src.expr(expr) else {
+        return false;
+    };
+    let Some(global) = crate::names::global_named(ctx, head) else {
+        return false;
+    };
+    let cx = ctx.cx();
+    let Some(future) = cx.signature().builtins().type_con(Known::DriverFuture) else {
+        return false;
+    };
+    let Some(decl) = cx.signature().global(global) else {
+        return false;
+    };
+    let Some(Term::Pi(_, result, _)) = cx.store().term(decl.ty) else {
+        return false;
+    };
+    let head = match cx.store().term(result) {
+        Some(Term::App(head, _)) => cx.store().term(head),
+        other => other,
+    };
+    // A marked former is named by the global of its definition.
+    match head {
+        Some(Term::TypeCon(id)) => id == future,
+        Some(Term::Global(id)) => ctx
+            .item_of_global(id)
+            .and_then(|item| ctx.type_of_item(item))
+            == Some(future),
+        _ => false,
+    }
 }
 
 /// Whether a written type is a `Future` of `driver.lus`, applied or not.
