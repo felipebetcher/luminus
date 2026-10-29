@@ -54,7 +54,7 @@ use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::Kind;
-use lus_core::ids::{Class, FixId, GlobalId, Lvl, MatchId, Origin, TermId};
+use lus_core::ids::{Class, FixId, GlobalId, Ix, Lvl, MatchId, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
 use lus_core::term::{Form, PiClass, Range, Term, Unfold, Written};
@@ -234,9 +234,29 @@ pub fn agrees<S: Terms>(
             return Err(refusal);
         }
     };
+    // A call of a function the checker runs is a value form that stands for
+    // what it computes (`lang.md` 2.15): it is read as that.
+    let written = match calls_a_checker_function(kernel, form) {
+        true => match apart(kernel, |kernel| eval::whnf(kernel, &written)) {
+            Ok(reduced) => reduced,
+            Err(refusal) => {
+                discard([value, written]);
+                return Err(refusal);
+            }
+        },
+        false => written,
+    };
     let same = same_form(kernel, cx, &value, &written, ty);
     discard([value, written]);
     same
+}
+
+/// Whether a term is a call of a function the checker runs.
+fn calls_a_checker_function<S: Terms>(kernel: &Kernel<'_, S>, term: TermId) -> bool {
+    let Some(Term::App(head, _)) = kernel.store.term(term) else {
+        return false;
+    };
+    matches!(kernel.store.term(head), Some(Term::Global(global)) if kernel.signature.runs_in_checker(global))
 }
 
 /// Drops values one node at a time, parents before children, so that a
@@ -468,6 +488,28 @@ fn same_form<S: Terms>(
                 true
             }
             _ if is_data(&one) || is_data(&other) || waits(&other) => false,
+            // Two lambdas of one term are one function when what they
+            // captured is one: the body is code, and a call in it that is no
+            // term gives a new value at each run, so two runs of it are not
+            // compared (`lang.md` 1.3, 2.15).
+            (
+                ValueKind::Lam(
+                    left,
+                    Closure::Term {
+                        env: mine,
+                        term: body,
+                    },
+                ),
+                ValueKind::Lam(
+                    right,
+                    Closure::Term {
+                        env: theirs,
+                        term: other_body,
+                    },
+                ),
+            ) if body == other_body && left.id == right.id && mine.len() == theirs.len() => {
+                same_captures(kernel, cx, mine, theirs)?
+            }
             // A function, a type, the name of a function or an extern value.
             _ => converts(kernel, cx, &one, &other)?,
         };
@@ -510,6 +552,34 @@ fn parts<'v, S: Terms>(
 }
 
 /// Conversion, with a count of steps of its own.
+/// Whether two environments of one lambda's term hold values that convert,
+/// place by place.
+///
+/// # Cost
+///
+/// One [`converts`] per variable of the environments.
+///
+/// # Called by
+///
+/// [`same_form`].
+fn same_captures<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    mine: &Env,
+    theirs: &Env,
+) -> Result<bool, Refusal> {
+    for ix in 0..mine.len() {
+        let (Some(one), Some(other)) = (mine.get(Ix(ix)), theirs.get(Ix(ix))) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let (one, other) = (one.clone(), other.clone());
+        if !converts(kernel, cx, &one, &other)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 fn converts<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

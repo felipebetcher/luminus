@@ -126,8 +126,7 @@ fn settle_one(ctx: &mut Ctx, table: &mut Table, site: &ConstSite) -> Elab<Option
     let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
     match run(ctx, table, term) {
         Ok(value) => {
-            let written = strict::write_back(ctx.cx_mut(), depth, &value).map_err(stop_error)?;
-            let written = array_form(ctx, written, &site.ty)?;
+            let written = form_of(ctx, term, &value, &site.ty)?;
             // The types after the `const` name its value as they name any
             // array written out: the list of the contents of its cells
             // (`lang.md` 2.10).
@@ -730,10 +729,8 @@ fn check_key(ctx: &mut Ctx, table: &mut Table, site: &KeySite) -> Elab<()> {
             let Some(node) = site.node else {
                 return Ok(());
             };
-            let depth = ctx.depth();
             let term = held_term(ctx, node)?;
-            let form = strict::write_back(ctx.cx_mut(), depth, &value).map_err(stop_error)?;
-            let form = array_form(ctx, form, &site.ty)?;
+            let form = form_of(ctx, term, &value, &site.ty)?;
             let origin = ctx.cx().store().origin(term).unwrap_or(Origin::CHECKER);
             put(ctx, node, Term::Const(term, form), origin)
         }
@@ -750,6 +747,31 @@ fn check_key(ctx: &mut Ctx, table: &mut Table, site: &KeySite) -> Elab<()> {
         }
         Err(stop) => Err(stopped(ctx, site.loc, stop, Subject::Key(&site.name))),
     }
+}
+
+/// The value form a `const` that computed `value` holds: what it computed,
+/// written back. A call of a function the checker runs that gives a value
+/// holding a lambda is its own value form: the lambda is code, a body that
+/// may bind a call that is no term, and written back it would be another
+/// lambda, which is one value with the computed one only as the same code
+/// over the same captured values (`lang.md` 1.3, 2.15). The call computes
+/// to that value wherever it is read.
+fn form_of(ctx: &mut Ctx, term: TermId, value: &Value, ty: &Value) -> Elab<TermId> {
+    if strict::holds_lambda(value, 0)? && calls_a_checker_function(ctx, term) {
+        return Ok(term);
+    }
+    let depth = ctx.depth();
+    let written = strict::write_back(ctx.cx_mut(), depth, value).map_err(stop_error)?;
+    array_form(ctx, written, ty)
+}
+
+/// Whether a term is a call of a function the checker runs.
+fn calls_a_checker_function(ctx: &Ctx, term: TermId) -> bool {
+    let store = ctx.cx().store();
+    let Some(Term::App(head, _)) = store.term(term) else {
+        return false;
+    };
+    matches!(store.term(head), Some(Term::Global(global)) if ctx.cx().signature().runs_in_checker(global))
 }
 
 /// The term of an argument a key was given, as the node that holds it says.
