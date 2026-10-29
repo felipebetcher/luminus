@@ -391,6 +391,11 @@ pub struct Local {
     /// True for a local bound in an erased position: one a write there may
     /// change (`lang.md` 2.7). It is read where the local is pushed.
     pub bound_erased: bool,
+    /// True for a token the checker took and gave back under the name the
+    /// source wrote for it (`lang.md` 4.6): the name reaches it, and no write
+    /// of the program made it, so a block does not carry it out as a local
+    /// it changed (2.7).
+    pub given_back: bool,
 }
 
 impl Local {
@@ -1962,6 +1967,7 @@ impl<'s> Ctx<'s> {
         } = self.holding(&ty, mark);
         self.push(Local {
             bound_erased: false,
+            given_back: false,
             sym,
             name,
             level,
@@ -2090,6 +2096,7 @@ impl<'s> Ctx<'s> {
         let Holding { tracked, once, .. } = self.holding(&ty, None);
         self.push(Local {
             bound_erased: false,
+            given_back: false,
             sym,
             name,
             level,
@@ -2132,6 +2139,7 @@ impl<'s> Ctx<'s> {
         let level = self.depth;
         self.push(Local {
             bound_erased: false,
+            given_back: false,
             sym,
             name,
             level,
@@ -2175,6 +2183,7 @@ impl<'s> Ctx<'s> {
         let level = self.depth;
         self.push(Local {
             bound_erased: false,
+            given_back: false,
             sym,
             name,
             level,
@@ -2211,6 +2220,7 @@ impl<'s> Ctx<'s> {
         let level = self.depth;
         self.push(Local {
             bound_erased: false,
+            given_back: false,
             sym: Some(sym),
             name,
             level,
@@ -2246,7 +2256,8 @@ impl<'s> Ctx<'s> {
 
     /// Gives the local at a level the name the source wrote for the token it
     /// now holds: the source reaches it by that name from here on
-    /// (`lang.md` 4.6).
+    /// (`lang.md` 4.6). The local is marked given back, which no block reads
+    /// as a write of that name.
     ///
     /// # Cost
     ///
@@ -2261,6 +2272,7 @@ impl<'s> Ctx<'s> {
             .find(|local| local.kind.binds() && local.level == level)
         {
             local.sym = Some(sym);
+            local.given_back = true;
         }
     }
 
