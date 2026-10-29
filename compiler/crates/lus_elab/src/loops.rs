@@ -325,9 +325,11 @@ fn loop_pass(
                             (None, Class4::Zero) => found_at_entry(ctx, state, &at_firsts, origin)?,
                             // A token with no start value is found by the search
                             // at the entry (`lang.md` 2.14). A variable of its
-                            // name is the one it starts from.
+                            // name is the one it starts from while its token is
+                            // there: one a call took is no start, and the token
+                            // the call gave back is found in its place.
                             (None, Class4::Tracked)
-                                if ctx.lookup_local(state.name.sym).is_none() =>
+                                if !named_token_here(ctx, state.name.sym) =>
                             {
                                 let name = ctx.text(state.name.sym).to_string();
                                 crate::tokens::found(ctx, &name, &at_firsts, origin)?
@@ -2668,4 +2670,28 @@ fn next_fuel(
     let head = ctx.add(Term::Var(ix), origin);
     let range = ctx.cx_mut().store_mut().add_terms(&[y, proof]);
     Ok(ctx.add(Term::App(head, range), origin))
+}
+
+/// Whether a local of this name holds its token whole, not used: the start
+/// a state of that name takes when none is written (`lang.md` 2.14).
+///
+/// # Cost
+///
+/// One look up of the name, then one pass over the uses noted.
+///
+/// # Called by
+///
+/// The reading of the states of a `loop` in this module.
+fn named_token_here(ctx: &Ctx, sym: lus_syntax::intern::Symbol) -> bool {
+    let Some(at) = ctx.lookup_local(sym) else {
+        return false;
+    };
+    let Some(local) = ctx.local(at) else {
+        return false;
+    };
+    let level = local.level;
+    !ctx
+        .token_uses()
+        .iter()
+        .any(|used| used.root == level && used.fields.is_empty())
 }
