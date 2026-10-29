@@ -240,7 +240,13 @@ fn step(
             // `append(.Nil, done)` is `done` by the lemma that says so, and
             // never by a reduction of `append` over a trace the program
             // holds, which the kernel may not make (`lang.md` 4.2).
-            let proof = lemma(ctx, at, Known::PreludeAppendNilFront, &[item.clone(), done.clone()], &[])?;
+            let proof = lemma(
+                ctx,
+                at,
+                Known::PreludeAppendNilFront,
+                &[item.clone(), done.clone()],
+                &[],
+            )?;
             break (nil(ctx, item)?, Some((proof, true)));
         }
         // An `append` whose front is a constructor unfolds; one whose front
@@ -282,7 +288,10 @@ fn step(
         match layer {
             Layer::Cons { head, tail } => {
                 let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
-                let front = Value::Ctor(cons, std::rc::Rc::from(vec![item.clone(), head.clone(), did.clone()]));
+                let front = Value::Ctor(
+                    cons,
+                    std::rc::Rc::from(vec![item.clone(), head.clone(), did.clone()]),
+                );
                 if let Some(inner) = proof {
                     // cons_same(head, tail, append(did, done), inner), then
                     // .Cons(head, append(did, done)) = append(.Cons(head, did), done)
@@ -291,9 +300,18 @@ fn step(
                     let args = [item.clone(), head.clone(), did.clone(), done.clone()];
                     let unfolds = lemma(ctx, at, Known::PreludeAppendConsFront, &args, &[])?;
                     let list = list_of(ctx, item)?;
-                    let whole = Value::Ctor(cons, std::rc::Rc::from(vec![item.clone(), head.clone(), tail]));
-                    let inside = Value::Ctor(cons, std::rc::Rc::from(vec![item.clone(), head, behind]));
-                    let after = applied(ctx, at, append, &[item.clone(), front.clone(), done.clone()])?;
+                    let whole = Value::Ctor(
+                        cons,
+                        std::rc::Rc::from(vec![item.clone(), head.clone(), tail]),
+                    );
+                    let inside =
+                        Value::Ctor(cons, std::rc::Rc::from(vec![item.clone(), head, behind]));
+                    let after = applied(
+                        ctx,
+                        at,
+                        append,
+                        &[item.clone(), front.clone(), done.clone()],
+                    )?;
                     proof = Some(lemma(
                         ctx,
                         at,
@@ -669,9 +687,10 @@ pub(crate) fn fit_written(
     origin: Origin,
 ) -> Elab<Option<(TermId, Value)>> {
     let (have, want) = (ctx.force(found)?, ctx.force(expected)?);
-    let (Some((have_former, held)), Some((want_former, asked))) =
-        (lus_core::value::Former::of(&have), lus_core::value::Former::of(&want))
-    else {
+    let (Some((have_former, held)), Some((want_former, asked))) = (
+        lus_core::value::Former::of(&have),
+        lus_core::value::Former::of(&want),
+    ) else {
         return Ok(None);
     };
     if have_former != want_former || held.len() != asked.len() {

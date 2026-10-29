@@ -133,7 +133,9 @@ impl Names {
         self.by_level
             .iter()
             .rposition(Option::is_some)
-            .map_or(0, |at| u32::try_from(at.saturating_add(1)).unwrap_or(u32::MAX))
+            .map_or(0, |at| {
+                u32::try_from(at.saturating_add(1)).unwrap_or(u32::MAX)
+            })
     }
 
     /// How many nodes a state is long.

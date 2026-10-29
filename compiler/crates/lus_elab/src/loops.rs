@@ -348,9 +348,7 @@ fn loop_pass(
                             // name is the one it starts from while its token is
                             // there: one a call took is no start, and the token
                             // the call gave back is found in its place.
-                            (None, Class4::Tracked)
-                                if !named_token_here(ctx, state.name.sym) =>
-                            {
+                            (None, Class4::Tracked) if !named_token_here(ctx, state.name.sym) => {
                                 let name = ctx.text(state.name.sym).to_string();
                                 crate::tokens::found(ctx, &name, &at_firsts, origin)?
                             }
@@ -2790,8 +2788,7 @@ fn named_token_here(ctx: &Ctx, sym: lus_syntax::intern::Symbol) -> bool {
         return false;
     };
     let level = local.level;
-    !ctx
-        .token_uses()
+    !ctx.token_uses()
         .iter()
         .any(|used| used.root == level && used.fields.is_empty())
 }
