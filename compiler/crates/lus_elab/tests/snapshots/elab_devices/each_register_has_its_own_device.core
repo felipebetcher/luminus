@@ -3,7 +3,7 @@ Pair : Type
 Pair = Pair
 extern UART1 : Ref(Pair)
 extern unit : Unit
-main : function (host: Host) -> (host'1: Host)
+main : function (host: Host(Nil(Event))) -> (_: 0 List(Event), host'1: Host(_))
 roles main(host found)
-main = function (host: Host) { { the device of `UART0`: Device(u64, UART0, 1) = the device of `UART0`; { the device of `UART1`: Device(Pair, UART1, 1) = the device of `UART1`; { device.write(at = UART0, value = 7): (device: Device(u64, UART0, 1)) = write(u64, UART0, 1, the device of `UART0`, 7); (host); }; }; }; }
+main = function (host: Host(Nil(Event))) { { the device of `UART0`: Device(u64, UART0, 1) = the device of `UART0`; { the device of `UART1`: Device(Pair, UART1, 1) = the device of `UART1`; { device.write(at = UART0, value = 7): (device: Device(u64, UART0, 1)) = write(u64, UART0, 1, the device of `UART0`, 7); (Nil(Event), host); }; }; }; }
 roles Pair.Pair(x named, y named)

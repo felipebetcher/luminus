@@ -261,6 +261,15 @@ append_nil = function (T: Type, list: List(T)) { match list as _ return Eq(List(
 append_assoc erased : function (T: Type, a: List(T), b: List(T), c: List(T)) -> Eq(List(T), append(T, append(T, a, b), c), append(T, a, append(T, b, c)))
 roles append_assoc(T implicit, a positional, b positional, c positional)
 append_assoc = function (T: Type, a: List(T), b: List(T), c: List(T)) { match a as _ return Eq(List(T), append(T, append(T, a, b), c), append(T, a, append(T, b, c))) { Nil with (_: 0 Eq(List(T), a, Nil(T))) => Refl(List(T), append(T, append(T, a, b), c)), Cons(head, tail) with (_: 0 Eq(List(T), a, Cons(T, head, tail))) => cons_same(T, head, append(T, append(T, tail, b), c), append(T, tail, append(T, b, c)), append_assoc(T, tail, b, c)), }; }
+append_same erased : function (T: Type, front: List(T), a: List(T), b: List(T), same: Eq(List(T), a, b)) -> Eq(List(T), append(T, front, a), append(T, front, b))
+roles append_same(T implicit, front positional, a implicit, b implicit, same positional)
+append_same = function (T: Type, front: List(T), a: List(T), b: List(T), same: Eq(List(T), a, b)) { match same as _ return Eq(List(T), append(T, front, a), append(T, front, b)) { Refl with (_: 0 Eq(Eq(List(T), a, b), same, Refl(List(T), a))) => Refl(List(T), append(T, front, a)), }; }
+append_nil_front erased : function (T: Type, list: List(T)) -> Eq(List(T), list, append(T, Nil(T), list))
+roles append_nil_front(T implicit, list implicit)
+append_nil_front = function (T: Type, list: List(T)) { Refl(List(T), list); }
+append_cons_front erased : function (T: Type, head: T, front: List(T), rest: List(T)) -> Eq(List(T), Cons(T, head, append(T, front, rest)), append(T, Cons(T, head, front), rest))
+roles append_cons_front(T implicit, head implicit, front positional, rest positional)
+append_cons_front = function (T: Type, head: T, front: List(T), rest: List(T)) { Refl(List(T), Cons(T, head, append(T, front, rest))); }
 length_append erased : function (T: Type, left: List(T), right: List(T)) -> Eq(Nat, length(T, append(T, left, right)), add(length(T, left), length(T, right)))
 roles length_append(T implicit, left positional, right positional)
 length_append = function (T: Type, left: List(T), right: List(T)) { match left as _ return Eq(Nat, length(T, append(T, left, right)), add(length(T, left), length(T, right))) { Nil with (_: 0 Eq(List(T), left, Nil(T))) => Refl(Nat, length(T, append(T, left, right))), Cons(_, tail) with (_'1: 0 Eq(List(T), left, Cons(T, _, tail))) => cong(Nat, Nat, function (x: Nat) { Succ(x); }, length(T, append(T, tail, right)), add(length(T, tail), length(T, right)), length_append(T, tail, right)), }; }

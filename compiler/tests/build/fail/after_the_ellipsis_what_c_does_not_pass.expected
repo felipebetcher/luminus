@@ -33,7 +33,7 @@ error[LUS6013]: a C function with `...` takes what C does not pass there: `pair`
    |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = declared: main.paired
 
-error[LUS6013]: a C function with `...` takes what C does not pass there: `host` after `...` of `main.token` crosses to C as nothing: put a token or an erased binder before `...`
+error[LUS6013]: a C function with `...` takes what C does not pass there: `done` after `...` of `main.token` crosses to C as nothing: put a token or an erased binder before `...`
   --> compiler/tests/build/fail/after_the_ellipsis_what_c_does_not_pass/main.lus:28:5
    |
 28 |     token(descriptor = d)   //~ ERROR LUS6013

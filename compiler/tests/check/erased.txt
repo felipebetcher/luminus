@@ -90,6 +90,9 @@ std/prelude.lus
   cons_same: erased
   append_nil: erased
   append_assoc: erased
+  append_same: erased
+  append_nil_front: erased
+  append_cons_front: erased
   length_append: erased
   length_append_one: erased
   length_replicate: erased
