@@ -2780,6 +2780,25 @@ fn plain_item(ctx: &Ctx, function: ExprId) -> Option<crate::items::ItemRef> {
     })
 }
 
+/// Whether `item` is the plain function of an async function, by the
+/// suffix the parser gives it.
+///
+/// # Called by
+///
+/// `crate::passes`.
+pub fn is_plain(ctx: &Ctx, item: crate::items::ItemRef) -> bool {
+    let session = ctx.session();
+    session
+        .items(item.module)
+        .get(item.index as usize)
+        .is_some_and(|found| {
+            session
+                .interner
+                .get(found.name.sym)
+                .ends_with(MachinePart::Plain.suffix())
+        })
+}
+
 /// Whether two items are parts of one async function, or the record of it:
 /// `name#part` and `name` of one module (`lang.md` 2.5). A part that is not
 /// checked because another is was stopped by the error of that one, which

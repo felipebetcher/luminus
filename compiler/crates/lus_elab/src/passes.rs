@@ -529,6 +529,22 @@ fn reported(run: &mut Elaboration, found: Vec<Found>) -> Vec<Diagnostic> {
             }
         }
     }
+    // The parts of an async function are made from its plain function, so
+    // an error of the plain function is the cause of the same error in a
+    // part: the cause is said once (`lang.md` section 8).
+    let plains: Vec<ItemRef> = kept
+        .iter()
+        .filter_map(|one| one.item)
+        .filter(|item| crate::machine::is_plain(run.ctx(), *item))
+        .collect();
+    kept.retain(|one| {
+        !one.item.is_some_and(|item| {
+            !plains.contains(&item)
+                && plains
+                    .iter()
+                    .any(|plain| crate::machine::same_machine(run.ctx(), item, *plain))
+        })
+    });
     let mut diags: Vec<Diagnostic> = kept
         .into_iter()
         .map(|one| match one.what {
