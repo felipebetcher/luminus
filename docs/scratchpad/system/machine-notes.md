@@ -257,14 +257,29 @@ pub Machine = * type {
   > The state after an `await` keeps what the code after it reads by
   > name, the tokens nothing used yet, and what the request names; what
   > the driver gives a step, its `Host`, its `Mask`, its `Block` and the
-  > thread, is found again after it and never kept. A value of the
+  > thread, is found again after it and never kept. It keeps, erased,
+  > every fact the checker holds of what it keeps: each hypothesis whose
+  > type is a fact of numbers (3.1) naming only kept values, and the
+  > definition of each kept local bound to a value, as an equation. A stop
+  > decides each fact again where it stands (3.1, "When"), and the code
+  > after the stop reads them as hypotheses.
+  >
+  > A `loop` that holds an `await` is written again where a stop resumes,
+  > at the top of the step's branch, with the resumed turn as its first:
+  > its states start from what the state kept, and the turn's first `self`
+  > owes the loop's measure as any turn does, proved from the kept facts. A value of the
   > driver's `Later` is kept only erased, behind the driver's `hold`,
   > since its layout is the driver's (LUS2002).
   - Rationale (2.5): the state is derived from the checked body, as
     rustc derives a coroutine's layout from typed MIR and Kotlin spills
     from typed bytecode; what the checker cannot lay out is refused, not
     boxed. The body is checked once, as written; the step is checked
-    again by the kernel. Rejected: a state the program writes (as a
+    again by the kernel. The facts are kept because a stop must not lose
+    what the code after it was checked under, and they cost nothing: a fact
+    has no bytes. Rejected for a loop: writing it again inside the resumed
+    turn, which binds again names the turn already has; `unbounded` on it,
+    which makes the step a definition that may not end, which no type can
+    mention. Rejected: a state the program writes (as a
     `loop` does), since 2b derives it; a lowering on core terms, since
     the core is fully explicit and the kernel would check a hand-built
     term.
@@ -861,3 +876,31 @@ run = function (host: Host, x: u64) -> (host: Host, result: u64) {
 11" (the exit). Every async body with an exit before an `await` hits it in
 the plain function, since `perform#` gives the tokens back the same way.
 
+
+### Settled (fa23d4da, 6b11975d)
+
+- #494 took the rule: the state keeps every fact, erased, and a hole whose
+  goal holds no unknown is decided where it stands (3.1 "When", written).
+- Facts kept are the hypotheses whose type is a fact of numbers (`Eq` over
+  `Nat`/`Int`, `Le`, or a proposition a function gives, `Lt`, `Not`,
+  `Less`, `Fits`, ...) naming only kept values; a fuel (`Acc`) and the
+  equation a branch leaves of a non-number are not. A stop binds each with
+  no name as `h#i: <fact> = _;`, decided there, and gives it by that name:
+  a left-out implicit field of a constructor of a runtime type is only
+  unified, never decided, and an open hole left the step's result with an
+  unknown the token search could not choose by.
+- The definition of a kept local is kept as `Eq(field, value)` when its
+  value names only kept values. In the plain function `next` showed no
+  value and the equation of `-` named the hidden result of the call, which
+  is not kept. The countdown checks and runs all the same; which kept fact
+  proves `next < left` in the resumed turn was not traced.
+- The loop written at the top of the resume branch carries `from#:
+  Option((got, what the turn uses once, e#j: Eq(state_j, field)))`. Erased
+  entries come after the runtime ones, in the type, the value and the
+  pattern alike.
+- Deciding a hole in place first broke two failing cases of `bytes.lus`: a
+  hole made for a left-out binder is made before the call's result is
+  unified with what is expected, so its goal may still hold unknowns, and a
+  failure there was reported at once. The elaborator now decides in place
+  only a goal with no unknown at all, and a refusal there is left to the
+  end, which reports it as before.
