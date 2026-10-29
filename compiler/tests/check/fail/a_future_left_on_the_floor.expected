@@ -1,4 +1,4 @@
-error[LUS4001]: usage of `name` does not match its type: `fut` is used 0 times, and its binder says `1`
+error[LUS4001]: usage of `name` does not match its type: `fut` is a future that was never awaited or spawned
   --> compiler/tests/check/fail/a_future_left_on_the_floor/main.lus:19:5
    |
 19 |     fut = nap(times = 3);   //~ ERROR LUS4001
@@ -6,4 +6,6 @@ error[LUS4001]: usage of `name` does not match its type: `fut` is used 0 times, 
    = path: fut
    = mark: 1
    = count: 0 times
+   = why: calling an async function runs nothing; the work starts where the future is awaited or given to a driver
+   = fix: `x = fut.await;`, or `driver.spawn(fut, ...)`
 1 error
