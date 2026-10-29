@@ -315,11 +315,16 @@ pub CellAfter = function (
     }
 };
 
+// What a driver lends a step to wait with where the step may not block the
+// thread it runs on: a token with no bytes that no call asks (lang.md 4.11).
+pub Lent = tracked type { pub Lent };
+
 // A step: from the state in the cell and what came, to the next state or the
 // end. `Asks` reads off a state the request it is waiting on, `.None` before
-// the first step. `Block` is what the driver gives a step to wait with:
-// Blocking where the task runs on a thread of its own, nothing where it shares
-// a loop. `Later` is what the driver keeps of a race. `C` is the slots of
+// the first step. `Block` is what the driver lends a step to wait with: a
+// step never blocks the thread it runs on, so both drivers of the library
+// lend `Lent`, and what waits goes through a request (lang.md 4.11). `Later`
+// is what the driver keeps of a race. `C` is the slots of
 // the children the task awaits, and `Kids` what it holds of them in each
 // state.
 pub StepOf = function (
@@ -638,6 +643,8 @@ pub Driver = * type {
         ) -> Type,
         Ticket: function (inst: Name, n: Nat, want: Request(Later)) -> Type,
         Block: function (thread: ThreadId) -> tracked Type,
+        lend: tracked function (thread: ThreadId) -> (lent: Block(thread)),
+        unlend: tracked function (thread: ThreadId, lent: Block(thread)),
         Moves: function (S: Type) -> 0 Type,
         open: function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done))
             -> (root, may, heap, host: Host(append(_, done)), made: Option((rt: Loop(inst, thread), at: Ref(Shared(inst))))),
@@ -709,14 +716,14 @@ pub Driver = * type {
             thread: ThreadId,
             rt: Loop(inst, thread),
             root: Mask(thread, .Top),
-            may: Block(thread),
+            may: Blocking,
             want: Request(Later),
             done: List(Event),
             host: Host(done),
         ) -> (
             rt: Loop(inst, thread),
             root: Mask(thread, .Top),
-            may: Block(thread),
+            may: Blocking,
             host: Host(append(_, done)),
             made: Result(Reply(want), (n: Nat, ticket: Ticket(inst, n, want))),
         ),
@@ -750,14 +757,14 @@ pub Driver = * type {
             right: Right(inst, part),
             root: Mask(thread, .Top),
             task: Running(inst, cell, Kids),
-            may: Block(thread),
+            may: Blocking,
             done: List(Event),
             host: Host(done),
         ) -> Result(
             (
                 right: Right(inst, part),
                 root: Mask(thread, .Top),
-                may: Block(thread),
+                may: Blocking,
                 host: Host(append(_, done)),
                 left: Result(
                     (
@@ -935,6 +942,9 @@ pub run = function (
 // child holds `Access(cell.children.ref, .Uninit)`. A driver keeps the slots
 // and what the task holds of them with the task, so neither mentions a mask
 // (lang.md 4.8).
+// The thread's `Blocking` is the driver's, which `submit` waits with; the step
+// gets what the driver's `lend` makes, and never blocks the thread (lang.md
+// 4.11).
 pub spawn_step = function (
     D: const Driver,
     inst: Name,
@@ -950,7 +960,7 @@ pub spawn_step = function (
     part: Part,
     on: Handle(D, inst, part),
     root: Mask(thread, .Top),
-    may: D.Block(thread),
+    may: Blocking,
     state: Access(cell.state.ref, .Init(first)),
     filled: Filled(first),
     slot: Access(cell.result.ref, .Uninit),
@@ -971,7 +981,7 @@ pub spawn_step = function (
         rt: Instance(D, inst, thread),
         on: Handle(D, inst, part),
         root: Mask(thread, .Top),
-        may: D.Block(thread),
+        may: Blocking,
         host: Host(append(_, done)),
         task: Task(D, inst, cell, Kids),
     ),
@@ -980,6 +990,8 @@ pub spawn_step = function (
     .Instance(inner = here) = rt;
     .Handle(at = shared, right = r) = on;
     (listen = ear, ring = bell) = make_event(ev = cell.ended.ref);
+    // What the step may wait with, which the driver makes and takes back.
+    (lent) = D.lend(thread = thread);
     loop (
         current: 0 S = first,
         state: Access(cell.state.ref, .Init(current)),
@@ -992,11 +1004,12 @@ pub spawn_step = function (
         r: Right(inst, part),
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
+        lent: D.Block(thread),
         // A binder of the loop, so that no lambda captures it: what a
         // driver's `Moves` gives is not known to be objective (lang.md 2.5).
         moves: D.Moves(S) = moves,
     ) unbounded {
-        .Ok(value = (next, after = after, cell = left)) = step(at = cell, got, state = current, filled = filled) else {
+        .Ok(value = (next, after = after, cell = left, may = returned)) = step(at = cell, got, state = current, filled = filled) else {
             .Error(reason) { .Error(reason) }
         };
         match next {
@@ -1004,6 +1017,7 @@ pub spawn_step = function (
                 (value = v) = left;
                 (ring = rung) = wake_event(ev = cell.ended.ref, ring = bell);
                 (task = running) = D.finish(cell, Kids = Kids, value = v, ring = rung);
+                D.unlend(thread = thread, lent = returned);
                 .Ok(value = (
                     rt = .Instance(inner = here),
                     on = .Handle(at = shared, right = r),
@@ -1020,6 +1034,7 @@ pub spawn_step = function (
                     .Error(reason = (ticket)) {
                         (task = running, right = back) =
                             D.park(at = shared, cell, ticket, step, Asks = Asks, Kids = Kids, right = r, current = after, filled = full, ring = bell, asks = told, moves = moves);
+                        D.unlend(thread = thread, lent = returned);
                         .Ok(value = (
                             rt = .Instance(inner = there),
                             on = .Handle(at = shared, right = back),
@@ -1033,7 +1048,8 @@ pub spawn_step = function (
 };
 
 // Claims a task that has ended, or gives it back. The bell's access comes out
-// of its two tokens, so the cell's four accesses are whole.
+// of its two tokens, so the cell's four accesses are whole. A driver that runs
+// a task on a thread of its own joins that thread here, with `may`.
 pub reap = function (
     D: const Driver,
     inst: Name,
@@ -1048,14 +1064,14 @@ pub reap = function (
     on: Handle(D, inst, part),
     root: Mask(thread, .Top),
     task: Task(D, inst, at, Kids),
-    may: D.Block(thread),
+    may: Blocking,
     done: List(Event),
     host: Host(done),
 ) -> Result(
     (
         on: Handle(D, inst, part),
         root: Mask(thread, .Top),
-        may: D.Block(thread),
+        may: Blocking,
         host: Host(append(_, done)),
         left: Result(
             (
@@ -1106,7 +1122,7 @@ pub spawn = function (
     part: Part,
     on: Handle(D, inst, part),
     root: Mask(thread, .Top),
-    may: D.Block(thread),
+    may: Blocking,
     state: Access(at.state.ref, .Uninit),
     slot: Access(at.result.ref, .Uninit),
     kids: F.Kids(D.Later, first, at.children.ref, F.start(D.Later, first)),
@@ -1125,7 +1141,7 @@ pub spawn = function (
         rt: Instance(D, inst, thread),
         on: Handle(D, inst, part),
         root: Mask(thread, .Top),
-        may: D.Block(thread),
+        may: Blocking,
         host: Host(append(_, done)),
         task: Task(D, inst, at, function (at, state) { F.Kids(D.Later, first, at, state) }),
     ),

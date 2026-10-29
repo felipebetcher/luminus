@@ -4,8 +4,9 @@
 // A spawn runs the first step on the thread that spawns, and every request
 // the task hands up there comes back as a ticket: the task is parked, and
 // `park` starts a thread that performs the request and runs the task on to
-// its end, each request at once with that thread's Blocking. So a step may
-// wait on another agent: `Block` is Blocking. The worker rings the task's
+// its end, each request at once with that thread's Blocking. A step never
+// blocks the thread it runs on: `Block` is Unit, and what waits goes through
+// a request the worker performs (lang.md 4.11). The worker rings the task's
 // bell when it ends, and its result is what the cell holds then; `reap`
 // joins the thread. A race performs its first leaf and keeps the second, as
 // `inline` does.
@@ -18,7 +19,7 @@
 (Event, Host, Blocking, Exited, exit) = std.effects;
 (ThreadId, Mask) = std.invariant;
 (Name) = std.ghost;
-(Driver, Right, Leaf, Request, Reply, Step, Wake, TaskCell, CellAfter, StepOf, Bell, Listen, Ring, Fired, make_event, end_event, wake_event) = std.driver;
+(Driver, Lent, Right, Leaf, Request, Reply, Step, Wake, TaskCell, CellAfter, StepOf, Bell, Listen, Ring, Fired, make_event, end_event, wake_event) = std.driver;
 (Kept, perform) = std.inline;
 (Thread) = std.threads;
 threads_of = std.threads;
@@ -29,7 +30,11 @@ nowhere = memory.static(value = 0, T = u8);
 
 pub Loop = function (inst: Name, home: ThreadId) -> Type { u8 };
 pub Shared = function (inst: Name) -> Type { u8 };
-pub Block = function (thread: ThreadId) -> tracked Type { Blocking };
+pub Block = function (thread: ThreadId) -> tracked Type { Lent };
+
+// What a step is lent, made and taken back around the task's steps.
+lend = tracked function (thread: ThreadId) -> (lent: Block(thread)) { (lent = .Lent) };
+unlend = tracked function (thread: ThreadId, lent: Block(thread)) { .Lent = lent; };
 
 // A request held until a worker performs it.
 pub Waiting = type (inst: Name, n: Nat, want: Request(Kept)) { Waiting(held: Request(Kept)): Self(inst, n, held) };
@@ -123,9 +128,11 @@ work = function (
         host: Host(append(ran, done)),
     ) unbounded {
         (reply = answer) = perform(want);
-        .Ok(value = (next, after = after, cell = left)) = step(at = place, got = .Replied(reply = answer, want = want, same = asks), state = current, filled = filled) else {
+        (lent) = lend(thread = thread);
+        .Ok(value = (next, after = after, cell = left, may = returned)) = step(at = place, got = .Replied(reply = answer, want = want, same = asks), state = current, filled = filled) else {
             .Error(reason) { (result = .Error(reason)) }
         };
+        unlend(thread = thread, lent = returned);
         match next {
             .Done {
                 (value = v) = left;
@@ -311,4 +318,4 @@ close_event = function (inst: Name, part: Part, at: Ref(u8), right: Right(inst, 
     memory.free(at = ev);
 };
 
-pub threads: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event, Later = Kept, Moves = function (S) { Objective(S) }, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) });
+pub threads: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event, Later = Kept, Block = Block, lend = lend, unlend = unlend, Moves = function (S) { Objective(S) }, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) });

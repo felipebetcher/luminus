@@ -10,7 +10,7 @@
 (Ref, Access, Shell, Heap) = std.memory;
 (Name) = std.ghost;
 (ThreadId, Mask) = std.invariant;
-(Machine, TaskCell, Slot, Instance, Handle, Task, Step, Wake, CellAfter, StepOf, NoChildren, Bell) = std.driver;
+(Machine, TaskCell, Slot, Instance, Handle, Task, Step, Wake, CellAfter, StepOf, NoChildren, Bell, Lent) = std.driver;
 (Duration) = std.system;
 (inline, Kept, Block) = std.inline;
 memory = std.memory;
@@ -78,7 +78,7 @@ pstep = function (
     done: List(Event),
     host: Host(done),
     root: Mask(thread, .Top),
-    may: Blocking,
+    may: Lent,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -86,7 +86,7 @@ pstep = function (
         after: 0 PState,
         cell: CellAfter(PAsks, PKids, at, next, after),
         root: Mask(thread, .Top),
-        may: Blocking,
+        may: Lent,
     ),
     Exited,
 ) {
