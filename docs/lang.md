@@ -7411,7 +7411,8 @@ waits on nobody. What waits on another asks it and gives it back:
   `receive_bytes`, `send_bytes` and `accept_connection` take `may:
   May(waits)`, which is `Blocking` only on a descriptor of mode `.Blocking`;
   `wait_readable` and `wait_writable` take `may: Forever(milliseconds)`,
-  which is `Blocking` only for a wait with no bound (section 6).
+  which is `Blocking` only for a wait with no bound, and `wait_until`
+  takes `may: Blocking` (section 6).
 
 A step of a task takes no `Blocking`: the thread's is the driver's, and what
 a task waits on goes through a request the driver performs with its own
@@ -7428,7 +7429,7 @@ a cell of static memory, the `Device`s, the `Mask` of the first thread at
 `.Top` and its `Blocking` may be left in scope: the access to the cell, an access to a field or
 to a range of it, and its `Shell`. Those cells do not end, and the mask and the `Blocking` end with the thread. A cell of static memory
 holds there `.Uninit` or a content of class `*`, as a local's cell does at
-its `}` (LUS4006): a value of class `1` or a token left in one, a `Thread`,
+its `}` (LUS4006), and a content not known to be `.Uninit` counts as full: a value of class `1` or a token left in one, a `Thread`,
 a `Task`, an `Open`, would outlive the program unused. Everything else that
 `main` took or made is given back or used. The `Host` is given back, and any
 other token left there is the usage error of 1.1 (LUS4001).
@@ -11223,7 +11224,7 @@ the compiler's.
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`, and `address_offset`, the law of their numbers; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Alloc`; the trait `Allocator` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, with `HeapState`, `HeapAlloc` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Str`, `Event`, `Host`, whose index is the trace, `puts`, `fork_host`, `join_host`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
-| `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `wait_readable`, `wait_writable`; `Stopped` (below) |
+| `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
 | `io.lus` | async functions over the requests of `driver.lus`: `read_exact` and `write_all`, which return their progress (below) |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
@@ -11415,7 +11416,11 @@ so the connection is the descriptor of the next request.
 refuses; the flag belongs to the open file, so every descriptor that
 shares it is changed. `shutdown_write` ends the sending half of a socket
 and keeps the reading one: a peer that has sent all it will says so and
-still reads the answer.
+still reads the answer. `wait_until(file, interest, until)` waits in `poll`
+until the descriptor is ready for what `Interest` says, `.Readable` or
+`.Writable`, or until the monotonic clock reaches `until`, and `never` waits
+with no end; a peer may never act, so it asks `Blocking`. It is how
+`inline` performs a request with a deadline (section 4.11).
 A read, a write, a status and a wait take the `Open` and give it back. A
 request of `driver.lus` that gives no value gives a `Stopped`: the error of
 the system, `.Cancelled` where the task was stopped, or `.TimedOut` where
