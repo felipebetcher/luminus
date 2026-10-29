@@ -338,16 +338,6 @@ impl World {
         self.c.b.tuple_ty(&[n, value])
     }
 
-    /// `(n: 0 u64, self: Block(n))`, the type of the cell of `base`: a
-    /// some-type, with the field as its value.
-    fn base_cell(&mut self) -> TermId {
-        let n = self.c.b.written(Written::Ghost, "n", self.c.u64_ty);
-        let under_n = self.c.b.var(0);
-        let base_ty = self.c.call(self.block, &[under_n]);
-        let base = self.c.b.written(Written::None, "self", base_ty);
-        self.c.b.tuple_ty(&[n, base])
-    }
-
     /// The access to a cell of `ty` at `at` that holds `value`, at `part`.
     fn holds(&mut self, ty: TermId, at: TermId, value: TermId, part: TermId) -> TermId {
         let held = self.c.init_of(ty, value);
