@@ -22,7 +22,6 @@ counts = async function (to: u64) -> u64 {
 };
 
 listens = async function (ev: Ref(Bell), listen: Listen(ev)) -> (heard: u64, listen: Listen(ev)) {
-    .Yield = driver.yield_now().await;
     .Notify(result = rang, listen = back) = driver.notify(ev, bound = driver.no_bound, listen = listen).await;
     match rang {
         .Ok { (heard = 1, listen = back) }
