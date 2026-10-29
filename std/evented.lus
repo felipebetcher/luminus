@@ -801,14 +801,7 @@ Parked = type (want: Request) {
         same: Eq(want, .Request(op = .Cancel(place, key, Done = Done, head = head, here = here, held = given), bound)),
     ),
     Grouping(group: Ref(GroupHead), bound: driver.Bound, same: Eq(want, .Request(op = .JoinNext(group), bound))),
-    Stopping(
-        group: Ref(GroupHead),
-        live: u64,
-        seats: u64,
-        stride: u64,
-        bound: driver.Bound,
-        same: Eq(want, .Request(op = .CancelAll(group, live, seats, stride), bound)),
-    ),
+    Stopping(group: Ref(GroupHead), bound: driver.Bound, same: Eq(want, .Request(op = .CancelAll(group), bound))),
 };
 
 // What a request gave at once: its reply, or what waits.
@@ -962,7 +955,7 @@ try_now = function (
         // A group's join waits until a task of the loop ends: the program
         // looks at the group again then (lang.md 4.11).
         .JoinNext(group) { (tried = .Waiting(parked = .Grouping(group, bound, same = .Refl))) }
-        .CancelAll(group, live, seats, stride) { (tried = .Waiting(parked = .Stopping(group, live, seats, stride, bound, same = .Refl))) }
+        .CancelAll(group) { (tried = .Waiting(parked = .Stopping(group, bound, same = .Refl))) }
     }
 };
 
@@ -1063,7 +1056,7 @@ retry = function (
             .Refl = same;
             (tried = .Answered(reply = .JoinNext(result = .Ok(value = .Unit))))
         }
-        .Stopping(group, live, seats, stride, bound, same = same) { (tried = .Waiting(parked = .Stopping(group, live, seats, stride, bound, same = same))) }
+        .Stopping(group, bound, same = same) { (tried = .Waiting(parked = .Stopping(group, bound, same = same))) }
     }
 };
 
@@ -1137,7 +1130,7 @@ give_up = function (
             .Refl = same;
             (tried = .Answered(reply = .JoinNext(result = .Error(reason = why))))
         }
-        .Stopping(group, live, seats, stride, bound, same = same) { (tried = .Waiting(parked = .Stopping(group, live, seats, stride, bound, same = same))) }
+        .Stopping(group, bound, same = same) { (tried = .Waiting(parked = .Stopping(group, bound, same = same))) }
     }
 };
 
