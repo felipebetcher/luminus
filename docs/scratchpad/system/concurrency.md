@@ -39,8 +39,10 @@ these has a URL beside it. Section 12 lists what could not be confirmed.
    in the style of `Host`, with the state of a suspended computation a plain
    class-`1` value whose layout the program can read. Choose the runtime as a
    *static instance* (the existing `Allocator` and `Ord` idiom: compiled once
-   per instance, calls direct), with a runtime vtable value only where a
-   program needs to choose late. Build structured concurrency out of linear
+   per instance, calls direct). A runtime value chosen at run time is not
+   possible: the record's fields have `Type` binders, so a value of it is
+   LUS2018 (lang.md 2.15), and a late choice is a `match` over const
+   instances; see `tasks.md` section 6. Build structured concurrency out of linear
    task handles, which Luminus gets with no new rule. Two designs fit; they
    differ in whether the compiler writes the state machine (section 9).
 
@@ -710,9 +712,10 @@ reject effect handlers and a hidden stack switch.
    current task).
 3. **Choose the runtime as a static instance by default.** It matches the
    existing `Allocator` and `Ord` idiom, costs nothing, and gives Zig's
-   "same code, any runtime" without a vtable. Offer a vtable value only where
-   a program must choose late, and say in the doc that this costs one
-   indirect call per operation and blocks inlining.
+   "same code, any runtime" without a vtable. No vtable value: a record
+   whose fields take `Type` binders has no value in the program (lang.md
+   2.15, LUS2018), so a choice at run time is a `match` over const
+   instances, compiled once per instance (`tasks.md` section 6, G3).
 4. **Prefer a stackless frame the program can read.** Rust's costs come from
    the compiler choosing the layout and from `Pin`. Luminus can specify the
    layout and use a token for "placed". Stackless works with no heap, on wasm
