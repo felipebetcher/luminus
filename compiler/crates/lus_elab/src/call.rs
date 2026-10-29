@@ -220,9 +220,11 @@ fn call(
     let origin = ctx.origin_of_expr(expr);
     let (fun, fun_ty) = infer(ctx, callee)?;
     // The name of an async function is its machine, and a call of it builds
-    // its future: a call of `name#future` (`lang.md` 2.5).
+    // its future: a call of `name#future`. A call that names only keys is
+    // the machine at those keys (`lang.md` 2.5).
     let future = match ctx.cx().store().term(fun) {
-        Some(Term::Global(global)) => crate::machine::future_of(ctx, global),
+        Some(Term::Global(global)) => crate::machine::future_of(ctx, global)
+            .filter(|_| !crate::machine::names_only_keys(ctx, global, &ctx.args(args))),
         _ => None,
     };
     let (fun, fun_ty) = match future {
