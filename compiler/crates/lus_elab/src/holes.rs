@@ -2409,6 +2409,9 @@ impl Decide<'_> {
         goal: (&Value, &Value, &Value),
         parts: &Parts,
     ) -> Result<Result<TermId, Box<HoleError>>, CoreError> {
+        if let Some(term) = self.by_conversion(cx, levels, scope, goal, parts)? {
+            return Ok(Ok(term));
+        }
         let noted = scope.notes.borrow().len();
         if let Some(made) = self.equality_reading(cx, levels, scope, goal, parts, Terms::new())? {
             return Ok(made);
@@ -2420,6 +2423,60 @@ impl Decide<'_> {
             Some(made) => Ok(made),
             None => Ok(Err(self.difference(cx, levels, scope, goal)?)),
         }
+    }
+
+    /// `.Refl`, under the binders of the scope, when the two sides of the
+    /// goal are the same by conversion (`lang.md` 3.2): what `.Refl` proves
+    /// written in the program, the hole finds, before the closure reads a
+    /// hypothesis. A comparison that goes deeper than the checker goes shows
+    /// nothing, and the closure is asked.
+    fn by_conversion(
+        &self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        scope: &Scope,
+        (ty, left, right): (&Value, &Value, &Value),
+        parts: &Parts,
+    ) -> Result<Option<TermId>, CoreError> {
+        // As for a chain of the closure, a goal that is a function type to
+        // an equality would need the parameters of that type as well.
+        let arity = u32::try_from(parts.names.len()).unwrap_or(u32::MAX);
+        if scope.depth != Lvl(arity) && !scope.opened {
+            return Ok(None);
+        }
+        let builtins = *cx.signature().builtins();
+        let Some((refl, params)) = builtins
+            .type_con(Known::PreludeEq)
+            .and_then(|eq| cx.signature().type_con(eq))
+            .and_then(|decl| Some((*decl.ctors.first()?, decl.params)))
+        else {
+            return Ok(None);
+        };
+        let params = cx.store().telescope_len(params);
+        if params == 0 {
+            return Ok(None);
+        }
+        let at = ConvAt {
+            depth: scope.depth,
+            mode: ConvMode::Full,
+            origin: Origin::CHECKER,
+        };
+        match convert(cx, levels, at, left, right, &mut NoSolving) {
+            Ok(answer) if answer.is_equal() => {}
+            Ok(_) | Err(CoreError::TooDeep) => return Ok(None),
+            Err(error) => return Err(error),
+        }
+        // `.Refl` takes the parameters of `Eq`: the type, then the left side
+        // for each one after it, since it has no field.
+        let ty = quote(cx, scope.depth, ty, QuoteMode::Folded)?;
+        let side = quote(cx, scope.depth, left, QuoteMode::Folded)?;
+        let mut args = vec![ty];
+        args.resize(params as usize, side);
+        let head = cx.store_mut().add(Term::Ctor(refl), Origin::CHECKER);
+        let args = cx.store_mut().add_terms(&args);
+        Ok(Some(
+            cx.store_mut().add(Term::App(head, args), Origin::CHECKER),
+        ))
     }
 
     /// A goal between `contents(x)` and a list whose cells are all `.Init`,

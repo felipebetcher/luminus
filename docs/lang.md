@@ -5763,6 +5763,10 @@ it, and the closure instantiates no lemma on the terms of the goal.
   not compute. A value whose normal form is deeper than the checker goes is
   left out, a limit of 3.1: a goal not proved where one was left out is
   LUS9002, with no difference shown.
+- The two sides are then compared as conversion compares them (section 2.3).
+  When they are the same, `.Refl` proves the goal and no hypothesis is read:
+  what `.Refl` proves where the program writes it, the hole finds. The closure
+  is for what that comparison does not identify.
 - `a` and `b` are equal when the hypotheses say so up to symmetry, transitivity
   and congruence: equal functions applied to equal arguments.
 - Two `Nat` arguments in the same position count as equal when 3.1 decides
