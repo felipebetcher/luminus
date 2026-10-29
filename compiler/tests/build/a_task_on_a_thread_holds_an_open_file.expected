@@ -1,0 +1,3 @@
+the task slept with the file open
+the file came back from the task's thread, empty
+exit 0
