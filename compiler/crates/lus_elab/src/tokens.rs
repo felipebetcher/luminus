@@ -2378,8 +2378,19 @@ fn answers(
             Ok(Answer::No)
         }
         // A token whose type is a variable, or a field of one as `A.State`
-        // is, is of no former, whatever the request leaves open.
-        (Value::TypeCon(..) | Value::Rigid(Head::Global(_), _), Value::Rigid(Head::Var(_), _)) => {
+        // is, is of no former, and no tuple, whatever the request leaves
+        // open.
+        (
+            Value::TypeCon(..) | Value::Rigid(Head::Global(_), _) | Value::TupleTy(..),
+            Value::Rigid(Head::Var(_), _),
+        ) => Ok(Answer::No),
+        // Two tuple types of other numbers of fields are two types, whatever
+        // their fields leave open: a hole decided later inside one does not
+        // make them one.
+        (Value::TupleTy(one, _), Value::TupleTy(other, _))
+            if ctx.cx().store().telescope_len(one.telescope)
+                != ctx.cx().store().telescope_len(other.telescope) =>
+        {
             Ok(Answer::No)
         }
         _ => whole(ctx, asked, &held),

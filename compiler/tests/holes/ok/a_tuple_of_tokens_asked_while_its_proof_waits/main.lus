@@ -1,0 +1,19 @@
+// A call asks a tuple of tokens whose type holds a proof the checker decides
+// after the statement, the field `ok` left out. A token in scope whose type
+// is a variable applied, `may: B(0)`, is no tuple, whatever that proof is:
+// the tuple is built from the access in scope (lang.md 4.6).
+
+(Ref, Access) = std.memory;
+
+Pair = type { Pair(n: u64, ok: Le(nat(n), 9)) };
+
+need = function (at: Ref(Pair), v: 0 Pair, cell: (state: Access(at, .Init(v)))) -> (cell) { };
+
+give = function (
+    B: function (k: Nat) -> tracked Type,
+    may: B(0),
+    at: Ref(Pair),
+    access: Access(at, .Init(.Pair(n = 1))),
+) -> (may, access: Access(at, .Init(.Pair(n = 1)))) {
+    need(at, v = .Pair(n = 1));
+};
