@@ -6,10 +6,19 @@ not done, not decided, or found and not fixed.
 
 ## Not done
 
-- **A value used once that later turns of a loop use.** The loop written
-  where a stop resumes carries what its first turn uses once in `from#`, for
-  that turn alone. A value held across an `await` in a loop that the next
-  turns also use once is not carried.
+- **A value used once across an `await`, in a loop or not.** The state of a
+  task is copyable today: the generated `name#Asks` binds `state` in a `0
+  function`, so a class-`1` state is LUS2018 ("`state` is of class `1` in a
+  `0 function`"), as `StepOf` and `Machine` bind it generically; and the step
+  reads the state by a copy and writes over it, so a class-`1` state is
+  LUS4006 ("a cell that cannot die: `at#.state`"). A probe: `Ticket = 1 type
+  { Ticket(n: u64) }` as a loop state taken apart after an `await` at each
+  turn. A token cannot come in from outside either: a parameter that holds
+  one fails the parts (below). What it would take: the step moves the state
+  out of its cell and writes it back at each stop; the binders of the state
+  in `Asks`, `StepOf` and `Machine` erased. Then a loop state used once is
+  carried by the loop written at the resume as any state is: it starts from
+  the field that keeps it.
 - **A future given as a value.** A future is awaited where the call that
   builds it is written, `child(args).await`; one held in a variable or a
   parameter is read as a request.
@@ -33,11 +42,12 @@ not done, not decided, or found and not fixed.
 
 ## Found, not fixed
 
-- **A token in a field of a tuple parameter.** `async function (at:
-  Ref(u64), held: (access: Access(at, .Init(7)))) -> ...` with `held.access`
-  read after an `await`: the plain function checks, and the parts fail,
-  "expected `holds#Held(...)`, found a tuple" and "expected `holds.Args`,
-  found a tuple".
+- **A token in a parameter.** `async function (at: Ref(u64), cell:
+  Access(at, .Init(5))) -> ...`: the plain function checks, and the parts
+  fail, "expected `name#Held(...)`, found a tuple" and "expected
+  `name.Args`, found a tuple". The likely cause, not traced: `Args` holds a
+  token, so it is not objective, which the `Machine` asks. A token parameter
+  is refused, with no error of its own.
 - **The meet defect** (with #522): a block with an exit, where the tail path
   calls a function that gives a token back and the exit does not, is
   LUS4023, though 2.6 asks the exit for a token of that type. It also stops
