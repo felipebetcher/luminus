@@ -1493,11 +1493,12 @@ impl Judge<'_> {
         // A value in hand holds no empty cell: an array in it is laid as the
         // values it is, and not as a list of contents nothing is known of.
         let held = self.held;
-        let in_hand = crate::filled::in_hand(
+        let in_hand = crate::filled::in_hand_typed(
             self.cx,
             self.walk.outer,
             &|level: Lvl| held.get(level.0 as usize) == Some(&true),
             value,
+            of,
             rec,
         )?;
         let laying = self.walk.values;

@@ -53,6 +53,20 @@ fn a_parameter_in_hand_is_read_back_whole() {
 
 /// A literal is `contents` of its values where a type names it: written into
 /// a cell, it is read back whole.
+/// A tuple whose fields in the program are each in hand or a number is in
+/// hand (`lang.md` 2.10), whatever the layout of its type: its cell is read
+/// back whole though nothing computes the layout of `T`.
+#[test]
+fn a_tuple_of_values_in_hand_is_read_back_whole() {
+    accepted(
+        "probe = function (T: * Type, x: T, y: u64) -> (got: T, n: u64) {
+            pair: (got: T, n: u64) = (got = x, n = y);
+            at = pair.ref;
+            at.deref
+        };",
+    );
+}
+
 #[test]
 fn a_literal_written_is_read_back_whole() {
     accepted(

@@ -742,7 +742,8 @@ fn decided_equal<S: Terms>(
 /// True when `value` is one the program has in hand (`lang.md` 2.10): a
 /// variable held in the program, the value a call that is no term gave, a
 /// top-level constant, a call that is a term and is given values, or a
-/// field in the program of one.
+/// field in the program of one. A tuple or a constructor of such values is
+/// read with its type, by [`in_hand_typed`].
 ///
 /// # Cost
 ///
@@ -857,6 +858,89 @@ fn held_by_name<S: Terms>(
     crate::eval::end(kernel);
     crate::eval::leave(kernel);
     found
+}
+
+/// True when `value`, of the type `ty`, is one the program has in hand
+/// (`lang.md` 2.10): what [`in_hand`] says, or a tuple or a constructor
+/// whose fields in the program are each in hand, a number or a function,
+/// each read at the type of its field. The type says which fields are in
+/// the program, which a value does not.
+///
+/// # Cost
+///
+/// One [`in_hand`], then one `whnf` of the value and of the type, and for
+/// each field a [`binder_type`], one [`crate::size::is_erased`] and one
+/// [`in_hand_typed`] of the field, so it recurses over the parts.
+///
+/// # Called by
+///
+/// `crate::typing::app_type`, `crate::typing::Context::held_in_program`.
+pub(crate) fn in_hand_typed<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    value: &Value,
+    ty: &Value,
+) -> Result<bool, Refusal> {
+    if in_hand(kernel, cx, value)? {
+        return Ok(true);
+    }
+    let normal = whnf(kernel, value)?;
+    let shape = whnf(kernel, ty)?;
+    let (telescope, parts) = match (normal.kind(), shape.kind()) {
+        (ValueKind::Tuple(parts), ValueKind::TupleTy(telescope, _)) => {
+            (telescope.clone(), parts.to_vec())
+        }
+        (ValueKind::Ctor(id, args), ValueKind::TypeCon(of, _)) => {
+            let store = kernel.store;
+            // A constructor of another type than the one it is read at, as a
+            // list of contents read at an array type, is no value of it.
+            if kernel.signature.ctor(*id).map(|decl| decl.type_con) != Some(*of) {
+                return Ok(false);
+            }
+            let (Some(decl), Some(former)) = (
+                kernel.signature.ctor(*id),
+                kernel
+                    .signature
+                    .ctor(*id)
+                    .and_then(|decl| kernel.signature.type_con(decl.type_con)),
+            ) else {
+                return Ok(false);
+            };
+            let count = store.telescope_len(former.params) as usize;
+            let (Some(params), Some(fields)) = (args.get(..count), args.get(count..)) else {
+                return Ok(false);
+            };
+            let env = crate::value::Env::new().extend(params);
+            (
+                crate::value::Telescope::of_term(env, decl.fields),
+                fields.to_vec(),
+            )
+        }
+        _ => return Ok(false),
+    };
+    let list = binders(kernel, &telescope, Origin::CHECKER)?;
+    if list.len() != parts.len() {
+        return Ok(false);
+    }
+    let mut earlier = Vec::with_capacity(parts.len());
+    for (binder, part) in list.iter().zip(&parts) {
+        let part_ty = binder_type(kernel, &telescope, binder, &earlier)?;
+        earlier.push(part.clone());
+        // A field that is erased is no value of the program, as an argument
+        // for a binder held at `0` is not, in [`given_values`].
+        if crate::size::is_erased(kernel, cx, binder, &part_ty)?
+            || is_integer_type(kernel, &part_ty)?
+        {
+            continue;
+        }
+        if matches!(whnf(kernel, &part_ty)?.kind(), ValueKind::Pi(..)) {
+            continue;
+        }
+        if !in_hand_typed(kernel, cx, part, &part_ty)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// [`held_by_name`], inside the count of its steps.

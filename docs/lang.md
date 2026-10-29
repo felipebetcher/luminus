@@ -3010,7 +3010,10 @@ a value in hand, and `counted.items[i]` reads a full cell. `id(cells)`, with
 `cells: 0 Array(T, n)`, is no value in hand, and neither is a call of a local
 function, of a function value or of a field of a key, a call stuck on a
 variable, nor `absurd` or `cast`, whose results are declared of a class not
-known (rule 6 of 1.3). A binding is its value, so a name
+known (rule 6 of 1.3). A tuple or a constructor is in hand where each of
+its fields in the program is a value in hand, of an integer type, or a
+function: a record built of names in hand is in hand, whether a call wrote
+it or computing the call did. A binding is its value, so a name
 bound to a value in hand is in hand too. A key is held in the program though
 it is closed (section 2.15): in each copy it is a value form, and it is in
 hand. A name held at `0` is not, whatever
