@@ -65,7 +65,7 @@ fn at_the_most_mends(error: ElabError) -> ElabError {
 
 /// LUS9002 with the error a request would be, and a note that says which
 /// limit was met. A limit of its own, LUS9006, stays what it is.
-fn at_a_limit(error: ElabError, note: String) -> ElabError {
+pub(crate) fn at_a_limit(error: ElabError, note: String) -> ElabError {
     match error {
         ElabError::Plain(mut diagnostic) if diagnostic.code != codes::CONTENT_SPLIT_TOO_OFTEN => {
             let loc = diagnostic.loc;
