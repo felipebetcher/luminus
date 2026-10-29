@@ -5,7 +5,7 @@
 
 (Host, puts, exit) = std.effects;
 
-Pick = function (b: Bool) -> tracked Type { match b { .Yes { Host } .No { Unit } } };
+Pick = function (b: Bool) -> tracked Type { match b { .Yes { Host(.Nil) } .No { Unit } } };
 Flip = function (b: Bool) -> Bool { match b { .Yes { .No } .No { .Yes } } };
 
 Loop = tracked type (b: Bool) { Here(x: Pick(b)), Next(rest: Self(Flip(b))) };

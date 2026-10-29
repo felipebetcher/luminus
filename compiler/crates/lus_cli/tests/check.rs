@@ -1535,11 +1535,11 @@ trade = std.trade;
 
 extern Post: tracked Type;
 extern Done: tracked Type;
-extern change: tracked function (state: Host) -> (post: Post);
+extern change: tracked function (state: Host(.Nil)) -> (post: Post);
 
-look = tracked function (update: AtomicUpdate(Host, Post, Done)) -> (result: Done) {
+look = tracked function (update: AtomicUpdate(Host(.Nil), Post, Done)) -> (result: Done) {
     .Update(state = held, confirm = back) = update;
-    again: AtomicUpdate(Host, Post, Done) = .Update(state = held, confirm = back);
+    again: AtomicUpdate(Host(.Nil), Post, Done) = .Update(state = held, confirm = back);
     .Update(state = later, confirm = last) = again;
     (post) = change(state = later);
     trade.use(trade = last, give = post);

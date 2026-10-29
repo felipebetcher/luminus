@@ -6,7 +6,7 @@
 (Host, puts, exit) = std.effects;
 
 Swap = function (n: Nat, T: tracked Type) -> tracked Type {
-    match n { .Zero { T } .Succ(k) { self(k, Host) } }
+    match n { .Zero { T } .Succ(k) { self(k, Host(.Nil)) } }
 };
 
 wrong = function (n: Nat) -> Objective(Swap(n, Unit)) {

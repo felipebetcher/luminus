@@ -566,9 +566,15 @@ const MASKS: [(&str, &str); 4] = [
     (
         "prelude.lus",
         "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
-         pub Unit = 0 type { pub Unit };\n",
+         pub Unit = 0 type { pub Unit };\n\
+         pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n",
     ),
-    ("effects.lus", "pub extern Host: tracked Type;\n"),
+    (
+        "effects.lus",
+        "(List) = std.prelude;\n\
+         pub Event = 0 type { pub Slept };\n\
+         pub extern Host: function (done: List(Event)) -> tracked Type;\n",
+    ),
     (
         "invariant.lus",
         "(Nat) = std.prelude;\n\
@@ -587,7 +593,8 @@ const MASKS: [(&str, &str); 4] = [
 fn the_kernel_lets_main_leave_the_mask_of_the_first_thread() {
     let names = "(Event, Host) = std.effects;\n\
          (pass) = std.invariant;\n";
-    let untouched = format!("{names}main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n}};\n");
+    let untouched =
+        format!("{names}main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n}};\n");
     let codes = lus_testkit::with_big_stack(|| codes_of("root_left", &MASKS, &untouched));
     assert_eq!(codes, Vec::<String>::new());
     let given_back = format!(

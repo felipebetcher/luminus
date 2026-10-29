@@ -714,6 +714,40 @@ impl Builder {
         })
     }
 
+    /// The `Host` of `lang.md` 4.2 and the trace it is indexed by: `List`,
+    /// its `.Nil` known to the checker, an `Event` with no constructor, and
+    /// `extern Host: function (done: List(Event)) -> tracked Type`. It gives
+    /// the `Host`, `List(Event)`, `.Nil` of it and `Host(.Nil)`, the type
+    /// `main` takes.
+    ///
+    /// # Cost
+    ///
+    /// Constant: two type formers, one constructor, one global and a few
+    /// terms.
+    pub fn declare_host(&mut self) -> (GlobalId, TermId, TermId, TermId) {
+        let sort = self.sort();
+        let item = self.erased("T", sort);
+        let list = self.declare_type_of("List", &[item], &[], Some(Class::Zero));
+        let nil = self.declare_ctor(list, "Nil", &[], &[]);
+        let event = self.declare_type_of("Event", &[], &[], Some(Class::Zero));
+        let event_ty = self.type_con(event);
+        let list_head = self.type_con(list);
+        let events = self.app(list_head, &[event_ty]);
+        let done = self.written(Written::None, "done", events);
+        let tracked = self.sort_of(SortClass::Tracked);
+        let ty = self.pi(&[done], tracked);
+        let host = self.declare("Host", ty);
+        let builtins = self.signature.builtins_mut();
+        builtins.set(Known::PreludeList, Found::Type(list));
+        builtins.set(Known::PreludeListCtorNil, Found::Ctor(nil));
+        builtins.set(Known::EffectsHost, Found::Global(host));
+        let nil_head = self.ctor(nil);
+        let at_nil = self.app(nil_head, &[event_ty]);
+        let head = self.global(host);
+        let at_start = self.app(head, &[at_nil]);
+        (host, events, at_nil, at_start)
+    }
+
     /// Declares an inductive type former with no constructor yet, whose
     /// class comes from its fields.
     pub fn declare_type(&mut self, name: &str, params: &[Binder], indices: &[Binder]) -> TypeConId {

@@ -83,8 +83,11 @@ struct Lib {
     /// `.Owed` of `Owed = 0 type { Owed }`, which stands for what an
     /// operation owes: a value of a type of class `0`.
     owed: CtorId,
-    /// `extern Host: tracked Type`.
+    /// `Host(.Nil)`, the `Host` `main` takes.
     host_ty: TermId,
+    /// `(done: List(Event), host: Host(done))`, what `exit` and `main`
+    /// give back.
+    back_ty: TermId,
     /// `exit` of `effects.lus`.
     exit: GlobalId,
     /// `add_exact`, `div_exact` and `lt` of `machine.lus`.
@@ -167,12 +170,11 @@ impl Lib {
         let div = operation(&mut b, "div_exact", &["not_zero", "divides"], None);
         let lt = operation(&mut b, "lt", &[], Some(dec_ty));
 
-        // extern Host: tracked Type; and exit: function (done: List(Event), host: Host(done),
-        // status: u64) -> (host: Host(append(_, done))).
-        let tracked = b.sort_of(SortClass::Tracked);
-        let host = b.declare("Host", tracked);
+        // extern Host: function (done: List(Event)) -> tracked Type; and exit:
+        // function (host: Host(.Nil), status: u64) -> (done: List(Event),
+        // host: Host(done)), the result `main` gives back.
+        let (host, events, _, host_ty) = b.declare_host();
         named.insert(host, "effects.Host".to_string());
-        let host_ty = b.global(host);
         let (unsigned_key, w64) = (b.ctor(unsigned), b.ctor(widths[3]));
         let head = b.global(integer);
         let word = b.app(head, &[unsigned_key, w64]);
@@ -180,9 +182,12 @@ impl Lib {
             b.written(Written::None, "host", host_ty),
             b.written(Written::None, "status", word),
         ];
-        let back = b.written(Written::None, "host", host_ty);
-        let result = b.tuple_ty(&[back]);
-        let ty = b.pi(&params, result);
+        let done = b.written(Written::None, "done", events);
+        let (head, under) = (b.global(host), b.var(0));
+        let at_done = b.app(head, &[under]);
+        let back = b.written(Written::None, "host", at_done);
+        let back_ty = b.tuple_ty(&[done, back]);
+        let ty = b.pi(&params, back_ty);
         let exit = b.declare("exit", ty);
         named.insert(exit, "effects.exit".to_string());
 
@@ -232,6 +237,7 @@ impl Lib {
             no,
             owed,
             host_ty,
+            back_ty,
             exit,
             add,
             div,
@@ -355,8 +361,7 @@ impl Lib {
     /// body, as it is where the library declares `Mask` (`lang.md` 4.8).
     fn main(&mut self, rooted: bool, body: impl FnOnce(&mut Lib, TermId) -> TermId) -> GlobalId {
         let host_ty = self.host_ty;
-        let back = self.b.written(Written::None, "host", host_ty);
-        let result = self.b.tuple_ty(&[back]);
+        let result = self.back_ty;
         let mut value = body(self, result);
         if rooted {
             let token = self.b.global(self.first_root);

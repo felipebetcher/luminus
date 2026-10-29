@@ -45,7 +45,7 @@ keep = function (held: Device(UART0)) -> (held: Device(UART0)) {
     (held)
 };
 
-second = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+second = function (host: Host(.Nil)) -> (host: Host(_)) {
     (host)
 };
 

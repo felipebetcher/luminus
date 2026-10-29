@@ -43,7 +43,7 @@ place = function (seed: u64) -> Ref(u64) {
     counter
 };
 
-second = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+second = function (host: Host(.Nil)) -> (host: Host(_)) {
     (host)
 };
 

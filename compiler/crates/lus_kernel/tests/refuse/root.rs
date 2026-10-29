@@ -28,10 +28,9 @@ impl Masks {
     fn new() -> Masks {
         let mut tk = Tk::new();
         let b = &mut tk.t.b;
-        // extern Host: tracked Type;
-        let tracked = b.sort_of(SortClass::Tracked);
-        let host_id = b.declare("Host", tracked);
-        let host = b.global(host_id);
+        // extern Host: function (done: List(Event)) -> tracked Type; `main`
+        // takes `Host(.Nil)`.
+        let (_, _, _, host) = b.declare_host();
         // extern ThreadId: 0 Type; extern first: ThreadId;
         let zero = b.sort_of(SortClass::Zero);
         let thread_id = b.declare("ThreadId", zero);
@@ -79,7 +78,6 @@ impl Masks {
         let root_ty = b.app(root_ty, &[of_first, at_top]);
         let first_root = b.declare("Mask(invariant.first, .Top)", root_ty);
         let builtins = b.signature.builtins_mut();
-        builtins.set(Known::EffectsHost, Found::Global(host_id));
         builtins.set(Known::InvariantFirst, Found::Global(first));
         builtins.set(Known::InvariantMask, Found::Global(mask));
         builtins.set(Known::InvariantBound, Found::Type(bound));
@@ -121,7 +119,7 @@ impl Masks {
         self.tk.t.b.tuple(ty, &[host])
     }
 
-    /// `(done: List(Event), host: Host(done))`.
+    /// `(host: Host(.Nil))`.
     fn result_ty(&mut self) -> TermId {
         let field = self.tk.plain("host", self.host);
         self.tk.t.b.tuple_ty(&[field])
@@ -153,8 +151,8 @@ impl Masks {
         self.tk.binding(Written::None, "raised", raised, call, rest)
     }
 
-    /// `name = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { body };`, where `body`
-    /// stands under `host`.
+    /// `name = function (host: Host(.Nil)) -> (host: Host(.Nil)) { body };`,
+    /// where `body` stands under `host`.
     fn function(&mut self, name: &str, body: TermId) -> GlobalId {
         let host = self.tk.plain("host", self.host);
         let result = self.result_ty();
@@ -217,7 +215,7 @@ fn a_mask_below_the_top_left_in_main_is_refused() {
 
 #[test]
 fn a_root_left_by_a_function_that_is_not_main_is_refused() {
-    // `other = function (done: List(Event), host: Host(done), root: Mask(first, .Top)) -> (host: Host(append(_, done))) { (host) };`
+    // `other = function (host: Host(.Nil), root: Mask(first, .Top)) -> (host: Host(.Nil)) { (host) };`
     let mut m = Masks::new();
     let host = m.tk.plain("host", m.host);
     let root_ty = m.root_ty();
@@ -269,7 +267,7 @@ fn the_first_root_bound_where_no_function_is_main_is_refused() {
 
 #[test]
 fn a_program_with_no_main_that_binds_no_root_is_accepted() {
-    // `other = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { (host) };`
+    // `other = function (host: Host(.Nil)) -> (host: Host(.Nil)) { (host) };`
     let mut m = Masks::new();
     let body = m.result(0);
     m.function("other", body);
@@ -291,7 +289,7 @@ fn the_first_root_mentioned_twice_in_main_is_refused() {
 
 #[test]
 fn the_first_root_bound_by_a_function_of_another_type_is_refused() {
-    // `other = function (done: List(Event), host: Host(done), at: u64) -> (host: Host(append(_, done))) { root = ...; (host) };`
+    // `other = function (host: Host(.Nil), at: u64) -> (host: Host(.Nil)) { root = ...; (host) };`
     let mut m = Masks::new();
     let host = m.tk.plain("host", m.host);
     let at = m.tk.plain("at", m.tk.t.u64_ty);
@@ -324,7 +322,7 @@ fn the_first_root_in_an_erased_binding_is_refused() {
 
 #[test]
 fn a_function_written_in_main_does_not_leave_a_root() {
-    // `drop = function (done: List(Event), host: Host(done), root: Mask(first, .Top)) -> (host: Host(append(_, done))) { (host) };`
+    // `drop = function (host: Host(.Nil), root: Mask(first, .Top)) -> (host: Host(.Nil)) { (host) };`
     // in the body of `main`: only `main` itself leaves one.
     let mut m = Masks::new();
     let host = m.tk.plain("host", m.host);

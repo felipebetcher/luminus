@@ -584,7 +584,14 @@ fn timings_prints_the_time_of_each_phase_and_the_counts_to_standard_error() {
             "goals asked",
             "goals remembered",
             "scopes read",
-            "unfoldings"
+            "holes decided at the end",
+            "hypotheses read",
+            "atoms compared",
+            "goals read under every hypothesis",
+            "unfoldings",
+            "terms in the store",
+            "telescope binders",
+            "argument entries"
         ],
         "{err}"
     );
@@ -840,7 +847,7 @@ fn build_of_a_file_with_no_main_is_lus6005_and_writes_nothing() {
     );
     assert!(err.contains("a.lus:1:1"), "{err}");
     assert!(
-        err.contains("= expected: function (host: Host) -> (host)"),
+        err.contains("= expected: function (host: Host(.Nil)) -> (host: Host(_))"),
         "{err}"
     );
     assert!(err.ends_with("1 error\n"), "{err}");
@@ -868,7 +875,7 @@ fn build_of_a_main_of_the_wrong_type_shows_its_type() {
     assert!(err.contains("= type: "), "{err}");
     assert!(err.contains("Bit"), "{err}");
     assert!(
-        err.contains("= expected: function (host: Host) -> (host)"),
+        err.contains("= expected: function (host: Host(.Nil)) -> (host: Host(_))"),
         "{err}"
     );
     assert!(!out.exists());
@@ -972,8 +979,8 @@ fn build_of_a_main_that_takes_no_world_shows_its_type() {
     assert!(err.contains("= type: function () -> u64\n"), "{err}");
     assert!(
         err.contains(
-            "= expected: function (host: Host) -> (host), or -> Exited, \
-             or -> Result((host: Host), Exited)\n"
+            "= expected: function (host: Host(.Nil)) -> (host: Host(_)), or -> Exited, \
+             or -> Result((host: Host(_)), Exited)\n"
         ),
         "{err}"
     );

@@ -121,8 +121,14 @@ struct World {
     some: CtorId,
     /// `extern Heap: tracked Type`.
     heap_ty: TermId,
-    /// `extern Host: tracked Type`.
+    /// `Host(.Nil)`, the `Host` `main` takes.
     host_ty: TermId,
+    /// `extern Host: function (done: List(Event)) -> tracked Type`.
+    host_former: GlobalId,
+    /// `List(Event)`.
+    events_ty: TermId,
+    /// `.Nil` of it.
+    nil_events: TermId,
     /// `alloc` of `memory.lus`.
     alloc: GlobalId,
     /// `free` of `memory.lus`.
@@ -223,9 +229,7 @@ impl World {
         let tracked = c.b.sort_of(SortClass::Tracked);
         let heap = c.b.declare("Heap", tracked);
         let heap_ty = c.b.global(heap);
-        let tracked = c.b.sort_of(SortClass::Tracked);
-        let host = c.b.declare("Host", tracked);
-        let host_ty = c.b.global(host);
+        let (host, events_ty, nil_events, host_ty) = c.b.declare_host();
 
         // alloc: function (T: 1 Type, state: Heap) -> (state, made:
         //     Option((at: Ref(T), access: Access(at, .Uninit), alloc:
@@ -567,11 +571,16 @@ impl World {
         let ty = sig.function(&mut c, 6, PiClass::Computed);
         let slice = c.b.declare("slice", ty);
 
-        // exit: function (done: List(Event), host: Host(done), status: u64) -> (host: Host(append(_, done)))
+        // exit: function (host: Host(.Nil), status: u64) -> (done: List(Event),
+        //     host: Host(done)), the result `main` gives back
         let mut sig = Sig::default();
         sig.bind(&mut c, Written::None, "host", host_ty);
         sig.bind(&mut c, Written::None, "status", u64_ty);
-        sig.bind(&mut c, Written::None, "host", host_ty);
+        sig.bind(&mut c, Written::None, "done", events_ty);
+        let done = sig.var(&mut c, "done");
+        let head = c.b.global(host);
+        let at_done = c.b.app(head, &[done]);
+        sig.bind(&mut c, Written::None, "host", at_done);
         let ty = sig.function(&mut c, 2, PiClass::Computed);
         let exit = c.b.declare("exit", ty);
 
@@ -604,8 +613,8 @@ impl World {
         let ty = sig.function(&mut c, 6, PiClass::Tracked);
         let recast = c.b.declare("recast", ty);
 
-        // puts: function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part,
-        //     read: Access(text, bytes, part)) -> (host: Host(append(_, done)), read)
+        // puts: function (host: Host(.Nil), text: Ref(Str), bytes: 0 Str, part,
+        //     read: Access(text, bytes, part)) -> (host: Host(.Nil), read)
         let mut sig = Sig::default();
         sig.bind(&mut c, Written::None, "host", host_ty);
         let text = c.ref_of(str_ty);
@@ -692,6 +701,9 @@ impl World {
             some,
             heap_ty,
             host_ty,
+            host_former: host,
+            events_ty,
+            nil_events,
             alloc,
             free,
             read_at,
@@ -2152,7 +2164,7 @@ fn a_string_literal_is_the_address_of_its_bytes_in_static_data() {
     with_big_stack(|| {
         let mut w = World::new();
         let (str_ty, host_ty) = (w.c.str_ty, w.host_ty);
-        // say = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { puts("hello"); }
+        // say = function (host: Host(.Nil)) -> (host: Host(.Nil)) { puts("hello"); }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);
         let (text, bytes, fact) = (
@@ -2608,7 +2620,7 @@ fn a_cell_of_c_is_freed_and_exit_ends_the_run() {
                 .match_full(scrutinee, Some(option), "made", result, &arms, None);
         let dropped = w.define("dropped", body, result, value);
 
-        // quit = function (done: List(Event), host: Host(done), status: u64) -> (host: Host(append(_, done)))
+        // quit = function (host: Host(.Nil), status: u64) -> (host: Host(.Nil))
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);
         w.param(&mut body, Written::None, "status", u64_ty);
@@ -3301,10 +3313,13 @@ fn a_constant_is_in_static_data_once_and_a_function_is_no_constant() {
 // ---- a whole program, from `main` -------------------------------------------------------
 
 impl World {
-    /// `(done: List(Event), host: Host(done))`, what `main` gives back, and the tuple of it.
+    /// `(host: Host(.Nil))`, what `main` gives back, and
+    /// the tuple of it with nothing done.
     fn host_back(&mut self, host: TermId) -> (TermId, TermId) {
-        let host_ty = self.host_ty;
-        self.tuple_of(&[("host", host_ty)], &[host])
+        let (events, nil) = (self.events_ty, self.nil_events);
+        let (head, under) = (self.c.b.global(self.host_former), self.c.b.var(0));
+        let at_done = self.c.b.app(head, &[under]);
+        self.tuple_of(&[("done", events), ("host", at_done)], &[nil, host])
     }
 
     /// `said = puts(text = "..")` where `body` has got to, with the token of
@@ -3395,7 +3410,7 @@ fn main_calls_exit_with_a_status() {
 #[test]
 fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
     with_big_stack(|| {
-        // main = function (done: List(Event), host: Host(done), status: u64) -> (host: Host(append(_, done))) { exit(status) }
+        // main = function (host: Host(.Nil), status: u64) -> (host: Host(.Nil)) { exit(status) }
         let mut w = World::new();
         let (host_ty, u64_ty) = (w.host_ty, w.c.u64_ty);
         let mut body = Body::default();
@@ -3436,7 +3451,7 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
             "{errors:?}"
         );
 
-        // main = function (done: List(Event), host: Host(done)) -> Unit { discard }: the `Host` is not
+        // main = function (host: Host(.Nil)) -> Unit { discard }: the `Host` is not
         // given back.
         let mut w = World::new();
         let (host_ty, unit_ty) = (w.host_ty, w.c.unit_ty);

@@ -212,9 +212,9 @@ fn a_declared_token_held_at_zero_counts_as_objective_in_a_capture_only() {
     // beside it is a fact all the same.
     let text = "\
 (View, In) = std.atomic;
-(Event, Host) = std.effects;
-counted = function () -> Type { (n: u64, done: List(Event), host: Host(done)) };
-seen = function (v: View) -> Type { (done: List(Event), host: Host(done), seen: In(v)) };
+(Host) = std.effects;
+counted = function () -> Type { (n: u64, host: Host(.Nil)) };
+seen = function (v: View) -> Type { (host: Host(.Nil), seen: In(v)) };
 ";
     let names = ["counted", "seen"];
     assert_eq!(judged(text, &names, objective::captured), vec![true, false]);
@@ -226,17 +226,17 @@ seen = function (v: View) -> Type { (done: List(Event), host: Host(done), seen: 
 
 /// `rec`, a record of a number and of a declared token, held at `0`, is
 /// captured in the type of the binder of a lambda. With `Fact(v)` in the
-/// place of the number, the record is `(done: List(Event), host: Host(done), seen: Fact(v))`.
+/// place of the number, the record is `(host: Host(.Nil), seen: Fact(v))`.
 const TOKENED: &str = "\
 (View, In) = std.atomic;
-(Event, Host) = std.effects;
+(Host) = std.effects;
 Fact = function (v: View) -> 0 Type { Eq(v, v) };
 Real = function (v: View) -> 0 Type { In(v) };
-kept = function (rec: 0 (n: u64, done: List(Event), host: Host(done)))
+kept = function (rec: 0 (n: u64, host: Host(.Nil)))
     -> Eq(function (y: Eq(rec, rec)) -> u64 { 0 }, function (y: Eq(rec, rec)) -> u64 { 0 }) {
     .Refl
 };
-faced = function (v: View, rec: 0 (done: List(Event), host: Host(done), seen: Fact(v)))
+faced = function (v: View, rec: 0 (host: Host(.Nil), seen: Fact(v)))
     -> Eq(function (y: Eq(rec, rec)) -> u64 { 0 }, function (y: Eq(rec, rec)) -> u64 { 0 }) {
     .Refl
 };

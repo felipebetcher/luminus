@@ -185,7 +185,7 @@ const LOOP_OF_NO: &str = "probe = function (b: Bool) -> tracked Type { Loop(.No)
 fn objective_reads_a_type_that_holds_itself_at_other_parameters_there() {
     // `Loop(.No)` holds `Loop(.Yes)`, which holds a `Host`: it is no
     // `Self` (`lang.md` 3.7, 3.8).
-    let text = looping("Host", LOOP_OF_NO);
+    let text = looping("Host(.Nil)", LOOP_OF_NO);
     assert_eq!(objective("objective-host", &text), Ok(false));
     // With a `Unit` there, `Loop(.Yes)` holds `Loop(.No)` again: that one
     // is `Self`, and adds nothing.
@@ -195,7 +195,7 @@ fn objective_reads_a_type_that_holds_itself_at_other_parameters_there() {
 
 #[test]
 fn splits_reads_a_type_that_holds_itself_at_other_parameters_there() {
-    let text = looping("Host", LOOP_OF_NO);
+    let text = looping("Host(.Nil)", LOOP_OF_NO);
     assert_eq!(splits("splits-host", &text), Ok(false));
     let text = looping("Unit", LOOP_OF_NO);
     assert_eq!(splits("splits-unit", &text), Ok(true));
@@ -226,7 +226,7 @@ fn a_match_met_again_is_read_again_at_what_it_takes_apart() {
 Swap = function (n: Nat, T: tracked Type) -> tracked Type {
     match n {
         .Zero { T }
-        .Succ(k) { self(k, Host) }
+        .Succ(k) { self(k, Host(.Nil)) }
     }
 };
 probe = function (n: Nat) -> tracked Type { Swap(n, Unit) };
@@ -244,7 +244,7 @@ fn a_match_that_does_not_reduce_splits_when_each_branch_does() {
     );
     assert_eq!(splits("match-units", &text), Ok(true));
     let text = looping(
-        "Host",
+        "Host(.Nil)",
         "probe = function (b: Bool) -> tracked Type { Pick(b) };\n",
     );
     assert_eq!(splits("match-host", &text), Ok(false));
@@ -265,7 +265,10 @@ probe = function (name: Name, at: Ref(u64)) -> tracked Type {
 };
 ";
     assert_eq!(splits("parted", parted), Ok(true));
-    let host = parted.replace("seen: Seen(at, name, 1)", "done: List(Event), host: Host(done)");
+    let host = parted.replace(
+        "seen: Seen(at, name, 1)",
+        "done: List(Event), host: Host(done)",
+    );
     assert_eq!(splits("parted-host", &host), Ok(false));
 }
 
@@ -282,7 +285,7 @@ probe = function (at: Ref(u64)) -> tracked Type {
 };
 ";
     assert_eq!(objective("device", device), Ok(true));
-    let host = device.replace("Device(at)\n}", "Host\n}");
+    let host = device.replace("Device(at)\n}", "Host(.Nil)\n}");
     assert_eq!(objective("device-host", &host), Ok(false));
 }
 
@@ -404,7 +407,7 @@ fn no_mask_meets_a_mask_and_an_opened_at_any_depth() {
         ("top", "(a: u64, r: Mask(t, .Top))"),
         (
             "opened",
-            "(a: u64, inner: (h: Host, o: 0 Opened(n, .Atomic, t, .At(2))))",
+            "(a: u64, inner: (h: Host(.Nil), o: 0 Opened(n, .Atomic, t, .At(2))))",
         ),
         ("array", "Array((a: u64, m: 0 Mask(t, .At(1))), 4)"),
     ] {
@@ -415,7 +418,7 @@ fn no_mask_meets_a_mask_and_an_opened_at_any_depth() {
 #[test]
 fn no_mask_reads_no_function_type_no_side_of_a_trade_and_no_invariant() {
     for (name, ty) in [
-        ("plain", "(a: u64, h: Host)"),
+        ("plain", "(a: u64, h: Host(.Nil))"),
         (
             "function",
             "(f: tracked function (m: Mask(t, .Top)) -> (m))",

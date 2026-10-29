@@ -1775,8 +1775,8 @@ impl Threads {
         //     S: Type,
         //     R: function (state: S) -> Type,
         //     state: S,
-        //     run: function (state: S, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top))
-        //         -> (host: Host(append(_, done)), root, result: R(state)),
+        //     run: function (state: S, thread: ThreadId, host: Host(.Nil), root: Mask(thread, .Top))
+        //         -> (host: Host(.Nil), root, result: R(state)),
         // ) -> Result(Thread(R(state)), S)
         let mut scope = Scope::new();
         let mut binders = Vec::new();
@@ -1859,7 +1859,7 @@ impl Hand {
     ///
     /// ```text
     /// work = function (state: State, thread: ThreadId, held: Host, root: Mask(thread, .Top))
-    ///     -> (host: Host(append(_, done)), root, result: Given) {
+    ///     -> (host: Host(.Nil), root, result: Given) {
     ///     did = atomic.rmw(state.at, by, .Add, .Relaxed);
     ///     (host = held, root = root, result = given)
     /// }

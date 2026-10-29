@@ -995,15 +995,16 @@ impl Finder<'_> {
                     let depth = scope.len();
                     // Another list whose length is an atom as this one's is,
                     // so that the two lengths are not the same by computation.
-                    let open = !length_computes(self.program, list);
+                    let open = !length_computes(self.program, self.through((list, depth)).0);
                     let other = self
                         .sized
                         .iter()
                         .rev()
-                        .find(|(at, other, proof)| {
+                        .find(|(at, other, proof_there)| {
                             open && !length_computes(self.program, *other)
                                 && !self.same_list((*other, *at), (list, depth))
-                                && liftable(store, *proof)
+                                && !same_claim(store, proof, *proof_there)
+                                && liftable(store, *proof_there)
                         })
                         .map(|&(at, _, proof)| (at, proof));
                     if let Some((at, other)) = other {
@@ -1175,36 +1176,40 @@ impl Finder<'_> {
     /// Whether two lists, each with the depth it stands at, are one list:
     /// the same tree once each name a `let` bound is read as its value, and
     /// a list given for an array as that list (`lang.md` 2.10).
+    /// A list as what it is bound to, through the bindings, outward: a
+    /// value stands at the depth of its binder. A name the checker bound
+    /// for an index is read as the index it names (`lang.md` 4.2).
+    fn through(&self, (term, depth): (TermId, usize)) -> (TermId, usize) {
+        let store = &self.program.store;
+        let (mut term, mut depth) = (term, depth);
+        loop {
+            let list = match store.term(term) {
+                Some(Term::Form(id)) => match store.form(id) {
+                    Some(Form::Sized(list, _)) => Some(list),
+                    _ => None,
+                },
+                _ => None,
+            };
+            if let Some(list) = list {
+                term = list;
+                continue;
+            }
+            let Some(Term::Var(ix)) = store.term(term) else {
+                return (term, depth);
+            };
+            let Some(level) = depth.checked_sub(ix.0 as usize + 1) else {
+                return (term, depth);
+            };
+            let Some(Some(value)) = self.defined.get(level).copied() else {
+                return (term, depth);
+            };
+            (term, depth) = (value, level);
+        }
+    }
+
     fn same_list(&self, first: (TermId, usize), second: (TermId, usize)) -> bool {
         let store = &self.program.store;
-        // Through the bindings, outward: a value stands at the depth of its
-        // binder.
-        let through = |(term, depth): (TermId, usize)| {
-            let (mut term, mut depth) = (term, depth);
-            loop {
-                let list = match store.term(term) {
-                    Some(Term::Form(id)) => match store.form(id) {
-                        Some(Form::Sized(list, _)) => Some(list),
-                        _ => None,
-                    },
-                    _ => None,
-                };
-                if let Some(list) = list {
-                    term = list;
-                    continue;
-                }
-                let Some(Term::Var(ix)) = store.term(term) else {
-                    return (term, depth);
-                };
-                let Some(level) = depth.checked_sub(ix.0 as usize + 1) else {
-                    return (term, depth);
-                };
-                let Some(Some(value)) = self.defined.get(level).copied() else {
-                    return (term, depth);
-                };
-                (term, depth) = (value, level);
-            }
-        };
+        let through = |at: (TermId, usize)| self.through(at);
         let (a, at_a) = through(first);
         let (b, at_b) = through(second);
         let by = |outer: usize, inner: usize| u32::try_from(inner - outer).unwrap_or(u32::MAX);
@@ -1676,6 +1681,26 @@ fn runtime_type(program: &Program, ty: TermId) -> bool {
 /// functions of the prelude from one written out, or a repeat of a count
 /// that is a number. Two such lists may have the same length whatever they
 /// are; two that are not have lengths that are atoms.
+/// Whether two proofs of the lengths of lists, each a decided hole, claim
+/// the same length: a list that a name or a field stands for is then given
+/// a proof of what its length already is, and nothing is broken.
+fn same_claim(store: &TermStore, one: TermId, other: TermId) -> bool {
+    let claimed = |proof: TermId| {
+        let Some(Term::Decided(id)) = store.term(proof) else {
+            return None;
+        };
+        let goal = store.decided(id)?.goal;
+        let Some(Term::App(_, args)) = store.term(goal) else {
+            return None;
+        };
+        store.terms(args).last().copied()
+    };
+    match (claimed(one), claimed(other)) {
+        (Some(one), Some(other)) => same_tree(store, one, other),
+        _ => false,
+    }
+}
+
 fn length_computes(program: &Program, list: TermId) -> bool {
     let store = &program.store;
     let builtins = program.signature.builtins();
