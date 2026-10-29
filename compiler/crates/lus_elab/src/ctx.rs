@@ -801,7 +801,7 @@ pub(crate) struct Abstraction {
 
 impl HoleSite {
     /// Lets go of what the site copied of its scope, once the hole is
-    /// decided: the locals, the definitions, the environment, the
+    /// decided for good: the locals, the definitions, the environment, the
     /// hypotheses and the uses. What says where the hole is and which
     /// unknown it is stays.
     ///
@@ -811,7 +811,7 @@ impl HoleSite {
     ///
     /// # Called by
     ///
-    /// [`Ctx::begin_definition`].
+    /// [`Ctx::begin_definition`], [`Ctx::decide_in_place`].
     fn forget_scope(&mut self) {
         self.locals = Vec::new();
         self.defs = SavedDefs::default();
@@ -4082,7 +4082,19 @@ impl<'s> Ctx<'s> {
             return Ok(());
         }
         match self.decide_hole_here(meta) {
-            Ok(true) => self.decided_in_place.push(origin),
+            Ok(true) => {
+                self.decided_in_place.push(origin);
+                // Its site is read again only for a hole still open, or one
+                // a search decides again (`asked_by`): the copy of the scope
+                // goes now, not at the end of the definition, so a body of
+                // many such holes does not hold a scope for each.
+                if let Some(site) = self.hole_sites.last_mut()
+                    && site.meta == Some(meta)
+                    && site.asked_by.is_none()
+                {
+                    site.forget_scope();
+                }
+            }
             Ok(false) => {}
             // Not proved here: the end of the definition decides it again and
             // reports it there, after what fails before it.
