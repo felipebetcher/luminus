@@ -1865,7 +1865,9 @@ fn above(fields: &[Field], depth: Lvl) -> Lvl {
 /// Refuses a runtime field whose type mentions a field of the same
 /// telescope that is a `Type` or a family (`lang.md` 5): what it holds would
 /// depend on a type that is not there. A `Type` field no runtime field
-/// mentions changes nothing about the bytes.
+/// mentions changes nothing about the bytes, and neither does one that only
+/// a function type mentions: a function value is a code address, whatever
+/// its binders' types (`lang.md` 2.5).
 fn check_type_fields(ask: &mut Ask<'_>, fields: &[Field], depth: Lvl) -> Result<(), LeafError> {
     let binders: Vec<Lvl> = fields
         .iter()
@@ -1878,7 +1880,7 @@ fn check_type_fields(ask: &mut Ask<'_>, fields: &[Field], depth: Lvl) -> Result<
     let under = above(fields, depth);
     for field in fields
         .iter()
-        .filter(|field| field.presence == Presence::Leaves)
+        .filter(|field| field.presence == Presence::Leaves && !matches!(field.ty, Value::Pi(..)))
     {
         let term = quote(ask.cx, under, &field.ty, QuoteMode::Folded)?;
         let mentioned = free_levels(ask.cx, term, under)?;
