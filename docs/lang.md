@@ -9780,6 +9780,15 @@ cell is `.Uninit` while the step runs and at the end. A stop that keeps a
 token or a value used once binds the state once: the write takes what it
 holds, and the state after names the same value.
 
+The state's access comes with the fact that the state is full,
+`filled: Filled(state)`: `StepOf` takes it, `CellAfter` gives it with the
+next state at each `.Wait`, `begin` gives it with the first, and a driver
+keeps it with the task. The step writes the state whole, a value in hand,
+so the checker decides it there (section 3.1), and a read of an array in a
+state after an `await` reads cells known full. A local with an address
+lives across an `await` by value: the state keeps what its cell holds, and
+the step gives it a cell again where it binds it (section 2.10).
+
 **`hold`.** A step generic in `Later` cannot capture a value of it (section
 3.8). The driver gives it `hold`, a field of its record, a function that keeps a value of its
 `Later` erased behind a function of `Unit`, with the equation that it gives

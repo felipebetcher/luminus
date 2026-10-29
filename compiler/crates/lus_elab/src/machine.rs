@@ -2145,7 +2145,18 @@ fn build_parts<'s>(
         got: None,
     };
     let defs = lowering.parts(&name_text, &data, body, result)?;
-    let (tree, cores) = tree.finish(&[]);
+    let mut top = Vec::new();
+    if std::env::var("LUS_DBG_PARTS").is_ok() {
+        for (_, (_, value)) in &defs {
+            let pat = tree.pat_named("part");
+            top.push(tree.let_stmt(pat, None, *value, None));
+        }
+    }
+    let interner = tree.interner;
+    let (tree, cores) = tree.finish(&top);
+    if !top.is_empty() {
+        eprintln!("{}", lus_syntax::print::print_ast(tree, "", interner));
+    }
     Ok(Built {
         tree,
         number,
@@ -2415,8 +2426,15 @@ impl Lowering<'_, '_, '_, '_> {
         // The body is the value, with no block: a block states the facts of
         // the accesses in scope in front of what it makes (`lang.md` 4.6),
         // which gives an access back under a new name, and the state would
-        // then not be the arguments the type names.
-        Ok(self.tree.function(&binders, Some(ty), Some(value)))
+        // then not be the arguments the type names. An array held in the
+        // program is a local with an address, whose cell a block gives
+        // (`lang.md` 2.10), so with one the body is a block.
+        let arrays = (0..params.len()).any(|index| self.param_is_array(index));
+        let body = match arrays {
+            true => self.tree.block(&[], Some(value)),
+            false => value,
+        };
+        Ok(self.tree.function(&binders, Some(ty), Some(body)))
     }
 
     /// The arguments as a value of `name#Args`: the tuple of the parameters,
@@ -4264,6 +4282,10 @@ impl Lowering<'_, '_, '_, '_> {
                 continue;
             }
             let how = match (local.held, self.alias_held(&seen, *level, local)) {
+                // A local with an address is read through its cell; the
+                // state keeps what the cell holds, by value, and the step
+                // gives it a cell again where it binds it (`lang.md` 2.10).
+                (Held::Erased, _) if seen.places.contains(level) => How::Kept(Held::Many),
                 // A name bound to another local, `first = reply#0`, is kept
                 // as that local is held: the code after reads it in the
                 // program.
@@ -4279,6 +4301,12 @@ impl Lowering<'_, '_, '_, '_> {
                 continue;
             };
             if excluded(local) || kept.contains_key(root) || seen.cells.contains(root) {
+                continue;
+            }
+            // What holds the access of the cell of a local, as `placed`
+            // gives it back, is of that cell.
+            let names = self.through_values(&seen, local.ty, *root)?;
+            if names.iter().any(|named| seen.cells.contains(named)) {
                 continue;
             }
             if *steps > 0 {
@@ -4356,6 +4384,12 @@ impl Lowering<'_, '_, '_, '_> {
             if names.is_empty() || !names.iter().all(|named| kept.contains_key(named)) {
                 continue;
             }
+            // A fact of the cell of a local, where it is placed, is of that
+            // cell, which ends at the stop: the step gives the local a cell
+            // of its own, and states it again there (`lang.md` 2.10, 4.6).
+            if names.iter().any(|named| seen.cells.contains(named)) {
+                continue;
+            }
             kept.insert(*level, How::Fact);
         }
         // What the types of those name, erased; a value of the driver's
@@ -4374,7 +4408,7 @@ impl Lowering<'_, '_, '_, '_> {
         }
         while let (Some(term), Some(depth)) = (todo.pop(), depths.pop()) {
             for level in self.through_values(&seen, term, depth)? {
-                if kept.contains_key(&level) || Some(level) == self.later {
+                if kept.contains_key(&level) || Some(level) == self.later || seen.cells.contains(&level) {
                     continue;
                 }
                 let Some(local) = seen.locals.get(&level) else {
@@ -4449,6 +4483,11 @@ impl Lowering<'_, '_, '_, '_> {
                 continue;
             };
             if !matches!(field.how, How::Kept(_) | How::Erased) {
+                continue;
+            }
+            // A local with an address is what its cell holds, which a write
+            // changes: what it was bound to says nothing of it at the stop.
+            if seen.places.contains(&field.level) {
                 continue;
             }
             let names = self.through_values(&seen, value, field.level)?;
@@ -5119,9 +5158,22 @@ impl Lowering<'_, '_, '_, '_> {
             .find_map(|seen| seen.locals.get(level))
             .is_none_or(|local| {
                 let token = local.held == Held::Token || local.token;
-                let array = matches!(local.held, Held::Once | Held::Many)
-                    && self.names_an_array(local.ty);
+                let array = self.param_is_array(index);
                 !token && !array
+            })
+    }
+
+    /// Whether the parameter numbered `index` is an array held in the
+    /// program, as the plain function saw it.
+    fn param_is_array(&self, index: usize) -> bool {
+        let Some(level) = self.param_levels.get(index) else {
+            return false;
+        };
+        self.seen
+            .values()
+            .find_map(|seen| seen.locals.get(level))
+            .is_some_and(|local| {
+                matches!(local.held, Held::Once | Held::Many) && self.names_an_array(local.ty)
             })
     }
 

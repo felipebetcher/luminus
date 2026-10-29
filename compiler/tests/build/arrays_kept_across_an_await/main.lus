@@ -1,0 +1,79 @@
+// An array given to an async function and an array of its own, written
+// before the `await`, are read after it. The state keeps each by value, and
+// the step gives each a cell of its own again where it binds it (lang.md
+// 2.10). The state is a value its cell owns, and the step that moves it out
+// knows it is full, which is what a read of an array in it asks (lang.md
+// 3.1, 4.11).
+
+(Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Heap) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(Instance, Handle) = std.driver;
+(Duration) = std.system;
+(inline, Kept) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+
+// The second cell of what it was given, and of its own after a write.
+second_cells = async function (given: Array(u64, 4)) -> (a: u64, b: u64) {
+    own: Array(u64, 4) = [1, 2, 3, 4];
+    mut own[1] = 20;
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
+    match slept {
+        .Ok { puts(text = "slept with two arrays kept"); }
+        .Error { puts(text = "the sleep failed"); }
+    };
+    (a = given[1], b = own[1])
+};
+
+run = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    host: Host,
+) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host), Exited) {
+    .Some(value = (at = cell)) = memory.alloc(
+        T = second_cells.Cell(Kept, (given = [5, 7, 9, 11]), second_cells.start(Kept, (given = [5, 7, 9, 11]))),
+    ).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = spawned, on = handed, task = running)) = driver.spawn(fut = second_cells(given = [5, 7, 9, 11]), at = cell, rt, on) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = joined)) = driver.join(at = cell, on = handed, task = running) else {
+        .Error(reason) { .Error(reason) }
+    };
+    first = cell.result.a;
+    second = cell.result.b;
+    match first == 7 {
+        .Yes {
+            match second == 20 {
+                .Yes { puts(text = "the task read both arrays after the await"); }
+                .No { puts(text = "the task read another cell of its own"); }
+            };
+        }
+        .No { puts(text = "the task read another cell of what it was given"); }
+    };
+    memory.free(at = cell);
+    .Ok(value = (rt = spawned, on = joined))
+};
+
+main = function (host: Host) -> Result((host: Host), Exited) {
+    open_heap();
+    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after, on = back)) = run(rt = here, on = handle) else {
+        .Error(reason) { .Error(reason) }
+    };
+    driver.close(rt = after, on = back);
+    close_heap();
+    .Ok(value = { })
+};
