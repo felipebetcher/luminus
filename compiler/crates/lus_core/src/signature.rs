@@ -1497,7 +1497,9 @@ impl Signature {
             .zip(theirs.found.iter())
             .all(|(now, was)| set_since(*now, *was, new))
             && set_since(mine.first_root, theirs.first_root, |id| !old_global(&id))
-            && set_since(mine.first_blocking, theirs.first_blocking, |id| !old_global(&id))
+            && set_since(mine.first_blocking, theirs.first_blocking, |id| {
+                !old_global(&id)
+            })
             && mine.some_value == theirs.some_value
             && equations_extend(&mine.equations, &theirs.equations);
         builtins

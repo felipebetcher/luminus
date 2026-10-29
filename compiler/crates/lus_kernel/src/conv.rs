@@ -482,9 +482,14 @@ fn structural<S: Terms>(
         (V::Lam(telescope, closure), _) => eta(kernel, depth, telescope, closure, right, mode),
         (_, V::Lam(telescope, closure)) => eta(kernel, depth, telescope, closure, left, mode),
         (V::Tuple(one), V::Tuple(other)) => values(kernel, depth, one, other, mode),
-        // Two function types are one only with the same class: `0 function`
-        // is no code and `tracked function` emits none (`lang.md` 2.5).
-        (V::Pi(_, _, one_class), V::Pi(_, _, other_class)) if one_class != other_class => {
+        // Two function types are one only of one kind: `0 function` is no
+        // code and `tracked function` emits none, and a function type whose
+        // class is computed is erased where its result and binders say so
+        // (`lang.md` 2.5).
+        (V::Pi(_, _, one_class), V::Pi(_, _, other_class))
+            if one_class != other_class
+                && !one_kind(kernel, depth, (left, *one_class), (right, *other_class)) =>
+        {
             Ok(Answer::Different)
         }
         (V::Pi(one, c, _), V::Pi(other, d, _)) => {
@@ -783,6 +788,54 @@ fn envs<S: Terms>(
         return Ok(Answer::Different);
     }
     values(kernel, depth, &one.values(), &other.values(), mode)
+}
+
+/// Whether two function types written with two classes are of one kind
+/// (`lang.md` 2.5): one is written `0` and the other, with its class
+/// computed, is erased. Conversion knows no context, so the kind is read
+/// under `depth` locals whose types say nothing: a type variable counts as `1`
+/// there and leaves the function running, so an answer of one kind holds
+/// whatever the variables stand for. A refusal while reading it is an answer
+/// of two.
+///
+/// # Cost
+///
+/// A context of `depth` locals, linear in `depth`, and one
+/// [`crate::class::kind_of_function`] of the function type whose class is
+/// computed.
+///
+/// # Mirrors
+///
+/// `lus_core::conv::Conversion::one_kind`, two function types of one kind
+/// (`lang.md` 2.5).
+///
+/// # Called by
+///
+/// `structural`.
+fn one_kind<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    left: (&Value, lus_core::term::PiClass),
+    right: (&Value, lus_core::term::PiClass),
+) -> bool {
+    use lus_core::term::PiClass;
+    let computed = match (left.1, right.1) {
+        (PiClass::Zero, PiClass::Computed) => right.0,
+        (PiClass::Computed, PiClass::Zero) => left.0,
+        _ => return false,
+    };
+    let unknown = Value::new(ValueKind::Nat(BigUint::ZERO));
+    let mut cx = crate::typing::Context::new();
+    while cx.depth().0 < depth.0 {
+        cx = cx.push(crate::typing::Local {
+            ty: unknown.clone(),
+            definition: None,
+        });
+    }
+    matches!(
+        crate::class::kind_of_function(kernel, &cx, computed),
+        Ok(Some(lus_core::check::Kind::Erased))
+    )
 }
 
 /// Two spines, elimination by elimination.

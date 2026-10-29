@@ -237,7 +237,8 @@ pub fn term_may_not_end_at(
         Term::Proj(base, field, _) => {
             if let Some(held) = held_field(store, signature, base, field) {
                 if let Some(Term::Global(id)) = store.term(held)
-                    && (global_may_not_end(info, id) || holds_may_not_end(store, signature, info, id))
+                    && (global_may_not_end(info, id)
+                        || holds_may_not_end(store, signature, info, id))
                 {
                     return Ok(Some(origin_of(store, term)?));
                 }
@@ -335,7 +336,12 @@ fn may_not_end_here(store: &TermStore, info: &CheckInfo, node: Term) -> Result<b
 /// # Called by
 ///
 /// [`term_may_not_end_at`].
-pub fn held_field(store: &TermStore, signature: &Signature, base: TermId, field: u32) -> Option<TermId> {
+pub fn held_field(
+    store: &TermStore,
+    signature: &Signature,
+    base: TermId,
+    field: u32,
+) -> Option<TermId> {
     let mut at = base;
     for _ in 0..MAX_HELD {
         match store.term(at)? {
@@ -383,11 +389,22 @@ pub fn held_field(store: &TermStore, signature: &Signature, base: TermId, field:
 /// # Called by
 ///
 /// [`term_may_not_end_at`], `crate::check::usage::Walk::app`.
-pub fn holds_may_not_end(store: &TermStore, signature: &Signature, info: &CheckInfo, id: GlobalId) -> bool {
+pub fn holds_may_not_end(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    id: GlobalId,
+) -> bool {
     holds_at(store, signature, info, id, 0)
 }
 
-fn holds_at(store: &TermStore, signature: &Signature, info: &CheckInfo, id: GlobalId, rec: u32) -> bool {
+fn holds_at(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    id: GlobalId,
+    rec: u32,
+) -> bool {
     if rec >= MAX_HELD {
         return false;
     }
@@ -403,13 +420,16 @@ fn holds_at(store: &TermStore, signature: &Signature, info: &CheckInfo, id: Glob
                 }
                 None => return false,
             },
-            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_))) => store.terms(args),
+            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+                store.terms(args)
+            }
             Some(Term::Tuple(_, fields)) => store.terms(fields),
             _ => return false,
         };
         return fields.iter().any(|&field| match store.term(field) {
             Some(Term::Global(held)) => {
-                global_may_not_end(info, held) || holds_at(store, signature, info, held, rec.saturating_add(1))
+                global_may_not_end(info, held)
+                    || holds_at(store, signature, info, held, rec.saturating_add(1))
             }
             _ => false,
         });

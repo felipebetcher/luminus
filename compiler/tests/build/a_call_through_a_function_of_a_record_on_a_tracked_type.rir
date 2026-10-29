@@ -1,0 +1,30 @@
+symbol puts(const ptr) -> int
+string s0 = "passed"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 7
+    v1 = call main_drun(v0)
+    return
+}
+
+function main_drun(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = call main_dthrough_d2(v0)
+    v2 = string s0
+    v3 = callsymbol puts(v2)
+    return v1
+}
+
+function main_dthrough_d2(v0: i64) -> (i64) total {
+b0(v0: i64):
+    call main_dkeep()
+    return v0
+}
+
+function main_dkeep() -> () total {
+b0():
+    return
+}
+
+main = main_dmain

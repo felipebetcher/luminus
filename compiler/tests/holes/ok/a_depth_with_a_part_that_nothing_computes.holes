@@ -1,0 +1,7 @@
+hole compiler/tests/holes/ok/a_depth_with_a_part_that_nothing_computes/main.lus:9:49
+  goal Le(depth(memory.Alloc(at, part = part)), 0)
+  hypothesis shallow: Le(depth(T), 0)
+  decided
+hole compiler/tests/holes/ok/a_depth_with_a_part_that_nothing_computes/main.lus:14:56
+  goal Le(depth(memory.Alloc(at, part = part)), depth(T))
+  decided

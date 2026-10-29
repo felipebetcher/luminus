@@ -44,9 +44,8 @@ layout TaskCell_2 = struct { parent_x23_Frame, i64, Bell, parent_x23_Children }
 layout Endpoint = struct { i32, i16 }
 layout Accepted = struct { i32, Endpoint }
 layout tuple_2 = struct { i8, Result_held }
-layout thread_head = struct { i64, i8 }
 layout tuple_3 = struct { Job }
-layout thread = struct { i64, i8, code, Job }
+layout thread = struct { i64, code, Job }
 layout Woken = struct { Error_i32, Duration }
 layout __ = struct { i8, i8, i16, i32, i64 }
 layout Time = struct { i64, i64 }
@@ -448,13 +447,11 @@ b0(v0: ptr, v1: ptr, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32
 b1(v3: ptr):
     v7 = load v3 : i64
     threadjoin v7
-    v8 = fieldaddr v3, thread_head, 1
-    v9 = load v8 : i8
     callsymbol free(v3)
     return
 b2(v4: ptr, v5: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v6: code):
-    v10 = const 1
-    callsymbol exit(v10)
+    v8 = const 1
+    callsymbol exit(v8)
     unreachable
 b3():
     return
@@ -519,13 +516,11 @@ b0(v0: ptr, v1: ptr, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32
 b1(v3: ptr):
     v7 = load v3 : i64
     threadjoin v7
-    v8 = fieldaddr v3, thread_head, 1
-    v9 = load v8 : i8
     callsymbol free(v3)
     return
 b2(v4: ptr, v5: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v6: code):
-    v10 = const 1
-    callsymbol exit(v10)
+    v8 = const 1
+    callsymbol exit(v8)
     unreachable
 b3():
     return
@@ -590,13 +585,11 @@ b0(v0: ptr, v1: ptr, v2: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32
 b1(v3: ptr):
     v7 = load v3 : i64
     threadjoin v7
-    v8 = fieldaddr v3, thread_head, 1
-    v9 = load v8 : i8
     callsymbol free(v3)
     return
 b2(v4: ptr, v5: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v6: code):
-    v10 = const 1
-    callsymbol exit(v10)
+    v8 = const 1
+    callsymbol exit(v8)
     unreachable
 b3():
     return
@@ -720,9 +713,9 @@ b0(v0: ptr, v1: ptr, v2: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Le
     v9 = equal v7, v8 : ptr_test
     switch v9 { equal => b4, differ => b1 }
 b1():
-    v10 = fieldaddr v7, thread, 2
+    v10 = fieldaddr v7, thread, 1
     store v10, v4
-    v11 = fieldaddr v7, thread, 3
+    v11 = fieldaddr v7, thread, 2
     v12 = fieldaddr v11, Job, 0
     store v12, v1
     v13 = fieldaddr v11, Job, 1
@@ -910,9 +903,9 @@ b0(v0: ptr, v1: ptr, v2: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Le
     v9 = equal v7, v8 : ptr_test
     switch v9 { equal => b4, differ => b1 }
 b1():
-    v10 = fieldaddr v7, thread, 2
+    v10 = fieldaddr v7, thread, 1
     store v10, v4
-    v11 = fieldaddr v7, thread, 3
+    v11 = fieldaddr v7, thread, 2
     v12 = fieldaddr v11, Job, 0
     store v12, v1
     v13 = fieldaddr v11, Job, 1
@@ -1071,9 +1064,9 @@ b0(v0: ptr, v1: ptr, v2: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Le
     v9 = equal v7, v8 : ptr_test
     switch v9 { equal => b4, differ => b1 }
 b1():
-    v10 = fieldaddr v7, thread, 2
+    v10 = fieldaddr v7, thread, 1
     store v10, v4
-    v11 = fieldaddr v7, thread, 3
+    v11 = fieldaddr v7, thread, 2
     v12 = fieldaddr v11, Job, 0
     store v12, v1
     v13 = fieldaddr v11, Job, 1
@@ -1105,28 +1098,26 @@ b7(v21: ptr, v22: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_
 
 function thread_entry(v0: ptr) -> () {
 b0(v0: ptr):
-    v1 = fieldaddr v0, thread, 2
+    v1 = fieldaddr v0, thread, 1
     v2 = load v1 : code
-    v3 = fieldaddr v0, thread, 3
+    v3 = fieldaddr v0, thread, 2
     v4 = fieldaddr v3, Job, 0
     v5 = load v4 : ptr
     v6 = fieldaddr v3, Job, 1
     v7 = load v6 : Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr
     v8 = fieldaddr v3, Job, 2
     v9 = load v8 : code
-    v10 = callcode v2(v5, v7, v9) : (ptr, Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, code) -> (i8)
-    v11 = fieldaddr v0, thread, 1
-    store v11, v10
+    callcode v2(v5, v7, v9) : (ptr, Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, code) -> ()
     return
 }
 
-function std_dworkers_dpark_dlambda_d3(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> (i8) {
+function std_dworkers_dpark_dlambda_d3(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> () {
 b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code):
-    v3 = call std_dworkers_dwork_d44(v0, v1, v2)
-    return v3
+    call std_dworkers_dwork_d44(v0, v1, v2)
+    return
 }
 
-function std_dworkers_dwork_d44(v0: ptr nonnull, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> (i8) {
+function std_dworkers_dwork_d44(v0: ptr nonnull, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> () {
 b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code):
     jump b1(v1)
 b1(v3: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
@@ -1144,19 +1135,18 @@ b1(v3: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32
 b2():
     v13 = fieldaddr v0, TaskCell, 2
     call std_ddriver_dwake__event(v13)
-    v14 = const i8 1
-    return v14
+    return
 b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
     jump b1(v12)
 }
 
-function std_dworkers_dpark_dlambda_d4(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> (i8) {
+function std_dworkers_dpark_dlambda_d4(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> () {
 b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code):
-    v3 = call std_dworkers_dwork_d45(v0, v1, v2)
-    return v3
+    call std_dworkers_dwork_d45(v0, v1, v2)
+    return
 }
 
-function std_dworkers_dwork_d45(v0: ptr nonnull, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> (i8) {
+function std_dworkers_dwork_d45(v0: ptr nonnull, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> () {
 b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code):
     jump b1(v1)
 b1(v3: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
@@ -1174,8 +1164,7 @@ b1(v3: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32
 b2():
     v13 = fieldaddr v0, TaskCell_1, 2
     call std_ddriver_dwake__event(v13)
-    v14 = const i8 1
-    return v14
+    return
 b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
     jump b1(v12)
 }
@@ -1186,13 +1175,13 @@ b0(v0: code, v1: ptr, v2: ptr):
     return v3
 }
 
-function std_dworkers_dpark_dlambda_d5(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> (i8) {
+function std_dworkers_dpark_dlambda_d5(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> () {
 b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code):
-    v3 = call std_dworkers_dwork_d47(v0, v1, v2)
-    return v3
+    call std_dworkers_dwork_d47(v0, v1, v2)
+    return
 }
 
-function std_dworkers_dwork_d47(v0: ptr nonnull, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> (i8) {
+function std_dworkers_dwork_d47(v0: ptr nonnull, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code) -> () {
 b0(v0: ptr, v1: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr, v2: code):
     jump b1(v1)
 b1(v3: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
@@ -1210,8 +1199,7 @@ b1(v3: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32
 b2():
     v13 = fieldaddr v0, TaskCell_2, 2
     call std_ddriver_dwake__event(v13)
-    v14 = const i8 1
-    return v14
+    return
 b3(v12: Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr):
     jump b1(v12)
 }

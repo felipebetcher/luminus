@@ -36,7 +36,9 @@ use crate::class::{Class4, Locals, branch_bodies, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, apply_at, close_body, eval_at, force_at, open_telescope};
+use crate::eval::{
+    Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with, open_telescope,
+};
 use crate::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -385,8 +387,9 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// constructor, each field evaluated with [`eval_at`] and read in turn, a
     /// function type at each binder and its result, a stuck `match` branch by
     /// branch. A `type` met again at the same parameters ends there, and the
-    /// test is [`Walk::is_self`], one [`Walk::same`] per parameter against each
-    /// `type` of that former the walk stands inside. All the applications of
+    /// test is [`Walk::is_self`], against each `type` of that former the walk
+    /// stands inside: one [`Walk::apart`] per parameter, and one
+    /// [`Walk::same`] per parameter where none is apart. All the applications of
     /// `type`s read in one walk are at most [`MAX_FORMERS_READ`], and at most
     /// [`MAX_FORMERS`] are open at once; one more is `TooDeep`. A walk of a
     /// `type` that holds itself at other parameters therefore costs up to that
@@ -662,9 +665,22 @@ impl<'a, R: Rules> Walk<'a, R> {
             if former != id || held.len() != given.len() {
                 continue;
             }
+            let pairs: Vec<(&Value, &Value)> = held
+                .iter()
+                .zip(given)
+                .enumerate()
+                .filter(|(place, _)| compared.get(*place).copied().unwrap_or(true))
+                .map(|(_, pair)| pair)
+                .collect();
             let mut same = true;
-            for (place, (one, other)) in held.iter().zip(given).enumerate() {
-                if compared.get(place).copied().unwrap_or(true) && !self.same(one, other, rec)? {
+            for (one, other) in &pairs {
+                if self.apart(one, other, rec)? {
+                    same = false;
+                    break;
+                }
+            }
+            for (one, other) in pairs.iter().take_while(|_| same) {
+                if !self.same(one, other, rec)? {
                     same = false;
                     break;
                 }
@@ -674,6 +690,42 @@ impl<'a, R: Rules> Walk<'a, R> {
             }
         }
         Ok(false)
+    }
+
+    /// Whether two values, each forced to its head, are stuck terms that
+    /// conversion tells apart at once: another variable at the head, or
+    /// another number of eliminations after the same one. Conversion of two
+    /// calls first compares their arguments, and each argument the same way
+    /// down to where the two differ, so a chain of calls such as
+    /// `add(add(lo, k), j)` met again one step longer costs it a time that
+    /// grows with the cube of the chain. The forced forms answer at once,
+    /// and every value [`Walk::is_self`] compares is forced once and kept.
+    ///
+    /// # Cost
+    ///
+    /// Two [`force_at_with`], each the cost of the first forcing of its
+    /// value and constant after it, since a glued call keeps what it unfolds
+    /// to. Then a comparison of two heads and two lengths.
+    ///
+    /// # Invariants
+    ///
+    /// Answers yes only where [`Walk::same`] answers no: two forced stuck
+    /// terms are compared by their heads and then their spines, element by
+    /// element, and spines of two lengths are different.
+    ///
+    /// # Called by
+    ///
+    /// [`Walk::is_self`].
+    fn apart(&mut self, one: &Value, other: &Value, rec: u32) -> Result<bool, CoreError> {
+        let one = force_at_with(self.cx, one.clone(), rec, Unfolding::All)?;
+        let other = force_at_with(self.cx, other.clone(), rec, Unfolding::All)?;
+        Ok(match (&one, &other) {
+            (
+                Value::Rigid(Head::Var(left), left_spine),
+                Value::Rigid(Head::Var(right), right_spine),
+            ) => left != right || left_spine.len() != right_spine.len(),
+            _ => false,
+        })
     }
 
     /// A run of fields, each opened for the ones after it. `Some` is the

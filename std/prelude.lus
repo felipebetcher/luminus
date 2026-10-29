@@ -544,7 +544,7 @@ pub leading_zeros_below = function (w: Nat, n: Nat, some: Not(Eq(n, 0)))
                 .Zero {
                     quotient: Eq(div(n, pow2(w)), Nat.Zero) = _;
                     step: Eq(leading_zeros(.Succ(w), n), .Succ(leading_zeros(w, n))) = cong(
-                        0 function (d: Nat) -> Nat {
+                        function (d: Nat) -> Nat {
                             match d {
                                 .Zero { Nat.Succ(leading_zeros(w, n)) }
                                 .Succ(_) { Nat.Zero }
@@ -563,7 +563,7 @@ pub leading_zeros_below = function (w: Nat, n: Nat, some: Not(Eq(n, 0)))
                 .Succ(k) {
                     quotient: Eq(div(n, pow2(w)), .Succ(k)) = _;
                     step: Eq(leading_zeros(.Succ(w), n), Nat.Zero) = cong(
-                        0 function (d: Nat) -> Nat {
+                        function (d: Nat) -> Nat {
                             match d {
                                 .Zero { Nat.Succ(leading_zeros(w, n)) }
                                 .Succ(_) { Nat.Zero }
@@ -593,7 +593,7 @@ pub trailing_zeros_below = function (
                 .Zero {
                     low: Eq(rem(n, 2), Nat.Zero) = _;
                     step: Eq(trailing_zeros(.Succ(w), n), .Succ(trailing_zeros(w, half(n)))) = cong(
-                        0 function (d: Nat) -> Nat {
+                        function (d: Nat) -> Nat {
                             match d {
                                 .Zero { Nat.Succ(trailing_zeros(w, half(n))) }
                                 .Succ(_) { Nat.Zero }
@@ -612,7 +612,7 @@ pub trailing_zeros_below = function (
                 .Succ(k) {
                     low: Eq(rem(n, 2), .Succ(k)) = _;
                     step: Eq(trailing_zeros(.Succ(w), n), Nat.Zero) = cong(
-                        0 function (d: Nat) -> Nat {
+                        function (d: Nat) -> Nat {
                             match d {
                                 .Zero { Nat.Succ(trailing_zeros(w, half(n))) }
                                 .Succ(_) { Nat.Zero }

@@ -1,0 +1,33 @@
+// A binding with exits inside a block that is a value: the rest of the
+// block calls a function that gives the `Host` back, and the exit leaves the
+// `Host` it was given. The exit is asked for a `Host` and has one (lang.md
+// 2.6, 2.7).
+
+(Host, puts) = std.effects;
+
+poke = function (host: Host, n: u64) -> (host: Host, reply: u64) {
+    puts(text = "poked");
+    (reply = n)
+};
+
+run = function (host: Host, x: u64) -> (host: Host, result: u64) {
+    kept: u64 = {
+        .Yes = 0 < x else { .No { 0 } };
+        (reply = r) = poke(n = x);
+        x - 1
+    };
+    (result = kept)
+};
+
+main = function (host: Host) -> (host) {
+    (result = a) = run(x = 0);
+    (result = b) = run(x = 3);
+    match a == 0 {
+        .Yes { puts(text = "0 before the call"); }
+        .No { puts(text = "wrong"); }
+    };
+    match b == 2 {
+        .Yes { puts(text = "2 after it"); }
+        .No { puts(text = "wrong"); }
+    };
+};

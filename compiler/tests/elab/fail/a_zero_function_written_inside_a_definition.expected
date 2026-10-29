@@ -1,0 +1,28 @@
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: the `0` says nothing: the result erases the function already, so write `function`
+  --> compiler/tests/elab/fail/a_zero_function_written_inside_a_definition/main.lus:12:11
+   |
+12 |     top = 0 function (d: Nat) -> Nat {   //~ ERROR LUS2018
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = reason: the `0` says nothing: the result erases the function already, so write `function`
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: the `0` says nothing: the result erases the function already, so write `function`
+  --> compiler/tests/elab/fail/a_zero_function_written_inside_a_definition/main.lus:22:12
+   |
+22 |     proof: 0 function (u: Unit) -> Eq(add(0, k), k) = function (u) { law(n = k) };   //~ ERROR LUS2018
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = reason: the `0` says nothing: the result erases the function already, so write `function`
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: the `0` says nothing: the result erases the function already, so write `function`
+  --> compiler/tests/elab/fail/a_zero_function_written_inside_a_definition/main.lus:26:22
+   |
+26 | taken = function (f: 0 function (n: Nat) -> Nat, k: u64) -> u64 { k };   //~ ERROR LUS2018
+   |                      ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = reason: the `0` says nothing: the result erases the function already, so write `function`
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: a `0 function` counts nothing, so it takes nothing that is used once: write `0` on the binder, which then only mentions the value
+  --> compiler/tests/elab/fail/a_zero_function_written_inside_a_definition/main.lus:28:36
+   |
+28 | held = function (f: 0 function (t: Token) -> u64, k: u64) -> u64 { k };   //~ ERROR LUS2018
+   |                                    ^^^^^
+   = reason: a `0 function` counts nothing, so it takes nothing that is used once: write `0` on the binder, which then only mentions the value
+4 errors

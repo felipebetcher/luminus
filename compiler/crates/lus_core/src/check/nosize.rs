@@ -345,7 +345,9 @@ impl Rules for Size<'_> {
     }
 
     /// A `type` with no field that has a size has none when no two of its
-    /// constructors need a tag to be told apart.
+    /// constructors need a tag to be told apart, or when every constructor
+    /// but one is never built: it is laid out as that one, with no tag
+    /// (`lang.md` 3.3, section 5).
     fn formed(
         walk: &mut Walk<'_, Self>,
         id: TypeConId,
@@ -355,6 +357,9 @@ impl Rules for Size<'_> {
         let ctors = walk.cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let ctors = ctors.ctors.clone();
         let depth = walk.level();
+        if crate::layout::built_alone(walk.cx, id, given, depth.0)?.is_some() {
+            return Ok(NoSize::Yes);
+        }
         for (place, &first) in ctors.iter().enumerate() {
             for &second in ctors.iter().skip(place.saturating_add(1)) {
                 let pair = (first, second);

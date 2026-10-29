@@ -377,6 +377,12 @@ position that runs or is tracked is reported at the mention (LUS4002).
      it holds a token at every `T`. Such a type counts as `1`. No instance
      of it is of class `*`, so the mark `1` on it says nothing (section
      1.2).
+   - A type that counts as `tracked`, `P` with `P: tracked Type` or a field
+     `O.Right` whose sort is `tracked Type`, is read as one known to be used
+     once wherever a binder or a result makes an action or a kind of
+     function (rule 6, section 1.2): what it holds is counted as a token at
+     every instance. So `pass: function (right: Right) -> (right)` takes a
+     value used once, and a call through it is an action.
    - The classes of `Ref(T)` and `Array(T, n)` are in section 2.10, and
      those of the tokens of the library in sections 4.2 and 4.6.
 
@@ -6004,8 +6010,10 @@ the locals in scope, has no byte (section 2.10, section 5). That comes to:
   and neither has an `Unaligned(T)` of a `T` with none;
 - a tuple type has no size when every field in the program has none;
 - a `type` of class `*` or `1` has no size when every field in the program of
-  every constructor has none and it needs no tag. A `1 type` with one
-  constructor and no field has no size. `Dec` and `Maybe` have one: their
+  every constructor has none and it needs no tag, or every constructor but
+  one is never built, since it is then laid out as that one (section 5):
+  `Result((gate: Gate), Exited)` has none. A `1 type` with one constructor
+  and no field has no size. `Dec` and `Maybe` have one: their
   tag;
 - a function type that runs has a size: a code address;
 - a type whose layout is not known has one: a type variable whose sort is
@@ -6497,7 +6505,9 @@ Wherever else `depth(P)` stands in a goal of 3.1, it is computed: it is `0`
 when `P` reaches no bound, that bound when it reaches one, and the larger of
 the bounds when it reaches several, an unknown that two guarded facts tie to
 each pair, as the truncated `sub` is read. A part of `P` that nothing
-computes, and a bound that is a binder inside `P`, leave `depth(P)` an atom.
+computes is one more bound, `depth` of that part, an atom, as in the goal
+form: with `at: Ref(T)`, `depth(Alloc(at, heap, part))` is `depth(T)`. A
+bound that is a binder inside `P` leaves `depth(P)` an atom.
 On
 a type variable `depth(P)` is an atom of 3.1,
 and so is `depth(R(value))` on an application of a variable, and `depth` of a
@@ -9874,7 +9884,8 @@ definition and every tracked function. After that:
   like `Array(u64, pow2(61))`: no cell of it ends below `2^64` (section
   2.10), so a `Ref` to it has no value. Such a type is refused wherever the
   build lays it out, behind a `Ref` too: a field step into it needs the
-  offsets of its layout. A declared type of class `*` or `1` has the layout
+  offsets of its layout, and `size_word` and `align_word` of it the
+  numbers of its layout. A declared type of class `*` or `1` has the layout
   the backend's table gives it (section 2.2): `Integer`, `Float`, `Byte`, `Ref`,
   `Array`, `Unaligned` and `Thread` are in it, and `Str` is in it with no
   size of its own. No other declared type is in it. This is also what lets
