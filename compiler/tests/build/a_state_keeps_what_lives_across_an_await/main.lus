@@ -3,26 +3,34 @@
 // one whose result names its parameter: the type of the result is read off
 // the arguments the task started with, at every state (lang.md 2.5).
 
-(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Heap) = std.memory;
-(Name) = std.ghost;
-(ThreadId, Mask) = std.invariant;
-(Machine, TaskCell, Instance, Handle, Task) = std.driver;
-(Duration) = std.system;
-(inline, Kept) = std.inline;
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+(Instant, Duration, never) = std.system;
 memory = std.memory;
 driver = std.driver;
+system = std.system;
 
 short: Duration = 1000000;
 
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// The requests are written whole: an `await` on a value of `Request` gives
+// the reply its constructor names.
 keeps = async function (count: u64) -> u64 {
     half = count / 2;
-    .One(answer = .Sleep(result = slept)) = .One(leaf = .Sleep(duration = short)).await;
+    (until = first) = wake_at(duration = short);
+    .Sleep(result = slept) = .Request(op = .Sleep, bound = .Bound(until = first, shielded = .No)).await;
     match slept {
         .Ok { puts(text = "slept once"); }
         .Error { puts(text = "the first sleep failed"); }
     };
-    .One(answer = .Sleep(result = again)) = .One(leaf = .Sleep(duration = short)).await;
+    (until = second) = wake_at(duration = short);
+    .Sleep(result = again) = .Request(op = .Sleep, bound = .Bound(until = second, shielded = .No)).await;
     match again {
         .Ok { puts(text = "slept twice"); }
         .Error { puts(text = "the second sleep failed"); }
@@ -32,7 +40,8 @@ keeps = async function (count: u64) -> u64 {
 
 // The value it gives is its argument, and its type says so.
 echoes = async function (count: u64) -> (value: u64, same: Eq(value, count)) {
-    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
+    (until) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until).await;
     match slept {
         .Ok { puts(text = "slept before the echo"); }
         .Error { puts(text = "the sleep before the echo failed"); }
@@ -40,109 +49,35 @@ echoes = async function (count: u64) -> (value: u64, same: Eq(value, count)) {
     (value = count, same = .Refl)
 };
 
-spawn_on_inline = function (
-    F: const Machine,
-    args: 0 F.Args,
-    first: 0 F.State(Kept, args),
-    inst: Name,
-    thread: ThreadId,
-    rt: Instance(inline, inst, thread),
-    on: Handle(inline, inst, 1),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    done: List(Event),
-    host: Host(done),
-    held: Capturable(F.Args),
-    cell: Ref(TaskCell(function (state) { F.Output(args) }, first, F.Children(Kept, args))),
-    state: Access(cell.state.ref, .Init(first)),
-    filled: Filled(first),
-    slot: Access(cell.result.ref, .Uninit),
-    kids: F.Kids(Kept, args, cell.children.ref, first),
-    word: Access(cell.ended.ref, .Bell(count = 0, waiter = 0)),
-    fresh: Eq(F.Asks(args, first, Later = Kept), .None),
-    plain: NoMask(F.State(Kept, args)),
-    moves: inline.Moves(F.State(Kept, args)),
-    capturable: Capturable(F.State(Kept, args)),
-    gives: NoMask(F.Output(args)),
-    slots: NoMask(F.Children(Kept, args)),
-    holds: function (at: Ref(F.Children(Kept, args)), state: 0 F.State(Kept, args)) -> NoMask(F.Kids(Kept, args, at, state)),
-) -> Result(
-    (
-        rt: Instance(inline, inst, thread),
-        on: Handle(inline, inst, 1),
-        root: Mask(thread, .Top),
-        may: Blocking,
-        host: Host(append(_, done)),
-        task: Task(inline, inst, cell, function (at, state) { F.Kids(Kept, args, at, state) }),
-    ),
-    Exited,
-) {
-    driver.spawn_step(
-        cell,
-        rt,
-        on,
-        step = F.step(Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, capturable = held, first = first),
-        D = inline,
-        Asks = function (state) { F.Asks(args, state, Later = Kept) },
-        Kids = function (at, state) { F.Kids(Kept, args, at, state) },
-        filled = filled,
-        fresh = fresh,
-        plain = plain,
-        moves = moves,
-        capturable = capturable,
-        gives = gives,
-        slots = slots,
-        holds = holds,
-    )
-};
+// ---- The program ------------------------------------------------------------
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
-    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(keeps, (count = 10))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = cell)) = memory.alloc(T = keeps.Cell(Kept, (count = 10), keeps.start(Kept, (count = 10)))).made else {
-        .None { .Error(reason = exit(status = 1)) }
-    };
-    (state = begun, same = started) = const driver.start_machine(args = (count = 10), F = keeps, Later = Kept);
-    .Refl = started;
-    mut cell.state = begun;
-    mut cell.ended = .Bell(count = 0, waiter = 0);
-    .Ok(value = (rt = spawned, on = handed, task = kept)) =
-        spawn_on_inline(rt = here, on = handle, cell, F = keeps, args = (count = 10), first = keeps.start(Kept, (count = 10)), fresh = .Refl) else {
+    .Ok(value = (rt = once)) = driver.block_on(fut = keeps(count = 10), at = cell, rt = here, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    .Ok(value = (on = reaped, left = ended)) = driver.reap(at = cell, on = handed, task = kept) else {
-        .Error(reason) { .Error(reason) }
-    };
-    .Ok = ended else { .Error { .Error(reason = exit(status = 1)) } };
     // 10 / 2 is 5, 5 % 3 is 2, and 10 % 7 is 3.
     match cell.result == 5 {
         .Yes { puts(text = "the state kept the parameter and the binding"); }
         .No { puts(text = "the state lost what lived across an await"); }
     };
     memory.free(at = cell);
-    .Some(value = (at = echo)) = memory.alloc(T = echoes.Cell(Kept, (count = 7), echoes.start(Kept, (count = 7)))).made else {
+    .Some(value = (at = echo)) = memory.alloc(T = TaskCell(echoes, (count = 7))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    (state = echo_first, same = echo_started) = const driver.start_machine(args = (count = 7), F = echoes, Later = Kept);
-    .Refl = echo_started;
-    mut echo.state = echo_first;
-    mut echo.ended = .Bell(count = 0, waiter = 0);
-    .Ok(value = (rt = again, on = lent, task = echoed)) =
-        spawn_on_inline(rt = spawned, on = reaped, cell = echo, F = echoes, args = (count = 7), first = echoes.start(Kept, (count = 7)), fresh = .Refl) else {
+    .Ok(value = (rt = twice)) = driver.block_on(fut = echoes(count = 7), at = echo, rt = once, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
-    .Ok(value = (on = back, left = finished)) = driver.reap(at = echo, on = lent, task = echoed) else {
-        .Error(reason) { .Error(reason) }
-    };
-    .Ok = finished else { .Error { .Error(reason = exit(status = 1)) } };
     match echo.result.value == 7 {
         .Yes { puts(text = "the echo gave its argument back"); }
         .No { puts(text = "the echo gave another value"); }
     };
     memory.free(at = echo);
-    driver.close(rt = again, on = back);
+    driver.close(rt = twice);
     close_heap();
     .Ok(value = { })
 };
