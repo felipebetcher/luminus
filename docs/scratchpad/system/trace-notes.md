@@ -828,3 +828,57 @@ What the other 166 MB are is not measured: the allocator keeps what a
 definition freed, the signature is cloned for each piece handed to the
 kernel, and the ASTs of every module stay. A heap profile of the whole
 run is the next step before the compaction.
+
+## The heap of a whole run, profiled and cut
+
+`cargo build --release -p lus_cli --features heap-profile` builds `lus`
+over dhat instead of jemalloc; a run writes `dhat-heap.json`. Below, what
+is live at the peak of `lus check --root std=std std examples`, by the
+first part of the compiler on the stack (dhat's peak is live bytes):
+
+| | at 3f6e1505 | after 239212a5 |
+|---|---:|---:|
+| live at the peak | 289.4 MiB | 201.9 MiB |
+| the elaborator's store (`TermStore`) | 92.2 | 92.2 |
+| values of evaluation | 66.7 | 51.9 |
+| copies of the scope (`Ctx::scope`, `site_here`) | 41.1 | 4.5 |
+| locals pushed (`Ctx::push`, the log of their changes) | 22.4 | 1.2 |
+| the kernel | 15.9 | 15.9 |
+| the kernel's copy of the store (`StoreCopy`) | 11.5 | 11.5 |
+| metas (`MetaStore`) | 10.8 | 10.8 |
+| ASTs, parser, session | 3.1 | 3.1 |
+| signature | 0.5 | 0.5 |
+| other | 25.1 | 10.2 |
+
+- The signature is not cloned per piece in any way that costs (0.5 MiB),
+  and the ASTs of every module are 3.1 MiB: neither is worth a change.
+- The store's figure holds the moment it doubles a table, the old and the
+  new buffer at once, which is where the peak falls.
+- The allocator keeps little: the peak resident size under jemalloc
+  (296 MiB, 198 MiB) is within a few MiB of dhat's live peak.
+
+What a finished definition kept, and what was done:
+1. The log of the changes of the locals (`locals_log`), which a checkpoint
+   takes back by, was never cut: it held every local of every definition.
+   A checkpoint never outlives its statement, so `begin_definition` drops
+   it. The sites of holes each kept a copy of every local in scope; once
+   their definition is done they keep where they are and which unknown
+   (`HoleSite::forget_scope`). The metas let go of their environments and
+   closed types, the scope nodes of their types (`MetaStore::release`).
+   239212a5.
+2. The store: each definition, once done, cuts the store back to its mark
+   and writes again what the signature reaches of what it made
+   (`TermStore::cut_back`, `Tail`, `Signature::relocate`); its metas lose
+   their solutions. Only `elaborate_each`, the command line's run, turns it
+   on: the tests that read metas and sites after a run keep the store
+   whole. 59b41a0c.
+
+| | whole run, peak | worst file (vec, lend, heap) | terms in the store | instructions |
+|---|---:|---:|---:|---:|
+| 3f6e1505 | 296 MiB | 89 / 91 / 90 | 1,419,074 | 29.07e9 |
+| 239212a5 (the scopes let go of) | 198 MiB | 76 / 78 / 78 | 1,419,074 | 28.92e9 |
+| 59b41a0c (the store cut back) | 111 MiB | 58 / 56 / 59 | 232,014 | 29.07e9 |
+
+The signature reaches 225,982 of the 232,014 terms left. The whole run
+now peaks under twice the worst file; what is left above it is the
+kernel and its copy (about 27 MiB) and the definition being elaborated.
