@@ -2,7 +2,10 @@
 //! twice against the real `std/` as its root.
 //!
 //! `dump core` gives the core terms the file elaborates to, and its snapshot is
-//! `compiler/tests/elab/dump/NAME.core`. `check` gives what the checker still
+//! `compiler/tests/elab/dump/NAME.core`. The dump is of `arm64-apple`,
+//! whatever machine the test runs on: `std.target` names what each target has
+//! (`lang.md` 6), so the core of a file that reads it differs between two
+//! machines. `check` gives what the checker still
 //! reports about the file, and its snapshot is `NAME.check`: the exit status,
 //! the errors, the definitions that were not checked, and the proof holes that
 //! stay open (`lang.md` section 3). The errors are in the `.check` snapshot
@@ -26,7 +29,7 @@ use support::from_the_repository;
 
 /// One file, dumped once and checked once, and every check of the two.
 fn one_file(path: PathBuf) {
-    let (_, core, _) = run(&["dump", "core"], &path);
+    let (_, core, _) = run(&["dump", "core", "--target", "arm64-apple"], &path);
     let checked = run(&["check"], &path);
     support::parts(&[
         ("every_file_of_the_library_dumps_to_its_snapshot", &|| {
