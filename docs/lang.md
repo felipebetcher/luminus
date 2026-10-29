@@ -10341,14 +10341,16 @@ same eight fields.
 
 **The frame and the cell of a task.** A task runs in a frame, its state and
 the slots of what it awaits. A task that is spawned runs in a `TaskCell`,
-the frame with the task's result and a header that the driver owns:
+the frame with the task's result, a header that the driver owns, and the
+mailbox where a driver that steps the task writes the reply to its request
+(below):
 
 ```
 pub Frame = type (S: Type, C: Type) { pub Frame(state: S, slots: C) };
 pub NoSlots = * type { pub NoSlots };
 pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64, start: u64) };
 pub TaskCell = type (F: Machine, args: 0 F.Args) {
-    pub TaskCell(header: Header, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
+    pub TaskCell(header: Header, mail: Letter, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
 };
 ```
 
@@ -10616,6 +10618,43 @@ bytes, and a function that runs it:
 - `driver.cancel(task).await` stops the task (above) and gives it back. A
   timeout of a task is a join with a deadline, then `cancel`, then a
   shielded join, which gives back what the child held.
+
+**Stepping a spawned task.** `prepare` also makes `step`, which `.Spawn`
+carries beside `run`: one step of the task, for a driver that returns to its
+loop between two steps. Its type names no request in a binder, where
+`Request` would stand to the left of an arrow in `Op` (section 2.4), so the
+request goes out in its result and the reply comes in through an invariant:
+
+```
+pub Letter = type { pub Letter(want: 0 Request, reply: Reply(want)) };
+pub Answer = tracked type (box: Ref(Letter), want: Request, wake: Name, fill: Name) {
+    pub Pending(ticket: Tickets(wake, 1, 1)),
+    pub Answered(letter: 0 Letter, same: Eq(letter.want, want), access: Access(box, .Init(letter)),
+                 ticket: Tickets(fill, 1, 1)),
+};
+```
+
+- The driver wakes the step with `Woken`: `.First`, with the `In` that
+  `whole_seen` gave and the `Stake` of the task's tokens, or `.Again`, with
+  what the last step left.
+- The step gives `Stepped`: `.Ended`, with what `finish` takes, or `.Asked`,
+  with the request by value and its tokens, the empty `mail` cell, and an
+  invariant of the thread at the request, which the step made, so its index
+  is the request the task asked. It holds an `Answer`, `.Pending`; the step
+  keeps the rest of the task in an invariant of the thread, which the family
+  `Parked` names for the driver.
+- `driver.answer` writes the reply into `mail` as a `Letter`, and fills the
+  answer. The driver wakes the step again with the half of the answer's
+  `Stake` and the ticket of `wake` that `answer` gives. The step takes the
+  letter out, and the reply is the reply to what the task asked.
+- A value held `tracked` has no tag, so the two tickets of ghost state say
+  which content the answer has: the driver holds the ticket of `fill` until
+  it fills it, and the step the ticket of `wake` from then on, and each one
+  finds the content that the ticket it holds says.
+
+So a parked request keeps its tokens where the driver keeps the request, and
+the reply comes back with them through the task's own cell: no byte of a
+buffer is copied, and nothing of the step is typed by a request.
 
 An async body allocates its child's cell from a `Heap` it opens from its
 `Host`, as any body does (section 4.2).
