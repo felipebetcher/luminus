@@ -2953,8 +2953,8 @@ checker does both, where a field or the whole is asked (section 4.6):
   whatever content it gives. The value of a some-type is such a field, and
   its address is the address of the cell, since the parameters left out are
   no cell: with `Access(at.slot.ref, .Init(value))` and `value:
-  TaskCell(Out, first)`, `at.slot.ref` is a `Ref(TaskCell(Out, first))`
-  where that type is asked, and `at.slot.result.ref` is a `Ref(Out(first))`.
+  TaskCell(F, args)`, `at.slot.ref` is a `Ref(TaskCell(F, args))`
+  where that type is asked, and `at.slot.result.ref` is a `Ref(F.Output(args))`.
   A function written over the exact parameters takes the cell with no copy.
   Without an access or a shell that states the content, the fields are left
   out, as above.
@@ -2984,8 +2984,8 @@ checker does both, where a field or the whole is asked (section 4.6):
 - In a type, where it stands erased, the address of a cell of a some-type,
   and of a field of it whose type names its erased fields, is an address of
   the full type at any values that the type it stands in names: the type of
-  a token at that cell, `Access(at.slot.cell.state.ref, .Init(s), T =
-  F.State(Later, args))`, names it so. An address grants nothing; the token
+  a token at that cell, `Access(at.slot.frame.state.ref, .Init(s), T =
+  F.State(args))`, names it so. An address grants nothing; the token
   says which type the cell has, and only a move or a view makes one.
 - `Shell(at, content, part)` is what is left of the access to the record at
   `at` when its fields are taken: its erased fields and its padding. `content`
@@ -3483,8 +3483,8 @@ is stuck where `n` is a variable: at `n = 0` it has a tag, and at `n = 1`
 none. So is `type (T: Type) { A(x: 0 T), B(n: u64) }`: at a `T` of no
 constructor it is `B` alone, and elsewhere it has a tag. Where the parameters name no
 variable each answer is decided, and the type is laid out. A field in the
-program whose layout a variable gives, as `rest: Later(kept)` of `Request`
-in `driver.lus`, leaves its type stuck as it leaves a record. An
+program whose layout a variable gives, as `value: T` of a `type` over `T:
+Type`, leaves its type stuck as it leaves a record. An
 index is erased and no layout reads it, so `layout(Pick(n))` of a `Pick`
 whose index leaves one constructor computes whatever `n` is. `layout` is
 stuck everywhere else: at a type variable, at an integer whose sign or width
@@ -6834,10 +6834,8 @@ neither. A hole of that type is decided by looking at `P`; for a part it does
 not decide, a fact `Capturable` in scope answers, and so does a fact
 `Objective`, which says more. It is the fact a capture asks of a part it does
 not decide (section 2.5), so a generic declaration whose lambdas capture a
-value of a type it does not know takes it: `step` of a `Machine`,
-`step_machine` and `spawn` take `Capturable(Args)`, and `spawn_step`
-`Capturable(S)` (section 4.11). What crosses to another thread asks
-`Objective`.
+value of a type it does not know takes it. What crosses to another thread
+asks `Objective`.
 
 ## 4. Resources
 
@@ -10256,282 +10254,395 @@ says what the compiler puts after it.
 `driver.lus` declares what the checker makes of an async function (section
 2.5) and what a driver runs.
 
-**`Machine`.** The value of an async function is a record of `Machine`:
+**`Machine`.** The value of an async function is a record of `Machine`, of
+eight fields:
 
 - `Args`, its parameters as one type, what a future holds;
-- `State(Later, args)`, its states, over the driver's `Later` and the
-  arguments it started with;
-- `Needs`, what it asks of the driver beside what every step gets;
-- `Output(args)`, the type of its result, the same at every state;
-- `Cell(Later, args, first)`, the `TaskCell` it runs in;
-- `Children(Later, args)`, the record of the slots of the children it
-  awaits, one `Slot` for each `.await` on a future, and `Kids(Later, args,
-  at, state)`, the tokens it holds of them in each state;
-- `Asks(Later, args, state)`, what it waits on in each state;
-- `start(Later, args)`, its first state, an erased function: its call is a
-  term, which the type of the cell names;
-- `begin(args)`, the same state built where the task starts, with the
-  equation that it is `start`'s;
-- `step`, a function of the type `StepOf` over the driver's `Later`,
-  `hold`, the arguments, the fact `Capturable(Args)`, and the first
-  state.
+- `Output(args)`, the type of its result, fixed by the arguments;
+- `State(args)`, its states, over the arguments it started with;
+- `Awaiting(args, state)`, an erased family, what it waits on in each state,
+  `.None` before its first step;
+- `Slots(args)`, the slots of the machines it awaits (below), and
+  `SlotAccess(args, at, state)`, the tokens it holds of them in each state;
+- `start(args)`, which builds the first state from the arguments, with
+  `Filled` of it and the fact that it awaits nothing,
+  `Eq(Awaiting(args, state), .None)`;
+- `step`, a function of the type `StepOf` over the families above and the
+  arguments (below).
 
-Every family over the state or the arguments, `State`, `Output`, `Cell`,
-`Children`, `Kids`, `Asks` and the `T` and `Kids` of `StepOf`, takes them
-erased: it reads them only in types. The step's families capture the
-arguments at `0`, so it takes `Capturable(Args)`, which whoever steps it
-decides, where the machine is known (sections 2.5, 3.8): a token among the
-arguments counts as objective there.
+Every family over the state or the arguments takes them erased: it reads
+them only in types. A field of a record cannot name the record, so `step`'s
+type spells the families by name, and a driver, which can, names a task by
+`F: const Machine` and `args: 0 F.Args`. A `Machine` holds types, so it is
+a key or nothing (section 2.15): a program generic in the machine takes `F:
+const Machine`, every call through it is direct, and a function that takes
+it is compiled once for each machine. A machine written by hand fills the
+same eight fields.
 
-`Later` ranges over `function (kept: 0 Leaf) -> 1 Type`, in a `Machine` and
-in a `Driver`: what a driver keeps of a request is in the program, never a
-fact. A `Machine` holds types,
-so it is a key or nothing (section 2.15): a program generic in the machine
-takes `F: const Machine`, and `driver.step_machine` steps one in a slot.
-
-**Requests and replies.** A request is what a task waits on: one `Leaf`,
-`.Any` of two, or, after a race, `.Resume` or `.Cancel` of the leaf the
-driver kept, as its `Later`:
+**The frame and the cell of a task.** A task runs in a frame, its state and
+the slots of what it awaits. A task that is spawned runs in a `TaskCell`,
+the frame with the task's result and a header that the driver owns:
 
 ```
-pub Request = type (Later: function (kept: 0 Leaf) -> Type) {
-    pub One(leaf: Leaf),
-    pub Any(first: Leaf, second: Leaf),
-    pub Resume(kept: 0 Leaf, rest: Later(kept)),
-    pub Cancel(kept: 0 Leaf, rest: Later(kept)),
+pub Frame = type (F: Machine, args: 0 F.Args) {
+    pub Frame(state: F.State(args), slots: F.Slots(args)),
 };
-pub Raced = type (Later: function (kept: 0 Leaf) -> Type, first: Leaf, second: Leaf) {
-    pub First(reply: Answer(first), rest: Later(second)),
-    pub Second(reply: Answer(second), rest: Later(first)),
+pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64) };
+pub TaskCell = type (F: Machine, args: 0 F.Args) {
+    pub TaskCell(header: Header, result: F.Output(args), frame: Frame(F, args)),
 };
-pub Step = type (Later: function (kept: 0 Leaf) -> Type) { pub Done, pub Wait(want: Request(Later)) };
-pub Wake = type (Later: function (kept: 0 Leaf) -> Type, asked: Option(Request(Later))) {
+```
+
+The program allocates a `TaskCell` empty, as `memory.alloc` gives it, and
+never reads its header. The header is the same 32 bytes on every driver, so
+a body that spawns lays out the cell of its child without naming a driver.
+A driver lays a type of its own over a word, as a union of section 2.10:
+`link`, the next cell in a list the driver keeps; `run`, the code address
+that resumes the task; `flags`, whether the task ended and whether it is
+stopped; `waiter`, who waits for its end, a task that joins it or a group
+and a seat. A driver that has no use for a word leaves it.
+
+The cell is indexed by the arguments, not by a state: the result's type is
+`Output(args)` at every state, and a join reads the result at the
+arguments it was spawned with. The cell does not move from the spawn to
+the join: the driver and the system hold its address.
+
+**The type of a step.** `StepOf(F, args)` is the type of a function of the
+address of the frame, `at: Ref(Frame(F, args))`, the address of the empty
+result, `out: Ref(F.Output(args))`, the state erased, `state: 0
+F.State(args)`, what the task owns between two steps, `own: Own(F, args,
+at, out, state)`, what woke it, `got: Wake(F.Awaiting(args, state))`, the
+thread, `done`, `host: Host(done)` and `root`. `Own` is one tracked record
+of four tokens: the access to the state at `.Init(state)`, `Filled(state)`,
+the access to the empty result, and `F.SlotAccess(args, at.slots.ref,
+state)`. The step gives a `Result` of `host: Host(append(_, done))`, `next:
+Step`, the state after, `after: 0 F.State(args)`, and what the task owns
+then, and `root`, or `Exited`. At `.Wait(want)` the task owns `Own(F, args,
+at, out, after)` with `Eq(F.Awaiting(args, after), .Some(value = want))`;
+at `.Done`, the empty state, the result at `.Init(value)` and the empty
+slots. A parent passes a cell of its own step as `out` for a child, and a
+driver passes `at.result.ref` of the `TaskCell`.
+
+```
+pub Step = type { pub Done, pub Wait(want: Request) };
+pub Wake = type (asked: Option(Request)) {
     pub Start(none: Eq(asked, .None)),
-    pub Replied(want: 0 Request(Later), reply: Reply(want), same: Eq(asked, .Some(value = want))),
+    pub Replied(want: 0 Request, reply: Reply(want), same: Eq(asked, .Some(value = want))),
 };
 ```
 
-A `Leaf` is a read, a write or an accept of a descriptor, a sleep, the wait
-on a bell (`.Notify`), or `.Pause`. Its reply is `Answer(leaf)`, a family
-indexed by the leaf: the tokens the leaf took, given back, and a `Result` of
-its value or a `Stopped` (section 6). The reply to a request is `Reply(Later,
-want)`, a family indexed by the request: an `Answer` for one leaf, and for a
-race a `Raced(Later, first, second)`, which says which leaf came and keeps
-the other as the driver's `Later`. `one`, `any`, `resume` and `cancel` build
-the index of each constructor. A step gives a `Step(Later)`, `.Done` or
-`.Wait(want)`, and is woken with a `Wake(Later, Asks(state))`: `.Start`
-before the first step, and `.Replied` with the reply to what the task asked
-last and the equation to it, which refutes every other reply.
+A step is woken with `.Start` before its first run, and with `.Replied`
+and the reply to what it asked last, with the equation to it, which refutes
+every other reply. At run time a step is a function of the address of its
+cell and a `Wake` at every machine: every token is erased.
 
-`.Accept` takes a listening socket of mode `.NonBlocking`, since a request
-is never on a descriptor that blocks (below). `listen_tcp` opens its socket
-at `.Blocking` today, and no call of `system.lus` gives a descriptor of mode
-`.NonBlocking` yet, so no program builds that leaf.
-
-**The cell of a task.** A task runs in a cell of `TaskCell`, fixed at the
-state it started with, `first`: its result's type is `T(first)`, and no
-field holds `first` after the first step.
-
-```
-pub TaskCell = type (S: Type, T: function (state: 0 S) -> Type, first: 0 S, C: Type = NoChildren) {
-    pub TaskCell(state: S, result: T(first), ended: Bell, children: C),
-};
-```
-
-**The type of a step.** `StepOf(Later, S, T, first, Asks, C, Kids)` is the
-type of a function of the address of the cell, `at: Ref(TaskCell(T, first,
-C))`, the state erased with its access, `cell: Access(at.state.ref,
-.Init(state))`, `filled: Filled(state)`, the empty result, `slot:
-Access(at.result.ref, .Uninit)`, `kids: Kids(at.children.ref, state)`, `got:
-Wake(Asks(state))`, the thread, `done`, `host: Host(done)` and `root`. It
-gives a `Result` of `host: Host(append(_, done))`, `next: Step(Later)`, the
-state after, `after: 0 S`, `cell: CellAfter(Asks, Kids, at, next, after)`
-and `root`, or `Exited`. `CellAfter` is, at `.Wait(want)`, the access to the
-state at `.Init(after)`, `Filled(after)`, the empty result, the equation
-`Eq(Asks(after), .Some(value = want))` and the kids; at `.Done`, the empty
-state, the result at `.Init(value)` and the empty slots of the children.
-
-**The state of a task.** A task's state is a value its cell owns, and may
+**The state of a task.** A task's state is a value its frame owns, and may
 hold what is used once: a token among the arguments, or a value of class
-`1` kept across an `await`. The step moves the state out of the cell where
+`1` kept across an `await`. The step moves the state out of its cell where
 it starts, `move_out`, and writes the next state back at each stop, so the
 cell is `.Uninit` while the step runs and at the end. A stop that keeps a
 token or a value used once binds the state once: the write takes what it
 holds, and the state after names the same value.
 
 The state's access comes with the fact that the state is full,
-`filled: Filled(state)`: `StepOf` takes it, `CellAfter` gives it with the
-next state at each `.Wait`, `begin` gives it with the first, and a driver
-keeps it with the task. The step writes the state whole, a value in hand,
-so the checker decides it there (section 3.1), and a read of an array in a
-state after an `await` reads cells known full. A local with an address
-lives across an `await` by value: the state keeps what its cell holds, and
-the step gives it a cell again where it binds it (section 2.10).
+`Filled(state)`: `start` gives it with the first state, the step gives it
+with the next at each `.Wait`, and the driver keeps it with the task in
+`Own`. The step writes the state whole, a value in hand, so the checker
+decides it there (section 3.1), and a read of an array in a state after an
+`await` reads cells known full. A local with an address lives across an
+`await` by value: the state keeps what its cell holds, and the step gives
+it a cell again where it binds it (section 2.10). So a cell that must not
+move while a task runs, the `TaskCell` of a task it spawns or a
+`GroupCell`, is not a local of an async body that awaits: it comes from
+the arguments, from static memory or from the heap.
 
-**The trace of a step.** `StepOf` takes `done: List(Event)` and `host:
-Host(done)`, and gives `host: Host(append(_, done))` beside the next step:
-each run of a step starts at the trace the driver holds and gives back what
-it did in front of it. `done` is never kept in a state, so no state's type
-names a trace. The trace of a whole task is the driver's: its loop carries
-`ran` and appends what each step did, as any loop does (section 2.14).
+**Slots.** A frame holds one slot for each machine its body awaits, not one
+for each `.await`: awaits run one after another, and a child ends and
+empties its slot before the next `.await` starts. A `Slot(F)` holds a
+child's `Frame` at any arguments, erased, so one slot serves every
+`.await` of `F`. Where the parent reaches an `.await` on a future of `F`,
+it takes the empty slot at the future's arguments, writes the child's
+first state by `F.start`, and steps the child at once. On `.Wait` it waits
+on the child's request; on `.Done` it moves the result out of the cell it
+gave as `out`, empties the slot, and goes on. A frame is laid out by
+`Slots`, which no driver reads and no program names, so the slots of
+different machines may share one area, whose size is that of the deepest
+path, with no change to any driver.
+
+**Requests and replies.** A request is what a task waits on: one
+operation, and a bound on how long.
+
+```
+pub Bound = type { pub Bound(until: u64, shielded: Bool) };
+pub Request = type { pub Request(op: Op, bound: Bound) };
+```
+
+`until` is an absolute deadline, in nanoseconds of the monotonic clock
+(section 6), and `never` waits with no deadline. A request that reaches
+`until` ends `.TimedOut`. `shielded` says whether a stop of the task
+reaches the request (below). A bound is written at every request: a
+binder of run-time type has no default (LUS2022).
+
+An `Op` is one of these, each with the tokens it needs:
+
+- `.Read`, `.Write`: a read into a buffer, a write from one, on a
+  descriptor whose mode is not `.Blocking`;
+- `.Accept`: a connection on a listening socket of mode `.NonBlocking`,
+  which gives an `Accepted(.NonBlocking)`; `.Connect`: a socket of mode
+  `.NonBlocking` to an `Endpoint`;
+- `.Ready`: the wait until a descriptor is readable or writable, as
+  `Interest` says, with no call made;
+- `.Notify`: the wait on a bell (below);
+- `.Sleep`: the wait until `until`, which ends `.Ok` there, not
+  `.TimedOut`;
+- `.Yield`: the task gives the thread to others and goes on;
+- `.Spawn`, `.Join`, `.JoinNext`, `.Cancel`, `.CancelAll`: the start, the
+  join and the stop of a task or of a group (below).
+
+The reply to a request is `Reply(want)`, one family indexed by the request,
+so it has one layout at every index (section 5): the tokens the operation
+took, given back, and a `Result` of its value or a `Stopped`.
+
+```
+pub Stopped = type { pub Failed(error: Error), pub Cancelled, pub TimedOut };
+```
+
+A request is never on a descriptor of mode `.Blocking`: its operation holds
+`free: Free(waits)`, which is `Empty` at `.Blocking`, and the driver
+performs it with `unblocked`, which gives `May(waits)` as `Unit`. A
+function of `driver.lus` builds each request with the equation to it, as
+`sleep_until(until)` does, and the reply names what was asked (section
+2.6).
+
+**Cancel safety.** One rule holds on every driver: every request gets
+exactly one reply, the reply is built only once the system no longer
+touches the buffer, and every reply gives the tokens back. A reply that is
+`.Cancelled` or `.TimedOut` consumed nothing: the reply of a read that was
+stopped is its own constructor, which gives the buffer back at its content
+before and no bytes. A write that went in part ends `.Ok` with the count it
+wrote, never `.Cancelled`, and an accept that the system finished before the
+stop ends `.Ok` with the connection, whose `Open` is a token. While a
+request is out no one holds its tokens but the request, which is in the
+task's state, which is in a cell that only a join gives back: no read, write
+or free of the buffer checks, and no task is dropped with a request out.
+
+**The stop.** A task is stopped by `.Cancel`, a request of the task that
+holds its `Task`: the driver sets the stop flag in the stopped task's
+header, and cancels what that task has in flight at once. The stop is a
+level: the driver reads the flag before it performs each request of the
+task, and a request that is not shielded ends `.Cancelled` at once, with
+nothing done, now and at every request after. A shielded request is
+performed as if the task were not stopped, so a stopped task unwinds by its
+own code: it gives back its buffers, and closes its descriptors with
+shielded requests. Then it ends, and the one that holds its `Task` joins
+it. `.Cancel` gives the `Task` back and writes no event. `.Yield` of a
+stopped task that is not shielded ends `.Cancelled`, so a loop that only
+computes is stopped where it yields.
+
+**No waker.** A request is the registration: the step hands it up, and the
+driver keeps the task by the address of its cell, the key it gives the
+system, `data` of an epoll event, `udata` of a kqueue event, `user_data` of
+an io_uring entry. When the answer comes, the driver loads the code address
+from the header and calls it with the reply. Only the driver wakes its
+tasks. The one wake whose sender does not know the waiter's driver is the
+ring of a bell, a C protocol of a fixed layout (below).
 
 **A step never blocks the thread it runs on.** The thread's `Blocking` is
-the driver's (section 4.2): `open`, `turn`, `run`, `submit`, `reap`,
-`spawn_step` and `spawn` take it, and the driver waits with it on what its
-tasks asked. A step takes no `Blocking`: `StepOf` has no binder for one,
-whoever shares the thread, on `inline` every task of the instance and on
-`workers` the worker that performs the task's requests. What waits goes
-through a request the driver performs: `sleep`, the wait on a bell, the read
-of a descriptor. A request is never on a descriptor of mode `.Blocking`: its
-leaf holds `free: Free(waits)`, which is `Empty` at `.Blocking`, and the
-driver performs it with `unblocked`, which gives `May(waits)` as `Unit`.
+the driver's (section 4.2): `block_on` takes it, and the driver waits with
+it on what its tasks asked. A step takes no `Blocking`: `StepOf` has no
+binder for one. What waits goes through a request the driver performs:
+`.Sleep`, the wait on a bell, the read of a descriptor, the join of a task.
 
-**`hold`.** A step generic in `Later` cannot capture a value of it (section
-3.8). The driver gives it `hold`, a field of its record, a function that keeps a value of its
-`Later` erased behind a function of `Unit`, with the equation that it gives
-the value back. `inline`'s is `function (kept, rest = rest) { (function (u)
-{ rest }, .Refl) }`.
-
-**`Future` and `Pending`.** `Pending(F)` is a token with no bytes. `Future(F,
-first)` holds the arguments, the `Pending`, and the equation that the
-arguments are `first`. A call of an async function builds one (section 2.5).
-
-**Slots.** `TaskCell(T, first, C)` has a field `children` of type `C`, which
-is `NoChildren` where the task awaits no future. A `Slot(F, Later, args,
-first)` holds a child's cell at the arguments and first state it started
-with, both erased, so one cell of `Slot(F = F, Later = Later)` holds a child
-at any arguments. Where the parent first reaches an `.await` on a future, it
-takes the empty slot at the child's first state, writes the state and the
-bell, and steps the child at once. On `.Wait` it waits on the child's request;
-on `.Done` it moves the result out, empties the slot, and goes on. The
-child's state stays in its slot.
-
-**Spawning and joining.** `driver.spawn(fut, at = cell, on)` starts an async
-function from its future in the background, on the instance of the handle
-`on`. The cell is one of `F.Cell` as `memory.alloc` gives it, empty: `spawn`
-takes the future apart, which ends its `Pending`, writes the first state and
-the bell, and runs the task as `spawn_step` runs a step written by hand,
-at the driver's `Later` and `hold`. It gives a `Task`. `driver.join(at
-= cell, on, task)` waits for the task to end, on its bell, so it asks
-`Blocking`, and gives the cell's accesses back: the result in the cell, the
-state and the slots of its children empty, and the bell. `reap` claims a task
-that has ended without waiting, or gives it back.
-
-A `Task` holds the `Listen` of its task's bell, a token, so it is joined or
-reaped, and never dropped (LUS4001). It names the cell's address, `at`, and
-the first state, so the cell does not move from the spawn to the join, and
-a join gives the accesses of that cell and of no other.
-
-**What a driver asks of a state.** A `Driver` has a field `Moves: function
-(S: Type) -> 0 Type`, the fact it asks of the state of each task it runs.
-`spawn_step` takes `moves: D.Moves(S)` and gives it to the driver's `park`,
-and `spawn` takes it of `F.State(D.Later, first)`. A driver that runs a step
-on another thread asks the state to be objective: `threads` sets `Moves` to
-`function (S) { Objective(S) }`. A driver that runs every step on the thread
-that spawned the task moves no state, and asks a fact that holds of every
-type: `inline` sets it to `function (S) { Unit }`. So a task on `inline` may
-hold an `Access` among its arguments and in its state, a buffer it borrows.
-The loop of `spawn_step` captures the state at `0`, so `spawn_step` takes
-`Capturable(S)` as well, and `spawn` `Capturable(Args)` for the step's
-families.
-
-**The record of a driver.** A `Driver` is a record of these fields, over
+**The record of a driver.** A `Driver` is a record of five fields, over
 formers it chooses (section 4.7):
 
-- `Loop(inst, home)`, the state of its loop on one thread, and
-  `Shared(inst)`, what a handle points at;
-- `Later`, what it keeps of a race, and `hold` (above);
-- `Running(inst, at, Kids)`, a task it runs, and `Ticket(inst, n, want)`, a
-  request it has not answered yet;
-- `Moves`, what it asks of a task's state (above);
-- `open`, which gives a `Loop` and the address of its `Shared`, `close`,
-  which takes them back with `Right(inst, 1)`, and `turn`, one turn of the
-  loop, which gives how many tasks are left;
-- `submit`, which takes the thread's `Blocking` and a request and gives
-  `made: Result(Reply(want), (n: Nat, ticket: Ticket(inst, n, want)))`: the
-  reply, or a ticket, which `try_claim` answers later or gives back;
-- `park`, which keeps a task that waits on a ticket, with its cell, its
-  state, the `Ring` of its bell, the ticket, `moves: Moves(S)` and its step,
-  and gives a `Running`; `finish`, which keeps a task that ended inside its
-  spawn;
-- `reap`, which takes the thread's `Blocking` and gives a task that has
-  ended or gives it back, and `claim`, which takes the `Fired` of its bell
-  and gives its result; both give a `Result` of that or `Exited`;
-- `event` and `close_event`, which make a bell of the instance and end it.
-
-A field that reaches the instance takes the handle's `Right(inst, part)` at
-any part and gives it back.
+- `Loop(inst, home)`, the state of the driver on its home thread, of class
+  `1`, which never leaves that thread;
+- `Send`, the fact it asks of the state of each task it runs (below);
+- `open`, which takes the thread's `Mask` at `.Top`, its `Blocking`, the
+  `Heap` and the `Host`, gives them back and gives a `Loop`, or `.None`
+  where it cannot make one;
+- `close`, which takes the `Loop` back;
+- `block_on`, which runs a future to its end on the `Loop` (below).
 
 A `Driver` holds types, so it is a key or nothing (section 2.15), as a
 `Machine` is: a program generic in the driver takes `D: const Driver`, and
 every call through it is direct. A program that chooses its driver at run
 time writes a `match` over const instances, and the code under each branch
-is compiled for that instance.
+is compiled for that instance. `driver.Loop(D, inst, home)` is the `Loop`
+in a record of one field, which gives inference its `D`.
 
-**The loop of a driver.** A driver's loops are plain functions over `D`.
-`run` turns `D.turn` until no task is left. `spawn_step` runs a task's steps
-on the thread that spawns it: it asks `D.submit` for each request, hands the
-task to `D.park` at the first ticket and to `D.finish` where it ends, and
-fails only by `Exited`. A field of the record that loops is allowed only as a
-held name (section 2.8), as the `threads` driver's `park` holds its worker's
-loop.
+**What a driver asks of a state.** `Send(S)` is what the driver asks of the
+state of each task it runs: what the way it moves a task between threads
+needs. A driver that keeps each task on one thread, or moves it only where
+the move synchronizes, as a thread's start moves its state (section 4.2),
+asks a fact that holds of every type, `Unit`. A driver whose tasks reach
+another thread through shared memory with no such move asks
+`Objective(S)`. `block_on` decides `D.Send` of the state of its root and of
+the state of every machine a task under it spawns, at any depth: a spawn is
+answered by the driver that runs the spawner, and each machine is known
+where the call of `block_on` is checked. The four drivers of the library
+ask `Unit`, so a task on any of them may hold an `Access` among its
+arguments and in its state, a buffer it borrows.
 
-**Rights and handles.** The right to use an instance is a piece of a ghost
-state over its name (section 4.9): `Right(inst, part)`, a `Token` of
-`rights`, whose parts join by their sum and whose whole is at most `1`.
+**`block_on`.** `driver.block_on(fut, at, rt)` runs the future as the root
+task in the cell `at`, a `TaskCell` the program gives empty, and runs every
+task it spawns until the root ends. It writes the first state and the
+header, forks the root's `Host` from the caller's (section 4.2), turns the
+loop with the thread's `Blocking`, and gives back the `Loop`, the
+`Blocking`, the cell with the result at `.Init` and the frame and the
+header empty, and the `Host` with `.Spawned` and `.Joined(did)` in front,
+`did` the whole trace of the root. It is the one way in from code that is
+not async. It needs no count of the tasks left: each `Task` is a token, so
+the root cannot end while a task it spawned is not joined.
+
+**Spawning, joining, stopping.** A step spawns, joins and stops through
+requests, so each is performed by the driver, which holds the `Loop` then:
+
+- `driver.spawn(fut, at).await` gives a `Task(F, args, at)`. The library
+  writes the child's first state and its header into `at`, a `TaskCell` the
+  program gives empty, and the future ends there. The driver forks the
+  child's `Host` from the spawner's, which gets `.Spawned`, keeps it with
+  the task, erased, and runs the child where it runs tasks: never inside
+  the spawner's step.
+- `driver.join(task, bound).await` waits for the task to end. It gives
+  `.Ok` with the `Host` at `.Joined(did)` in front, the result in the cell
+  at `.Init(value)`, the frame and the header empty; or `.Error` with the
+  `Task` back and why, `.TimedOut` or `.Cancelled`. The result stays in the
+  cell, where the caller, who knows its type, reads it. A join with `until`
+  at `0` waits for nothing: it is the join of a task that has ended.
+- `driver.cancel(task).await` stops the task (above) and gives the `Task`
+  back. A timeout of a task is a join with a deadline, then `cancel`, then a
+  shielded join, which gives back what the child held.
+
+A `Task` holds no bytes: it is a token that names the machine, the
+arguments and the cell's address, so a join gives the accesses of that
+cell and no other, and a task that is never joined is LUS4001. A `Future`,
+a `Task` and a `Group` are each used once, and a cell that holds one cannot
+end, static memory included (section 4.2): so no task outlives the scope
+that holds its `Task`, with no rule of scope and no count at run time. A
+function that returns with a task running says so in its result type: it
+gives the `Task`.
+
+**Groups.** A group of `n` tasks of one machine is a cell the program
+gives, `GroupCell(F, n)`: a waiter word, two masks of `n` bits, `ended`
+and `live`, a word for where the next answer starts, and `n` seats, each a
+`TaskCell(F, args)` at any arguments. A group of 64 seats or fewer adds 32
+bytes to them. `Group(F, n, at, members)` is a token that says what each
+seat holds and keeps the accesses of the free ones.
+
+- `driver.open_group(at)` takes the empty cell and gives the `Group`;
+  `driver.close_group(group)` asks that no seat is live and gives the cell
+  back empty.
+- `driver.spawn_in(fut, group).await` takes the lowest free seat, the
+  lowest bit clear in `live`, and spawns the task there: it gives `.Ok` with
+  the seat, or `.Error` with the future back when every seat is live. The
+  program proves nothing of the seat.
+- A member that ends sets its bit in `ended`, and the driver wakes the
+  waiter if one sleeps.
+- `driver.join_next(group, bound).await` is a `.JoinNext` request: the
+  driver answers with the first ended seat from the one after the seat it
+  answered last, in the order of the seats, so a member that ended is
+  answered within `n` answers. The answer is the seat, the access to its
+  result at `.Init(value)` and the `Host` at `.Joined(did)` in front; or
+  `.None` where no seat is live. With `until` at `0` it waits for nothing.
+- `driver.release(group, seat)` takes the seat's result back at `.Uninit`,
+  once the caller has moved the value out, and frees the seat.
+- `driver.cancel_all(group).await` is a `.CancelAll` request: it stops
+  every live member. `driver.shutdown(group).await` stops them, then joins
+  and releases each, and asks that `F.Output` is of class `*`.
+
+The trace of a group is what the program did in its order: one `.Spawned`
+for each `spawn_in`, one `.Joined(did_i)` for each `join_next`, with
+`did_i` the trace of the task of seat `i`. Tasks of two machines are two
+groups, or one group of an async function that dispatches to either. What
+a group does when a member fails is the program's: "the first failure stops
+the others" is a `cancel_all` where a result is `.Error`, then
+`join_next` until `.None`.
+
+**Bells.** A bell is a word that one side waits on and another rings,
+across tasks, threads and drivers. A program allocates it as any cell and
+makes its two tokens: `Listen`, the right to wait on it, and `Ring`, the
+right to ring it, which holds the access to its cell, so the cell is whole
+again only when both come back.
 
 ```
-pub Right = function (inst: Name, part: Part) -> tracked Type { Token(rights, inst, .Some(value = part)) };
-pub Instance = type (D: Driver, inst: Name, thread: ThreadId) { pub Instance(inner: D.Loop(inst, thread)) };
-pub Handle = type (D: Driver, inst: Name, part: Part) { pub Handle(at: Ref(D.Shared(inst)), right: Right(inst, part)) };
-```
-
-`driver.open` starts that ghost state at `1`, and the instance's name is its
-name: it gives an `Instance(D, inst, thread)` and a `Handle(D, inst, 1)`.
-`share` cuts a handle's part in two halves, `part_half(part)` each, and
-`merge` joins two handles into one with `part_sum(p, q)`. `close` asks
-`Handle(D, inst, 1)`, so no instance closes while a handle to it is out.
-
-**Bells.** A task's bell is a cell of `Bell` with two tokens: `Listen`, the
-right to wait on it, and `Ring`, the right to ring it, which holds the access
-to its cell, so the cell is whole again only when both come back.
-
-```
-pub Bell = type { pub Bell(count: u64, waiter: u64) };
+pub Bell = type { pub Bell(state: u32, waiter: u64) };
 pub Listen = tracked type (ev: Ref(Bell)) { Listen };
 pub Ring = tracked type (ev: Ref(Bell)) { Ring(state: 0 Bell, access: Access(ev, state)) };
-pub Fired = 0 type (ev: Ref(Bell)) { Fired };
+pub Rung = 0 type (ev: Ref(Bell)) { Rung };
 ```
 
-`make_event` and `end_event` make the two tokens of a bell and end them. The
-task rings its bell once, where it ends, with `wake_event`; `join` waits on
-it with `wait_event`, which asks `Blocking` (section 4.2). `Fired(ev)` says
-that the bell rang; only a wait gives it, and its constructor is private.
+`make_bell` and `end_bell` make the two tokens and end them. `ring_bell`
+rings it. A thread waits on it with `wait_bell`, which asks `Blocking`
+(section 4.2), and a task with `.Notify`. `Rung(ev)` says that the bell
+rang; only a wait gives it, and its constructor is private. `state` is
+`0` before the ring, `1` after, and `2` while a waiter sleeps. A ring swaps
+it to `1`, and makes a system call only where it was `2`: where `waiter` is
+`0` a thread sleeps on the word, and the ring is a futex wake; where it is
+not, it is the address of the header of a task parked in a loop, and the
+ring pushes it on the loop's inbox with one compare and exchange, and wakes
+the loop only where the inbox was empty. A bell rings once. `wait_bell`
+and `ring_bell` are externs, written in C.
 
-**`inline`.** `inline` of `inline.lus` performs every request inside
-`submit`, on the thread that asks, so it makes no ticket: its `Ticket` is
-`NoTicket`, of no constructor, and its `park` is refuted. Its `Later` is
-`Kept`, the leaf itself, which a race keeps:
+**`inline`.** `inline` of `inline.lus` performs every request at once, on
+the thread that asks, with the blocking call of `system.lus` and the
+thread's `Blocking`; a request with a deadline waits in `poll` with it.
+Its `Loop` is a `* type` of one constructor, which has no bytes and counts
+as `1`. `block_on` calls the root's step directly. `.Spawn` runs the child
+to its end inside the perform, so the header is unused and `inline` keeps
+no list; `.Join` and `.JoinNext` are answered at once, and `.Cancel` finds
+a task that has ended. A `.Notify` on a bell that no one else can ring
+waits for ever: liveness is the program's.
 
-```
-pub Kept = type (kept: Leaf) { Kept(leaf: Leaf): Self(leaf) };
-```
+**`workers`.** `workers` of `workers.lus` runs each spawned task on a
+thread of its own. The root runs on the thread of `block_on`. `.Spawn`
+starts a thread with `threads.start`, whose function steps the child to its
+end, its first step included, and performs each of its requests with that
+thread's `Blocking`; the `Thread` lies over the header's `link`. Where no
+thread can be made, the child runs to its end on the thread that asked, as
+`start` does (section 4.2). `.Join` is `threads.join`, with the
+`Blocking` of the thread that joins. A stop wakes the stopped task's
+thread through the doorbell of its wait.
 
-Its loop state is a byte, and what a handle points at is one byte of static
-memory, the same for every instance.
+**`evented`.** `evented` of `evented.lus` runs every task on one thread
+over epoll or kqueue, chosen by `match target`, edge-triggered, through
+`poller.lus`. Its `Loop` holds the poller's descriptor, the inbox of the
+bells, the list of tasks ready to run, a heap of deadlines, and a table of
+registrations indexed by descriptor, sized at `open`, so no request
+allocates. A read, a write or an accept is called at once; where it would
+block, the task is parked on the descriptor's registration and the call
+made again when it is ready. A turn of the loop is one wait of the poller,
+whose timeout is the nearest deadline, then a run of each task made ready.
+`.Spawn` pushes the child on the ready list; a `.Join` of a task that has
+not ended parks the joiner in the header's `waiter`. A stop removes the
+parked request and replies at once.
 
-**`threads`.** `threads` of `workers.lus` gives every request asked on the
-spawning thread back as a ticket. `park` starts a thread that performs each
-request with its own `Blocking` and steps the task to its end, and `reap`
-and `claim` join that thread. A task no thread could be made for stays
-unstarted, and its `reap` stops the program.
+**`ring`.** `ring` of `ring.lus` runs every task on one thread over
+io_uring, Linux only, through `uring.lus`, which reaches the kernel with
+`syscall` and `mmap`, with no C library. Each request is a submission whose
+`user_data` is the cell's address, and one `io_uring_enter` submits a turn
+and waits. Deadlines are the same heap as in `evented`. A stop submits an
+`ASYNC_CANCEL` for the request, and the reply is built from the request's
+own completion: `-ECANCELED`, or its result where the work finished first.
+The buffer stays in the task's frame, and the task stays parked, so the
+kernel writes memory no other code reaches until the completion.
+
+**The trace of a task.** A task has a `Host` of its own (section 4.2): the
+driver forks it from the spawner's at `.Spawn`, and from the caller's in
+`block_on`, keeps it with the task, erased, and gives it to each step. So
+`done` at a step is everything the task did before it, the same on every
+driver, and a join gives `.Joined(did)` with `did` the whole trace. The
+driver's own calls, the poller's wait, the ring's submission, are in the
+driver's trace and not in a task's.
 
 **Asynchronous is not concurrent.** A call of an async function builds a
 future and runs nothing (section 2.5). Whether two tasks run at once is the
-driver's choice, never the call's: on `inline` each task runs to its end
-inside its spawn, and on `threads` a task that waits goes to a thread of its
-own. On both a race performs its first leaf and keeps the second. The same
-body runs on either, and names neither.
+driver's choice, never the body's: on `inline` each task runs to its end
+inside its spawn, on `workers` each runs on a thread of its own, and on
+`evented` and `ring` the tasks of one thread take turns at their requests.
+The same body runs on each, and names none. Two operations at once are two
+tasks.
 
 ## 5. Compilation
 
@@ -11118,9 +11229,13 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `driver.lus` | the requests a task makes and their replies, `Leaf`, `Answer`, `Request`, `Reply`, `Wake`, `Step`; the cell of a task, `TaskCell`, `NoChildren`, `CellAfter`, `StepOf`; `Machine`, `Future`, `Pending`, `Slot`, `step_child`, `start_machine`, `step_machine` (section 4.11); `Driver`, with `Instance`, `Handle`, `Task`, `open`, `close`, `share`, `merge`, `run`, `spawn`, `spawn_step`, `join`, `reap` (section 4.11) |
-| `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, with `Kept`, its `Later`, `NoTicket`, `Finished` and `perform` (section 4.11) |
-| `workers.lus` | the driver `threads`, which runs each task on a thread of its own, with `Waiting`, its ticket, and `Worker` (section 4.11) |
+| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Stopped`, `Wake`, `Step`, a function that builds each request; the frame and the cell of a task, `Frame`, `Header`, `TaskCell`, `Own`, `StepOf`, `Slot`; `Machine`, `Future`, `start_machine`, `step_machine`; `Driver`, `Loop`, `block_on`, `Task`, `spawn`, `join`, `cancel`; `GroupCell`, `Group`, `open_group`, `spawn_in`, `join_next`, `release`, `cancel_all`, `shutdown`, `close_group`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
+| `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |
+| `evented.lus` | the driver `evented`, which runs the tasks of one thread over epoll or kqueue, through `poller.lus` (section 4.11) |
+| `poller.lus` | epoll and kqueue over their C functions: `Poller`, `Interest`, `Event`, `add`, `remove`, `wait` (section 4.11) |
+| `ring.lus` | the driver `ring`, which runs the tasks of one thread over io_uring, through `uring.lus`, Linux only (section 4.11) |
+| `uring.lus` | io_uring through `syscall` and `mmap`: the setup, the three regions, `enter` and `register` (section 4.11) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
