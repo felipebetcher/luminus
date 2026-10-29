@@ -561,7 +561,7 @@ pub probe = function (done: List(Event), host: Host(done), at: Ref(u64), b: Ref(
 fn a_goal_that_does_not_mention_the_unknown_of_a_binder_is_proved_without_it() {
     let out = run(UNDER_AN_UNKNOWN_BINDER);
     assert_eq!(out.errors(), Vec::<String>::new());
-    assert_eq!(out.proved_at(8).term, "sym(Ref(u64), #14, #13, #12)");
+    assert_eq!(out.proved_at(8).term, "sym(Ref(u64), #16, #15, #14)");
 }
 
 #[test]
