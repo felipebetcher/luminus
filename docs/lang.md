@@ -7299,15 +7299,53 @@ cut by field, by range and by part, as an access is (section 4.6): a block
 of registers is one record, declared once, and the `Device` of one register
 is cut from the `Device` of the block.
 
-**What `main` holds.** Three kinds of token are in scope in `main` from its
+**`Blocking`.** `Blocking` of `effects.lus` is the right to block the
+thread: to wait on another agent, a peer, a lock holder or another thread,
+that may never act. A wait that the clock or the hardware ends, `sleep` or
+the read of a regular file, does not ask it. It is a token with no bytes:
+
+```
+pub extern Blocking: tracked Type;
+```
+
+There is one for each thread. `main` holds the first thread's from its first
+statement, beside its `Host(.Nil)` (below), and a thread that `spawn` makes
+gets its own, which `run` takes as `may` (below). A function that takes none
+waits on nobody. What waits on another asks it and gives it back:
+
+- `join` and `finish` of `threads.lus`, which wait for a thread to end;
+- `wait_event` and `join` of `driver.lus`, which wait on the bell of a task,
+  and the driver's `open`, `turn` and `run`, which wait for what the tasks it
+  runs asked (section 4.11):
+
+  ```
+  pub wait_event = function (done: List(Event), host: Host(done), may: Blocking, ev: Ref(Bell), listen: Listen(ev))
+      -> (host: Host(append(_, done)), may, listen, result: Result(Fired(ev), Stopped));
+  ```
+
+- a call of `system.lus` that may wait on a peer: `connect_tcp` and
+  `open_file` take `may: Blocking`; `read_bytes`, `write_bytes`,
+  `receive_bytes`, `send_bytes` and `accept_connection` take `may:
+  May(waits)`, which is `Blocking` only on a descriptor of mode `.Blocking`;
+  `wait_readable` and `wait_writable` take `may: Forever(milliseconds)`,
+  which is `Blocking` only for a wait with no bound (section 6).
+
+A step of a task never holds a `Blocking` of its own: the thread's is the
+driver's, and what a step may wait with is the `Block(thread)` its driver
+gives it, taken and given back at each step (section 4.11). A request is
+never on a descriptor of mode `.Blocking`, so what a task hands up the driver
+waits on with its own.
+
+**What `main` holds.** Four kinds of token are in scope in `main` from its
 first statement, with no name: the access to each cell of static memory, the
-`Device` of each declared value, and the `Mask` of the first thread,
-`Mask(invariant.first, .Top)` (section 4.8).
+`Device` of each declared value, the `Mask` of the first thread,
+`Mask(invariant.first, .Top)` (section 4.8), and the `Blocking` of the first
+thread.
 
 **What `main` may leave.** At the `}` of `main` any token at an address inside
-a cell of static memory, the `Device`s and the `Mask` of the first thread at
-`.Top` may be left in scope: the access to the cell, an access to a field or
-to a range of it, and its `Shell`. Those cells do not end, and the mask ends with the thread. Everything else that
+a cell of static memory, the `Device`s, the `Mask` of the first thread at
+`.Top` and its `Blocking` may be left in scope: the access to the cell, an access to a field or
+to a range of it, and its `Shell`. Those cells do not end, and the mask and the `Blocking` end with the thread. Everything else that
 `main` took or made is given back or used. The `Host` is given back, and any
 other token left there is the usage error of 1.1 (LUS4001).
 
@@ -10175,6 +10213,17 @@ it did in front of it. `done` is never kept in a state, so no state's type
 names a trace. The trace of a whole task is the driver's: its loop carries
 `ran` and appends what each step did, as any loop does (section 2.14).
 
+**What a step may wait with.** The thread's `Blocking` is the driver's
+(section 4.2): `open`, `turn` and `run` take it, and the driver waits with it
+on what its tasks asked. A step never holds one of its own. `StepOf` takes
+`may: Block(thread)` and gives it back, with `Block` a field of the driver's
+record: what the driver lends a step to wait with on the thread it runs it
+on. `workers` runs each task on a thread of its own and sets it to
+`function (thread) { Blocking }`, as `inline` does. A request is never on a
+descriptor of mode `.Blocking`: its leaf holds `free: Free(waits)`, which is
+`Empty` at `.Blocking`, and the driver performs it with `unblocked`, which
+gives `May(waits)` as `Unit`.
+
 **`hold`.** A step generic in `Later` cannot capture a value of it (section
 3.8). The driver gives it `hold`, a field of its record, a function that keeps a value of its
 `Later` erased behind a function of `Unit`, with the equation that it gives
@@ -10923,8 +10972,37 @@ the `errno` it left read by `last_os_error` with the `Host` it gave back.
 `number_of` and `error_of` go between a name and its number on the
 machine.
 
-A file and a socket are a `Descriptor` with an `Open(file)`: the right to
-use it, which `close_descriptor` takes. `open_file`, `connect_tcp`,
+A file and a socket are a `Descriptor` with an `Open(file, waits)`: the
+right to use it, which `close_descriptor` takes, at the mode the call that
+opened it set. `Waits` says how a read or a write of it waits: `.Never` on
+no other party, as a regular file, whose read takes the time the disk takes;
+`.Blocking` until a peer acts, the other end of a socket, a pipe or a
+terminal, which may never act; `.NonBlocking` not at all, failing with
+`.WouldBlock` where it would wait. A call on a descriptor asks, beside its
+`Open`, `May(waits)`: the `Blocking` of `effects.lus` at `.Blocking` and
+`Unit` otherwise. A wait of `milliseconds` asks `Forever(milliseconds)`:
+`Blocking` where it is `-1`, with no bound, and `Unit` where the clock ends
+it. Each comes back.
+
+```
+pub Waits = 0 type { pub Never, pub Blocking, pub NonBlocking };
+pub Open = tracked type (file: Descriptor, waits: Waits) { Open };
+pub May = function (waits: Waits) -> tracked Type {
+    match waits {
+        .Never { Unit }
+        .Blocking { Blocking }
+        .NonBlocking { Unit }
+    }
+};
+pub Forever = function (milliseconds: i32) -> tracked Type {
+    match milliseconds < 0 {
+        .Yes { Blocking }
+        .No { Unit }
+    }
+};
+```
+
+`open_file`, `connect_tcp`,
 `listen_tcp` and `accept_connection` give the two; a read, a write, a
 status and a wait take the `Open` and give it back. A buffer is a
 `Ref(Array(u8, n))` with `size: usize` and `Eq(nat(size), n)`. `read_bytes`
