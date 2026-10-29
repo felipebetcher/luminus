@@ -2366,7 +2366,20 @@ its specification.
 **May not end.** A definition **may not end** when it has an `unbounded`
 loop in it or mentions a definition that may not end. A mention is enough,
 a call is not needed: `apply(spin)` hands `spin` to someone who calls it.
-The checker works this out; nothing is written on the definition. Such a
+The checker works this out; nothing is written on the definition.
+
+A name given as a field of a constructor or a tuple is held there and runs
+nothing, as in an instance of a trait (rule 6 of 1.3): a record that holds
+a definition that may not end ends itself, and it may be a key. In an
+erased position, and in a `const`, such a record stands only as an argument
+of a type former, which reads its identity, and as the base of a projection
+of a field that ends. A projection of the field that may not end is a
+mention of that definition, and so is the record anywhere else, where what
+takes it may project it: an error there (LUS5003). Where it runs, a call
+through such a field is a call of what may not end, and a record given to a
+key of a call that runs is the instance the callee is built for.
+
+ Such a
 definition runs, and code that runs calls it freely. It is opaque to the
 checker: never unfolded, not allowed in types, never erased, so it cannot
 stand for a proof. The error for such a use names the `unbounded` loop it
@@ -7394,10 +7407,11 @@ pub extern join: function (R: Type, thread: Thread(R), may: Blocking) -> (may, r
   `halves.lus` sums both halves of its array in `main` there.
 - `start` of `threads.lus` is a definition over `spawn`: where no thread
   could be made it runs `run` on the state that came back, on the thread
-  that asked, with that thread's identity, `Host` and `Mask` at `.Top`, and
-  casts its result along `same`. It gives a `Running(R(state))`, `.Started` with
-  the handle or `.Done` with the result, and `finish` joins the one or gives
-  the other. So the work is done either way: `mutex_counter.lus`,
+  that asked, with that thread's identity, `Host`, `Mask` at `.Top` and
+  `Blocking`, and casts its result along `same`. It gives a
+  `Running(R(state))`, `.Started` with the handle or `.Done` with the result,
+  and `finish` joins the one, with the caller's `Blocking`, or gives the
+  other. So the work is done either way: `mutex_counter.lus`,
   `flag.lus` and `arc_shared.lus` go on there.
 - The thread has a `Host` and a `Mask` at `.Top` of its own (section 4.8),
   which `run` takes and gives back, but on a path that stops the program
@@ -8816,9 +8830,11 @@ of instructions, and an `.Atomic` invariant of a lower level is opened and
 closed while it is open. Another thread may hold the fact, and has no `Mask`
 that opens it.
 
-**Masks.** `Mask` and `Opened` are never stored. No
+**Masks.** `Mask`, `Opened` and `Blocking` are of the thread that holds them,
+and are never stored. No
 field of a `type`, no state given to `spawn`, no content of an invariant and
-no kept part of a `Trade` has a type that mentions one (LUS4025). They are
+no kept part of a `Trade` has a type that mentions one (LUS4025), and
+`NoMask(S)` says that `S` mentions none. They are
 binders and results of functions, and nothing else: a result gives one back.
 A type mentions one when the walk of section 3.6 meets one in it, but for
 two things it does not read: a function type, whose binders and result are
@@ -10193,6 +10209,63 @@ fact. A `Machine` holds types,
 so it is a key or nothing (section 2.15): a program generic in the machine
 takes `F: const Machine`, and `driver.step_machine` steps one in a slot.
 
+**Requests and replies.** A request is what a task waits on: one `Leaf`,
+`.Any` of two, or, after a race, `.Resume` or `.Cancel` of the leaf the
+driver kept, as its `Later`:
+
+```
+pub Request = type (Later: function (kept: 0 Leaf) -> Type) {
+    pub One(leaf: Leaf),
+    pub Any(first: Leaf, second: Leaf),
+    pub Resume(kept: 0 Leaf, rest: Later(kept)),
+    pub Cancel(kept: 0 Leaf, rest: Later(kept)),
+};
+pub Raced = type (Later: function (kept: 0 Leaf) -> Type, first: Leaf, second: Leaf) {
+    pub First(reply: Answer(first), rest: Later(second)),
+    pub Second(reply: Answer(second), rest: Later(first)),
+};
+pub Step = type (Later: function (kept: 0 Leaf) -> Type) { pub Done, pub Wait(want: Request(Later)) };
+pub Wake = type (Later: function (kept: 0 Leaf) -> Type, asked: Option(Request(Later))) {
+    pub Start(none: Eq(asked, .None)),
+    pub Replied(want: 0 Request(Later), reply: Reply(want), same: Eq(asked, .Some(value = want))),
+};
+```
+
+A `Leaf` is a read, a write or an accept of a descriptor, a sleep, the wait
+on a bell (`.Notify`), or `.Pause`. Its reply is `Answer(leaf)`, a family
+indexed by the leaf: the tokens the leaf took, given back, and a `Result` of
+its value or a `Stopped` (section 6). The reply to a request is `Reply(Later,
+want)`, a family indexed by the request: an `Answer` for one leaf, and for a
+race a `Raced(Later, first, second)`, which says which leaf came and keeps
+the other as the driver's `Later`. `one`, `any`, `resume` and `cancel` build
+the index of each constructor. A step gives a `Step(Later)`, `.Done` or
+`.Wait(want)`, and is woken with a `Wake(Later, Asks(state))`: `.Start`
+before the first step, and `.Replied` with the reply to what the task asked
+last and the equation to it, which refutes every other reply.
+
+**The cell of a task.** A task runs in a cell of `TaskCell`, fixed at the
+state it started with, `first`: its result's type is `T(first)`, and no
+field holds `first` after the first step.
+
+```
+pub TaskCell = type (S: Type, T: function (state: 0 S) -> Type, first: 0 S, C: Type = NoChildren) {
+    pub TaskCell(state: S, result: T(first), ended: Bell, children: C),
+};
+```
+
+**The type of a step.** `StepOf(Later, S, T, first, Asks, C, Kids)` is the
+type of a function of the address of the cell, `at: Ref(TaskCell(T, first,
+C))`, the state erased with its access, `cell: Access(at.state.ref,
+.Init(state))`, `filled: Filled(state)`, the empty result, `slot:
+Access(at.result.ref, .Uninit)`, `kids: Kids(at.children.ref, state)`, `got:
+Wake(Asks(state))`, the thread, `done`, `host: Host(done)` and `root`. It
+gives a `Result` of `host: Host(append(_, done))`, `next: Step(Later)`, the
+state after, `after: 0 S`, `cell: CellAfter(Asks, Kids, at, next, after)`
+and `root`, or `Exited`. `CellAfter` is, at `.Wait(want)`, the access to the
+state at `.Init(after)`, `Filled(after)`, the empty result, the equation
+`Eq(Asks(after), .Some(value = want))` and the kids; at `.Done`, the empty
+state, the result at `.Init(value)` and the empty slots of the children.
+
 **The state of a task.** A task's state is a value its cell owns, and may
 hold what is used once: a token among the arguments, or a value of class
 `1` kept across an `await`. The step moves the state out of the cell where
@@ -10271,6 +10344,91 @@ hold an `Access` among its arguments and in its state, a buffer it borrows.
 The loop of `spawn_step` captures the state at `0`, so `spawn_step` takes
 `Capturable(S)` as well, and `spawn` `Capturable(Args)` for the step's
 families.
+
+**The record of a driver.** A `Driver` is a record of these fields, over
+formers it chooses (section 4.7):
+
+- `Loop(inst, home)`, the state of its loop on one thread, and
+  `Shared(inst)`, what a handle points at;
+- `Later`, what it keeps of a race, and `hold` (above);
+- `Running(inst, at, Kids)`, a task it runs, and `Ticket(inst, n, want)`, a
+  request it has not answered yet;
+- `Moves`, what it asks of a task's state (above);
+- `open`, which gives a `Loop` and the address of its `Shared`, `close`,
+  which takes them back with `Right(inst, 1)`, and `turn`, one turn of the
+  loop, which gives how many tasks are left;
+- `submit`, which takes the thread's `Blocking` and a request and gives
+  `made: Result(Reply(want), (n: Nat, ticket: Ticket(inst, n, want)))`: the
+  reply, or a ticket, which `try_claim` answers later or gives back;
+- `park`, which keeps a task that waits on a ticket, with its cell, its
+  state, the `Ring` of its bell, the ticket, `moves: Moves(S)` and its step,
+  and gives a `Running`; `finish`, which keeps a task that ended inside its
+  spawn;
+- `reap`, which takes the thread's `Blocking` and gives a task that has
+  ended or gives it back, and `claim`, which takes the `Fired` of its bell
+  and gives its result; both give a `Result` of that or `Exited`;
+- `event` and `close_event`, which make a bell of the instance and end it.
+
+A field that reaches the instance takes the handle's `Right(inst, part)` at
+any part and gives it back.
+
+**The loop of a driver.** A driver's loops are plain functions over `D`.
+`run` turns `D.turn` until no task is left. `spawn_step` runs a task's steps
+on the thread that spawns it: it asks `D.submit` for each request, hands the
+task to `D.park` at the first ticket and to `D.finish` where it ends, and
+fails only by `Exited`. A field of the record that loops is allowed only as a
+held name (section 2.8), as the `threads` driver's `park` holds its worker's
+loop.
+
+**Rights and handles.** The right to use an instance is a piece of a ghost
+state over its name (section 4.9): `Right(inst, part)`, a `Token` of
+`rights`, whose parts join by their sum and whose whole is at most `1`.
+
+```
+pub Right = function (inst: Name, part: Part) -> tracked Type { Token(rights, inst, .Some(value = part)) };
+pub Instance = type (D: Driver, inst: Name, thread: ThreadId) { pub Instance(inner: D.Loop(inst, thread)) };
+pub Handle = type (D: Driver, inst: Name, part: Part) { pub Handle(at: Ref(D.Shared(inst)), right: Right(inst, part)) };
+```
+
+`driver.open` starts that ghost state at `1`, and the instance's name is its
+name: it gives an `Instance(D, inst, thread)` and a `Handle(D, inst, 1)`.
+`share` cuts a handle's part in two halves, `part_half(part)` each, and
+`merge` joins two handles into one with `part_sum(p, q)`. `close` asks
+`Handle(D, inst, 1)`, so no instance closes while a handle to it is out.
+
+**Bells.** A task's bell is a cell of `Bell` with two tokens: `Listen`, the
+right to wait on it, and `Ring`, the right to ring it, which holds the access
+to its cell, so the cell is whole again only when both come back.
+
+```
+pub Bell = type { pub Bell(count: u64, waiter: u64) };
+pub Listen = tracked type (ev: Ref(Bell)) { Listen };
+pub Ring = tracked type (ev: Ref(Bell)) { Ring(state: 0 Bell, access: Access(ev, state)) };
+pub Fired = 0 type (ev: Ref(Bell)) { Fired };
+```
+
+`make_event` and `end_event` make the two tokens of a bell and end them. The
+task rings its bell once, where it ends, with `wake_event`; `join` waits on
+it with `wait_event`, which asks `Blocking` (section 4.2). `Fired(ev)` says
+that the bell rang; only a wait gives it, and its constructor is private.
+
+**`inline`.** `inline` of `inline.lus` performs every request inside
+`submit`, on the thread that asks, so it makes no ticket: its `Ticket` is
+`NoTicket`, of no constructor, and its `park` is refuted. Its `Later` is
+`Kept`, the leaf itself, which a race keeps:
+
+```
+pub Kept = type (kept: Leaf) { Kept(leaf: Leaf): Self(leaf) };
+```
+
+Its loop state is a byte, and what a handle points at is one byte of static
+memory, the same for every instance.
+
+**`threads`.** `threads` of `workers.lus` gives every request asked on the
+spawning thread back as a ticket. `park` starts a thread that performs each
+request with its own `Blocking` and steps the task to its end, and `reap`
+and `claim` join that thread. A task no thread could be made for stays
+unstarted, and its `reap` stops the program.
 
 ## 5. Compilation
 
@@ -10994,6 +11152,11 @@ it. Each comes back.
 ```
 pub Waits = 0 type { pub Never, pub Blocking, pub NonBlocking };
 pub Open = tracked type (file: Descriptor, waits: Waits) { Open };
+pub Opened = type (waits: Waits) { pub Opened(file: Descriptor, open: Open(file, waits)) };
+pub Accepted = type (waits: Waits) {
+    pub Accepted(file: Descriptor, open: Open(file, waits), peer: Endpoint),
+};
+pub Stopped = type { pub Failed(error: Error), pub Cancelled };
 pub May = function (waits: Waits) -> tracked Type {
     match waits {
         .Never { Unit }
@@ -11009,9 +11172,13 @@ pub Forever = function (milliseconds: i32) -> tracked Type {
 };
 ```
 
-`open_file`, `connect_tcp`,
-`listen_tcp` and `accept_connection` give the two; a read, a write, a
-status and a wait take the `Open` and give it back. A buffer is a
+`open_file`, `connect_tcp` and `listen_tcp` give an `Opened(waits)`, the
+descriptor with its `Open` at the mode the call set, and
+`accept_connection` an `Accepted(waits)`, which holds the peer's
+`Endpoint` too. Every descriptor the library opens is of mode `.Blocking`:
+it sets no `O_NONBLOCK`. A read, a write, a status and a wait take the
+`Open` and give it back. A request of `driver.lus` that gives no value
+gives a `Stopped`, the error of the system or `.Cancelled` (section 4.11). A buffer is a
 `Ref(Array(u8, n))` with `size: usize` and `Eq(nat(size), n)`. `read_bytes`
 and `receive_bytes` take the whole access to a buffer that is `Filled`,
 and give it back at some content `after` with `Filled(after)`, the bytes
@@ -11211,7 +11378,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4022 | a value that holds tokens is opened outside its module | The request, the content it would open, and the module that sees its constructor: "the access to the buffer is inside a `Vec`, which only `vec.lus` opens". A `tracked` value that the search would open or build outside the module of its constructor is the same error (section 4.6), and so is a path to a field of a record in a cell outside that module. So is a cut or a mend by field of a `Device` there (section 4.6). The message names the token it is about: "the access to `p`", or "the `Device` of `p`" for a `Device`. |
 | LUS4023 | tokens differ where paths meet | The token, and the two paths with what each leaves: the branches of a `match`, or a `self` of a loop against its entry, or an exit against its entry for a captured token that the value of the loop does not take. "Carry it as a state" for a token that a loop changes, and for a local with no address from outside that its body rebinds. "Give it in the value of the branch" for a content that names what only a branch has (sections 2.6 and 2.14). |
 | LUS4024 | more than one instruction while an atomic invariant is open | The statement, and where the `Opened` that is still held there was given: the `open` of the `.Atomic` or the `.Sequential` invariant, or the binder of an `Opened` that came in as a parameter. The statement is a second atomic instruction, a call that runs, a read or a write of a cell, the frame of a local cell, a `match` on a value in the program, or a loop. The count is one for every such `Opened` held, and a tracked call that takes one and gives one keeps it. A call that runs and takes or gives such an `Opened` is refused where it stands, and a function that runs with one among its binders or in its result where it is declared: at the binder, or at the function. An `Opened` whose kind is not forced follows the rule. A call of a tracked or an erased function, a constructor, `prophecy.resolve`, a statement on an erased or a tracked value, a binding with a pattern that one constructor fits, a list literal, `x.ref` of a local and the address of a field are not refused. A machine operation in an argument of the instruction is a call that runs (section 4.8). |
-| LUS4025 | a mask or an open invariant is stored | The type of a field of a `type` that mentions a `Mask` or an `Opened`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
+| LUS4025 | a mask, an open invariant or a `Blocking` is stored | The type of a field of a `type` that mentions a `Mask`, an `Opened` or a `Blocking`. A hole of `NoMask(S)` that fails, as the one `spawn` owes of its state, `invariant.create` of its content and `trade.make` of its kept part: the type and where the one it mentions stands in it. A function type and the `Give` and the `Get` of a `Trade` mention none (section 4.8). |
 | LUS4026 | an order that its instruction does not admit | The instruction, the order the call gives, and the orders the instruction admits (section 4.10): a load or the `failure` of a compare and exchange at `.Release` or `.AcquireRelease`, a store at `.Acquire` or `.AcquireRelease`, a fence at `.Relaxed`. An order that is a key of the function the call stands in is judged where that function is called. |
 | LUS4028 | a lambda captures a fact that is not objective | The variable, where the lambda or the local function mentions it, whether `Objective` says no of its type or does not decide it, and the part of the type that is not objective, with the field it stands in. A captured variable whose type `Objective` refutes or does not decide, of any class, is an `In`, an `Acquires`, a `Releases`, or a type that holds one in a field: the lambda takes the fact as a binder, and its caller gives it. Where the type is a type variable of any sort, an application of a variable or a call that does not reduce, the fact `Objective(P)` in scope allows the capture (sections 2.5 and 3.8). |
 | LUS4029 | an instruction that a sequential invariant does not admit | The instruction, and where the `Opened` of the `.Sequential(cells)` invariant that is held there was given. The instruction is one that takes an order, "an instruction over a `Cell`", a `fence`, or an instruction over a sequential cell whose address is not one of `cells`: "`other` is not one of the cells of the invariant". Under such an `Opened` the one instruction is `seq_load`, `seq_store`, `seq_compare_exchange` or `seq_rmw` at an address that `cells` lists (section 4.8). |
