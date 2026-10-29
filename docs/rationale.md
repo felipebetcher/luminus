@@ -17,6 +17,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`layout`, the order of bytes, LLVM's `load`, `store`, `memcpy` and `freeze`, and IEEE-754 are trusted.** A value in a cell is its bytes (2.10), and what those bytes are is not in the source: it is what the target and LLVM say. The layouts are one primitive, `layout(T)`, and not a table each pass reads in its own way: the checker computes it, and the backend checks it against its own layouts at every build (5). `rep`, a value seen through it, is its value half, and `held` the one fact of 2.10 no term proves: that a value in hand is filled. Rejected: a table of layouts that each pass reads in its own way, which disagreed (2.10).
 
+**The checker proves safety, and no liveness.** The model is Iris over iRC11, a logic of what never goes wrong; liveness there needs a fair refinement of its own (Trillium, Fairis), which is separate work and erases to nothing a program runs. So what a program may wait for ever on is in its signature, `Blocking` and `unbounded`, and nothing claims it will not. Rejected: liveness of servers, deadlock freedom and the delivery of a cancel as theorems, each of which asks a model of the scheduler and of the world.
+
 ## 1. Core theory
 
 ### 1.1 Classes
@@ -320,6 +322,12 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A loop around an `await` is written again at the top of the branch that resumes.** The resumed turn is the loop's first, and the loop's states start from what the state kept. The turn binds no name a later turn binds again, and its `self` owes the measure as any turn does, proved from the kept facts. Rejected: writing the loop again inside the resumed turn, which binds again names that turn already has; `unbounded` on the loops the step writes, which makes the step, and the `Machine` that names it, a definition that may not end, which no type may mention (2.8).
 
 **A value of the driver's `Later` is not kept in the program.** Its layout is the driver's, and the body names no driver. A state keeps one only erased, behind the driver's `hold`. Rejected: a state over a fixed `Later`, since the body names no driver.
+
+**A call of an async function builds a future and runs nothing.** Then spawning it, awaiting it and racing it are each a function of the library that takes the future, and a reader sees which at the call. Rejected: a call that runs the function to its end, which needs a form after the call for each of the others, `.spawn(` and `.seat(`, a syntax that grows with the library.
+
+**An async function is marked, and stops only at an `.await`.** The mark is what a reader sees in a signature, and the `.await` is where the code stops, so the call site says where control leaves the body. Rejected: the colour found from a mention of `await` in the body, as C++20 coroutines, where a signature says nothing; a suspension token passed like the `Host`, under which a call does not show whether it stops; effect handlers, whose `perform` stops the body at a call that shows nothing, and whose handler is a runtime object; fibers and a stack switched under a call, where a stack is memory of the runtime with no bound the program states, and C cannot call back into the program to switch it (LUS6011).
+
+**An async function does not await itself.** Its child would live in a slot of its own cell, a cell that holds itself, of no size; and the checker refuses what it cannot lay out, never boxing it, as an allocation the program did not write would be a hidden call. A cycle of async functions is the same cell, and it needs a forward declaration, which an async function does not have. Rejected: a boxed frame per level, as Rust's `Box::pin` and Kotlin's allocation per call give.
 
 ### 2.6 `match`
 
@@ -638,6 +646,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A tuple or a constructor of values in hand is in hand.** Each of its parts is a value the program holds, so every cell of every array in it is full, as it is of each part. Without the rule, what is in hand depended on where the checker unfolded a call: `largest_later(args)` given to `spawn` was a call given values and in hand, and the same call bound to a name first was its value, a tuple of the same arguments, and not. Rejected: keeping the call in the content of the cell of a binding, which rests on where the checker unfolds and refuses the same value wherever else it is unfolded.
 
 **The number of a range is its array's and its offset, at any offset.** `address_offset` is the arithmetic of offsets on numbers, which is what the laws of addresses in `memory.lus` say they are, and the model proves it from `addr_shift`. An arena needs it twice: a cell at the front of aligned words is aligned, and two parts of one right are of one slot, since two slots at two places have two numbers. It erases to nothing. Rejected: the law at offset 0 alone, which aligns a cell and cannot tell two cells apart; a compare when the program runs at every `alloc`, the new number above the last, a branch that never fails for a fact the model already holds; an allocator with no `join`, which the record asks for; cells of exactly `size(T)` bytes, which need no law only where every cell has alignment 1.
+
+**A cell is passed as its address, its content and its access, written apart.** A function that reads a cell names the content in its result, and one that writes it states the content after; both need the binders by name. Rejected: a short form `x: own T` or `x: ref T` standing for the address, the content and the access. Counted over `std/` and `examples/`, it covered 62 of the 174 accesses in code, and asked five rules: a reserved word, an expansion, `x.deref` in an erased position, a bare entry in a nested tuple, and a `Frozen` rule for a bare `ref x`. A sugar is one rule more for every reader, and this one bought one access in three.
 
 ### 2.11 Literals
 
@@ -1245,6 +1255,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Blocking the thread is a right, and a step of a task has none.** A call that waits on another agent may never return, and a thread that never returns holds whatever it holds for ever, so the program says where that can happen: a function that takes no `Blocking` waits on nobody. There is one for each thread, as there is one `Mask`, so `main` holds the first thread's and a thread `spawn` makes holds its own. A step of a task runs on a thread the driver chose and may share, and a task that blocked it would stop every other task on it, so the right is the driver's: the driver waits with it on what the tasks asked, and a step takes none. A step that would wait hands up a request, and a request is never on a descriptor that may block on a peer, so what a task hands up the driver waits on with its own. The mode of a descriptor is on its `Open`, so a call asks `May(waits)`, the right only where it may wait, and a wait asks `Forever(milliseconds)`, the right only where it has no bound. Rejected: a `Host` that may block anywhere, under which no function says it waits on nobody and a task can stop the loop that runs it; lending `Blocking` to a step, as `workers` and `inline` did, where on `inline` a task that blocked stopped the loop that runs every other task of the instance; lending `Unit`, which is of class `0` where the driver is known and a token where it is not, so generic and concrete code held the step's binder differently; lending a token that no call asks, which fills a binder that grants nothing, the sign that the binder should not be there; the right asked of every read and write, which a regular file, whose read the disk ends, does not need.
 
+**`lock` of `mutex.lus` asks `Blocking`.** It waits on the thread that holds the mutex, which may never unlock: a wait on a lock holder, which the right is for. The compare and exchange spins, and asking the right says what the spin may cost: a function that takes none waits on nobody, and a `lock` that took none would make that false. Rejected: a spin as no wait, which holds only while the holder runs.
+
+**A wait the clock or the hardware ends is latency, and latency is a driver's policy.** A `sleep`, the read of a regular file and a wait with a bound end without another agent, so none asks `Blocking`, and a driver decides where it performs them: on a thread of its own, as nginx sends the disk to a pool, or on the loop. Rejected: latency as a type error, which no rule can measure and which a driver, not the language, trades against cost.
+
 ### 4.3 Copyable data
 
 **A value is copyable when its type is `*`.** `T: * Type` says it once. Rejected: `Copy(T)` passed by hand (1.1).
@@ -1589,6 +1603,14 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **`Pending` is a token with no bytes.** A future that nothing awaits ran nothing, and a program that drops one has lost work it meant to do: the usage of a token says so, with no rule of its own. Rejected: a lint for an unused future, which a model reads as a warning to skip.
 
+**Asynchronous is not concurrent.** A body says what it waits on and in what order; whether two tasks run at once is the driver's, which knows the threads. So one body runs on `inline`, one task at a time, and on `threads`, each on a thread, unchanged. Zig's `std.Io` draws the same line between `async` and `concurrent`. Rejected: a call that says it runs at once, which a driver with one thread cannot keep.
+
+**A driver is a key, never a value.** Its fields take `Type` binders, so a value of it is LUS2018 (2.15), and every call through a driver is direct and may be inlined. A program that chooses late writes a `match` over const instances, and each branch is compiled for its instance. Rejected: a table of functions chosen at run time, Zig's `Io` value, which costs an indirect call for every operation and stops inlining across it.
+
+**Cancel is a request, not a drop.** A stopped task holds tokens, the buffer of a read, a descriptor, an access, and a drop would lose them. So `.Cancel` is a request the driver answers `.Cancelled`, with the tokens of the leaf back as they came, and the task unwinds by its own code. Rejected: cancel by dropping the future, Rust's, under which a future dropped at an `.await` loses what it held there.
+
+**The record is a `Driver`.** It is Tokio's word for the part that waits on the system and wakes the tasks; here the same record also runs their steps. Rejected: `Runtime`, which reads as a runtime of the language, which there is none of; `Executor`, `Scheduler`, `Reactor` and `Loop`, each one part of what it does; `Io`, Zig's, which names the operations and not what performs them.
+
 ## 5. Compilation
 
 **Erasure is sound by two known arguments, and both rest on the externs.** A function over an erased argument is constant in it, the non-interference theorem of Theocharis and Brady, which covers rules 1 to 4 of 1.3. Rule 5 is the singleton elimination of Coq's extraction: the one constructor that fits is the only value there can be, so the `match` has nothing to look at, and with none the code is unreachable. Both need the erased context to be consistent, so the types of the externs have to be true of the machine, all together (2.2).
@@ -1638,6 +1660,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A top-level value is its value form, and a mention of it is an immediate.** Rejected: a function with no arguments called at every mention, folded by an optimizer the language does not promise.
 
 **What defines a symbol is given to the command, not written in the source.** Which library holds a function is a fact of the system the program is built on: glibc keeps the mathematics in `libm` and macOS keeps it in `libSystem`, and the sockets of illumos are in `libsocket`. So the source says what a symbol is, and the command says where to find it: `-l`, `-L`, and the C files, objects and static libraries to link, in order, since a static library resolves only what came before it. Rust has both: `#[link(name)]` on an extern block, because a crate carries its libraries to whoever builds it, and `-l` and `-L`, which override it; Zig names the library on the extern, `extern "m"`. Luminus has no package that travels yet, and the C library of both targets needs no flag. Rejected: a `link "name"` written beside the externs, which would name a library per target in source the checker reads the same on every target; frameworks of macOS, which no function the system obliges needs.
+
+**No C header is read.** A header is C's statement of a prototype, and reading one would make the header, not a checked declaration, the trust boundary; its macros and its types would enter the program unseen. So each C function and type is an `extern` the source writes. Rejected: importing headers, as Zig's `@cImport` and Rust's bindgen do.
 
 **A C symbol has one type, LUS6006.** The linker binds one name to one prototype, and two are a call with the wrong arguments somewhere, which C leaves undefined. A generic `extern` at two layouts is the same fact; an erased or a tracked function is no symbol. A function written with `...` has one prototype too, what stands before `...` and its result; what a call passes after it is no part of it, so declarations of one shape each agree there and may differ after.
 
@@ -1738,6 +1762,10 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A variable of the environment comes `Frozen`.** Nothing the library declares writes the environment, so its strings are not written while the program runs, and a value reads as a literal does. Rejected: a part of an access, which would need an owner to give it back to; a copy, an allocation the program did not ask for.
 
 **Library names say what the thing is, in the words of C, Rust, Lean or Verus where they have one.** `Ref`, `Content`, `.Uninit`, `Region`, `Host` (2.10, 4.2). The names of Lean, Coq, Agda and Rust stay as they are: `Eq`, `Refl`, `Acc`, `Dec`, `Option`, `Vec`. Rejected: `Loc`, `PointsTo`, `Arr` and `Mem`, the first names: `PointsTo` is the name of a relation, and `Arr` read as the array itself.
+
+**The mode of a descriptor is on its `Open`, not on the `Descriptor`.** `fcntl` changes the mode of a descriptor that a copied `Descriptor` names too: the token is the one thing held once, so the mode it carries is current. Rejected: `Descriptor(mode)`, whose copies keep a mode that is no longer true, and which breaks the constructor `.Descriptor(number)` every call writes.
+
+**The library formats in the language.** `printf` is variadic over a format string the checker does not read, so what it reads from its arguments is unchecked. A number is written as text by a function of the language. Rejected: declaring `printf`, or any C function that formats.
 
 ## 8. Errors
 

@@ -9,7 +9,8 @@
 // guard, and `unlock` takes both. Between the two the thread holds the `P` as
 // its own.
 //
-//   mutex.lock(flag, shared = m);         // the P and the guard are in scope
+//   mutex.lock(flag, shared = m);         // the P and the guard are in scope;
+//                                         // it asks the thread's Blocking
 //   ...
 //   mutex.unlock(flag, shared = m);       // both go
 //
@@ -33,6 +34,7 @@
 ghost = std.ghost;
 (Name) = std.ghost;
 (Ref, Access) = std.memory;
+(Blocking) = std.effects;
 invariant = std.invariant;
 (ThreadId, Bound, Below, Mask, Invariant, Stake) = std.invariant;
 atomic = std.atomic;
@@ -260,7 +262,9 @@ settle = tracked function (
 };
 
 // Takes the mutex, for a ticket. It gives what the mutex protects, and the
-// guard. It comes back only with the mutex: the loop has no bound.
+// guard. It comes back only with the mutex: the loop has no bound. It waits on
+// the thread that holds the mutex, which may never unlock, so it asks the
+// Blocking of its thread and gives it back (lang.md 4.2).
 pub lock = function (
     P: tracked Type,
     flag: Ref(u64),
@@ -277,7 +281,8 @@ pub lock = function (
     seen: Seen(flag, id, _),
     ticket: Tickets(book, tickets, 1),
     mask: Mask(thread, bound),
-) -> (inner: P, guard: Guard(flag, id), stake, seen, mask) {
+    may: Blocking,
+) -> (inner: P, guard: Guard(flag, id), stake, seen, mask, may) {
     // The exchange reads at .Acquire and does not release: its write
     // publishes nothing.
     atomic.in_none();
