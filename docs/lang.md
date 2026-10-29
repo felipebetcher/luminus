@@ -10504,9 +10504,10 @@ pub Stopped = type { pub Failed(error: Error), pub Cancelled, pub TimedOut };
 A request is never on a descriptor of mode `.Blocking`: its operation holds
 `free: Free(waits)`, which is `Empty` at `.Blocking`, and the driver
 performs it with `unblocked`, which gives `May(waits)` as `Unit`. A
-function of `driver.lus` builds each request with the equation to it, as
-`sleep_until(until)` does, and the reply names what was asked (section
-2.6).
+function of `driver.lus` builds a request with the equation to it,
+`sleep_until`, `yield_now`, `notify`, `accept`, `connect` and `ready`, and
+the reply names what was asked (section 2.6). A read and a write are
+written in place, `.Request(op = .Read(...), bound)`.
 
 **Cancel safety.** One rule holds on every driver: every request gets
 exactly one reply, the reply is built only once the system no longer
@@ -11411,7 +11412,7 @@ the compiler's.
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`, and `address_offset`, the law of their numbers; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Alloc`; the trait `Allocator` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, with `HeapState`, `HeapAlloc` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Str`, `Event`, `Host`, whose index is the trace, `puts`, `fork_host`, `join_host`, `Aside`, `set_aside`, `take_back`, `put_back`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `descriptor_number`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
-| `io.lus` | async functions over the requests of `driver.lus`: `read_exact` and `write_all`, which return their progress (below) |
+| `io.lus` | async functions over the requests of `driver.lus`: `read_exact`, `write_all` and `read_line`, which return their progress, and `Short`, why a loop ended before its count (below) |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
@@ -11643,12 +11644,26 @@ with the same `until` waits for the rest. A deadline becomes the two fields
 of a `timespec` only at the call of the system, by a division by a
 constant.
 
-**`io.lus`.** `read_exact` reads until a buffer is full and `write_all`
-writes until every byte is sent, each a loop of requests under one bound.
-Each returns its progress beside its `Result`, the count done, the buffer
-and its access and the `Open`, in every outcome: a stop or a deadline in
-the middle leaves the count that went, so no byte is lost and the caller
-goes on from there.
+**`io.lus`.** `read_exact` reads until a buffer is full, `write_all`
+writes until the first `count` bytes are sent, and `read_line` reads until
+a `delimiter`, each a loop of requests under one bound. Each returns its
+progress beside its `Result`, the count done, the buffer and its access and
+the `Open`, in every outcome: a stop or a deadline in the middle leaves the
+count that went, so no byte is lost and the caller goes on from there. A
+loop ends with `.Ok`, or with a `Short`:
+
+```
+pub Short = type { pub Closed, pub Full, pub Stopped(why: Stopped) };
+```
+
+`.Closed` is a call that moved no byte of a count that is not zero, the
+end of the stream or a write of none; `.Full` a buffer full with no
+delimiter; `.Stopped` a request that was stopped or reached its deadline.
+`read_line` starts from the `held` bytes a read before left in the buffer,
+scans only the new ones, and leaves the bytes after the line in the buffer,
+up to the count it gives, for the next. Each turn of the loops moves the
+count up or leaves, so they end by a measure the checker finds (section
+2.14), and a caller awaits them.
 
 `environment_variable` gives a `Variable` whose value is `Frozen`, read as
 a literal is (section 4.6). A send to a socket whose peer is gone is
