@@ -9,6 +9,12 @@ again = async function (n: u64) -> u64 {
     self(n = 0).await   //~ ERROR LUS2043
 };
 
+// So in a statement as at the end of the body.
+again_bound = async function (n: u64) -> u64 {
+    x = self(n = 0).await;   //~ ERROR LUS2043
+    x
+};
+
 ping: async function (n: u64) -> u64;   //~ ERROR LUS0005
 
 pong = async function (n: u64) -> u64 {

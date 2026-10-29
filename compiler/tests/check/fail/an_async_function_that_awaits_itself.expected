@@ -1,29 +1,36 @@
-error[LUS2043]: an `await` where no async body stops: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+error[LUS2043]: an `await` where no async body stops: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
  --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:9:5
   |
 9 |     self(n = 0).await   //~ ERROR LUS2043
   |     ^^^^^^^^^^^^^^^^^
-  = place: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+  = reason: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
+
+error[LUS2043]: an `await` where no async body stops: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
+  --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:14:9
+   |
+14 |     x = self(n = 0).await;   //~ ERROR LUS2043
+   |         ^^^^^^^^^^^^^^^^^
+   = reason: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
 
 error[LUS0005]: a statement that is not allowed here: an async function stands as the value of a definition of the top level
-  --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:12:7
+  --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:18:7
    |
-12 | ping: async function (n: u64) -> u64;   //~ ERROR LUS0005
+18 | ping: async function (n: u64) -> u64;   //~ ERROR LUS0005
    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error[LUS2043]: an `await` where no async body stops: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
-  --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:15:5
+error[LUS2043]: an `await` where no async body stops: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
+  --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:21:5
    |
-15 |     ping(n = n).await   //~ ERROR LUS2043
+21 |     ping(n = n).await   //~ ERROR LUS2043
    |     ^^^^^^^^^^^^^^^^^
-   = place: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+   = reason: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
 
-error[LUS2043]: an `await` where no async body stops: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
-  --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:19:5
+error[LUS2043]: an `await` where no async body stops: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
+  --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:25:5
    |
-19 |     pong(n = n).await   //~ ERROR LUS2043
+25 |     pong(n = n).await   //~ ERROR LUS2043
    |     ^^^^^^^^^^^^^^^^^
-   = place: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+   = reason: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
 not checked: case.main.again#Args (mentions again#plain)
 not checked: case.main.again#Frame (mentions again#plain)
 not checked: case.main.again#Held (mentions again#plain)
@@ -37,6 +44,19 @@ not checked: case.main.again#begin (mentions again#plain)
 not checked: case.main.again#step (mentions again#plain)
 not checked: case.main.again (mentions again#plain)
 not checked: case.main.again#future (mentions again#plain)
+not checked: case.main.again_bound#Args (mentions again_bound#plain)
+not checked: case.main.again_bound#Frame (mentions again_bound#plain)
+not checked: case.main.again_bound#Held (mentions again_bound#plain)
+not checked: case.main.again_bound#State (mentions again_bound#plain)
+not checked: case.main.again_bound#Output (mentions again_bound#plain)
+not checked: case.main.again_bound#Children (mentions again_bound#plain)
+not checked: case.main.again_bound#Kids (mentions again_bound#plain)
+not checked: case.main.again_bound#Asks (mentions again_bound#plain)
+not checked: case.main.again_bound#start (mentions again_bound#plain)
+not checked: case.main.again_bound#begin (mentions again_bound#plain)
+not checked: case.main.again_bound#step (mentions again_bound#plain)
+not checked: case.main.again_bound (mentions again_bound#plain)
+not checked: case.main.again_bound#future (mentions again_bound#plain)
 not checked: case.main.pong#Args (mentions pong#plain)
 not checked: case.main.pong#Frame (mentions pong#plain)
 not checked: case.main.pong#Held (mentions pong#plain)
@@ -63,4 +83,4 @@ not checked: case.main.ping#begin (mentions ping#plain)
 not checked: case.main.ping#step (mentions ping#plain)
 not checked: case.main.ping (mentions ping#plain)
 not checked: case.main.ping#future (mentions ping#plain)
-4 errors
+5 errors

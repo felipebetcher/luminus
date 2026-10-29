@@ -1650,6 +1650,18 @@ fn build_plain<'s>(
             "an async function stops at 256 `await`s at most",
         ));
     }
+    // An async function does not await itself, directly or through
+    // another: checked first, wherever the `await` stands.
+    if let Some(at) = awaits_itself(src, function, body) {
+        return Err(ElabError::of(
+            Diagnostic::new(
+                codes::AWAIT_WHERE_NO_STATE_STANDS,
+                ctx.expr_loc(at),
+                SELF_AWAIT,
+            )
+            .with_data("reason", Data::str(SELF_AWAIT)),
+        ));
+    }
     // Every `await` stands where a state can: checked once, here.
     if let Some(at) = misplaced_await(src, body) {
         return Err(misplaced(ctx, at));
@@ -1795,6 +1807,100 @@ fn perform_type(tree: &mut Gen) -> ExprId {
     fields.push(tree.binder("reply", reply));
     let result = tree.tuple_type(&fields);
     tree.function(&params, Some(result), None)
+}
+
+/// What LUS2043 says of an async function that awaits itself (`lang.md`
+/// 2.5).
+const SELF_AWAIT: &str = "an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell";
+
+/// The first `await` of the body of the async function `function` on a
+/// call of itself: of `self`, or of a definition of the module whose async
+/// body awaits, in turn, a call that comes back to this one.
+///
+/// # Cost
+///
+/// One walk of the body for its `await`s, and one walk of the body of each
+/// async definition of the module that a call reaches, each at most once:
+/// linear in the async bodies of the module.
+///
+/// # Called by
+///
+/// [`build_plain`].
+fn awaits_itself(src: &Ast, function: ExprId, body: ExprId) -> Option<ExprId> {
+    let me = src
+        .stmt_list(src.top)
+        .iter()
+        .find_map(|stmt| match *src.stmt(*stmt) {
+            Stmt::Def {
+                name,
+                value: Some(value),
+                ..
+            } if value == function => Some(name.sym),
+            _ => None,
+        })?;
+    let mut seen = BTreeSet::new();
+    awaits_of(src, body).into_iter().find(|node| {
+        awaited_callee(src, *node).is_some_and(|callee| reaches(src, callee, me, &mut seen))
+    })
+}
+
+/// The callee of an `await` on a call: `None` for `self`, which is the
+/// function itself, and the name it calls otherwise.
+fn awaited_callee(src: &Ast, node: ExprId) -> Option<Option<Symbol>> {
+    let Expr::Await(inner) = *src.expr(node) else {
+        return None;
+    };
+    let Expr::Call { head, .. } = *src.expr(inner) else {
+        return None;
+    };
+    match *src.expr(head) {
+        Expr::SelfFn => Some(None),
+        Expr::Name(name) => Some(Some(name.sym)),
+        _ => None,
+    }
+}
+
+/// Whether a call of `callee`, from the body of `me`, comes back to `me`:
+/// it is `self` or `me`, or the async body of `callee` awaits a call that
+/// does. `seen` holds the definitions read already.
+fn reaches(src: &Ast, callee: Option<Symbol>, me: Symbol, seen: &mut BTreeSet<Symbol>) -> bool {
+    let Some(callee) = callee else {
+        return true;
+    };
+    if callee == me {
+        return true;
+    }
+    if !seen.insert(callee) {
+        return false;
+    }
+    let body = src
+        .stmt_list(src.top)
+        .iter()
+        .find_map(|stmt| match *src.stmt(*stmt) {
+            Stmt::Def {
+                name,
+                value: Some(value),
+                ..
+            } if name.sym == callee => match *src.expr(value) {
+                Expr::Async(inner) => match *src.expr(inner) {
+                    Expr::Function(id) => src.function(id).and_then(|data| data.body),
+                    _ => None,
+                },
+                _ => None,
+            },
+            _ => None,
+        });
+    let Some(body) = body else {
+        return false;
+    };
+    awaits_of(src, body)
+        .into_iter()
+        .any(|node| match awaited_callee(src, node) {
+            // `self` there is that function, which was read already.
+            Some(None) => false,
+            Some(Some(next)) => reaches(src, Some(next), me, seen),
+            None => false,
+        })
 }
 
 /// LUS2043 for an `await` where no state of the machine can stand.
