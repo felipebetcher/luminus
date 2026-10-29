@@ -2446,9 +2446,6 @@ struct Resumed<'r> {
     got: Symbol,
     /// The next `t#i` free.
     next: usize,
-    /// Of the proofs `from#` hands on from turn to turn, the type the loop
-    /// declares: the first turn decides each at it.
-    proofs: BTreeMap<Symbol, ExprId>,
 }
 
 /// The fields of the state of the `await` numbered `at` that its
@@ -3584,7 +3581,7 @@ impl Lowering<'_, '_, '_, '_> {
         let mut found = false;
         for seen in self.seen.values() {
             for local in seen.locals.values().filter(|local| local.sym == Some(sym)) {
-                if !(local.token || local.zero) {
+                if !(local.token || local.zero || local.held == Held::Erased) {
                     return false;
                 }
                 found = true;
@@ -4176,7 +4173,6 @@ impl Lowering<'_, '_, '_, '_> {
                     binders,
                     got: self.tree.sym("got#"),
                     next: 0,
-                    proofs: BTreeMap::new(),
                 };
                 self.resumed_in_loop(at, &mut resumed, count - 1)?
             }
@@ -4341,6 +4337,9 @@ impl Lowering<'_, '_, '_, '_> {
         // or a call: nothing holds them where the loop is written again, and
         // the `self` that ends the turn gives them back (`lang.md` 2.5).
         let mut moved: Vec<(Symbol, ExprId)> = Vec::new();
+        // The proofs among them, the type the loop declares and the field
+        // that keeps each: `from#` gives the first turn each at that type.
+        let mut proofs: Vec<(Symbol, ExprId, Symbol)> = Vec::new();
         for state in &states {
             let given = is_given(self.tree, state.name.sym);
             if given || restarts.contains(&state.name.sym) {
@@ -4405,7 +4404,13 @@ impl Lowering<'_, '_, '_, '_> {
             {
                 let ty = self.copy_expr(written)?;
                 moved.push((state.name.sym, ty));
-                resumed.proofs.insert(state.name.sym, written);
+                let ty = self.copy_expr(written)?;
+                let from = resumed
+                    .binders
+                    .get(&field.level)
+                    .copied()
+                    .ok_or(CoreError::BadId)?;
+                proofs.push((state.name.sym, ty, from));
                 continue;
             }
             copied.push(LoopState {
@@ -4461,6 +4466,11 @@ impl Lowering<'_, '_, '_, '_> {
             let value = self.tree.name_of(from);
             entries.push((field.field, ty, value));
             once.push(field.level);
+        }
+        let carried_proofs = proofs.len();
+        for (sym, ty, from) in &proofs {
+            let value = self.tree.name_of(*from);
+            entries.push((*sym, *ty, value));
         }
         let eqs = equations.len();
         entries.extend(equations);
@@ -4538,22 +4548,16 @@ impl Lowering<'_, '_, '_, '_> {
         let value_sym = self.tree.sym(first_field);
         let some = self.tree.pat_ctor(first_ctor, &[(value_sym, tuple)]);
         let mut first = Vec::new();
-        // A proof the loops hand on is decided at the type the loop declares,
-        // before the equations of the states are matched: from the field
-        // that keeps it and those equations, as facts (`lang.md` 3.1).
-        if level == 0 {
-            let proofs: Vec<(Symbol, ExprId)> =
-                resumed.proofs.iter().map(|(sym, ty)| (*sym, *ty)).collect();
-            for (sym, written) in proofs {
-                let ty = self.copy_expr(written)?;
-                let pat = self.tree.pat_name(sym);
-                let hole = self.tree.expr(Expr::Hole);
-                first.push(self.tree.let_stmt(pat, Some(ty), hole, None));
-            }
-        }
         for name in names.iter().skip(names.len() - eqs) {
             let text = self.text(*name).to_string();
             first.push(self.refl(&text));
+        }
+        // Each proof `from#` gave, by the name of its state.
+        let start = names.len() - eqs - carried_proofs;
+        for ((sym, _, _), name) in proofs.iter().zip(names.iter().skip(start)) {
+            let pat = self.tree.pat_name(*sym);
+            let value = self.tree.name_of(*name);
+            first.push(self.tree.let_stmt(pat, None, value, None));
         }
         resumed.got = names.first().copied().ok_or(CoreError::BadId)?;
         for (level, name) in once.iter().zip(names.iter().skip(1)) {
