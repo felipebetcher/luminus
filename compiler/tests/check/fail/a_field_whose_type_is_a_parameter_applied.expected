@@ -1,0 +1,9 @@
+error[LUS2019]: a class argument does not fit: `Box(lin, 0)` is of class `tracked`, and a type of `1 Type` stands here
+  --> compiler/tests/check/fail/a_field_whose_type_is_a_parameter_applied/main.lus:30:51
+   |
+30 |     .Some(value = (at = cell)) = memory.alloc(T = Box(lin, 0)).made else {   //~ ERROR LUS2019
+   |                                                   ^^^^^^^^^^^
+   = argument: Box(lin, 0)
+   = class: tracked
+   = wanted: 1
+1 error

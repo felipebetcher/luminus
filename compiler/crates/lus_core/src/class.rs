@@ -55,6 +55,13 @@
 //! the signature knowing, an unknown of the elaborator, a global waiting
 //! for its body or a name the checker knows that is not set yet, is not
 //! kept.
+//!
+//! A field whose type is a parameter applied, projected or taken apart, as
+//! `D.Running(at)` is, waits on the parameter itself and not on its class:
+//! it is a type only once the parameter is given. The class of an applied
+//! type is computed after substitution (rule 2 of `lang.md` 1.3), so such a
+//! field is kept in the formula as [`ClassFormula::Field`] and read at each
+//! instance, with the arguments in place of the parameters.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -169,6 +176,16 @@ pub enum ClassFormula {
     /// `0`, and the class of the inner formula otherwise: the class of `[T; n]`
     /// (`lang.md` 2.10), which holds nothing when `n` is `0`.
     NonEmpty(u32, Box<ClassFormula>),
+    /// The class of the field at `place`, from zero, of the constructor
+    /// `ctor`, read at the arguments: its type waits on a parameter itself,
+    /// as `D.Running(at)` does, and is a type only once the parameter is
+    /// given (rule 2 of `lang.md` 1.3).
+    Field {
+        /// The constructor.
+        ctor: CtorId,
+        /// The place of the field among its fields.
+        place: u32,
+    },
 }
 
 /// Whether a type of class `class` is a member of a sort of class `sort`
@@ -272,7 +289,9 @@ fn no_local(_: Lvl) -> Option<Value> {
 /// binder's type once when the result does not settle the class. A tuple type
 /// reads each field once. A type former reads its [`ClassFormula`], kept in
 /// the signature, and applies it to the arguments it names, one class per
-/// argument used. When the former is not yet in the signature its formula is
+/// argument used, and one [`Walk::field_at`] per field whose type waits on a
+/// parameter itself, which evaluates the types of the fields before it
+/// again. When the former is not yet in the signature its formula is
 /// computed once with [`structural`] and kept, which can be a fixed point over
 /// every former it reaches. A former of more than one constructor that is not
 /// in the program yet is also asked [`needs_tag`], which unifies the result
@@ -563,6 +582,30 @@ pub fn holds_code_address(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<boo
     walk.holds_code(ty.clone(), &mut seen, 0)
 }
 
+/// The class of the field at `place` of the constructor `ctor`, with the
+/// parameters of its former given by `args`, which stand under `locals`:
+/// what a [`ClassFormula::Field`] gives at those arguments (rule 2 of
+/// `lang.md` 1.3).
+///
+/// # Cost
+///
+/// One evaluation of the type of each field up to `place`, and one
+/// [`class_of`] walk of the last.
+///
+/// # Called by
+///
+/// `lus_elab::roles::structural_class`.
+pub fn field_class(
+    cx: &Cx,
+    locals: Locals<'_>,
+    ctor: CtorId,
+    place: u32,
+    args: &[Value],
+) -> Result<Class4, CoreError> {
+    let mut walk = Walk::new(cx, locals, None);
+    Ok(walk.field_at(ctor, place, args, 0)?.base)
+}
+
 /// The class formula of a type former: its declared class, or the
 /// structural one. It is computed once and kept in the signature until a
 /// former changes.
@@ -688,7 +731,9 @@ struct Fixpoint {
 }
 
 /// The class of the fields of every constructor of a former, over fresh
-/// variables for its parameters, which stand for themselves.
+/// variables for its parameters, which stand for themselves. A field whose
+/// class waits on a parameter itself is the part that reads it at the
+/// instance (rule 2 of `lang.md` 1.3).
 fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, CoreError> {
     let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
     let params = cx
@@ -718,7 +763,7 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
             .ok_or(CoreError::BadId)?
             .to_vec();
         let mut pushed = 0;
-        let class = walk.fields(&fields, env.clone(), &mut pushed, 0);
+        let class = walk.ctor_fields(ctor, &fields, env.clone(), &mut pushed);
         walk.close(pushed);
         found = found.join(class?);
     }
@@ -728,8 +773,9 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
 /// A class that may still wait on the arguments of the former being
 /// computed: the join of `base`, of the classes of the arguments at
 /// `params`, of `Tag` of those at `tagged`, of `Runs` of those at `runs`, of
-/// `Takes` of those at `takes`, and of `NonEmpty` of the class in `arrays` at
-/// each length. It is kept in a normal
+/// `Takes` of those at `takes`, of `NonEmpty` of the class in `arrays` at
+/// each length, and of the fields at `fields` read at the instance. It is
+/// kept in a normal
 /// form, so that two equal classes compare equal and the fixed point sees
 /// when nothing moves.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -742,6 +788,14 @@ struct Sym {
     /// The class of the elements of an array whose length is the parameter at
     /// the key: `*` when that length is `0`, this class otherwise.
     arrays: BTreeMap<u32, Sym>,
+    /// The fields, by constructor and place, whose class is read at the
+    /// instance ([`ClassFormula::Field`]).
+    fields: BTreeSet<(CtorId, u32)>,
+    /// Whether the class waits on a parameter itself, and not only on its
+    /// class: what is read is a parameter applied, projected or taken apart.
+    /// The rest of the class is then what it counts as with the parameter
+    /// not given, and the field that holds it is read at the instance.
+    open: bool,
 }
 
 impl Sym {
@@ -757,6 +811,8 @@ impl Sym {
             runs: BTreeSet::new(),
             takes: BTreeSet::new(),
             arrays: BTreeMap::new(),
+            fields: BTreeSet::new(),
+            open: false,
         }
     }
 
@@ -764,6 +820,7 @@ impl Sym {
     /// is the class of `T`.
     fn array(length: u32, elem: Sym) -> Sym {
         let mut sym = Sym::zero();
+        sym.open = elem.open;
         sym.arrays.insert(length, elem);
         sym
     }
@@ -774,12 +831,27 @@ impl Sym {
         sym
     }
 
+    /// The field at `place` of `ctor`, read at the instance.
+    fn field(ctor: CtorId, place: u32) -> Sym {
+        let mut sym = Sym::zero();
+        sym.fields.insert((ctor, place));
+        sym
+    }
+
+    /// This class, marked as waiting on a parameter itself when `open` is.
+    fn opened(mut self, open: bool) -> Sym {
+        self.open |= open;
+        self
+    }
+
     fn join(mut self, other: Sym) -> Sym {
         self.base = self.base.join(other.base);
         self.params.extend(other.params);
         self.tagged.extend(other.tagged);
         self.runs.extend(other.runs);
         self.takes.extend(other.takes);
+        self.fields.extend(other.fields);
+        self.open |= other.open;
         // Two arrays of one length are `*` at zero and the join of their
         // classes elsewhere.
         for (length, elem) in other.arrays {
@@ -800,9 +872,10 @@ impl Sym {
         if self == Sym::zero() {
             return self;
         }
+        let open = self.open;
         if self.base != Class4::Zero || !self.arrays.is_empty() {
             // An array is `*` at length `0`.
-            return Sym::constant(Class4::Many);
+            return Sym::constant(Class4::Many).opened(open);
         }
         let mut runs = self.runs;
         runs.extend(self.params);
@@ -810,6 +883,7 @@ impl Sym {
         Sym {
             runs,
             takes: self.takes,
+            open,
             ..Sym::zero()
         }
     }
@@ -821,7 +895,7 @@ impl Sym {
     /// its elements are.
     fn tag(mut self) -> Sym {
         if self.base == Class4::Tracked {
-            return Sym::constant(Class4::One);
+            return Sym::constant(Class4::One).opened(self.open);
         }
         let params = std::mem::take(&mut self.params);
         self.tagged.extend(params);
@@ -844,9 +918,9 @@ impl Sym {
             Class4::Zero | Class4::Many | Class4::Unknown => false,
         };
         if once {
-            return Sym::constant(Class4::Many);
+            return Sym::constant(Class4::Many).opened(self.open);
         }
-        let mut found = Sym::zero();
+        let mut found = Sym::zero().opened(self.open);
         found.takes = self.params;
         found.takes.extend(self.tagged);
         // An array of no element is `*`, which takes nothing; at any other
@@ -863,10 +937,12 @@ impl Sym {
     /// class, both at least `*`; the tag of a parameter there too, since
     /// what is in the program needs none; the own class of a parameter whose
     /// tag is there; and a `Runs` of such a parameter, which is `*` only
-    /// where the tag is in the program.
+    /// where the tag is in the program. A class that waits on a parameter
+    /// itself stays marked so under `1`: the `1` may be what that part only
+    /// counts as.
     fn normal(mut self) -> Sym {
         if self.base == Class4::One {
-            return Sym::constant(Class4::One);
+            return Sym::constant(Class4::One).opened(self.open);
         }
         if matches!(self.base, Class4::Many | Class4::Unknown) {
             self.runs.clear();
@@ -912,6 +988,11 @@ impl Sym {
                 .iter()
                 .map(|(&length, elem)| ClassFormula::NonEmpty(length, Box::new(elem.formula()))),
         );
+        parts.extend(
+            self.fields
+                .iter()
+                .map(|&(ctor, place)| ClassFormula::Field { ctor, place }),
+        );
         if parts.len() > 1 {
             return ClassFormula::Max(parts);
         }
@@ -944,6 +1025,11 @@ struct Walk<'a, 'f> {
     /// first: a branch that is one of them again adds nothing to what the
     /// other branches share.
     matches: Vec<MatchId>,
+    /// The fields the walk is reading at an instance, by constructor and
+    /// place, the outermost first: a field met again inside its own type
+    /// adds nothing to it, as a former met again inside its own fixed point
+    /// starts at `0`.
+    reading: Vec<(CtorId, u32)>,
 }
 
 impl<'a, 'f> Walk<'a, 'f> {
@@ -958,6 +1044,7 @@ impl<'a, 'f> Walk<'a, 'f> {
             own: None,
             known: false,
             matches: Vec::new(),
+            reading: Vec::new(),
         }
     }
 
@@ -1264,18 +1351,121 @@ impl<'a, 'f> Walk<'a, 'f> {
         let mut found = Sym::zero();
         for binder in binders {
             let ty = eval_at(self.cx, &env, binder.ty, rec)?;
-            let class = match binder.written {
-                Written::Ghost => Sym::zero(),
-                Written::Once => Sym::constant(Class4::One),
-                Written::Tracked => self.marked_tracked(ty.clone(), rec)?,
-                Written::None => self.class(ty.clone(), rec)?,
-            };
-            found = found.join(class);
+            found = found.join(self.field_class(binder.written, ty.clone(), rec)?);
             env = env.push(Value::var(self.level()));
             self.inner.push(Some(ty));
             *pushed = pushed.saturating_add(1);
         }
         Ok(found)
+    }
+
+    /// The class one field adds under the mark written on it: a field
+    /// written `0` adds nothing, one written `1` adds `1`, and one written
+    /// `tracked` adds what [`Walk::marked_tracked`] says.
+    fn field_class(&mut self, written: Written, ty: Value, rec: u32) -> Result<Sym, CoreError> {
+        match written {
+            Written::Ghost => Ok(Sym::zero()),
+            Written::Once => Ok(Sym::constant(Class4::One)),
+            Written::Tracked => self.marked_tracked(ty, rec),
+            Written::None => self.class(ty, rec),
+        }
+    }
+
+    /// The class the fields of the constructor `ctor` give, during the
+    /// structural computation of its former: as [`Walk::fields`] gives it,
+    /// but a field whose class waits on a parameter itself adds the part
+    /// that reads it at the instance (rule 2 of `lang.md` 1.3).
+    fn ctor_fields(
+        &mut self,
+        ctor: CtorId,
+        binders: &[Binder],
+        mut env: Env,
+        pushed: &mut usize,
+    ) -> Result<Sym, CoreError> {
+        let mut found = Sym::zero();
+        for (place, binder) in binders.iter().enumerate() {
+            let ty = eval_at(self.cx, &env, binder.ty, 0)?;
+            let class = self.field_class(binder.written, ty.clone(), 0)?;
+            found = found.join(match class.open {
+                true => Sym::field(ctor, count(place)),
+                false => class,
+            });
+            env = env.push(Value::var(self.level()));
+            self.inner.push(Some(ty));
+            *pushed = pushed.saturating_add(1);
+        }
+        Ok(found)
+    }
+
+    /// The class of the field at `place` of the constructor `ctor`, with its
+    /// parameters given by `args` and each field before it a fresh variable
+    /// of its type there (rule 2 of `lang.md` 1.3). A field met again while
+    /// it is read adds nothing.
+    ///
+    /// # Cost
+    ///
+    /// One evaluation of the type of each field up to `place`, and one walk
+    /// of the class of the last. It is paid at every class asked of an
+    /// instance of a former whose formula holds the field, which only a
+    /// field whose type waits on a parameter itself gives.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::class::Walk::field_at` checks this again: the class of a
+    /// field read at the instance (`lang.md` 1.3).
+    fn field_at(
+        &mut self,
+        ctor: CtorId,
+        place: u32,
+        args: &[Value],
+        rec: u32,
+    ) -> Result<Sym, CoreError> {
+        if self.reading.contains(&(ctor, place)) {
+            return Ok(Sym::zero());
+        }
+        let decl = *self.cx.signature().ctor(ctor).ok_or(CoreError::BadId)?;
+        let former = self
+            .cx
+            .signature()
+            .type_con(decl.type_con)
+            .ok_or(CoreError::BadId)?;
+        let params = self.cx.store().telescope_len(former.params) as usize;
+        // A former short of a parameter is no type yet.
+        let Some(given) = args.get(..params) else {
+            return Ok(Sym::constant(Class4::One));
+        };
+        let fields = self
+            .cx
+            .store()
+            .telescope(decl.fields)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let Some((last, before)) = fields.get(..=place as usize).and_then(<[_]>::split_last) else {
+            return Err(CoreError::BadId);
+        };
+        let mut env = Env::empty().extend(given.iter().cloned());
+        let mut pushed = 0;
+        let mut found = Ok(());
+        for binder in before {
+            match eval_at(self.cx, &env, binder.ty, rec) {
+                Ok(ty) => {
+                    env = env.push(Value::var(self.level()));
+                    self.inner.push(Some(ty));
+                    pushed += 1;
+                }
+                Err(error) => {
+                    found = Err(error);
+                    break;
+                }
+            }
+        }
+        self.reading.push((ctor, place));
+        let found = found
+            .and_then(|()| eval_at(self.cx, &env, last.ty, rec))
+            .and_then(|ty| self.field_class(last.written, ty, rec));
+        self.reading.pop();
+        self.close(pushed);
+        found
     }
 
     /// What a field written `tracked` adds: `tracked`, and nothing where its
@@ -1296,7 +1486,7 @@ impl<'a, 'f> Walk<'a, 'f> {
         Ok(
             match found == Sym::zero() || found == Sym::constant(Class4::Many) {
                 true => Sym::zero(),
-                false => Sym::constant(Class4::Tracked),
+                false => Sym::constant(Class4::Tracked).opened(found.open),
             },
         )
     }
@@ -1621,12 +1811,24 @@ impl<'a, 'f> Walk<'a, 'f> {
                     _ => self.instance(inner, args, next),
                 }
             }
+            ClassFormula::Field { ctor, place } => self.field_at(*ctor, *place, args, next),
         }
     }
 
     /// A value stuck on a variable, a global with no body, or a definition
     /// that does not unfold.
     fn stuck(&mut self, head: Head, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
+        // A parameter of the former being computed, applied, projected or
+        // taken apart, is a type only once the parameter is given: what it
+        // is here is only what it counts as, and the field that holds it is
+        // read at the instance (rule 2 of `lang.md` 1.3).
+        let waits =
+            !spine.is_empty() && matches!(head, Head::Var(level) if self.param_of(level).is_some());
+        Ok(self.stuck_here(head, spine, rec)?.opened(waits))
+    }
+
+    /// [`Walk::stuck`], as the value stands.
+    fn stuck_here(&mut self, head: Head, spine: &Spine, rec: u32) -> Result<Sym, CoreError> {
         // A `match` that does not reduce has the class its branches share.
         if let Some(Elim::Match(id, env)) = spine.last() {
             return self.branches(*id, env, rec);
@@ -1846,7 +2048,15 @@ impl<'a, 'f> Walk<'a, 'f> {
             self.inner.extend(body.under.iter().map(|_| None));
             let found = match self.is_open_match(&body.value, next) {
                 Ok(true) => Ok(None),
-                Ok(false) => self.class(body.value, next).map(Some),
+                // A branch is read as it stands: whether the `match` waits on
+                // a parameter, and is read again at the instance, is asked
+                // of what it takes apart ([`Walk::stuck`]).
+                Ok(false) => self.class(body.value, next).map(|class| {
+                    Some(Sym {
+                        open: false,
+                        ..class
+                    })
+                }),
                 Err(error) => Err(error),
             };
             self.close(opened);
