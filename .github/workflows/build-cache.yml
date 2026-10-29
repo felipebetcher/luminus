@@ -20,6 +20,7 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
     env:
       CARGO_TARGET_DIR: /opt/luminus/target
       CARGO_INCREMENTAL: "0"
@@ -39,11 +40,16 @@ jobs:
           sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 210
       - name: The toolchain of rust-toolchain.toml
         run: cd /workspace/luminus/compiler && rustup toolchain install
+      - name: The machine
+        run: nproc; free -g; df -h / | tail -1; rustc -V; clang --version | head -1
       - name: Build
+        # Verbose, so that the log moves with every unit and a stall is seen.
+        # The tests of lus_cli first, which a session needs first, then the
+        # rest; the release binary is built by the session that measures.
         run: |
           cd /workspace/luminus/compiler
-          cargo build --profile checked --workspace --tests
-          cargo build --release -p lus_cli
+          cargo build -v --profile checked -p lus_cli --tests
+          cargo build -v --profile checked --workspace --tests
       - name: Pack
         run: |
           cd /opt/luminus
@@ -51,8 +57,8 @@ jobs:
           rustc -V >> target/commit
           # Every executable in deps is a test binary or a stale one; `lus`
           # itself sits in checked/ and release/ and stays.
-          find target/checked/deps target/release/deps -maxdepth 1 -type f ! -name '*.*' -perm -u+x -delete
-          rm -rf target/checked/incremental target/release/incremental
+          find target/checked/deps -maxdepth 1 -type f ! -name '*.*' -perm -u+x -delete
+          rm -rf target/checked/incremental
           tar -cf - target | zstd -T0 -6 -o target.tar.zst
           ls -la target.tar.zst
       - name: Publish
