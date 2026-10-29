@@ -393,12 +393,26 @@ fn a_cell_written_through_a_copy_of_its_address_is_read_again_at_every_level() {
     }
 }
 
-/// What `lus dump rir` prints of one program is its snapshot.
+/// What `lus dump rir` prints of one program is its snapshot. The snapshots
+/// are of `arm64-apple`, whatever machine the test runs on: the system
+/// library names what each target has (`lang.md` 6), and a snapshot of this
+/// machine's target would differ between two machines.
 fn dump_rir_is_its_snapshot(name: String) {
     let std = std_arg();
     let examples = examples_arg();
     let file = main_of(&name);
-    let (status, out, err) = call(&["dump", "rir", "--root", &std, "--root", &examples, &file]);
+    let args = [
+        "dump",
+        "rir",
+        "--target",
+        "arm64-apple",
+        "--root",
+        &std,
+        "--root",
+        &examples,
+        &file,
+    ];
+    let (status, out, err) = call(&args);
     assert_eq!(status, 0, "{name}: status {status}\n{err}");
     assert!(err.is_empty(), "{name}: {err}");
     // A program with no snapshot fails, as one whose snapshot differs does.

@@ -14,6 +14,7 @@
 # from `perf stat` where it runs; where it does not, both are 0 and a change
 # is read off the counts and the time.
 set -eu
+mode=${1:-}
 cd "$(dirname "$0")"
 cargo build --release --quiet
 BASE=target/bench/baseline
@@ -70,7 +71,7 @@ done
     printf 'seconds %s\n' "$best_seconds"
     grep '^count ' target/bench/timings | sed 's/^count //; s/: / /'
 } > target/bench/now
-if [ "${1:-}" = save ]; then
+if [ "$mode" = save ]; then
     cp target/bench/now "$BASE"
     echo "baseline saved:"
     cat "$BASE"

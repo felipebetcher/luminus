@@ -170,7 +170,7 @@ fn work(command: Command, settings: Settings, out: &mut dyn Write, err: &mut dyn
         Command::Check(check) => check_files(&check, settings, out, err),
         Command::Build(what) => build::build(&what, &settings, err),
         Command::Run(running) => build::run(&running, &settings, out, err),
-        Command::Dump(Dump::Rir(entry)) => build::dump_rir(&entry, out, err),
+        Command::Dump(Dump::Rir(entry, target)) => build::dump_rir(&entry, target, out, err),
         Command::Dump(Dump::Tokens(file)) => dump_file(OneFile::Tokens, &file, out, err),
         Command::Dump(Dump::Ast(file)) => dump_file(OneFile::Tree, &file, out, err),
         Command::Dump(Dump::Modules { roots, paths }) => dump_modules(&roots, &paths, out, err),
@@ -191,7 +191,7 @@ fn roots_of(command: &Command) -> &[Root] {
         Command::Check(check) => &check.roots,
         Command::Build(what) => &what.program.roots,
         Command::Run(running) => &running.program.roots,
-        Command::Dump(Dump::Rir(entry)) => &entry.roots,
+        Command::Dump(Dump::Rir(entry, _)) => &entry.roots,
         Command::Dump(
             Dump::Modules { roots, .. } | Dump::Core { roots, .. } | Dump::Holes { roots, .. },
         ) => roots,

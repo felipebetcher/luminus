@@ -869,7 +869,7 @@ lus dump ast FILE
 lus dump modules [--root NAME=DIR]... PATH...
 lus dump core [--root NAME=DIR]... FILE
 lus dump holes [--root NAME=DIR]... FILE
-lus dump rir [--root NAME=DIR]... FILE
+lus dump rir [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] FILE
 lus --version
 ```
 
@@ -884,7 +884,7 @@ these ten lines on standard error and ends with status 2; there is no
 | `--root NAME=DIR` | all but `dump tokens`, `dump ast` | A root: `NAME` is the head of every path into `DIR`. `NAME` is an identifier. A root that is no directory, or that has the name or the directory of an earlier one, is LUS1013 and status 2 |
 | `--format text\|json` | `check` | Text is the head line, the source line and the carets. JSON is one object on each line |
 | `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match`, token requests and the candidates compared, goals asked and the ones remembered, scopes read, unfoldings. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
-| `--target` | `check`, `build` | The machine to check and build for, which `std.target` names (`lang.md` 6). The default is this one when it is one of the two, else `arm64-apple`; the dumps take the default |
+| `--target` | `check`, `build`, `dump rir` | The machine to check and build for, which `std.target` names (`lang.md` 6). The default is this one when it is one of the two, else `arm64-apple`; the other dumps take the default |
 | `--no-attributes` | `build` | No fact a proof gave reaches LLVM |
 | `--emit-ir` | `build` | Keeps the LLVM IR as `OUT.ll` |
 | `-o OUT` | `build` | The file to write. Required |
@@ -902,7 +902,7 @@ temporary directory and runs the program with no standard input; what it
 printed is passed on when it ends, and the status is the program's, or 1
 when a signal killed it. On a machine that is neither target `lus run` is
 status 2. A dump prints what one phase made on standard output and the
-diagnostics on standard error; `dump rir` lowers for the default target.
+diagnostics on standard error; `dump rir` lowers for `--target`, else the default target.
 
 | Status | Meaning |
 |---|---|
