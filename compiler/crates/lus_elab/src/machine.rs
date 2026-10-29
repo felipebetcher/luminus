@@ -405,7 +405,7 @@ pub fn await_here(ctx: &mut Ctx, expr: ExprId, request: ExprId) -> Elab<(TermId,
 /// it is read from, and one lookup of a local by name for each variable; a
 /// transparent binding is walked again where it is reached. Then one
 /// evaluation and one inference of the result's type through
-/// [`crate::expr::infer_core`].
+/// [`type_of_core`], as [`crate::expr::infer`] reads it.
 ///
 /// # Called by
 ///
