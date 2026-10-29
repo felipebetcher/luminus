@@ -3929,7 +3929,7 @@ pub group_at = tracked function (
 // every seat empty.
 pub open_group = function (
     F: const Machine,
-    n: Nat,
+    n: const Nat,
     at: Ref(GroupCell(F, n)),
     cell: Access(at, .Uninit),
     count: u32,
@@ -3977,7 +3977,7 @@ pub open_group = function (
 // again. It gives the cell back empty.
 pub close_group = function (
     F: const Machine,
-    n: Nat,
+    n: const Nat,
     at: Ref(GroupCell(F, n)),
     members: 0 List(Option(F.Args)),
     group: Group(at, members),
@@ -4796,7 +4796,7 @@ pub Placing = tracked type (
 // `live` below `count`: a `not`, a `ctz` and a compare.
 pub place = function (
     F: const Machine,
-    n: Nat,
+    n: const Nat,
     at: Ref(GroupCell(F, n)),
     members: 0 List(Option(F.Args)),
     args: 0 F.Args,
@@ -5277,7 +5277,7 @@ unjoined = function (
 // for each member answered, and no scan of the seats.
 pub next = function (
     F: const Machine,
-    n: Nat,
+    n: const Nat,
     at: Ref(GroupCell(F, n)),
     members: 0 List(Option(F.Args)),
     group: Group(at, members),
@@ -5589,7 +5589,7 @@ pub next = function (
 // member's part of the right.
 pub release = function (
     F: const Machine,
-    n: Nat,
+    n: const Nat,
     at: Ref(GroupCell(F, n)),
     members: 0 List(Option(F.Args)),
     s: u64,
@@ -5670,7 +5670,7 @@ pub join_next = function (head: Ref(GroupHead), bound: Bound)
 // answers each (lang.md 4.11).
 pub cancel_all = function (
     F: const Machine,
-    n: Nat,
+    n: const Nat,
     at: Ref(GroupCell(F, n)),
     members: 0 List(Option(F.Args)),
     group: Group(at, members),
