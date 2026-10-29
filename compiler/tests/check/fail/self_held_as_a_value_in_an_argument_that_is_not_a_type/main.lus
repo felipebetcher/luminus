@@ -1,0 +1,12 @@
+// `Holds` is a declared former whose argument is a list of types, not a
+// `Type`. In such an argument the parameters of a constructor are not read,
+// since they repeat a type that stands elsewhere, but its fields are: here
+// the field `head` of `.Cons` holds `Self` as a value, which says nothing of
+// how `Holds` uses it (lang.md 2.4). The marker is on the field.
+
+extern Holds: function (types: List(Type)) -> tracked Type;
+
+Bad = type {
+    Leaf,
+    Node(held: Holds(.Cons(Self, .Nil))),   //~ ERROR LUS5004
+};

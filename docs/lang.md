@@ -1601,6 +1601,17 @@ of type `Type`, and that is part of what the declaration assumes:
 `Family: function (F: function (n: Nat) -> 1 Type) -> 1 Type`,
 `Family(function (n) { Self })` is.
 
+In such an argument the parameters of a constructor are not read, at any
+depth. They are the parameters of the type its value has there, which the
+arguments before it and the fields around it fix, and those are read where
+they stand. So `Access(at, .Uninit)` with `at: Ref(Option(Self))` is
+accepted: `.Uninit` is a `Content(Option(Self))`, and `Option(Self)` is the
+argument `T` of `Access`, which is a `Type`. The fields of a constructor
+are read, so `Self` held as a value in such an argument is rejected. A
+token or a fact follows the same rules as any declared former: in
+`Invariant(n, (k: 0 function (x: Self) -> u64), .Atomic, 1)` the content is
+of type `tracked Type`, and `Self` stands to the left of an arrow in it.
+
 ### 2.5 Functions
 
 - `function (binders) -> T { body }` is a function with a declared type.
