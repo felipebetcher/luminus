@@ -1,0 +1,28 @@
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: the `0` says nothing: the result erases the function already, so write `function`
+  --> compiler/tests/elab/fail/a_zero_function_that_calls_a_law_in_a_tuple_or_a_state/main.lus:10:12
+   |
+10 |     proof: 0 function (u: Unit) -> Objective(A.Owned(inst, at, part)) = function (u) { A.objective(inst, at, part) };   //~ ERROR LUS2018
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = reason: the `0` says nothing: the result erases the function already, so write `function`
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: the `0` says nothing: the result erases the function already, so write `function`
+  --> compiler/tests/elab/fail/a_zero_function_that_calls_a_law_in_a_tuple_or_a_state/main.lus:15:23
+   |
+15 |     pair: (n: u64, f: 0 function (u: Unit) -> Eq(add(0, k), k)) = (n = given, f = function (u) { law(n = k) });   //~ ERROR LUS2018
+   |                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = reason: the `0` says nothing: the result erases the function already, so write `function`
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: the `0` says nothing: the result erases the function already, so write `function`
+  --> compiler/tests/elab/fail/a_zero_function_that_calls_a_law_in_a_tuple_or_a_state/main.lus:19:60
+   |
+19 | in_a_result = function (k: Nat, given: u64) -> (n: u64, f: 0 function (u: Unit) -> Eq(add(0, k), k)) {   //~ ERROR LUS2018
+   |                                                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = reason: the `0` says nothing: the result erases the function already, so write `function`
+
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: the `0` says nothing: the result erases the function already, so write `function`
+  --> compiler/tests/elab/fail/a_zero_function_that_calls_a_law_in_a_tuple_or_a_state/main.lus:24:26
+   |
+24 |     loop (i: u64 = 0, f: 0 function (u: Unit) -> Eq(add(0, k), k) = function (u) { law(n = k) }) {   //~ ERROR LUS2018
+   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = reason: the `0` says nothing: the result erases the function already, so write `function`
+4 errors

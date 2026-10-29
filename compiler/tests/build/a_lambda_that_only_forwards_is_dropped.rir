@@ -1,0 +1,27 @@
+symbol puts(const ptr) -> int
+string s0 = "hello"
+string s1 = "again"
+
+function main_dmain() -> () {
+b0():
+    v0 = code main_dshout
+    call main_dtwice(v0)
+    return
+}
+
+function main_dtwice(v0: code) -> () {
+b0(v0: code):
+    v1 = string s0
+    callcode v0(v1) : (ptr) -> ()
+    v2 = string s1
+    callcode v0(v2) : (ptr) -> ()
+    return
+}
+
+function main_dshout(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    v1 = callsymbol puts(v0)
+    return
+}
+
+main = main_dmain

@@ -1,0 +1,34 @@
+// An `Alloc` reaches what the type of its cell reaches, as any applied
+// declared former reaches what its parameters that are types reach (lang.md
+// 3.6). So `depth` of an `Alloc` of a cell of `T`, and of a record that
+// holds one, is `depth(T)`: in the goal form, under a fact on `depth(T)`,
+// and in any other goal of 3.1. At a cell of `u64` it is `0`.
+
+(Ref, Alloc, Part, heap) = std.memory;
+
+Box = type (T: Type) { Box(at: Ref(T), alloc: Alloc(at, heap, 1)) };
+
+below = function (T: Type, at: Ref(T), part: Part, level: Nat, under: Lt(depth(T), level)) -> u64 {
+    fact: Lt(depth(Alloc(at, heap, part)), level) = _;
+    0
+};
+
+boxed = function (T: Type, level: Nat, under: Lt(depth(T), level)) -> u64 {
+    fact: Lt(depth(Box(T)), level) = _;
+    0
+};
+
+equal = function (T: Type, at: Ref(T), part: Part) -> u64 {
+    fact: Eq(depth(Alloc(at, heap, part)), depth(T)) = _;
+    0
+};
+
+pair = function (T: Type, at: Ref(T), part: Part) -> u64 {
+    fact: Le(depth((a: Alloc(at, heap, part), b: Box(T))), depth(T)) = _;
+    0
+};
+
+closed = function (at: Ref(u64), part: Part) -> u64 {
+    fact: Eq(depth(Alloc(at, heap, part)), 0) = _;
+    0
+};

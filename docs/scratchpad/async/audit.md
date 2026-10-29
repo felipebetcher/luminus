@@ -465,7 +465,7 @@ If the user wants only one rule changed, take R1. It is the only one with a meas
 These are not part of the audit.
 
 - **Core/kernel disagreement.** `memory.alloc(T = Task(inline, inst, cell0))` passes `lus check` and is refused by the kernel with LUS7001 ("a class written on a type does not fit the type"). `Task` is `tracked`. The same position with `NoTicket` gets the right LUS2019 from the checker. Repro in the helper report  (probe program in its job).
-- **Internal error.** A program with a first error LUS2020 (a bare name in a loop's `self(...)`) also prints LUS9003 "an id that this store does not hold". Repro in .
+- **Internal error.** A program with a first error LUS2020 (a bare name in a loop's `self(...)`) also prints LUS9003 "an id that this store does not hold". Repro in `measurements.md`.
 - **Docs and code disagree.** `lang.md` 4.11 says `reap` claims a task "without waiting"; on `threads` it joins the thread. `lang.md` 4.11 also says `Needs` is "what it asks of the driver", and nothing sets it.
 - **The bell syscall** (`lus_wake_event` always calls `__ulock_wake`) is the dominant runtime cost of `inline`. Even if cut 3 is refused, the C file could skip the call when no waiter is set (the field `waiter` is unused, and could be that flag).
 - **Sleep and the first leaf.** `Sleep` is a blocking `nanosleep` on the asking thread, so `Any(Sleep, Read)` is not a timeout. For `requests.md`.

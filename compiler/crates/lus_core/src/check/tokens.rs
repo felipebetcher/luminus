@@ -1389,9 +1389,13 @@ impl At<'_> {
 
     /// `Empty(access, some, params)` (`lang.md` 2.10): an empty cell of the
     /// some-type `some` is an empty cell of its full type at `params`, the
-    /// values of the parameters it leaves out, and back. The access says
-    /// `.Uninit`, and is at one of the two types; the access at the other is
-    /// at the same address and part, and says `.Uninit` of that type. Each value is checked against
+    /// values of the parameters it leaves out, and back; a full cell is one
+    /// at the values its content packs. The access is at one of the two
+    /// types; the access at the other is at the same address and part. An
+    /// empty cell says `.Uninit` of that type. A full cell of the some-type,
+    /// whose content packs `params` and then a value, says `.Init` of that
+    /// value at the full type; a full cell of the full type says `.Init` of
+    /// `params` and its value at the some-type. Each value is checked against
     /// the type of its parameter.
     fn empty(&mut self, access: TermId, parts: &[TermId]) -> Result<Judged, CoreError> {
         let [some, params @ ..] = parts else {
@@ -1399,10 +1403,8 @@ impl At<'_> {
         };
         let found = self.type_of(access)?;
         let given = token(self.cx, &found, self.names.access, self.rec)?;
-        if !matches!(
-            held(self.cx, &self.names, &given.content, self.rec)?,
-            Held::Empty
-        ) {
+        let held = held(self.cx, &self.names, &given.content, self.rec)?;
+        if matches!(held, Held::Stuck) {
             return Err(CoreError::Malformed);
         }
         let some_ty = self.value(*some)?;
@@ -1422,22 +1424,50 @@ impl At<'_> {
             return Err(CoreError::Malformed);
         }
         let mut env = closure.env.clone();
+        let mut values = Vec::with_capacity(params.len());
         for (binder, param) in left.iter().zip(params) {
             let ty = eval_at(self.cx, &env, binder.ty, self.rec)?;
             if !typed_against(self.cx, self.levels, self.locals, *param, &ty, self.rec)? {
                 return Err(CoreError::Malformed);
             }
-            env = env.push(self.value(*param)?);
+            let value = self.value(*param)?;
+            env = env.push(value.clone());
+            values.push(value);
         }
         let full = eval_at(self.cx, &env, last.ty, self.rec)?;
-        let other = if self.same(&given.ty, &some_ty)? {
-            full
+        let to_full = if self.same(&given.ty, &some_ty)? {
+            true
         } else if self.same(&given.ty, &full)? {
-            some_ty
+            false
         } else {
             return Err(CoreError::Malformed);
         };
-        let content = self.content(&other, None);
+        let other = match to_full {
+            true => full,
+            false => some_ty,
+        };
+        let content = match held {
+            Held::Full(packed) if to_full => {
+                // A full cell is taken only at the parameters its content
+                // packs, and its value is of the full type there.
+                for (number, (binder, value)) in left.iter().zip(&values).enumerate() {
+                    let field = u32::try_from(number).map_err(|_| CoreError::TooDeep)?;
+                    let packs = project_at(self.cx, packed.clone(), field, binder.name, self.rec)?;
+                    if !self.same(&packs, value)? {
+                        return Err(CoreError::Malformed);
+                    }
+                }
+                let field = u32::try_from(left.len()).map_err(|_| CoreError::TooDeep)?;
+                let value = project_at(self.cx, packed, field, last.name, self.rec)?;
+                self.content(&other, Some(&value))
+            }
+            Held::Full(value) => {
+                values.push(value);
+                let packed = Value::Tuple(Lazy::ready(other.clone()), Rc::from(values));
+                self.content(&other, Some(&packed))
+            }
+            Held::Empty | Held::Stuck => self.content(&other, None),
+        };
         Token {
             ty: other,
             content,

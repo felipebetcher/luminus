@@ -1,0 +1,24 @@
+// The request for `tail` is compared with the access `alloc_array` gave,
+// with `offset_whole` in scope, and the comparison of the two addresses
+// goes past a limit of the checker. The token in scope may be the one
+// asked, so this decides nothing: LUS9002, with the error the request would
+// be and a note that names the limit (lang.md 4.6).
+
+memory = std.memory;
+(Ref, Access, Alloc, Heap, at_offset) = std.memory;
+
+Tail = type (words: Nat, block: Ref(Array(u64, words))) {
+    Tail(
+        top: u64,
+        tail: Access(at_offset(block, nat(top), count = sub(words, nat(top))), [.Uninit; sub(words, nat(top))]),
+    ),
+};
+
+open = function (count: usize, heap: Heap) -> (heap, made: Option((block: Ref(Array(u64, nat(count))), held: Tail(block), alloc: Alloc(block)))) {
+    .Some(value = (at = block)) = memory.alloc_array(count, T = u64).made else {
+        .None { (made = .None) }
+    };
+    whole = memory.offset_whole(at = block);
+    held: Tail(block) = .Tail(top = 0);   //~ ERROR LUS9002
+    (made = .Some(value = (block, held)))
+};

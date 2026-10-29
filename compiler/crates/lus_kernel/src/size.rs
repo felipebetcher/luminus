@@ -1001,10 +1001,10 @@ fn lay<S: Terms>(
             None => None,
         }),
         ValueKind::TupleTy(telescope, _) => {
-            match in_program(kernel, cx, &ty)? {
-                Some(true) => {}
-                Some(false) => return Ok(Some(Laid::erased())),
-                None => return Ok(None),
+            // A class not known may still leave the layout known: the
+            // fields say it, each as section 5 lays it out.
+            if in_program(kernel, cx, &ty)? == Some(false) {
+                return Ok(Some(Laid::erased()));
             }
             let list = binders(kernel, telescope, Origin::CHECKER)?;
             let fields = fresh(cx.depth(), list.len());
@@ -1023,10 +1023,11 @@ fn lay<S: Terms>(
             if ctors.is_empty() {
                 return Ok(Some(Laid::nothing()));
             }
-            match in_program(kernel, cx, &ty)? {
-                Some(true) => {}
-                Some(false) => return Ok(Some(Laid::erased())),
-                None => return Ok(None),
+            // `gate: K.Gate` at a variable `K` leaves the class of the type
+            // not known and its layout known: such a field has no byte at
+            // any `K` (`lang.md` section 5).
+            if in_program(kernel, cx, &ty)? == Some(false) {
+                return Ok(Some(Laid::erased()));
             }
             match ctors.as_slice() {
                 [ctor] => {

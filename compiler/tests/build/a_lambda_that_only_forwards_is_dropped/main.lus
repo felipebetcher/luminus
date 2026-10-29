@@ -1,0 +1,26 @@
+// `shout` writes its trace in its type, and `twice` asks a `Say`, whose
+// trace is found, so the checker writes a lambda that calls `shout` with
+// its own binders (lang.md 4.2). Erased, the two take and give the same
+// leaves: the program passes `shout` itself, and the lambda is gone.
+
+(Event, Host, Str, puts) = std.effects;
+(Ref, Part, Access) = std.memory;
+
+Say = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part: Part,
+                read: Access(text, bytes, part))
+    -> (host: Host(append(_, done)), read);
+
+shout = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part: Part,
+                  read: Access(text, bytes, part))
+    -> (host: Host(.Cons(.Put(bytes), done)), read) {
+    puts(text);
+};
+
+twice = function (done: List(Event), host: Host(done), say: Say) -> (host: Host(append(_, done))) {
+    say(text = "hello");
+    say(text = "again");
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    twice(say = shout);
+};
