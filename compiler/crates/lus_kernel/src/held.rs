@@ -29,10 +29,10 @@ use crate::ending::{FormerTerm, former_terms, parts_and_defaults_into};
 use crate::eval::{eval, whnf};
 use crate::fx::FxSet;
 use crate::statics::{check_cell, points_to};
+use crate::typing::Context;
 use crate::value::Few;
 use crate::value::few;
 use crate::value::{Elim, Env, Value, ValueKind};
-use crate::typing::Context;
 use crate::{Kernel, Refusal, Why};
 
 /// A kind of token `main` holds from its first statement (`lang.md` 4.2).
