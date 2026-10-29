@@ -32,6 +32,7 @@
 
 From iris.bi Require Import bi.
 From iris.proofmode Require Import proofmode.
+From luminus.gpfsl.logic Require Import lifting proofmode.
 From luminus Require Import types.
 From iris.prelude Require Import options.
 
@@ -59,25 +60,25 @@ Section chain.
   Definition chain_fix (x : A) : PROP := (∃ n, approx n x)%I.
 
   Lemma approx_rises n x : approx n x ⊢ approx (S n) x.
-  Proof.
+  Proof using F_mono.
     revert x. induction n as [|n IH]; intros x; simpl.
     - iIntros "[]".
     - apply F_mono. intros y. apply IH.
   Qed.
 
   Lemma approx_below n x : approx n x ⊢ chain_fix x.
-  Proof. iIntros "H". by iExists n. Qed.
+  Proof. rewrite /chain_fix. iIntros "H". by iExists n. Qed.
 
   Lemma chain_fix_unfold x : chain_fix x ⊣⊢ F chain_fix x.
-  Proof.
+  Proof using F_mono F_chain.
     iSplit.
-    - rewrite {1}/chain_fix. iIntros "[%n H]". destruct n as [|n].
+    - iIntros "H". rewrite /chain_fix. iDestruct "H" as (n) "H". destruct n as [|n].
       + iSimpl in "H". iDestruct "H" as "[]".
       + iSimpl in "H".
         iApply (F_mono (approx n) chain_fix (approx_below n) with "H").
     - iIntros "H".
       iDestruct (F_chain approx approx_rises x with "H") as (n) "H".
-      by iExists (S n).
+      rewrite /chain_fix. iExists (S n). iSimpl. iExact "H".
   Qed.
 
   Lemma chain_fix_timeless :
@@ -94,7 +95,6 @@ End chain.
 
 Section access.
   Context `{!memG Σ}.
-  Local Abbreviation vProp := (vProp Σ).
   Implicit Types (T U : type Σ) (l : loc) (q : Qp).
 
   (** [Access(at, .Uninit, part)] reads of the type of the cell its size,
