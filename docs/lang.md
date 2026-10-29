@@ -1824,7 +1824,10 @@ definition of the top level, and nothing else is: `async` stands before the
 `function` of such a definition only (LUS0005). Its value is a `Machine` of
 `driver.lus` (section 4.11), a key: the checker makes the states of the body,
 what it waits on in each, its slots, and its step. `T` may name the
-parameters: it is read at the arguments the task started with.
+parameters: it is read at the arguments the task started with. The result
+waits in a cell of the frame until it is read, so `T` holds a value of the
+program: a token alone is LUS2019, and goes back beside a value, `-> (value:
+T, token: P)`.
 
 - **Keys and arguments.** A binder of sort `Type` and a `const` binder are
   parameters of the machine, and the other binders are its `Args`. The keys
@@ -1838,7 +1841,8 @@ parameters: it is read at the arguments the task started with.
   erased entry after the ones that run (section 2.3): `ident(x = 5, T =
   u64)`. A key is found where an argument fixes it, and a bare literal fixes
   no integer type. A machine is a key like any other, so `retry(..., F =
-  fetch)` takes the async function it runs.
+  fetch)` takes the async function it runs. The machine at its keys,
+`ident(T = u64)`, is a value form (section 2.15).
 - **A call.** `name(args)` runs nothing. It evaluates the arguments, finds
   the tokens as any call does, and gives a `Future(name, args)`, which holds
   the arguments and nothing else. `Future` is a `1 type`, so a future left
@@ -11681,7 +11685,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2016 | an operator cannot be used here | The reason: an erased position with no statement of its own to put the operator in front of, such as a type or an erased argument. A type speaks of numbers through `nat`, `int` and the functions of `Nat` and of `Int`. |
 | LUS2017 | a declaration writes bare `Type` | The declaration: "declare the class", `0 Type`, `tracked Type`, `1 Type` or `* Type`. |
 | LUS2018 | a prefix that does not fit, says nothing, or stands inside a larger type | The prefix, the type it stands on, and its class: `* Heap` and `1 Heap` do not fit, `tracked Heap`, `* u64` and `0 Nat` say nothing, `tracked u64` says "write `0 u64`", `Option(0 Thread(R))` stands inside a larger type. So are `1 function` and `* function`, `0 function` on a function that its result erases already, a binder of a type known to be used once in a `0 function` that does not write `0`, `0` or `tracked` at the head of a result, a mark before `type` that a field used once does not allow, `const` on a value form, on a term of class `0`, a proof or a `Nat`, or inside `const`, `0` on a key, the type `const T` anywhere but at the head of the type of a binder or of a result, and what is chosen at compile time anywhere but on a definition at the top level or a declared function: a key, a result `const U`, or a `Type` or family binder of a function that runs, on a lambda, a local function or a function a definition gives back, and a binder or a result in the program of a type that holds a function type with one (section 2.15). The type `const T` on a key and at the head of a result stands on a type of any class: `-> const Unit` is no error (section 2.15). The key of an async function after a parameter that is not one: "the key `T` of an async function stands after a parameter that is not one", fix "move `T` before the parameters that are not keys" (section 2.5). |
-| LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `1` whose type at the call is not in the program: "`x` is written `1`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). |
+| LUS2019 | a class argument does not fit | The argument, its class, and the class the binder asks for: a `T: * Type` given a type that is not `*`, a `T: 1 Type` given a type that is not in the program, a `P: tracked Type` given one that is. A binder written `1` whose type at the call is not in the program: "`x` is written `1`, so its type is in the program at each call" (section 1.2). For a `match` where a sort is expected, the branch whose class the sort does not hold (rule 2 of 1.3). The result type of an async function that is a token alone: "the result of an async function is a value its frame holds, and this type holds no value of the program", fix "give the token back beside a value, `-> (value: T, token: P)`, or keep it outside the task and give the task what it needs" (section 2.5). |
 | LUS2020 | an entry is not written as the callee asks | The entry and the rule: "missing `name = ...`", "`base` comes before `len`", "`T` is erased; write it after `cap`", "write `name`", "leave it out", "write `.Yes`", "`new` takes its arguments by name: write `cap = 16`", "`le_trans` takes its arguments by position". An entry that a call gives twice: "write it once". |
 | LUS2021 | a hole in a runtime position | The hole, and the value unification gives: "write `head` here". A hole stands in an erased position only. A token is never a hole: the search finds it, or the call names it. |
 | LUS2022 | a default on a binder the call cannot leave out | The binder and its type: "`u64` runs; a value that runs is written at the call". At a call, a default that does not fit there: the binder and its value. An implicit binder may have a default (section 2.3). |
