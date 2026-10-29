@@ -901,7 +901,7 @@ pub prepare = function (
 // the Task, `.Spawn(task)`. On `inline` the task has ended by then. `run` is
 // what `prepare` made; the rest is found.
 pub spawn = function (
-    F: const Machine,
+    F: 0 Machine,
     args: 0 F.Args,
     at: Ref(TaskCell(F, args)),
     v: View,
@@ -947,7 +947,7 @@ pub spawn = function (
 // Asks for a task's end, within `bound`: a `.Join` request, whose reply
 // gives the Task back, `.Join(result, task)`, with `.Ok` once the task has
 // ended, or why it gave up waiting. `ended` then takes the cell apart.
-pub join = function (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), task: Task(at), bound: Bound, capturable: Capturable(F.Args))
+pub join = function (F: 0 Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), task: Task(at), bound: Bound, capturable: Capturable(F.Args))
     -> (want: Request, same: Eq(want, .Request(op = .Join(Done = done_of(at, capturable), task = task), bound))) {
     (want = .Request(op = .Join(Done = done_of(at, capturable), task = task), bound), same = .Refl)
 };
@@ -955,7 +955,7 @@ pub join = function (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), tas
 // Stops a task: a `.Cancel` request, whose reply gives the Task back. The
 // task's request in flight, or its next one, ends `.Cancelled` unless it is
 // shielded; the task unwinds by its own code and ends, and is joined.
-pub cancel = function (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), task: Task(at), capturable: Capturable(F.Args))
+pub cancel = function (F: 0 Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), task: Task(at), capturable: Capturable(F.Args))
     -> (want: Request, same: Eq(want, .Request(op = .Cancel(Done = done_of(at, capturable), task = task), bound = no_bound))) {
     (want = .Request(op = .Cancel(Done = done_of(at, capturable), task = task), bound = no_bound), same = .Refl)
 };
@@ -964,7 +964,7 @@ pub cancel = function (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), t
 // gone, and `.Joined(did)` in this Host, with what the task did. The result
 // stays in the cell, where the caller, who knows F, reads it (lang.md 4.11).
 pub ended = function (
-    F: Machine,
+    F: 0 Machine,
     args: 0 F.Args,
     at: Ref(TaskCell(F, args)),
     task: Task(at),
