@@ -8405,10 +8405,13 @@ binders and results of functions, and nothing else: a result gives one back.
 A type mentions one when the walk of section 3.6 meets one in it, but for
 two things it does not read: a function type, whose binders and result are
 where the two stand, and the `Give` and the `Get` of a `Trade`, which are
-the binder and the result of its step. A field whose type is a family that calls
-itself on other terms for ever, a definition by cases on a variable as
-`Filled` is, mentions none the walk meets: the walk stops at the limit of
-3.6, and what is stored is asked again at each instance where it is given.
+the binder and the result of its step. A family that calls itself on other
+terms for ever, a definition by cases on a variable as `Filled` is, mentions
+none the walk meets: the walk stops at the limit of 3.6 inside the first
+`match` of it that does not reduce, and goes on with the rest of the type,
+so a field after it is read. What is stored there is asked again at each
+instance where it is given. A `match` that does not reduce is read branch by
+branch whatever the type of what it takes apart, `Rep(layout(T))` as well.
 
 What is stored may be of a type variable, which the walk does not read. So
 the rule is a judgment too: `NoMask(S)` of the prelude says that `S`

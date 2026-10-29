@@ -1,0 +1,5 @@
+hole compiler/tests/holes/ok/a_family_that_calls_itself_for_ever_mentions_no_mask/main.lus:10:5
+  goal NoMask(Holder(state))
+  hypothesis plain: NoMask(S)
+  hypothesis h.filled: Filled(state)
+  decided
