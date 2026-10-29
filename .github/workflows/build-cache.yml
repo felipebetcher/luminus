@@ -59,7 +59,9 @@ jobs:
         run: |
           cd /opt/luminus
           git -C /workspace/luminus rev-parse HEAD > target/commit
-          rustc -V >> target/commit
+          # The toolchain is the one of rust-toolchain.toml, which rustup
+          # picks by the directory: read it from the repository, not from here.
+          (cd /workspace/luminus/compiler && rustc -V) >> target/commit
           # Every executable in deps is a test binary or a stale one; `lus`
           # itself sits in checked/ and release/ and stays.
           find target/checked/deps -maxdepth 1 -type f ! -name '*.*' -perm -u+x -delete
