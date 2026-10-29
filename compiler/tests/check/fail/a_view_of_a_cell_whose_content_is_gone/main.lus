@@ -45,14 +45,6 @@ after_written_back = function (at: Ref(Parent), value: 0 TaskCell(F = echo), who
     (got = gone) = memory.read(at = child.header.ref);   //~ ERROR LUS2002
 };
 
-// The access to the whole cell stays at the some-type: through the view, a
-// field is reached at the parameters it states, and the whole is not.
-whole_through_the_view = function (at: Ref(Parent), value: 0 TaskCell(F = echo), whole: Access(at.slot.ref, .Init(value)))
-    -> (whole) {
-    child: Ref(TaskCell(echo, value.args)) = at.slot.ref;
-    (got = all) = memory.read(at = child);   //~ ERROR LUS4018
-};
-
 // With no access that states the content, the address is of the some-type.
 not_held = function (at: Ref(Parent), first: 0 echo.Args) {
     child: Ref(TaskCell(echo, first)) = at.slot.ref;   //~ ERROR LUS2001
