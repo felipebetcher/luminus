@@ -39,8 +39,8 @@ use lus_core::check::action::binds_a_new_value;
 use lus_core::check::ends::runtime_may_not_end_at;
 use lus_core::check::nosize::no_size;
 use lus_core::check::typing::{
-    Entered, Locals, class_above, class_at, enter_branch_at, field_type_at, held_at, leave_branch,
-    type_of_at,
+    Entered, Locals, class_above, class_at, enter_lowered_branch, field_type_at, held_at,
+    leave_branch, type_of_at,
 };
 use lus_core::check::{CheckInfo, Kind};
 use lus_core::class::{self, Class4, class_of};
@@ -287,7 +287,7 @@ impl Scope {
         let origin = origin_of(cx, branch.body);
         let holder =
             held(cx, levels, self, data.scrutinee).map_err(|error| core_error(origin, error))?;
-        let entered = match enter_branch_at(cx, levels, &mut self.locals, *data, *branch, 0) {
+        let entered = match enter_lowered_branch(cx, levels, &mut self.locals, *data, *branch, 0) {
             Ok(entered) => entered,
             Err(CoreError::Unreachable) => return Ok(None),
             Err(error) => return Err(core_error(origin, error)),
