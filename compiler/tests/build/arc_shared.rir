@@ -85,25 +85,26 @@ b1(v3: i64):
     v5 = checked add i64 v3, v4 : u64_checked
     switch v5 { value => b2, overflow => b3 }
 b2(v6: i64):
-    v8 = make Result_i64.Ok(v6)
-    jump b4(v8)
-b3():
-    v9 = make Result_i64.Error()
+    v8 = int addnuw i64 v3, v4
+    v9 = make Result_i64.Ok(v8)
     jump b4(v9)
+b3():
+    v10 = make Result_i64.Error()
+    jump b4(v10)
 b4(v7: Result_i64):
     switch v7 { Ok => b5, Error => b6 }
-b5(v10: i64):
-    v11 = fieldaddr v0, Block, 0
-    v12, v13 = atomicexchange relaxed relaxed v11, v3, v10 : Dec
-    switch v13 { Yes => b7, No => b8 }
+b5(v11: i64):
+    v12 = fieldaddr v0, Block, 0
+    v13, v14 = atomicexchange relaxed relaxed v12, v3, v11 : Dec
+    switch v14 { Yes => b7, No => b8 }
 b6():
-    v15 = make Option_ptr.None()
-    return v0, v15
+    v16 = make Option_ptr.None()
+    return v0, v16
 b7():
-    v14 = make Option_ptr.Some(v0)
-    return v0, v14
+    v15 = make Option_ptr.Some(v0)
+    return v0, v15
 b8():
-    jump b1(v12)
+    jump b1(v13)
 }
 
 function examples_darc__shared_dhandle__or__end(v0: Option_ptr) -> (ptr nonnull) {

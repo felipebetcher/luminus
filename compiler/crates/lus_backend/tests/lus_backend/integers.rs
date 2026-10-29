@@ -2058,7 +2058,9 @@ fn each_row_on_two_integers_is_the_one_instruction_its_keys_choose() {
                 assert_eq!(ops, vec![Op::IntCompare { op, ty, a, b, dec }], "{said}");
             }
             // The checked instruction, then the `Result` made of what it
-            // gave: one constructor in each of two blocks.
+            // gave: one constructor in each of two blocks. Where the result
+            // fits, an add, a subtract or a multiply is computed again with
+            // the flag that says it does not wrap.
             Binary::Checked(op, signed) => {
                 assert!(
                     matches!(first, Op::IntChecked { op: found, signed: sign, ty: at, a: x, b: y, .. }
@@ -2069,7 +2071,39 @@ fn each_row_on_two_integers_is_the_one_instruction_its_keys_choose() {
                     .iter()
                     .filter(|op| matches!(op, Op::Make { .. }))
                     .count();
-                assert_eq!((ops.len(), makes), (3, 2), "{said}");
+                let wrap = if signed {
+                    Wrap::NotSigned
+                } else {
+                    Wrap::NotUnsigned
+                };
+                let exact = match op {
+                    CheckedOp::Add => vec![Op::Int {
+                        op: IntOp::Add(wrap),
+                        ty,
+                        a,
+                        b,
+                    }],
+                    CheckedOp::Sub => vec![Op::Int {
+                        op: IntOp::Sub(wrap),
+                        ty,
+                        a,
+                        b,
+                    }],
+                    CheckedOp::Mul => vec![Op::Int {
+                        op: IntOp::Mul(wrap),
+                        ty,
+                        a,
+                        b,
+                    }],
+                    _ => Vec::new(),
+                };
+                let again: Vec<Op> = ops
+                    .iter()
+                    .filter(|op| matches!(op, Op::Int { .. }))
+                    .cloned()
+                    .collect();
+                assert_eq!(again, exact, "{said}");
+                assert_eq!((ops.len(), makes), (3 + exact.len(), 2), "{said}");
             }
             Binary::Unary(_) | Binary::Wide(..) => panic!("{said} is no row on two"),
         }

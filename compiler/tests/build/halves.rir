@@ -99,19 +99,20 @@ b8(v51: i64, v52: i64):
     v60 = checked add i64 v51, v52 : u64_checked
     switch v60 { value => b9, overflow => b10 }
 b9(v61: i64):
-    v63 = make Result_i64.Ok(v61)
-    jump b11(v63)
-b10():
-    v64 = make Result_i64.Error()
+    v63 = int addnuw i64 v51, v52
+    v64 = make Result_i64.Ok(v63)
     jump b11(v64)
+b10():
+    v65 = make Result_i64.Error()
+    jump b11(v65)
 b11(v62: Result_i64):
     switch v62 { Ok => b12, Error => b13 }
-b12(v65: i64):
-    callsymbol exit(v65)
+b12(v66: i64):
+    callsymbol exit(v66)
     unreachable
 b13():
-    v66 = const 1
-    callsymbol exit(v66)
+    v67 = const 1
+    callsymbol exit(v67)
     unreachable
 }
 
@@ -150,20 +151,21 @@ b2():
 b3():
     return v5
 b4(v10: i64):
-    v12 = make Result_i64.Ok(v10)
-    jump b6(v12)
-b5():
-    v13 = make Result_i64.Error()
+    v12 = int addnuw i64 v5, v8
+    v13 = make Result_i64.Ok(v12)
     jump b6(v13)
+b5():
+    v14 = make Result_i64.Error()
+    jump b6(v14)
 b6(v11: Result_i64):
     switch v11 { Ok => b7, Error => b8 }
-b7(v14: i64):
-    v15 = const 1
-    v16 = int addnuw i64 v4, v15
-    jump b1(v16, v14)
+b7(v15: i64):
+    v16 = const 1
+    v17 = int addnuw i64 v4, v16
+    jump b1(v17, v15)
 b8():
-    v17 = const 1
-    callsymbol exit(v17)
+    v18 = const 1
+    callsymbol exit(v18)
     unreachable
 }
 
