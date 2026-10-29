@@ -181,6 +181,12 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
         }
         Expr::Block { stmts, tail } => block::check_block(ctx, expr, stmts, tail, expected),
         Expr::Lambda { params, body } => lambda::check_lambda(ctx, expr, params, body, expected),
+        Expr::Function(_) => {
+            let (term, found) = infer(ctx, expr)?;
+            let found = of_the_kind_asked(ctx, term, found, expected)?;
+            let origin = ctx.origin_of_expr(expr);
+            check_against(ctx, term, &found, expected, origin)
+        }
         Expr::Tuple(elems) => tuple::check_tuple(ctx, expr, elems, expected),
         Expr::Match {
             scrutinee,
@@ -223,6 +229,35 @@ fn check_form(ctx: &mut Ctx, expr: ExprId, expected: &Value) -> Elab<TermId> {
             check_against(ctx, term, &found, expected, origin)
         }
     }
+}
+
+/// The type of a function written with its signature, where a `0
+/// function` is asked: with the mark of the type asked when the function is
+/// erased by its own type. Two function types are of one kind when both are
+/// erased (`lang.md` 2.5), and `0` on a function its result erases already
+/// is an error (1.2), so the type asked is how such a function is written
+/// in place. A local function that calls itself keeps its type: its own
+/// data states it.
+///
+/// # Cost
+///
+/// Two forcings, one look at the term, and one [`crate::roles::class_here`]
+/// of the function type when the two marks differ.
+///
+/// # Called by
+///
+/// [`check`].
+fn of_the_kind_asked(ctx: &mut Ctx, term: TermId, found: Value, expected: &Value) -> Elab<Value> {
+    let (Value::Pi(_, PiClass::Zero), Value::Pi(closure, PiClass::Computed)) =
+        (ctx.force(expected)?, ctx.force(&found)?)
+    else {
+        return Ok(found);
+    };
+    let lambda = matches!(ctx.cx().store().term(term), Some(Term::Lam(..)));
+    if lambda && crate::roles::class_here(ctx, &found)? == lus_core::class::Class4::Zero {
+        return Ok(Value::Pi(closure, PiClass::Zero));
+    }
+    Ok(found)
 }
 
 /// How a form meets a `Content(T)` its place asks for.

@@ -367,6 +367,12 @@ pub fn signature_of_class(
             other => Callee::of_class(other),
         },
     };
+    // The type of a definition is read by the passes over the core, which
+    // ask the same of it (`lus_core::check::erased::check_group`).
+    if class == PiClass::Zero && !ctx.is_own_function(id) {
+        let shown = (&list[..], &hidden[..]);
+        zero_mark(ctx, expr, shown, (&binders, &entries), result, &around)?;
+    }
     let found = roles::findable(ctx, &binders, &[result]);
     roles::assign(ctx, callee, &mut binders, &entries, &found)?;
     // A hidden binder is always left out: the call finds it.
@@ -424,6 +430,62 @@ pub fn signature_of_class(
         runs: callee == Callee::Runtime && class != PiClass::Tracked,
         tracked: class == PiClass::Tracked,
     })
+}
+
+/// What LUS2018 says of a `0 function` that its result erases already.
+const ZERO_SAYS_NOTHING: &str =
+    "the `0` says nothing: the result erases the function already, so write `function`";
+
+/// What LUS2018 says of a binder of a `0 function` that is used once.
+const ZERO_ON_THE_BINDER: &str = "a `0 function` counts nothing, so it takes nothing that is used once: write `0` on the binder, which then only mentions the value";
+
+/// LUS2018 for what `0 function` asks wherever it is written (`lang.md`
+/// 1.2): the function is not one its result erases already, and a binder
+/// with no mark is not of a type known to be used once. `shown` is the
+/// binders as written and the places of the hidden ones among `signed`, the
+/// binders and their entries; `around` is the scope the type stands in.
+///
+/// # Cost
+///
+/// One telescope added to the store, one term, one [`Ctx::eval_in`] of the
+/// function type with its class computed and one [`roles::class_here`] of
+/// it. Then one look at each binder's entry.
+///
+/// # Mirrors
+///
+/// `lus_kernel::typing::zero_function`, what `0 function` asks of a
+/// function type (`lang.md` 1.2).
+///
+/// # Called by
+///
+/// [`signature_of_class`].
+fn zero_mark(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    shown: (&[AstBinder], &[usize]),
+    signed: (&[Binder], &[Entry]),
+    result: TermId,
+    around: &Env,
+) -> Elab<()> {
+    let (list, hidden) = shown;
+    let (binders, entries) = signed;
+    let origin = ctx.origin_of_expr(expr);
+    let telescope = ctx.cx_mut().store_mut().add_telescope(binders);
+    let computed = ctx.add(Term::Pi(telescope, result, PiClass::Computed), origin);
+    let value = ctx.eval_in(around, computed)?;
+    if roles::class_here(ctx, &value)? == Class4::Zero {
+        return Err(plain_prefix_error(ctx, expr, ZERO_SAYS_NOTHING));
+    }
+    let written = (0..binders.len()).filter(|at| !hidden.contains(at));
+    for (at, source) in written.zip(list) {
+        let (Some(binder), Some(entry)) = (binders.get(at), entries.get(at)) else {
+            continue;
+        };
+        if binder.written == Written::None && matches!(entry.class, Class4::One | Class4::Tracked) {
+            return Err(plain_prefix_error(ctx, source.ty, ZERO_ON_THE_BINDER));
+        }
+    }
+    Ok(())
 }
 
 /// What [`binders_and_result`] gives: the binders, what their roles are read
