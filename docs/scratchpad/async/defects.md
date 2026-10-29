@@ -297,6 +297,35 @@ error[LUS2002]: cannot infer: cannot infer `access`; write `access = ...`
 
 A fourth, LUS9003 when the step of an async function asks a single slot empty at `Slot(F = F)`, does not reproduce at the merged shape: it came from the step passing the machine as a term it built badly. The step asks the whole record of slots empty, and asking one slot also checks.
 
+## 7. A parameter of an async function named `at` is taken for the machine's own
+
+An async function whose parameter is named `at` is refused, whatever the parameter's type. The parts of the machine bind `at` themselves (`start(args, at, empty)`, `Kids(args, at, state)`), and the parameter is read as theirs. Any other name checks. Found at `54e7be6`, before any change to `machine.rs`.
+
+```lus
+(Event, Host, Exited) = std.effects;
+driver = std.driver;
+
+waits = async function (at: u64) -> u64 {
+    .Yield(result = slept) = driver.yield_now().await;
+    at % 1000
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    .Ok(value = { })
+};
+```
+
+```
+error[LUS2001]: type mismatch: expected `memory.Ref(?3)`, found `u64`
+ --> main.lus:4:9
+  |
+4 | waits = async function (at: u64) -> u64 {
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = difference: at = the scrutinee, expected = memory.Ref, found = Integer
+```
+
+With `at: Ref(Pair)` it reads `expected second#Kids(at, State(frame = Start(at = args#.at)))`, `found memory.Access(at, Uninit)`. The fix is a name no source can write for the part's own binder, as `args#` is.
+
 ## Left on the driver
 
 - `inline` performs `Notify` with no deadline: `wait_bell` waits until the bell rings, whatever the request's bound.
