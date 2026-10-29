@@ -1,0 +1,9 @@
+error[LUS2019]: a class argument does not fit: the result of an async function is a value its frame holds, and this type holds no value of the program
+  --> compiler/tests/check/fail/an_async_function_that_gives_a_token_alone/main.lus:19:63
+   |
+19 | alone = async function (ev: Ref(Bell), listen: Listen(ev)) -> (listen: Listen(ev)) {   //~ ERROR LUS2019
+   |                                                               ^^^^^^^^^^^^^^^^^^^^
+   = class: tracked
+   = why: a task's result waits in the result cell of its frame until it is read, and a cell holds a value of class `1` or `*`; a token alone has no bytes to hold
+   = fix: give the token back beside a value, `-> (value: T, token: P)`, or keep it outside the task and give the task what it needs
+1 error

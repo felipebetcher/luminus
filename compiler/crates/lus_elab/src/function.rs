@@ -582,7 +582,12 @@ fn binders_and_result(
         pending = pending.or(made.pending.take());
         let name = made.binder.name;
         let mark = made.mark();
-        ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
+        let level = ctx.push_bound(Some(binder.name.sym), name, made.value.clone(), Some(mark));
+        // A key is no variable of the program in the binders after it and
+        // in the result either (`lang.md` 2.15).
+        if made.binder.key {
+            ctx.set_key(level);
+        }
         locals.push(SignatureLocal {
             sym: Some(binder.name.sym),
             name,

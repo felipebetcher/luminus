@@ -96,9 +96,13 @@ pub fn fill_actions(cx: &mut Cx, group: &[GlobalId]) -> Result<(), CoreError> {
         if by_type {
             cx.signature_mut().set_action(id)?;
         }
+        // A function the checker runs is computed at every call, and the
+        // call stands for the value form it gives: its body runs nowhere in
+        // the program (`lang.md` 1.3, 2.15).
         let open = !by_type
             && decl.kind == GlobalKind::Def
             && !cx.signature().is_ghost(id)
+            && !cx.signature().runs_in_checker(id)
             && !erased_by_type(cx, decl.ty)?;
         bodies.extend(decl.body.filter(|_| open).map(|body| (id, body)));
     }

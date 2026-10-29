@@ -1,0 +1,23 @@
+// A request a function builds with a token in it and the equation to what it
+// built: the reply names what was asked (lang.md 2.5), and the reply to
+// `.Notify` gives the `listen` token back. A reply left unused leaves that
+// token on the floor, which is said once, in the body as it is written, and
+// not again in the step the checker makes of it.
+
+(Ref) = std.memory;
+(Request, Bell, Listen, no_bound) = std.driver;
+
+notify = function (ev: Ref(Bell), listen: Listen(ev))
+    -> (want: Request, same: Eq(want, .Request(op = .Notify(ev, listen = listen), bound = no_bound))) {
+    (want = .Request(op = .Notify(ev, listen = listen), bound = no_bound), same = .Refl)
+};
+
+kept = async function (ev: Ref(Bell), listen: Listen(ev)) -> (value: u64, listen: Listen(ev)) {
+    .Notify(result = rang, listen = back) = notify(ev, listen = listen).await;
+    (value = 1, listen = back)
+};
+
+dropped = async function (ev: Ref(Bell), listen: Listen(ev)) -> u64 {
+    reply = notify(ev, listen = listen).await;   //~ ERROR LUS4001
+    1
+};

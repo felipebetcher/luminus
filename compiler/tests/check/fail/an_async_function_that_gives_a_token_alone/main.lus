@@ -1,0 +1,22 @@
+// The result of an async function waits in the result cell of its frame
+// until it is read (lang.md 2.5, 4.11), so it is a value of the program. A
+// result that is a token alone has no bytes to hold: LUS2019 at the result
+// type. Given back beside a value, the token is held in the cell with it.
+
+(Ref) = std.memory;
+(Request, Bell, Listen, no_bound) = std.driver;
+
+notify = function (ev: Ref(Bell), listen: Listen(ev))
+    -> (want: Request, same: Eq(want, .Request(op = .Notify(ev, listen = listen), bound = no_bound))) {
+    (want = .Request(op = .Notify(ev, listen = listen), bound = no_bound), same = .Refl)
+};
+
+beside = async function (ev: Ref(Bell), listen: Listen(ev)) -> (value: u64, listen: Listen(ev)) {
+    .Notify(result = rang, listen = back) = notify(ev, listen = listen).await;
+    (value = 1, listen = back)
+};
+
+alone = async function (ev: Ref(Bell), listen: Listen(ev)) -> (listen: Listen(ev)) {   //~ ERROR LUS2019
+    .Notify(result = rang, listen = back) = notify(ev, listen = listen).await;
+    (listen = back)
+};

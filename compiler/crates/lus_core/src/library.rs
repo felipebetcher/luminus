@@ -1150,6 +1150,11 @@ table! {
     ProphecyProphecy: "prophecy" "Prophecy" Global;
     // `ghost.lus`
     GhostOwn: "ghost" "Own" Global;
+    // `driver.lus`
+    ///
+    /// `Future` of `driver.lus`, what a call of an async function gives: an
+    /// `await` on a value of it runs the machine it names (`lang.md` 2.5).
+    DriverFuture: "driver" "Future" Type;
 }
 
 impl Known {

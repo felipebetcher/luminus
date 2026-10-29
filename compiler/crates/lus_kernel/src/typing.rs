@@ -3291,6 +3291,13 @@ pub fn is_value_form<S: Terms>(
                 match store.term(head) {
                     // A type former applied is a type.
                     Some(Term::TypeCon(_)) => {}
+                    // A call of a function the checker runs, at value forms,
+                    // stands for the value it computes: a value that holds a
+                    // lambda is written so, since the lambda is code
+                    // (`lang.md` 2.15).
+                    Some(Term::Global(global)) if kernel.signature.runs_in_checker(global) => {
+                        todo.extend(args.iter().map(|&arg| (arg, depth)));
+                    }
                     Some(Term::Ctor(ctor)) => {
                         let Some((params, fields)) = eval::ctor_shape(kernel, ctor) else {
                             return Err(kernel.refuse_at(at, Why::Malformed));

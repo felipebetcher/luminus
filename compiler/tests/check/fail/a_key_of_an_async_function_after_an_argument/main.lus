@@ -1,0 +1,16 @@
+// The keys of an async function are parameters of its machine (lang.md 2.5):
+// a binder of sort `Type` and a `const` binder. `ident` is one machine for
+// each `T`, and its arguments are read at that `T`. A key after a parameter
+// that is not one is LUS2018: the keys pick the machine, so they come first.
+
+driver = std.driver;
+
+ident = async function (T: * Type, x: T) -> T {
+    .Sleep(result = slept) = driver.sleep_until(until = 0).await;
+    x
+};
+
+late = async function (x: u64, T: * Type) -> u64 {   //~ ERROR LUS2018
+    .Sleep(result = slept) = driver.sleep_until(until = 0).await;
+    x
+};
