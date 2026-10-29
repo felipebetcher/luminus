@@ -152,7 +152,8 @@ pub(crate) enum Dump {
         file: String,
     },
     /// The program whose `main` one file defines, lowered to the runtime IR.
-    Rir(Entry),
+    /// The machine is `--target`, or this one.
+    Rir(Entry, Option<Target>),
 }
 
 /// The form the diagnostics are printed in.
@@ -398,12 +399,35 @@ fn dump(args: &[String]) -> Option<Command> {
             Dump::Holes { roots, file }
         }
         "rir" => {
-            let (roots, file) = with_roots_and_one_file(rest)?;
-            Dump::Rir(Entry { roots, file })
+            let (target, rest) = target_option(rest)?;
+            let (roots, file) = with_roots_and_one_file(&rest)?;
+            Dump::Rir(Entry { roots, file }, target)
         }
         _ => return None,
     };
     Some(Command::Dump(what))
+}
+
+/// One `--target` among the arguments, taken out of them: the machine `dump
+/// rir` lowers for, which is this one by default. Two are an error, as for
+/// `check`.
+fn target_option(args: &[String]) -> Option<(Option<Target>, Vec<String>)> {
+    let mut target = None;
+    let mut rest = Vec::with_capacity(args.len());
+    let mut at = 0;
+    while let Some(arg) = args.get(at) {
+        if arg == "--target" {
+            if target.is_some() {
+                return None;
+            }
+            target = Some(target_named(args.get(at + 1)?)?);
+            at += 2;
+        } else {
+            rest.push(arg.clone());
+            at += 1;
+        }
+    }
+    Some((target, rest))
 }
 
 /// The one file `dump tokens` and `dump ast` read. They take nothing else.
@@ -858,15 +882,39 @@ mod tests {
     }
 
     #[test]
-    fn dump_rir_takes_the_roots_and_one_file() {
+    fn dump_rir_takes_the_roots_one_file_and_a_target() {
         assert_eq!(
             read(&["dump", "rir", "a.lus", "--root", "std=std"]),
-            Some(Command::Dump(Dump::Rir(program(&["std"], "a.lus"))))
+            Some(Command::Dump(Dump::Rir(program(&["std"], "a.lus"), None)))
+        );
+        assert_eq!(
+            read(&[
+                "dump",
+                "rir",
+                "--target",
+                "x86_64-linux",
+                "a.lus",
+                "--root",
+                "std=std"
+            ]),
+            Some(Command::Dump(Dump::Rir(
+                program(&["std"], "a.lus"),
+                Some(Target::X8664Linux)
+            )))
         );
         assert_eq!(read(&["dump", "rir"]), None);
         assert_eq!(read(&["dump", "rir", "a.lus", "b.lus"]), None);
+        assert_eq!(read(&["dump", "rir", "--target", "riscv", "a.lus"]), None);
         assert_eq!(
-            read(&["dump", "rir", "--target", "x86_64-linux", "a"]),
+            read(&[
+                "dump",
+                "rir",
+                "--target",
+                "x86_64-linux",
+                "--target",
+                "arm64-apple",
+                "a.lus"
+            ]),
             None
         );
     }

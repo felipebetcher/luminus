@@ -869,7 +869,7 @@ lus dump ast FILE
 lus dump modules [--root NAME=DIR]... PATH...
 lus dump core [--root NAME=DIR]... FILE
 lus dump holes [--root NAME=DIR]... FILE
-lus dump rir [--root NAME=DIR]... FILE
+lus dump rir [--root NAME=DIR]... [--target arm64-apple|x86_64-linux] FILE
 lus --version
 ```
 
@@ -884,7 +884,7 @@ these ten lines on standard error and ends with status 2; there is no
 | `--root NAME=DIR` | all but `dump tokens`, `dump ast` | A root: `NAME` is the head of every path into `DIR`. `NAME` is an identifier. A root that is no directory, or that has the name or the directory of an earlier one, is LUS1013 and status 2 |
 | `--format text\|json` | `check` | Text is the head line, the source line and the carets. JSON is one object on each line |
 | `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match`, token requests and the candidates compared, goals asked and the ones remembered, scopes read, unfoldings. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
-| `--target` | `check`, `build` | The machine to check and build for, which `std.target` names (`lang.md` 6). The default is this one when it is one of the two, else `arm64-apple`; the dumps take the default |
+| `--target` | `check`, `build`, `dump rir` | The machine to check and build for, which `std.target` names (`lang.md` 6). The default is this one when it is one of the two, else `arm64-apple`; the other dumps take the default |
 | `--no-attributes` | `build` | No fact a proof gave reaches LLVM |
 | `--emit-ir` | `build` | Keeps the LLVM IR as `OUT.ll` |
 | `-o OUT` | `build` | The file to write. Required |
@@ -902,7 +902,7 @@ temporary directory and runs the program with no standard input; what it
 printed is passed on when it ends, and the status is the program's, or 1
 when a signal killed it. On a machine that is neither target `lus run` is
 status 2. A dump prints what one phase made on standard output and the
-diagnostics on standard error; `dump rir` lowers for the default target.
+diagnostics on standard error; `dump rir` lowers for `--target`, else the default target.
 
 | Status | Meaning |
 |---|---|
@@ -1264,7 +1264,23 @@ and a write through an index, `List` for a list or array literal, and
 
 `compiler/bench.sh` measures `lus check` of `std/` and `examples/` in the
 release profile: the instructions the run retires, read from
-`/usr/bin/time -l`, its time, and the counts of `--timings`. `bench.sh save`
+`/usr/bin/time -l` on macOS and from `perf stat` on Linux, its time, and the
+counts of `--timings`. A measurement on Linux without `perf` has the time,
+the peak from GNU time and the counts, and no instructions.
+
+On Linux the compiler needs `clang` of LLVM 21 (section 3.8), which Ubuntu
+24.04 does not ship: `scripts/cloud-setup.sh` installs it from apt.llvm.org,
+with the toolchain of `compiler/rust-toolchain.toml` and cargo-nextest, and is
+the setup script of a cloud session's environment. `scripts/build-cache.sh`
+downloads the build directory that the workflow
+`.github/workflows/build-cache.yml` publishes as the one asset of the release
+`build-cache`, one starting state for every session, so a session starts
+with the crates compiled; the workflow runs when asked, `gh workflow run
+"build cache" --ref BRANCH`, and seldom. `scripts/session-start.sh` runs at
+the start of every session, does nothing outside the cloud, and in the cloud
+brings that build directory to the published one, links it, dates every file
+older than it except those the session's branch changed since the commit it
+was built at, and starts a build in the background. `bench.sh save`
 keeps a measurement as the baseline, in `compiler/target/bench/`, and
 `bench.sh` compares the next one with it, line by line. The instructions
 vary by a few tenths of a percent between runs of one binary, where the
