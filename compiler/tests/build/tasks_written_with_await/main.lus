@@ -14,8 +14,8 @@
 memory = std.memory;
 driver = std.driver;
 
-short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
-long: Duration = .Duration(seconds = 0, nanoseconds = 2000000);
+short: Duration = 1000000;
+long: Duration = 2000000;
 
 // ---- Sleeping twice ---------------------------------------------------------
 

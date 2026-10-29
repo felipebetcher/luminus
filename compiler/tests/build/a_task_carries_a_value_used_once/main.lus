@@ -13,7 +13,7 @@
 memory = std.memory;
 driver = std.driver;
 
-short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+short: Duration = 1000000;
 
 Ticket = 1 type { Ticket(n: u64) };
 

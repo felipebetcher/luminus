@@ -12,7 +12,7 @@ memory = std.memory;
 driver = std.driver;
 system = std.system;
 
-short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+short: Duration = 1000000;
 
 sizes = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size: u64, open: Open(file, .Blocking)) {
     .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;

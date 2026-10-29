@@ -210,9 +210,11 @@ pub Forever = function (milliseconds: i32) -> tracked Type {
     }
 };
 
-// What a request gives instead of its value: the error of the system, or a
-// cancel, where the request was dropped before it was done.
-pub Stopped = type { pub Failed(error: Error), pub Cancelled };
+// What a request gives instead of its value: the error of the system, a
+// cancel, where the request was stopped before it was done, or the end of its
+// deadline, where it was not done by then. A cancelled or timed out request
+// did nothing.
+pub Stopped = type { pub Failed(error: Error), pub Cancelled, pub TimedOut };
 
 extern close: function (done: List(Event), host: Host(done), descriptor: i32) -> (host: Host(append(_, done)), status: i32);
 
@@ -228,6 +230,48 @@ pub close_descriptor = function (done: List(Event), host: Host(done), file: Desc
         .No {
             (error) = last_os_error();
             (result = .Error(reason = error))
+        }
+    }
+};
+
+// `fcntl` is variadic, and its third argument goes by the variadic ABI
+// (lang.md 5). `F_GETFL` reads none, and is given 0.
+extern fcntl: function (done: List(Event), host: Host(done), descriptor: i32, command: i32, ..., value: i32)
+    -> (host: Host(append(_, done)), status: i32);
+
+// `F_GETFL` and `F_SETFL`, alike on both, and `O_NONBLOCK`, which is not.
+get_status_flags: i32 = 3;
+set_status_flags: i32 = 4;
+nonblocking_flag: i32 = const match target { .Arm64Apple { 4 } .X86_64Linux { 2048 } };
+// Every flag but O_NONBLOCK.
+blocking_mask: i32 = const match target { .Arm64Apple { -5 } .X86_64Linux { -2049 } };
+
+// Sets the O_NONBLOCK bit of `descriptor` to `bit`, `nonblocking_flag` or 0,
+// and keeps its other flags. Gives what the failing `fcntl` gave, or 0.
+mark_nonblocking = function (done: List(Event), host: Host(done), descriptor: i32, bit: i32)
+    -> (host: Host(append(_, done)), status: i32) {
+    (status = flags) = fcntl(descriptor, command = get_status_flags, value = 0);
+    .No = flags < 0 else { .Yes { (status = flags) } };
+    (status) = fcntl(descriptor, command = set_status_flags, value = flags & blocking_mask | bit);
+    (status)
+};
+
+// Sets `file` so that a read or a write fails with `.WouldBlock` where it
+// would wait, `fcntl(F_SETFL, O_NONBLOCK)`. The flag is the open file
+// description's, not the descriptor's: a descriptor `dup`'d from this one,
+// or inherited by another process, shares it and turns non-blocking too.
+// Where `fcntl` fails the mode is as it was, and the right comes back at it.
+pub set_nonblocking = function (done: List(Event), host: Host(done), file: Descriptor, waits: Waits, open: Open(file, waits))
+    -> (host: Host(append(_, done)), result: Result(Open(file, .NonBlocking), (error: Error, open: Open(file, waits)))) {
+    (status) = mark_nonblocking(descriptor = file.number, bit = nonblocking_flag);
+    match status < 0 {
+        .Yes {
+            (error) = last_os_error();
+            (result = .Error(reason = (error, open = open)))
+        }
+        .No {
+            .Open = open;
+            (result = .Ok(value = .Open))
         }
     }
 };
@@ -604,11 +648,19 @@ pub file_status = function (done: List(Event), host: Host(done), file: Descripto
 // Seconds and nanoseconds, each an integer.
 Time = type { Time(seconds: i64, nanoseconds: i64) };
 
-// A moment on a clock, and a length of time. `nanoseconds` is below one
-// second in each that the system gives; `sleep` refuses one that is not,
-// `.InvalidArgument`.
-pub Instant = type { pub Instant(seconds: i64, nanoseconds: i64) };
-pub Duration = type { pub Duration(seconds: i64, nanoseconds: i64) };
+// A moment on a clock, in nanoseconds from the clock's own start, and a length
+// of time in nanoseconds. One word each: a deadline is compared in one
+// instruction and moved by one add, and a u64 of nanoseconds spans 584 years.
+// A deadline is an Instant, absolute, so a deadline over several calls is one
+// number and a periodic one does not drift (lang.md 6).
+pub Instant = u64;
+pub Duration = u64;
+
+// The Instant that never comes: a deadline of `never` is no deadline.
+pub never: Instant = 18446744073709551615;
+
+// Nanoseconds in a second.
+billion: u64 = 1000000000;
 
 // A clock that only goes forward, from some moment of its own, and the clock
 // of the calendar, from 1970, which the system may set back.
@@ -633,41 +685,62 @@ extern clock_gettime: function (
     access: Access(at, before),
 ) -> (host: Host(append(_, done)), after: 0 Time, access: Access(at, after), status: i32);
 
+// `EOVERFLOW`: a time the clock gives that no Instant holds.
+overflow_number: i32 = const match target { .Arm64Apple { 84 } .X86_64Linux { 75 } };
+
+// A `timespec` in nanoseconds, or `.None` where it is below zero or past
+// `never`: the calendar may be set before 1970.
+nanoseconds_of = function (time: Time) -> Option(u64) {
+    .Some(value = (to = seconds)) = convert_checked(x = time.seconds, sign = .Unsigned, width = .W64) else {
+        .None { .None }
+    };
+    .Ok(value = (product = whole)) = mul_checked(a = seconds, b = billion) else { .Error { .None } };
+    .Some(value = (to = part)) = convert_checked(x = time.nanoseconds, sign = .Unsigned, width = .W64) else {
+        .None { .None }
+    };
+    .Ok(value = (sum)) = add_checked(a = whole, b = part) else { .Error { .None } };
+    .Some(value = sum)
+};
+
+// The `timespec` of a count of nanoseconds. The seconds are below 2^35 and the
+// rest below a billion, so each fits an i64 and its bits are its value.
+time_of = function (nanoseconds: u64) -> Time {
+    (to = seconds) = convert_wrap(x = nanoseconds / billion, sign = .Signed, width = .W64);
+    (to = rest) = convert_wrap(x = nanoseconds % billion, sign = .Signed, width = .W64);
+    .Time(seconds, nanoseconds = rest)
+};
+
 // The time on a clock now.
 pub now = function (done: List(Event), host: Host(done), clock: Clock) -> (host: Host(append(_, done)), result: Result(Instant, Error)) {
     cell: Time = .Time(seconds = 0, nanoseconds = 0);
     (status) = clock_gettime(clock = clock_number(clock), at = cell.ref);
-    match status == 0 {
-        .Yes {
-            (result = .Ok(value = .Instant(seconds = cell.seconds, nanoseconds = cell.nanoseconds)))
-        }
+    .Yes = status == 0 else {
         .No {
             (error) = last_os_error();
             (result = .Error(reason = error))
         }
+    };
+    match nanoseconds_of(time = cell) {
+        .Some(value = instant) { (result = .Ok(value = instant)) }
+        .None { (result = .Error(reason = .Other(number = overflow_number))) }
     }
 };
 
-// The time from `earlier` to `later`, or `.None` where it does not fit an
-// i64 of seconds. Each instant is of the one clock.
+// The time from `earlier` to `later`, or `.None` where `later` is before
+// `earlier`. Each instant is of the one clock.
 pub elapsed = function (earlier: Instant, later: Instant) -> Option(Duration) {
-    .Ok(value = (diff = seconds)) = sub_checked(a = later.seconds, b = earlier.seconds) else {
+    match sub_checked(a = later, b = earlier) {
+        .Ok(value = (diff)) { .Some(value = diff) }
         .Error { .None }
-    };
-    .Ok(value = (diff = nanoseconds)) =
-        sub_checked(a = later.nanoseconds, b = earlier.nanoseconds) else {
-        .Error { .None }
-    };
-    match nanoseconds < 0 {
-        .No { .Some(value = .Duration(seconds, nanoseconds)) }
-        .Yes {
-            // A second is borrowed.
-            .Ok(value = (diff = fewer)) = sub_checked(a = seconds, b = 1) else { .Error { .None } };
-            .Ok(value = (sum = rest)) = add_checked(a = nanoseconds, b = 1000000000) else {
-                .Error { .None }
-            };
-            .Some(value = .Duration(seconds = fewer, nanoseconds = rest))
-        }
+    }
+};
+
+// The instant `duration` after `now`, or `never` where that is past what a u64
+// holds: a deadline too far to reach is no deadline.
+pub after = function (now: Instant, duration: Duration) -> Instant {
+    match add_checked(a = now, b = duration) {
+        .Ok(value = (sum)) { sum }
+        .Error { never }
     }
 };
 
@@ -683,21 +756,82 @@ extern nanosleep: function (
     left_access: Access(left, before),
 ) -> (host: Host(append(_, done)), asked_read, after: 0 Time, left_access: Access(left, after), status: i32);
 
+// macOS has no `clock_nanosleep`.
+extern clock_nanosleep: function (
+    done: List(Event),
+    host: Host(done),
+    clock: i32,
+    flags: i32,
+    asked: Ref(Time),
+    asked_value: 0 Time,
+    part: Part,
+    asked_read: Access(asked, asked_value, part),
+    left: Ref(Time),
+    before: 0 Time,
+    left_access: Access(left, before),
+) -> (host: Host(append(_, done)), asked_read, after: 0 Time, left_access: Access(left, after), status: i32);
+
+// `TIMER_ABSTIME`: the time asked is an instant of the clock.
+absolute: i32 = 1;
+
 // What stopped a sleep early: the error, `.Interrupted` for a signal, and the
 // time that was left.
 pub Woken = type { pub Woken(error: Error, left: Duration) };
 
 // Waits for `duration`, on the monotonic clock.
 pub sleep = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), result: Result(Unit, Woken)) {
-    asked: Time = .Time(seconds = duration.seconds, nanoseconds = duration.nanoseconds);
+    asked: Time = time_of(nanoseconds = duration);
     left: Time = .Time(seconds = 0, nanoseconds = 0);
     (status) = nanosleep(asked = asked.ref, left = left.ref);
-    match status == 0 {
-        .Yes { (result = .Ok(value = .Unit)) }
-        .No {
-            (error) = last_os_error();
-            rest: Duration = .Duration(seconds = left.seconds, nanoseconds = left.nanoseconds);
-            (result = .Error(reason = .Woken(error, left = rest)))
+    .No = status == 0 else { .Yes { (result = .Ok(value = .Unit)) } };
+    (error) = last_os_error();
+    // C leaves what was left of what was asked, so it fits.
+    rest: Duration = match nanoseconds_of(time = left) {
+        .Some(value) { value }
+        .None { duration }
+    };
+    (result = .Error(reason = .Woken(error, left = rest)))
+};
+
+// One `clock_nanosleep` to `until` on the monotonic clock. It gives the
+// error number itself, and C writes no rest where the time is absolute.
+sleep_to = function (done: List(Event), host: Host(done), until: Instant) -> (host: Host(append(_, done)), status: i32) {
+    asked: Time = time_of(nanoseconds = until);
+    unused: Time = .Time(seconds = 0, nanoseconds = 0);
+    (status) = clock_nanosleep(
+        clock = const clock_number(clock = .Monotonic),
+        flags = absolute,
+        asked = asked.ref,
+        left = unused.ref,
+    );
+    (status)
+};
+
+// Waits until the monotonic clock reads `until`; an instant that has passed
+// returns at once. A signal ends it early, `.Interrupted`, and the same call
+// with the same `until` waits for the rest. On Linux it is one
+// `clock_nanosleep` to the instant; macOS has none, so it reads the clock and
+// sleeps the difference.
+pub sleep_until = function (done: List(Event), host: Host(done), until: Instant) -> (host: Host(append(_, done)), result: Result(Unit, Error)) {
+    match target {
+        .Arm64Apple {
+            .Ok(value = start) = now(clock = .Monotonic).result else {
+                .Error(reason) { (result = .Error(reason)) }
+            };
+            .Some(value = rest) = elapsed(earlier = start, later = until) else {
+                .None { (result = .Ok(value = .Unit)) }
+            };
+            match sleep(duration = rest).result {
+                .Ok { (result = .Ok(value = .Unit)) }
+                .Error(reason = .Woken(error)) { (result = .Error(reason = error)) }
+            }
+        }
+        .X86_64Linux {
+            (status) = sleep_to(until);
+            match status == 0 {
+                .Yes { (result = .Ok(value = .Unit)) }
+                .No { (result = .Error(reason = error_of(number = status))) }
+            }
         }
     }
 };
@@ -923,13 +1057,72 @@ set_option = function (done: List(Event), host: Host(done), descriptor: i32, opt
     (status)
 };
 
-// SO_NOSIGPIPE on macOS; nothing on Linux, whose sends say it.
-quiet = function (done: List(Event), host: Host(done), descriptor: i32) -> (host: Host(append(_, done)), result: Result(Opened(.Blocking), Error)) {
+// The modes a socket may have: it waits on a peer, or fails where it would.
+// A socket is never `.Never`, so a call that makes one at `mode` asks this,
+// which the checker finds where `mode` is `.Blocking` or `.NonBlocking`.
+pub OnPeer = function (waits: Waits) -> 0 Type {
+    match waits {
+        .Never { Empty }
+        .Blocking { Unit }
+        .NonBlocking { Unit }
+    }
+};
+
+// `SOCK_CLOEXEC` and `SOCK_NONBLOCK`, flags of `socket` and `accept4` on
+// Linux; macOS has neither, and no `accept4`.
+close_on_exec: i32 = 524288;
+socket_nonblocking: i32 = 2048;
+
+// The flags a socket of `mode` is made with: on Linux it is closed on `exec`
+// and non-blocking where asked, in the one call that makes it.
+socket_flags = function (mode: const Waits) -> i32 {
+    match target {
+        .Arm64Apple { 0 }
+        .X86_64Linux {
+            match mode {
+                .NonBlocking { const { close_on_exec | socket_nonblocking } }
+                _ { close_on_exec }
+            }
+        }
+    }
+};
+
+// The socket `descriptor`, which a call just made at the flags of `mode`, set
+// as the rest of the library asks: on macOS SO_NOSIGPIPE, and its mode by
+// `fcntl`, which no flag of `socket` or `accept` sets there; `settle` is
+// `.Yes` where the mode may not be the one asked, as after `accept`, which
+// passes the listener's O_NONBLOCK on. Nothing on Linux, whose sends say
+// MSG_NOSIGNAL and whose flags set the mode. Where a call fails, the socket
+// is closed.
+quiet = function (
+    done: List(Event),
+    host: Host(done),
+    descriptor: i32,
+    mode: const Waits,
+    peer: OnPeer(mode),
+    settle: const Bool,
+) -> (host: Host(append(_, done)), result: Result(Opened(mode), Error)) {
     file: Descriptor = .Descriptor(number = descriptor);
     match target {
         .Arm64Apple {
             (status) = set_option(descriptor, option = no_signal_option);
-            match status == 0 {
+            .Yes = status == 0 else {
+                .No {
+                    (error) = last_os_error();
+                    close(descriptor);
+                    (result = .Error(reason = error))
+                }
+            };
+            (status = marked) = match mode {
+                .NonBlocking { mark_nonblocking(descriptor, bit = nonblocking_flag) }
+                _ {
+                    match settle {
+                        .Yes { mark_nonblocking(descriptor, bit = 0) }
+                        .No { (status = 0) }
+                    }
+                }
+            };
+            match marked == 0 {
                 .Yes { (result = .Ok(value = .Opened(file, open = .Open))) }
                 .No {
                     (error) = last_os_error();
@@ -942,20 +1135,29 @@ quiet = function (done: List(Event), host: Host(done), descriptor: i32) -> (host
     }
 };
 
-// A new TCP socket, set so that a send to a peer that is gone does not stop
-// the program. It is not set O_NONBLOCK, so it blocks.
-new_socket = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), result: Result(Opened(.Blocking), Error)) {
-    (descriptor) = socket(domain = internet, kind = stream, protocol = 0);
+// A new TCP socket at `mode`, set so that a send to a peer that is gone does
+// not stop the program.
+new_socket = function (done: List(Event), host: Host(done), mode: const Waits, peer: OnPeer(mode))
+    -> (host: Host(append(_, done)), result: Result(Opened(mode), Error)) {
+    (descriptor) = socket(domain = internet, kind = const { stream | socket_flags(mode = mode) }, protocol = 0);
     match descriptor < 0 {
         .Yes {
             (error) = last_os_error();
             (result = .Error(reason = error))
         }
         .No {
-            (result) = quiet(descriptor);
+            (result) = quiet(descriptor, mode = mode, peer = peer, settle = .No);
             (result)
         }
     }
+};
+
+// A TCP socket at `mode` that is bound to nothing and connected to nothing.
+// A non-blocking one is the socket of a `connect` that a driver waits on.
+pub socket_tcp = function (done: List(Event), host: Host(done), mode: const Waits, peer: OnPeer(mode))
+    -> (host: Host(append(_, done)), result: Result(Opened(mode), Error)) {
+    (result) = new_socket(mode = mode, peer = peer);
+    (result)
 };
 
 // The error of the call that just failed, and the socket closed. The error is
@@ -970,7 +1172,7 @@ fail_closing = function (done: List(Event), host: Host(done), file: Descriptor, 
 // A TCP connection to `to`. `connect` waits for the peer to answer.
 pub connect_tcp = function (done: List(Event), host: Host(done), may: Blocking, to: Endpoint)
     -> (host: Host(append(_, done)), may, result: Result(Opened(.Blocking), Error)) {
-    .Ok(value = .Opened(file)) = new_socket().result else {
+    .Ok(value = .Opened(file)) = new_socket(mode = .Blocking).result else {
         .Error(reason) { (result = .Error(reason)) }
     };
     address: InternetAddress = address_of(endpoint = to);
@@ -984,13 +1186,14 @@ pub connect_tcp = function (done: List(Event), host: Host(done), may: Blocking, 
     }
 };
 
-// A TCP socket that listens at `at`, with at most `backlog` connections
-// waiting; port 0 asks the system for a free one, which `local_endpoint`
-// gives. SO_REUSEADDR is set, so a port that a closed socket held is taken
-// again at once.
-pub listen_tcp = function (done: List(Event), host: Host(done), at: Endpoint, backlog: i32)
-    -> (host: Host(append(_, done)), result: Result(Opened(.Blocking), Error)) {
-    .Ok(value = .Opened(file)) = new_socket().result else {
+// A TCP socket at `mode` that listens at `at`, with at most `backlog`
+// connections waiting; port 0 asks the system for a free one, which
+// `local_endpoint` gives. SO_REUSEADDR is set, so a port that a closed socket
+// held is taken again at once. A non-blocking listener's `accept` fails with
+// `.WouldBlock` where no connection waits.
+pub listen_tcp = function (done: List(Event), host: Host(done), at: Endpoint, backlog: i32, mode: const Waits, peer: OnPeer(mode))
+    -> (host: Host(append(_, done)), result: Result(Opened(mode), Error)) {
+    .Ok(value = .Opened(file)) = new_socket(mode = mode, peer = peer).result else {
         .Error(reason) { (result = .Error(reason)) }
     };
     (status = reused) = set_option(descriptor = file.number, option = reuse_address);
@@ -1039,8 +1242,60 @@ pub Accepted = type (waits: Waits) {
     pub Accepted(file: Descriptor, open: Open(file, waits), peer: Endpoint),
 };
 
-// Waits for a connection to `listener`, and takes it. `accept` does not pass
-// O_NONBLOCK on, so the connection blocks.
+// The one call that takes a connection at the flags of its mode, on Linux.
+// The address it writes is the peer's.
+extern accept4: function (
+    done: List(Event),
+    host: Host(done),
+    descriptor: i32,
+    address: Ref(InternetAddress),
+    before: 0 InternetAddress,
+    address_access: Access(address, before),
+    length: Ref(u32),
+    length_before: 0 u32,
+    length_access: Access(length, length_before),
+    flags: i32,
+) -> (
+    host: Host(append(_, done)),
+    after: 0 InternetAddress,
+    address_access: Access(address, after),
+    length_after: 0 u32,
+    length_access: Access(length, length_after),
+    descriptor: i32,
+);
+
+// The descriptor of a connection to `listener`, taken at the flags of `mode`
+// on Linux, `accept4`; macOS has no `accept4`, and `quiet` sets the mode
+// after. Each is one call over a cell of its own (lang.md 6).
+take_connection = function (
+    done: List(Event),
+    host: Host(done),
+    listener: i32,
+    mode: const Waits,
+    address: Ref(InternetAddress),
+    before: 0 InternetAddress,
+    address_access: Access(address, before),
+    length: Ref(u32),
+    length_before: 0 u32,
+    length_access: Access(length, length_before),
+) -> (
+    host: Host(append(_, done)),
+    after: 0 InternetAddress,
+    address_access: Access(address, after),
+    length_after: 0 u32,
+    length_access: Access(length, length_after),
+    descriptor: i32,
+) {
+    match target {
+        .Arm64Apple { accept(descriptor = listener, address, length) }
+        .X86_64Linux { accept4(descriptor = listener, address, length, flags = const socket_flags(mode = mode)) }
+    }
+};
+
+// Waits for a connection to `listener`, and takes it at `mode`, whatever the
+// listener's own: a non-blocking listener may give a blocking connection,
+// and the other way. A non-blocking listener with no connection waiting gives
+// `.WouldBlock`.
 pub accept_connection = function (
     done: List(Event),
     host: Host(done),
@@ -1048,21 +1303,43 @@ pub accept_connection = function (
     waits: Waits,
     open: Open(listener, waits),
     may: May(waits),
-) -> (host: Host(append(_, done)), open, may, result: Result(Accepted(.Blocking), Error)) {
+    mode: const Waits,
+    peer: OnPeer(mode),
+) -> (host: Host(append(_, done)), open, may, result: Result(Accepted(mode), Error)) {
     address: InternetAddress = blank_address;
     length: u32 = address_size;
-    (descriptor) = accept(descriptor = listener.number, address = address.ref, length = length.ref);
+    (descriptor) = take_connection(listener = listener.number, address = address.ref, length = length.ref, mode = mode);
     match descriptor < 0 {
         .Yes {
             (error) = last_os_error();
             (result = .Error(reason = error))
         }
         .No {
-            peer = endpoint_of(address);
-            match quiet(descriptor).result {
-                .Ok(value = .Opened(file)) { (result = .Ok(value = .Accepted(file, peer))) }
+            from = endpoint_of(address);
+            match quiet(descriptor, mode = mode, peer = peer, settle = .Yes).result {
+                .Ok(value = .Opened(file)) { (result = .Ok(value = .Accepted(file, peer = from))) }
                 .Error(reason) { (result = .Error(reason)) }
             }
+        }
+    }
+};
+
+extern shutdown: function (done: List(Event), host: Host(done), descriptor: i32, how: i32) -> (host: Host(append(_, done)), status: i32);
+
+// `SHUT_WR`, alike on both.
+shut_write: i32 = 1;
+
+// Ends the sending half of a connection: the peer reads the end of the stream
+// once it has read what was sent, and this end may still read. Closing alone
+// cannot say that. The descriptor stays open, and is closed as any other.
+pub shutdown_write = function (done: List(Event), host: Host(done), file: Descriptor, waits: Waits, open: Open(file, waits))
+    -> (host: Host(append(_, done)), open, result: Result(Unit, Error)) {
+    (status) = shutdown(descriptor = file.number, how = shut_write);
+    match status == 0 {
+        .Yes { (result = .Ok(value = .Unit)) }
+        .No {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
         }
     }
 };
