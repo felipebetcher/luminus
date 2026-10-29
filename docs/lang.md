@@ -1784,8 +1784,15 @@ the parameters: it is read at the arguments the task started with.
   only kept values, and the definition of each kept local bound to a value,
   as an equation. A stop decides each fact again where it stands (section
   3.1, "When"), and the code after it reads them as hypotheses. What the
-  driver gives a step, its `Host`, its `Mask`, its `Block` and the thread,
-  is found again after the stop and never kept.
+  driver gives a step, its `Host`, the trace `done` the `Host` is at, its
+  `Mask`, its `Block` and the thread, is found again after the stop and
+  never kept.
+- **The trace.** An async body names `done` and `host` as any body with
+  effects does: its `Host` is at the trace `done` where the body starts, and
+  each effect adds to it (section 4.2). The step a driver calls takes `done`
+  and `host: Host(done)` and gives `Host(append(_, done))` at each stop, and
+  what it did is found as at any exit. So a step's trace is what that step
+  did, from the stop it resumes to the next one.
 - **What a stop cannot keep.** A value of the driver's `Later` in the
   program: its layout is the driver's, so a state holds one only erased,
   behind the driver's `hold` (section 4.11). A token in a field of a record:
@@ -1796,7 +1803,10 @@ the parameters: it is read at the arguments the task started with.
   it again before anything else, with the resumed turn as its first turn:
   its states start from what the state kept, and that turn's `self` owes
   the loop's measure as any turn does, proved from the kept facts (section
-  2.14).
+  2.14). A state named as what the driver gives, `host`, starts from what
+  the driver gave the step, and a state the type of that one names, the
+  `ran` of `host: Host(append(ran, done))`, starts from its first value,
+  `.Nil`: the trace of the turn resumed is what this step did.
 
 ### 2.6 `match`
 
@@ -9807,6 +9817,13 @@ so the checker decides it there (section 3.1), and a read of an array in a
 state after an `await` reads cells known full. A local with an address
 lives across an `await` by value: the state keeps what its cell holds, and
 the step gives it a cell again where it binds it (section 2.10).
+
+**The trace of a step.** `StepOf` takes `done: List(Event)` and `host:
+Host(done)`, and gives `host: Host(append(_, done))` beside the next step:
+each run of a step starts at the trace the driver holds and gives back what
+it did in front of it. `done` is never kept in a state, so no state's type
+names a trace. The trace of a whole task is the driver's: its loop carries
+`ran` and appends what each step did, as any loop does (section 2.14).
 
 **`hold`.** A step generic in `Later` cannot capture a value of it (section
 3.8). The driver gives it `hold`, a field of its record, a function that keeps a value of its
