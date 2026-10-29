@@ -1,0 +1,14 @@
+// A `Trade` is a wand: whoever holds it gives a `Give` to get the `Get`, so
+// it reads its `Give` as no value of the type, and is not positive there
+// (lang.md 2.4). A type that holds itself on that side is a recursion through
+// the left of a wand. Its `Get` is positive. The marker is on the field.
+
+(Trade) = std.trade;
+
+Bad = type {
+    Bad(t: Trade(Self, Unit)),   //~ ERROR LUS5004
+};
+
+Fine = tracked type {
+    Fine(t: Trade(Unit, Self)),
+};

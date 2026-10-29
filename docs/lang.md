@@ -1601,6 +1601,24 @@ of type `Type`, and that is part of what the declaration assumes:
 `Family: function (F: function (n: Nat) -> 1 Type) -> 1 Type`,
 `Family(function (n) { Self })` is.
 
+The library says which of its declared formers read an argument of type
+`Type` as no value of that type, and those are not positive in it. `Self`
+there is rejected, as to the left of an arrow:
+
+- the `Give` of a `Trade`, the left side of a wand: whoever holds the trade
+  gives a `Give` to get the `Get` (section 4.9), so `Trade(Self, Unit)` is
+  rejected and `Trade(Unit, Self)` is accepted;
+- the argument of `Splits`, `Objective`, `Capturable` and `NoMask`,
+  judgments that read a property of the type (sections 2.5, 3.7, 3.8, 4.8).
+
+Every other argument of type `Type` of a declared former of the library is
+positive: that of `Ref`, `Array`, `Unaligned`, `Access`, `Shell`, `Frozen`,
+`Alloc`, `Exposed`, `At`, `Own`, `Prophecy` and `Thread`, the content of
+`Invariant`, and the `Get` of a `Trade`. Each holds values of the type, or
+holds them under a stamp or behind a name. A declared former of a program
+is positive in each of its arguments of type `Type`, which is part of what
+its declaration assumes.
+
 In such an argument the parameters of a constructor are not read, at any
 depth. They are the parameters of the type its value has there, which the
 arguments before it and the fields around it fix, and those are read where
