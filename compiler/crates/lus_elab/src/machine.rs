@@ -4340,6 +4340,19 @@ impl Lowering<'_, '_, '_, '_> {
         // The proofs among them, the type the loop declares and the field
         // that keeps each: `from#` gives the first turn each at that type.
         let mut proofs: Vec<(Symbol, ExprId, Symbol)> = Vec::new();
+        // What the types of the states name: a state of class `0` one of them
+        // names is a value they are at, no proof, and stays a state.
+        let mut typed_by = Free {
+            src: self.tree.src,
+            bound: Vec::new(),
+            out: BTreeSet::new(),
+        };
+        for state in &states {
+            if let Some(ty) = state.ty {
+                typed_by.expr(ty);
+            }
+        }
+        let typed_by = typed_by.out;
         for state in &states {
             let given = is_given(self.tree, state.name.sym);
             if given || restarts.contains(&state.name.sym) {
@@ -4401,6 +4414,7 @@ impl Lowering<'_, '_, '_, '_> {
             // first turn binds it from its field (`lang.md` 2.14).
             if let Some(written) = state.ty
                 && self.zero_field(resumed.stop, field)
+                && !typed_by.contains(&state.name.sym)
             {
                 let ty = self.copy_expr(written)?;
                 moved.push((state.name.sym, ty));
@@ -5298,8 +5312,12 @@ impl Lowering<'_, '_, '_, '_> {
             }
             // A token the body used before the stop is not there to keep: in
             // a loop the code after names a state again where `self` gives it
-            // anew.
-            if local.held == Held::Token && !seen.unused.iter().any(|(root, _, _)| root == level) {
+            // anew. So is one the future awaited took, which went into the
+            // child's arguments.
+            if local.held == Held::Token
+                && (!seen.unused.iter().any(|(root, _, _)| root == level)
+                    || awaited.contains(level))
+            {
                 continue;
             }
             let how = match (local.held, self.alias_held(&seen, *level, local)) {
