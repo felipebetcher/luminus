@@ -21,7 +21,7 @@ invariant = std.invariant;
 ghost = std.ghost;
 (View, In, At) = std.atomic;
 atomic = std.atomic;
-(Descriptor, Waits, Open, May, Accepted, Came, Wrote, Stopped, Instant, Readiness, never) = std.system;
+(Descriptor, Waits, Open, May, Accepted, Came, Wrote, Stopped, Instant, never) = std.system;
 system = std.system;
 
 // ---- Bells -----------------------------------------------------------------
@@ -617,40 +617,27 @@ ended_at = tracked function (F: 0 Machine, args: 0 F.Args, at: 0 Ref(TaskCell(F,
 // ---- Performing a request with the thread's Blocking --------------------
 // What `inline` does with every request, and what a spawned task's `run`
 // does with the requests of that task: the blocking call of system.lus,
-// bounded by the request's deadline through poll(2). It holds the thread's
+// bounded by the request's deadline through poll(2) (system.wait_until). It holds the thread's
 // Blocking, as a driver's loop does, and a step never does (lang.md 4.11).
 
-// What a wait found, as a request ends: ready, or stopped by the error of the
-// system.
-stopped = function (got: Result(Readiness, system.Error)) -> Result(Unit, Stopped) {
-    match got {
-        .Ok { .Ok(value = .Unit) }
-        .Error(reason) { .Error(reason = .Failed(error = reason)) }
-    }
-};
-
-// Waits until `file` is ready for a read, or for a write where `readable`
-// is `.No`. The wait has no bound: the deadline of a request on a descriptor
-// is not kept on this thread, and a request that reaches it ends when the
-// descriptor is ready.
+// Waits until `file` is ready for `interest`, or until the monotonic clock
+// reads `until`: a request on a descriptor that reaches its deadline ends
+// `.TimedOut` (lang.md 4.11).
 ready = function (
     done: List(Event),
     host: Host(done),
     file: Descriptor,
     waits: Waits,
     open: Open(file, waits),
-    readable: Shielded,
+    interest: system.Interest,
+    until: Instant,
     may: Blocking,
 ) -> (host: Host(append(_, done)), open, may, result: Result(Unit, Stopped)) {
-    match readable {
-        .Yes {
-            (result = found) = system.wait_readable(file, milliseconds = -1, waits = waits);
-            (result = stopped(got = found))
-        }
-        .No {
-            (result = found) = system.wait_writable(file, milliseconds = -1, waits = waits);
-            (result = stopped(got = found))
-        }
+    (result = found) = system.wait_until(file, interest, until, waits = waits);
+    .Ok(value = readiness) = found else { .Error(reason) { (result = .Error(reason = .Failed(error = reason))) } };
+    match readiness {
+        .Ready { (result = .Ok(value = .Unit)) }
+        .TimedOut { (result = .Error(reason = .TimedOut)) }
     }
 };
 
@@ -677,7 +664,7 @@ pub perform = function (
     .Request(op, bound) = want;
     match op {
         .Read(file, buffer, size, waits = waits, free = free) {
-            (result = found) = ready(file, readable = .Yes, waits = waits);
+            (result = found) = ready(file, interest = .Readable, until = bound.until, waits = waits);
             .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .ReadStopped(why))) } };
             (may = clear) = unblocked(waits = waits, free = free);
             (result, may = back, fresh = fresh) = system.read_bytes(file, buffer, size, waits = waits, may = clear);
@@ -685,7 +672,7 @@ pub perform = function (
             .Ok(value = (reply = .Read(result, fresh = fresh)))
         }
         .Write(file, buffer, count, waits = waits, free = free) {
-            (result = found) = ready(file, readable = .No, waits = waits);
+            (result = found) = ready(file, interest = .Writable, until = bound.until, waits = waits);
             .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Write(result = .Error(reason = why)))) } };
             (may = clear) = unblocked(waits = waits, free = free);
             (result, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear);
@@ -693,7 +680,7 @@ pub perform = function (
             .Ok(value = (reply = .Write(result = failed(got = result))))
         }
         .Accept(file) {
-            (result = found) = ready(file, readable = .Yes, waits = .NonBlocking);
+            (result = found) = ready(file, interest = .Readable, until = bound.until, waits = .NonBlocking);
             .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Accept(result = .Error(reason = why)))) } };
             (result) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
             .Ok(value = (reply = .Accept(result = failed(got = result))))
