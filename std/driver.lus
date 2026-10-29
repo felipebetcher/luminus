@@ -999,8 +999,11 @@ pub Request = type { pub Request(op: Op, bound: Bound) };
 // layout at every request, the largest of its constructors with no tag
 // (lang.md section 5). The fields of the request are erased here, and found
 // from the index. A read either ran, and its bytes came or the system failed
-// it, or it was stopped before it ran, and gives the buffer back as it was:
-// a stopped reply consumed nothing.
+// it, or it was stopped, and gives the buffer back full, at a content it does
+// not name, and no bytes: a stopped read consumed nothing of the stream. A
+// driver that reads before it waits may have read nothing into it by then,
+// or a system that failed the call may have written into it, and no reader
+// may take the buffer as it was (lang.md 4.11).
 pub Reply = type (want: Request) {
     pub Read(
         file: 0 Descriptor,
@@ -1042,7 +1045,9 @@ pub Reply = type (want: Request) {
         bound: 0 Bound,
         why: Stopped,
         open: Open(file, waits),
-        access: Access(buffer, before),
+        after: 0 Array(u8, n),
+        access: Access(buffer, after),
+        still: Filled(after),
     ): Self(.Request(
         op = .Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = before, access = lent, whole = whole, full = full),
         bound,
@@ -1624,7 +1629,7 @@ joining_of = function (
     }
 };
 
-joining = function (
+pub joining = function (
     head: 0 Ref(Header),
     id: Name,
     lane: 0 Lane,
@@ -1650,9 +1655,9 @@ pub perform = function (
 ) -> Result((root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), reply: Reply(want)), Exited) {
     .Request(op, bound) = want;
     match op {
-        .Read(file, buffer, size, waits = waits, free = free) {
+        .Read(file, buffer, size, waits = waits, free = free, full = full) {
             (result = found) = wait_ready(file, interest = .Readable, until = bound.until, waits = waits);
-            .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .ReadStopped(why))) } };
+            .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .ReadStopped(why, still = full))) } };
             (may = clear) = unblocked(waits = waits, free = free);
             (result, may = back, fresh = fresh) = system.read_bytes(file, buffer, size, waits = waits, may = clear);
             reblocked(waits = waits, free = free, may = back);
@@ -2094,7 +2099,8 @@ pub Driver = * type {
         Send: function (S: Type) -> 0 Type,
         open: function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done))
             -> (root, may, heap, host: Host(append(_, done)), made: Option(Loop(inst, thread))),
-        close: function (inst: Name, thread: ThreadId, rt: Loop(inst, thread), heap: Heap) -> (heap),
+        close: function (inst: Name, thread: ThreadId, rt: Loop(inst, thread), heap: Heap, done: List(Event), host: Host(done))
+            -> (heap, host: Host(append(_, done))),
         block_on: function (
             inst: Name,
             thread: ThreadId,
@@ -2152,8 +2158,10 @@ pub open = function (
 };
 
 // Closes it. Every Task is linear and `block_on` returns once its root has
-// ended, so no task is left on the loop (lang.md 4.11).
-pub close = function (D: const Driver, inst: Name, thread: ThreadId, rt: Loop(D, inst, thread), heap: Heap) -> (heap) {
+// ended, so no task is left on the loop (lang.md 4.11). A loop may hold a
+// descriptor of the system, which a call with the Host closes.
+pub close = function (D: const Driver, inst: Name, thread: ThreadId, rt: Loop(D, inst, thread), heap: Heap, done: List(Event), host: Host(done))
+    -> (heap, host: Host(append(_, done))) {
     .Loop(inner = state) = rt;
     D.close(rt = state);
 };
