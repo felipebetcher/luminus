@@ -1127,11 +1127,19 @@ fn tuple_of_value_and_equation(
     let hypotheses = match ctx.cx().signature().builtins().type_con(Known::PreludeEq) {
         Some(eq) => {
             let tuple = Value::Tuple(Lazy::ready(result.clone()), fields.into());
-            let args = vec![result.clone(), Value::var(bound), tuple];
+            let args = vec![result.clone(), Value::var(bound), tuple.clone()];
             let ty = Value::TypeCon(eq, args.into());
             let term = ctx.quote(&ty)?;
             let name = ctx.no_name();
             ctx.push_bound(None, name, ty, Some(Mark::Erased));
+            // In the branch the scrutinee is its constructor, a name refined
+            // in the whole context (`lang.md` 2.6), as the kernel reads the
+            // `match`: a fact read off a field of the binding is the fact of
+            // that field. The hypothesis above speaks of the binding before
+            // the branch refines it.
+            if ctx.cx().def(bound).is_none() {
+                ctx.cx_mut().push_def(bound, tuple);
+            }
             vec![Binder::new(name, term, Written::Ghost, false)]
         }
         None => Vec::new(),

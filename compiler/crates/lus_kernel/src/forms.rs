@@ -1593,7 +1593,8 @@ fn constant_type<S: Terms>(
 /// is not in static data. The value is a value form in each copy of the
 /// body, a key or a value form over keys, so each copy has the value to put
 /// in static data, and it is checked against `ty`: a list literal is a value
-/// of `Array(T, n)` when its length is `n` (2.10).
+/// of `Array(T, n)` when its length is `n` (2.10). In an erased position the
+/// value is only typed.
 fn closed_value_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -1601,7 +1602,12 @@ fn closed_value_type<S: Terms>(
     value: TermId,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    if !typing::is_value_form(kernel, cx, value, typing::Forms::Key)? {
+    // In a type or a proof `const` is not looked at (`lang.md` 2.15): the
+    // value is a value form where the address is in code that runs, where
+    // static data holds it.
+    if cx.position() != Position::Erased
+        && !typing::is_value_form(kernel, cx, value, typing::Forms::Key)?
+    {
         return Err(kernel.refuse(at, Why::Const));
     }
     typing::is_type(kernel, &cx.erased(), ty)?;
