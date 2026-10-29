@@ -28,7 +28,7 @@ mod elab_lib;
 const NAMES: &str = "\
 memory = std.memory;
 (Ref, Part, Access, Alloc, Frozen, Heap, at_cell, at_offset) = std.memory;
-(Host, Str, puts) = std.effects;
+(Event, Host, Str, puts) = std.effects;
 ";
 
 /// What one run left.

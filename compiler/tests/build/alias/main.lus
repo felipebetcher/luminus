@@ -47,7 +47,7 @@ twice = function (p: Ref(u64), old: 0 u64, w: Access(p, old)) -> (w: Access(p, 5
     put(p, value = 5);
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     cell: u64 = 0;
     box: Box = .Box(p = cell.ref);
     (x = x) = both(p = cell.ref, b = box.ref);

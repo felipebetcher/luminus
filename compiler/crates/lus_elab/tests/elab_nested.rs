@@ -20,19 +20,19 @@ fn accepted(text: &str) -> Out {
     out
 }
 
-const EXIT: &str = "(exit, Exited) = std.effects;\nextern halt: function (host: Host) -> Empty;\n";
+const EXIT: &str = "(exit, Exited) = std.effects;\nextern halt: function (done: List(Event), host: Host(done)) -> Empty;\n";
 
 #[test]
 fn a_plain_block_statement_leaves_the_token_it_used() {
     accepted(&format!(
-        "{EXIT}main = function (host: Host) -> (host) {{ {{ puts(text = \"a\"); }}; puts(text = \"b\"); }};\n"
+        "{EXIT}main = function (host: Host(.Nil)) -> (host: Host(_)) {{ {{ puts(text = \"a\"); }}; puts(text = \"b\"); }};\n"
     ));
 }
 
 #[test]
 fn a_match_inside_an_argument_threads_the_host() {
     accepted(&format!(
-        "{EXIT}main = function (host: Host, c: u64) -> Exited {{\n    \
+        "{EXIT}main = function (done: List(Event), host: Host(done), c: u64) -> Exited {{\n    \
          exit(status = match c == 1 {{ .Yes {{ puts(text = \"a\"); 1 }} .No {{ 2 }} }})\n}};\n"
     ));
 }
@@ -40,8 +40,8 @@ fn a_match_inside_an_argument_threads_the_host() {
 #[test]
 fn a_loop_inside_an_argument_gives_the_host_back() {
     accepted(&format!(
-        "{EXIT}main = function (host: Host) -> Exited {{\n    \
-         exit(status = loop (i: u64 = 0) {{ .Yes = i < 3 else {{ .No {{ i }} }}; puts(text = \"x\"); self(i = i + 1) }})\n}};\n"
+        "{EXIT}main = function (host: Host(.Nil)) -> Exited {{\n    \
+         exit(status = loop (i: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, .Nil))) {{ .Yes = i < 3 else {{ .No {{ i }} }}; puts(text = \"x\"); self(i = i + 1) }})\n}};\n"
     ));
 }
 
@@ -131,12 +131,12 @@ fn a_cell_that_each_branch_fills_inside_a_block_is_full_after_it() {
 #[test]
 fn a_match_whose_branches_never_return_owes_no_token() {
     accepted(&format!(
-        "{EXIT}main = function (host: Host, c: Dec(Unit)) -> (host) {{\n    \
+        "{EXIT}main = function (done: List(Event), host: Host(done), c: Dec(Unit)) -> (host: Host(append(_, done))) {{\n    \
          puts(text = \"b\");\n    \
          match c {{ .Yes {{ match halt() {{ }} }} .No {{ match halt() {{ }} }} }}\n}};\n"
     ));
     accepted(&format!(
-        "{EXIT}main = function (host: Host, c: Dec(Unit)) -> (host) {{\n    \
+        "{EXIT}main = function (done: List(Event), host: Host(done), c: Dec(Unit)) -> (host: Host(append(_, done))) {{\n    \
          match c {{ .Yes {{ match halt() {{ }} }} .No {{ puts(text = \"n\"); }} }};\n    \
          puts(text = \"b\");\n}};\n"
     ));

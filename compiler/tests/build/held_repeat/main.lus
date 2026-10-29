@@ -6,7 +6,7 @@
 // An array of two such arrays is two leaves, the address of each, and an
 // element read out of its cell is copied into a new slot.
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 
 last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
 
@@ -17,21 +17,21 @@ second = function (rows: Array(Array(u64, 5000), 2)) -> u64 {
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-sevens = function (host: Host) -> (host) {
+sevens = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     // Seven is not one byte repeated: a loop.
     match last(values = [7; 5000]) == 7 { .Yes { puts(text = "the last of 5000 sevens is 7"); } .No { puts(text = "the sevens are wrong"); } };
 };
 
-zeros = function (host: Host) -> (host) {
+zeros = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     // Zero is: `memset`.
     match last(values = [0; 5000]) == 0 { .Yes { puts(text = "the last of 5000 zeros is 0"); } .No { puts(text = "the zeros are wrong"); } };
 };
 
-rows = function (host: Host) -> (host) {
+rows = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     match second(rows = [[1; 5000], [2; 5000]]) == 2 { .Yes { puts(text = "the second of two rows of 5000 ends in 2"); } .No { puts(text = "the rows are wrong"); } };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     sevens();
     zeros();
     rows();

@@ -17,7 +17,7 @@ kept = function (at: Ref(Boxed), held: 0 Boxed, read: Access(at, held, part = _)
     (got = q.deref)
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     cell: Boxed = .Boxed(x = 1, h = 2);
     q = cell.h.ref;   //~ ERROR LUS2038
     exit(status = 0)

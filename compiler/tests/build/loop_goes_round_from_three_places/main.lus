@@ -37,6 +37,6 @@ turns = function (n: u64, some: Lt(0, nat(n))) -> u64 {
     }
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     exit(status = turns(n = 10000))
 };

@@ -197,7 +197,7 @@ device = std.device;
 extern PORT: Ref(u64);
 extern STATUS: Ref(u32);
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     device.write(at = PORT, value = 7);
     device.write(at = PORT, value = 7);
     unused = device.read(at = PORT).got;
@@ -362,7 +362,7 @@ Block = type { Block(status: u32, data: u64) };
 
 extern BLOCK: Ref(Block);
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     first = device.read(at = BLOCK.status.ref).got;
     second = device.read(at = BLOCK.data.ref).got;
     device.write(at = BLOCK.status.ref, value = 3);
@@ -548,7 +548,7 @@ peek = function (i: u64, below: Lt(nat(i), 4), held: Device(REGS)) -> (got: u64,
     (got = seen)
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     last = device.read(at = REGS[3].ref).got;
     device.write(at = REGS[2].ref, value = 7);
     seven = peek(i = 2).got;

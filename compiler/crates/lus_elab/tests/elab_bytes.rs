@@ -541,7 +541,7 @@ fn agrees(text: &str) -> Out {
 fn a_name_bound_to_a_conversion_of_a_literal_is_the_number() {
     agrees(
         "(Host, exit, Exited) = std.effects;\n\
-         pub main = function (host: Host) -> Exited {\n\
+         pub main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   small: u8 = 3;\n\
          \x20   wide = const convert(x = small, sign = .Unsigned, width = .W64).to;\n\
          \x20   exit(status = const { wide + 40 })\n\
@@ -557,7 +557,7 @@ fn sums_over_conversions_of_fields_moved_as_bytes_have_no_unknown() {
     agrees(
         "(Host, exit, Exited) = std.effects;\n\
          Entry = type { Entry(kind: u8, count: u64, flag: u8) };\n\
-         pub main = function (host: Host) -> Exited {\n\
+         pub main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   first: Entry = .Entry(kind = 3, count = 40, flag = 1);\n\
          \x20   second: Entry = .Entry(kind = 0, count = 0, flag = 0);\n\
          \x20   bytes.copy_bytes(\n\
@@ -578,7 +578,7 @@ fn a_conversion_of_a_field_moved_as_bytes_is_the_number() {
     agrees(
         "(Host, exit, Exited) = std.effects;\n\
          Entry = type { Entry(kind: u8, count: u64, flag: u8) };\n\
-         pub main = function (host: Host) -> Exited {\n\
+         pub main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   first: Entry = .Entry(kind = 3, count = 40, flag = 1);\n\
          \x20   second: Entry = .Entry(kind = 0, count = 0, flag = 0);\n\
          \x20   bytes.copy_bytes(\n\

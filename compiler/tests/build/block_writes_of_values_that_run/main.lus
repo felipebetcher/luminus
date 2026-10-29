@@ -28,7 +28,7 @@ exited = function (c: Option(u64), a: u64) -> u64 {
     x ^ y
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     inputs: Array(u64, 2) = [12, 10];
     a = inputs[0];
     b = inputs[1];

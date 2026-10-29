@@ -9,7 +9,7 @@
 //
 // `held_struct_to_c.c` defines the functions C runs.
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 
 Pair = (a: Array(u64, 3000), b: Array(u64, 3000));
 
@@ -24,7 +24,7 @@ extern option_of: function (value: u64) -> Option(Array(u64, 5000));
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-whole = function (host: Host) -> (host) {
+whole = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     pair: Pair = (a = [3; 3000], b = [4; 3000]);
     match pair_sum(pair) == 7 { .Yes { puts(text = "C reads a record held whole"); } .No { puts(text = "the record C read is wrong"); } };
     match pair.a[2999] ^ pair.b[2999] == 7 { .Yes { puts(text = "and what C wrote in its copy is not seen here"); } .No { puts(text = "C wrote the record of the caller"); } };
@@ -32,7 +32,7 @@ whole = function (host: Host) -> (host) {
     match made.a[2999] ^ made.b[2999] == 3 { .Yes { puts(text = "C gives back a record held whole"); } .No { puts(text = "the record C gave back is wrong"); } };
 };
 
-written = function (host: Host) -> (host) {
+written = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     counted: Counted = (count = 4999, items = [8; 5000]);
     match counted_last(counted) == 8 { .Yes { puts(text = "C reads a record that holds a held array"); } .No { puts(text = "the counted record C read is wrong"); } };
     match counted.count ^ counted.items[4999] == 5007 { .Yes { puts(text = "and what C wrote in its copy is not seen here"); } .No { puts(text = "C wrote the counted record of the caller"); } };
@@ -40,7 +40,7 @@ written = function (host: Host) -> (host) {
     match made.count ^ made.items[4999] == 15 { .Yes { puts(text = "C gives back a record that holds a held array"); } .No { puts(text = "the counted record C gave back is wrong"); } };
 };
 
-option = function (host: Host) -> (host) {
+option = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     data: Array(u64, 5000) = [6; 5000];
     match option_last(rows = .Some(value = data)) == 6 { .Yes { puts(text = "C reads a held option"); } .No { puts(text = "the option C read is wrong"); } };
     match option_last(rows = .None) == 0 { .Yes { puts(text = "and an empty one"); } .No { puts(text = "the empty option C read is wrong"); } };
@@ -52,7 +52,7 @@ option = function (host: Host) -> (host) {
     match got == 2 { .Yes { puts(text = "C gives back a held option"); } .No { puts(text = "the option C gave back is wrong"); } };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     whole();
     written();
     option();

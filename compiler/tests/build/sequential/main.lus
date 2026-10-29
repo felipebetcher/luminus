@@ -25,7 +25,7 @@ invariant = std.invariant;
 ghost = std.ghost;
 (Name, Variable, Admits) = std.ghost;
 (Ref, Access) = std.memory;
-(Host, exit, Exited) = std.effects;
+(Event, Host, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 
@@ -292,8 +292,8 @@ SecondBack = function (state: Second) -> Type {
 };
 
 // The first thread adds one to the counter, with one instruction.
-add_first = function (state: First, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: FirstBack(state)) {
+add_first = function (state: First, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top))
+    -> (host: Host(append(_, done)), root, result: FirstBack(state)) {
     (at = counter, id = counter_id, shared = fact, mine = ticket) = state;
     (saw = start_view) = atomic.in_none();
     (inside = (a = added, b = theirs, sum = total, first = slot, second = other)) = invariant.open(
@@ -318,8 +318,8 @@ add_first = function (state: First, thread: ThreadId, host: Host, root: Mask(thr
 };
 
 // The second thread does the same, with the second ticket.
-add_second = function (state: Second, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: SecondBack(state)) {
+add_second = function (state: Second, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top))
+    -> (host: Host(append(_, done)), root, result: SecondBack(state)) {
     (at = counter, id = counter_id, shared = fact, mine = ticket) = state;
     (saw = start_view) = atomic.in_none();
     (inside = (a = theirs, b = added, sum = total, first = other, second = slot)) = invariant.open(
@@ -341,7 +341,7 @@ add_second = function (state: Second, thread: ThreadId, host: Host, root: Mask(t
     (result = (paid = receipt))
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     counter: u64 = 0;
     // The access to `counter` goes into the sequential cell.
     (shared = fact, first = ticket_1, second = ticket_2) = start(at = counter.ref);

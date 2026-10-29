@@ -91,7 +91,7 @@ where
 fn looping(yes: &str, rest: &str) -> String {
     format!(
         "\
-(Host) = std.effects;
+(Event, Host) = std.effects;
 Pick = function (b: Bool) -> tracked Type {{
     match b {{
         .Yes {{ {yes} }}
@@ -222,7 +222,7 @@ fn a_match_met_again_is_read_again_at_what_it_takes_apart() {
     // `Swap(.Succ(.Zero), Unit)` is `Host`. The `match` of `Swap(n, Unit)`
     // meets itself again at `Swap(k, Host)`, which is no `Self`.
     let text = "\
-(Host) = std.effects;
+(Event, Host) = std.effects;
 Swap = function (n: Nat, T: tracked Type) -> tracked Type {
     match n {
         .Zero { T }
@@ -254,7 +254,7 @@ fn a_match_that_does_not_reduce_splits_when_each_branch_does() {
 fn a_stake_a_device_and_a_seen_have_a_part_and_split() {
     // `lang.md` 3.7: each has a part, and a `Host` has none.
     let parted = "\
-(Host) = std.effects;
+(Event, Host) = std.effects;
 (Ref) = std.memory;
 (Name) = std.ghost;
 (Stake) = std.invariant;
@@ -265,7 +265,7 @@ probe = function (name: Name, at: Ref(u64)) -> tracked Type {
 };
 ";
     assert_eq!(splits("parted", parted), Ok(true));
-    let host = parted.replace("seen: Seen(at, name, 1)", "host: Host");
+    let host = parted.replace("seen: Seen(at, name, 1)", "done: List(Event), host: Host(done)");
     assert_eq!(splits("parted-host", &host), Ok(false));
 }
 
@@ -274,7 +274,7 @@ fn a_device_is_objective_and_a_host_is_not() {
     // `lang.md` 3.8: a `Device` is a `type` with no field, and a `Host` is a
     // declared type of class `tracked`.
     let device = "\
-(Host) = std.effects;
+(Event, Host) = std.effects;
 (Ref) = std.memory;
 (Device) = std.device;
 probe = function (at: Ref(u64)) -> tracked Type {
@@ -390,7 +390,7 @@ fn masked(ty: &str) -> String {
 (ThreadId, Mask, Opened, Invariant) = std.invariant;
 (Trade) = std.trade;
 (Name) = std.ghost;
-(Host) = std.effects;
+(Event, Host) = std.effects;
 probe = function (t: ThreadId, n: Name) -> Type {{ {ty} }};
 "
     )

@@ -150,14 +150,14 @@ fn a_path_on_the_name_of_an_as_reads_the_field() {
 fn a_call_of_main_is_refused() {
     let text = refused(
         &["LUS2041"],
-        "main: function (host: Host) -> (host);\n\
-         again = function (host: Host) -> (host) { main(); };\n\
-         main = function (host: Host) -> (host) { };\n",
+        "main: function (host: Host(.Nil)) -> (host: Host(_));\n\
+         again = function (host: Host(.Nil)) -> (host: Host(_)) { main(); };\n\
+         main = function (host: Host(.Nil)) -> (host: Host(_)) { };\n",
     );
     assert!(text.contains("nothing calls `main`"), "{text}");
     refused(
         &["LUS2041"],
-        "main = function (host: Host) -> (host) { self(); };\n",
+        "main = function (host: Host(.Nil)) -> (host: Host(_)) { self(); };\n",
     );
 }
 
@@ -167,7 +167,7 @@ fn a_call_of_main_is_refused() {
 fn main_named_as_a_value_is_refused() {
     refused(
         &["LUS2041"],
-        "main = function (host: Host) -> (host) { };\n\
-         start: function (host: Host) -> (host) = main;\n",
+        "main = function (host: Host(.Nil)) -> (host: Host(_)) { };\n\
+         start: function (host: Host(.Nil)) -> (host: Host(_)) = main;\n",
     );
 }

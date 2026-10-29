@@ -1141,7 +1141,7 @@ fn a_cell_written_at_the_end_of_a_long_local_array_is_read_back() {
     // found off the calls and not the `100000` cells.
     let refused = kernel_says_over_the_library(
         "(Host, exit, Exited) = std.effects;\n\
-         main = function (host: Host) -> Exited {\n\
+         main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   data: Array(u64, 100000) = [7; 100000];\n\
          \x20   mut data[99999] = 3;\n\
          \x20   exit(status = data[99999])\n\
@@ -1162,7 +1162,7 @@ fn a_local_array_of_many_cells_costs_what_one_of_four_does() {
          \x20   mut xs[i] = 7;\n\
          \x20   xs[i]\n\
          };\n\
-         main = function (host: Host) -> Exited {\n\
+         main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   inputs: Array(u64, 2) = [1, 2];\n\
          \x20   i = inputs[0];\n\
          \x20   exit(status = big(i))\n\
@@ -1181,7 +1181,7 @@ fn an_array_of_many_cells_is_passed_by_value_as_one_of_four_is() {
          keep = function (xs: Array(u64, 100000)) -> Array(u64, 100000) {\n\
          \x20   xs\n\
          };\n\
-         main = function (host: Host) -> Exited {\n\
+         main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   inputs: Array(u64, 2) = [1, 2];\n\
          \x20   i = inputs[0];\n\
          \x20   xs: Array(u64, 100000) = [1; 100000];\n\

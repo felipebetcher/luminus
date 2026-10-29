@@ -26,7 +26,7 @@ fn a_branch_under_an_as_name_holds_array_literals() {
          \x20   }\n\
          };\n\
          \n\
-         main = function (host: Host) -> Exited {\n\
+         main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   inputs: Array(u64, 2) = [1, 2];\n\
          \x20   i = inputs[0];\n\
          \x20   exit(status = pick(o = .Some(value = i)))\n\

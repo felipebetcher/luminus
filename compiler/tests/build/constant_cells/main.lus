@@ -25,7 +25,7 @@ nth = function (j: u64, inside: Lt(nat(j), 3)) -> u64 {
     at.deref
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     a = second(i = 0);
     b = second(i = 1);
     c = last();

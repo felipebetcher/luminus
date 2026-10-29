@@ -2,17 +2,17 @@
 // value has the program's: a C function is called, and is never a function
 // value (lang.md 5). A function of the program that calls it is one.
 
-(Host, exit, Exited) = std.effects;
+(Event, Host, exit, Exited) = std.effects;
 
-extern getpid: function (host: Host) -> (host, pid: i32);
+extern getpid: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), pid: i32);
 
-apply = function (host: Host, f: function (host: Host) -> (host, pid: i32)) -> (host, pid: i32) {
+apply = function (done: List(Event), host: Host(done), f: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), pid: i32)) -> (host: Host(append(_, done)), pid: i32) {
     f(host = host)
 };
 
-pid_of = function (host: Host) -> (host, pid: i32) { getpid() };
+pid_of = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), pid: i32) { getpid() };
 
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     mine = apply(f = getpid).pid;   //~ ERROR LUS6014
     other = apply(f = pid_of).pid;
     exit(status = 0)

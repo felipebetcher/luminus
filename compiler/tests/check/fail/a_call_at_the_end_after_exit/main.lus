@@ -2,9 +2,9 @@
 // asked what it asks, though an Exited is in scope (lang.md 2.6). The second
 // `exit` asks the Host that the first took: LUS4018.
 
-(Host, exit, Exited) = std.effects;
+(Event, Host, exit, Exited) = std.effects;
 
-twice = function (host: Host) -> Exited {
+twice = function (done: List(Event), host: Host(done)) -> Exited {
     reason = exit(status = 1);
     exit(status = 2)   //~ ERROR LUS4018
 };

@@ -22,7 +22,7 @@ fixed = function (descriptor: i32) -> i32 {
     control_fixed(descriptor, command = 1).result   //~ ERROR LUS6006
 };
 
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     first = agreed(descriptor = 0);
     second = wider(descriptor = 0);
     third = fixed(descriptor = 0);

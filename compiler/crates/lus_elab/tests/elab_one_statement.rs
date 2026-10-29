@@ -131,7 +131,7 @@ fn a_cell_that_holds_a_value_used_once_cannot_be_freed() {
 fn move_out_after_a_write_finds_the_cell_full() {
     accepted(
         "(open_heap, close_heap) = std.effects;\n\
-         main = function (host: Host) -> (host) {\n\
+         main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   open_heap();\n\
          \x20   match memory.alloc(T = u64).made {\n\
          \x20       .Some(value = (at)) {\n\

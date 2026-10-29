@@ -4,7 +4,7 @@
 // place of the result in the block `spawn` allocated. `join` copies it out
 // of that block into a new slot of its frame before the block is freed.
 
-(Host, puts, exit) = std.effects;
+(Event, Host, puts, exit) = std.effects;
 threads = std.threads;
 (ThreadId, Mask) = std.invariant;
 
@@ -12,13 +12,13 @@ Rows = function (state: u64) -> Type { Array(u64, 5000) };
 
 last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
 
-fill = function (state: u64, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: Rows(state)) {
+fill = function (state: u64, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top))
+    -> (host: Host(append(_, done)), root, result: Rows(state)) {
     rows: Array(u64, 5000) = [7; 5000];
     (result = rows)
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     match threads.spawn(state = 7, run = fill) {
         .Ok(value = worker) {
             rows = threads.join(thread = worker);

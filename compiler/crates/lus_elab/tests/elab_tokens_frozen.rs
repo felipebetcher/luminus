@@ -32,7 +32,7 @@ fn count(text: &str, what: &str) -> usize {
 fn a_string_literal_is_read_through_its_frozen() {
     let out = passes(
         "a_string_literal_is_read_through_its_frozen",
-        "pub say = function (host: Host) -> (host) {\n\
+        "pub say = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {\n\
          \x20   puts(text = \"hello\");\n\
          };\n",
         &[],
@@ -47,7 +47,7 @@ fn a_string_literal_is_read_through_its_frozen() {
 fn the_same_literal_is_read_twice() {
     let out = passes(
         "the_same_literal_is_read_twice",
-        "pub say = function (host: Host) -> (host) {\n\
+        "pub say = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {\n\
          \x20   text = \"hello\";\n\
          \x20   puts(text);\n\
          \x20   puts(text);\n\
@@ -63,8 +63,8 @@ fn the_same_literal_is_read_twice() {
 fn a_frozen_that_is_a_binder_answers_a_read() {
     let out = passes(
         "a_frozen_that_is_a_binder_answers_a_read",
-        "pub say = function (host: Host, text: Ref(Str), bytes: 0 Str, pinned: Frozen(text, bytes))\n\
-         \x20   -> (host) {\n\
+        "pub say = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, pinned: Frozen(text, bytes))\n\
+         \x20   -> (host: Host(append(_, done))) {\n\
          \x20   puts(text);\n\
          };\n",
         &[],

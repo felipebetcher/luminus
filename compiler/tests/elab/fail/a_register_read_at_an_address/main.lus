@@ -10,7 +10,7 @@ device = std.device;
 extern POINTER: Ref(Ref(u64));
 extern WORDS: Ref((low: u32, high: u64));
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     words = device.read(at = WORDS).got;
     at = device.read(at = POINTER).got;   //~ ERROR LUS3005
     link: Option(Ref(u64)) = .Some(value = at);

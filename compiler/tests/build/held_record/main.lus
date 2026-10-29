@@ -10,7 +10,7 @@ Pair = (a: Array(u64, 3000), b: Array(u64, 3000));
 
 last = function (xs: Pair) -> u64 { xs.b[2999] };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     pair: Pair = (a = [0; 3000], b = [7; 3000]);
     match last(xs = pair) == 7 { .Yes { puts(text = "a record of 6000 leaves gives its field"); } .No { puts(text = "the field is wrong"); } };
 };

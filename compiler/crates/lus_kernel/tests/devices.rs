@@ -29,7 +29,7 @@ const INVARIANT: &str = include_str!("../../../../std/invariant.lus");
 /// Two registers, a function that takes the `Device` of one and gives it
 /// back, two functions that a test rewrites, and `main`.
 const PROGRAM: &str = "\
-(Host) = std.effects;
+(Event, Host) = std.effects;
 (Ref) = std.memory;
 (Device) = std.device;
 device = std.device;
@@ -45,11 +45,11 @@ keep = function (held: Device(UART0)) -> (held: Device(UART0)) {
     (held)
 };
 
-second = function (host: Host) -> (host) {
+second = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     (host)
 };
 
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
     send(byte = 65);
     seen = device.read(at = UART0).got;
     device.write(at = UART1, value = seen);
@@ -362,7 +362,7 @@ fn a_device_whose_value_is_another_register_s_is_refused() {
 /// the first: the `Device` of the block is cut by field, and mended for
 /// the result.
 const BLOCKS: &str = "\
-(Host) = std.effects;
+(Event, Host) = std.effects;
 (Ref) = std.memory;
 (Device) = std.device;
 device = std.device;
@@ -375,7 +375,7 @@ reset = function (held: Device(BLOCK)) -> (held) {
     device.write(at = BLOCK.status.ref, value = 0);
 };
 
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
     device.write(at = BLOCK.data.ref, value = 1);
 };
 ";
@@ -478,12 +478,12 @@ fn the_device_mentioned_in_a_type_is_refused() {
 #[test]
 fn the_tokens_main_holds_are_bound_in_any_order() {
     let text = "\
-(Host) = std.effects;
+(Event, Host) = std.effects;
 (Mask) = std.invariant;
 (Ref) = std.memory;
 (Device) = std.device;
 pub extern UART0: Ref(u64);
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
 };
 ";
     assert_eq!(kernel_says_of(text, &|_, _, _| {}), Vec::new());
@@ -525,12 +525,12 @@ pub main = function (host: Host) -> (host) {
 #[test]
 fn a_mask_stored_in_a_field_is_refused() {
     let text = "\
-(Host) = std.effects;
+(Event, Host) = std.effects;
 (ThreadId, Bound) = std.invariant;
 Keep = tracked type (thread: ThreadId, bound: Bound) {
     Keep(m: Unit, t: Eq(thread, thread), b: Eq(bound, bound)),
 };
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
 };
 ";
     assert_eq!(kernel_says_of(text, &|_, _, _| {}), Vec::new());

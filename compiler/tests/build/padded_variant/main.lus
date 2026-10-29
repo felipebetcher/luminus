@@ -6,7 +6,7 @@
 // with a tag, written into a cell and read back, and of one with no tag,
 // which is held whole.
 
-(Host, puts, exit) = std.effects;
+(Event, Host, puts, exit) = std.effects;
 
 Pair = (a: u64, b: u8);
 
@@ -51,21 +51,21 @@ pick_sum = function (picked: Pick(.Yes)) -> u64 {
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-tagged = function (host: Host, flag: u8) -> (host) {
+tagged = function (done: List(Event), host: Host(done), flag: u8) -> (host: Host(append(_, done))) {
     shapes: Array(Shape, 2) = [.Narrow(small = 1), .Narrow(small = 2)];
     mut shapes[1] = .Wide(pair = (a = 100, b = 20), flag);
     copy = shapes[1];
     match shape_sum(shape = copy) == 123 { .Yes { puts(text = "a shape in a cell keeps the field after its record"); } .No { puts(text = "the shape in the cell is wrong"); } };
 };
 
-untagged = function (host: Host, flag: u8) -> (host) {
+untagged = function (done: List(Event), host: Host(done), flag: u8) -> (host: Host(append(_, done))) {
     picks: Array(Pick(.Yes), 1) = [.Wide(pair = (a = 1, b = 2), flag = 3)];
     mut picks[0] = .Wide(pair = (a = 200, b = 30), flag);
     copy = picks[0];
     match pick_sum(picked = copy) == 234 { .Yes { puts(text = "a pick in a cell keeps the field after its record"); } .No { puts(text = "the pick in the cell is wrong"); } };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     tagged(flag = 3);
     untagged(flag = 4);
 };

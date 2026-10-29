@@ -2,9 +2,9 @@
 // that value gives an Exited (lang.md 2.6). Here the Exited is in scope and
 // the value holds none, so the Host that `exit` took is asked: LUS4018.
 
-(Host, exit, Exited) = std.effects;
+(Event, Host, exit, Exited) = std.effects;
 
-stops = function (host: Host) -> (host: Host, r: u64) {
+stops = function (done: List(Event), host: Host(done)) -> (done: List(Event), host: Host(done), r: u64) {
     reason = exit(status = 1);
     (r = 1)   //~ ERROR LUS4018
 };

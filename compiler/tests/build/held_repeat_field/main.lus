@@ -8,7 +8,7 @@
 // `Mixed` holds a held array, so it is held whole: `.Pairs` fills an array
 // of records of two leaves by a loop, after its first field.
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 
 Rows = (tag: u16, a: Array(u32, 2100), b: Array(u32, 2100));
 
@@ -42,19 +42,19 @@ pick = function (m: Mixed) -> u64 {
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-record = function (host: Host) -> (host) {
+record = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     rows: Rows = (tag = 9, a = [16909060; 2100], b = [4294967295; 2100]);
     // 9 ^ 16909060 ^ 16909060 ^ 4294967295.
     match rows_ends(rows) == 4294967286 { .Yes { puts(text = "a record held whole holds its filled fields"); } .No { puts(text = "the filled record is wrong"); } };
 };
 
-pairs = function (host: Host) -> (host) {
+pairs = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     made: Mixed = .Pairs(head = 3, p = [(x = 5, y = 72623859790382856); 700]);
     // 3 ^ 5 ^ 72623859790382856.
     match pick(m = made) == 72623859790382862 { .Yes { puts(text = "a held constructor holds its filled records"); } .No { puts(text = "the filled constructor is wrong"); } };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     record();
     pairs();
 };

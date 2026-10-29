@@ -543,12 +543,12 @@ pub probe = function (i: u64) -> u64 {
 /// (`lang.md` 4.6): each is proved from `same`, with `made` set aside, and
 /// the read at line 9 finds the access to `b`.
 const UNDER_AN_UNKNOWN_BINDER: &str = "\
-(Host) = std.effects;
+(Event, Host) = std.effects;
 (Ref, Access) = std.memory;
-pub extern fresh: function (T: Type, host: Host) -> (host, made: Option(T));
+pub extern fresh: function (T: Type, done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: Option(T));
 pub extern keep: function (o: Option(u64)) -> u64;
-pub probe = function (host: Host, at: Ref(u64), b: Ref(u64), same: Eq(at, b), v: 0 u64,
-                      access: Access(b, .Init(v))) -> (host, got: u64, access) {
+pub probe = function (done: List(Event), host: Host(done), at: Ref(u64), b: Ref(u64), same: Eq(at, b), v: 0 u64,
+                      access: Access(b, .Init(v))) -> (host: Host(append(_, done)), got: u64, access) {
     (made) = fresh();
     back: Eq(b, at) = _;
     got = at.deref;

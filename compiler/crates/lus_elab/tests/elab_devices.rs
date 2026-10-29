@@ -47,7 +47,7 @@ fn fails(name: &str, code: &str, text: &str) -> Out {
 fn a_register_is_written_and_read_in_main() {
     let out = passes(
         "a_register_is_written_and_read_in_main",
-        "pub main = function (host: Host) -> (host) {\n\
+        "pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   device.write(at = UART0, value = 7);\n\
          \x20   got = device.read(at = UART0).got;\n\
          \x20   device.write(at = UART0, value = got);\n\
@@ -72,7 +72,7 @@ fn each_register_has_its_own_device() {
         "pub Pair = type { Pair(x: u64, y: u64) };\n\
          pub extern UART1: Ref(Pair);\n\
          extern unit: Unit;\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   device.write(at = UART0, value = 7);\n\
          };\n",
     );
@@ -158,7 +158,7 @@ fn a_device_is_objective() {
     fails(
         "a_host_is_not_objective",
         "LUS3007",
-        &format!("{NEED}pub probe = function () -> Unit {{ need(_, P = Host) }};\n"),
+        &format!("{NEED}pub probe = function () -> Unit {{ need(_, P = Host(.Nil)) }};\n"),
     );
 }
 
@@ -207,7 +207,7 @@ fn a_function_takes_the_device_and_gives_it_back() {
          \x20   device.write(at = UART0, value = seen);\n\
          \x20   (got = seen)\n\
          };\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   send(byte = 65);\n\
          \x20   last = peek().got;\n\
          \x20   send(byte = last);\n\
@@ -250,7 +250,7 @@ fn a_deref_of_a_declared_value_finds_no_access() {
     let out = fails(
         "a_deref_of_a_declared_value_finds_no_access",
         "LUS4018",
-        "pub main = function (host: Host) -> (host) {\n\
+        "pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   seen = UART0.deref;\n\
          };\n",
     );
@@ -263,7 +263,7 @@ fn a_write_through_the_deref_of_a_declared_value_finds_no_access() {
     fails(
         "a_write_through_the_deref_of_a_declared_value_finds_no_access",
         "LUS4018",
-        "pub main = function (host: Host) -> (host) {\n\
+        "pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   mut UART0.deref = 1;\n\
          };\n",
     );
@@ -312,7 +312,7 @@ fn main_lends_a_half_and_joins_it_back() {
          pub send = function (byte: u64, held: Device(UART0)) -> (held) {\n\
          \x20   device.write(at = UART0, value = byte);\n\
          };\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   last = peek().got;\n\
          \x20   send(byte = last);\n\
          };\n",
@@ -372,7 +372,7 @@ pub extern OUTER: Ref(Outer);\n";
 fn a_register_of_a_block_is_written_and_read() {
     let text = format!(
         "{BLOCK}\
-         pub main = function (host: Host) -> (host) {{\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   device.write(at = BLOCK.status.ref, value = 1);\n\
          \x20   got = device.read(at = BLOCK.data.ref).got;\n\
          \x20   device.write(at = BLOCK.data.ref, value = got);\n\
@@ -406,7 +406,7 @@ fn the_device_of_a_block_is_mended_from_its_fields() {
          reset = function (held: Device(BLOCK)) -> (held) {{\n\
          \x20   device.write(at = BLOCK.status.ref, value = 0);\n\
          }};\n\
-         pub main = function (host: Host) -> (host) {{\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   device.write(at = BLOCK.status.ref, value = 1);\n\
          \x20   reset();\n\
          }};\n"
@@ -532,7 +532,7 @@ fn the_device_of_a_block_is_not_mended_outside_its_module() {
         &[("lib/regs.lus", REGS)],
         "regs = std.regs;\n\
          (Device) = std.device;\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   regs.apart();\n\
          \x20   regs.reset();\n\
          };\n",
@@ -558,7 +558,7 @@ fn the_device_of_a_block_is_not_cut_outside_its_module() {
         &[("lib/regs.lus", REGS)],
         "regs = std.regs;\n\
          (Device) = std.device;\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   regs.status();\n\
          };\n",
     );
@@ -597,7 +597,7 @@ fn a_half_of_a_register_and_a_half_of_its_block_in_one_call() {
          reset = function (held: Device(BLOCK)) -> (held) {\n\
          \x20   device.write(at = BLOCK, value = .Block(status = 0, data = 0));\n\
          };\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   halves();\n\
          \x20   reset();\n\
          };\n",
@@ -636,7 +636,7 @@ fn any_part_of_a_register_and_of_its_block_in_one_call() {
          reset = function (held: Device(BLOCK)) -> (held) {\n\
          \x20   device.write(at = BLOCK, value = .Block(status = 0, data = 0));\n\
          };\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   register_first();\n\
          \x20   reset();\n\
          \x20   block_first();\n\
@@ -668,7 +668,7 @@ fn a_register_is_read_at_a_type_every_number_is_a_value_of() {
          pub extern FRAME: Ref(Frame);\n\
          pub extern PAIR: Ref((low: u8, high: u64));\n\
          pub extern RAW: Ref(Array(Byte, 4));\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   frame = device.read(at = FRAME).got;\n\
          \x20   pair = device.read(at = PAIR).got;\n\
          \x20   raw = device.read(at = RAW).got;\n\
@@ -687,7 +687,7 @@ fn a_register_is_not_read_at_an_address() {
         "a_register_is_not_read_at_an_address",
         "LUS3005",
         "pub extern POINTER: Ref(Ref(u64));\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   at = device.read(at = POINTER).got;\n\
          };\n",
     );
@@ -707,7 +707,7 @@ fn a_register_is_not_read_at_a_type_with_a_tag() {
         "LUS3005",
         "pub Shape = type { Dot, Line(length: u8) };\n\
          pub extern SHAPE: Ref(Shape);\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   shape = device.read(at = SHAPE).got;\n\
          };\n",
     );
@@ -722,7 +722,7 @@ fn a_register_is_not_read_at_a_type_of_one_word() {
         "a_register_is_not_read_at_a_type_of_one_word",
         "LUS3005",
         "pub extern LINK: Ref(Option(Ref(u64)));\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   link = device.read(at = LINK).got;\n\
          };\n",
     );
@@ -740,7 +740,7 @@ fn a_field_of_a_block_that_is_an_address_is_not_read() {
     let block = "pub Mixed = type { pub Mixed(count: u64, next: Ref(u64)) };\n\
          pub extern MIXED: Ref(Mixed);\n";
     let out = run(&format!(
-        "{block}pub main = function (host: Host) -> (host) {{\n\
+        "{block}pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   count = device.read(at = MIXED.count.ref).got;\n\
          }};\n"
     ));
@@ -748,7 +748,7 @@ fn a_field_of_a_block_that_is_an_address_is_not_read() {
     assert_eq!(out.kernel, Vec::<String>::new(), "{}", out.dump);
     for field in ["MIXED", "MIXED.next.ref"] {
         let out = run(&format!(
-            "{block}pub main = function (host: Host) -> (host) {{\n\
+            "{block}pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
              \x20   got = device.read(at = {field}).got;\n\
              }};\n"
         ));
@@ -774,7 +774,7 @@ fn a_generic_read_takes_the_premise_and_passes_it_on() {
          \x20   -> (got: T, held) {\n\
          \x20   device.read(at, plain = plain)\n\
          };\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   got = fetch(at = UART0).got;\n\
          };\n");
     assert_eq!(out.codes, Vec::<String>::new(), "{}", out.text);
@@ -788,7 +788,7 @@ fn a_generic_read_takes_the_premise_and_passes_it_on() {
 fn read_whole(more: &str, ty: &str) -> Out {
     run(&format!(
         "{more}pub extern BUF: Ref({ty});\n\
-         pub main = function (host: Host) -> (host) {{\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   got = device.read(at = BUF).got;\n\
          }};\n"
     ))
@@ -802,7 +802,7 @@ fn an_array_is_plain_by_the_proof_at_its_element() {
     let out = passes(
         "an_array_is_plain_by_the_proof_at_its_element",
         "pub extern REGS: Ref(Array(u64, 4));\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   got = device.read(at = REGS).got;\n\
          };\n",
     );
@@ -882,7 +882,7 @@ fn an_array_of_addresses_is_not_read() {
         "an_array_of_addresses_is_not_read",
         "LUS3005",
         "pub extern LINKS: Ref(Array(Ref(u64), 5000));\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   got = device.read(at = LINKS).got;\n\
          };\n",
     );
@@ -907,7 +907,7 @@ const ARRAY: &str = "pub extern REGS: Ref(Array(u64, 4));\n";
 fn a_register_of_an_array_is_written_at_its_index() {
     let text = format!(
         "{ARRAY}\
-         pub main = function (host: Host) -> (host) {{\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   device.write(at = REGS[2].ref, value = 7);\n\
          }};\n"
     );
@@ -943,7 +943,7 @@ fn a_register_read_at_a_proved_index_is_mended_into_the_array() {
          \x20   seen = device.read(at = REGS[i].ref).got;\n\
          \x20   (got = seen)\n\
          }};\n\
-         pub main = function (host: Host) -> (host) {{\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   device.write(at = REGS[2].ref, value = 7);\n\
          \x20   i: u64 = 3;\n\
          \x20   got = device.read(at = REGS[i].ref).got;\n\
@@ -974,7 +974,7 @@ fn a_function_writes_a_register_of_a_range_it_takes() {
          poke = function (at: Ref(Array(u64, 2)), held: Device(at)) -> (held) {{\n\
          \x20   device.write(at = at[1].ref, value = 9);\n\
          }};\n\
-         pub main = function (host: Host) -> (host) {{\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   (piece) = memory.slice(at = REGS, from = 1, count = 2);\n\
          \x20   poke(at = piece);\n\
          }};\n"
@@ -1033,7 +1033,7 @@ fn a_field_of_a_block_in_an_array_of_registers_is_cut_and_mended() {
          reset = function (held: Device(BANK)) -> (held) {\n\
          \x20   device.write(at = BANK[0].status.ref, value = 0);\n\
          };\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   device.write(at = BANK[1].data.ref, value = 3);\n\
          \x20   reset();\n\
          };\n";

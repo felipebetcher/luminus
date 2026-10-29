@@ -632,7 +632,7 @@ fn check_on_the_library(name: &str, text: &str) -> (u8, String, String) {
 /// `make` takes its input from its caller, so that a call of it computes
 /// something at runtime (`lang.md` 2.15).
 const FLAG: &str = "\
-(Host, puts, exit, Exited) = std.effects;
+(Event, Host, puts, exit, Exited) = std.effects;
 Flag = 1 type { up, down };
 make = function (n: u64) -> Flag {
     match eq(a = n, b = 3) {
@@ -640,7 +640,7 @@ make = function (n: u64) -> Flag {
         .No { .down }
     }
 };
-spend = function (host: Host, flag: Flag) -> (host) {
+spend = function (done: List(Event), host: Host(done), flag: Flag) -> (host: Host(append(_, done))) {
     match flag {
         .up { puts(text = \"up\"); }
         .down { puts(text = \"down\"); }
@@ -654,7 +654,7 @@ fn a_value_read_once_on_each_path_is_one() {
     // `Exited` of `exit`: exactly one use on every path is `1` (`lang.md`
     // 1.2).
     let text = format!(
-        "{FLAG}run = function (host: Host, n: u64) -> Result((host: Host), Exited) {{
+        "{FLAG}run = function (done: List(Event), host: Host(done), n: u64) -> Result((host: Host(append(_, done))), Exited) {{
     flag = make(n);
     .Yes = lt(a = n, b = 9) else {{
         .No {{
@@ -680,7 +680,7 @@ fn a_value_the_branch_that_never_returns_leaves_unused_stays_one() {
     // join is the `.Yes` path alone, and `flag` is `1`. This is the shape of
     // `.Some(value = cell) = found else { .None { .Error(reason = exit(status = 1)) } };`.
     let text = format!(
-        "{FLAG}run = function (host: Host, n: u64) -> Result((host: Host), Exited) {{
+        "{FLAG}run = function (done: List(Event), host: Host(done), n: u64) -> Result((host: Host(append(_, done))), Exited) {{
     flag = make(n);
     .Yes = lt(a = n, b = 9) else {{
         .No {{ .Error(reason = exit(status = 1)) }}
@@ -753,7 +753,7 @@ fn a_field_used_once_in_every_branch_leaves_its_binding_one() {
         "{FLAG}pick = function (n: u64) -> Option(Flag) {{
     .Some(value = make(n))
 }};
-run = function (host: Host, n: u64) -> (host) {{
+run = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(append(_, done))) {{
     held = pick(n);
     match held {{
         .Some(value = flag) {{ spend(flag); }}
@@ -1107,10 +1107,10 @@ pub through = function (start: u64) -> u64 {
 #[test]
 fn a_pattern_binds_a_match_whose_other_branch_never_returns() {
     let text = "\
-(Host, exit, Exited) = std.effects;
-extern halt: function (host: Host) -> Empty;
+(Event, Host, exit, Exited) = std.effects;
+extern halt: function (done: List(Event), host: Host(done)) -> Empty;
 pair = function (n: u64) -> (a: u64, b: u64) { (a = n, b = n) };
-go = function (host: Host, n: u64) -> Exited {
+go = function (done: List(Event), host: Host(done), n: u64) -> Exited {
     (a = x) = match lt(a = n, b = 9) {
         .Yes { pair(n) }
         .No { match halt() { } }
@@ -1128,10 +1128,10 @@ go = function (host: Host, n: u64) -> Exited {
 #[test]
 fn a_pattern_with_exits_binds_a_match_whose_other_branch_never_returns() {
     let text = "\
-(Host, exit, Exited) = std.effects;
-extern halt: function (host: Host) -> Empty;
+(Event, Host, exit, Exited) = std.effects;
+extern halt: function (done: List(Event), host: Host(done)) -> Empty;
 find = function (n: u64) -> Option(u64) { .Some(value = n) };
-go = function (host: Host, n: u64) -> Exited {
+go = function (done: List(Event), host: Host(done), n: u64) -> Exited {
     .Some(value = x) = match lt(a = n, b = 9) {
         .Yes { find(n) }
         .No { match halt() { } }
@@ -1247,9 +1247,9 @@ pub below = function (x: u64, small: Lt(nat(x), limit)) -> u64 { step(x) };
 fn the_address_of_the_name_of_a_static_cell_is_a_word_that_holds_its_address() {
     let text = "\
 memory = std.memory;
-(Host, exit, Exited) = std.effects;
+(Event, Host, exit, Exited) = std.effects;
 pub counter = memory.static(value = 40, T = u64);
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     at = counter.ref;
     cell = at.deref;
     mut cell.deref = 42;
@@ -1267,9 +1267,9 @@ pub main = function (host: Host) -> Exited {
 fn the_address_of_a_declared_value_is_a_word_that_holds_its_address() {
     let text = "\
 (Ref) = std.memory;
-(Host, exit, Exited) = std.effects;
+(Event, Host, exit, Exited) = std.effects;
 pub extern UART0: Ref(u64);
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     at = UART0.ref;
     port: Ref(u64) = at.deref;
     exit(status = 0)
@@ -1286,10 +1286,10 @@ pub main = function (host: Host) -> Exited {
 fn the_word_that_holds_the_address_of_a_static_cell_is_not_written() {
     let text = "\
 memory = std.memory;
-(Host, exit, Exited) = std.effects;
+(Event, Host, exit, Exited) = std.effects;
 pub counter = memory.static(value = 40, T = u64);
 pub other = memory.static(value = 1, T = u64);
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     at = counter.ref;
     mut at.deref = other;
     exit(status = 0)
@@ -1477,7 +1477,7 @@ pub three: u64 = const first(n = 3);
 #[test]
 fn a_type_binder_on_an_erased_function_value_is_accepted() {
     let text = "\
-(Host, exit, Exited) = std.effects;
+(Event, Host, exit, Exited) = std.effects;
 extern word_in: function () -> u64;
 same = 0 function (T: Type, x: T) -> T { x };
 on_type = function (a: u64, f: 0 function (T: Type, x: T) -> T) -> u64 {
@@ -1490,7 +1490,7 @@ on_family = function (a: u64, f: 0 function (F: function (n: u64) -> Type, x: F(
     t: Eq(f(Word, a), f(Word, a)) = .Refl;
     a
 };
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     a = on_type(a = word_in(), f = same);
     exit(status = on_family(a, f = made))
 };
@@ -1531,7 +1531,7 @@ fn an_atomic_update_is_given_up_and_then_confirmed() {
     let text = "\
 trade = std.trade;
 (AtomicUpdate) = std.trade;
-(Host) = std.effects;
+(Event, Host) = std.effects;
 
 extern Post: tracked Type;
 extern Done: tracked Type;
@@ -1562,7 +1562,7 @@ look = tracked function (update: AtomicUpdate(Host, Post, Done)) -> (result: Don
 #[test]
 fn a_scrutinee_over_a_call_of_values_that_are_not_closed_is_checked() {
     let text = "\
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 memory = std.memory;
 f1 = function (x0: i32, x1: i32) -> i32 {
     v2: i32 = { x1 & x1 };
@@ -1572,7 +1572,7 @@ f1 = function (x0: i32, x1: i32) -> i32 {
     };
     v3
 };
-run = function (host: Host) -> (host) {
+run = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     anchor: u64 = 0;
     zero_u64: u64 = { memory.address(at = anchor.ref) & 0 };
     (to = zero_i32) = convert_wrap(x = zero_u64, sign = .Signed, width = .W32);

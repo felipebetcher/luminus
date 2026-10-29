@@ -21,7 +21,7 @@ closed = function (x: u64) -> u64 {
     entry[2]
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     inputs: Array(u64, 1) = [2];
     i = inputs[0];
     match at_ref(index = i) == 3 {

@@ -167,8 +167,8 @@ impl Lib {
         let div = operation(&mut b, "div_exact", &["not_zero", "divides"], None);
         let lt = operation(&mut b, "lt", &[], Some(dec_ty));
 
-        // extern Host: tracked Type; and exit: function (host: Host,
-        // status: u64) -> (host).
+        // extern Host: tracked Type; and exit: function (done: List(Event), host: Host(done),
+        // status: u64) -> (host: Host(append(_, done))).
         let tracked = b.sort_of(SortClass::Tracked);
         let host = b.declare("Host", tracked);
         named.insert(host, "effects.Host".to_string());
@@ -349,7 +349,7 @@ impl Lib {
         self.define(name, &params, result, value)
     }
 
-    /// `main = function (host: Host) -> (host) { body }`, the body under
+    /// `main = function (host: Host(.Nil)) -> (host: Host(_)) { body }`, the body under
     /// `host`, which stands for `exit(host, status)` of the status it gives.
     /// With `rooted`, the token of the first thread is bound around the
     /// body, as it is where the library declares `Mask` (`lang.md` 4.8).

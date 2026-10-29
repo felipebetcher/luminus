@@ -36,6 +36,6 @@ pub narrow_of = function (small: u32) -> Pick(.No) { .Narrow(small) };
 
 extern drive: function () -> u64;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     match drive() == 6 { .Yes { puts(text = "every check of C went right"); } .No { puts(text = "a check of C went wrong"); } };
 };

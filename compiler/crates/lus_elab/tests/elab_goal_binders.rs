@@ -123,7 +123,7 @@ fn a_field_of_a_tuple_type_is_not_the_local_of_its_number() {
     let out = run("\
 (Host, puts) = std.effects;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     bytes: Array(u8, 1) = [202];
     longs: Array(u64, 1) = [300];
     (to = wide) = convert(x = bytes[0], sign = .Unsigned, width = .W64);

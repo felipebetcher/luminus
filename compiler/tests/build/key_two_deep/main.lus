@@ -14,6 +14,6 @@ deep = function (p: const Grid) -> u64 {
     at.deref
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     exit(status = deep(p = grid) ^ grid.a)
 };

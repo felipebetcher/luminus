@@ -6,14 +6,14 @@
 // The first thread is given 2 and returns 3. The second is given 5 and stops
 // the program with the status 5, so main never gets to its own `exit`.
 
-(Host, puts, exit, Exited) = std.effects;
+(Event, Host, puts, exit, Exited) = std.effects;
 threads = std.threads;
 (ThreadId, Mask) = std.invariant;
 
 Stopped = function (state: u64) -> Type { Result(u64, Exited) };
 
-work = function (state: u64, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: Stopped(state)) {
+work = function (state: u64, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top))
+    -> (host: Host(append(_, done)), root, result: Stopped(state)) {
     .Yes = state < 5 else { .No { (result = .Error(reason = exit(status = state))) } };
     puts(text = "the thread returns");
     (result = .Ok(value = state + 1))
@@ -21,7 +21,7 @@ work = function (state: u64, thread: ThreadId, host: Host, root: Mask(thread, .T
 
 // The result of a thread on `state`, or of the work done here where no
 // thread could be made.
-run_one = function (state: u64, host: Host) -> Result((got: u64, host: Host), Exited) {
+run_one = function (state: u64, done: List(Event), host: Host(done)) -> Result((got: u64, done: List(Event), host: Host(done)), Exited) {
     match threads.spawn(state, run = work) {
         .Ok(value = worker) {
             .Ok(value = got) = threads.join(thread = worker) else { .Error(reason) { .Error(reason) } };
@@ -31,7 +31,7 @@ run_one = function (state: u64, host: Host) -> Result((got: u64, host: Host), Ex
     }
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     .Ok(value = (got)) = run_one(state = 2) else { .Error(reason) { reason } };
     puts(text = "joined");
     .Ok(value = (got = more)) = run_one(state = 5) else { .Error(reason) { reason } };

@@ -3,21 +3,22 @@
 // built, so `Result(u64, Exited)` is one u64, and the branch that takes it
 // apart is unreachable (lang.md 5).
 //
-// `count` captures the Host and the Heap in its loop: the exits that fall
-// through give both back beside the value, and the exit that stops gives
-// neither, and leaves the Heap open (lang.md 2.6, 2.14). The first call
+// `count` carries the Host through its loop as a state, with the events of
+// the turns so far, and captures the Heap: the exits that fall through give
+// both back beside the value, and the exit that stops gives neither, and
+// leaves the Heap open (lang.md 2.6, 2.14, 4.2). The first call
 // prints two lines and returns; the second prints four and stops the program
 // with the status 7.
 
-(Host, puts, exit, Exited, open_heap, close_heap) = std.effects;
+(Event, Host, puts, exit, Exited, open_heap, close_heap) = std.effects;
 memory = std.memory;
 
 // The checker lays it out as the backend does: one u64.
 one_word: Eq(memory.size(Result(u64, Exited)), 8) = .Refl;
 
-count = function (n: u64, host: Host) -> Result((got: u64, host: Host), Exited) {
+count = function (n: u64, done: List(Event), host: Host(done)) -> Result((got: u64, host: Host(append(_, done))), Exited) {
     open_heap();
-    r: Result(u64, Exited) = loop (i: u64 = 0) {
+    r: Result(u64, Exited) = loop (i: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
         .Yes = i < n else { .No { .Ok(value = i) } };
         puts(text = "turn");
         .Yes = i < 3 else { .No { .Error(reason = exit(status = 7)) } };
@@ -28,7 +29,7 @@ count = function (n: u64, host: Host) -> Result((got: u64, host: Host), Exited) 
     .Ok(value = (got))
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     .Ok(value = (got)) = count(n = 2) else { .Error(reason) { reason } };
     puts(text = "back");
     .Ok(value = (got = last)) = count(n = 9) else { .Error(reason) { reason } };

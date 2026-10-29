@@ -86,9 +86,9 @@ fn path_text(path: &Path) -> String {
 /// the call from being a closed computation (`lang.md` 2.15).
 fn compared(count: usize) -> String {
     let mut text = String::from(
-        "(Host, puts) = std.effects;\n\
+        "(Event, Host, puts) = std.effects;\n\
          id = function (x: u64) -> u64 { x };\n\
-         compare = function (host: Host, n: u64) -> (host) {\n",
+         compare = function (done: List(Event), host: Host(done), n: u64) -> (host: Host(append(_, done))) {\n",
     );
     for _ in 0..count {
         text.push_str("    match id(x = n) == 0 { .Yes { } .No { puts(text = \"wrong\"); } };\n");

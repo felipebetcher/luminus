@@ -7,7 +7,7 @@
 // `match` takes apart the one constructor its indices leave, reading its
 // fields from the block. No tag is read or written.
 
-(Host, puts, exit, Exited) = std.effects;
+(Event, Host, puts, exit, Exited) = std.effects;
 
 Pick = type (wide: Bool) {
     Wide(low: u64, high: u64): Self(.Yes),
@@ -102,32 +102,32 @@ last_total = function (count: u64) -> u64 {
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-made = function (host: Host, low: u64) -> (host) {
+made = function (done: List(Event), host: Host(done), low: u64) -> (host: Host(append(_, done))) {
     match total(picked = .Wide(low, high = 12)) == 42 { .Yes { puts(text = "a wide pick gives its two fields"); } .No { puts(text = "the wide pick is wrong"); } };
 };
 
-passed = function (host: Host, small: u32) -> (host) {
+passed = function (done: List(Event), host: Host(done), small: u32) -> (host: Host(append(_, done))) {
     match small_of(picked = narrow(small)) == 7 { .Yes { puts(text = "a narrow pick made by a call gives its field"); } .No { puts(text = "the narrow pick is wrong"); } };
 };
 
 // Picks in the cells of an array: a write of one is a `memcpy` into its
 // cell, and a read a `memcpy` out of it into a new slot.
-cell = function (host: Host, low: u64) -> (host) {
+cell = function (done: List(Event), host: Host(done), low: u64) -> (host: Host(append(_, done))) {
     picks: Array(Pick(.Yes), 2) = [.Wide(low = 1, high = 2), .Wide(low = 3, high = 4)];
     mut picks[1] = .Wide(low, high = 2);
     copy = picks[1];
     match total(picked = copy) == 42 { .Yes { puts(text = "a pick written into a cell reads back whole"); } .No { puts(text = "the pick in a cell is wrong"); } };
 };
 
-constant = function (host: Host, extra: u64) -> (host) {
+constant = function (done: List(Event), host: Host(done), extra: u64) -> (host: Host(append(_, done))) {
     match total_and(picked = seven, extra) == 7 { .Yes { puts(text = "a pick that is a constant gives its fields"); } .No { puts(text = "the constant pick is wrong"); } };
 };
 
-turns = function (host: Host, count: u64) -> (host) {
+turns = function (done: List(Event), host: Host(done), count: u64) -> (host: Host(append(_, done))) {
     match last_total(count) == 32 { .Yes { puts(text = "a pick that is the state of a loop keeps the last turn"); } .No { puts(text = "the pick of the loop is wrong"); } };
 };
 
-both = function (host: Host, count: u64) -> Exited {
+both = function (done: List(Event), host: Host(done), count: u64) -> Exited {
     sum: u64 = loop (i: u64 = 0, sum: u64 = 0) {
         .Yes = i < count else {
             .No { sum }
@@ -141,7 +141,7 @@ both = function (host: Host, count: u64) -> Exited {
     exit(status = sum)
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     made(low = 30);
     passed(small = 7);
     cell(low = 40);

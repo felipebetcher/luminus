@@ -37,7 +37,7 @@ invariant = std.invariant;
 ghost = std.ghost;
 (Name, Variable, Admits) = std.ghost;
 (Ref, Access, Part) = std.memory;
-(Host, exit, Exited) = std.effects;
+(Event, Host, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 
@@ -1338,8 +1338,8 @@ SecondBack = function (state: Second) -> Type {
 
 // The first thread locks, adds one to the count, gives the turn to the
 // second, and leaves.
-run_first = function (state: First, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: FirstBack(state)) {
+run_first = function (state: First, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top))
+    -> (host: Host(append(_, done)), root, result: FirstBack(state)) {
     (f1, f2, t, c, shared = fact, down = idle) = state;
     (inner = count, inside = mine) = lock_first(f1, f2, t, shared = fact, down = idle);
     (inner = bumped) = bump(c, inner = count);
@@ -1349,8 +1349,8 @@ run_first = function (state: First, thread: ThreadId, host: Host, root: Mask(thr
 };
 
 // The second thread does the same, and gives the turn to the first.
-run_second = function (state: Second, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: SecondBack(state)) {
+run_second = function (state: Second, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top))
+    -> (host: Host(append(_, done)), root, result: SecondBack(state)) {
     (f1, f2, t, c, shared = fact, down = idle) = state;
     (inner = count, inside = mine) = lock_second(f1, f2, t, shared = fact, down = idle);
     (inner = bumped) = bump(c, inner = count);
@@ -1359,7 +1359,7 @@ run_second = function (state: Second, thread: ThreadId, host: Host, root: Mask(t
     (result = (down = rested))
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     first_flag: u64 = 0;
     second_flag: u64 = 0;
     turn: u64 = 0;

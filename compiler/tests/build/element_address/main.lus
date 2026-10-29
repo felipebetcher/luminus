@@ -3,7 +3,7 @@
 // read, and mended where the cell of the array ends.
 (Host, puts) = std.effects;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     cells: Array(u64, 2) = [5, 32];
     first = cells[0].ref;
     second = cells[1].ref;

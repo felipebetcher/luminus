@@ -39,7 +39,7 @@ right_of_pair = function () -> u64 {
     at.deref
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     before = left_at.deref;
     mut left_at.deref = 20;
     mut right_at.deref = 10;

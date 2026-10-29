@@ -8,7 +8,7 @@
 memory = std.memory;
 bytes = std.bytes;
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     open_heap();
     match memory.alloc(T = u64).made {
         .Some(value = (at)) {

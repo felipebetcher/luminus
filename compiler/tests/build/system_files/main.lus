@@ -3,14 +3,14 @@
 // takes the Host, and a failing one gives the `errno` it left as an `Error`
 // (lang.md 6). The tokens say that each descriptor is closed once.
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 system = std.system;
 (Descriptor, Open) = std.system;
 
 // "hello\n".
 greeting: Array(u8, 6) = [104, 101, 108, 108, 111, 10];
 
-write_greeting = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+write_greeting = function (done: List(Event), host: Host(done), file: Descriptor, open: Open(file)) -> (host: Host(append(_, done)), open) {
     text = greeting;
     (result) = system.write_bytes(file, buffer = text.ref, count = 6);
     match result {
@@ -24,7 +24,7 @@ write_greeting = function (host: Host, file: Descriptor, open: Open(file)) -> (h
     };
 };
 
-read_greeting = function (host: Host, file: Descriptor, open: Open(file)) -> (host, open) {
+read_greeting = function (done: List(Event), host: Host(done), file: Descriptor, open: Open(file)) -> (host: Host(append(_, done)), open) {
     (result = status) = system.file_status(file);
     match status {
         .Ok(value = .FileStatus(size, kind)) {
@@ -57,7 +57,7 @@ read_greeting = function (host: Host, file: Descriptor, open: Open(file)) -> (ho
     };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     made = system.open_file(
         path = "greeting.txt",
         purpose = .Writing,

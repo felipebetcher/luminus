@@ -33,7 +33,7 @@ invariant = std.invariant;
 ghost = std.ghost;
 (Name, Variable, Admits) = std.ghost;
 (Ref, Access) = std.memory;
-(Host, puts, exit, Exited) = std.effects;
+(Event, Host, puts, exit, Exited) = std.effects;
 (ThreadId, Bound, Below, Mask, Kind, Invariant, Stake) = std.invariant;
 (SeqCell, Seen) = std.atomic;
 
@@ -580,8 +580,8 @@ SecondBack = function (second: Second) -> Type {
 };
 
 // The first thread raises the first flag and loads the second.
-run_first = function (first: First, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: FirstBack(first)) {
+run_first = function (first: First, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top))
+    -> (host: Host(append(_, done)), root, result: FirstBack(first)) {
     (state = (f1 = mine_at, f2 = theirs_at, shared = fact), mine = idle) = first;
 
     // The store, with the invariant open around it.
@@ -607,7 +607,7 @@ run_first = function (first: First, thread: ThreadId, host: Host, root: Mask(thr
         at = theirs_at,
         saw = view_1,
     );
-    (slot = read_slot, mark = done, unread = fresh) = take_read(
+    (slot = read_slot, mark = marked, unread = fresh) = take_read(
         got = nat(loaded),
         slot = slot,
         mine = stored,
@@ -624,12 +624,12 @@ run_first = function (first: First, thread: ThreadId, host: Host, root: Mask(thr
                   slot_1 = read_slot, slot_2 = other, spare = left),
     );
     atomic.at_elim(saw = here_2, kept = lent_2);
-    (result = (got = loaded, outcome = crown, paid = done))
+    (result = (got = loaded, outcome = crown, paid = marked))
 };
 
 // The second thread raises the second flag and loads the first.
-run_second = function (second: Second, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: SecondBack(second)) {
+run_second = function (second: Second, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top))
+    -> (host: Host(append(_, done)), root, result: SecondBack(second)) {
     (state = (f1 = theirs_at, f2 = mine_at, shared = fact), mine = idle) = second;
 
     (saw = view_0) = atomic.in_none();
@@ -652,7 +652,7 @@ run_second = function (second: Second, thread: ThreadId, host: Host, root: Mask(
         at = theirs_at,
         saw = view_1,
     );
-    (slot = read_slot, mark = done, unread = fresh) = take_read(
+    (slot = read_slot, mark = marked, unread = fresh) = take_read(
         got = nat(loaded),
         slot = slot,
         mine = stored,
@@ -669,10 +669,10 @@ run_second = function (second: Second, thread: ThreadId, host: Host, root: Mask(
                   slot_1 = other, slot_2 = read_slot, spare = left),
     );
     atomic.at_elim(saw = here_2, kept = lent_2);
-    (result = (got = loaded, outcome = crown, paid = done))
+    (result = (got = loaded, outcome = crown, paid = marked))
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     f1: u64 = 0;
     f2: u64 = 0;
     // The access to each flag goes into its sequential cell.

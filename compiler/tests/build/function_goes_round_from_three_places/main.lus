@@ -32,7 +32,7 @@ turns = function (n: u64) -> u64 {
     go(n, i = 0, found = 0)
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     inputs: Array(u64, 1) = [90000];
     exit(status = turns(n = inputs[0]))
 };

@@ -29,7 +29,7 @@ three = function (
     (one = a[0], two = b[1], last = c[0])
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     data: Array(u64, 2) = [1, 2];
     (one, two, last) = three(a = data.ref, b = data.ref, c = data.ref);
     match one == 1 {

@@ -988,7 +988,7 @@ const TOO_LARGE: &str = "\
 (Host) = std.effects;
 pub R = type { pub R(a: Array(Array(u64, 8589934592), 8589934592), b: u64) };
 pub field = function (at: Ref(R)) -> Ref(u64) { at.b.ref };
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
 };
 ";
 

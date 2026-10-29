@@ -1,12 +1,12 @@
 // The monotonic clock read twice around a sleep of a millisecond, and a sleep
 // the system refuses: a whole second of nanoseconds (lang.md 6).
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 system = std.system;
 (Instant) = std.system;
 
 // Says whether a millisecond went by from `earlier` to `later`.
-measure = function (host: Host, earlier: Instant, later: Instant) -> (host) {
+measure = function (done: List(Event), host: Host(done), earlier: Instant, later: Instant) -> (host: Host(append(_, done))) {
     match system.elapsed(earlier, later) {
         .Some(value = .Duration(seconds, nanoseconds)) {
             match 0 < seconds {
@@ -23,7 +23,7 @@ measure = function (host: Host, earlier: Instant, later: Instant) -> (host) {
     };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     (result = first) = system.now(clock = .Monotonic);
     (result = slept) = system.sleep(duration = .Duration(seconds = 0, nanoseconds = 1000000));
     match slept {

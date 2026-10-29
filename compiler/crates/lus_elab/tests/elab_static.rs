@@ -27,7 +27,7 @@ const COUNTER: &str = "pub counter = memory.static(value = 0, T = u64);\n";
 fn a_static_cell_is_read_and_written_through_its_access_in_main() {
     let text = format!(
         "{COUNTER}\
-         pub main = function (host: Host) -> (host) {{\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   before = counter.deref;\n\
          \x20   mut counter.deref = 5;\n\
          \x20   after = counter.deref;\n\
@@ -72,7 +72,7 @@ fn a_function_takes_the_access_and_gives_it_back() {
          \x20   -> (access: Access(counter, 7)) {{\n\
          \x20   mut counter.deref = 7;\n\
          }};\n\
-         pub main = function (host: Host) -> (host) {{\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   fill();\n\
          \x20   seven = counter.deref;\n\
          }};\n"
@@ -113,7 +113,7 @@ fn two_cells_are_two_addresses() {
         "two_cells_are_two_addresses",
         "pub left = memory.static(value = 0, T = u64);\n\
          pub right = memory.static(value = 0, T = u64);\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   mut left.deref = 1;\n\
          \x20   still = right.deref;\n\
          };\n",
@@ -219,7 +219,7 @@ fn the_value_is_computed_by_the_checker() {
         "the_value_is_computed_by_the_checker",
         "second = function (a: u64, b: u64) -> u64 { b };\n\
          pub steps = memory.static(value = second(a = 1, b = 2), T = u64);\n\
-         pub main = function (host: Host) -> (host) {\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   now = steps.deref;\n\
          };\n",
     );
@@ -252,7 +252,7 @@ pub pair: Pair = .Pair(left = 3, right = 4);\n";
 fn a_field_of_a_static_cell_is_written_and_read_through_its_address() {
     let text = format!(
         "{PLACES}\
-         pub main = function (host: Host) -> (host) {{\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   at = cell.left.ref;\n\
          \x20   mut at.deref = 9;\n\
          \x20   got = at.deref;\n\
@@ -278,7 +278,7 @@ fn an_address_inside_a_static_cell_is_a_definition_at_the_top_level() {
         "{PLACES}\
          pub left_at = cell.left.ref;\n\
          pub same: Eq(left_at, cell.left.ref) = .Refl;\n\
-         pub main = function (host: Host) -> (host) {{\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   mut left_at.deref = 9;\n\
          \x20   got = left_at.deref;\n\
          }};\n"
@@ -414,7 +414,7 @@ fn a_field_is_read_through_a_frozen_on_a_parameter() {
 fn a_constant_is_read_where_the_access_to_a_cell_is_in_scope() {
     let text = format!(
         "{PLACES}\
-         pub main = function (host: Host) -> (host) {{\n\
+         pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   at = table[1].ref;\n\
          \x20   got = at.deref;\n\
          }};\n"

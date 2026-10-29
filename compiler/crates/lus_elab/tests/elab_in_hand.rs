@@ -218,10 +218,10 @@ fn a_repeat_of_a_count_not_known_is_spelled_one_way() {
 #[test]
 fn a_static_cell_of_a_literal_is_read_by_index() {
     accepted(
-        "(Host, exit, Exited) = std.effects;\n\
+        "(Event, Host, exit, Exited) = std.effects;\n\
          pub cells = memory.static(value = [1, 2, 3], T = Array(u32, 3));\n\
          pub zeros = memory.static(value = [0; 100], T = Array(u64, 100));\n\
-         pub main = function (host: Host) -> Exited {\n\
+         pub main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   x = cells[1];\n\
          \x20   y = zeros[99];\n\
          \x20   wide = convert(x, sign = .Unsigned, width = .W64);\n\
@@ -236,11 +236,11 @@ fn a_static_cell_of_a_literal_is_read_by_index() {
 #[test]
 fn a_key_is_given_an_array_literal() {
     accepted(
-        "(Host, exit, Exited) = std.effects;\n\
-         pub first = function (host: Host, i: u64, table: const Array(u32, 3)) -> (x: u64, host) {\n\
+        "(Event, Host, exit, Exited) = std.effects;\n\
+         pub first = function (done: List(Event), host: Host(done), i: u64, table: const Array(u32, 3)) -> (x: u64, host: Host(append(_, done))) {\n\
          \x20   (x = i, host = host)\n\
          };\n\
-         pub main = function (host: Host) -> Exited {\n\
+         pub main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   a = first(i = 1, table = [1, 2, 3]).x;\n\
          \x20   b = first(i = 2, table = [7; 3]).x;\n\
          \x20   (sum = status) = add_wrap(a, b);\n\
@@ -293,13 +293,13 @@ fn a_parameter_is_read_at_an_index_not_known() {
 #[test]
 fn an_array_a_call_gave_is_read_by_index() {
     accepted(
-        "(Host) = std.effects;\n\
-         pub extern give: function (host: Host) -> (x: Array(u64, 3), host: Host);\n\
-         pub second = function (host: Host) -> (got: u64, host) {\n\
+        "(Event, Host) = std.effects;\n\
+         pub extern give: function (done: List(Event), host: Host(done)) -> (x: Array(u64, 3), host: Host(append(_, done)));\n\
+         pub second = function (done: List(Event), host: Host(done)) -> (got: u64, host: Host(append(_, done))) {\n\
          \x20   xs = give().x;\n\
          \x20   (got = xs[1])\n\
          };\n\
-         pub pick = function (host: Host, i: u64, inside: Lt(nat(i), 3)) -> (got: u64, host) {\n\
+         pub pick = function (done: List(Event), host: Host(done), i: u64, inside: Lt(nat(i), 3)) -> (got: u64, host: Host(append(_, done))) {\n\
          \x20   xs = give().x;\n\
          \x20   (got = xs[i])\n\
          };\n",

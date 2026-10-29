@@ -585,13 +585,13 @@ const MASKS: [(&str, &str); 4] = [
 /// first statement, and `main` may leave it (`lang.md` 4.2, 4.8): the one it
 /// was given, and the one a call gives back.
 fn the_kernel_lets_main_leave_the_mask_of_the_first_thread() {
-    let names = "(Host) = std.effects;\n\
+    let names = "(Event, Host) = std.effects;\n\
          (pass) = std.invariant;\n";
-    let untouched = format!("{names}main = function (host: Host) -> (host) {{\n}};\n");
+    let untouched = format!("{names}main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n}};\n");
     let codes = lus_testkit::with_big_stack(|| codes_of("root_left", &MASKS, &untouched));
     assert_eq!(codes, Vec::<String>::new());
     let given_back = format!(
-        "{names}main = function (host: Host) -> (host) {{\n\
+        "{names}main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   pass();\n\
          }};\n"
     );
@@ -1185,8 +1185,8 @@ fn an_array_parameter_is_in_hand_where_the_body_calls_itself() {
 fn an_array_state_of_a_loop_is_read_at_an_index() {
     accepted_over_the_library(
         "array_state_of_a_loop",
-        "(Host, exit, Exited) = std.effects;\n\
-         main = function (host: Host) -> Exited {\n\
+        "(Event, Host, exit, Exited) = std.effects;\n\
+         main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   total: u64 = loop (i: u64 = 0, sum: u64 = 0, values: Array(u64, 4) = [1; 4]) {\n\
          \x20       match i < 4 {\n\
          \x20           .Yes {\n\
@@ -1319,9 +1319,9 @@ fn a_goal_waits_only_on_an_unknown_it_reads() {
 fn a_const_array_is_named_as_the_contents_of_its_cells() {
     accepted_over_the_library(
         "const_array_named",
-        "(Host) = std.effects;\n\
+        "(Event, Host) = std.effects;\n\
          make = function () -> Array(u64, 4) { [7; 4] };\n\
-         g = function (host: Host) -> (host) { data: Array(u64, 4) = const make(); };\n",
+         g = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { data: Array(u64, 4) = const make(); };\n",
     );
 }
 
@@ -1332,10 +1332,10 @@ fn a_const_array_is_read_where_it_is_computed() {
     accepted_over_the_library(
         "const_array_read",
         "(Ref) = std.memory;\n\
-         (Host, exit, Exited) = std.effects;\n\
+         (Event, Host, exit, Exited) = std.effects;\n\
          make = function () -> Array(u64, 4) { [7; 4] };\n\
-         copied = function (host: Host) -> (host) { data: Array(u64, 4) = const make(); x = data; };\n\
-         main = function (host: Host) -> Exited {\n\
+         copied = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { data: Array(u64, 4) = const make(); x = data; };\n\
+         main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   data: Array(u64, 4) = const make();\n\
          \x20   exit(status = data[3])\n\
          };\n",

@@ -8,17 +8,17 @@
 //
 // The program prints "one".
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 
 f = function (x: u64) -> u64 {
     v: u64 = { x >> 26 };
     match v < 6268809593410401455 { .Yes { v } .No { v - 6268809593410401455 } }
 };
 
-test = function (host: Host, a: u64) -> (host) {
+test = function (done: List(Event), host: Host(done), a: u64) -> (host: Host(append(_, done))) {
     match f(x = a) == 1 { .Yes { puts(text = "one"); } .No { puts(text = "other"); } };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     test(a = 67108864);
 };

@@ -121,7 +121,7 @@ impl Masks {
         self.tk.t.b.tuple(ty, &[host])
     }
 
-    /// `(host: Host)`.
+    /// `(done: List(Event), host: Host(done))`.
     fn result_ty(&mut self) -> TermId {
         let field = self.tk.plain("host", self.host);
         self.tk.t.b.tuple_ty(&[field])
@@ -153,7 +153,7 @@ impl Masks {
         self.tk.binding(Written::None, "raised", raised, call, rest)
     }
 
-    /// `name = function (host: Host) -> (host) { body };`, where `body`
+    /// `name = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { body };`, where `body`
     /// stands under `host`.
     fn function(&mut self, name: &str, body: TermId) -> GlobalId {
         let host = self.tk.plain("host", self.host);
@@ -217,7 +217,7 @@ fn a_mask_below_the_top_left_in_main_is_refused() {
 
 #[test]
 fn a_root_left_by_a_function_that_is_not_main_is_refused() {
-    // `other = function (host: Host, root: Mask(first, .Top)) -> (host) { (host) };`
+    // `other = function (done: List(Event), host: Host(done), root: Mask(first, .Top)) -> (host: Host(append(_, done))) { (host) };`
     let mut m = Masks::new();
     let host = m.tk.plain("host", m.host);
     let root_ty = m.root_ty();
@@ -269,7 +269,7 @@ fn the_first_root_bound_where_no_function_is_main_is_refused() {
 
 #[test]
 fn a_program_with_no_main_that_binds_no_root_is_accepted() {
-    // `other = function (host: Host) -> (host) { (host) };`
+    // `other = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { (host) };`
     let mut m = Masks::new();
     let body = m.result(0);
     m.function("other", body);
@@ -291,7 +291,7 @@ fn the_first_root_mentioned_twice_in_main_is_refused() {
 
 #[test]
 fn the_first_root_bound_by_a_function_of_another_type_is_refused() {
-    // `other = function (host: Host, at: u64) -> (host) { root = ...; (host) };`
+    // `other = function (done: List(Event), host: Host(done), at: u64) -> (host: Host(append(_, done))) { root = ...; (host) };`
     let mut m = Masks::new();
     let host = m.tk.plain("host", m.host);
     let at = m.tk.plain("at", m.tk.t.u64_ty);
@@ -309,7 +309,7 @@ fn the_first_root_bound_by_a_function_of_another_type_is_refused() {
 
 #[test]
 fn the_first_root_in_an_erased_binding_is_refused() {
-    // `main = function (host: Host) -> (host) { 0 kept: Mask(first, .Top) = ...; (host) };`
+    // `main = function (host: Host(.Nil)) -> (host: Host(_)) { 0 kept: Mask(first, .Top) = ...; (host) };`
     // under the binding of `main`: a mention that nothing runs is one too.
     let mut m = Masks::new();
     // host, root, kept
@@ -324,7 +324,7 @@ fn the_first_root_in_an_erased_binding_is_refused() {
 
 #[test]
 fn a_function_written_in_main_does_not_leave_a_root() {
-    // `drop = function (host: Host, root: Mask(first, .Top)) -> (host) { (host) };`
+    // `drop = function (done: List(Event), host: Host(done), root: Mask(first, .Top)) -> (host: Host(append(_, done))) { (host) };`
     // in the body of `main`: only `main` itself leaves one.
     let mut m = Masks::new();
     let host = m.tk.plain("host", m.host);
@@ -344,7 +344,7 @@ fn a_function_written_in_main_does_not_leave_a_root() {
 
 #[test]
 fn a_root_left_at_the_exit_of_a_loop_in_main_is_refused() {
-    // `main = function (host: Host) -> (host) {
+    // `main = function (host: Host(.Nil)) -> (host: Host(_)) {
     //     n: u64 = loop (r: Mask(first, .Top) = root) { 3 };
     //     (host)
     // };`

@@ -23,8 +23,8 @@ fn go(facts: &str) -> String {
          \x20   R: function (state: S) -> Type,\n\
          \x20   state: S,\n\
          {facts}\
-         \x20   run: function (state: S, thread: ThreadId, host: Host, root: Mask(thread, .Top))\n\
-         \x20       -> (host, root, result: R(state)),\n\
+         \x20   run: function (state: S, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top))\n\
+         \x20       -> (host: Host(append(_, done)), root, result: R(state)),\n\
          ) -> Result(threads.Thread(R(state)), (back: S, same: Eq(back, state))) {{\n\
          \x20   threads.spawn(state, run)\n\
          }};\n"
@@ -61,8 +61,8 @@ fn a_state_that_holds_a_mask_is_refused() {
          start = function (\n\
          \x20   thread: ThreadId,\n\
          \x20   state: Kept(thread),\n\
-         \x20   run: function (state: Kept(thread), t: ThreadId, host: Host, root: Mask(t, .Top))\n\
-         \x20       -> (host, root, result: Back(thread, state)),\n\
+         \x20   run: function (state: Kept(thread), t: ThreadId, done: List(Event), host: Host(done), root: Mask(t, .Top))\n\
+         \x20       -> (host: Host(append(_, done)), root, result: Back(thread, state)),\n\
          ) -> Result(threads.Thread(Back(thread, state)), (back: Kept(thread), same: Eq(back, state))) {{\n\
          \x20   threads.spawn(state, run)\n\
          }};\n"

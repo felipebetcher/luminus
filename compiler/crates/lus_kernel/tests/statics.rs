@@ -25,7 +25,7 @@ const EFFECTS: &str = include_str!("../../../../std/effects.lus");
 /// A cell, a function that takes its access and gives it back, three
 /// functions that a test rewrites, and `main`.
 const PROGRAM: &str = "\
-(Host) = std.effects;
+(Event, Host) = std.effects;
 (Access, Ref) = std.memory;
 memory = std.memory;
 
@@ -43,11 +43,11 @@ place = function (seed: u64) -> Ref(u64) {
     counter
 };
 
-second = function (host: Host) -> (host) {
+second = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     (host)
 };
 
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
     before = counter.deref;
     fill();
     after = counter.deref;
@@ -326,7 +326,7 @@ fn the_access_bound_by_a_second_function_of_the_type_of_main_is_refused() {
 /// A record in a cell, a table that is a constant, and the address of an
 /// element of the table.
 const PLACES: &str = "\
-(Host) = std.effects;
+(Event, Host) = std.effects;
 (Access, Ref) = std.memory;
 memory = std.memory;
 
@@ -342,7 +342,7 @@ pub element = function () -> Ref(u64) {
 /// `main` writes a field of the cell through its address: the access is
 /// cut, and the shell and the accesses to the fields are left.
 const LEAVES_INSIDE: &str = "\
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
     at = cell.left.ref;
     mut at.deref = 9;
 };
@@ -353,7 +353,7 @@ pub main = function (host: Host) -> (host) {
 const LEAVES_OUTSIDE: &str = "\
 extern give: function () -> (at: Ref(Pair), access: Access(at, .Pair(left = 1, right = 2)));
 
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
     (at) = give();
     mut at.left = 9;
 };
@@ -364,7 +364,7 @@ pub main = function (host: Host) -> (host) {
 const LEAVES_A_CELL_OUTSIDE: &str = "\
 extern give: function () -> (at: Ref(u64), access: Access(at, 7));
 
-pub main = function (host: Host) -> (host) {
+pub main = function (host: Host(.Nil)) -> (host: Host(_)) {
     (at) = give();
 };
 ";

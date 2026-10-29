@@ -21,7 +21,7 @@ via = function (n: u64, ops: const Ops) -> u64 {
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     first = via(n = 1, ops = table);
     second = via(n = 1, ops = table);
     match first ^ second == 1 { .Yes { puts(text = "via runs at each call"); } .No { puts(text = "a call of via was folded"); } };

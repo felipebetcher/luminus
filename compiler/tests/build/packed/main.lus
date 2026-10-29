@@ -36,7 +36,7 @@ stamp = function (
     mut at.stamp = bytes.pack(item = time);
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     packet: Packet = .Packet(kind = 1, length = bytes.pack(item = 0), stamp = bytes.pack(item = 0));
     stamp(at = packet.ref, length = 30, time = 11);
     // Two loads at alignment 1.

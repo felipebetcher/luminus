@@ -522,8 +522,8 @@ fn a_constant_that_mentions_a_variable_of_the_program_names_it() {
         vec!["LUS2030: `k` is a constant: give it a closed value; it mentions `y`, which runs"]
     );
     let errors = own_errors(
-        "(Host, puts) = std.effects;
-pub f = function (host: Host) -> (host: Host, n: u64) { k: const u64 = puts(text = \"a\"); (n = k) };
+        "(Event, Host, puts) = std.effects;
+pub f = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), n: u64) { k: const u64 = puts(text = \"a\"); (n = k) };
 ",
     );
     assert!(

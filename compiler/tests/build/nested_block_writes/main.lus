@@ -2,7 +2,7 @@
 // statement after it (lang.md 2.6, 2.7): a block is a `match` of one branch.
 (Host, puts) = std.effects;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     inputs: Array(u64, 1) = [1];
     p = inputs[0];
     buf: u64 = 0;

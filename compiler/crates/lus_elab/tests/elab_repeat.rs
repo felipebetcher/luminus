@@ -66,7 +66,7 @@ fn a_local_repeat_of_a_hundred_thousand_cells_is_written_and_read() {
          \x20   xs[i]\n\
          };\n\
          \n\
-         main = function (host: Host) -> Exited {\n\
+         main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   inputs: Array(u64, 2) = [1, 2];\n\
          \x20   i = inputs[0];\n\
          \x20   exit(status = big(i))\n\
@@ -86,7 +86,7 @@ fn a_repeat_of_a_hundred_thousand_cells_is_passed_by_value() {
          \x20   xs\n\
          };\n\
          \n\
-         main = function (host: Host) -> Exited {\n\
+         main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   inputs: Array(u64, 2) = [1, 2];\n\
          \x20   i = inputs[0];\n\
          \x20   xs: Array(u64, 100000) = [1; 100000];\n\
@@ -105,7 +105,7 @@ fn a_write_at_the_last_cell_of_a_long_local_is_read_back() {
     let out = run_main(
         "(Host, exit, Exited) = std.effects;\n\
          \n\
-         main = function (host: Host) -> Exited {\n\
+         main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   data: Array(u64, 100000) = [7; 100000];\n\
          \x20   mut data[99999] = 3;\n\
          \x20   mut data[5] = 4;\n\
@@ -130,7 +130,7 @@ fn a_long_repeat_given_back_is_read_at_its_last_cell() {
          \x20   [7; 5000]\n\
          };\n\
          \n\
-         main = function (host: Host) -> Exited {\n\
+         main = function (host: Host(.Nil)) -> Exited {\n\
          \x20   inputs: Array(u64, 2) = [1, 2];\n\
          \x20   data: Array(u64, 5000) = make(seed = inputs[0]);\n\
          \x20   exit(status = data[4999])\n\

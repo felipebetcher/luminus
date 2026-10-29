@@ -7,7 +7,7 @@
 // size comes back in the cell the caller hands over, and the caller reads
 // it out of that cell.
 
-(Host, puts) = std.effects;
+(Event, Host, puts) = std.effects;
 
 last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
 
@@ -15,19 +15,19 @@ same = function (values: Array(u64, 5000)) -> (values) { (values) };
 
 // Each check is a function of its own: what one reads is no state of
 // another.
-passed = function (host: Host) -> (host) {
+passed = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     data: Array(u64, 5000) = [7; 5000];
     match last(values = data) == 7 { .Yes { puts(text = "the last of 5000 words passed is 7"); } .No { puts(text = "the passed words are wrong"); } };
 };
 
-given = function (host: Host) -> (host) {
+given = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
     data: Array(u64, 5000) = [9; 5000];
     (values = back) = same(values = data);
     kept: Array(u64, 5000) = back;
     match kept[4999] == 9 { .Yes { puts(text = "5000 words given back in place end in 9"); } .No { puts(text = "the words given back are wrong"); } };
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     passed();
     given();
 };

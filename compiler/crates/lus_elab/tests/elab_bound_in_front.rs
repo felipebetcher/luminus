@@ -23,8 +23,8 @@ fn accepted(text: &str) {
 #[test]
 fn a_call_that_is_no_term_inside_a_list_is_bound_in_front() {
     accepted(
-        "pub extern tick: function (host: Host) -> (value: u64, host);\n\
-         pub both = function (host: Host) -> (host, value: u64) {\n\
+        "pub extern tick: function (done: List(Event), host: Host(done)) -> (value: u64, host: Host(append(_, done)));\n\
+         pub both = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), value: u64) {\n\
          \x20   pair: Array(u64, 2) = [tick().value, 2];\n\
          \x20   same: Array(u64, 2) = [tick().value; 2];\n\
          \x20   (value = pair[0])\n\

@@ -7,7 +7,7 @@
 
 extern sum3: function (values: Array(u64, 3)) -> u64;
 
-pub main = function (host: Host) -> Exited {
+pub main = function (host: Host(.Nil)) -> Exited {
     data: Array(u64, 3) = [1, 2, 3];
     exit(status = sum3(values = data))   //~ ERROR LUS6010
 };

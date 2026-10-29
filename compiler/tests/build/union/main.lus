@@ -23,7 +23,7 @@ Halves = type {
     Halves(low: u32, high: u32),
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     // 0x0000000200000001: the low half holds 1 and the high half 2.
     word: u64 = 8589934593;
     raw = bytes.bytes_of(at = word.ref);

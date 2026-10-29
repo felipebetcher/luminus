@@ -5,7 +5,7 @@
 (Host, puts) = std.effects;
 system = std.system;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     match system.environment_variable(name = "PATH").found {
         .Some(value = .Variable(value)) { puts(text = "PATH is set"); }
         .None { puts(text = "PATH is not set"); }

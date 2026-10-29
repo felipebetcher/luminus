@@ -28,7 +28,7 @@ sum = function (outer: Outer) -> u64 {
     }
 };
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     outer: Outer = (tail = (a = 3, rest = []), b = 4);
     match outer_sum(outer) == 1027 { .Yes { puts(text = "C reads the fields of the record"); } .No { puts(text = "C read the record at other offsets"); } };
     match sum(outer = outer_of(a = 5, b = 6)) == 1 { .Yes { puts(text = "and gives one back"); } .No { puts(text = "the record C gave back is at other offsets"); } };

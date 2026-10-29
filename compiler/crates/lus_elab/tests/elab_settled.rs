@@ -217,7 +217,7 @@ fn a_call_through_a_field_of_a_key_makes_an_action() {
          pub ops: Ops = .Ops(open, close);\n\
          pub f = function (x: u64, k: const Ops) -> u64 { k.close(h = k.open(x)) };\n\
          pub g = function (x: u64) -> u64 { add_wrap(a = f(x, k = ops), b = 1).sum };\n\
-         pub block = function (host: Host) -> (host: Host) {\n\
+         pub block = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {\n\
          \x20   { puts(text = \"a\"); };\n\
          \x20   puts(text = \"b\");\n\
          };\n",
@@ -229,7 +229,7 @@ fn a_call_through_a_field_of_a_key_makes_an_action() {
 #[test]
 fn a_copyable_field_of_a_tracked_value_is_not_in_the_program() {
     let out = codes(
-        "pub Box = tracked type { pub Box(t: Host, n: u64) };\n\
+        "pub Box = tracked type { pub Box(t: Host(.Nil), n: u64) };\n\
          pub field = function (b: Box) -> (got: u64, b: Box) {\n\
          \x20   .Box(n, t = held) = b;\n\
          \x20   (got = n, b = .Box(n, t = held))\n\
@@ -301,13 +301,13 @@ fn a_binding_over_a_match_with_a_branch_that_never_returns_keeps_the_token() {
     clean(
         "effects = std.effects;\n\
          pub pair = function (x: u64) -> (left: u64, right: u64) { (left = x, right = x) };\n\
-         pub extern halt: function (host: Host) -> Empty;\n\
-         pub p1 = function (host: Host, c: u64) -> (host, got: u64) {\n\
+         pub extern halt: function (done: List(Event), host: Host(done)) -> Empty;\n\
+         pub p1 = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {\n\
          \x20   (left = a) = match c == 0 { .Yes { pair(x = c) } .No { match halt() { } } };\n\
          \x20   puts(text = \"x\");\n\
          \x20   (got = a)\n\
          };\n\
-         pub p2 = function (host: Host, c: u64) -> (host, got: u64) {\n\
+         pub p2 = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {\n\
          \x20   v = match c == 0 { .Yes { pair(x = c) } .No { match halt() { } } };\n\
          \x20   puts(text = \"x\");\n\
          \x20   (got = v.left)\n\
@@ -325,15 +325,15 @@ fn branches_that_never_return_leave_the_tokens_after_the_match() {
         "effects = std.effects;\n\
          pub extern Tok: tracked Type;\n\
          pub extern use_tok: function (t: Tok) -> u64;\n\
-         pub extern halt: function (host: Host) -> Empty;\n\
-         pub never = function (host: Host, c: u64) -> (host: Host, got: u64) {\n\
+         pub extern halt: function (done: List(Event), host: Host(done)) -> Empty;\n\
+         pub never = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {\n\
          \x20   puts(text = \"b\");\n\
          \x20   match c == 0 {\n\
          \x20       .Yes { match halt() { } }\n\
          \x20       .No { match halt() { } }\n\
          \x20   }\n\
          };\n\
-         pub bare = function (host: Host, c: u64) -> (host: Host, got: u64) {\n\
+         pub bare = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {\n\
          \x20   v: u64 = match c == 0 {\n\
          \x20       .Yes { c }\n\
          \x20       .No { match halt() { } }\n\
@@ -341,7 +341,7 @@ fn branches_that_never_return_leave_the_tokens_after_the_match() {
          \x20   puts(text = \"b\");\n\
          \x20   (got = v)\n\
          };\n\
-         pub only = function (host: Host, c: u64, t: Tok) -> (host: Host, got: u64) {\n\
+         pub only = function (done: List(Event), host: Host(done), c: u64, t: Tok) -> (host: Host(append(_, done)), got: u64) {\n\
          \x20   match c == 0 {\n\
          \x20       .Yes { use_tok(); match halt() { } }\n\
          \x20       .No { }\n\
@@ -361,8 +361,8 @@ fn branches_that_never_return_leave_the_tokens_after_the_match() {
 fn no_token_a_match_that_never_returns_took_is_in_hand_after_it() {
     let out = codes(
         "effects = std.effects;\n\
-         pub extern halt: function (host: Host) -> Empty;\n\
-         pub never = function (host: Host, c: u64) -> (host: Host, got: u64) {\n\
+         pub extern halt: function (done: List(Event), host: Host(done)) -> Empty;\n\
+         pub never = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {\n\
          \x20   match c == 0 {\n\
          \x20       .Yes { match halt() { } }\n\
          \x20       .No { match halt() { } }\n\
@@ -370,7 +370,7 @@ fn no_token_a_match_that_never_returns_took_is_in_hand_after_it() {
          \x20   puts(text = \"b\");\n\
          \x20   (got = c)\n\
          };\n\
-         pub bare = function (host: Host, c: u64) -> (host: Host, got: u64) {\n\
+         pub bare = function (done: List(Event), host: Host(done), c: u64) -> (host: Host(append(_, done)), got: u64) {\n\
          \x20   v: u64 = match halt() { };\n\
          \x20   puts(text = \"b\");\n\
          \x20   (got = v)\n\

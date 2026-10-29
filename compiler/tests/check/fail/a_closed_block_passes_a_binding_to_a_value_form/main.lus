@@ -7,7 +7,7 @@
 
 (Host, puts) = std.effects;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     total: u64 = {   //~ ERROR LUS2028
         a: u64 = 3;
         b = a + 4;

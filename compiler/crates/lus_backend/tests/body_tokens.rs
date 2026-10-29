@@ -567,7 +567,7 @@ impl World {
         let ty = sig.function(&mut c, 6, PiClass::Computed);
         let slice = c.b.declare("slice", ty);
 
-        // exit: function (host: Host, status: u64) -> (host)
+        // exit: function (done: List(Event), host: Host(done), status: u64) -> (host: Host(append(_, done)))
         let mut sig = Sig::default();
         sig.bind(&mut c, Written::None, "host", host_ty);
         sig.bind(&mut c, Written::None, "status", u64_ty);
@@ -604,8 +604,8 @@ impl World {
         let ty = sig.function(&mut c, 6, PiClass::Tracked);
         let recast = c.b.declare("recast", ty);
 
-        // puts: function (host: Host, text: Ref(Str), bytes: 0 Str, part,
-        //     read: Access(text, bytes, part)) -> (host, read)
+        // puts: function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part,
+        //     read: Access(text, bytes, part)) -> (host: Host(append(_, done)), read)
         let mut sig = Sig::default();
         sig.bind(&mut c, Written::None, "host", host_ty);
         let text = c.ref_of(str_ty);
@@ -1674,7 +1674,7 @@ fn a_record_with_an_erased_field_before_its_last_keeps_its_own_fields_in_a_cell(
         let value = w.field(&body, "got", 0);
         let moved = w.define("moved", body, point, value);
 
-        // main = function (host: Host) -> (host) { exit(status = moved(1, 2, 9).y) }
+        // main = function (host: Host(.Nil)) -> (host: Host(_)) { exit(status = moved(1, 2, 9).y) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);
         let (head, one, two, nine) = (
@@ -2152,7 +2152,7 @@ fn a_string_literal_is_the_address_of_its_bytes_in_static_data() {
     with_big_stack(|| {
         let mut w = World::new();
         let (str_ty, host_ty) = (w.c.str_ty, w.host_ty);
-        // say = function (host: Host) -> (host: Host) { puts("hello"); }
+        // say = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { puts("hello"); }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);
         let (text, bytes, fact) = (
@@ -2608,7 +2608,7 @@ fn a_cell_of_c_is_freed_and_exit_ends_the_run() {
                 .match_full(scrutinee, Some(option), "made", result, &arms, None);
         let dropped = w.define("dropped", body, result, value);
 
-        // quit = function (host: Host, status: u64) -> (host: Host)
+        // quit = function (done: List(Event), host: Host(done), status: u64) -> (host: Host(append(_, done)))
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);
         w.param(&mut body, Written::None, "status", u64_ty);
@@ -3301,7 +3301,7 @@ fn a_constant_is_in_static_data_once_and_a_function_is_no_constant() {
 // ---- a whole program, from `main` -------------------------------------------------------
 
 impl World {
-    /// `(host: Host)`, what `main` gives back, and the tuple of it.
+    /// `(done: List(Event), host: Host(done))`, what `main` gives back, and the tuple of it.
     fn host_back(&mut self, host: TermId) -> (TermId, TermId) {
         let host_ty = self.host_ty;
         self.tuple_of(&[("host", host_ty)], &[host])
@@ -3351,7 +3351,7 @@ fn main_takes_the_host_prints_a_literal_and_ends_with_status_zero() {
     with_big_stack(|| {
         let mut w = World::new();
         let host_ty = w.host_ty;
-        // main = function (host: Host) -> (host) { puts(text = "hello"); }
+        // main = function (host: Host(.Nil)) -> (host: Host(_)) { puts(text = "hello"); }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);
         w.say(&mut body, "host", "hello");
@@ -3375,7 +3375,7 @@ fn main_calls_exit_with_a_status() {
     with_big_stack(|| {
         let mut w = World::new();
         let host_ty = w.host_ty;
-        // main = function (host: Host) -> (host) { puts(text = "bye"); exit(status = 3) }
+        // main = function (host: Host(.Nil)) -> (host: Host(_)) { puts(text = "bye"); exit(status = 3) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);
         w.say(&mut body, "host", "bye");
@@ -3395,7 +3395,7 @@ fn main_calls_exit_with_a_status() {
 #[test]
 fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
     with_big_stack(|| {
-        // main = function (host: Host, status: u64) -> (host) { exit(status) }
+        // main = function (done: List(Event), host: Host(done), status: u64) -> (host: Host(append(_, done))) { exit(status) }
         let mut w = World::new();
         let (host_ty, u64_ty) = (w.host_ty, w.c.u64_ty);
         let mut body = Body::default();
@@ -3436,7 +3436,7 @@ fn a_main_of_another_type_is_refused_with_the_type_it_should_have() {
             "{errors:?}"
         );
 
-        // main = function (host: Host) -> Unit { discard }: the `Host` is not
+        // main = function (done: List(Event), host: Host(done)) -> Unit { discard }: the `Host` is not
         // given back.
         let mut w = World::new();
         let (host_ty, unit_ty) = (w.host_ty, w.c.unit_ty);
@@ -3803,7 +3803,7 @@ fn a_block_in_the_frame_is_filled_through_its_address_in_a_loop_and_summed() {
         let mut w = World::new();
         let host_ty = w.host_ty;
         let tally = tally(&mut w);
-        // main = function (host: Host) -> (host) { exit(status = tally(count = 5)) }
+        // main = function (host: Host(.Nil)) -> (host: Host(_)) { exit(status = tally(count = 5)) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);
         let five = w.c.b.u64_lit(5);
@@ -3871,7 +3871,7 @@ fn the_address_of_a_block_in_the_frame_is_returned_and_not_used() {
         };
         let given = w.define("given", body, result, value);
 
-        // main = function (host: Host) -> (host) { kept = given(count = 4); exit(status = 9) }
+        // main = function (host: Host(.Nil)) -> (host: Host(_)) { kept = given(count = 4); exit(status = 9) }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);
         let four = w.c.b.u64_lit(4);
@@ -4120,7 +4120,7 @@ fn main_is_the_c_main_and_no_other_symbol() {
         let mut w = World::new();
         let host_ty = w.host_ty;
         let twice = twice(&mut w);
-        // main = function (host: Host) -> (host) { puts(text = "hello"); }
+        // main = function (host: Host(.Nil)) -> (host: Host(_)) { puts(text = "hello"); }
         let mut body = Body::default();
         w.param(&mut body, Written::None, "host", host_ty);
         w.say(&mut body, "host", "hello");
@@ -4503,7 +4503,7 @@ fn a_program_that_gives_buffers_back_in_place_runs_the_same_built_and_interprete
         let (big, big_of) = four_fields(&mut w, "Big", None);
         let count = count_in(&mut w, "count", big);
         let set = set_in(&mut w, big, big_of);
-        // main = function (host: Host) -> (host) {
+        // main = function (host: Host(.Nil)) -> (host: Host(_)) {
         //     r = count(.Big(1, 2, 3, 4), 5);   -- n = 7
         //     s = set(r.buffer, 9);             -- old = 2, b = 9
         //     t = count(s.buffer, s.old);       -- n = 11

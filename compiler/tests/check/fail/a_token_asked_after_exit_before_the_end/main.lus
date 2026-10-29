@@ -2,11 +2,11 @@
 // (lang.md 2.6). A call after `exit` and before that end asks the Host as
 // anywhere, and `exit` took it: LUS4018.
 
-(Host, exit, Exited) = std.effects;
+(Event, Host, exit, Exited) = std.effects;
 
-touch = function (host: Host) -> (host) { };
+touch = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) { };
 
-stops = function (host: Host) -> Result((host: Host), Exited) {
+stops = function (done: List(Event), host: Host(done)) -> Result((done: List(Event), host: Host(done)), Exited) {
     reason = exit(status = 1);
     touch();   //~ ERROR LUS4018
     .Error(reason)
