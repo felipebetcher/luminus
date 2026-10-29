@@ -1154,9 +1154,13 @@ impl<'a> Gen<'a> {
                         ty,
                         value,
                         exits,
-                    } if matches!(self.src.expr(value), Expr::Await(_)) => {
-                        let call = self.await_parts(value, &mut out)?;
-                        let call = self.bound_reply(value, call, &mut out);
+                    } if await_around(self.src, value).is_some() => {
+                        let Some((node, around)) = await_around(self.src, value) else {
+                            return Err(Misplaced(value));
+                        };
+                        let call = self.await_parts(node, &mut out)?;
+                        let call = self.bound_reply(node, call, &mut out);
+                        let call = self.around(call, &around)?;
                         let pat = self.copy_pat(pat)?;
                         let ty = self.copy_opt(ty)?;
                         let exits = exits.map(|exits| self.copy_branches(exits)).transpose()?;
@@ -1172,8 +1176,12 @@ impl<'a> Gen<'a> {
                         ));
                         continue;
                     }
-                    Stmt::Expr(value) if matches!(self.src.expr(value), Expr::Await(_)) => {
-                        let call = self.await_parts(value, &mut out)?;
+                    Stmt::Expr(value) if await_around(self.src, value).is_some() => {
+                        let Some((node, around)) = await_around(self.src, value) else {
+                            return Err(Misplaced(value));
+                        };
+                        let call = self.await_parts(node, &mut out)?;
+                        let call = self.around_bound(node, call, &around, &mut out)?;
                         let span = self.src.stmt_span(stmt);
                         out.push(self.out.add_stmt(Stmt::Expr(call), span));
                         continue;
@@ -1183,12 +1191,16 @@ impl<'a> Gen<'a> {
             }
             out.push(self.copy_stmt(stmt)?);
         }
-        let tail = match tail {
-            Some(tail) if self.plain.is_some() && matches!(self.src.expr(tail), Expr::Await(_)) => {
-                Some(self.await_parts(tail, &mut out)?)
+        let awaited = tail
+            .filter(|_| self.plain.is_some())
+            .and_then(|tail| await_around(self.src, tail));
+        let tail = match (awaited, tail) {
+            (Some((node, around)), _) => {
+                let call = self.await_parts(node, &mut out)?;
+                Some(self.around_bound(node, call, &around, &mut out)?)
             }
-            Some(tail) => Some(self.copy_expr(tail)?),
-            None => None,
+            (None, Some(tail)) => Some(self.copy_expr(tail)?),
+            (None, None) => None,
         };
         let stmts = self.out.add_stmt_list(&out);
         Ok(self.out.add_expr(Expr::Block { stmts, tail }, span))
@@ -1263,6 +1275,46 @@ impl<'a> Gen<'a> {
         };
         out.push(self.let_stmt(pat, None, call, None));
         self.name_of(reply)
+    }
+
+    /// In the plain tree, the value of an `await` given what stands around it
+    /// (`lang.md` 2.5): the fields read off it, and the `match` on it, its
+    /// branches copied.
+    fn around(&mut self, value: ExprId, around: &Around) -> Result<ExprId, Misplaced> {
+        let mut value = value;
+        for field in &around.fields {
+            value = self.expr(Expr::Path {
+                base: value,
+                field: *field,
+            });
+        }
+        match around.matched {
+            Some(branches) => {
+                let branches = self.copy_branches(branches)?;
+                Ok(self.expr(Expr::Match {
+                    scrutinee: value,
+                    branches,
+                }))
+            }
+            None => Ok(value),
+        }
+    }
+
+    /// The same where the `await`'s value is not bound by the program: the
+    /// call itself where nothing stands around it, and the reply bound first
+    /// where something does, as [`Gen::bound_reply`] binds it.
+    fn around_bound(
+        &mut self,
+        node: ExprId,
+        call: ExprId,
+        around: &Around,
+        out: &mut Vec<StmtId>,
+    ) -> Result<ExprId, Misplaced> {
+        if around.fields.is_empty() && around.matched.is_none() {
+            return Ok(call);
+        }
+        let reply = self.bound_reply(node, call, out);
+        self.around(reply, around)
     }
 
     /// The request of the `await` numbered `at`, as the call that answers it
@@ -1723,11 +1775,13 @@ fn plain_function(
     // The body becomes the value of a binding, where a block of a tail
     // alone is that tail, as the parser reads one: a loop there gives its
     // tokens back to the binding.
+    // A body that is an `await` alone stays a block, where the `await` stands
+    // at its end (`lang.md` 2.5).
     let body = match *tree.src.expr(body) {
         Expr::Block {
             stmts,
             tail: Some(tail),
-        } if tree.src.stmt_list(stmts).is_empty() => tail,
+        } if tree.src.stmt_list(stmts).is_empty() && await_around(tree.src, tail).is_none() => tail,
         _ => body,
     };
     let body = tree.copy_expr(body)?;
@@ -1925,6 +1979,48 @@ enum Binding {
     Tail,
 }
 
+/// What the value of an `await` goes through before it is bound
+/// (`lang.md` 2.5): the fields of a projection chain it is the base of,
+/// `e.await.a.b`, and a `match` it is the scrutinee of. Nothing is evaluated
+/// before the `await` in either, so the state keeps nothing with no name.
+#[derive(Clone, Default)]
+struct Around {
+    /// The fields read off the value, innermost first.
+    fields: Vec<Ident>,
+    /// The branches of the `match` on it.
+    matched: Option<Range<Branch>>,
+}
+
+/// The `await` a value is, with what stands around it: the `await` itself,
+/// the base of a projection chain, or either as the scrutinee of a `match`
+/// (`lang.md` 2.5). `None` for any other value, and for an `await` whose
+/// operand holds another.
+fn await_around(src: &Ast, value: ExprId) -> Option<(ExprId, Around)> {
+    use lus_syntax::ast::NodeId;
+    let (chain, matched) = match *src.expr(value) {
+        Expr::Match {
+            scrutinee,
+            branches,
+        } => (scrutinee, Some(branches)),
+        _ => (value, None),
+    };
+    let mut fields = Vec::new();
+    let mut at = chain;
+    loop {
+        match *src.expr(at) {
+            Expr::Path { base, field } => {
+                fields.push(field);
+                at = base;
+            }
+            Expr::Await(operand) if first_await(src, NodeId::Expr(operand)).is_none() => {
+                fields.reverse();
+                return Some((at, Around { fields, matched }));
+            }
+            _ => return None,
+        }
+    }
+}
+
 /// Where the value of a block goes once it is made: the statements after a
 /// `match` that holds an `await`, with the binding of the `match`'s value.
 #[derive(Clone)]
@@ -1970,6 +2066,7 @@ impl Within {
 #[derive(Clone)]
 struct Cont {
     binding: Binding,
+    around: Around,
     stmts: Vec<StmtId>,
     tail: Option<ExprId>,
     rest: Rc<Vec<Frame>>,
@@ -1987,8 +2084,8 @@ enum Val {
 enum Shape {
     /// It holds none.
     Plain,
-    /// It is an `await` bound or dropped.
-    Await(ExprId, Binding),
+    /// It is an `await` bound or dropped, with what stands around it.
+    Await(ExprId, Binding, Around),
     /// It is a `match` with an `await` in a branch.
     Match(Option<(PatId, Option<ExprId>)>, ExprId, Range<Branch>),
     /// It is a block with an `await` in it.
@@ -2690,9 +2787,10 @@ impl Lowering<'_, '_, '_, '_> {
                     let copied = self.plain_stmt(*stmt, rest)?;
                     out.push(copied);
                 }
-                Shape::Await(node, binding) => {
+                Shape::Await(node, binding, around) => {
                     let cont = Cont {
                         binding,
+                        around,
                         stmts: after,
                         tail: source_tail,
                         rest: rest.clone(),
@@ -2767,14 +2865,18 @@ impl Lowering<'_, '_, '_, '_> {
             {
                 self.write_loop(id, rest)
             }
-            Some(Val::Source(id)) if matches!(self.tree.src.expr(id), Expr::Await(_)) => {
+            Some(Val::Source(id)) if await_around(self.tree.src, id).is_some() => {
+                let Some((node, around)) = await_around(self.tree.src, id) else {
+                    return Err(never(self.ctx, id, "an `await` that is no `await`"));
+                };
                 let cont = Cont {
                     binding: Binding::Tail,
+                    around,
                     stmts: Vec::new(),
                     tail: None,
                     rest: rest.clone(),
                 };
-                self.suspend(id, cont, out)
+                self.suspend(node, cont, out)
             }
             Some(Val::Source(id))
                 if first_await(self.tree.src, lus_syntax::ast::NodeId::Expr(id)).is_some() =>
@@ -2904,6 +3006,16 @@ impl Lowering<'_, '_, '_, '_> {
         rest: &Rc<Vec<Frame>>,
     ) -> Elab<ExprId> {
         let scrutinee = self.copy_expr(scrutinee)?;
+        self.cut_match_on(scrutinee, branches, rest)
+    }
+
+    /// The same, on a scrutinee written already.
+    fn cut_match_on(
+        &mut self,
+        scrutinee: ExprId,
+        branches: Range<Branch>,
+        rest: &Rc<Vec<Frame>>,
+    ) -> Elab<ExprId> {
         let list: Vec<Branch> = self.tree.src.branches(branches).to_vec();
         let mut cut = Vec::with_capacity(list.len());
         for branch in list {
@@ -3038,7 +3150,15 @@ fn misplaced_await(src: &Ast, block: ExprId) -> Option<ExprId> {
     let (stmts, tail) = block_parts(src, block);
     for stmt in stmts {
         match shape(src, stmt) {
-            Shape::Plain | Shape::Await(..) => {}
+            Shape::Plain => {}
+            Shape::Await(_, _, around) => {
+                let branches = around.matched.map(|branches| src.branches(branches));
+                for branch in branches.unwrap_or_default() {
+                    if let Some(at) = misplaced_await(src, branch.body) {
+                        return Some(at);
+                    }
+                }
+            }
             Shape::Match(_, _, branches) => {
                 for branch in src.branches(branches) {
                     if let Some(at) = misplaced_await(src, branch.body) {
@@ -3060,8 +3180,14 @@ fn misplaced_await(src: &Ast, block: ExprId) -> Option<ExprId> {
         }
     }
     let tail = tail?;
+    if let Some((_, around)) = await_around(src, tail) {
+        let branches = around.matched.map(|branches| src.branches(branches));
+        return branches
+            .unwrap_or_default()
+            .iter()
+            .find_map(|branch| misplaced_await(src, branch.body));
+    }
     match *src.expr(tail) {
-        Expr::Await(request) => first_await(src, NodeId::Expr(request)),
         Expr::Match {
             scrutinee,
             branches,
@@ -3119,36 +3245,40 @@ fn shape(src: &Ast, stmt: StmtId) -> Shape {
             ty,
             value,
             exits,
-        } => match *src.expr(value) {
-            Expr::Await(request)
-                if first_await(src, NodeId::Expr(request)).is_none() && exits_clear(exits) =>
+        } => match (await_around(src, value), *src.expr(value)) {
+            (Some((node, around)), _)
+                if exits_clear(exits) && (around.matched.is_none() || exits.is_none()) =>
             {
-                Shape::Await(value, Binding::Let(pat, ty, exits))
+                Shape::Await(node, Binding::Let(pat, ty, exits), around)
             }
-            Expr::Match {
-                scrutinee,
-                branches,
-            } if exits.is_none() && first_await(src, NodeId::Expr(scrutinee)).is_none() => {
+            (
+                _,
+                Expr::Match {
+                    scrutinee,
+                    branches,
+                },
+            ) if exits.is_none() && first_await(src, NodeId::Expr(scrutinee)).is_none() => {
                 Shape::Match(Some((pat, ty)), scrutinee, branches)
             }
-            Expr::Block { .. } if exits.is_none() => Shape::Block(Some((pat, ty)), value),
-            Expr::Loop(data) if exits.is_none() && loop_starts_clear(src, data) => {
+            (_, Expr::Block { .. }) if exits.is_none() => Shape::Block(Some((pat, ty)), value),
+            (_, Expr::Loop(data)) if exits.is_none() && loop_starts_clear(src, data) => {
                 Shape::Loop(Some((pat, ty)), value)
             }
             _ => Shape::Misplaced(first),
         },
-        Stmt::Expr(value) => match *src.expr(value) {
-            Expr::Await(request) if first_await(src, NodeId::Expr(request)).is_none() => {
-                Shape::Await(value, Binding::Expr)
-            }
-            Expr::Match {
-                scrutinee,
-                branches,
-            } if first_await(src, NodeId::Expr(scrutinee)).is_none() => {
+        Stmt::Expr(value) => match (await_around(src, value), *src.expr(value)) {
+            (Some((node, around)), _) => Shape::Await(node, Binding::Expr, around),
+            (
+                _,
+                Expr::Match {
+                    scrutinee,
+                    branches,
+                },
+            ) if first_await(src, NodeId::Expr(scrutinee)).is_none() => {
                 Shape::Match(None, scrutinee, branches)
             }
-            Expr::Block { .. } => Shape::Block(None, value),
-            Expr::Loop(data) if loop_starts_clear(src, data) => Shape::Loop(None, value),
+            (_, Expr::Block { .. }) => Shape::Block(None, value),
+            (_, Expr::Loop(data)) if loop_starts_clear(src, data) => Shape::Loop(None, value),
             _ => Shape::Misplaced(first),
         },
         _ => Shape::Misplaced(first),
@@ -4426,6 +4556,35 @@ impl Lowering<'_, '_, '_, '_> {
     /// What runs after an `await`, with `value` as the value of the `await`:
     /// its binding, the rest of its block, and the frames outside.
     fn go_on(&mut self, cont: &Cont, reply: ExprId, out: &mut Vec<StmtId>) -> Elab<ExprId> {
+        // The fields read off it, and the `match` on it, whose value goes
+        // where the `await`'s would.
+        let mut reply = reply;
+        for field in &cont.around.fields {
+            reply = self.tree.expr(Expr::Path {
+                base: reply,
+                field: *field,
+            });
+        }
+        if let Some(branches) = cont.around.matched {
+            let rest = match cont.binding {
+                Binding::Tail => cont.rest.clone(),
+                Binding::Let(..) | Binding::Expr => {
+                    let bind = match cont.binding {
+                        Binding::Let(pat, ty, _) => Some((pat, ty)),
+                        _ => None,
+                    };
+                    let mut frames = vec![Frame {
+                        bind,
+                        stmts: cont.stmts.clone(),
+                        tail: cont.tail,
+                        looped: None,
+                    }];
+                    frames.extend(cont.rest.iter().cloned());
+                    Rc::new(frames)
+                }
+            };
+            return self.cut_match_on(reply, branches, &rest);
+        }
         Ok(match cont.binding {
             Binding::Let(pat, ty, exits) => {
                 let pat = self.copy_pat(pat)?;
@@ -4854,10 +5013,15 @@ impl Lowering<'_, '_, '_, '_> {
     /// value of each transparent binding: such a binding is no field, its
     /// value is written where it is read.
     /// How the local a transparent binding names is held, where its value is
-    /// that local, held in the program; `None` otherwise.
+    /// that local or a field of it, held in the program; `None` otherwise.
     fn alias_held(&self, seen: &Seen, level: u32, local: &SeenLocal) -> Option<Held> {
-        let value = local.value?;
-        let Some(Term::Var(Ix(ix))) = self.ctx.cx().store().term(value) else {
+        // A field of a local, `first = reply#0.a`, is held as the local is.
+        let store = self.ctx.cx().store();
+        let mut value = local.value?;
+        while let Some(Term::Proj(base, _, _)) = store.term(value) {
+            value = base;
+        }
+        let Some(Term::Var(Ix(ix))) = store.term(value) else {
             return None;
         };
         let named = level.checked_sub(ix.checked_add(1)?)?;
@@ -4949,6 +5113,9 @@ fn cont_names(src: &Ast, cont: &Cont) -> BTreeSet<Symbol> {
         bound: Vec::new(),
         out: BTreeSet::new(),
     };
+    if let Some(branches) = cont.around.matched {
+        walk.branches(branches);
+    }
     if let Binding::Let(pat, ty, exits) = cont.binding {
         if let Some(ty) = ty {
             walk.expr(ty);
