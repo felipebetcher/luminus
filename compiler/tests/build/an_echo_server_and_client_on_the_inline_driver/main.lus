@@ -1,0 +1,224 @@
+// A server and a client on the loopback, on the inline driver. The client
+// connects and writes a line; the server accepts the connection, reads the
+// line with `read_line`, writes it back with `write_all`, shuts down its
+// write side and closes; the client reads the echo with `read_exact` and
+// checks it. Every request is under one deadline, a second away.
+//
+// The inline driver performs each request at once on the thread that asks,
+// and a task runs to its end inside the call that runs it (lang.md 4.11).
+// Nothing runs beside a task, so the order is what the kernel can hold for
+// the side that is not running: the client connects first, and the
+// connection waits in the listener's backlog; its line waits in the socket
+// until the server reads it, and the echo until the client reads it. A
+// server that waited to accept before the client connected would wait to
+// its deadline. Each step is a task of its own, and every token comes back
+// from its result.
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(Loop, TaskCell, Bound) = std.driver;
+(inline) = std.inline;
+(Descriptor, Open, Endpoint, Accepted, Stopped, Instant, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+io = std.io;
+
+// The instant a second from now, or never where the clock fails.
+soon = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration = 1000000000))
+};
+
+// The client's connection to `to`.
+connects = async function (file: Descriptor, to: Endpoint, bound: Bound, open: Open(file, .NonBlocking))
+    -> (result: Result(Unit, Stopped), open: Open(file, .NonBlocking)) {
+    .Connect(result = made, open = back) = .Request(op = .Connect(file, to, open = open), bound).await;
+    (result = made, open = back)
+};
+
+// The server's connection, accepted on the listener.
+accepts = async function (file: Descriptor, bound: Bound, open: Open(file, .NonBlocking))
+    -> (result: Result(Accepted(.NonBlocking), Stopped), open: Open(file, .NonBlocking)) {
+    .Accept(result = took, open = back) = .Request(op = .Accept(file, open = open), bound).await;
+    (result = took, open = back)
+};
+
+// Whether the six cells of `echo` hold what the six of `line` hold.
+same = function (line: Ref(Array(u8, 6)), echo: Ref(Array(u8, 6)), a: 0 Array(u8, 6), b: 0 Array(u8, 6), full_a: Filled(a), full_b: Filled(b), left: Access(line, a), right: Access(echo, b))
+    -> (same: u8, left: Access(line, a), right: Access(echo, b)) {
+    loop (i: usize = 0) {
+        .Yes = i < 6 else { .No { (same = 1) } };
+        match line[i] == echo[i] {
+            .Yes { self(i = i + 1) }
+            .No { (same = 0) }
+        }
+    }
+};
+
+// The client: connects to `to` and writes the line.
+sends = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Loop(inline, inst, thread),
+    file: Descriptor,
+    to: Endpoint,
+    bound: Bound,
+    open: Open(file, .NonBlocking),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result(
+    (rt: Loop(inline, inst, thread), open: Open(file, .NonBlocking), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
+    Exited,
+) {
+    .Some(value = (at = first)) = memory.alloc(T = TaskCell(connects, (file, to, bound, open = open))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = rt1)) = driver.block_on(fut = connects(file, to, bound, open = open), at = first, rt, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (result = linked, open = s1)) = memory.move_out(at = first.result.ref);
+    memory.free(at = first);
+    .Ok = linked else { .Error { .Error(reason = exit(status = 1)) } };
+    puts(text = "the client connected");
+    line: Array(u8, 6) = [104, 101, 108, 108, 111, 10];
+    hello: 0 Array(u8, 6) = [104, 101, 108, 108, 111, 10];
+    .Some(value = (at = second)) = memory.alloc(T = TaskCell(io.write_all, (file, size = 6, buffer = line.ref, count = 6, bound, cells = hello, open = s1))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = rt2)) = driver.block_on(fut = io.write_all(file, size = 6, buffer = line.ref, count = 6, bound, cells = hello, open = s1), at = second, rt = rt1, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (result = wrote, open = s2)) = memory.move_out(at = second.result.ref);
+    memory.free(at = second);
+    match wrote {
+        .Ok { puts(text = "the client wrote the line"); }
+        .Error { puts(text = "the client's write gave up"); }
+    };
+    .Ok(value = (rt = rt2, open = s2))
+};
+
+// The server: accepts a connection on the listener, reads a line, writes it
+// back, shuts down its write side and closes the connection.
+echoes = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Loop(inline, inst, thread),
+    file: Descriptor,
+    bound: Bound,
+    open: Open(file, .NonBlocking),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result(
+    (rt: Loop(inline, inst, thread), open: Open(file, .NonBlocking), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
+    Exited,
+) {
+    .Some(value = (at = third)) = memory.alloc(T = TaskCell(accepts, (file, bound, open = open))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = rt3)) = driver.block_on(fut = accepts(file, bound, open = open), at = third, rt, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (result = took, open = l1)) = memory.move_out(at = third.result.ref);
+    memory.free(at = third);
+    .Ok(value = .Accepted(file = c, open = co)) = took else { .Error { .Error(reason = exit(status = 1)) } };
+    puts(text = "the server accepted the connection");
+    room: Array(u8, 16) = [0; 16];
+    blank: 0 Array(u8, 16) = [0; 16];
+    .Some(value = (at = fourth)) = memory.alloc(T = TaskCell(io.read_line, (file = c, size = 16, buffer = room.ref, held = 0, delimiter = 10, bound, before = blank, open = co))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = rt4)) = driver.block_on(fut = io.read_line(file = c, size = 16, buffer = room.ref, held = 0, delimiter = 10, bound, before = blank, open = co), at = fourth, rt = rt3, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (result = read, after = heard, open = c1)) = memory.move_out(at = fourth.result.ref);
+    memory.free(at = fourth);
+    .Ok(value = (line = long)) = read else { .Error { .Error(reason = exit(status = 1)) } };
+    puts(text = "the server read a line");
+    .Some(value = (at = fifth)) = memory.alloc(T = TaskCell(io.write_all, (file = c, size = 16, buffer = room.ref, count = long, bound, cells = heard, open = c1))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = rt5)) = driver.block_on(fut = io.write_all(file = c, size = 16, buffer = room.ref, count = long, bound, cells = heard, open = c1), at = fifth, rt = rt4, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (result = back, open = c2)) = memory.move_out(at = fifth.result.ref);
+    memory.free(at = fifth);
+    match back {
+        .Ok { puts(text = "the server wrote the line back"); }
+        .Error { puts(text = "the server's write gave up"); }
+    };
+    system.shutdown_write(file = c, open = c2);
+    system.close_descriptor(file = c);
+    .Ok(value = (rt = rt5, open = l1))
+};
+
+// The client: reads the echo and checks it against the line it wrote.
+reads = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Loop(inline, inst, thread),
+    file: Descriptor,
+    bound: Bound,
+    open: Open(file, .NonBlocking),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result(
+    (rt: Loop(inline, inst, thread), open: Open(file, .NonBlocking), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
+    Exited,
+) {
+    echo: Array(u8, 6) = [0; 6];
+    zeros: 0 Array(u8, 6) = [0; 6];
+    .Some(value = (at = sixth)) = memory.alloc(T = TaskCell(io.read_exact, (file, size = 6, buffer = echo.ref, bound, before = zeros, open = open))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = rt6)) = driver.block_on(fut = io.read_exact(file, size = 6, buffer = echo.ref, bound, before = zeros, open = open), at = sixth, rt, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (result = whole, open = s3)) = memory.move_out(at = sixth.result.ref);
+    memory.free(at = sixth);
+    match whole {
+        .Ok { puts(text = "the client read the echo"); }
+        .Error { puts(text = "the client's read gave up"); }
+    };
+    line: Array(u8, 6) = [104, 101, 108, 108, 111, 10];
+    (same = equal) = same(line = line.ref, echo = echo.ref);
+    match equal == 1 {
+        .Yes { puts(text = "the echo is the line"); }
+        .No { puts(text = "the echo is another line"); }
+    };
+    .Ok(value = (rt = rt6, open = s3))
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok(value = .Opened(file = l, open = lo)) =
+        system.listen_tcp(at = .Endpoint(address = system.loopback, port = 0), backlog = 1, mode = .NonBlocking).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = at) = system.local_endpoint(socket = l).result else { .Error { .Error(reason = exit(status = 1)) } };
+    .Ok(value = .Opened(file = s, open = so)) = system.socket_tcp(mode = .NonBlocking).result else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    (until) = soon();
+    bound: Bound = .Bound(until, shielded = .No);
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Ok(value = (rt = rt1, open = s1)) = sends(rt = here, file = s, to = at, bound, open = so) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = (rt = rt2, open = l1)) = echoes(rt = rt1, file = l, bound) else { .Error(reason) { .Error(reason) } };
+    system.close_descriptor(file = l, open = l1);
+    .Ok(value = (rt = rt3, open = s2)) = reads(rt = rt2, file = s, bound, open = s1) else { .Error(reason) { .Error(reason) } };
+    system.close_descriptor(file = s, open = s2);
+    driver.close(rt = rt3);
+    close_heap();
+    .Ok(value = { })
+};
