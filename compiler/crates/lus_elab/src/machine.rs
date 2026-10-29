@@ -163,6 +163,11 @@ struct SeenLocal {
     /// level.
     value: Option<TermId>,
     held: Held,
+    /// Whether its type is of class `0`, so that a field holds it erased
+    /// with no mark (`lang.md` 1.2).
+    zero: bool,
+    /// Whether its type is of class `tracked`: a token, held erased or not.
+    token: bool,
 }
 
 /// How a local is held.
@@ -524,6 +529,9 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
         } else {
             Held::Erased
         };
+        let class = crate::roles::class_here(ctx, &local.ty)?;
+        let zero = class == lus_core::class::Class4::Zero;
+        let token = class == lus_core::class::Class4::Tracked;
         kept.insert(
             level.0,
             SeenLocal {
@@ -531,6 +539,8 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
                 ty,
                 value,
                 held,
+                zero,
+                token,
             },
         );
     }
@@ -2330,7 +2340,7 @@ impl Lowering<'_, '_, '_, '_> {
         defs.insert(Part::Of(MachinePart::Args), (None, args));
         let frame = self.frame_def(&params, &stops)?;
         defs.insert(Part::Of(MachinePart::Frame), (None, frame));
-        let held = self.held_def(&names, &param_syms, &stops)?;
+        let held = self.held_def(&names, &params, &stops)?;
         defs.insert(Part::Of(MachinePart::Held), (None, held));
         let state = self.state_def(&names, &stops)?;
         defs.insert(Part::Of(MachinePart::State), (None, state));
@@ -2389,8 +2399,11 @@ impl Lowering<'_, '_, '_, '_> {
         ];
         let made = self.tree.ctor("Future");
         let value = self.tree.call(made, &fields);
-        let body = self.tree.block(&[], Some(value));
-        Ok(self.tree.function(&binders, Some(ty), Some(body)))
+        // The body is the value, with no block: a block states the facts of
+        // the accesses in scope in front of what it makes (`lang.md` 4.6),
+        // which gives an access back under a new name, and the state would
+        // then not be the arguments the type names.
+        Ok(self.tree.function(&binders, Some(ty), Some(value)))
     }
 
     /// The arguments as a value of `name#Args`: the tuple of the parameters,
@@ -2400,16 +2413,20 @@ impl Lowering<'_, '_, '_, '_> {
         if params.is_empty() {
             return self.tree.ctor("Args");
         }
-        // A token or an erased parameter is given `name = name` (`lang.md`
-        // 2.3).
-        let fields: Vec<Arg> = params
+        // A token or an erased parameter is given `name = name`, after the
+        // ones held in the program (`lang.md` 2.3).
+        let fields: Vec<(usize, Arg)> = params
             .iter()
             .enumerate()
-            .map(|(index, binder)| Arg {
-                name: (!self.param_runs(index)).then_some(binder.name),
-                value: self.tree.name_of(binder.name.sym),
+            .map(|(index, binder)| {
+                let arg = Arg {
+                    name: (!self.param_runs(index)).then_some(binder.name),
+                    value: self.tree.name_of(binder.name.sym),
+                };
+                (index, arg)
             })
             .collect();
+        let fields = self.runs_first(fields);
         self.tree.tuple(&fields)
     }
 
@@ -2433,13 +2450,9 @@ impl Lowering<'_, '_, '_, '_> {
         }]);
         let got = self.tree.name("got#");
         out.push(self.tree.let_stmt(start, None, got, Some(exits)));
-        // Each parameter is the argument the task started with.
-        for index in 0..params.len() {
-            if !self.param_equated(index) {
-                continue;
-            }
-            let eq = format!("f#{}", index + EQS);
-            out.push(self.held_refl(&eq));
+        // The parameters are the arguments the task started with.
+        if self.any_equated() {
+            out.push(self.held_refl(&format!("f#{EQS}")));
         }
         let (stmts, tail) = block_parts(self.tree.src, body);
         let tail = self.lower(
@@ -3120,6 +3133,16 @@ impl Lowering<'_, '_, '_, '_> {
             };
             let field_name = Some(Ident::new(field.field, self.tree.span));
             match field.how {
+                // A token is found, as an erased field is implicit: both come
+                // after the named ones, in the order of the type (`lang.md`
+                // 2.3).
+                How::Kept(Held::Token) => {
+                    let value = self.tree.name_of(user);
+                    erased.push(Arg {
+                        name: field_name,
+                        value,
+                    });
+                }
                 How::Kept(_) => {
                     let value = self.tree.name_of(user);
                     first.push(Arg {
@@ -3178,12 +3201,9 @@ impl Lowering<'_, '_, '_, '_> {
                 }
             })
             .collect();
-        for (_, _, eq) in self.param_eqs(stop) {
+        if self.params_kept(stop) {
             let value = self.tree.ctor("Refl");
-            entries.push(Arg {
-                name: Some(Ident::new(eq, self.tree.span)),
-                value,
-            });
+            entries.push(self.tree.arg(Some(&format!("f#{EQS}")), value));
         }
 
         let held_value = if entries.is_empty() {
@@ -3310,9 +3330,8 @@ impl Lowering<'_, '_, '_, '_> {
         out: &mut Vec<StmtId>,
     ) -> Elab<ExprId> {
         if let Some(machine) = stop.child {
-            for (_, _, eq) in self.param_eqs(stop) {
-                let eq = self.text(eq).to_string();
-                out.push(self.held_refl(&eq));
+            if self.params_kept(stop) {
+                out.push(self.held_refl(&format!("f#{EQS}")));
             }
             return self.step_child(at, machine, false, cont, out);
         }
@@ -3336,9 +3355,8 @@ impl Lowering<'_, '_, '_, '_> {
         let got = self.got_name();
         out.push(self.tree.let_stmt(replied, None, got, Some(exits)));
         out.push(self.refl("asked#"));
-        for (_, _, eq) in self.param_eqs(stop) {
-            let eq = self.text(eq).to_string();
-            out.push(self.held_refl(&eq));
+        if self.params_kept(stop) {
+            out.push(self.held_refl(&format!("f#{EQS}")));
         }
         let reply = self.tree.name(&reply_name);
         self.go_on(cont, reply, out)
@@ -4475,6 +4493,17 @@ impl Lowering<'_, '_, '_, '_> {
         }
     }
 
+    /// Whether a field of a stop is of a type of class `0`: by its head, or
+    /// by the class of the local it keeps, as the plain function saw it.
+    fn zero_field(&self, stop: &Stop, field: &Field) -> bool {
+        self.declared_zero(field.ty)
+            || stop
+                .seen
+                .locals
+                .get(&field.level)
+                .is_some_and(|local| local.zero)
+    }
+
     /// Whether a type is a fact the checker decides where a stop leaves it
     /// out (`lang.md` 3.1): `Eq` over `Nat` or `Int`, `Le`, or a proposition
     /// a function gives, `Lt`, `Not`, or one of `machine.lus` on integers,
@@ -4942,7 +4971,7 @@ impl Lowering<'_, '_, '_, '_> {
                         }
                         ty
                     }
-                    How::Erased if !self.declared_zero(field.ty) => {
+                    How::Erased if !self.zero_field(stop, field) => {
                         self.tree.marked(Mark::Zero, ty)
                     }
                     How::Erased | How::Fact => ty,
@@ -5016,41 +5045,133 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(self.tree.tuple_type(&fields))
     }
 
-    /// The equations of the parameters a state keeps to the arguments the
-    /// task started with: of each, the field of the frame, the name the
-    /// program reads it by, and the field of the equation in what is held.
-    fn param_eqs(&self, stop: &Stop) -> Vec<(Symbol, Symbol, Symbol)> {
-        let mut out = Vec::new();
-        for field in &stop.fields {
-            let Some(index) = self
-                .param_levels
-                .iter()
-                .position(|level| *level == field.level)
+    /// Of each parameter, the field of the frame that keeps it at this
+    /// stop, if the state keeps it.
+    fn param_fields(&self, stop: &Stop) -> Vec<Option<Symbol>> {
+        self.param_levels
+            .iter()
+            .map(|level| {
+                stop.fields
+                    .iter()
+                    .find(|field| field.level == *level && field.user.is_some())
+                    .map(|field| field.field)
+            })
+            .collect()
+    }
+
+    /// Whether the state of this stop keeps a parameter the equation of the
+    /// arguments holds, and so holds that equation.
+    fn params_kept(&self, stop: &Stop) -> bool {
+        self.param_fields(stop)
+            .iter()
+            .enumerate()
+            .any(|(index, field)| field.is_some() && self.param_equated(index))
+    }
+
+    /// Whether the equation of the arguments holds the parameter numbered
+    /// `index`: every one but a token. A token in scope is placed and given
+    /// back under a new name as the body reads it (`lang.md` 2.10), so no
+    /// equation keeps its value, and no type reads it.
+    fn param_equated(&self, index: usize) -> bool {
+        let Some(level) = self.param_levels.get(index) else {
+            return true;
+        };
+        self.seen
+            .values()
+            .find_map(|seen| seen.locals.get(level))
+            .is_none_or(|local| local.held != Held::Token && !local.token)
+    }
+
+    /// Whether the equation of the arguments holds any parameter.
+    fn any_equated(&self) -> bool {
+        (0..self.params.len()).any(|index| self.param_equated(index))
+    }
+
+    /// `Eq((p = value, ...), (p = args#.p, ...), T = (p: P, ...))`: the
+    /// parameters the state keeps, each the field `values` names, equal to
+    /// the arguments; a token is left out (see [`Lowering::param_equated`]).
+    /// A parameter the state does not keep is not read, and its type may
+    /// name one it keeps, so it is left out too. One equation of the two tuples, typed
+    /// by the parameters' own telescope, casts no parameter along the
+    /// parameters its type names: matched, it gives each field in the order
+    /// of the type (`lang.md` 2.6, 2.13).
+    ///
+    /// Cost: linear in the parameters, with a copy of each type.
+    /// Invariants: `values` has one entry per parameter; the type of a
+    /// parameter in the equation names only parameters in it, as the state
+    /// keeps what the types of what it keeps name.
+    /// Mirrors: [`Lowering::args_value`], which builds the tuple of them all.
+    /// Called by: [`Lowering::held_def`].
+    fn args_eq(&mut self, binders: &[Binder], values: &[Option<Symbol>]) -> Elab<ExprId> {
+        let params = self.params.clone();
+        let equated: Vec<usize> = (0..params.len())
+            .filter(|index| self.param_equated(*index))
+            .filter(|index| values.get(*index).is_some_and(Option::is_some))
+            .collect();
+        // A tuple of erased fields only takes two or more by position.
+        let positional =
+            equated.len() >= 2 && equated.iter().all(|index| !self.param_runs(*index));
+        let mut fields = Vec::with_capacity(equated.len());
+        let mut left = Vec::with_capacity(equated.len());
+        let mut right = Vec::with_capacity(equated.len());
+        for index in equated {
+            let (Some(param), Some(binder), Some(value)) =
+                (params.get(index), binders.get(index), values.get(index))
             else {
                 continue;
             };
-            let (Some(user), Some(param)) = (field.user, self.params.get(index)) else {
+            fields.push(Binder {
+                name: binder.name,
+                ty: self.copy_expr(binder.ty)?,
+                default: None,
+            });
+            let Some(field) = value else {
                 continue;
             };
-            if !self.param_equated(index) {
-                continue;
+            let left_value = self.tree.name_of(*field);
+            let pun = *field == *param;
+            let mut entry = self.args_entry(index, *param, left_value, pun);
+            if positional {
+                entry.name = None;
             }
-            let eq = self.tree.sym(&format!("f#{}", out.len() + EQS));
-            out.push((field.field, *param, eq));
-            let _ = user;
+            left.push((index, entry));
+            let right_value = self.arg_of(*param);
+            let mut entry = self.args_entry(index, *param, right_value, false);
+            if positional {
+                entry.name = None;
+            }
+            right.push((index, entry));
         }
-        out
+        let left = self.runs_first(left);
+        let right = self.runs_first(right);
+        let left = self.tree.tuple(&left);
+        let right = self.tree.tuple(&right);
+        let ty = self.tree.tuple_type(&fields);
+        let eq = self.tree.name("Eq");
+        let list = [
+            self.tree.arg(None, left),
+            self.tree.arg(None, right),
+            self.tree.arg(Some("T"), ty),
+        ];
+        Ok(self.tree.call(eq, &list))
     }
 
-    /// `Eq(value, args#.param)`.
-    fn eq_to_args(&mut self, value: Symbol, param: Symbol) -> ExprId {
-        let eq = self.tree.name("Eq");
-        let value = self.tree.name_of(value);
-        let args = self.tree.name("args#");
+    /// `args#.param`.
+    fn arg_of(&mut self, param: Symbol) -> ExprId {
+        let base = self.tree.name("args#");
         let field = Ident::new(param, self.tree.span);
-        let projected = self.tree.expr(Expr::Path { base: args, field });
-        let list = [self.tree.arg(None, value), self.tree.arg(None, projected)];
-        self.tree.call(eq, &list)
+        self.tree.expr(Expr::Path { base, field })
+    }
+
+    /// An entry of a value of `name#Args`: a parameter held in the program
+    /// and given its own name is the bare name, which `name = name` written
+    /// out is not; any other is `param = value` (`lang.md` 2.13).
+    fn args_entry(&self, index: usize, param: Symbol, value: ExprId, pun: bool) -> Arg {
+        let named = !(pun && self.param_runs(index));
+        Arg {
+            name: named.then(|| Ident::new(param, self.tree.span)),
+            value,
+        }
     }
 
     /// `name#Held`: of each state of the frame, the tuple of what it holds of
@@ -5060,9 +5181,11 @@ impl Lowering<'_, '_, '_, '_> {
     fn held_def(
         &mut self,
         names: &PartNames,
-        params: &[Symbol],
+        binders_of: &[Binder],
         stops: &[(usize, Stop)],
     ) -> Elab<ExprId> {
+        let params: Vec<Symbol> = binders_of.iter().map(|binder| binder.name.sym).collect();
+        let params = params.as_slice();
         let later = later_type(self.tree);
         let args_ty = self.tree.name_of(names.args);
         let frame_ty = self.frame_at(names);
@@ -5077,13 +5200,10 @@ impl Lowering<'_, '_, '_, '_> {
         ];
         let start = self.start_pattern(params);
         let mut eqs = Vec::new();
-        for (index, param) in params.iter().enumerate() {
-            if !self.param_equated(index) {
-                continue;
-            }
-            let ty = self.eq_to_args(*param, *param);
-            let field = self.tree.sym(&format!("f#{}", index + EQS));
-            eqs.push(self.tree.binder_of(field, ty));
+        if self.any_equated() {
+            let values: Vec<Option<Symbol>> = params.iter().map(|param| Some(*param)).collect();
+            let ty = self.args_eq(binders_of, &values)?;
+            eqs.push(self.tree.binder(&format!("f#{EQS}"), ty));
         }
         let start_held = self.tuple_or_unit(&eqs);
         let mut branches = vec![(start, self.tree.block(&[], Some(start_held)))];
@@ -5129,9 +5249,10 @@ impl Lowering<'_, '_, '_, '_> {
                 let thunk = self.tree.marked(Mark::Zero, thunk);
                 held.push(self.tree.binder_of(kept.field, thunk));
             }
-            for (field, param, eq) in self.param_eqs(&stop) {
-                let ty = self.eq_to_args(field, param);
-                held.push(self.tree.binder_of(eq, ty));
+            if self.params_kept(&stop) {
+                let values = self.param_fields(&stop);
+                let ty = self.args_eq(binders_of, &values)?;
+                held.push(self.tree.binder(&format!("f#{EQS}"), ty));
             }
             let held = self.tuple_or_unit(&held);
             branches.push((pat, self.tree.block(&[], Some(held))));
@@ -5384,103 +5505,58 @@ impl Lowering<'_, '_, '_, '_> {
     }
 
     /// The first state, read off `args#`: `.State(frame = .Start(p =
-    /// args#.p, ...), held = (f#k = .Refl, ...))`, a token or an erased
-    /// parameter taken apart first, `(t = t) = args#;`, and the frame bound
-    /// before what is held is read off it.
+    /// args#.p, ...), held = (f#k = .Refl))`. Each parameter, a token too,
+    /// is read by its path: the type of one may name another, which a path
+    /// names as the type of `args#` does. The value is one expression, with
+    /// no block: a block states the facts of the accesses in scope in front
+    /// of what it makes (`lang.md` 4.6), which gives a token back under a
+    /// new name, and the first state would then not be the same term in
+    /// `begin`, which runs, and in `start`, which is erased.
     fn start_value(&mut self) -> ExprId {
         let params = self.params.clone();
-        let mut fields = Vec::new();
-        let mut eqs = Vec::new();
-        let mut parts = Vec::with_capacity(params.len());
+        let mut fields = Vec::with_capacity(params.len());
         for (index, param) in params.iter().enumerate() {
             let field = Ident::new(*param, self.tree.span);
-            // A field in the program is read off the arguments by its path; a
-            // token or an erased one is taken apart by the pattern below, so
-            // that no path moves it out of them (`lang.md` 2.3, 2.6).
-            let value = match self.param_runs(index) {
-                true => {
-                    let base = self.tree.name("args#");
-                    self.tree.expr(Expr::Path { base, field })
-                }
-                false => {
-                    parts.push((*param, self.tree.pat_name(*param)));
-                    self.tree.name_of(*param)
-                }
-            };
-            fields.push(Arg {
+            let base = self.tree.name("args#");
+            let value = self.tree.expr(Expr::Path { base, field });
+            let arg = Arg {
                 name: Some(field),
                 value,
-            });
-            if !self.param_equated(index) {
-                continue;
-            }
-            let eq = self.tree.sym(&format!("f#{}", index + EQS));
-            let refl = self.tree.ctor("Refl");
-            eqs.push(Arg {
-                name: Some(Ident::new(eq, self.tree.span)),
-                value: refl,
-            });
+            };
+            fields.push((index, arg));
         }
+        let fields = self.runs_first(fields);
         let start = self.tree.ctor("Start");
         let frame = if fields.is_empty() {
             start
         } else {
             self.tree.call(start, &fields)
         };
-        let held = if eqs.is_empty() {
-            self.tree.ctor("Unit")
+        let held = if self.any_equated() {
+            let refl = self.tree.ctor("Refl");
+            let eq = self.tree.arg(Some(&format!("f#{EQS}")), refl);
+            self.tree.held_tuple(&[eq])
         } else {
-            self.tree.held_tuple(&eqs)
+            self.tree.ctor("Unit")
         };
-        if parts.is_empty() {
-            let args = [
-                self.tree.arg(Some("frame"), frame),
-                self.tree.arg(Some("held"), held),
-            ];
-            let state = self.tree.ctor("State");
-            return self.tree.call(state, &args);
-        }
-        // `frame#: name#Frame = .Start(...);`: what is held is read off the
-        // frame, which is known before it is.
-        let frame_ty = match self.names {
-            Some(names) => Some(self.tree.name_of(names.frame)),
-            None => None,
-        };
-        let frame_pat = self.tree.pat_named("frame#");
-        let bound = self.tree.let_stmt(frame_pat, frame_ty, frame, None);
-        let frame = self.tree.name("frame#");
         let args = [
             self.tree.arg(Some("frame"), frame),
             self.tree.arg(Some("held"), held),
         ];
         let state = self.tree.ctor("State");
-        let value = self.tree.call(state, &args);
-        // `(p, ...) = args#;`: the arguments are taken apart by a pattern, so
-        // a token among them is the field of a variable, which a path to it
-        // would not move out of the arguments (`lang.md` 2.6, 4.6).
-        let list: Vec<FieldPat> = parts
-            .iter()
-            .map(|(param, pat)| FieldPat {
-                is_pub: false,
-                name: Some(Ident::new(*param, self.tree.span)),
-                pat: *pat,
-            })
-            .collect();
-        let list = self.tree.out.add_field_pats(&list);
-        let pat = self.tree.out.add_pat(Pat::Tuple(list), self.tree.span);
-        let whole = self.tree.name("args#");
-        let open = self.tree.let_stmt(pat, None, whole, None);
-        self.tree.block(&[open, bound], Some(value))
+        self.tree.call(state, &args)
     }
 
     /// `.Start(p, ...)`, each parameter bound by its name: the bare name
     /// where it is held in the program, `name = name` where it is a token or
     /// erased (`lang.md` 2.6).
     fn start_pattern(&mut self, params: &[Symbol]) -> PatId {
-        let fields: Vec<(Symbol, PatId)> = params
+        let fields: Vec<(usize, (Symbol, PatId))> = params
             .iter()
-            .map(|sym| (*sym, self.tree.pat_name(*sym)))
+            .enumerate()
+            .map(|(index, sym)| (index, (*sym, self.tree.pat_name(*sym))))
             .collect();
+        let fields = self.runs_first(fields);
         let labelled: BTreeSet<Symbol> = params
             .iter()
             .enumerate()
@@ -5488,6 +5564,23 @@ impl Lowering<'_, '_, '_, '_> {
             .map(|(_, sym)| *sym)
             .collect();
         self.tree.pat_ctor_with("Start", &fields, &labelled)
+    }
+
+    /// The entries of the parameters, each with its number, those held in
+    /// the program first and the rest after, each part in the order of the
+    /// parameters: a token or an erased entry is written after the ones
+    /// that run (`lang.md` 2.3).
+    ///
+    /// Cost: linear in the entries.
+    /// Invariants: none.
+    /// Mirrors: none.
+    /// Called by: [`Lowering::args_value`], [`Lowering::start_pattern`],
+    /// [`Lowering::start_value`], [`Lowering::args_eq`].
+    fn runs_first<T>(&self, entries: Vec<(usize, T)>) -> Vec<T> {
+        let (runs, rest): (Vec<_>, Vec<_>) = entries
+            .into_iter()
+            .partition(|(index, _)| self.param_runs(*index));
+        runs.into_iter().chain(rest).map(|(_, entry)| entry).collect()
     }
 
     /// Whether the parameter numbered `index` is held in the program, as
@@ -5501,29 +5594,6 @@ impl Lowering<'_, '_, '_, '_> {
             .values()
             .find_map(|seen| seen.locals.get(level))
             .is_none_or(|local| matches!(local.held, Held::Once | Held::Many))
-    }
-
-    /// Whether what is held keeps the parameter numbered `index` equal to
-    /// the argument: a value used once or a token is not, since no type of
-    /// the machine reads it. Its equation would be cast along the equations
-    /// of the parameters its type names, and the step could not give that
-    /// cast back: a match on a proof converts to no other proof (`lang.md`
-    /// 3.4).
-    ///
-    /// Cost: one search of what the plain function saw.
-    /// Invariants: [`Self::start_value`], [`Self::held_def`],
-    /// [`Self::start_branch`] and [`Self::param_eqs`] skip the same
-    /// parameters, so the fields of what is held agree.
-    /// Mirrors: [`Self::param_runs`].
-    /// Called by: the four above.
-    fn param_equated(&self, index: usize) -> bool {
-        let Some(level) = self.param_levels.get(index) else {
-            return true;
-        };
-        self.seen
-            .values()
-            .find_map(|seen| seen.locals.get(level))
-            .is_none_or(|local| matches!(local.held, Held::Many | Held::Erased))
     }
 
     /// `name#step`: given the driver's `Block` and `Later`, its `hold`, the
