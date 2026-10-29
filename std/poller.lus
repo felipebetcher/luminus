@@ -1,0 +1,758 @@
+// poller.lus
+// The readiness queue of the system: epoll on Linux, kqueue on macOS.
+//
+// A Poller is a descriptor of the system that a thread waits on for many
+// others at once. A descriptor is added to it once, with a key, a number the
+// caller chooses, and from then on a wait gives back, for each descriptor
+// that became ready, its key and what happened: it can be read, it can be
+// written, its peer hung up, or it failed. Each registration is
+// edge-triggered (`EPOLLET`, `EV_CLEAR`): a wait reports a change of
+// readiness once, and the caller reads or writes until the call would block
+// before it waits again (lang.md 4.11).
+//
+// A doorbell is a registration that another thread rings: an `eventfd` on
+// Linux, an `EVFILT_USER` event on macOS. Its ring wakes a wait with the
+// doorbell's key, and costs one system call.
+//
+// The C functions are declared here and are not `pub`, as in system.lus; the
+// functions over them are the API, typed with tokens. What differs between
+// the machines, the struct of an event, the constants, the calls, is a
+// `match` on `target` (lang.md 6).
+
+(Host) = std.effects;
+effects = std.effects;
+(Ref, Access, size) = std.memory;
+memory = std.memory;
+(Target, target) = std.target;
+(Descriptor, Waits, Open, Error, Instant, never, last_os_error, descriptor_number) = std.system;
+system = std.system;
+
+// ---- The event -------------------------------------------------------------
+// `struct epoll_event` and `struct kevent`, as each machine's headers lay
+// them out. On x86-64 Linux `epoll_event` is packed: a u32 of events and a
+// u64 of data at offset 4, twelve bytes in all; the data is two u32 here, so
+// that the record is laid out with no padding. On arm64 macOS `kevent` is
+// the identity, the filter, the flags, the filter's flags, the filter's data
+// and the user's data, 32 bytes. Every field is a number, so whatever C
+// writes there is an event.
+
+EventOn = function (machine: Target) -> Type {
+    match machine {
+        .Arm64Apple {
+            type { KernelEvent(ident: u64, filter: i16, flags: u16, filter_flags: u32, data: i64, user: u64) }
+        }
+        .X86_64Linux { type { EpollEvent(events: u32, low: u32, high: u32) } }
+    }
+};
+
+// The event of this machine, of which a program keeps an array for `wait`.
+pub Event = EventOn(target);
+
+// The layouts are those of the headers: twelve bytes and four of alignment
+// for `epoll_event`, 32 and eight for `kevent`.
+epoll_event_laid = function () -> (size: Eq(size(EventOn(.X86_64Linux)), 12), align: Eq(memory.align(EventOn(.X86_64Linux)), 4)) {
+    (.Refl, .Refl)
+};
+
+kevent_laid = function () -> (size: Eq(size(EventOn(.Arm64Apple)), 32), align: Eq(memory.align(EventOn(.Arm64Apple)), 8)) {
+    (.Refl, .Refl)
+};
+
+// An event that says nothing, to fill an array before the first wait.
+blank_on: EventOn(target) = const match target {
+    .Arm64Apple { .KernelEvent(ident = 0, filter = 0, flags = 0, filter_flags = 0, data = 0, user = 0) }
+    .X86_64Linux { .EpollEvent(events = 0, low = 0, high = 0) }
+};
+pub blank: Event = blank_on;
+
+// The halves of a key, as epoll's data holds it.
+low_of = function (key: u64) -> u32 {
+    (to) = convert_wrap(x = key & 4294967295, sign = .Unsigned, width = .W32);
+    to
+};
+
+high_of = function (key: u64) -> u32 {
+    (to) = convert_wrap(x = key >> 32, sign = .Unsigned, width = .W32);
+    to
+};
+
+// An event of kqueue, and one of epoll, as this machine's event. Each is
+// built only on its machine; on the other it is `blank`.
+kernel_event = function (ident: u64, filter: i16, flags: u16, filter_flags: u32, user: u64) -> EventOn(target) {
+    match target {
+        .Arm64Apple { .KernelEvent(ident, filter, flags, filter_flags, data = 0, user) }
+        .X86_64Linux { .EpollEvent(events = 0, low = 0, high = 0) }
+    }
+};
+
+epoll_event = function (events: u32, key: u64) -> EventOn(target) {
+    match target {
+        .Arm64Apple { .KernelEvent(ident = 0, filter = 0, flags = 0, filter_flags = 0, data = 0, user = 0) }
+        .X86_64Linux { .EpollEvent(events, low = low_of(key), high = high_of(key)) }
+    }
+};
+
+// ---- The poller ------------------------------------------------------------
+// A Poller is copied as its number is; its constructor is private, so one
+// comes from `open_poller`. Polls(poller) is the right to wait on it, to add
+// to it and to close it, once: `close_poller` takes the whole of it.
+
+pub Poller = type { Poller(number: i32) };
+pub Polls = tracked type (poller: Poller, part: memory.Part = 1) { Polls };
+
+extern epoll_create1: function (done: List(effects.Event), host: Host(done), flags: i32)
+    -> (host: Host(append(_, done)), descriptor: i32);
+extern kqueue: function (done: List(effects.Event), host: Host(done)) -> (host: Host(append(_, done)), descriptor: i32);
+extern close: function (done: List(effects.Event), host: Host(done), descriptor: i32)
+    -> (host: Host(append(_, done)), status: i32);
+
+// `EPOLL_CLOEXEC`: the poller is closed on `exec`. A kqueue is not inherited
+// by a child of `fork` at all.
+close_on_exec: i32 = 524288;
+
+// A new poller, empty.
+pub open_poller = function (done: List(effects.Event), host: Host(done))
+    -> (host: Host(append(_, done)), result: Result((poller: Poller, polls: Polls(poller)), Error)) {
+    (descriptor) = match target {
+        .Arm64Apple { kqueue() }
+        .X86_64Linux { epoll_create1(flags = close_on_exec) }
+    };
+    match descriptor < 0 {
+        .Yes {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+        .No {
+            made: Poller = .Poller(number = descriptor);
+            (result = .Ok(value = (poller = made, polls = .Polls)))
+        }
+    }
+};
+
+// Closes it. Whatever was added to it is no longer watched. As with any
+// descriptor, it is never closed again, whatever `close` says.
+pub close_poller = function (done: List(effects.Event), host: Host(done), poller: Poller, polls: Polls(poller))
+    -> (host: Host(append(_, done)), result: Result(Unit, Error)) {
+    .Polls = polls;
+    (status) = close(descriptor = poller.number);
+    match status == 0 {
+        .Yes { (result = .Ok(value = .Unit)) }
+        .No {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+    }
+};
+
+// ---- Registrations ---------------------------------------------------------
+
+// What a registration waits for.
+pub Interest = * type { pub Readable, pub Writable, pub Both };
+
+extern epoll_ctl: function (
+    done: List(effects.Event),
+    host: Host(done),
+    poller: i32,
+    operation: i32,
+    descriptor: i32,
+    event: Ref(Event),
+    held: 0 Event,
+    part: memory.Part,
+    event_read: Access(event, held, part),
+) -> (host: Host(append(_, done)), event_read, status: i32);
+
+// `kevent` with a list of changes and a list for the events it gives, and a
+// timeout: no address, `.None`, waits with no end. `Span` is `struct
+// timespec`.
+Span = type { Span(seconds: i64, nanoseconds: i64) };
+
+extern kevent: function (
+    done: List(effects.Event),
+    host: Host(done),
+    poller: i32,
+    changed: Nat,
+    changes: Ref(Array(Event, changed)),
+    held: 0 Array(Event, changed),
+    part: memory.Part,
+    changes_read: Access(changes, held, part),
+    change_count: i32,
+    room: Nat,
+    events: Ref(Array(Event, room)),
+    before: 0 Array(Event, room),
+    events_access: Access(events, before),
+    event_count: i32,
+    timeout: Option(Ref(Span)),
+) -> (
+    host: Host(append(_, done)),
+    changes_read,
+    after: 0 Array(Event, room),
+    events_access: Access(events, after),
+    still: function (full: Filled(before)) -> Filled(after),
+    count: i32,
+);
+
+// The bits of epoll: `EPOLLIN`, `EPOLLOUT`, `EPOLLERR`, `EPOLLHUP`,
+// `EPOLLRDHUP` and `EPOLLET`; and its operations.
+epoll_in: u32 = 1;
+epoll_out: u32 = 4;
+epoll_error: u32 = 8;
+epoll_hang_up: u32 = 16;
+epoll_read_hang_up: u32 = 8192;
+epoll_edge: u32 = 2147483648;
+epoll_add: i32 = 1;
+epoll_delete: i32 = 2;
+epoll_modify: i32 = 3;
+
+// The filters and flags of kqueue: `EVFILT_READ`, `EVFILT_WRITE`,
+// `EVFILT_USER`; `EV_ADD`, `EV_DELETE`, `EV_ENABLE`, `EV_CLEAR`, `EV_RECEIPT`,
+// `EV_EOF`, `EV_ERROR`; `NOTE_TRIGGER`.
+filter_read: i16 = -1;
+filter_write: i16 = -2;
+filter_user: i16 = -10;
+kevent_add: u16 = 1;
+kevent_delete: u16 = 2;
+kevent_clear: u16 = 32;
+kevent_receipt: u16 = 64;
+kevent_end: u16 = 32768;
+kevent_error: u16 = 16384;
+note_trigger: u32 = 16777216;
+
+// The events of epoll for an interest, edge-triggered, with the peer's
+// half-close so that a read of the end of the stream is reported too.
+epoll_events = function (interest: Interest) -> u32 {
+    match interest {
+        .Readable { const { epoll_in | epoll_read_hang_up | epoll_edge } }
+        .Writable { const { epoll_out | epoll_edge } }
+        .Both { const { epoll_in | epoll_out | epoll_read_hang_up | epoll_edge } }
+    }
+};
+
+// One change of epoll: `operation` for `file` at `interest`, with `key`.
+epoll_change = function (
+    done: List(effects.Event),
+    host: Host(done),
+    poller: Poller,
+    operation: i32,
+    file: Descriptor,
+    key: u64,
+    interest: Interest,
+) -> (host: Host(append(_, done)), status: i32) {
+    cell: Event = epoll_event(events = epoll_events(interest), key);
+    (status) = epoll_ctl(poller = poller.number, operation, descriptor = descriptor_number(file), event = cell.ref);
+    (status)
+};
+
+
+// 0, or -1 where the change failed for another reason than the deletion of
+// what was not there (`ENOENT`, 2).
+receipt_data = function (receipt: EventOn(.Arm64Apple), deleting: u16) -> i32 {
+    .No = receipt.data == 0 else { .Yes { 0 } };
+    .Yes = receipt.data == 2 else { .No { -1 } };
+    match deleting & kevent_delete == 0 {
+        .Yes { -1 }
+        .No { 0 }
+    }
+};
+
+receipt_status = function (receipt: EventOn(target), deleting: u16) -> i32 {
+    match target {
+        .Arm64Apple { receipt_data(receipt, deleting) }
+        .X86_64Linux { 0 }
+    }
+};
+
+
+// The changes of kqueue for `file` at `interest`: one event for each of the
+// two filters. A filter not in `interest` is deleted where `flags` adds, so
+// the registration is what `interest` says; `EV_RECEIPT` makes `kevent`
+// report each change in the list of events, so that the deletion of a filter
+// that was not there is not taken for a failure of the call.
+kevent_changes = function (
+    done: List(effects.Event),
+    host: Host(done),
+    poller: Poller,
+    file: Descriptor,
+    key: u64,
+    interest: Interest,
+    flags: u16,
+) -> (host: Host(append(_, done)), status: i32) {
+    ident: u64 = match convert_checked(x = descriptor_number(file), sign = .Unsigned, width = .W64) {
+        .Some(value = (to)) { to }
+        .None { 0 }
+    };
+    reading: u16 = match interest {
+        .Writable { const { kevent_delete | kevent_receipt } }
+        _ { flags | kevent_receipt }
+    };
+    writing: u16 = match interest {
+        .Readable { const { kevent_delete | kevent_receipt } }
+        _ { flags | kevent_receipt }
+    };
+    changes: Array(Event, 2) = [
+        kernel_event(ident, filter = filter_read, flags = reading, filter_flags = 0, user = key),
+        kernel_event(ident, filter = filter_write, flags = writing, filter_flags = 0, user = key),
+    ];
+    receipts: Array(Event, 2) = [blank; 2];
+    (count, still = kept) = kevent(
+        poller = poller.number,
+        changes = changes.ref,
+        change_count = 2,
+        events = receipts.ref,
+        event_count = 2,
+        timeout = .None,
+    );
+    filled = kept(_);
+    .No = count < 0 else { .Yes { (status = count) } };
+    // A receipt holds the error of its change in `data`: 0, or the `errno`.
+    // A deletion of a filter that was not there is `ENOENT`, which is what
+    // was asked.
+    first = receipt_status(receipt = receipts[0], deleting = reading);
+    second = receipt_status(receipt = receipts[1], deleting = writing);
+    match first == 0 {
+        .Yes { (status = second) }
+        .No { (status = first) }
+    }
+};
+
+
+
+// The status of a change, as `.Ok` or the error of the system.
+changed = function (done: List(effects.Event), host: Host(done), status: i32)
+    -> (host: Host(append(_, done)), result: Result(Unit, Error)) {
+    match status < 0 {
+        .Yes {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
+        }
+        .No { (result = .Ok(value = .Unit)) }
+    }
+};
+
+// Adds `file` to the poller with `key`, for `interest`, edge-triggered. The
+// poller does not hold the descriptor: closing it takes it out of every
+// poller (on Linux once no other descriptor names the same open file). It
+// asks the Open only as a proof that the descriptor is open now, and gives
+// it back. An `.AlreadyExists` says the descriptor is there already.
+pub add = function (
+    done: List(effects.Event),
+    host: Host(done),
+    poller: Poller,
+    part: memory.Part,
+    polls: Polls(poller, part),
+    file: Descriptor,
+    waits: Waits,
+    open: Open(file, waits),
+    key: u64,
+    interest: Interest,
+) -> (host: Host(append(_, done)), polls, open, result: Result(Unit, Error)) {
+    (status) = match target {
+        .Arm64Apple { kevent_changes(poller, file, key, interest, flags = const { kevent_add | kevent_clear }) }
+        .X86_64Linux { epoll_change(poller, operation = epoll_add, file, key, interest) }
+    };
+    (result) = changed(status);
+    (result)
+};
+
+// Changes the key or the interest of a descriptor that was added.
+pub modify = function (
+    done: List(effects.Event),
+    host: Host(done),
+    poller: Poller,
+    part: memory.Part,
+    polls: Polls(poller, part),
+    file: Descriptor,
+    waits: Waits,
+    open: Open(file, waits),
+    key: u64,
+    interest: Interest,
+) -> (host: Host(append(_, done)), polls, open, result: Result(Unit, Error)) {
+    (status) = match target {
+        .Arm64Apple { kevent_changes(poller, file, key, interest, flags = const { kevent_add | kevent_clear }) }
+        .X86_64Linux { epoll_change(poller, operation = epoll_modify, file, key, interest) }
+    };
+    (result) = changed(status);
+    (result)
+};
+
+// Takes a descriptor out of the poller: no wait reports it after.
+pub remove = function (
+    done: List(effects.Event),
+    host: Host(done),
+    poller: Poller,
+    part: memory.Part,
+    polls: Polls(poller, part),
+    file: Descriptor,
+    waits: Waits,
+    open: Open(file, waits),
+) -> (host: Host(append(_, done)), polls, open, result: Result(Unit, Error)) {
+    (status) = match target {
+        .Arm64Apple { kevent_changes(poller, file, key = 0, interest = .Both, flags = kevent_delete) }
+        .X86_64Linux { epoll_change(poller, operation = epoll_delete, file, key = 0, interest = .Both) }
+    };
+    (result) = changed(status);
+    (result)
+};
+
+// ---- The wait --------------------------------------------------------------
+
+extern epoll_wait: function (
+    done: List(effects.Event),
+    host: Host(done),
+    poller: i32,
+    n: Nat,
+    events: Ref(Array(Event, n)),
+    before: 0 Array(Event, n),
+    access: Access(events, before),
+    room: i32,
+    timeout: i32,
+) -> (
+    host: Host(append(_, done)),
+    after: 0 Array(Event, n),
+    access: Access(events, after),
+    still: function (full: Filled(before)) -> Filled(after),
+    count: i32,
+);
+
+// How many events a wait gave, at most the room of the array.
+pub Caught = type (n: Nat) { pub Caught(count: usize, within: Le(nat(count), n)) };
+
+// The longest timeout of `epoll_wait`, in milliseconds: the largest i32.
+longest_wait: u64 = 2147483647;
+
+// The timeout of `epoll_wait` from `start` to `until`, in milliseconds,
+// rounded up so that a wait does not end before `until`; -1 for `never`.
+milliseconds_to = function (start: Instant, until: Instant) -> i32 {
+    .No = until == never else { .Yes { -1 } };
+    .Some(value = left) = system.elapsed(earlier = start, later = until) else { .None { 0 } };
+    whole = left / 1000000;
+    milliseconds = match whole < longest_wait {
+        .Yes {
+            match left % 1000000 == 0 {
+                .Yes { whole }
+                .No { whole + 1 }
+            }
+        }
+        .No { longest_wait }
+    };
+    (to) = convert_wrap(x = milliseconds, sign = .Signed, width = .W32);
+    to
+};
+
+// The timeout of `kevent` from `start` to `until`, relative.
+span_to = function (start: Instant, until: Instant) -> Span {
+    left: u64 = match system.elapsed(earlier = start, later = until) {
+        .Some(value) { value }
+        .None { 0 }
+    };
+    (to = seconds) = convert_wrap(x = left / 1000000000, sign = .Signed, width = .W64);
+    (to = rest) = convert_wrap(x = left % 1000000000, sign = .Signed, width = .W64);
+    .Span(seconds, nanoseconds = rest)
+};
+
+// One call of the wait of this machine, into the array at `events`, for at
+// most `room` events, with the timeout from `start` to `until`.
+take_events = function (
+    done: List(effects.Event),
+    host: Host(done),
+    poller: i32,
+    n: Nat,
+    events: Ref(Array(Event, n)),
+    before: 0 Array(Event, n),
+    access: Access(events, before),
+    full: Filled(before),
+    room: i32,
+    start: Instant,
+    until: Instant,
+) -> (host: Host(append(_, done)), after: 0 Array(Event, n), access: Access(events, after), still: Filled(after), count: i32) {
+    match target {
+        .Arm64Apple {
+            none: Array(Event, 0) = [];
+            span: Span = span_to(start, until);
+            timeout: Option(Ref(Span)) = match until == never {
+                .Yes { .None }
+                .No { .Some(value = span.ref) }
+            };
+            (count, after = written, events_access = given, still = kept) = kevent(
+                poller,
+                changes = none.ref,
+                change_count = 0,
+                events,
+                event_count = room,
+                timeout,
+                events_access = access,
+            );
+            (count, after = written, access = given, still = kept(full))
+        }
+        .X86_64Linux {
+            (count, after = written, access = given, still = kept) =
+                epoll_wait(poller, events, room, timeout = milliseconds_to(start, until), access = access);
+            (count, after = written, access = given, still = kept(full))
+        }
+    }
+};
+
+// Waits until a descriptor added to the poller is ready, or a doorbell
+// rings, or the monotonic clock reads `until`; `never` waits with no end. It
+// writes at most `size` events into the array the program gives, which is
+// full and stays full, and says how many came: none where the time ran out.
+// A signal ends the wait early with `.Interrupted`. It waits on whatever the
+// poller watches, so it asks the thread's Blocking (lang.md 4.2).
+pub wait = function (
+    done: List(effects.Event),
+    host: Host(done),
+    may: effects.Blocking,
+    poller: Poller,
+    part: memory.Part,
+    polls: Polls(poller, part),
+    n: Nat,
+    events: Ref(Array(Event, n)),
+    before: 0 Array(Event, n),
+    access: Access(events, before),
+    full: Filled(before),
+    size: usize,
+    whole: Eq(nat(size), n),
+    until: Instant,
+) -> (
+    host: Host(append(_, done)),
+    may,
+    polls,
+    after: 0 Array(Event, n),
+    access: Access(events, after),
+    still: Filled(after),
+    result: Result(Caught(n), Error),
+) {
+    .Ok(value = start) = system.now(clock = .Monotonic).result else {
+        .Error(reason) { (result = .Error(reason), still = full) }
+    };
+    // At most the largest i32 events in one wait; a larger array keeps the
+    // rest as it was.
+    room: i32 = match size < 2147483647 {
+        .Yes {
+            (to) = convert_wrap(x = size, sign = .Signed, width = .W32);
+            to
+        }
+        .No { 2147483647 }
+    };
+    (count, after = written, access = given, still = still) = take_events(poller = poller.number, events, room, start, until, access = access, full = full);
+    match convert_checked(x = count, sign = .Unsigned, width = .W64) {
+        .Some(value = (to = taken)) {
+            // C gives at most `room` events, and `room` is at most `size`; a
+            // count past it is no count of this call, and reads as none.
+            match size < taken {
+                .Yes { (result = .Ok(value = .Caught(count = 0)), still = still) }
+                .No { (result = .Ok(value = .Caught(count = taken)), still = still) }
+            }
+        }
+        .None {
+            (error) = last_os_error();
+            (result = .Error(reason = error), still = still)
+        }
+    }
+};
+
+// ---- What happened ---------------------------------------------------------
+// A wait's event as the same five facts on both machines: its key, and
+// whether the descriptor can be read, can be written, was hung up by its
+// peer, or failed, each a bit of `what`. A descriptor that hung up or failed
+// is also readable and writable: the next call says what happened (epoll(7)).
+
+pub Happened = type { pub Happened(key: u64, what: u32) };
+
+pub readable: u32 = 1;
+pub writable: u32 = 2;
+pub hung_up: u32 = 4;
+pub failed: u32 = 8;
+
+// `value` where `bits` has a bit of `mask`, and 0 where it has none.
+where_set = function (bits: u32, mask: u32, value: u32) -> u32 {
+    match bits & mask == 0 {
+        .Yes { 0 }
+        .No { value }
+    }
+};
+
+happened_epoll = function (event: EventOn(.X86_64Linux)) -> Happened {
+    bits = event.events;
+    (to = high) = convert_wrap(x = event.high, sign = .Unsigned, width = .W64);
+    (to = low) = convert_wrap(x = event.low, sign = .Unsigned, width = .W64);
+    what = where_set(bits, mask = const { epoll_in | epoll_read_hang_up | epoll_hang_up | epoll_error }, value = readable)
+        | where_set(bits, mask = const { epoll_out | epoll_hang_up | epoll_error }, value = writable)
+        | where_set(bits, mask = const { epoll_hang_up | epoll_read_hang_up }, value = hung_up)
+        | where_set(bits, mask = epoll_error, value = failed);
+    .Happened(key = high << 32 | low, what)
+};
+
+happened_kevent = function (event: EventOn(.Arm64Apple)) -> Happened {
+    (to = flags) = convert_wrap(x = event.flags, sign = .Unsigned, width = .W32);
+    reads: u32 = match event.filter == filter_read {
+        .Yes { readable }
+        .No {
+            match event.filter == filter_user {
+                .Yes { readable }
+                .No { 0 }
+            }
+        }
+    };
+    writes: u32 = match event.filter == filter_write {
+        .Yes { writable }
+        .No { 0 }
+    };
+    // A failed event is readable and writable: the next call says why.
+    what = reads | writes
+        | where_set(bits = flags, mask = 16384, value = const { readable | writable | failed })
+        | where_set(bits = flags, mask = 32768, value = hung_up);
+    .Happened(key = event.user, what)
+};
+
+// The event at `i` of the array a wait wrote, read through any part.
+pub happened = function (
+    n: Nat,
+    events: Ref(Array(Event, n)),
+    cells: 0 Array(Event, n),
+    part: memory.Part,
+    access: Access(events, cells, part),
+    full: Filled(cells),
+    i: usize,
+    inside: Lt(nat(i), n),
+) -> (access, happened: Happened) {
+    event: EventOn(target) = events[i];
+    match target {
+        .Arm64Apple { (happened = happened_kevent(event)) }
+        .X86_64Linux { (happened = happened_epoll(event)) }
+    }
+};
+
+// ---- The doorbell ----------------------------------------------------------
+// A doorbell is added to the poller once, with a key, and rung from any
+// thread: a ring wakes a wait, which reports the doorbell's key as readable.
+// On Linux it is an `eventfd`, which a ring adds 1 to and `clear` reads back
+// to 0; it is edge-triggered as every registration here, so a wait reports
+// it once for the rings since its last clear. On macOS it is an
+// `EVFILT_USER` event of the kqueue itself, identity 0, which `EV_CLEAR`
+// resets when a wait reports it: a ring is a `kevent` with `NOTE_TRIGGER`.
+//
+// Doorbell(poller) is copied as its number is; Rings(bell, part) is the right
+// to ring it, any part from any thread, and Clears(bell) the right to clear
+// and close it, which the thread that waits keeps.
+
+pub Doorbell = type { Doorbell(number: i32) };
+pub Rings = tracked type (bell: Doorbell, part: memory.Part = 1) { Rings };
+pub Clears = tracked type (bell: Doorbell) { Clears };
+
+extern eventfd: function (done: List(effects.Event), host: Host(done), initial: u32, flags: i32)
+    -> (host: Host(append(_, done)), descriptor: i32);
+
+// `eventfd_write` and `eventfd_read` of glibc, one `write` or `read` of eight
+// bytes. The value read is the count of rings since the last read.
+extern eventfd_write: function (done: List(effects.Event), host: Host(done), descriptor: i32, value: u64)
+    -> (host: Host(append(_, done)), status: i32);
+
+extern eventfd_read: function (
+    done: List(effects.Event),
+    host: Host(done),
+    descriptor: i32,
+    value: Ref(u64),
+    before: 0 u64,
+    access: Access(value, before),
+) -> (host: Host(append(_, done)), after: 0 u64, access: Access(value, after), status: i32);
+
+// `EFD_NONBLOCK | EFD_CLOEXEC`: a clear of a doorbell that did not ring gives
+// `.WouldBlock` and does not wait.
+eventfd_flags: i32 = 526336;
+
+// The identity of the doorbell's event in a kqueue.
+doorbell_ident: u64 = 0;
+
+// One change of the doorbell's event of a kqueue: its addition, or a ring.
+user_change = function (done: List(effects.Event), host: Host(done), poller: i32, flags: u16, filter_flags: u32, key: u64)
+    -> (host: Host(append(_, done)), status: i32) {
+    changes: Array(Event, 1) = [kernel_event(ident = doorbell_ident, filter = filter_user, flags, filter_flags, user = key)];
+    none: Array(Event, 0) = [];
+    got = kevent(poller, changes = changes.ref, change_count = 1, events = none.ref, event_count = 0, timeout = .None);
+    (status = got.count)
+};
+
+// Makes a doorbell and adds it to the poller with `key`.
+pub open_doorbell = function (
+    done: List(effects.Event),
+    host: Host(done),
+    poller: Poller,
+    part: memory.Part,
+    polls: Polls(poller, part),
+    key: u64,
+) -> (host: Host(append(_, done)), polls, result: Result((bell: Doorbell, rings: Rings(bell), clears: Clears(bell)), Error)) {
+    match target {
+        .Arm64Apple {
+            (status) = user_change(poller = poller.number, flags = const { kevent_add | kevent_clear }, filter_flags = 0, key);
+            match status < 0 {
+                .Yes {
+                    (error) = last_os_error();
+                    (result = .Error(reason = error))
+                }
+                .No {
+                    bell: Doorbell = .Doorbell(number = poller.number);
+                    (result = .Ok(value = (bell, rings = .Rings, clears = .Clears)))
+                }
+            }
+        }
+        .X86_64Linux {
+            (descriptor) = eventfd(initial = 0, flags = eventfd_flags);
+            .No = descriptor < 0 else {
+                .Yes {
+                    (error) = last_os_error();
+                    (result = .Error(reason = error))
+                }
+            };
+            cell: Event = epoll_event(events = const { epoll_in | epoll_edge }, key);
+            (status) = epoll_ctl(poller = poller.number, operation = epoll_add, descriptor, event = cell.ref);
+            match status < 0 {
+                .Yes {
+                    (error) = last_os_error();
+                    close(descriptor);
+                    (result = .Error(reason = error))
+                }
+                .No {
+                    bell: Doorbell = .Doorbell(number = descriptor);
+                    (result = .Ok(value = (bell, rings = .Rings, clears = .Clears)))
+                }
+            }
+        }
+    }
+};
+
+// Rings the doorbell, from any thread.
+pub ring_doorbell = function (done: List(effects.Event), host: Host(done), bell: Doorbell, part: memory.Part, rings: Rings(bell, part))
+    -> (host: Host(append(_, done)), rings, result: Result(Unit, Error)) {
+    (status) = match target {
+        .Arm64Apple { user_change(poller = bell.number, flags = 0, filter_flags = note_trigger, key = 0) }
+        .X86_64Linux { eventfd_write(descriptor = bell.number, value = 1) }
+    };
+    (result) = changed(status);
+    (result)
+};
+
+// Takes the rings back to none, so that the next ring is reported again. On
+// macOS the wait that reported it did that.
+pub clear_doorbell = function (done: List(effects.Event), host: Host(done), bell: Doorbell, clears: Clears(bell))
+    -> (host: Host(append(_, done)), clears) {
+    match target {
+        .Arm64Apple { }
+        .X86_64Linux {
+            count: u64 = 0;
+            // `.WouldBlock` where nothing rang: there is nothing to take.
+            eventfd_read(descriptor = bell.number, value = count.ref);
+        }
+    };
+};
+
+// Closes the doorbell. Every Rings comes back first: no thread rings a
+// doorbell that is closed, whose number may be another file's by then.
+pub close_doorbell = function (done: List(effects.Event), host: Host(done), bell: Doorbell, rings: Rings(bell), clears: Clears(bell))
+    -> (host: Host(append(_, done))) {
+    .Rings = rings;
+    .Clears = clears;
+    match target {
+        .Arm64Apple { }
+        .X86_64Linux { close(descriptor = bell.number); }
+    };
+};

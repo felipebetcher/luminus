@@ -5,7 +5,7 @@
 // With no access stating the content, the address is of the some-type.
 
 (Ref, Access) = std.memory;
-(TaskCell) = std.driver;
+(TaskCell, Letter) = std.driver;
 memory = std.memory;
 
 echo = async function (n: u64) -> u64 { n };
@@ -35,14 +35,16 @@ after_emptied = function (at: Ref(Parent), value: 0 TaskCell(F = echo), whole: A
 emptied = function (at: Ref(TaskCell(F = echo)), access: Access(at, .Uninit)) -> (access) { };
 
 after_written_back = function (at: Ref(Parent), value: 0 TaskCell(F = echo), whole: Access(at.slot.ref, .Init(value)))
-    -> (whole: Access(at.slot.ref, .Uninit)) {
+    -> (whole: Access(at.slot.ref, .Uninit), letter: Letter) {
     child: Ref(TaskCell(echo, value.args)) = at.slot.ref;
     memory.move_out(at = child.header.ref);
+    (got = letter) = memory.move_out(at = child.mail.ref);
     memory.move_out(at = child.result.ref);
     memory.move_out(at = child.frame.state.ref);
     memory.move_out(at = child.frame.slots.ref);
     emptied(at = at.slot.ref);
     (got = gone) = memory.read(at = child.header.ref);   //~ ERROR LUS2002
+    (letter)
 };
 
 // With no access that states the content, the address is of the some-type.
