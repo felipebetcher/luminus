@@ -759,7 +759,16 @@ fn ask_held(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: Rivals) -> Ela
     for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
         let mut fit = Fit::default();
         let last = pass == Pass::Last;
-        match answers(ctx, request, &asked, &candidate.ty, last, &mut fit)? {
+        let answer = match answers(ctx, request, &asked, &candidate.ty, last, &mut fit) {
+            Err(ElabError::Core(CoreError::TooDeep)) => {
+                let all = everything(ctx, request)?;
+                return Err(compared_too_deep(no_token(
+                    ctx, request, &asked, &all, true,
+                )));
+            }
+            answer => answer?,
+        };
+        match answer {
             Answer::Yes => {
                 yes.push(candidate);
                 fits.push(fit);
@@ -3609,6 +3618,23 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
         );
     }
     ElabError::of(diagnostic)
+}
+
+/// The error of a request whose comparison with a token in scope went
+/// past a limit of the checker: that token may be the one asked, so it
+/// decides nothing, and it is LUS9002 with the error the request would be
+/// and a note that names the limit (`lang.md` 4.6).
+fn compared_too_deep(error: ElabError) -> ElabError {
+    crate::moves::at_a_limit(
+        error,
+        format!(
+            "comparing a token in scope with the one asked went past a limit of the \
+             checker, an address of more than {} steps or a term deeper than {}, and \
+             stopped: a limit of the compiler",
+            crate::path::MAX_PATH,
+            lus_core::error::MAX_DEPTH,
+        ),
+    )
 }
 
 /// The count the request writes and the count of the range a candidate

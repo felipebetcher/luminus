@@ -744,8 +744,10 @@ of a cycle with a `Type` binder or a key finds no slot for a held array,
 the whole program is walked again from the start, with the instances each
 one reaches by tail calls, which the first walk collected.
 
-Three passes over the runtime IR follow the walk. `lower/elide` drops the
-copies of a held block that are the same memory. `lower/facts` settles the
+Four passes over the runtime IR follow the walk. `lower/elide` drops the
+copies of a held block that are the same memory. `lower/forward` drops a
+lambda that only calls another function with its own parameters, and its
+uses take that function. `lower/facts` settles the
 facts that rest on the whole program, whether a function returns, and the
 size behind each `dereferenceable` address, which is the target's. Then the
 program is held against the verifier and the layouts of the target; a
@@ -778,10 +780,11 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/types` | A type as a key, with every variable of the caller folded into one placeholder |
 | `lower/erase` | Whether a binder, a field, a state or a definition exists at runtime, by its class and its size, and what a `match` is at runtime. A token is erased |
 | `lower/leaves` | The leaves of a type, its layout as a C struct, and what each leaf is as an address: three answers of one walk, which decides once which shapes have no layout. A type of several constructors held whole in memory, one that holds such an array, whose constructors hold more than 4,096 scalars together, or that needs no tag, has a variant of every leaf in memory, for its layout alone, with no tag where the type needs none |
-| `lower/body` | The body of one instance: a `match` is a switch, or the one branch taken where its scrutinee is closed over keys or names a top-level definition whose value is a constructor, a C function named as a value is LUS6014, a `loop` a header and the jumps to it, which meet in one block first when there are several, so the loop has one back edge, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields, and the tail calls of a function to itself meet in one block first, as the jumps of a loop do |
+| `lower/body` | The body of one instance: a `match` is a switch, or the one branch taken where its scrutinee is closed over keys or names a top-level definition whose value is a constructor, a C function named as a value is LUS6014, a `loop` a header and the jumps to it, which meet in one block first when there are several, so the loop has one back edge, a lambda a function of its own, a tail call inside a recursion cycle a jump where both give back in place the same fields, a binding in tail position whose body gives back the value it bound, field by field, lowered as that value in tail position, so a call the checker binds stays a jump, and the tail calls of a function to itself meet in one block first, as the jumps of a loop do |
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes. A constructor held in memory is a struct of its fields, so an array held in it is in one piece |
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
+| `lower/forward` | A lambda whose one block calls a function of no cycle with the block's parameters, in order, and returns what the call gives: every use of it takes the callee, and the functions after it move down. A lambda around a C symbol or a function of a cycle stays, since those are called another way |
 | `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011, LUS6012), under the symbol its declaration names after `=`; one written with `...` as a symbol of the C types before it, the binders after it what each call passes there (LUS6013); the entries of threads |
 | `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Ref` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
@@ -1287,7 +1290,7 @@ program. Section 6 lists every limit with what meeting it gives.
 
 | Code | When |
 |---|---|
-| LUS9002 | A limit that decides nothing of the program: a term deeper than 10,000 (`lus_core::error::MAX_DEPTH`), or a definition whose checking evaluates more than 10,000,000 calls; a goal of 3.1 not proved where a limit of what the hole reads cut its reading, which shows no counterexample; a request for a token not answered within the 64 moves of a statement, with the error it would be with no move and a note that says the limit was met; a limit of the kernel (section 3.5), at the definition; in the lowering, types nested more than 256 deep by value |
+| LUS9002 | A limit that decides nothing of the program: a term deeper than 10,000 (`lus_core::error::MAX_DEPTH`), or a definition whose checking evaluates more than 10,000,000 calls; a goal of 3.1 not proved where a limit of what the hole reads cut its reading, which shows no counterexample; a request for a token not answered within the 64 moves of a statement, with the error it would be with no move and a note that says the limit was met; a request whose comparison with a token in scope went past one of these limits, with the error it would be and a note that names the limit; a limit of the kernel (section 3.5), at the definition; in the lowering, types nested more than 256 deep by value |
 | LUS9003 | The compiler found its own data wrong: a malformed term or id; a site of the elaborator that no source reaches; a search whose certificate the checker refused, whose model is no solution, or whose work passed its budget (section 6); a type the checker and the backend lay out apart; an erased binder read where a generic body runs |
 | LUS9005 | A `const` that ran more than 10,000,000 steps, nested more than 2,000 deep on the machine stack (a call not in tail position, an argument, a scrutinee; a tail call does not count), or held more than 2^24 cells and elements (`lus_core::strict`) |
 | LUS9006 | A read that needs more than eight splits on two indices; a request whose address is stuck on more than eight scrutinees; a request nested in a ninth build; a fact of two tokens the checker could not state in front of a statement |
@@ -1476,11 +1479,11 @@ neither target, `backend.rs` returns without building.
 **The table of mutants.** The `mutants` test makes each mutation that
 breaks a rule once in each definition where it applies. Every mutant of
 every mutation, those that may give another well-typed program too, takes
-hours, so it is a tool and not a test: the same file is the example
-`mutants`. `cargo run --release -p lus_kernel --example mutants` prints the
-table, refused, accepted and convertible, accepted and different, for each
-mutation, and exits with status 1 after naming each mutant that breaks a
-rule and passes.
+hours, so it is the test `the_whole_table` of the same binary, ignored
+unless asked for: `cargo test --release -p lus_kernel --test mutants --
+--ignored the_whole_table --nocapture` prints the table, refused, accepted
+and convertible, accepted and different, for each mutation, and fails after
+naming each mutant that breaks a rule and passes.
 
 **Parity with C.** `parity.rs` compares the hot loop of `binary_search` of
 `examples/binary_search.lus` with the one of `bsearch` of

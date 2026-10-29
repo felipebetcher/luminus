@@ -76,7 +76,8 @@ fn an_array_literal_starts_an_erased_state_as_the_contents_of_its_cells() {
 
 /// A start value that is not what the cells hold is LUS3002, and the two
 /// contents the error shows differ. The content of the cells is bound to a
-/// name, `index`, where the access is placed, and is shown by it.
+/// name of the checker where the access is placed, and is shown as the
+/// value it stands for.
 #[test]
 fn an_erased_state_that_starts_at_another_content_is_refused() {
     let (status, err) = check(
@@ -85,7 +86,7 @@ fn an_erased_state_that_starts_at_another_content_is_refused() {
     );
     assert_eq!(status, 1);
     assert!(err.contains("error[LUS3002]"), "{err}");
-    assert!(err.contains("left: index"), "{err}");
+    assert!(err.contains("left: replicate(8, 0)"), "{err}");
     assert!(err.contains("right: replicate(8, 1)"), "{err}");
 }
 

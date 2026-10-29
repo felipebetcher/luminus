@@ -1,0 +1,8 @@
+error[LUS3002]: an equality hole fails: `access` asks the cell to hold `replicate(8, 1)`, and `cells.access` says it holds `replicate(8, 0)`
+  --> compiler/tests/holes/fail/an_error_writes_the_content_the_source_wrote/main.lus:10:72
+   |
+10 |     done: (items: 0 Array(u64, 8), access: Access(cells.ref, items)) = loop (   //~ ERROR LUS3002
+   |                                                                        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = left: replicate(8, 0)
+   = right: replicate(8, 1)
+1 error

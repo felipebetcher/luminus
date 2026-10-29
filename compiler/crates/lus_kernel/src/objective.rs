@@ -3,8 +3,9 @@
 //! seen.
 //!
 //! The judgment looks at the type, by the walk of [`crate::formation`].
-//! What its rules do not decide is objective when a fact in scope says so
-//! of that very type. What a lambda captures is read held at `0` (2.5),
+//! A part of it is objective when a fact in scope says so of that very
+//! part, the whole type included, before the rules look at it (`lang.md`
+//! 3). What a lambda captures is read held at `0` (2.5),
 //! where a fact `Capturable` says it as well as one `Objective`.
 
 use lus_core::library::Known;
@@ -134,8 +135,8 @@ pub(crate) fn by_name(known: Known) -> Option<bool> {
 ///
 /// # Cost
 ///
-/// One [`Walk::read`] of `ty` with the facts in `known` in scope. A part that the
-/// rules do not decide asks each fact in turn, and a fact may be a function type
+/// One [`Walk::read`] of `ty` with the facts in `known` in scope. Each part
+/// asks each fact in turn, and a fact may be a function type
 /// that is opened and matched against the part, so that part costs one
 /// [`crate::conv::conv`] for each fact that fits.
 ///

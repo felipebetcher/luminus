@@ -23,6 +23,8 @@ use lus_core::quote::{QuoteMode, quote};
 use lus_core::term::{BranchData, MatchData, Term, Written};
 use lus_core::value::{Elim, Env, Head, Value};
 
+use lus_syntax::ast::{Expr, ExprId};
+
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 
@@ -775,6 +777,205 @@ fn same(ctx: &mut Ctx, depth: Lvl, one: &Value, other: &Value) -> Elab<bool> {
     Ok(convert(cx, levels, at, one, other, &mut NoSolving)?.is_equal())
 }
 
+/// A call in tail position whose result writes its trace, where the place
+/// asks for one whose trace is found: `two()` at the end of a body that
+/// wrote before it. Checked against the place, the call meets the trace
+/// asked before its arguments, so it asks its `Host` at the trace the body
+/// started from, which the effect before it took. Here it is called as it
+/// stands and given back as a statement that binds it would be: each field
+/// of its result by name, the `Host` behind the `did` the step finds
+/// (`lang.md` 4.2). `None` where the place asks no such trace, the
+/// expression is no call of a function, or the result has a named field
+/// the place does not ask, which would be lost.
+///
+/// # Cost
+///
+/// One [`hides_trace`] of the place; where it hides one, one inference of
+/// the call and one [`given_back`].
+///
+/// # Called by
+///
+/// `crate::block::tail_value`, after the call checked against the place
+/// found no `Host`.
+pub(crate) fn tail_call(
+    ctx: &mut Ctx,
+    tail: ExprId,
+    expected: &Value,
+    origin: Origin,
+) -> Elab<Option<TermId>> {
+    if !is_tail_call(ctx, tail, expected)? {
+        return Ok(None);
+    }
+    let (term, found) = crate::expr::infer(ctx, tail)?;
+    let (Value::TupleTy(have, _), Value::TupleTy(want, _)) =
+        (ctx.force(&found)?, ctx.force(expected)?)
+    else {
+        return Ok(None);
+    };
+    let store = ctx.cx().store();
+    let (Some(have_fields), Some(want_fields)) = (
+        store.telescope(have.telescope),
+        store.telescope(want.telescope),
+    ) else {
+        return Ok(None);
+    };
+    let no_name = ctx.no_name();
+    let lost = have_fields.iter().any(|field| {
+        field.name != no_name && !want_fields.iter().any(|asked| asked.name == field.name)
+    });
+    if lost {
+        return Ok(None);
+    }
+    given_back(ctx, term, &found, expected, origin)
+}
+
+/// Whether [`tail_call`] reads this expression: a call of a function, not
+/// of a constructor, where the place hides its trace.
+///
+/// # Cost
+///
+/// One [`hides_trace`] of the place, for a call alone.
+pub(crate) fn is_tail_call(ctx: &Ctx, tail: ExprId, expected: &Value) -> Elab<bool> {
+    let Expr::Call { head, .. } = ctx.expr(tail) else {
+        return Ok(false);
+    };
+    if matches!(ctx.expr(head), Expr::Ctor(_)) {
+        return Ok(false);
+    }
+    hides_trace(ctx, expected, ctx.depth())
+}
+
+/// A call whose result writes its trace, given back as a tuple of the type
+/// asked: the call is bound to a local, and each field asked is the field
+/// of the local by that name, its `Host` cast where its trace is
+/// `append(did, done)`, with `did` found as at an exit (`lang.md` 4.2). A
+/// field asked that the result has not, or that has no name, is a `did`,
+/// which the trace after it fixes. A field of the result the type does not
+/// ask is left in the local. `None` where the two are no tuple types or a
+/// trace is not found.
+///
+/// # Cost
+///
+/// One [`find`] per trace asked, and one quote of each type.
+///
+/// # Called by
+///
+/// [`widen`], [`tail_call`].
+fn given_back(
+    ctx: &mut Ctx,
+    call: TermId,
+    have_result: &Value,
+    want_result: &Value,
+    origin: Origin,
+) -> Elab<Option<TermId>> {
+    let (Value::TupleTy(have_tuple, _), Value::TupleTy(want_tuple, _)) =
+        (ctx.force(have_result)?, ctx.force(want_result)?)
+    else {
+        return Ok(None);
+    };
+    let here = ctx.locals_len();
+    let made = (|ctx: &mut Ctx| -> Elab<Option<TermId>> {
+        let result_ty = ctx.quote(have_result)?;
+        let name = ctx.made_name("result");
+        let result = ctx.push_bound(None, name, have_result.clone(), None);
+        let have_fields = ctx
+            .cx()
+            .store()
+            .telescope(have_tuple.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        let want_fields = ctx
+            .cx()
+            .store()
+            .telescope(want_tuple.telescope)
+            .ok_or(CoreError::BadId)?
+            .to_vec();
+        // Each field of the result as found: its value, a field of the
+        // local, and its type.
+        let mut held = Vec::with_capacity(have_fields.len());
+        let mut env = have_tuple.env.clone();
+        for (number, field) in (0u32..).zip(&have_fields) {
+            let ty = ctx.eval_in(&env, field.ty)?;
+            let value = Value::Rigid(
+                Head::Var(result),
+                lus_core::value::Spine::one(Elim::Proj(number, field.name)),
+            );
+            held.push((field.name, number, value.clone(), ty));
+            env = env.push(value);
+        }
+        // The fields asked, in order: one the found result has by name is
+        // that field, cast where its trace is `append(did, done)`; one it
+        // has not, or one with no name, is a `did`, an unknown that the
+        // trace after it fixes. The result's own `did` is no `did` of the
+        // tuple asked: that one holds what came before the call too.
+        let mut terms = Vec::with_capacity(want_fields.len());
+        let mut env = want_tuple.env.clone();
+        let no_name = ctx.no_name();
+        for field in &want_fields {
+            let ty = ctx.eval_in(&env, field.ty)?;
+            let Some((_, number, value, have_ty)) = held
+                .iter()
+                .find(|(name, ..)| *name == field.name && field.name != no_name)
+                .cloned()
+            else {
+                let (term, value) = ctx.fresh_meta(&ty, origin)?;
+                terms.push(term);
+                env = env.push(value);
+                continue;
+            };
+            let base = ctx.quote(&Value::var(result))?;
+            let mut term = ctx.add(Term::Proj(base, number, field.name), origin);
+            if let Some((host, [trace])) = ctx
+                .force(&ty)?
+                .call()
+                .map(|(id, args)| (id, args.to_vec()))
+                .as_ref()
+                .map(|(id, args)| (*id, args.as_slice()))
+                && Some(host) == ctx.cx().signature().builtins().global(Known::EffectsHost)
+                && let Some((did, item, done)) = asked_did(ctx, trace)?
+                && let Some((_, [had])) = ctx.force(&have_ty)?.call()
+            {
+                let had = had.clone();
+                let Some(found) = find(ctx, &had, &done, &item, origin)? else {
+                    return Ok(None);
+                };
+                ctx.unify(origin, &found.did, &did)?;
+                if let Some(proof) = found.proof {
+                    let Some((cast, _)) = crate::equal_types::cast_along(
+                        ctx,
+                        origin,
+                        term,
+                        &have_ty,
+                        (0, trace),
+                        proof,
+                    )?
+                    else {
+                        return Ok(None);
+                    };
+                    term = cast;
+                }
+            } else {
+                ctx.unify(origin, &have_ty, &ty)?;
+            }
+            terms.push(term);
+            env = env.push(value);
+        }
+        let tuple_ty = ctx.quote(want_result)?;
+        let range = ctx.cx_mut().store_mut().add_terms(&terms);
+        let tuple = ctx.add(Term::Tuple(tuple_ty, range), origin);
+        let bound = ctx.cx_mut().store_mut().add_let(lus_core::term::LetData {
+            name,
+            ty: result_ty,
+            written: lus_core::term::Written::None,
+            value: call,
+            body: tuple,
+        });
+        Ok(Some(ctx.add(Term::Let(bound), origin)))
+    })(ctx);
+    ctx.truncate_locals(here);
+    made
+}
+
 /// `.Nil` of the events.
 fn nil(ctx: &Ctx, item: &Value) -> Elab<Value> {
     let nil = ctx
@@ -947,7 +1148,6 @@ pub(crate) fn widen(
     let checkpoint = ctx.checkpoint();
     let here = ctx.locals_len();
     let made = (|ctx: &mut Ctx| -> Elab<Option<TermId>> {
-        let depth = ctx.depth();
         let fun = ctx.eval(term)?;
         // The binders asked, each a local, with the type asked; the found
         // function has to take each at its own type.
@@ -970,11 +1170,6 @@ pub(crate) fn widen(
         if !hides_trace(ctx, &want_result, inner)? || hides_trace(ctx, &have_result, inner)? {
             return Ok(None);
         }
-        let (Value::TupleTy(have_tuple, _), Value::TupleTy(want_tuple, _)) =
-            (ctx.force(&have_result)?, ctx.force(&want_result)?)
-        else {
-            return Ok(None);
-        };
         // The call, bound to a local whose fields are given back.
         let head = ctx.quote(&fun)?;
         let mut args = Vec::with_capacity(vars.len());
@@ -983,98 +1178,9 @@ pub(crate) fn widen(
         }
         let range = ctx.cx_mut().store_mut().add_terms(&args);
         let call = ctx.add(Term::App(head, range), origin);
-        let result_ty = ctx.quote(&have_result)?;
-        let name = ctx.made_name("result");
-        let result = ctx.push_bound(None, name, have_result.clone(), None);
-        let have_fields = ctx
-            .cx()
-            .store()
-            .telescope(have_tuple.telescope)
-            .ok_or(CoreError::BadId)?
-            .to_vec();
-        let want_fields = ctx
-            .cx()
-            .store()
-            .telescope(want_tuple.telescope)
-            .ok_or(CoreError::BadId)?
-            .to_vec();
-        // Each field of the result as found: its value, a field of the
-        // local, and its type.
-        let mut held = Vec::with_capacity(have_fields.len());
-        let mut env = have_tuple.env.clone();
-        for (number, field) in (0u32..).zip(&have_fields) {
-            let ty = ctx.eval_in(&env, field.ty)?;
-            let value = Value::Rigid(
-                Head::Var(result),
-                lus_core::value::Spine::one(Elim::Proj(number, field.name)),
-            );
-            held.push((field.name, number, value.clone(), ty));
-            env = env.push(value);
-        }
-        // The fields asked, in order: one the found result has by name is
-        // that field, cast where its trace is `append(did, done)`; one it
-        // has not is a `did`, an unknown that the trace after it fixes.
-        let mut terms = Vec::with_capacity(want_fields.len());
-        let mut env = want_tuple.env.clone();
-        for field in &want_fields {
-            let ty = ctx.eval_in(&env, field.ty)?;
-            let Some((_, number, value, have_ty)) =
-                held.iter().find(|(name, ..)| *name == field.name).cloned()
-            else {
-                let (term, value) = ctx.fresh_meta(&ty, origin)?;
-                terms.push(term);
-                env = env.push(value);
-                continue;
-            };
-            let base = ctx.quote(&Value::var(result))?;
-            let mut term = ctx.add(Term::Proj(base, number, field.name), origin);
-            if let Some((host, [trace])) = ctx
-                .force(&ty)?
-                .call()
-                .map(|(id, args)| (id, args.to_vec()))
-                .as_ref()
-                .map(|(id, args)| (*id, args.as_slice()))
-                && Some(host) == ctx.cx().signature().builtins().global(Known::EffectsHost)
-                && let Some((did, item, done)) = asked_did(ctx, trace)?
-                && let Some((_, [had])) = ctx.force(&have_ty)?.call()
-            {
-                let had = had.clone();
-                let Some(found) = find(ctx, &had, &done, &item, origin)? else {
-                    return Ok(None);
-                };
-                ctx.unify(origin, &found.did, &did)?;
-                if let Some(proof) = found.proof {
-                    let Some((cast, _)) = crate::equal_types::cast_along(
-                        ctx,
-                        origin,
-                        term,
-                        &have_ty,
-                        (0, trace),
-                        proof,
-                    )?
-                    else {
-                        return Ok(None);
-                    };
-                    term = cast;
-                }
-            } else {
-                ctx.unify(origin, &have_ty, &ty)?;
-            }
-            terms.push(term);
-            env = env.push(value);
-        }
-        let tuple_ty = ctx.quote(&want_result)?;
-        let range = ctx.cx_mut().store_mut().add_terms(&terms);
-        let tuple = ctx.add(Term::Tuple(tuple_ty, range), origin);
-        let _ = depth;
-        let bound = ctx.cx_mut().store_mut().add_let(lus_core::term::LetData {
-            name,
-            ty: result_ty,
-            written: lus_core::term::Written::None,
-            value: call,
-            body: tuple,
-        });
-        let body = ctx.add(Term::Let(bound), origin);
+        let Some(body) = given_back(ctx, call, &have_result, &want_result, origin)? else {
+            return Ok(None);
+        };
         let telescope = ctx.cx_mut().store_mut().add_telescope(&binders);
         Ok(Some(ctx.add(Term::Lam(telescope, body), origin)))
     })(ctx);
