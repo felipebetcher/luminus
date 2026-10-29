@@ -323,3 +323,42 @@ The way there, from the access to `word` to the cell at `value_at(raw = bytes_of
 - `inline` performs `Notify` with no deadline: `wait_bell` waits until the bell rings, whatever the request's bound.
 - The `Output` of a machine is a `Type`, so a task cannot hand tokens back in its result. A task that allocates the cell of a task it spawns opens a Heap of its own from its Host, and frees the cell before it ends.
 - A task an async function spawns is typed by the `.Spawn` reply at the reply's own `Done`, which only the equation of the reply's index ties to the cell. A state keeps no such equation, so the body calls `driver.spawned(at, task)` to hold it at `Task(at)` before an `await`. Keeping the reply's index equation in the state would remove that call.
+
+# A checker defect found by evented
+
+## 7. A token from a reply, kept across a later `await`, loses its descriptor
+
+The reply of a `.Connect` gives the socket's `Open` back, typed at the reply's erased `file`, which the reply's index ties to the request's. Used before the next `await`, it is found at the descriptor the program named. Kept across a later `await`, the state keeps the token at that erased field and not the equation, and a call that asks `Open(file, …)` after it fails. The same holds of `.Accept` and `.Ready`. A program keeps the equation itself: it binds the reply's `file = f` and `here: Eq(f, file) = .Refl;` after the first `await`, and writes `.Refl = here;` after the next.
+
+```lus
+(Event, Host, puts) = std.effects;
+(Descriptor, Open, Endpoint) = std.system;
+driver = std.driver;
+system = std.system;
+
+keep = function (done: List(Event), host: Host(done), file: Descriptor, open: Open(file, .NonBlocking))
+    -> (host: Host(append(_, done)), open) { };
+
+connects_then_keeps = async function (file: Descriptor, given: Open(file, .NonBlocking), to: Endpoint) -> u64 {
+    .Connect(result = joined, open = back) = driver.connect(file, to, bound = driver.no_bound, open = given).await;
+    .Ok = joined else {
+        .Error {
+            system.close_descriptor(file, open = back);
+            0
+        }
+    };
+    .Sleep(result = slept) = driver.sleep_until(until = 0).await;
+    (open = kept) = keep(file, open = back);
+    system.close_descriptor(file, open = kept);
+    0
+};
+```
+
+```
+error[LUS2001]: type mismatch: expected `system.Open(args#.file, NonBlocking)`, found `system.Open(f#1, NonBlocking)`
+  --> main.lus:18:39
+   |
+18 |     (open = kept) = keep(file, open = back);
+   |                                       ^^^^
+note: the equation section 3.4 could not prove: `Eq(f#1, args#.file)`
+```
