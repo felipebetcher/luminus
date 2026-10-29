@@ -1,0 +1,30 @@
+// `0 function` on a lambda that calls a law says nothing: its result erases
+// it already (lang.md 1.2). That holds over the law of a record, and where
+// the type is written in a tuple, in a result and on the state of a loop.
+
+(Allocator, Ref, Part) = std.memory;
+
+law = function (n: Nat) -> Eq(add(0, n), n) { .Refl };
+
+of_a_record = function (A: 0 Allocator, inst: A.Instance, at: Ref(u64), part: Part) -> u64 {
+    proof: 0 function (u: Unit) -> Objective(A.Owned(inst, at, part)) = function (u) { A.objective(inst, at, part) };   //~ ERROR LUS2018
+    1
+};
+
+in_a_tuple = function (k: Nat, given: u64) -> u64 {
+    pair: (n: u64, f: 0 function (u: Unit) -> Eq(add(0, k), k)) = (n = given, f = function (u) { law(n = k) });   //~ ERROR LUS2018
+    pair.n
+};
+
+in_a_result = function (k: Nat, given: u64) -> (n: u64, f: 0 function (u: Unit) -> Eq(add(0, k), k)) {   //~ ERROR LUS2018
+    (n = given, f = function (u) { law(n = k) })
+};
+
+in_a_loop = function (k: Nat, count: u64) -> u64 {
+    loop (i: u64 = 0, f: 0 function (u: Unit) -> Eq(add(0, k), k) = function (u) { law(n = k) }) {   //~ ERROR LUS2018
+        match i < count {
+            .Yes { self(i = i + 1, f = f) }
+            .No { i }
+        }
+    }
+};

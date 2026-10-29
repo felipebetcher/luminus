@@ -1,0 +1,44 @@
+// A lambda that calls a law is a function its result erases already, so
+// it is written with no mark wherever it is bound: as a binding, in a tuple,
+// in a result, as the state of a loop, and over the law of a record
+// (lang.md 1.2, 2.5).
+
+(Host, puts) = std.effects;
+(Allocator, Ref, Part, malloc, heap_instance) = std.memory;
+
+law = function (n: Nat) -> Eq(add(0, n), n) { .Refl };
+
+of_a_record = function (A: 0 Allocator, inst: A.Instance, at: Ref(u64), part: Part) -> u64 {
+    proof: function (u: Unit) -> Objective(A.Owned(inst, at, part)) = function (u) { A.objective(inst, at, part) };
+    1
+};
+
+in_a_tuple = function (k: Nat, given: u64) -> u64 {
+    pair: (n: u64, f: function (u: Unit) -> Eq(add(0, k), k)) = (n = given, f = function (u) { law(n = k) });
+    pair.n
+};
+
+in_a_result = function (k: Nat, given: u64) -> (n: u64, f: function (u: Unit) -> Eq(add(0, k), k)) {
+    (n = given, f = function (u) { law(n = k) })
+};
+
+in_a_loop = function (k: Nat, count: u64) -> u64 {
+    loop (i: u64 = 0, f: function (u: Unit) -> Eq(add(0, k), k) = function (u) { law(n = k) }) {
+        match i < count {
+            .Yes { self(i = i + 1, f = f) }
+            .No { i }
+        }
+    }
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    cell: u64 = 0;
+    a = of_a_record(at = cell.ref, A = malloc, inst = heap_instance, part = 1);
+    b = in_a_tuple(given = a + 1, k = 5);
+    (n = c) = in_a_result(given = b + 1, k = 5);
+    d = in_a_loop(count = c + 1, k = 5);
+    match a + b + c + d == 10 {
+        .Yes { puts(text = "ten"); }
+        .No { puts(text = "wrong"); }
+    };
+};
