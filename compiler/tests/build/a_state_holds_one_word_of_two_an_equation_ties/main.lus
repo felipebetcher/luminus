@@ -1,0 +1,119 @@
+// Locals bound to a value that computes nothing from what the state holds,
+// read after an `await`: a literal, a second name for a parameter, a field
+// of a record parameter, and the address of a field of an address. The state
+// keeps each erased, with the equation of its definition, and the step binds
+// it again to that definition where it resumes, so the state holds one word
+// where it held two (lang.md 2.5). A local computed by an operator is held.
+// The size of each cell is a fact the checker decides: the header, the
+// result, the tag of the state and what the state holds in the program.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref) = std.memory;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+Pair = type { Pair(a: u64, b: u64) };
+
+literal = async function (count: u64) -> u64 {
+    two: u64 = 2;
+    .Yield(result = slept) = driver.yield_now().await;
+    count % 1000 + two
+};
+
+alias = async function (count: u64) -> u64 {
+    again = count;
+    .Yield(result = slept) = driver.yield_now().await;
+    count % 1000 + again % 1000
+};
+
+field = async function (pair: Pair) -> u64 {
+    first = pair.a;
+    .Yield(result = slept) = driver.yield_now().await;
+    first % 1000 + pair.b % 1000
+};
+
+address = async function (place: Ref(Pair)) -> u64 {
+    second = place.b.ref;
+    .Yield(result = slept) = driver.yield_now().await;
+    memory.address(at = second) % 1000 + memory.address(at = place) % 1000
+};
+
+computed = async function (count: u64) -> u64 {
+    half = count / 2;
+    .Yield(result = slept) = driver.yield_now().await;
+    count % 1000 + half % 1000
+};
+
+// 32 bytes of header, 8 of result, 8 of tag, then the words held.
+literal_size: Eq(memory.size(TaskCell(literal, (count = 10))), 56) = .Refl;
+alias_size: Eq(memory.size(TaskCell(alias, (count = 10))), 56) = .Refl;
+field_size: Eq(memory.size(TaskCell(field, (pair = .Pair(a = 3, b = 4)))), 64) = .Refl;
+address_size = function (place: Ref(Pair)) -> Eq(memory.size(TaskCell(address, (place))), 56) { .Refl };
+computed_size: Eq(memory.size(TaskCell(computed, (count = 10))), 64) = .Refl;
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = start)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = one)) = memory.alloc(T = TaskCell(literal, (count = 10))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after_one)) = driver.block_on(fut = literal(count = 10), at = one, rt = start, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match one.result == 12 {
+        .Yes { puts(text = "the literal is 2 again after the await"); }
+        .No { puts(text = "the literal changed across the await"); }
+    };
+    memory.free(at = one);
+    .Some(value = (at = two)) = memory.alloc(T = TaskCell(alias, (count = 10))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after_two)) = driver.block_on(fut = alias(count = 10), at = two, rt = after_one, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match two.result == 20 {
+        .Yes { puts(text = "the second name is the parameter after the await"); }
+        .No { puts(text = "the second name changed across the await"); }
+    };
+    memory.free(at = two);
+    .Some(value = (at = three)) = memory.alloc(T = TaskCell(field, (pair = .Pair(a = 3, b = 4)))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after_three)) = driver.block_on(fut = field(pair = .Pair(a = 3, b = 4)), at = three, rt = after_two, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match three.result == 7 {
+        .Yes { puts(text = "the field is read off the record after the await"); }
+        .No { puts(text = "the field changed across the await"); }
+    };
+    memory.free(at = three);
+    .Some(value = (at = pair)) = memory.alloc(T = Pair).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = four)) = memory.alloc(T = TaskCell(address, (place = pair))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after_four)) = driver.block_on(fut = address(place = pair), at = four, rt = after_three, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match four.result == memory.address(at = pair.b.ref) % 1000 + memory.address(at = pair) % 1000 {
+        .Yes { puts(text = "the address of the field is found again after the await"); }
+        .No { puts(text = "the address of the field changed across the await"); }
+    };
+    memory.free(at = four);
+    memory.free(at = pair);
+    .Some(value = (at = five)) = memory.alloc(T = TaskCell(computed, (count = 10))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after_five)) = driver.block_on(fut = computed(count = 10), at = five, rt = after_four, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match five.result == 15 {
+        .Yes { puts(text = "the computed value is held across the await"); }
+        .No { puts(text = "the computed value changed across the await"); }
+    };
+    memory.free(at = five);
+    driver.close(rt = after_five);
+    close_heap();
+    .Ok(value = { })
+};
