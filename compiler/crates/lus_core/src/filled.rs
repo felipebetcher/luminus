@@ -499,7 +499,8 @@ fn constant_type(cx: &Cx, id: GlobalId, rec: u32) -> Result<Option<Value>, CoreE
 /// Whether a value is one the program has in hand (`lang.md` 2.10): a
 /// variable held in the program, as `held` says by level, a top-level
 /// constant, a call that is given values, or a field in the program of
-/// one. An array in hand is `n` values, so every cell of it is full.
+/// one. A tuple or a constructor of such values is read with its type, by
+/// [`in_hand_typed`]. An array in hand is `n` values, so every cell of it is full.
 ///
 /// # Cost
 ///
@@ -622,6 +623,91 @@ pub fn in_hand(
         }
         base = crate::eval::project(cx, base, *field, *name)?;
         ty = field_ty;
+    }
+    Ok(true)
+}
+
+/// Whether `value`, of the type `ty`, is one the program has in hand
+/// (`lang.md` 2.10): what [`in_hand`] says, or a tuple or a constructor of
+/// that type whose fields in the program are each in hand, a number or a
+/// function, each read at the type of its field. The type says which
+/// fields are in the program, and that a list is no array: the contents of
+/// an array are a list of constructors, and are no value of the program.
+///
+/// # Cost
+///
+/// One [`in_hand`], then a force of the value and of the type, and for each
+/// field an evaluation and a class of its type and one [`in_hand_typed`] of
+/// the field, so it recurses over the parts.
+///
+/// # Mirrors
+///
+/// `lus_kernel::cells::in_hand_typed` checks this again: a tuple or a
+/// constructor of values in hand (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// `crate::filled::Read::value`,
+/// `crate::valid::Judge::value_runs`.
+pub fn in_hand_typed(
+    cx: &Cx,
+    locals: Locals<'_>,
+    held: &dyn Fn(Lvl) -> bool,
+    value: &Value,
+    ty: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    if in_hand(cx, locals, held, value, rec)? {
+        return Ok(true);
+    }
+    let shape = force_at(cx, ty.clone(), rec)?;
+    let (binders, env, parts) = match (force_at(cx, value.clone(), rec)?, shape) {
+        (Value::Tuple(_, fields), Value::TupleTy(closure, _)) => {
+            let binders = cx.store().telescope(closure.telescope);
+            let binders = binders.ok_or(CoreError::BadId)?.to_vec();
+            (binders, closure.env.clone(), fields.to_vec())
+        }
+        (Value::Ctor(id, args), Value::TypeCon(former, given)) => {
+            let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
+            if decl.type_con != former {
+                return Ok(false);
+            }
+            let declared = cx.signature().type_con(former).ok_or(CoreError::BadId)?;
+            let params = cx.store().telescope_len(declared.params) as usize;
+            let binders = cx.store().telescope(decl.fields);
+            let binders = binders.ok_or(CoreError::BadId)?.to_vec();
+            let (Some(given), Some(fields)) = (given.get(..params), args.get(params..)) else {
+                return Ok(false);
+            };
+            let env = Env::empty().extend(given.iter().cloned());
+            (binders, env, fields.to_vec())
+        }
+        _ => return Ok(false),
+    };
+    if binders.len() != parts.len() {
+        return Ok(false);
+    }
+    let mut env = env;
+    for (binder, part) in binders.iter().zip(&parts) {
+        let part_ty = eval_at(cx, &env, binder.ty, rec)?;
+        env = env.push(part.clone());
+        let class = match binder.written {
+            Written::Ghost => Class4::Zero,
+            Written::Tracked => Class4::Tracked,
+            Written::Once | Written::None => class_of(cx, locals, &part_ty)?,
+        };
+        if matches!(class, Class4::Zero | Class4::Tracked)
+            || !matches!(integer_at(cx, &part_ty, rec)?, Integer::Other)
+            || matches!(force_at(cx, part_ty.clone(), rec)?, Value::Pi(..))
+        {
+            continue;
+        }
+        if !in_hand_typed(cx, locals, held, part, &part_ty, rec.saturating_add(1))? {
+            return Ok(false);
+        }
     }
     Ok(true)
 }
@@ -939,11 +1025,12 @@ impl Read<'_> {
         }
         // A value in hand is filled whatever the layout of its type, which
         // the proof `held` does not read (`lang.md` 2.10, 3.1).
-        let in_hand = in_hand(
+        let in_hand = in_hand_typed(
             self.cx,
             self.outer,
             &|level: Lvl| self.held.get(level.0 as usize) == Some(&true),
             value,
+            ty,
             rec,
         )?;
         if in_hand {

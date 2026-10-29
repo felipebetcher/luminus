@@ -476,7 +476,7 @@ impl Context {
         }
         // A local that stands for a value is in hand where that value is.
         match definition {
-            Some(definition) => crate::cells::in_hand(kernel, self, &definition),
+            Some(definition) => crate::cells::in_hand_typed(kernel, self, &definition, &ty),
             None => Ok(false),
         }
     }
@@ -2582,7 +2582,7 @@ fn app_type<S: Terms>(
         .contains(&Some(id))
     {
         let in_hand = match values.as_slice() {
-            [_, value] => crate::cells::in_hand(kernel, cx, value)?,
+            [ty, value] => crate::cells::in_hand_typed(kernel, cx, value, ty)?,
             _ => false,
         };
         if !in_hand {
