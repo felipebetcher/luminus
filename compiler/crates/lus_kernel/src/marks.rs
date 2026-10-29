@@ -2110,7 +2110,8 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
     /// and used nowhere, may be left by `main`: it is the `Mask` of the
     /// first thread or the access to a cell of static memory, or a record
     /// that holds one and each of whose other fields has nothing to use
-    /// (`lang.md` 2.10, 4.2).
+    /// (`lang.md` 2.10, 4.2). An access to a cell of static memory whose
+    /// content is used once is refused, `Why::Dies`.
     fn may_be_left(
         &mut self,
         scope: &Scope,
@@ -2124,6 +2125,11 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
             return Ok(Left::Nothing);
         }
         if held::may_leave(self.kernel, scope.depth(), &node.ty)? {
+            // A cell of static memory does not end, so a value used once
+            // left in it at the `}` of `main` is dropped (`lang.md` 4.2).
+            if held::dies_in_static(self.kernel, &scope.typing, &node.ty)? {
+                return Err(self.refuse(at, Why::Dies));
+            }
             return Ok(Left::Root);
         }
         if depth == 0 {

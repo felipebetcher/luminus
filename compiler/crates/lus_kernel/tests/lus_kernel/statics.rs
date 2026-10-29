@@ -497,3 +497,48 @@ fn the_access_mentioned_in_a_type_is_refused() {
     });
     assert_eq!(refused, vec![("Same".to_string(), Why::Static)]);
 }
+
+/// A cell of static memory that holds a value used once, written in `main`.
+/// `taken` says whether `main` takes it out again before its `}`.
+fn holds_a_ticket(taken: bool) -> String {
+    let end = match taken {
+        true => "    .Ticket = slot.deref;\n",
+        false => "",
+    };
+    format!(
+        "\
+(Event, Host) = std.effects;
+memory = std.memory;
+
+pub Ticket = 1 type {{ pub Ticket(number: u64) }};
+
+pub slot = memory.static(value = .Ticket(number = 0), T = Ticket);
+
+pub main = function (host: Host(.Nil)) -> (host: Host(_)) {{
+    .Ticket = slot.deref;
+    mut slot.deref = .Ticket(number = 7);
+{end}}};
+"
+    )
+}
+
+/// A cell of static memory does not end, so what it holds at the `}` of
+/// `main` stays there: a value used once left in it would be dropped. The
+/// checker says LUS4006, and the kernel refuses it too (`lang.md` 4.2).
+#[test]
+fn a_value_used_once_left_in_a_static_cell_by_main_is_refused() {
+    assert_eq!(
+        kernel_says_of(&holds_a_ticket(false), &["LUS4006"], &|_, _, _| {}),
+        vec![("main".to_string(), Why::Dies)]
+    );
+}
+
+/// Taken out before the `}`, the cell ends `main` empty, and `main` may
+/// leave its access.
+#[test]
+fn a_static_cell_emptied_by_main_is_left() {
+    assert_eq!(
+        kernel_says_of(&holds_a_ticket(true), &[], &|_, _, _| {}),
+        Vec::new()
+    );
+}

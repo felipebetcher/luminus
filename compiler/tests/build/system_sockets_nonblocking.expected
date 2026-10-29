@@ -1,5 +1,7 @@
 listening without blocking
 it would block
+the deadline came first
+ready
 accepted a non-blocking connection
 it would block
 sent four bytes

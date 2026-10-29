@@ -466,6 +466,10 @@ struct Leaf {
     /// first thread or the access to a cell of static memory, which `main`
     /// may leave (`lang.md` 4.2).
     first_root: bool,
+    /// The cell of static memory whose access or `Shell` stands there with
+    /// a content that may not stay at the `}` of `main`: neither `.Uninit`
+    /// nor of class `*` (`lang.md` 4.2).
+    dies: Option<GlobalId>,
 }
 
 /// One walk over the body of one definition.
@@ -2013,11 +2017,16 @@ impl<'a> Walk<'a> {
         let next = rec.saturating_add(1);
         if tree.fields().is_empty() {
             let first_root = self.is_first_root(base, ty, next)?;
+            let dies = match first_root {
+                true => self.static_that_dies(base, ty, next)?,
+                false => None,
+            };
             out.push(Leaf {
                 names: names.clone(),
                 held,
                 uses: tree.rest().clone(),
                 first_root,
+                dies,
             });
             return Ok(());
         }
@@ -2041,6 +2050,10 @@ impl<'a> Walk<'a> {
                 _ => {
                     let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
                     let first_root = self.is_first_root(&field_base, &field_ty, next)?;
+                    let dies = match first_root {
+                        true => self.static_that_dies(&field_base, &field_ty, next)?,
+                        false => None,
+                    };
                     out.push(Leaf {
                         names: names.clone(),
                         held: here,
@@ -2049,6 +2062,7 @@ impl<'a> Walk<'a> {
                             _ => tree.rest().clone(),
                         },
                         first_root,
+                        dies,
                     });
                 }
             }
@@ -2252,6 +2266,82 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// The cell of static memory of a token of type `ty` that `main` may
+    /// leave, when what it leaves there may not stay: an access to an
+    /// address inside the cell, or the `Shell` of a record there, whose
+    /// content is not `.Uninit` and whose type is not of class `*`. A value
+    /// used once in such a cell at the `}` of `main` would be dropped there,
+    /// as one in the cell of a local would at its `}` (`lang.md` 4.2). A
+    /// tuple of tokens gives the first of its fields that does.
+    ///
+    /// # Cost
+    ///
+    /// One [`force_at`] of the type; for an access or a `Shell` the walk of
+    /// [`static_cell_of`] outwards from the address, one [`force_at`] of the
+    /// content, and one class walk of the type of the cell when it is full;
+    /// for a tuple the same for each field.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::held::dies_in_static` checks this again: what a cell of
+    /// static memory may hold at the `}` of `main` (`lang.md` 4.2).
+    fn static_that_dies(
+        &mut self,
+        base: &Value,
+        ty: &Value,
+        rec: u32,
+    ) -> Result<Option<GlobalId>, CoreError> {
+        if rec >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        let next = rec.saturating_add(1);
+        let builtins = *self.cx.signature().builtins();
+        match force_at(self.cx, ty.clone(), rec)? {
+            Value::Rigid(Head::Global(id), spine)
+                if Some(id) == builtins.global(Known::MemoryAccess)
+                    || Some(id) == builtins.global(Known::MemoryShell) =>
+            {
+                let [Elim::App(args)] = spine.as_slice() else {
+                    return Ok(None);
+                };
+                let [cell_ty, at, content, _] = &args[..] else {
+                    return Ok(None);
+                };
+                let Some(cell) = static_cell_of(self.cx, at, rec)? else {
+                    return Ok(None);
+                };
+                let empty = matches!(
+                    force_at(self.cx, content.clone(), rec)?,
+                    Value::Ctor(ctor, _) if Some(ctor) == builtins.ctor(Known::PreludeContentCtorUninit)
+                );
+                if empty {
+                    return Ok(None);
+                }
+                let depth = self.locals.depth();
+                let lookup = |level: Lvl| self.locals.ty(level).cloned();
+                let seen = crate::class::Locals::Lookup(depth, &lookup);
+                let class = crate::class::class_of(self.cx, seen, cell_ty)?;
+                Ok(match class {
+                    crate::class::Class4::Many => None,
+                    _ => Some(cell),
+                })
+            }
+            forced @ Value::TupleTy(..) => {
+                let fields = self.record_fields(&forced, next)?;
+                for (at, name) in fields.iter().enumerate() {
+                    let number = u32::try_from(at).unwrap_or(u32::MAX);
+                    let (_, field_ty) = field_type_at(self.cx, base, &forced, number, next)?;
+                    let field_base = project_at(self.cx, base.clone(), number, *name, next)?;
+                    if let Some(cell) = self.static_that_dies(&field_base, &field_ty, next)? {
+                        return Ok(Some(cell));
+                    }
+                }
+                Ok(None)
+            }
+            _ => Ok(None),
+        }
+    }
+
     /// Reports every leaf that does not fit the class its path is held at.
     ///
     /// `scope` is the term the binder is in scope over.
@@ -2262,6 +2352,17 @@ impl<'a> Walk<'a> {
             // static memory may die unused at the `}` of `main`
             // (`lang.md` 4.2).
             let left = self.in_main && leaf.first_root && want.used_once();
+            // An access left there whose cell holds a value used once would
+            // drop it: the cell ends `main` empty or holding a value of class
+            // `*`, as the cell of a local ends at its `}` (`lang.md` 4.2).
+            if let (true, Count::Zero, Some(cell)) = (left, leaf.uses.count, leaf.dies) {
+                let error = CheckError::new(slot.origin, CheckCode::CellCannotDie)
+                    .with("cell", Datum::Global(cell))
+                    .with("path", Datum::Path(slot.name, leaf.names.clone()))
+                    .met_after(scope);
+                self.push_error(UsageError { error, kind: None });
+                continue;
+            }
             let limit = match left {
                 true => Limit::AtMostOne,
                 false => Limit::from(want),
@@ -3860,16 +3961,27 @@ fn either(left: Flow, right: Flow) -> Flow {
 /// Whether an address is that of a cell of static memory, or of a field, a
 /// cell or a range inside one (`lang.md` 4.2).
 fn inside_static(cx: &Cx, at: &Value, rec: u32) -> Result<bool, CoreError> {
+    Ok(static_cell_of(cx, at, rec)?.is_some())
+}
+
+/// The cell of static memory an address is in: the cell itself, or the one a
+/// field, a cell or a range is inside (`lang.md` 4.2).
+///
+/// # Cost
+///
+/// One [`force_at`] for each step outwards from the address, linear in its
+/// nesting.
+fn static_cell_of(cx: &Cx, at: &Value, rec: u32) -> Result<Option<GlobalId>, CoreError> {
     let builtins = *cx.signature().builtins();
     let mut at = force_at(cx, at.clone(), rec)?;
     for _ in 0..MAX_DEPTH {
         let inner = match &at {
             Value::Rigid(Head::Global(cell), spine) if spine.is_empty() => {
-                return Ok(cx.signature().static_cell(*cell).is_some());
+                return Ok(cx.signature().static_cell(*cell).map(|_| *cell));
             }
             Value::Rigid(Head::Form(form), spine) if spine.is_empty() => match &**form {
                 crate::value::FormValue::Field(base, ..) => base.clone(),
-                _ => return Ok(false),
+                _ => return Ok(None),
             },
             // A cell, a range, or the same address at another type: each
             // names its base third.
@@ -3879,18 +3991,18 @@ fn inside_static(cx: &Cx, at: &Value, rec: u32) -> Result<bool, CoreError> {
                     || Some(*id) == builtins.global(Known::MemoryRetype) =>
             {
                 let [Elim::App(args)] = spine.as_slice() else {
-                    return Ok(false);
+                    return Ok(None);
                 };
                 match args.get(2) {
                     Some(base) => base.clone(),
-                    None => return Ok(false),
+                    None => return Ok(None),
                 }
             }
-            _ => return Ok(false),
+            _ => return Ok(None),
         };
         at = force_at(cx, inner, rec)?;
     }
-    Ok(false)
+    Ok(None)
 }
 
 /// The leaves a check reads. When control never gets past the body, one thing

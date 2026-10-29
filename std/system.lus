@@ -1470,6 +1470,71 @@ wait_for = function (
     }
 };
 
+// What a wait is for: a read that would not block, or a write.
+pub Interest = * type { pub Readable, pub Writable };
+
+// The events of `poll` for each.
+events_of = function (interest: Interest) -> i16 {
+    match interest {
+        .Readable { 1 }
+        .Writable { 4 }
+    }
+};
+
+// The longest timeout `poll` takes, in milliseconds: the largest i32.
+longest_wait: u64 = 2147483647;
+
+// The timeout of `poll` from `start` to `until`, in milliseconds: rounded up,
+// so that a wait does not end before `until`, and at most `longest_wait`;
+// -1 waits with no end, for `never`.
+timeout_to = function (start: Instant, until: Instant) -> i32 {
+    .No = until == never else { .Yes { -1 } };
+    .Some(value = left) = elapsed(earlier = start, later = until) else { .None { 0 } };
+    whole = left / 1000000;
+    milliseconds = match whole < longest_wait {
+        .Yes {
+            match left % 1000000 == 0 {
+                .Yes { whole }
+                .No { whole + 1 }
+            }
+        }
+        .No { longest_wait }
+    };
+    // At most the largest i32, so its bits are its value.
+    (to) = convert_wrap(x = milliseconds, sign = .Signed, width = .W32);
+    to
+};
+
+// Waits until `file` is ready for `interest`, or until the monotonic clock
+// reads `until`; `never` waits for as long as it takes. A wait of more than
+// `longest_wait` milliseconds is several calls of `poll`, each to the clock
+// read before it. It asks `may` whatever `until` is, since a wait with a
+// deadline still waits on the peer until then.
+pub wait_until = function (
+    done: List(Event),
+    host: Host(done),
+    file: Descriptor,
+    waits: Waits,
+    open: Open(file, waits),
+    interest: Interest,
+    until: Instant,
+    may: Blocking,
+) -> (host: Host(append(_, done)), open, may, result: Result(Readiness, Error)) {
+    loop (ran: List(Event) = .Nil, host: Host(append(ran, done)), open: Open(file, waits)) unbounded {
+        .Ok(value = start) = now(clock = .Monotonic).result else {
+            .Error(reason) { (result = .Error(reason)) }
+        };
+        (result = found) = wait_for(file, events = events_of(interest), milliseconds = timeout_to(start, until));
+        .Ok(value = readiness) = found else { .Error(reason) { (result = .Error(reason)) } };
+        .TimedOut = readiness else { .Ready { (result = .Ok(value = .Ready)) } };
+        .Ok(value = later) = now(clock = .Monotonic).result else {
+            .Error(reason) { (result = .Error(reason)) }
+        };
+        .Yes = later < until else { .No { (result = .Ok(value = .TimedOut)) } };
+        self()
+    }
+};
+
 // Waits until a read of `file` would not block, for at most `milliseconds`;
 // -1 waits for as long as it takes, and asks `may`.
 pub wait_readable = function (

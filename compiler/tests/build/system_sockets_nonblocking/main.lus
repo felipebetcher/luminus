@@ -2,8 +2,9 @@
 // listener with no connection waiting, and a non-blocking connection with no
 // bytes waiting, each fail with `.WouldBlock` where a blocking one would wait.
 // The client ends its sending half with `shutdown_write` and still reads the
-// answer; a blocking socket is turned non-blocking by `set_nonblocking`
-// (lang.md 6).
+// answer; a blocking socket is turned non-blocking by `set_nonblocking`.
+// `wait_until` waits for a descriptor up to an instant of the monotonic
+// clock (lang.md 6).
 
 (Event, Host, Blocking, puts) = std.effects;
 system = std.system;
@@ -17,6 +18,19 @@ said = function (done: List(Event), host: Host(done), error: Error) -> (host: Ho
     match error {
         .WouldBlock { puts(text = "it would block"); }
         _ { puts(text = "another error"); }
+    };
+};
+
+// Says what a wait found.
+readiness = function (done: List(Event), host: Host(done), found: Result(system.Readiness, Error)) -> (host: Host(append(_, done))) {
+    match found {
+        .Ok(value = ready) {
+            match ready {
+                .Ready { puts(text = "ready"); }
+                .TimedOut { puts(text = "the deadline came first"); }
+            };
+        }
+        .Error { puts(text = "the wait failed"); }
     };
 };
 
@@ -70,6 +84,7 @@ talk = function (
     .Ok(value = .Opened(file = client)) = system.connect_tcp(to = bound).result else {
         .Error { puts(text = "cannot connect"); }
     };
+    readiness(found = system.wait_until(file = listener, interest = .Readable, until = system.never).result);
     .Ok(value = .Accepted(file = server)) = system.accept_connection(listener, mode = .NonBlocking).result else {
         .Error {
             puts(text = "cannot accept");
@@ -133,6 +148,15 @@ run = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Ho
         }
         .Error(reason) { said(error = reason); }
     };
+    // Nor by a deadline 20 milliseconds away.
+    .Ok(value = start) = system.now(clock = .Monotonic).result else {
+        .Error {
+            puts(text = "no time");
+            system.close_descriptor(file = listener);
+        }
+    };
+    deadline = system.after(now = start, duration = 20000000);
+    readiness(found = system.wait_until(file = listener, interest = .Readable, until = deadline).result);
     talk(listener, bound);
     system.close_descriptor(file = listener);
     // A socket made non-blocking, bound to nothing.
