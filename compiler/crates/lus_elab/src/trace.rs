@@ -4,11 +4,13 @@
 //! an erased field nobody wrote, and the token in scope is `Host(held)`.
 //! `did` is what `held` has in front of `done`: each `.Cons` peeled off, and
 //! each `append` whose front is stuck, a callee's own `did`, kept whole.
-//! Where every event in front is a `.Cons`, `append` unfolds and conversion
-//! alone says that `held` is `append(did, done)`. Where a stuck `append`
-//! stands in front, the two are equal by `append_assoc`, and where a `match`
-//! left the trace, by that `match` over the same scrutinee. The proof goes
-//! into the cast of the token, which the kernel checks as any `cast`.
+//! Each step is a lemma of the prelude: `append_nil_front` at the bottom,
+//! `cons_same` and `append_cons_front` for an event, `append_same` and
+//! `append_assoc` for a stuck front, and the `match` a `match` left over the
+//! same scrutinee. The proof goes into the cast of the token, which the
+//! kernel checks as any `cast`: no step leans on `append` reducing over a
+//! trace the program holds, which the kernel may not do where that trace
+//! rests on a value read at run time (rule 6 of `lang.md` 1.3).
 //!
 //! The step is no inference across functions: the `did` it finds is a field
 //! of the body's own value, never part of a function's type.
@@ -29,8 +31,7 @@ pub(crate) struct Did {
     /// The events in front of `done`, newest first, under the locals in
     /// scope.
     pub did: Value,
-    /// The proof of `Eq(held, append(did, done))`, where conversion alone
-    /// does not say it.
+    /// The proof of `Eq(held, append(did, done))`.
     pub proof: Option<TermId>,
 }
 
@@ -236,7 +237,11 @@ fn step(
         }
         *budget -= 1;
         if same(ctx, at.depth, &now, done)? {
-            break (nil(ctx, item)?, None);
+            // `append(.Nil, done)` is `done` by the lemma that says so, and
+            // never by a reduction of `append` over a trace the program
+            // holds, which the kernel may not make (`lang.md` 4.2).
+            let proof = lemma(ctx, at, Known::PreludeAppendNilFront, &[item.clone(), done.clone()], &[])?;
+            break (nil(ctx, item)?, Some((proof, true)));
         }
         // An `append` whose front is a constructor unfolds; one whose front
         // is stuck is a layer of its own.
@@ -261,30 +266,58 @@ fn step(
             }
             forced @ Value::Rigid(Head::Var(_), _) => {
                 match cases(ctx, at, &forced, done, item, budget, rec)? {
-                    Some(found) => break found,
+                    Some((did, proof)) => break (did, proof.map(|proof| (proof, false))),
                     None => return Ok(None),
                 }
             }
             _ => return Ok(None),
         }
     };
-    let (mut did, mut proof) = bottom;
+    // `bare` says the proof is still the one of the bottom where it is
+    // `done` itself, with nothing in front.
+    let (mut did, bottom_proof) = bottom;
+    let mut bare = bottom_proof.is_some_and(|(_, bare)| bare);
+    let mut proof = bottom_proof.map(|(proof, _)| proof);
     for layer in layers.into_iter().rev() {
         match layer {
             Layer::Cons { head, tail } => {
                 let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
+                let front = Value::Ctor(cons, std::rc::Rc::from(vec![item.clone(), head.clone(), did.clone()]));
                 if let Some(inner) = proof {
-                    // cons_same(head, tail, append(did, done), inner)
-                    let args = [item.clone(), head.clone(), tail, behind];
-                    proof = Some(lemma(ctx, at, Known::PreludeConsSame, &args, &[inner])?);
+                    // cons_same(head, tail, append(did, done), inner), then
+                    // .Cons(head, append(did, done)) = append(.Cons(head, did), done)
+                    let args = [item.clone(), head.clone(), tail.clone(), behind.clone()];
+                    let consed = lemma(ctx, at, Known::PreludeConsSame, &args, &[inner])?;
+                    let args = [item.clone(), head.clone(), did.clone(), done.clone()];
+                    let unfolds = lemma(ctx, at, Known::PreludeAppendConsFront, &args, &[])?;
+                    let list = list_of(ctx, item)?;
+                    let whole = Value::Ctor(cons, std::rc::Rc::from(vec![item.clone(), head.clone(), tail]));
+                    let inside = Value::Ctor(cons, std::rc::Rc::from(vec![item.clone(), head, behind]));
+                    let after = applied(ctx, at, append, &[item.clone(), front.clone(), done.clone()])?;
+                    proof = Some(lemma(
+                        ctx,
+                        at,
+                        Known::PreludeTrans,
+                        &[list, whole, inside, after],
+                        &[consed, unfolds],
+                    )?);
                 }
-                did = Value::Ctor(cons, std::rc::Rc::from(vec![item.clone(), head, did]));
+                did = front;
+                bare = false;
             }
             Layer::Append { front, rest } => {
-                if proof.is_none() && is_nil(ctx, &did)? {
+                // `append(front, done)` is what the trace is where `done`
+                // stands right behind the stuck front: the proof is that
+                // `append` of the same list behind it.
+                if bare && is_nil(ctx, &did)? {
+                    let refl = refl_of(ctx, at, item, &rest)?;
+                    let args = [item.clone(), front.clone(), rest, done.clone()];
+                    proof = Some(lemma(ctx, at, Known::PreludeAppendSame, &args, &[refl])?);
                     did = front;
+                    bare = false;
                     continue;
                 }
+                bare = false;
                 let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
                 let both = applied(ctx, at, append, &[item.clone(), front.clone(), did.clone()])?;
                 // append(append(front, did), done) = append(front, append(did, done))
@@ -493,6 +526,19 @@ fn cases(
     });
     let proof = ctx.add(Term::Match(proof), at.origin);
     Ok(Some((did, Some(proof))))
+}
+
+/// `.Refl` at `value`, a list of `item`: the proof that a list is itself.
+fn refl_of(ctx: &mut Ctx, at: &At, item: &Value, value: &Value) -> Elab<TermId> {
+    let refl = ctx
+        .cx()
+        .signature()
+        .builtins()
+        .ctor(Known::PreludeEqCtorRefl)
+        .ok_or(CoreError::BadId)?;
+    let list = list_of(ctx, item)?;
+    let made = Value::Ctor(refl, std::rc::Rc::from(vec![list, value.clone()]));
+    Ok(quote(ctx.cx_mut(), at.depth, &made, QuoteMode::Folded)?)
 }
 
 /// A length as a count of binders.

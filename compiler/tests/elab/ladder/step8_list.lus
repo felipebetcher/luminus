@@ -1124,6 +1124,19 @@ pub append_same = function (T: Type, front: List(T), a: List(T), b: List(T), sam
     }
 };
 
+// `append` of a list that starts empty, or with one item, by its first
+// step. Both hold by computation over variables; a proof of the trace of
+// the Host names them, so the checker never has to reduce `append` over a
+// trace the program holds (lang.md 4.2).
+pub append_nil_front = function (T: Type, list: List(T)) -> Eq(list, append(List.Nil, list)) {
+    .Refl
+};
+
+pub append_cons_front = function (T: Type, head: T, front: List(T), rest: List(T))
+    -> Eq(List.Cons(head, append(front, rest)), append(List.Cons(head, front), rest)) {
+    .Refl
+};
+
 pub length_append = function (T: Type, left: List(T), right: List(T))
     -> Eq(length(append(left, right)), add(length(left), length(right))) {
     match left {

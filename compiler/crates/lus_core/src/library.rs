@@ -355,6 +355,10 @@ table! {
     PreludeConsSame: "prelude" "cons_same" Global;
     PreludeAppendAssoc: "prelude" "append_assoc" Global;
     PreludeAppendSame: "prelude" "append_same" Global;
+    /// `append_nil_front` of the prelude: a step of the trace of the Host.
+    PreludeAppendNilFront: "prelude" "append_nil_front" Global;
+    /// `append_cons_front` of the prelude: a step of the trace of the Host.
+    PreludeAppendConsFront: "prelude" "append_cons_front" Global;
     ///
     /// `length_append` of the prelude, a step of the contents.
     PreludeLengthAppend: "prelude" "length_append" Global;
