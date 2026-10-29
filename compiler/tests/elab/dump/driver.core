@@ -179,6 +179,9 @@ sleep_until = function (until: Instant) { (Request(Sleep, Bound(until, No)), Ref
 yield_now : function () -> (want: Request, same: Eq(Request, want, Request(Yield, no_bound)))
 roles yield_now()
 yield_now = function () { (Request(Yield, no_bound), Refl(Request, Request(Yield, no_bound))); }
+notify : function (ev: Ref(Bell), listen: Listen(ev), bound: Bound) -> (want: Request, same: Eq(Request, want, Request(Notify(ev, listen), bound)))
+roles notify(ev named, listen found, bound named)
+notify = function (ev: Ref(Bell), listen: Listen(ev), bound: Bound) { (Request(Notify(ev, listen), bound), Refl(Request, Request(Notify(ev, listen), bound))); }
 accept : function (file: Descriptor, open: Open(file, NonBlocking), bound: Bound) -> (want: Request, same: Eq(Request, want, Request(Accept(file, open), bound)))
 roles accept(file named, open found, bound named)
 accept = function (file: Descriptor, open: Open(file, NonBlocking), bound: Bound) { (Request(Accept(file, open), bound), Refl(Request, Request(Accept(file, open), bound))); }

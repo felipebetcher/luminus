@@ -1166,6 +1166,13 @@ pub yield_now = function () -> (want: Request, same: Eq(want, .Request(op = .Yie
     (want = .Request(op = .Yield, bound = no_bound), same = .Refl)
 };
 
+// The wait on a bell, until another rings it: `.Ok` with the fact that it
+// rang, and the Listen back.
+pub notify = function (ev: Ref(Bell), listen: Listen(ev), bound: Bound)
+    -> (want: Request, same: Eq(want, .Request(op = .Notify(ev, listen = listen), bound))) {
+    (want = .Request(op = .Notify(ev, listen = listen), bound), same = .Refl)
+};
+
 // A connection on the listening socket `file`, at `.NonBlocking`, so that it
 // is the descriptor of the next request.
 pub accept = function (file: Descriptor, open: Open(file, .NonBlocking), bound: Bound)
