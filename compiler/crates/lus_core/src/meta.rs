@@ -54,6 +54,14 @@ pub struct ScopeNode {
     /// A node above it, for finding the ancestor at a level in a number of
     /// steps logarithmic in the depth: the skew-binary jumps of Myers.
     jump: Option<ScopeId>,
+    /// The value of a transparent binding, which the environment holds at
+    /// its level.
+    value: Option<Value>,
+    /// The environment of the scope ending here as a solution's variables
+    /// read it: each binder a solution may name is its own variable, and
+    /// every other one its value. Made the first time it is asked, once the
+    /// node no longer changes, and shared by the nodes below it.
+    open: OnceCell<Env>,
 }
 
 /// A node of the tree of scopes, by its place in the store.
@@ -177,6 +185,10 @@ pub struct MetaStore {
     /// read stays true while none of them is solved and nothing is taken
     /// back.
     reads: RefCell<Option<Vec<MetaId>>>,
+    /// The environments of fresh variables made so far, by their depth:
+    /// each holds the variable of every level below it, and shares all but
+    /// its last block with the one before it.
+    fresh: RefCell<Vec<Env>>,
 }
 
 /// A point in the history of a [`MetaStore`], which the store can be taken
@@ -265,7 +277,8 @@ impl MetaStore {
         }
     }
 
-    /// A node of the tree of scopes: a binder at `level` over `parent`.
+    /// A node of the tree of scopes: a binder at `level` over `parent`, with
+    /// the value of a transparent binding, or `None` for a variable.
     ///
     /// # Cost
     ///
@@ -280,8 +293,11 @@ impl MetaStore {
         name: Name,
         ty: Value,
         mark: Mark,
-        kept: bool,
+        value: Option<Value>,
     ) -> ScopeId {
+        // A transparent binding is in the environment as its value, so no
+        // value holds its variable and no solution names it.
+        let kept = value.is_none();
         let above = parent.and_then(|parent| self.scopes.get(parent.0 as usize));
         let level = above.map_or(Lvl(0), |node| Lvl(node.level.0.saturating_add(1)));
         let defined = above
@@ -313,6 +329,8 @@ impl MetaStore {
             kept,
             defined,
             jump,
+            value,
+            open: OnceCell::new(),
         });
         id
     }
@@ -719,6 +737,78 @@ impl MetaStore {
         }))
     }
 
+    /// The environment the solution of a meta is read in where every level a
+    /// solution may name is its own variable: the variable of each such
+    /// level, and the value of every other binding the scope gave it. It is
+    /// what [`crate::eval::eval_at`] gives the solution in an environment of
+    /// fresh variables, without one value per level for each reading. `None`
+    /// for a meta nobody made, or one whose scope was let go of.
+    ///
+    /// # Cost
+    ///
+    /// Constant once each node of the scope was asked. A node is asked once:
+    /// its environment is the one of its parent with one more value, so the
+    /// first reading costs the nodes of the scope not asked before.
+    ///
+    /// # Called by
+    ///
+    /// `crate::zonk::solution_of`.
+    pub fn open_env(&self, meta: MetaId) -> Option<Env> {
+        let entry = self.metas.get(meta.index() as usize)?;
+        if entry.released {
+            return None;
+        }
+        // A meta that stands for a term of the source may name every binder.
+        if entry.scope.defined {
+            return Some(self.fresh_env(entry.scope.depth));
+        }
+        let mut asked = Vec::new();
+        let mut at = entry.scope.node;
+        let mut env = Env::empty();
+        while let Some(id) = at {
+            let node = self.scopes.get(id.0 as usize)?;
+            if let Some(open) = node.open.get() {
+                env = open.clone();
+                break;
+            }
+            asked.push(node);
+            at = node.parent;
+        }
+        for node in asked.into_iter().rev() {
+            let value = match (&node.value, node.kept) {
+                (_, true) => Value::var(node.level),
+                (Some(value), false) => value.clone(),
+                (None, false) => return None,
+            };
+            env = env.push(value);
+            let _ = node.open.set(env.clone());
+        }
+        Some(env)
+    }
+
+    /// An environment of `depth` fresh variables, each at its own level.
+    ///
+    /// # Cost
+    ///
+    /// Constant for a depth made before; otherwise one push for each level
+    /// past the deepest made so far.
+    ///
+    /// # Called by
+    ///
+    /// [`MetaStore::open_env`], `crate::zonk::solution_of`.
+    pub fn fresh_env(&self, depth: Lvl) -> Env {
+        let mut fresh = self.fresh.borrow_mut();
+        if fresh.is_empty() {
+            fresh.push(Env::empty());
+        }
+        while fresh.len() <= depth.0 as usize {
+            let level = Lvl(count(fresh.len()).saturating_sub(1));
+            let next = fresh.last().map(|env| env.push(Value::var(level)));
+            fresh.push(next.unwrap_or_default());
+        }
+        fresh.get(depth.0 as usize).cloned().unwrap_or_default()
+    }
+
     /// The names of the binders of the scope of a meta, the outermost first:
     /// what its type is printed under.
     ///
@@ -826,6 +916,8 @@ impl MetaStore {
         let blank = Value::Integer(crate::integer::IntegerType::U64, 0);
         for node in self.scopes.iter_mut().skip(scopes as usize) {
             node.ty = blank.clone();
+            node.value = None;
+            node.open = OnceCell::new();
         }
         self.released = (count(self.metas.len()), count(self.scopes.len()));
     }

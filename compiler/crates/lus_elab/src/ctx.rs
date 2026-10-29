@@ -3611,16 +3611,17 @@ impl<'s> Ctx<'s> {
         self.pushes = self.pushes.saturating_add(1);
         local.pushed = self.pushes;
         if local.kind.binds() {
-            // A transparent binding is in the environment as its value, so
-            // no value holds its variable and no solution names it.
-            let kept = !matches!(local.kind, LocalKind::Defined(_));
             let parent = self.scope_node();
+            let defined = match &local.kind {
+                LocalKind::Defined(value) => Some(value.clone()),
+                _ => None,
+            };
             let node = self.cx.metas_mut().push_scope(
                 parent,
                 local.name,
                 local.ty.clone(),
                 local.mark.unwrap_or(Mark::Many),
-                kept,
+                defined,
             );
             local.scope = Some(node);
             // The environment keeps the type of a variable: a call through

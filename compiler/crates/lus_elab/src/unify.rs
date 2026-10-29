@@ -1552,10 +1552,10 @@ mod tests {
         let nat = eval(&cx, &Env::empty(), nat_ty).unwrap_or(Value::Integer(IntegerType::U64, 0));
         let first = cx
             .metas_mut()
-            .push_scope(None, Name(0), nat.clone(), Mark::Many, true);
+            .push_scope(None, Name(0), nat.clone(), Mark::Many, None);
         let second = cx
             .metas_mut()
-            .push_scope(Some(first), Name(0), nat.clone(), Mark::Many, true);
+            .push_scope(Some(first), Name(0), nat.clone(), Mark::Many, None);
         let scope = lus_core::meta::MetaScope {
             node: Some(second),
             depth: Lvl(2),
