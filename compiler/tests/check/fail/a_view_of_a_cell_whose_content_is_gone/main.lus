@@ -8,7 +8,7 @@
 (TaskCell) = std.driver;
 memory = std.memory;
 
-Out = function (state: u64) -> Type { u64 };
+Out = function (state: 0 u64) -> Type { u64 };
 
 Parent = type { Parent(state: u64, slot: TaskCell(T = Out)) };
 

@@ -96,10 +96,10 @@ b6():
     callsymbol exit(v12)
     unreachable
 b7(v11: ptr):
-    v13 = fieldaddr v11, TaskCell, 0
-    v14 = const 10
-    v15 = make keeps_x23_Frame_i64_i64_i64_i64_i64.Start(v14)
-    store v13, v15
+    v13 = const 10
+    v14 = make keeps_x23_Frame_i64_i64_i64_i64_i64.Start(v13)
+    v15 = fieldaddr v11, TaskCell, 0
+    store v15, v14
     v16 = fieldaddr v11, TaskCell, 2
     v17 = const 0
     v18 = const 0
@@ -148,10 +148,10 @@ b16():
     callsymbol exit(v41)
     unreachable
 b17(v40: ptr):
-    v42 = fieldaddr v40, TaskCell_1, 0
-    v43 = const 7
-    v44 = make echoes_x23_Frame_i64_i64.Start(v43)
-    store v42, v44
+    v42 = const 7
+    v43 = make echoes_x23_Frame_i64_i64.Start(v42)
+    v44 = fieldaddr v40, TaskCell_1, 0
+    store v44, v43
     v45 = fieldaddr v40, TaskCell_1, 2
     v46 = const 0
     v47 = const 0

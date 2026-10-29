@@ -119,9 +119,9 @@ b4():
     callsymbol exit(v10)
     unreachable
 b5(v9: ptr):
-    v11 = fieldaddr v9, TaskCell, 0
-    v12 = make counts_x23_Frame_i64_i64.Start()
-    store v11, v12
+    v11 = make counts_x23_Frame_i64_i64.Start()
+    v12 = fieldaddr v9, TaskCell, 0
+    store v12, v11
     v13 = fieldaddr v9, TaskCell, 2
     v14 = const 0
     v15 = const 0
@@ -175,9 +175,9 @@ b4():
     callsymbol exit(v10)
     unreachable
 b5(v9: ptr):
-    v11 = fieldaddr v9, TaskCell_1, 0
-    v12 = make rounds_x23_Frame_i64_i64.Start()
-    store v11, v12
+    v11 = make rounds_x23_Frame_i64_i64.Start()
+    v12 = fieldaddr v9, TaskCell_1, 0
+    store v12, v11
     v13 = fieldaddr v9, TaskCell_1, 2
     v14 = const 0
     v15 = const 0

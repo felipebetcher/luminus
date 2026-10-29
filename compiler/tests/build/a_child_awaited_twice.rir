@@ -125,9 +125,9 @@ b4():
     callsymbol exit(v10)
     unreachable
 b5(v9: ptr):
-    v11 = fieldaddr v9, TaskCell_1, 0
-    v12 = make parent_x23_Frame_i64.Start()
-    store v11, v12
+    v11 = make parent_x23_Frame_i64.Start()
+    v12 = fieldaddr v9, TaskCell_1, 0
+    store v12, v11
     v13 = fieldaddr v9, TaskCell_1, 2
     v14 = const 0
     v15 = const 0
@@ -508,7 +508,7 @@ b0():
 
 function std_ddriver_dstart__machine_d13() -> (naps_x23_Frame) total {
 b0():
-    v0 = call main_dnaps_x23_start_d19()
+    v0 = call main_dnaps_x23_begin_d19()
     return v0
 }
 
@@ -548,7 +548,7 @@ b0(v0: ptr, v1: ptr, v2: code):
     unreachable
 }
 
-function main_dnaps_x23_start_d19() -> (naps_x23_Frame) total {
+function main_dnaps_x23_begin_d19() -> (naps_x23_Frame) total {
 b0():
     v0 = make naps_x23_Frame.Start()
     return v0

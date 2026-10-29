@@ -272,9 +272,9 @@ b0():
 
 function std_ddriver_dspawn_d10(v0: ptr nonnull, v1: i8, v2: ptr nonnull) -> (i8, ptr, Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
 b0(v0: ptr, v1: i8, v2: ptr):
-    v3 = fieldaddr v0, TaskCell, 0
-    v4 = call main_dnaps_x23_start_d19()
-    store v3, v4
+    v3 = call main_dnaps_x23_begin_d19()
+    v4 = fieldaddr v0, TaskCell, 0
+    store v4, v3
     v5 = fieldaddr v0, TaskCell, 2
     v6 = const 0
     v7 = const 0
@@ -309,9 +309,9 @@ b0():
 
 function std_ddriver_dspawn_d13(v0: ptr nonnull, v1: i8, v2: ptr nonnull) -> (i8, ptr, Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
 b0(v0: ptr, v1: i8, v2: ptr):
-    v3 = fieldaddr v0, TaskCell_1, 0
-    v4 = call main_drace_x23_start_d24()
-    store v3, v4
+    v3 = call main_drace_x23_begin_d24()
+    v4 = fieldaddr v0, TaskCell_1, 0
+    store v4, v3
     v5 = fieldaddr v0, TaskCell_1, 2
     v6 = const 0
     v7 = const 0
@@ -346,9 +346,9 @@ b0():
 
 function std_ddriver_dspawn_d16(v0: ptr nonnull, v1: i8, v2: ptr nonnull) -> (i8, ptr, Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
 b0(v0: ptr, v1: i8, v2: ptr):
-    v3 = fieldaddr v0, TaskCell_2, 0
-    v4 = call main_dparent_x23_start_d28()
-    store v3, v4
+    v3 = call main_dparent_x23_begin_d28()
+    v4 = fieldaddr v0, TaskCell_2, 0
+    store v4, v3
     v5 = fieldaddr v0, TaskCell_2, 2
     v6 = const 0
     v7 = const 0
@@ -381,7 +381,7 @@ b0(v0: i8, v1: ptr):
     return
 }
 
-function main_dnaps_x23_start_d19() -> (naps_x23_Frame) total {
+function main_dnaps_x23_begin_d19() -> (naps_x23_Frame) total {
 b0():
     v0 = make naps_x23_Frame.Start()
     return v0
@@ -457,7 +457,7 @@ b3():
     return
 }
 
-function main_drace_x23_start_d24() -> (race_x23_Frame) total {
+function main_drace_x23_begin_d24() -> (race_x23_Frame) total {
 b0():
     v0 = make race_x23_Frame.Start()
     return v0
@@ -526,7 +526,7 @@ b3():
     return
 }
 
-function main_dparent_x23_start_d28() -> (parent_x23_Frame) total {
+function main_dparent_x23_begin_d28() -> (parent_x23_Frame) total {
 b0():
     v0 = make parent_x23_Frame.Start()
     return v0
@@ -1038,7 +1038,7 @@ b0(v0: ptr, v1: ptr):
 
 function std_ddriver_dstart__machine_d40() -> (naps_x23_Frame) total {
 b0():
-    v0 = call main_dnaps_x23_start_d19()
+    v0 = call main_dnaps_x23_begin_d19()
     return v0
 }
 

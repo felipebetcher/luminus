@@ -7,7 +7,7 @@
 (TaskCell, Bell) = std.driver;
 memory = std.memory;
 
-Out = function (state: u64) -> Type { u64 };
+Out = function (state: 0 u64) -> Type { u64 };
 
 // Empty: taken at the full type, and back.
 emptied = function (at: Ref(TaskCell(T = Out)), empty: Access(at, .Uninit)) -> (empty) {
