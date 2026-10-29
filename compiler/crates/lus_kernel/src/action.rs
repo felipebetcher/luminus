@@ -799,9 +799,9 @@ pub(crate) fn is_action_call<S: Terms>(
 }
 
 /// The value of `term`, typed already in `cx`. A call that is no term never
-/// reduces and gives a new value each time it stands (rule 6 of `lang.md`
-/// 1.3): a variable no other value shares, so two such calls are never the
-/// same value, whatever their arguments. Any other term is what it
+/// reduces and gives a new value (rule 6 of `lang.md` 1.3): new with respect
+/// to every other call, whatever their arguments, and the same value for this
+/// call read again under values that convert. Any other term is what it
 /// evaluates to.
 ///
 /// # Cost
@@ -812,8 +812,10 @@ pub(crate) fn is_action_call<S: Terms>(
 ///
 /// # Invariants
 ///
-/// A call that is no term never gives the same value twice: each one takes a
-/// new variable from [`crate::eval::new_value`].
+/// Two calls that are no term are two values: each stands for its own call
+/// under the values of its environment ([`crate::eval::new_value_for`]). One
+/// call read twice under values that convert is one value: the binding's
+/// (rule 6 of `lang.md` 1.3).
 ///
 /// # Called by
 ///
@@ -826,7 +828,7 @@ pub(crate) fn value_of<S: Terms>(
 ) -> Result<Value, Refusal> {
     if is_action_call(kernel, cx, term)? {
         let at = kernel.store.origin(term).unwrap_or(Origin::CHECKER);
-        return crate::eval::new_value(kernel, at);
+        return crate::eval::new_value_for(kernel, at, term, cx.env());
     }
     crate::eval::eval_kept(kernel, cx.env(), term)
 }

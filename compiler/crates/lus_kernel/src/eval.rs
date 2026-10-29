@@ -141,6 +141,11 @@ pub struct Cache {
     /// The place that asked for the conversion running, which the level
     /// constraints it finds name.
     pub(crate) place: Origin,
+    /// For each value a call that is no term gave, the call and the
+    /// environment it stood under: the value is that call's under those
+    /// values, and another reading of the same call under values that
+    /// convert is the same value (rule 6 of `lang.md` 1.3).
+    pub(crate) bound: BTreeMap<Lvl, (TermId, Env)>,
 }
 
 impl Cache {
@@ -167,6 +172,7 @@ impl Cache {
     pub fn clear(&mut self) {
         self.whnf.clear();
         self.evals.clear();
+        self.bound.clear();
         self.depth = 0;
         self.steps = 0;
         self.busy = 0;
@@ -581,7 +587,15 @@ fn eval_term<S: Terms>(
             for &arg in store.terms(args) {
                 values.push(eval(kernel, env, arg)?);
             }
-            apply(kernel, &fun, values, at)?
+            // A call of an action that no equation computes gives the value
+            // of this call under this environment (rule 6 of `lang.md` 1.3).
+            match is_bare_action(kernel, &fun) {
+                true => match machine_on_literals(kernel, &fun, &values)? {
+                    Some(value) => value,
+                    None => new_value_for(kernel, at, term, env)?,
+                },
+                false => apply(kernel, &fun, values, at)?,
+            }
         }
         Term::Let(id) => {
             let Some(data) = store.let_data(id) else {
@@ -854,8 +868,14 @@ pub fn apply<S: Terms>(
         }
         // A call of an action never reduces, and what it gives is a new
         // value that only its result type speaks of: two calls with the same
-        // arguments are two calls (rule 6 of `lang.md` 1.3).
-        _ if is_bare_action(kernel, fun) => new_value(kernel, at),
+        // arguments are two calls (rule 6 of `lang.md` 1.3). A machine
+        // extern on literals computes by its equation first: a value read
+        // where the cell's content is known is that content, and reading is
+        // knowing (`lang.md` 2.10, 2.15).
+        _ if is_bare_action(kernel, fun) => match machine_on_literals(kernel, fun, &args)? {
+            Some(value) => Ok(value),
+            None => new_value(kernel, at),
+        },
         // So does a loop that is an action: it is a function called where it
         // is written (`lang.md` 2.14).
         ValueKind::Fix(id, env, spine)
@@ -868,6 +888,82 @@ pub fn apply<S: Terms>(
             None => Err(kernel.refuse(at, Why::Malformed)),
         },
     }
+}
+
+/// The value a call of a machine extern names by its equation, where its
+/// integers read as literals (`lang.md` 2.15); `None` for any other callee,
+/// or where no equation applies.
+///
+/// # Cost
+///
+/// One lookup of the extern, then [`equation`], which reads each literal
+/// argument once.
+///
+/// # Mirrors
+///
+/// `lus_core::eval::builtin_call`, which tries the equation of a machine
+/// extern before a call stays as it is written.
+///
+/// # Called by
+///
+/// [`eval`], [`apply`].
+fn machine_on_literals<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    fun: &Value,
+    args: &Few<Value>,
+) -> Result<Option<Value>, Refusal> {
+    let ValueKind::Global(id, spine) = fun.kind() else {
+        return Ok(None);
+    };
+    if !spine.is_empty() {
+        return Ok(None);
+    }
+    let Some(which) = machine(kernel, *id) else {
+        return Ok(None);
+    };
+    let args: Vec<Value> = args.iter().cloned().collect();
+    equation(kernel, which, *id, &args)
+}
+
+/// The value of the call `term`, which is no term, under `env`: a new
+/// value only its type speaks of, which stands for that call under those
+/// values. The same call read again under this very environment is the
+/// same value, and conversion takes one read under values that convert as
+/// the same too ([`crate::conv`]).
+///
+/// # Cost
+///
+/// One scan of the values kept for calls in this global, then one
+/// [`new_value`] where none is the same.
+///
+/// # Mirrors
+///
+/// `lus_core::value::Head::Bound`, a binding that gives a new value, read
+/// under its environment (rule 6 of `lang.md` 1.3).
+///
+/// # Called by
+///
+/// [`eval`], `crate::action::value_of`.
+pub(crate) fn new_value_for<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    at: Origin,
+    term: TermId,
+    env: &Env,
+) -> Result<Value, Refusal> {
+    let kept = kernel
+        .cache
+        .bound
+        .iter()
+        .find(|(_, (call, under))| *call == term && under.same(env))
+        .map(|(lvl, _)| *lvl);
+    if let Some(lvl) = kept {
+        return Ok(Value::var(lvl));
+    }
+    let value = new_value(kernel, at)?;
+    if let ValueKind::Var(lvl, _) = value.kind() {
+        kernel.cache.bound.insert(*lvl, (term, env.clone()));
+    }
+    Ok(value)
 }
 
 /// True when `value` is an action with nothing waiting on it: the next call

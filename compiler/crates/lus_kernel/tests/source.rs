@@ -668,6 +668,12 @@ fn judged_over(prelude: &str, text: &str) -> Result<Vec<(String, Why)>, Vec<Stri
 /// small one. The library is checked on its own, so what the kernel says of
 /// it is left out here.
 fn kernel_says_over_the_library(text: &str) -> Vec<(String, Why)> {
+    kernel_says_over_the_library_as(text, false)
+}
+
+/// The same, where the elaborator writes no proof of a trace it finds, with
+/// `bare`: each trace then stands by conversion alone.
+fn kernel_says_over_the_library_as(text: &str, bare: bool) -> Vec<(String, Why)> {
     let std = lus_testkit::repo_root().join("std");
     let mut map = MemoryFiles::new();
     let listed = std::fs::read_dir(&std).unwrap_or_else(|error| panic!("{error}"));
@@ -682,7 +688,7 @@ fn kernel_says_over_the_library(text: &str) -> Vec<(String, Why)> {
         }
     }
     map.insert("main.lus", text);
-    match judged(map, true) {
+    match judged_as(map, true, bare) {
         Ok(refused) => refused,
         Err(shown) => panic!("{}", shown.join("\n")),
     }
@@ -692,12 +698,21 @@ fn kernel_says_over_the_library(text: &str) -> Vec<(String, Why)> {
 /// what the elaborator and the passes over the core report. With `own`,
 /// only the refusals of the definitions of `main.lus` are kept.
 fn judged(map: MemoryFiles, own: bool) -> Result<Vec<(String, Why)>, Vec<String>> {
+    judged_as(map, own, false)
+}
+
+/// The same, where the elaborator writes no proof of a trace it finds,
+/// with `bare` ([`lus_elab::trace::without_proofs`]).
+fn judged_as(map: MemoryFiles, own: bool, bare: bool) -> Result<Vec<(String, Why)>, Vec<String>> {
     let roots = vec![("std".to_string(), "lib".to_string())];
     let inputs = vec!["main.lus".to_string()];
     lus_testkit::with_big_stack(|| {
         let mut session = load(&Memory { map }, &roots, &inputs);
         collect(&mut session);
-        let mut run = lus_elab::elaborate(&session);
+        let mut run = match bare {
+            true => lus_elab::trace::without_proofs(|| lus_elab::elaborate(&session)),
+            false => lus_elab::elaborate(&session),
+        };
         let mut diagnostics = session.diagnostics().to_vec();
         diagnostics.extend(run.diagnostics().iter().cloned());
         diagnostics.extend(lus_elab::passes::run(&mut run));
@@ -1740,4 +1755,42 @@ fn a_call_through_a_parameter_of_a_lambda_named_in_a_type_is_a_term() {
                 \x20   match d { .Yes { 0 } .No { 1 } }\n\
                 };\n";
     assert_eq!(kernel_says_over_the_library(text), Vec::new());
+}
+
+// ---- what is read of a cell is its content ---------------------------------------
+
+/// The program a trace merges in: the second `match` reads what the first
+/// one did, and the first one's scrutinee is a value read from an array
+/// whose content is known.
+const READ_THEN_TWO_MATCHES: &str = "\
+(Host, puts) = std.effects;
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    cells: Array(u64, 2) = [5, 32];
+    x = cells[0];
+    match x == 5 {
+        .Yes { puts(text = \"a\"); }
+        .No { puts(text = \"b\"); }
+    };
+    match x == 32 {
+        .Yes { puts(text = \"c\"); }
+        .No { }
+    };
+};
+";
+
+/// In the branch of a read where the value read is the cell's content, a
+/// machine call on it computes as the elaborator computes it, and a call
+/// that is no term, read twice under the same values, is one value
+/// (`lang.md` 2.10, rule 6 of 1.3): the trace the second `match` starts
+/// from converts with no proof of it.
+#[test]
+fn a_value_read_where_the_content_is_known_computes_and_a_binding_read_twice_is_one() {
+    assert_eq!(
+        kernel_says_over_the_library_as(READ_THEN_TWO_MATCHES, true),
+        Vec::new()
+    );
+    assert_eq!(
+        kernel_says_over_the_library(READ_THEN_TWO_MATCHES),
+        Vec::new()
+    );
 }

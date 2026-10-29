@@ -547,7 +547,24 @@ fn structural<S: Terms>(
         (V::Str(one), V::Str(other)) => Ok(Answer::of(one == other)),
         (V::Var(one, s), V::Var(other, t)) => {
             if one != other {
-                return Ok(Answer::Different);
+                // Two values calls that are no term gave are one where they
+                // are the same call under values that convert: the value is
+                // the binding's (rule 6 of `lang.md` 1.3).
+                let (Some((a, e)), Some((b, f))) = (
+                    kernel.cache.bound.get(one).cloned(),
+                    kernel.cache.bound.get(other).cloned(),
+                ) else {
+                    return Ok(Answer::Different);
+                };
+                if a != b || e.len() != f.len() {
+                    return Ok(Answer::Different);
+                }
+                for (x, y) in e.values().iter().zip(f.values().iter()) {
+                    let found = compare(kernel, depth, x, y, mode)?;
+                    if found != Answer::Equal {
+                        return Ok(Answer::Different);
+                    }
+                }
             }
             spines(kernel, depth, s, t, mode)
         }

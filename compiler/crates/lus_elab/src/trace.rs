@@ -26,6 +26,27 @@ use lus_core::value::{Elim, Env, Head, Value};
 use crate::ctx::Ctx;
 use crate::error::{Elab, ElabError};
 
+thread_local! {
+    /// Whether the step gives no proof of what it finds, on this thread.
+    static WITHOUT_PROOFS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Runs `body` with the step giving no proof of what it finds, so that
+/// each trace stands by conversion alone. The compiler never calls it: a
+/// test of the kernel does, to check that the kernel computes what the
+/// elaborator computes where the reading of a cell is its content
+/// (`lang.md` 2.10, rule 6 of 1.3).
+///
+/// # Cost
+///
+/// That of `body`.
+pub fn without_proofs<T>(body: impl FnOnce() -> T) -> T {
+    let was = WITHOUT_PROOFS.with(|bare| bare.replace(true));
+    let made = body();
+    WITHOUT_PROOFS.with(|bare| bare.set(was));
+    made
+}
+
 /// What the step found of a trace.
 pub(crate) struct Did {
     /// The events in front of `done`, newest first, under the locals in
@@ -192,7 +213,11 @@ pub(crate) fn find(
     };
     let mut budget = MAX_STEPS;
     let found = step(ctx, &at, held, done, item, &mut budget, 0)?;
-    Ok(found.map(|(did, proof)| Did { did, proof }))
+    let bare = WITHOUT_PROOFS.with(std::cell::Cell::get);
+    Ok(found.map(|(did, proof)| Did {
+        did,
+        proof: proof.filter(|_| !bare),
+    }))
 }
 
 /// Where a part of the proof is made: under how many locals, the values
