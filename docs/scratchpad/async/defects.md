@@ -466,6 +466,97 @@ error[LUS3001]: an arithmetic hole fails: this hole has to prove `memory.Aligned
 
 The way there, from the access to `word` to the cell at `value_at(raw = bytes_of(at = word))`, is not made at all (LUS4018 at the write). lang.md 2.10 states it only from an access held at `raw`, so a program calls `bytes.as_bytes` first.
 
+## 8. A spawned task whose arguments hold a token loses its cell's alignment across an `await`
+
+A parent spawns a child whose arguments hold a token, a `Listen`, then awaits anything else before the join. The join is refused: it owes `Aligned(TaskCell(holds, (ev, ear)), child)`, and the facts of `placed` the state kept do not give it. The same program with the `yield` taken out checks, and so does one whose child takes a `u64` where it takes the token, with a spawn between the spawn and the join. Where it holds, the fixtures spawn the task whose arguments hold a token last, with no `await` before its join.
+
+```lus
+(Event, Host, Exited, exit, open_heap, close_heap) = std.effects;
+(Ref) = std.memory;
+(TaskCell, Bell, Listen, make_bell, end_bell) = std.driver;
+memory = std.memory;
+driver = std.driver;
+
+holds = async function (ev: Ref(Bell), listen: Listen(ev)) -> (value: u64, listen: Listen(ev)) {
+    .Yield = driver.yield_now().await;
+    (value = 1, listen = listen)
+};
+
+parent = async function () -> u64 {
+    (heap = mine) = open_heap();
+    (made = bell_made, state = after_bell) = memory.alloc(T = Bell, state = mine);
+    .Some(value = (at = ev, access = bell_cell, alloc = bell_owned)) = bell_made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    mut ev.deref = .Bell(state = 0, pad = 0, waiter = 0);
+    (listen = ear, ring = bell) = make_bell(ev);
+    (made = cell_made, state = after_cell) = memory.alloc(T = TaskCell(holds, (ev, listen = ear)), state = after_bell);
+    .Some(value = (at = child, access = cell, alloc = owned)) = cell_made else {
+        .None {
+            end_bell(ev, listen = ear, ring = bell);
+            memory.free(at = ev);
+            close_heap();
+            0
+        }
+    };
+    (run, v = v, saw = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = holds(ev, listen = ear), at = child, F = holds, args = (ev, listen = ear), cell = cell);
+    .Spawn(key, held = promised) = driver.spawn(at = child, run, v = v, saw = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = child, key, held = promised);
+    .Yield = driver.yield_now().await;
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
+    driver.ended(at = child, held = back, joined = driver.surely(joined));
+    (got = (value = one, listen = ear_back)) = memory.move_out(at = child.result.ref);
+    (state = after_free) = memory.free(at = child, state = after_cell);
+    end_bell(ev, listen = ear_back, ring = bell);
+    memory.free(at = ev, state = after_free);
+    close_heap();
+    one
+};
+```
+
+```
+error[LUS3001]: an arithmetic hole fails: this hole has to prove `memory.Aligned(driver.TaskCell(holds, (ev, ear)), child)`, and these numbers break it
+  --> main.lus:37:43
+   = goal: memory.Aligned(driver.TaskCell(holds, (ev, ear)), child)
+   = counterexample: nat(memory.address(at = ev)) = 0, nat(memory.address(at = at#.state.ref)) = 8, nat(memory.address(at = out#)) = 8, nat(memory.address(at = child)) = 1
+```
+
+Before the merge of `async/evented` at `a2d7d21` a larger program of this shape gave LUS9003 ("an id that this store does not hold") beside it; with the compiler of that merge it gives only the LUS3001.
+
+## 9. The kernel refuses a driver named through an alias
+
+A program names its driver as a value of another module, `chosen = std.inline.inline;`, and gives it as `D = chosen`. The checker accepts it, and the kernel refuses `main` with LUS7001. The same program with `(inline) = std.inline;` and `D = inline` checks. lang.md 2.9 states the alias `max = std.ord.max;` as the same definition under a new name.
+
+```lus
+(Host, Exited, exit, open_heap, close_heap) = std.effects;
+driver = std.driver;
+
+chosen = std.inline.inline;
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = chosen).made else { .None { .Error(reason = exit(status = 1)) } };
+    driver.close(rt = here);
+    close_heap();
+    .Ok(value = { })
+};
+```
+
+```
+error[LUS7001]: the kernel refuses a definition the checker accepted: the table of what may not end is wrong for this definition
+ --> main.lus:6:1
+  = definition: case.main.main
+  = entry: case.main.chosen
+```
+
+## 10. A fact `prepare` gives that the program leaves unnamed cannot be inferred
+
+The tuple `driver.prepare` gives holds `fact`, the erased fact of the invariant of the task's tokens. A parent that spawns two tasks and binds every field of each tuple but `fact` is refused at the first spawn with LUS2002, "the checker cannot work out `?131`", of type `Invariant(first_n, At(Started(first), first_v), Atomic, level_of(one, (1)))`. Binding it, `fact = first_fact`, checks; the fixtures bind it. A fact left with no name is not used once, so the program owes nothing for it, and the message names no binder to write.
+
 ## Left on the driver
 
 - `inline` performs `Notify` with no deadline: `wait_bell` waits until the bell rings, whatever the request's bound.

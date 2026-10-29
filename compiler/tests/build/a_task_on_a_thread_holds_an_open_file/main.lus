@@ -1,0 +1,90 @@
+// A spawned task on `workers` holds an `Open` among its arguments, on a
+// thread of its own (lang.md 4.11). The token goes to that thread with the
+// task's state, through the start of the thread, which synchronizes, and
+// comes back in the task's result through the join (lang.md 4.2). The task
+// sleeps with the file open, reads its status through it, and gives it back;
+// the parent hands it to `main`, which closes it.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(workers) = std.workers;
+(Instant, Duration, Descriptor, Open, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+sizes = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size: u64, open: Open(file, .Blocking)) {
+    (until) = wake_at(duration = short);
+    .Sleep(result = slept) = driver.sleep_until(until).await;
+    match slept {
+        .Ok { puts(text = "the task slept with the file open"); }
+        .Error { puts(text = "a sleep failed"); }
+    };
+    (result = status) = system.file_status(file);
+    .Ok(value = .FileStatus(size = n)) = status else {
+        .Error { (size = 1) }
+    };
+    (size = n)
+};
+
+parent = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size: u64, open: Open(file, .Blocking)) {
+    (heap = mine) = open_heap();
+    (made, state = after) = memory.alloc(T = TaskCell(sizes, (file, open = open)), state = mine);
+    .Some(value = (at = child, access = cell, alloc = owned)) = made else {
+        .None {
+            close_heap();
+            (size = 2)
+        }
+    };
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+        driver.prepare(fut = sizes(file, open = open), at = child, F = sizes, args = (file, open = open), cell = cell);
+    .Spawn(key, held = promised) =
+        driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = child, key, held = promised);
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
+    driver.ended(at = child, held = back, joined = driver.surely(joined));
+    (got = (size = count, open = given)) = memory.move_out(at = child.result.ref);
+    memory.free(at = child, state = after);
+    close_heap();
+    (size = count, open = given)
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    made = system.open_file(
+        path = "held_on_a_thread.txt",
+        purpose = .Writing,
+        creation = .CreateOrTruncate,
+        permissions = 420,
+    ).opened;
+    .Ok(value = .Opened(file = f, open = o)) = made else {
+        .Error { .Error(reason = exit(status = 1)) }
+    };
+    .Some(value = (rt = here)) = driver.open(D = workers).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(parent, (file = f, open = o))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = parent(file = f, open = o), at = cell, rt = here, D = workers) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (got = (size = n, open = back)) = memory.move_out(at = cell.result.ref);
+    match n == 0 {
+        .Yes { puts(text = "the file came back from the task's thread, empty"); }
+        .No { puts(text = "the task gave another size"); }
+    };
+    system.close_descriptor(file = f, open = back);
+    memory.free(at = cell);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};
