@@ -1,0 +1,60 @@
+// A loop with a token state whose type names another state, a `Nat` that
+// counts the turns and has no bytes. Where the step resumes, the loop is
+// written again, and that state is one of its states there, not a proof the
+// first turn is handed: the token's type is at it (lang.md 2.5, 2.14). Each
+// turn yields, then moves the token one count up.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+// A token that is used once, at a count.
+Ticket = tracked type (n: Nat) { Ticket };
+
+// The same token, one count up.
+bump = tracked function (n: Nat, t: Ticket(n)) -> (t: Ticket(.Succ(n))) {
+    .Ticket = t;
+    (t = .Ticket)
+};
+
+// Ends a token at any count.
+done_with = tracked function (n: Nat, t: Ticket(n)) {
+    .Ticket = t;
+};
+
+count = async function (turns: u64, start: Ticket(0)) -> u64 {
+    loop (left: u64 = turns, seen: Nat = 0, ran: List(Event) = .Nil, held: Ticket(seen) = start, host: Host(append(ran, done))) {
+        .Yes = 0 < left else {
+            .No {
+                done_with(t = held);
+                left
+            }
+        };
+        next = left - 1;
+        .Yield(result = yielded) = driver.yield_now().await;
+        (t = again) = bump(t = held);
+        self(left = next, seen = .Succ(seen), held = again)
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    ticket: Ticket(0) = .Ticket;
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(count, (turns = 3, start = ticket))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = count(turns = 3, start = ticket), at = cell, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match cell.result == 0 {
+        .Yes { puts(text = "the loop moved the ticket up at each turn"); }
+        .No { puts(text = "the loop ended early"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};
