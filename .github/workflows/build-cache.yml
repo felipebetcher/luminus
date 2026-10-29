@@ -4,13 +4,15 @@
 # `scripts/cloud-setup.sh` downloads it, so a cloud session starts with the
 # crates compiled and recompiles only what its branch changed.
 #
+# It runs only when asked, since a run takes most of an hour of the
+# repository's minutes: `gh workflow run "build cache" --ref BRANCH`, from a
+# machine with the GitHub CLI, when a branch is about to get cloud sessions.
+#
 # The asset holds the libraries, the fingerprints and the `lus` binary, not
 # the test executables: those are relinked by cargo when a session needs
 # them, in seconds each, and they are twenty times the size of the rest.
 name: build cache
 on:
-  push:
-    branches: [main, externs, 'research/**']
   workflow_dispatch:
 concurrency:
   group: build-cache-${{ github.ref }}
