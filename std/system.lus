@@ -177,6 +177,11 @@ pub last_os_error = function (done: List(Event), host: Host(done)) -> (host: Hos
 
 pub Descriptor = type { Descriptor(number: i32) };
 
+// The number of a descriptor, to name it to a call of the system that
+// another file declares (poller.lus). It gives no right to the descriptor:
+// that is its Open.
+pub descriptor_number = function (file: Descriptor) -> i32 { file.number };
+
 // How a read or a write of a descriptor waits. `.Never`: it waits on no other
 // party, as a regular file, whose read takes the time the disk takes and ends.
 // `.Blocking`: it waits until a peer acts, the other end of a socket, a pipe

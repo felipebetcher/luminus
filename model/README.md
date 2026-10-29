@@ -82,7 +82,8 @@ read again against its extern and the file is written again with
 | `floats.lus` | 18 | 2 | | 16 | 16 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
 | `system.lus` | 26 | | | 26 | | | 26 |
-| all | 251 | 48 | 1 | 202 | 176 | | 26 |
+| `poller.lus` | 9 | | | 9 | | | 9 |
+| all | 260 | 48 | 1 | 211 | 176 | | 35 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -672,6 +673,25 @@ while a waiter loads `count`, which is why both are in C.
 |---|---|---|---|---|
 | `wait_bell` | call to C | | | none |
 | `ring_bell` | call to C | | | none |
+
+### `poller.lus`
+
+The readiness queue of the system, each a call to C. None has its lemma
+yet, for the reason of `system.lus`: the model has no descriptor and no
+poller. What each owes is what its extern says it does to memory:
+`epoll_ctl` loads the event it is given; `kevent` loads the changes it is
+given and stores some events into the first cells of the array it is given
+and none past them, so an array that was full stays full (`still`), since
+every field of an event is a number; `epoll_wait` does the same with no
+changes; `eventfd_read` stores some value into its cell; `epoll_create1`,
+`kqueue`, `close`, `eventfd` and `eventfd_write` touch no cell.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `epoll_create1`, `kqueue`, `poller.close`, `eventfd`, `eventfd_write` | call to C | | | none |
+| `epoll_ctl` | call to C | | | none |
+| `kevent`, `epoll_wait` | call to C | | | none |
+| `eventfd_read` | call to C | | | none |
 
 ### `machine.lus`, `prelude.lus`
 
