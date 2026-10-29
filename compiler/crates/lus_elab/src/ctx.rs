@@ -937,6 +937,9 @@ pub struct Ctx<'s> {
     asks_holes_in_place: bool,
     /// What each of those goals answered there.
     asked_in_place: Vec<(Origin, Asked)>,
+    /// The holes decided where they were made, by their origin, in the order
+    /// they were made (`lang.md` 3.1, "When").
+    decided_in_place: Vec<Origin>,
     /// The work the search of one goal of 3.1 may do, where a test lowers
     /// it: a goal that passes it is LUS9003 (`lang.md` 3.1).
     hole_budget: Option<u64>,
@@ -1226,6 +1229,7 @@ impl<'s> Ctx<'s> {
             holes_decided: false,
             asks_holes_in_place: false,
             asked_in_place: Vec::new(),
+            decided_in_place: Vec::new(),
             hole_budget: None,
             reports_holes: false,
             hole_reads: crate::reads::Reads::default(),
@@ -3538,11 +3542,49 @@ impl<'s> Ctx<'s> {
         self.set_position(was);
         let (term, value) = made?;
         self.note_hole_site(&value, Some(ty), origin, asked_by, decides);
-        if decides && self.asks_holes_in_place {
+        if decides {
+            self.decide_in_place(&value, ty, origin)?;
+        }
+        Ok((term, value))
+    }
+
+    /// A hole whose goal holds no unknown, decided where its statement
+    /// stands, under the hypotheses in scope there (`lang.md` 3.1, "When"):
+    /// its proof is the one deciding it last gives, and a token whose type
+    /// names it is known where the search needs it. A goal that holds an
+    /// unknown, or that is not proved with every hypothesis read, is left to
+    /// the end of the definition, which reports it.
+    ///
+    /// # Cost
+    ///
+    /// One walk of the goal for an unknown, and one [`Ctx::decide_hole_here`]
+    /// for a goal that holds none; with [`Ctx::ask_holes_in_place`] on,
+    /// one [`Ctx::ask`] before it, whose answer is kept.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::hole_asked_by`], [`Ctx::hole_for_left_out`].
+    fn decide_in_place(&mut self, value: &Value, ty: &Value, origin: Origin) -> Elab<()> {
+        if self.asks_holes_in_place {
             let asked = self.ask(ty, origin)?;
             self.asked_in_place.push((origin, asked));
         }
-        Ok((term, value))
+        let Value::Flex(meta, _) = self.force(value)? else {
+            return Ok(());
+        };
+        let depth = self.depth;
+        if !lus_core::quote::unsolved_metas(&mut self.cx, depth, ty)?.is_empty() {
+            return Ok(());
+        }
+        match self.decide_hole_here(meta) {
+            Ok(true) => self.decided_in_place.push(origin),
+            Ok(false) => {}
+            // Not proved here: the end of the definition decides it again and
+            // reports it there, after what fails before it.
+            Err(ElabError::Hole(at)) => self.found_holes.truncate(at as usize),
+            Err(other) => return Err(other),
+        }
+        Ok(())
     }
 
     /// Makes an unknown a call made for a binder it left out a hole of the
@@ -3566,7 +3608,7 @@ impl<'s> Ctx<'s> {
             return self.unify(origin, value, &made);
         }
         self.note_hole_site(value, Some(ty), origin, None, true);
-        Ok(())
+        self.decide_in_place(value, ty, origin)
     }
 
     /// A hole whose type is a function type to a proposition, and no goal
@@ -3917,7 +3959,7 @@ impl<'s> Ctx<'s> {
     ///
     /// # Called by
     ///
-    /// [`Ctx::ask_as`], [`Ctx::decide_holes_in`].
+    /// [`Ctx::ask_as`], [`Ctx::decide_holes_in`], [`Ctx::decide_in_place`].
     pub(crate) fn decide_hole_here(&mut self, meta: MetaId) -> Elab<bool> {
         self.decide_hole_within(meta, 0)
     }
@@ -4199,6 +4241,13 @@ impl<'s> Ctx<'s> {
     /// made, when [`Ctx::ask_holes_in_place`] was called.
     pub fn asked_in_place(&self) -> &[(Origin, Asked)] {
         &self.asked_in_place
+    }
+
+    /// The holes decided where they were made, by their origin, in the order
+    /// they were made: those whose goal held no unknown there (`lang.md`
+    /// 3.1, "When").
+    pub fn decided_in_place(&self) -> &[Origin] {
+        &self.decided_in_place
     }
 
     /// Whether a type is one of the propositions the checker decides

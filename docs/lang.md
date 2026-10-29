@@ -5250,9 +5250,11 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   zero is a strict fact of the problem, stated for every `Part` atom and for
   every product of two parts that is one unknown, and it has a number as any
   fact has (below).
-- **When.** A hole of the program is decided last, after unification has fixed
-  the expected type, so a hole can stand for a field or an argument whose type
-  depends on its neighbours. A goal the search for a token asks is decided
+- **When.** A hole of the program whose expected type holds no unknown where
+  it stands is decided there, under the hypotheses in scope there. Any other
+  is decided last, after unification has fixed the expected type, so a hole
+  can stand for a field or an argument whose type depends on its neighbours.
+  A goal the search for a token asks is decided
   where its statement stands, with the hypotheses in scope there (section 4.6).
   Such a goal may need a fact whose proof holds a hole of the program, the
   `_` of a lemma bound one line before. That hole is decided then, where the

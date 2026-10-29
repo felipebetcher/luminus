@@ -29,8 +29,9 @@
 //! elaborator wrote applies it to the locals, so the type at the hole is the
 //! result of the `Pi` at those arguments.
 //!
-//! **When.** A hole of the program is decided at the end of its definition,
-//! once unification has fixed its type. A goal the checker asks of itself
+//! **When.** A hole of the program whose type holds no unknown where it
+//! stands is decided there, and any other at the end of its definition, once
+//! unification has fixed its type. A goal the checker asks of itself
 //! while it elaborates a body is decided where its statement stands, with
 //! the hypotheses in scope there (`lang.md` 3.1, "When"): [`Decide::ask`]
 //! answers a proof, why the goal does not hold, or the unknown it waits for.
