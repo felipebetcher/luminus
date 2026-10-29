@@ -912,6 +912,27 @@ impl Cx {
         self.defs.iter().map(|def| (def.level, def.number))
     }
 
+    /// The innermost local definition of each level below `depth`, by level.
+    ///
+    /// # Cost
+    ///
+    /// One look at each definition in force, and one clone of each value
+    /// kept (a shared pointer).
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::holes::unfolding`.
+    pub fn defs_below(&self, depth: Lvl) -> std::collections::BTreeMap<Lvl, Value> {
+        self.ask_defs();
+        let mut found = std::collections::BTreeMap::new();
+        for def in &self.defs {
+            if def.level < depth {
+                found.insert(def.level, def.value.clone());
+            }
+        }
+        found
+    }
+
     /// The stamp of the innermost local definition in force, or `None` when
     /// there is none. A value computed under it is kept with this stamp.
     pub fn innermost_def(&self) -> Option<DefStamp> {

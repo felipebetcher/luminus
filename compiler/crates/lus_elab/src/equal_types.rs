@@ -418,9 +418,11 @@ pub fn cast_along(
         *slot = to.clone();
     }
     let made_ty = formed(ctx, left.former, args);
-    let ty_term = ctx.quote(&ty)?;
-    let from_term = ctx.quote(&from)?;
-    let to_term = ctx.quote(to)?;
+    // A long index is written as the name it has, so the cast costs what
+    // it says and not what the index holds (`lang.md` 4.2).
+    let ty_term = ctx.quote_named(&ty)?;
+    let from_term = ctx.quote_named(&from)?;
+    let to_term = ctx.quote_named(to)?;
     let made = crate::bundled::cast_call(
         ctx,
         cast,

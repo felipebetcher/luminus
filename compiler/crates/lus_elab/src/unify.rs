@@ -462,6 +462,62 @@ impl Unifier {
         Ok(())
     }
 
+    /// Solves an unknown that stands in its own scope with a term written
+    /// there already, as a solution found by comparison would, and tries the
+    /// waiting equations again. A request answered by a term
+    /// the elaborator made gives its unknown that term: reading the value
+    /// back would walk every part it shares with another as often as it is
+    /// shared. False, with nothing done, where the unknown is solved, stands
+    /// under a spine, is read at run time, or the term names a level its
+    /// scope does not keep; the caller then compares the two.
+    ///
+    /// # Cost
+    ///
+    /// One walk of the term for the variables it names, one evaluation of
+    /// it where the unknown was made, then one pass over the waiting
+    /// equations, as a solution by comparison costs.
+    ///
+    /// # Called by
+    ///
+    /// [`crate::ctx::Ctx::solve_written`].
+    pub fn solve_written(
+        &mut self,
+        cx: &mut Cx,
+        levels: &mut LevelGraph,
+        unknown: &Value,
+        term: TermId,
+    ) -> Result<bool, UnifyError> {
+        let Value::Flex(meta, spine) = unknown else {
+            return Ok(false);
+        };
+        let meta = *meta;
+        if !spine.is_empty()
+            || cx.metas().lookup(meta).is_some()
+            || !Solver::new(&self.runtime).may_solve(cx, meta)
+        {
+            return Ok(false);
+        }
+        let depth = cx.metas().depth(meta);
+        let kept = cx.metas().kept(meta);
+        let named = lus_core::strict::variables_named(cx, term, depth)?;
+        let inside = named.iter().all(|ix| {
+            depth
+                .0
+                .checked_sub(ix.saturating_add(1))
+                .is_some_and(|level| kept.contains(&Lvl(level)))
+        });
+        if !inside {
+            return Ok(false);
+        }
+        // The value is what the term reads where the unknown was made, as
+        // a solution by comparison is.
+        let env = cx.metas().scope(meta).ok_or(CoreError::BadId)?.env.clone();
+        let solution = lus_core::eval::eval(cx, &env, term)?;
+        cx.metas_mut().solve(meta, solution, term)?;
+        self.round(cx, levels)?;
+        Ok(true)
+    }
+
     /// Ends a definition: the pinned step, the holes, then the first error
     /// among what is left.
     ///

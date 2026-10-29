@@ -12,3 +12,21 @@ below = function (m: Nat, n: Nat, le: Le(m, n)) -> Nat {
         }
     }
 };
+
+// A goal that reaches one definition through another: `.Cons` defines `a`
+// as `.Cons(head, tail)`, and `.Nil` below defines `tail`, so `length(a)`
+// reads both, the second through the first (lang.md 2.6, 3.1).
+one = function (a: List(Nat)) -> Nat {
+    match a {
+        .Nil { 0 }
+        .Cons(head, tail) {
+            match tail {
+                .Nil {
+                    fact: Eq(length(a), 1) = _;
+                    0
+                }
+                .Cons(next, rest) { 0 }
+            }
+        }
+    }
+};

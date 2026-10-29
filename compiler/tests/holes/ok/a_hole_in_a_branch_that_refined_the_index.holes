@@ -3,3 +3,6 @@ hole compiler/tests/holes/ok/a_hole_in_a_branch_that_refined_the_index/main.lus:
   hypothesis le: Le(m, Succ(k))
   hypothesis rest: Le(m, k)
   decided
+hole compiler/tests/holes/ok/a_hole_in_a_branch_that_refined_the_index/main.lus:25:46
+  goal Eq(length(Cons(head, Nil)), 1)
+  decided

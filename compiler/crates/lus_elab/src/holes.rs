@@ -1077,13 +1077,29 @@ struct Scope {
 
 /// What closing a goal at one depth reads of the scope and not of the goal:
 /// it is the same for every goal closed there.
+///
+/// A definition is unfolded where what is read reaches it, directly or
+/// through the definitions it names in turn, and not before: a name is read
+/// as an atom by a goal that does not reach it (`lang.md` 3.1), so a scope
+/// with a name for each statement before it costs a hole what the hole
+/// reads.
 struct Unfolded {
-    /// Every local as what the branches define it to be.
-    unfold: Env,
+    /// How many binders the scope has.
+    depth: Lvl,
+    /// The definition in force of each local a branch or a name defines,
+    /// as written.
+    defs: BTreeMap<Lvl, Value>,
+    /// Each local as it is read so far: a defined one that was reached,
+    /// unfolded, and any other as itself.
+    current: RefCell<Vec<Value>>,
+    /// `current` as an environment.
+    unfold: RefCell<Env>,
+    /// The defined locals unfolded in `current`.
+    reached: RefCell<BTreeSet<Lvl>>,
     /// The locals no branch defines.
     open: Vec<Lvl>,
-    /// The locals that the definition of a branch names.
-    named_by_defs: BTreeSet<Lvl>,
+    /// The locals that the definitions reached name.
+    named_by_defs: RefCell<BTreeSet<Lvl>>,
     /// For the proof of a hypothesis, by its term: the proof with every
     /// definition unfolded, whether it names a parameter of the goal, and
     /// the locals it mentions.
@@ -7345,7 +7361,7 @@ fn mentioned_at_once(
             .open
             .iter()
             .copied()
-            .filter(|level| read.named_by_defs.contains(level))
+            .filter(|level| read.named_by_defs.borrow().contains(level))
             .collect(),
         false => Vec::new(),
     };
@@ -7358,7 +7374,7 @@ fn mentioned_at_once(
         .iter()
         .copied()
         .filter(
-            |level| match reaches_a_def && read.named_by_defs.contains(level) {
+            |level| match reaches_a_def && read.named_by_defs.borrow().contains(level) {
                 true => alone.contains(level),
                 false => named.contains(level),
             },
@@ -7425,12 +7441,143 @@ fn mentions_one(cx: &mut Cx, depth: Lvl, term: TermId, level: Lvl) -> Result<boo
     }
 }
 
-/// A value at `depth`, read with every definition of a branch unfolded and
-/// written again at that depth.
-fn unfolded(cx: &mut Cx, depth: Lvl, unfold: &Env, value: &Value) -> Result<TermId, CoreError> {
-    let term = quote(cx, depth, value, QuoteMode::Folded)?;
-    let read = eval_at(cx, unfold, term, 0)?;
-    quote(cx, depth, &read, QuoteMode::Folded)
+/// A value at `at`, at or past the depth of the scope, read with every
+/// definition it reaches unfolded and written again at that depth. The
+/// binders past the scope are the parameters of a goal, which no branch
+/// defines.
+///
+/// # Cost
+///
+/// A quote and a zonk of the value, an evaluation under the definitions
+/// reached and a second quote, besides what [`reach`] unfolds for the first
+/// time.
+///
+/// # Called by
+///
+/// [`closing`].
+fn unfolded(cx: &mut Cx, at: Lvl, read: &Unfolded, value: &Value) -> Result<TermId, CoreError> {
+    let term = quote(cx, at, value, QuoteMode::Folded)?;
+    let term = zonk(cx, at, term)?;
+    reach(cx, at, read, term)?;
+    let env = (read.depth.0..at.0).fold(read.unfold.borrow().clone(), |env, level| {
+        env.push(Value::var(Lvl(level)))
+    });
+    let moved = eval_at(cx, &env, term, 0)?;
+    quote(cx, at, &moved, QuoteMode::Folded)
+}
+
+/// What closing reads of the scope at `depth`, with no definition reached
+/// yet.
+///
+/// # Cost
+///
+/// One look at each definition in force and one value for each binder.
+///
+/// # Called by
+///
+/// [`closing`].
+fn unfolding(cx: &Cx, depth: Lvl) -> Unfolded {
+    let defs = cx.defs_below(depth);
+    let current: Vec<Value> = (0..depth.0).map(|at| Value::var(Lvl(at))).collect();
+    let open = (0..depth.0)
+        .map(Lvl)
+        .filter(|level| !defs.contains_key(level))
+        .collect();
+    Unfolded {
+        depth,
+        defs,
+        unfold: RefCell::new(env_of(&current)),
+        current: RefCell::new(current),
+        reached: RefCell::new(BTreeSet::new()),
+        open,
+        named_by_defs: RefCell::new(BTreeSet::new()),
+        proofs: RefCell::new(BTreeMap::new()),
+        types: RefCell::new(BTreeMap::new()),
+    }
+}
+
+/// Unfolds each definition the term, written at `at` with no solved unknown
+/// in it, names, and the definitions those name in turn, each after the
+/// ones it names. A definition does not mention what it defines (`lang.md`
+/// 2.6); where the definitions still name each other in a ring, every one
+/// is unfolded as [`unfolding_env`] reads them all.
+///
+/// # Cost
+///
+/// One walk of the term, then for each definition reached for the first
+/// time a quote, a zonk, a walk, an evaluation and one environment of the
+/// scope. A definition reached before costs a lookup.
+///
+/// # Called by
+///
+/// [`unfolded`].
+fn reach(cx: &mut Cx, at: Lvl, read: &Unfolded, term: TermId) -> Result<(), CoreError> {
+    if read.defs.len() == read.reached.borrow().len() {
+        return Ok(());
+    }
+    let named = levels_named(cx, at, term)?;
+    let mut path = BTreeSet::new();
+    for level in named {
+        if read.defs.contains_key(&level) && !visit(cx, read, level, &mut path)? {
+            let (env, named_by_defs) = unfolding_env(cx, read.depth)?;
+            *read.unfold.borrow_mut() = env;
+            *read.named_by_defs.borrow_mut() = named_by_defs;
+            *read.reached.borrow_mut() = read.defs.keys().copied().collect();
+            return Ok(());
+        }
+    }
+    Ok(())
+}
+
+/// Unfolds the definition of `level` after those it names. False where the
+/// definitions it reaches name each other in a ring, or go deeper than the
+/// checker reads.
+///
+/// # Cost
+///
+/// For each definition reached for the first time: a quote, a zonk, a walk,
+/// an evaluation and one environment of the scope.
+///
+/// # Called by
+///
+/// [`reach`], and itself for the definitions a definition names.
+fn visit(
+    cx: &mut Cx,
+    read: &Unfolded,
+    level: Lvl,
+    path: &mut BTreeSet<Lvl>,
+) -> Result<bool, CoreError> {
+    if read.reached.borrow().contains(&level) {
+        return Ok(true);
+    }
+    if !path.insert(level) || path.len() > lus_core::error::MAX_DEPTH as usize {
+        return Ok(false);
+    }
+    let Some(value) = read.defs.get(&level).cloned() else {
+        return Ok(true);
+    };
+    let depth = read.depth;
+    let term = quote(cx, depth, &value, QuoteMode::Folded)?;
+    let term = zonk(cx, depth, term)?;
+    let named = levels_named(cx, depth, term)?;
+    read.named_by_defs.borrow_mut().extend(named.iter().copied());
+    for one in named {
+        if read.defs.contains_key(&one) && !visit(cx, read, one, path)? {
+            return Ok(false);
+        }
+    }
+    let env = read.unfold.borrow().clone();
+    let unfolded = eval_at(cx, &env, term, 0)?;
+    {
+        let mut current = read.current.borrow_mut();
+        if let Some(slot) = current.get_mut(level.0 as usize) {
+            *slot = unfolded;
+        }
+        *read.unfold.borrow_mut() = env_of(&current);
+    }
+    read.reached.borrow_mut().insert(level);
+    path.remove(&level);
+    Ok(true)
 }
 
 /// The goal of a hole closed over the locals it reads (`lang.md` section 3),
@@ -7533,28 +7680,14 @@ fn closing(
     let read = match kept {
         Some(read) => read,
         None => {
-            let (unfold, named_by_defs) = unfolding_env(cx, depth)?;
-            let open: Vec<Lvl> = (0..depth.0)
-                .map(Lvl)
-                .filter(|level| cx.def(*level).is_none())
-                .collect();
-            let read = Rc::new(Unfolded {
-                unfold,
-                open,
-                named_by_defs,
-                proofs: RefCell::new(BTreeMap::new()),
-                types: RefCell::new(BTreeMap::new()),
-            });
+            let read = Rc::new(unfolding(cx, depth));
             scope.unfolded.borrow_mut().insert(depth, read.clone());
             read
         }
     };
-    let unfold = &read.unfold;
-    let goal_term = unfolded(cx, depth, unfold, goal)?;
+    let goal_term = unfolded(cx, depth, &read, goal)?;
     // The parameters of the goal, which a proof may name, stay as they are.
     let inner = Lvl(scope.depth.0.max(depth.0));
-    let unfold_inner =
-        (depth.0..inner.0).fold(unfold.clone(), |env, at| env.push(Value::var(Lvl(at))));
     let mut proofs = Vec::with_capacity(hypotheses.len());
     let mut waiting = mentioned(cx, depth, goal_term, &read)?;
     for &term in hypotheses {
@@ -7574,10 +7707,10 @@ fn closing(
         };
         // A proof that cannot be written under the locals alone names a
         // parameter of the goal.
-        let (written, names_parameter) = match unfolded(cx, depth, unfold, &proof) {
+        let (written, names_parameter) = match unfolded(cx, depth, &read, &proof) {
             Ok(term) => (term, false),
             Err(CoreError::BadId) if inner.0 > depth.0 => {
-                (unfolded(cx, inner, &unfold_inner, &proof)?, true)
+                (unfolded(cx, inner, &read, &proof)?, true)
             }
             Err(error) => return Err(error),
         };
@@ -7590,12 +7723,7 @@ fn closing(
         // under that type (`lang.md` section 3, "The locals").
         let written = match declared {
             Some(ty) if !is_a_path(cx, written) => {
-                let env = if names_parameter {
-                    &unfold_inner
-                } else {
-                    unfold
-                };
-                let ty = unfolded(cx, at, env, &ty)?;
+                let ty = unfolded(cx, at, &read, &ty)?;
                 let body = cx.store_mut().add(Term::Var(Ix(0)), Origin::CHECKER);
                 let id = cx.store_mut().add_let(LetData {
                     name: NO_NAME,
@@ -7616,10 +7744,10 @@ fn closing(
     }
     // A proof the checker wrote is written as a proof of the scope is.
     for proof in given {
-        let (written, names_parameter) = match unfolded(cx, depth, unfold, proof) {
+        let (written, names_parameter) = match unfolded(cx, depth, &read, proof) {
             Ok(term) => (term, false),
             Err(CoreError::BadId) if inner.0 > depth.0 => {
-                (unfolded(cx, inner, &unfold_inner, proof)?, true)
+                (unfolded(cx, inner, &read, proof)?, true)
             }
             Err(error) => return Err(error),
         };
@@ -7644,7 +7772,7 @@ fn closing(
                     .get(level.0 as usize)
                     .ok_or(CoreError::BadId)?
                     .clone();
-                let ty = unfolded(cx, depth, unfold, &ty)?;
+                let ty = unfolded(cx, depth, &read, &ty)?;
                 let mentions = mentioned(cx, depth, ty, &read)?;
                 read.types
                     .borrow_mut()

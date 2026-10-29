@@ -838,6 +838,41 @@ enum LocalsUndo {
     Replaced(Vec<Local>),
 }
 
+/// The names of locals moved under the binders of a hole, by the local, its
+/// place among the binders and the binders before it, in the order they
+/// were moved, so that going back drops those moved since.
+#[derive(Default)]
+pub(crate) struct MovedNames {
+    list: Vec<((Lvl, u64, usize, u64), Value)>,
+    index: std::collections::HashMap<(Lvl, u64, usize, u64), usize>,
+}
+
+impl MovedNames {
+    /// How many are kept.
+    pub(crate) fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    /// The name moved with this key, when it was.
+    pub(crate) fn get(&self, key: &(Lvl, u64, usize, u64)) -> Option<&Value> {
+        let at = *self.index.get(key)?;
+        self.list.get(at).map(|(_, value)| value)
+    }
+
+    /// Keeps a name moved with this key.
+    pub(crate) fn insert(&mut self, key: (Lvl, u64, usize, u64), value: Value) {
+        self.index.insert(key, self.list.len());
+        self.list.push((key, value));
+    }
+
+    /// Drops those moved after the first `len`.
+    fn truncate(&mut self, len: usize) {
+        for (key, _) in self.list.drain(len.min(self.list.len())..) {
+            self.index.remove(&key);
+        }
+    }
+}
+
 /// A point in the elaboration that the context can be taken back to with
 /// [`Ctx::rewind`], so that a definition can be elaborated again from there
 /// as if the first attempt had not happened.
@@ -861,6 +896,9 @@ enum LocalsUndo {
 /// past it. The count of local definitions and the names the run made are not
 /// part of it and stay.
 pub struct Checkpoint {
+    /// How many names were moved under the binders of a hole: one moved
+    /// later may name a term made later.
+    moved_names: usize,
     module: ModuleId,
     statement: u32,
     store: StoreMark,
@@ -1023,6 +1061,11 @@ pub struct Ctx<'s> {
     /// The last scope read for a hole or a goal, with what it was read
     /// from. A hole or a goal in the same scope reads it again from here.
     scope_read: Option<KeptRead>,
+    /// The name of a local moved under the binders of a hole, by the local,
+    /// its place among the binders and the binders before it: a scope with
+    /// a name for each statement moves each name once, not once for each
+    /// hole after it (`lang.md` 3.1, 4.2). Going back drops those moved since.
+    pub(crate) moved_names: MovedNames,
     /// How many scopes were read in the run: the number of the next read.
     scope_reads: u64,
     /// The uses of what is kept that are tried against a new read. A
@@ -1316,6 +1359,7 @@ impl<'s> Ctx<'s> {
             reports_holes: false,
             hole_reads: crate::reads::Reads::default(),
             scope_read: None,
+            moved_names: MovedNames::default(),
             scope_reads: 0,
             tries: crate::tokens::Tries::default(),
             scope_edits: 0,
@@ -2016,24 +2060,33 @@ impl<'s> Ctx<'s> {
         if self.locals_log.len() > mark {
             self.token_index.forget();
         }
+        // The trace is looked for again from the lowest local that changed.
+        let mut low = self.trace_seen;
         while self.locals_log.len() > mark {
             match self.locals_log.pop() {
                 Some(LocalsUndo::Pushed) => {
                     self.locals.pop();
+                    low = low.min(self.locals.len());
                 }
                 Some(LocalsUndo::Removed { at, locals }) => {
                     self.locals.truncate(at);
                     self.locals.extend(locals);
+                    low = low.min(at);
                 }
                 Some(LocalsUndo::Changed { at, local }) => {
                     if let Some(slot) = self.locals.get_mut(at) {
                         *slot = *local;
                     }
+                    low = low.min(at);
                 }
-                Some(LocalsUndo::Replaced(locals)) => self.locals = locals,
+                Some(LocalsUndo::Replaced(locals)) => {
+                    self.locals = locals;
+                    low = 0;
+                }
                 None => break,
             }
         }
+        self.trace_seen = low;
     }
 
     /// The local at a place of the scope.
@@ -2586,6 +2639,9 @@ impl<'s> Ctx<'s> {
         if self.locals.len() <= len {
             return;
         }
+        // A local pushed at `len` from now on is one the trace has not seen:
+        // the tuple a `match` leaves stands where its branches' locals stood.
+        self.trace_seen = self.trace_seen.min(len);
         if let Some(local) = self.locals.get(len) {
             self.env = local.env_before.clone();
             self.depth = Lvl(self.env.len());
@@ -2859,7 +2915,7 @@ impl<'s> Ctx<'s> {
     }
 
     /// How many locals were in scope where the trace was last looked for,
-    /// at most the locals in scope now.
+    /// or where the scope last went back below that, whichever is less.
     pub fn trace_seen(&self) -> usize {
         self.trace_seen.min(self.locals.len())
     }
@@ -5562,6 +5618,41 @@ impl<'s> Ctx<'s> {
         })))
     }
 
+    /// Gives an unknown of this scope a term written at this depth, where
+    /// [`crate::unify::Unifier::solve_written`] may; false where the caller
+    /// is to unify the term's value with the unknown instead.
+    ///
+    /// # Cost
+    ///
+    /// As [`crate::unify::Unifier::solve_written`].
+    ///
+    /// # Called by
+    ///
+    /// `crate::tokens::take_cast`.
+    pub(crate) fn solve_written(
+        &mut self,
+        unknown: &Value,
+        term: TermId,
+    ) -> Elab<bool> {
+        let Value::Flex(meta, _) = unknown else {
+            return Ok(false);
+        };
+        if self.cx.metas().depth(*meta) != self.depth {
+            return Ok(false);
+        }
+        let Ctx {
+            cx,
+            levels,
+            unifier,
+            ..
+        } = self;
+        match unifier.solve_written(cx, levels, unknown, term) {
+            Ok(done) => Ok(done),
+            Err(UnifyError::Mismatch(mismatch)) => Err(ElabError::Mismatch(mismatch)),
+            Err(UnifyError::Core(error)) => Err(ElabError::Core(error)),
+        }
+    }
+
     /// Makes `found` equal to `expected`. An equation that waits is not an
     /// error yet.
     ///
@@ -5615,6 +5706,7 @@ impl<'s> Ctx<'s> {
     /// `crate::moves::moved`, `crate::top::attempts_short`.
     pub fn checkpoint(&mut self) -> Checkpoint {
         Checkpoint {
+            moved_names: self.moved_names.len(),
             module: self.module,
             statement: self.statement,
             store: self.cx.store().mark(),
@@ -5758,8 +5850,10 @@ impl<'s> Ctx<'s> {
     }
 
     fn go_back(&mut self, checkpoint: Checkpoint, keep_terms: bool) {
+        self.moved_names.truncate(checkpoint.moved_names);
         let rewrites = self.cx.store().rewrites();
         let Checkpoint {
+            moved_names: _,
             module,
             statement,
             store,

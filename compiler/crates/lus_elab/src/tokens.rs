@@ -3062,7 +3062,11 @@ fn take_cast(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit)
     }
     ctx.unify(request.origin, &ty, &request.ty)?;
     let value = ctx.eval(term)?;
-    ctx.unify(request.origin, &value, &request.stands_for)?;
+    // The unknown is given the term just written, not the value read back
+    // from it: a proof of a long trace shares its lists between its steps.
+    if !ctx.solve_written(&request.stands_for, term)? {
+        ctx.unify(request.origin, &value, &request.stands_for)?;
+    }
     if ctx.depth() == request.depth
         && let Some(node) = ctx.cx().store().term(term)
     {

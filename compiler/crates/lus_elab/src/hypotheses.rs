@@ -1235,7 +1235,9 @@ pub(crate) fn fresh_env(count: Lvl) -> Env {
 /// definition, one move under the binders (a [`lus_core::quote::quote`], an
 /// [`lus_core::eval::eval`] and a second quote) and one [`value_of`]. Linear in
 /// the binders of the site and the size of their definitions; none for a binder
-/// no branch defined, which costs a lookup.
+/// no branch defined, which costs a lookup. A name moved under the same
+/// binders before it for an earlier site is taken as it was moved then
+/// (`Ctx::moved_names`), so a name costs its move once in a block.
 ///
 /// # Called by
 ///
@@ -1243,7 +1245,15 @@ pub(crate) fn fresh_env(count: Lvl) -> Env {
 /// `crate::ctx::Ctx::read_again_is`.
 pub fn refinements(ctx: &mut Ctx, site: &HoleSite) -> Vec<(Lvl, Value)> {
     let mut found = Vec::new();
+    // The binders before each one, as one number: a name moved under the
+    // same binders before it is the same value.
+    let mut before: u64 = 0;
     for (at, level) in site.binders.iter().enumerate() {
+        let below = before;
+        before = before
+            .rotate_left(5)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ u64::from(level.0);
         // A name is the definition of its binder too: one step, written
         // over the names before it and never with itself, so a hole reads
         // a long index as a name and its one equation (`lang.md` 3.1, 4.2).
@@ -1254,6 +1264,16 @@ pub fn refinements(ctx: &mut Ctx, site: &HoleSite) -> Vec<(Lvl, Value)> {
                 None => continue,
             },
         };
+        let key = ctx
+            .local_at(*level)
+            .map(|local| (*level, local.pushed(), at, below));
+        if let Some(moved) = key
+            .filter(|_| named)
+            .and_then(|key| ctx.moved_names.get(&key).cloned())
+        {
+            found.push((Lvl(u32::try_from(at).unwrap_or(u32::MAX)), moved));
+            continue;
+        }
         let was = ctx.cx().hide_name(named.then_some(*level));
         let term = under_the_binders(ctx, site, &value);
         ctx.cx().hide_name(was);
@@ -1263,6 +1283,9 @@ pub fn refinements(ctx: &mut Ctx, site: &HoleSite) -> Vec<(Lvl, Value)> {
         let Some(moved) = value_of(ctx.cx(), site.arity, term) else {
             continue;
         };
+        if let Some(key) = key.filter(|_| named) {
+            ctx.moved_names.insert(key, moved.clone());
+        }
         found.push((Lvl(u32::try_from(at).unwrap_or(u32::MAX)), moved));
     }
     found

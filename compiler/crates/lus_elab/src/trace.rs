@@ -17,10 +17,10 @@
 
 use lus_core::conv::{ConvAt, ConvMode, NoSolving, convert};
 use lus_core::error::CoreError;
-use lus_core::ids::{Lvl, Origin, TermId};
+use lus_core::ids::{Lvl, Name, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::quote::{QuoteMode, quote};
-use lus_core::term::{BranchData, MatchData, Term};
+use lus_core::term::{BranchData, MatchData, Term, Written};
 use lus_core::value::{Elim, Env, Head, Value};
 
 use crate::ctx::Ctx;
@@ -63,6 +63,21 @@ const MAX_STEPS: usize = 1 << 16;
 /// How deep the step goes into the branches of `match`es inside one
 /// another.
 const MAX_CASES: u32 = 64;
+
+/// A value as a term at `depth`, with each name in force written as the
+/// name: a trace two names back is two variables, whatever it holds
+/// (`lang.md` 4.2, 3.1).
+///
+/// # Cost
+///
+/// One [`quote`] that stops at each name.
+///
+/// # Called by
+///
+/// Every term the step writes.
+fn named_term(ctx: &mut Ctx, depth: Lvl, value: &Value, mode: QuoteMode) -> Result<TermId, CoreError> {
+    ctx.cx_mut().with_names(|cx| quote(cx, depth, value, mode))
+}
 
 /// Where an argument a request asks is `append(did, done)` with `did` an
 /// unknown: the unknown as asked, the type of the events and `done`.
@@ -232,8 +247,12 @@ struct At {
 enum Layer {
     /// `.Cons(head, tail)`.
     Cons { head: Value, tail: Value },
-    /// `append(front, rest)` with `front` stuck.
-    Append { front: Value, rest: Value },
+    /// `append(front, rest)` with `front` stuck: `whole` as it was read.
+    Append {
+        front: Value,
+        rest: Value,
+        whole: Value,
+    },
 }
 
 /// The step at one depth: the layers in front of `done`, or of a `match`
@@ -280,6 +299,7 @@ fn step(
             layers.push(Layer::Append {
                 front,
                 rest: rest.clone(),
+                whole: now.clone(),
             });
             now = rest;
             continue;
@@ -309,20 +329,78 @@ fn step(
     let (mut did, bottom_proof) = bottom;
     let mut bare = bottom_proof.is_some_and(|(_, bare)| bare);
     let mut proof = bottom_proof.map(|(proof, _)| proof);
+    // Each layer's proof and the list in front so far are bound in turn,
+    // and the list is a name while the layers after it are written: the
+    // proof of a trace of many layers is one binding of each, not each
+    // list written out again at every layer (`lang.md` 4.2, 3.1).
+    let mut here = At {
+        depth: at.depth,
+        env: at.env.clone(),
+        origin: at.origin,
+    };
+    let mut chain: Vec<(Name, TermId, TermId)> = Vec::new();
+    let made = layers_out(
+        ctx,
+        &mut here,
+        &mut chain,
+        (append, cons),
+        (done, item),
+        layers,
+        (&mut did, &mut proof, &mut bare),
+    );
+    ctx.cx_mut().drop_names_from(at.depth);
+    made?;
+    let proof = proof.map(|mut proof| {
+        for (name, ty, value) in chain.into_iter().rev() {
+            proof = crate::memory::binding(ctx, name, ty, Written::Ghost, value, proof, at.origin);
+        }
+        proof
+    });
+    Ok(Some((did, proof)))
+}
+
+/// The list in front of `done` and its proof, built back out of the layers
+/// read, innermost first, each bound where `chain` collects the bindings.
+///
+/// # Cost
+///
+/// For each layer a fixed number of lemmas and applications, each written
+/// over the names of the lists before it.
+///
+/// # Called by
+///
+/// [`step`].
+fn layers_out(
+    ctx: &mut Ctx,
+    here: &mut At,
+    chain: &mut Vec<(Name, TermId, TermId)>,
+    (append, cons): (lus_core::ids::GlobalId, lus_core::ids::CtorId),
+    (done, item): (&Value, &Value),
+    layers: Vec<Layer>,
+    (did, proof, bare): (&mut Value, &mut Option<TermId>, &mut bool),
+) -> Elab<()> {
     for layer in layers.into_iter().rev() {
+        let whole = match &layer {
+            Layer::Cons { head, tail } => Value::Ctor(
+                cons,
+                std::rc::Rc::from(vec![item.clone(), head.clone(), tail.clone()]),
+            ),
+            Layer::Append { whole, .. } => whole.clone(),
+        };
+        let at = &*here;
         match layer {
             Layer::Cons { head, tail } => {
-                let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
+                let behind = applied(ctx, at, append, &[item.clone(), (*did).clone(), done.clone()])?;
                 let front = Value::Ctor(
                     cons,
-                    std::rc::Rc::from(vec![item.clone(), head.clone(), did.clone()]),
+                    std::rc::Rc::from(vec![item.clone(), head.clone(), (*did).clone()]),
                 );
-                if let Some(inner) = proof {
+                if let Some(inner) = *proof {
                     // cons_same(head, tail, append(did, done), inner), then
                     // .Cons(head, append(did, done)) = append(.Cons(head, did), done)
                     let args = [item.clone(), head.clone(), tail.clone(), behind.clone()];
                     let consed = lemma(ctx, at, Known::PreludeConsSame, &args, &[inner])?;
-                    let args = [item.clone(), head.clone(), did.clone(), done.clone()];
+                    let args = [item.clone(), head.clone(), (*did).clone(), done.clone()];
                     let unfolds = lemma(ctx, at, Known::PreludeAppendConsFront, &args, &[])?;
                     let list = list_of(ctx, item)?;
                     let whole = Value::Ctor(
@@ -337,7 +415,7 @@ fn step(
                         append,
                         &[item.clone(), front.clone(), done.clone()],
                     )?;
-                    proof = Some(lemma(
+                    *proof = Some(lemma(
                         ctx,
                         at,
                         Known::PreludeTrans,
@@ -345,30 +423,30 @@ fn step(
                         &[consed, unfolds],
                     )?);
                 }
-                did = front;
-                bare = false;
+                *did = front;
+                *bare = false;
             }
-            Layer::Append { front, rest } => {
+            Layer::Append { front, rest, .. } => {
                 // `append(front, done)` is what the trace is where `done`
                 // stands right behind the stuck front: the proof is that
                 // `append` of the same list behind it.
-                if bare && is_nil(ctx, &did)? {
+                if *bare && is_nil(ctx, did)? {
                     let refl = refl_of(ctx, at, item, &rest)?;
                     let args = [item.clone(), front.clone(), rest, done.clone()];
-                    proof = Some(lemma(ctx, at, Known::PreludeAppendSame, &args, &[refl])?);
-                    did = front;
-                    bare = false;
+                    *proof = Some(lemma(ctx, at, Known::PreludeAppendSame, &args, &[refl])?);
+                    *did = front;
+                    *bare = false;
                     continue;
                 }
-                bare = false;
-                let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
-                let both = applied(ctx, at, append, &[item.clone(), front.clone(), did.clone()])?;
+                *bare = false;
+                let behind = applied(ctx, at, append, &[item.clone(), (*did).clone(), done.clone()])?;
+                let both = applied(ctx, at, append, &[item.clone(), front.clone(), (*did).clone()])?;
                 // append(append(front, did), done) = append(front, append(did, done))
                 let assoc = lemma(
                     ctx,
                     at,
                     Known::PreludeAppendAssoc,
-                    &[item.clone(), front.clone(), did.clone(), done.clone()],
+                    &[item.clone(), front.clone(), (*did).clone(), done.clone()],
                     &[],
                 )?;
                 let joined = applied(ctx, at, append, &[item.clone(), both.clone(), done.clone()])?;
@@ -385,7 +463,7 @@ fn step(
                     &[list_of(ctx, item)?, joined.clone(), inner.clone()],
                     &[assoc],
                 )?;
-                proof = Some(match proof {
+                *proof = Some(match *proof {
                     None => back,
                     Some(step) => {
                         // append(front, rest) = append(front, append(did, done))
@@ -406,11 +484,55 @@ fn step(
                         )?
                     }
                 });
-                did = both;
+                *did = both;
             }
         }
+        bind_layer(ctx, here, chain, (did, proof), (&whole, done, item))?;
     }
-    Ok(Some((did, proof)))
+    Ok(())
+}
+
+/// Binds the proof of a layer and the list in front after it, and names
+/// the list, so the layers after it write it as one variable.
+///
+/// # Cost
+///
+/// One application and three terms, each written over the names before.
+///
+/// # Called by
+///
+/// [`layers_out`].
+fn bind_layer(
+    ctx: &mut Ctx,
+    here: &mut At,
+    chain: &mut Vec<(Name, TermId, TermId)>,
+    (did, proof): (&Value, &mut Option<TermId>),
+    (whole, done, item): (&Value, &Value, &Value),
+) -> Elab<()> {
+    let Some(made) = *proof else {
+        return Ok(());
+    };
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(eq), Some(append)) = (
+        builtins.type_con(Known::PreludeEq),
+        builtins.global(Known::PreludeAppend),
+    ) else {
+        return Ok(());
+    };
+    let list = list_of(ctx, item)?;
+    let behind = applied(ctx, here, append, &[item.clone(), did.clone(), done.clone()])?;
+    let said = Value::TypeCon(eq, std::rc::Rc::from(vec![list.clone(), whole.clone(), behind]));
+    let said = named_term(ctx, here.depth, &said, QuoteMode::Folded)?;
+    chain.push((ctx.made_name("proof"), said, made));
+    here.depth = Lvl(here.depth.0 + 1);
+    let list = named_term(ctx, here.depth, &list, QuoteMode::Folded)?;
+    let front = named_term(ctx, here.depth, did, QuoteMode::Folded)?;
+    chain.push((ctx.made_name("did"), list, front));
+    ctx.cx_mut().set_name(here.depth, did.clone());
+    here.depth = Lvl(here.depth.0 + 1);
+    // The proof is the binding before the list.
+    *proof = Some(ctx.add(Term::Var(lus_core::ids::Ix(1)), here.origin));
+    Ok(())
 }
 
 /// A trace that a `match` on a variable left: the `match` of that variable
@@ -478,7 +600,7 @@ fn cases(
                 .and_then(|k| hypotheses.get(k as usize))
             {
                 let ty = ctx.eval_in(&inside, hypothesis.ty)?;
-                let ty = quote(ctx.cx_mut(), level, &ty, QuoteMode::Folded)?;
+                let ty = named_term(ctx, level, &ty, QuoteMode::Folded)?;
                 written.push(lus_core::term::Binder { ty, ..*hypothesis });
             }
             let var = Value::var(level);
@@ -495,7 +617,7 @@ fn cases(
         let Some((did, proof)) = step(ctx, &deeper, &left, done, item, budget, rec + 1)? else {
             return Ok(None);
         };
-        let list = quote(ctx.cx_mut(), deeper.depth, &did, QuoteMode::Folded)?;
+        let list = named_term(ctx, deeper.depth, &did, QuoteMode::Folded)?;
         lists.push((branch, hypotheses, list));
         proofs.push((branch, hypotheses, proof, deeper, did));
     }
@@ -545,7 +667,7 @@ fn cases(
         eq,
         std::rc::Rc::from(vec![list_ty.clone(), held.clone(), behind]),
     );
-    let proof_motive = quote(ctx.cx_mut(), Lvl(at.depth.0 + 1), &goal, QuoteMode::Folded)?;
+    let proof_motive = named_term(ctx, Lvl(at.depth.0 + 1), &goal, QuoteMode::Folded)?;
     let mut made = Vec::with_capacity(proofs.len());
     for (branch, hypotheses, proof, deeper, did) in proofs {
         let body = match proof {
@@ -581,7 +703,7 @@ fn refl_of(ctx: &mut Ctx, at: &At, item: &Value, value: &Value) -> Elab<TermId> 
         .ok_or(CoreError::BadId)?;
     let list = list_of(ctx, item)?;
     let made = Value::Ctor(refl, std::rc::Rc::from(vec![list, value.clone()]));
-    Ok(quote(ctx.cx_mut(), at.depth, &made, QuoteMode::Folded)?)
+    Ok(named_term(ctx, at.depth, &made, QuoteMode::Folded)?)
 }
 
 /// A length as a count of binders.
@@ -608,7 +730,7 @@ fn refl(
     };
     let behind = applied(ctx, at, append, &[item.clone(), did.clone(), done.clone()])?;
     let value = Value::Ctor(refl, std::rc::Rc::from(vec![list_ty.clone(), behind]));
-    Ok(quote(ctx.cx_mut(), at.depth, &value, QuoteMode::Folded)?)
+    Ok(named_term(ctx, at.depth, &value, QuoteMode::Folded)?)
 }
 
 /// Whether two values are one by conversion, under `depth` locals.
@@ -654,10 +776,21 @@ fn list_of(ctx: &Ctx, item: &Value) -> Elab<Value> {
     Ok(Value::TypeCon(list, std::rc::Rc::from(vec![item.clone()])))
 }
 
-/// A global applied to values, as a value at that depth.
+/// A global applied to values, as a value at that depth. The values are
+/// applied as they are: written out and read again, a `did` of many layers
+/// would be computed again at each layer the step adds.
+///
+/// # Cost
+///
+/// One evaluation of the global and one application.
+///
+/// # Called by
+///
+/// [`layers_out`], [`bind_layer`].
 fn applied(ctx: &mut Ctx, at: &At, global: lus_core::ids::GlobalId, args: &[Value]) -> Elab<Value> {
-    let term = call(ctx, at, global, args, &[])?;
-    ctx.eval_in(&at.env, term)
+    let head = ctx.add(Term::Global(global), at.origin);
+    let fun = ctx.eval_in(&at.env, head)?;
+    Ok(lus_core::eval::apply(ctx.cx(), fun, args.into())?)
 }
 
 /// A lemma of the prelude applied to values and then to proofs that are
@@ -682,7 +815,7 @@ fn call(
 ) -> Elab<TermId> {
     let mut terms = Vec::with_capacity(args.len() + proofs.len());
     for value in args {
-        terms.push(quote(ctx.cx_mut(), at.depth, value, QuoteMode::Folded)?);
+        terms.push(named_term(ctx, at.depth, value, QuoteMode::Folded)?);
     }
     terms.extend_from_slice(proofs);
     let head = ctx.add(Term::Global(global), at.origin);
