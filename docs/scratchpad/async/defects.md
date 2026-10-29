@@ -449,6 +449,27 @@ An async function with a parameter `at: Ref(GroupCell(F, n))` fails with LUS2001
 
 `block_on` of `outer`, whose argument is `Ref(TaskCell(echo, (x = 1)))`, was refused in `main` (LUS7001, "a call that is no term stands where no code is", at the definition). The checker writes `outer.State(args)` in the types of the cell `block_on` gives back. The kernel's `holds_action` took the field `State` off the record, a lambda over `outer#Args`, and read the lambda's binder type: the tuple type names `echo`, whose record holds its step, an action. A type is an erased position (rule 6 of lang.md 1.3), so `holds_action` now skips Pi and tuple types and the binder types of a lambda. Every program whose async function takes a group's cell hit it. Fixture: build/a_machine_named_in_the_type_of_another_ones_argument.
 
+## 23. An async function with no `await` whose arguments hold a value of class `1` is refused
+
+LUS2018, "`* type` needs every runtime field of class `*`, and a field makes this type of class `1`", at the function. The same body with one `driver.yield_now().await` before the close checks.
+
+```lus
+driver = std.driver;
+(Descriptor, Open) = std.system;
+system = std.system;
+
+closes = async function (file: Descriptor, open: Open(file, .NonBlocking)) -> u64 {
+    system.close_descriptor(file);
+    0
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 24. A member's arguments that hold a token do not survive the spawn's `await`
+
+A server loop accepts a connection `(file = c, open = co)` and places `handle(file = c, open = co)` in a group. After `member_spawn(...).await`, `placed` gives `Group(gc, reseat(seated, nat(s), .Some(value = args)))`, and the loop's next state is refused (LUS2001): `expected Open(file, NonBlocking), found Open(f#11, NonBlocking)`. The state keeps a copy of `c` (`f#11`), and the `Open` in the arguments still names the binder. This looks like 15 above. Until it is fixed, a group cannot serve connections whose handler holds the connection's `Open`.
+
 ## 7. The way back from a cell laid over another's bytes misses the address law
 
 A cell of `Ref(u64)` laid over the bytes of a `u64` cell, `value_at(raw = bytes_of(at = word))`, is given back empty as the `u64` cell. The checker makes the move lang.md 2.10 states for the way back: `as_bytes`, then the law `bytes_of_value_at`, then `as_uninit` at `bytes_of(word)`. That last move owes `Aligned(u64, bytes_of(word))`, and the hole fails. Its counterexample gives `bytes_of(value_at(raw = bytes_of(word)))` and `bytes_of(word)` two numbers, though the move it just made says the two addresses are one. The law moved the access and was not stated for the arithmetic. The same two moves written by hand check once `bytes.bytes_of_address` of both cells is in scope.
