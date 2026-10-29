@@ -134,7 +134,7 @@ struct Candidate {
     /// The local its path starts at.
     root: Lvl,
     /// The fields of the path, from the local inwards.
-    steps: Vec<(u32, Name)>,
+    steps: Path,
     /// The value, as unification reads it.
     value: Value,
     /// Its type.
@@ -143,6 +143,158 @@ struct Candidate {
     used: Option<TokenUse>,
     /// The former of its type, as it was read where the scope was.
     former: Former,
+}
+
+/// The fields of a path from a local inwards, as the walk over the scope
+/// builds it: each field with the path before it, which the candidates above
+/// it and beside it share. A candidate under a record `n` deep then costs
+/// one step of its own and the walk of the record costs `n`, where a list
+/// of its own for each candidate would cost the square of `n`.
+///
+/// # Invariants
+///
+/// `len` of a step counts the steps up to and including it.
+#[derive(Clone, Default)]
+pub(crate) struct Path(Option<Rc<Step>>);
+
+/// One field of a path, with the path before it.
+struct Step {
+    number: u32,
+    name: Name,
+    len: usize,
+    before: Path,
+}
+
+// A path is as long as a record is deep, so it is let go one step at a time
+// rather than by a recursion as deep as the record.
+impl Drop for Step {
+    fn drop(&mut self) {
+        let mut next = self.before.0.take();
+        while let Some(step) = next {
+            match Rc::try_unwrap(step) {
+                Ok(mut step) => next = step.before.0.take(),
+                Err(_) => break,
+            }
+        }
+    }
+}
+
+impl Path {
+    /// The local itself, with no field.
+    pub(crate) fn root() -> Path {
+        Path(None)
+    }
+
+    /// This path and one field more after it.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one step, which shares this path.
+    fn then(&self, number: u32, name: Name) -> Path {
+        Path(Some(Rc::new(Step {
+            number,
+            name,
+            len: self.len().saturating_add(1),
+            before: self.clone(),
+        })))
+    }
+
+    /// How many fields the path has.
+    fn len(&self) -> usize {
+        self.0.as_ref().map_or(0, |step| step.len)
+    }
+
+    /// The fields, from the local inwards.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the fields: one walk of the path.
+    pub(crate) fn to_vec(&self) -> Vec<(u32, Name)> {
+        let mut out = Vec::with_capacity(self.len());
+        let mut at = &self.0;
+        while let Some(step) = at {
+            out.push((step.number, step.name));
+            at = &step.before.0;
+        }
+        out.reverse();
+        out
+    }
+
+    /// The fields by number, from the local inwards.
+    fn fields(&self) -> Vec<u32> {
+        self.to_vec()
+            .into_iter()
+            .map(|(number, _)| number)
+            .collect()
+    }
+
+    /// The path `count` fields shorter, from the end.
+    fn up(&self, count: usize) -> &Path {
+        let mut at = self;
+        for _ in 0..count {
+            match &at.0 {
+                Some(step) => at = &step.before,
+                None => return at,
+            }
+        }
+        at
+    }
+
+    /// True when the path and `fields` agree as far as both go: a use of
+    /// `fields` covers the path, or the path holds what the use took.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the length of the path.
+    pub(crate) fn agrees_with(&self, fields: &[u32]) -> bool {
+        let shared = fields.len().min(self.len());
+        let mut at = self.up(self.len() - shared);
+        for &field in fields.get(..shared).unwrap_or(&[]).iter().rev() {
+            let Some(step) = &at.0 else {
+                return false;
+            };
+            if step.number != field {
+                return false;
+            }
+            at = &step.before;
+        }
+        true
+    }
+
+    /// True when the path goes on from `prefix`: longer, and the same up to
+    /// there.
+    ///
+    /// # Cost
+    ///
+    /// Linear in the length of the path; constant from where the two share a
+    /// step.
+    fn extends(&self, prefix: &Path) -> bool {
+        self.len() > prefix.len() && self.up(self.len() - prefix.len()) == prefix
+    }
+}
+
+impl PartialEq for Path {
+    fn eq(&self, other: &Path) -> bool {
+        if self.len() != other.len() {
+            return false;
+        }
+        let (mut one, mut other) = (self, other);
+        loop {
+            match (&one.0, &other.0) {
+                (None, None) => return true,
+                (Some(a), Some(b)) => {
+                    if Rc::ptr_eq(a, b) {
+                        return true;
+                    }
+                    if (a.number, a.name) != (b.number, b.name) {
+                        return false;
+                    }
+                    (one, other) = (&a.before, &b.before);
+                }
+                _ => return false,
+            }
+        }
+    }
 }
 
 /// What a candidate needs to answer a request beyond conversion.
@@ -765,8 +917,9 @@ fn ask_held(ctx: &mut Ctx, request: &Request, pass: Pass, rivals: Rivals) -> Ela
                 }
                 return Err(error);
             }
-            let text = path_text(ctx, candidate.root, &candidate.steps);
-            let path = (candidate.root, candidate.steps.as_slice());
+            let steps = candidate.steps.to_vec();
+            let text = path_text(ctx, candidate.root, &steps);
+            let path = (candidate.root, steps.as_slice());
             return Err(crate::memory::in_the_way(
                 ctx, request, path, &text, trouble,
             ));
@@ -953,7 +1106,7 @@ fn same_head(asked: &Value, held: &Value) -> bool {
 fn several_propositions(ctx: &mut Ctx, request: &Request, found: &[&Candidate]) -> ElabError {
     let texts: Vec<String> = found
         .iter()
-        .map(|one| path_text(ctx, one.root, &one.steps))
+        .map(|one| path_text(ctx, one.root, &one.steps.to_vec()))
         .collect();
     let asked = request.ty.clone();
     let ty = asked_text(ctx, &asked);
@@ -986,8 +1139,8 @@ fn unused_of(ctx: &Ctx, scan: &Scan) -> Vec<Unused> {
         .filter(|one| one.used.is_none())
         .map(|one| Unused {
             root: one.root,
-            steps: one.steps.clone(),
-            text: path_text(ctx, one.root, &one.steps),
+            steps: one.steps.to_vec(),
+            text: path_text(ctx, one.root, &one.steps.to_vec()),
             ty: one.ty.clone(),
         })
         .collect()
@@ -1194,7 +1347,7 @@ pub fn ask_last(ctx: &mut Ctx, request: &Request) -> Elab<()> {
 fn token_of(candidate: &Candidate) -> crate::moves::Token {
     crate::moves::Token {
         root: candidate.root,
-        steps: candidate.steps.clone(),
+        steps: candidate.steps.to_vec(),
     }
 }
 
@@ -1833,11 +1986,9 @@ fn fields_of_node(
         };
         let value =
             lus_core::eval::project(ctx.cx(), node.value.clone(), field.number, field.name)?;
-        let mut steps = node.steps.clone();
-        steps.push((field.number, field.name));
         let next = Candidate {
             root: node.root,
-            steps,
+            steps: node.steps.then(field.number, field.name),
             value,
             ty: field.ty,
             used: None,
@@ -2060,18 +2211,17 @@ pub fn unused_from(ctx: &mut Ctx, from: usize) -> Elab<Vec<Unused>> {
         .collect();
     let mut out: Vec<Unused> = Vec::new();
     for candidate in &left {
-        let holds_others = left.iter().any(|other| {
-            other.root == candidate.root
-                && other.steps.len() > candidate.steps.len()
-                && other.steps.starts_with(&candidate.steps)
-        });
+        let holds_others = left
+            .iter()
+            .any(|other| other.root == candidate.root && other.steps.extends(&candidate.steps));
         if holds_others {
             continue;
         }
+        let steps = candidate.steps.to_vec();
         out.push(Unused {
             root: candidate.root,
-            steps: candidate.steps.clone(),
-            text: path_text(ctx, candidate.root, &candidate.steps),
+            text: path_text(ctx, candidate.root, &steps),
+            steps,
             ty: candidate.ty.clone(),
         });
     }
@@ -2891,9 +3041,9 @@ fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit) -> E
     // call has no name there, and the unknown stands for it.
     if let Some(ix) = candidate.root.to_index(request.depth) {
         let mut node = Term::Var(ix);
-        for (number, name) in &candidate.steps {
+        for (number, name) in candidate.steps.to_vec() {
             let base = ctx.add(node, request.origin);
-            node = Term::Proj(base, *number, *name);
+            node = Term::Proj(base, number, name);
         }
         // The node of a request is made apart, so a refusal is a fault.
         if !ctx.overwrite(request.node, node, request.origin) {
@@ -2901,7 +3051,7 @@ fn take(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit) -> E
         }
     }
     if !request.fact {
-        let fields = candidate.steps.iter().map(|(number, _)| *number).collect();
+        let fields = candidate.steps.fields();
         let at = ctx.loc(request.origin);
         note_use(ctx, candidate.root, fields, at, request_by(request));
     }
@@ -3020,8 +3170,8 @@ fn take_cast(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit)
         return Err(ElabError::Core(CoreError::BadId));
     };
     let mut term = ctx.add(Term::Var(ix), request.origin);
-    for (number, name) in &candidate.steps {
-        term = ctx.add(Term::Proj(term, *number, *name), request.origin);
+    for (number, name) in candidate.steps.to_vec() {
+        term = ctx.add(Term::Proj(term, number, name), request.origin);
     }
     let mut ty = candidate.ty.clone();
     for (place, to, proof) in &fit.casts {
@@ -3052,7 +3202,7 @@ fn take_cast(ctx: &mut Ctx, request: &Request, candidate: &Candidate, fit: &Fit)
         }
     }
     if !request.fact {
-        let fields = candidate.steps.iter().map(|(number, _)| *number).collect();
+        let fields = candidate.steps.fields();
         let at = ctx.loc(request.origin);
         note_use(ctx, candidate.root, fields, at, request_by(request));
     }
@@ -3289,7 +3439,7 @@ fn asked_text(ctx: &mut Ctx, asked: &Value) -> String {
 
 /// Where a token went: "`made` went to `take` at line 4".
 fn went_text(ctx: &Ctx, candidate: &Candidate, used: &TokenUse) -> String {
-    let text = path_text(ctx, candidate.root, &candidate.steps);
+    let text = path_text(ctx, candidate.root, &candidate.steps.to_vec());
     let line = line_of(ctx, used.at);
     match &used.by {
         Some(by) => format!("`{text}` went to `{by}` at line {line}"),
@@ -3372,7 +3522,7 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
         let names = ctx.names();
         let wanted = ctx.show(&wanted, &names);
         let found = ctx.show(&found, &names);
-        let path = path_text(ctx, candidate.root, &candidate.steps);
+        let path = path_text(ctx, candidate.root, &candidate.steps.to_vec());
         (path, wanted, found)
     });
     let message = match (went.is_empty(), ended, recount) {
@@ -3432,7 +3582,7 @@ fn other_count(
 fn several_answer(ctx: &mut Ctx, request: &Request, candidates: &[&Candidate]) -> ElabError {
     let texts: Vec<String> = candidates
         .iter()
-        .map(|one| path_text(ctx, one.root, &one.steps))
+        .map(|one| path_text(ctx, one.root, &one.steps.to_vec()))
         .collect();
     let asked = request.ty.clone();
     let ty = asked_text(ctx, &asked);
@@ -3559,7 +3709,7 @@ fn inside_a_token(
                 kind: crate::moves::Kind::Open {
                     token: crate::moves::Token {
                         root: whole.at.root,
-                        steps: whole.at.steps.clone(),
+                        steps: whole.at.steps.to_vec(),
                     },
                     ctor: *only,
                 },
@@ -3570,7 +3720,7 @@ fn inside_a_token(
         }
         let ty = asked_text(ctx, asked);
         let loc = ctx.loc(request.origin);
-        let text = path_text(ctx, whole.at.root, &whole.at.steps);
+        let text = path_text(ctx, whole.at.root, &whole.at.steps.to_vec());
         let former = former_text(ctx, whole.type_con);
         let file = module_file(ctx, whole.type_con);
         let name = &request.name;
@@ -3728,7 +3878,7 @@ fn unspent_under(ctx: &mut Ctx, former: Option<Former>) -> Elab<Vec<Unspent>> {
         .filter(|candidate| candidate.used.is_none())
         .map(|candidate| Unspent {
             root: candidate.root,
-            steps: candidate.steps,
+            steps: candidate.steps.to_vec(),
             ty: candidate.ty,
         })
         .collect())
@@ -3758,7 +3908,7 @@ pub(crate) fn every_value(
         .into_iter()
         .map(|candidate| Unspent {
             root: candidate.root,
-            steps: candidate.steps,
+            steps: candidate.steps.to_vec(),
             ty: candidate.ty,
         })
         .collect())

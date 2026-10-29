@@ -19,7 +19,7 @@
 //! cell with the work to run: `Lazy`. **A cache is an inference rule**, so the
 //! cell knows what its value rests on: see `Lazy::get`.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::fmt;
 use std::rc::Rc;
 
@@ -407,19 +407,32 @@ pub enum Elim {
 /// The eliminations that wait on a stuck value, the first one applied first.
 ///
 /// A spine is shared, not copied: a copy of a stuck value counts, and a
-/// push makes a new run with one more, since every copy keeps its own.
-/// Spines are short and copies are many, so this is the cheap side. Most
-/// spines hold one elimination, a call of a global, so that one is kept in
-/// place and costs no allocation of its own.
+/// push onto a short spine makes a new run with one more, since every copy
+/// keeps its own. Spines are short and copies are many, so this is the cheap
+/// side. Most spines hold one elimination, a call of a global, so that one is
+/// kept in place and costs no allocation of its own.
+///
+/// A spine of [`LONG`] or more eliminations is extended by sharing instead:
+/// the new spine holds the one it extends and the elimination after it. The
+/// projections that reach a field of a record `n` deep, which a walk over
+/// the record pushes one at a time, then cost `n` and not its square, and
+/// the spines of the fields on one path share one chain. Such a spine is
+/// read as one run the first time something reads it as a slice, and that
+/// run is kept with it.
 ///
 /// # Invariants
 ///
-/// [`Run::None`] is an empty spine, [`Run::One`] has exactly one elimination
-/// and [`Run::Many`] two or more, in the order they are applied. Every way to
-/// build one ([`Spine::push`], [`Extend`], `From<Vec<Elim>>`) keeps that, so no
-/// `Many` holds fewer than two.
+/// [`Run::None`] is an empty spine, [`Run::One`] has exactly one elimination,
+/// [`Run::Many`] two or more and [`Run::Long`] more than [`LONG`], in the order
+/// they are applied. Every way to build one ([`Spine::push`], [`Extend`],
+/// `From<Vec<Elim>>`) keeps that, so no `Many` holds fewer than two, and the
+/// `len` and `first` of a `Long` are those of its run.
 #[derive(Clone, Default)]
 pub struct Spine(Run);
+
+/// How many eliminations a spine holds in one run at most before a push
+/// shares it instead of copying it.
+const LONG: usize = 8;
 
 /// How a spine holds its eliminations.
 #[derive(Clone, Default)]
@@ -427,8 +440,65 @@ enum Run {
     #[default]
     None,
     One(Elim),
-    /// Two or more.
+    /// Two or more, up to [`LONG`] when made by pushes.
     Many(Rc<[Elim]>),
+    /// More than [`LONG`]: the spine it extends and one elimination after it.
+    Long(Rc<Long>),
+}
+
+/// A spine that shares the spine it extends.
+struct Long {
+    /// The spine extended, which holds at least [`LONG`] eliminations.
+    rest: Spine,
+    /// The elimination after it.
+    last: Elim,
+    /// The first elimination of the whole, kept here so that it is read in
+    /// constant time.
+    first: Elim,
+    /// How many eliminations the whole holds.
+    len: usize,
+    /// The eliminations in one run, made the first time they are read so.
+    flat: OnceCell<Rc<[Elim]>>,
+}
+
+impl Long {
+    /// The eliminations in one run: the run of the nearest spine below that
+    /// has one, then each elimination pushed after it. It walks the chain in
+    /// a loop, since one may be as long as a record is deep.
+    fn run(&self) -> Rc<[Elim]> {
+        let mut pushed = vec![&self.last];
+        let mut below = &self.rest;
+        let base: &[Elim] = loop {
+            match &below.0 {
+                Run::Long(long) => match long.flat.get() {
+                    Some(flat) => break flat,
+                    None => {
+                        pushed.push(&long.last);
+                        below = &long.rest;
+                    }
+                },
+                _ => break below.as_slice(),
+            }
+        };
+        base.iter()
+            .chain(pushed.into_iter().rev())
+            .cloned()
+            .collect()
+    }
+}
+
+// A chain of shared spines is as long as the pushes that made it, so it is
+// let go one link at a time rather than by a recursion as deep as the chain.
+impl Drop for Long {
+    fn drop(&mut self) {
+        let mut next = std::mem::take(&mut self.rest.0);
+        while let Run::Long(long) = next {
+            match Rc::try_unwrap(long) {
+                Ok(mut long) => next = std::mem::take(&mut long.rest.0),
+                Err(_) => break,
+            }
+        }
+    }
 }
 
 impl Spine {
@@ -447,12 +517,49 @@ impl Spine {
     /// # Cost
     ///
     /// Constant: it borrows the one elimination or the shared run, and copies
-    /// nothing.
+    /// nothing. A shared spine read so for the first time makes its run,
+    /// linear in its length, and keeps it; the spines it extends keep none.
     pub fn as_slice(&self) -> &[Elim] {
         match &self.0 {
             Run::None => &[],
             Run::One(elim) => std::slice::from_ref(elim),
             Run::Many(elims) => elims,
+            Run::Long(long) => long.flat.get_or_init(|| long.run()),
+        }
+    }
+
+    /// How many eliminations wait, in constant time.
+    pub fn len(&self) -> usize {
+        match &self.0 {
+            Run::None => 0,
+            Run::One(_) => 1,
+            Run::Many(elims) => elims.len(),
+            Run::Long(long) => long.len,
+        }
+    }
+
+    /// True when no elimination waits.
+    pub fn is_empty(&self) -> bool {
+        matches!(self.0, Run::None)
+    }
+
+    /// The elimination applied first, in constant time.
+    pub fn first(&self) -> Option<&Elim> {
+        match &self.0 {
+            Run::None => None,
+            Run::One(elim) => Some(elim),
+            Run::Many(elims) => elims.first(),
+            Run::Long(long) => Some(&long.first),
+        }
+    }
+
+    /// The elimination applied last, in constant time.
+    pub fn last(&self) -> Option<&Elim> {
+        match &self.0 {
+            Run::None => None,
+            Run::One(elim) => Some(elim),
+            Run::Many(elims) => elims.last(),
+            Run::Long(long) => Some(&long.last),
         }
     }
 
@@ -466,6 +573,7 @@ impl Spine {
             Run::One(Elim::Match(id, env)) => (3 | (id.index() as usize) << 2, env.address()),
             Run::One(Elim::Scope(args)) => (5, args.as_ptr().addr()),
             Run::Many(elims) => (4, elims.as_ptr().addr()),
+            Run::Long(long) => (6, Rc::as_ptr(long).addr()),
         }
     }
 
@@ -474,17 +582,38 @@ impl Spine {
     /// # Cost
     ///
     /// Constant on an empty spine and on one with one elimination, where it
-    /// allocates the run of two. On a spine of two or more it builds a new run
-    /// and clones every elimination into it, a pointer copy for each: linear in
-    /// the length of the spine, with no sharing of the old run. A spine built
-    /// by `k` pushes costs the square of `k`; spines are short.
+    /// allocates the run of two. On a spine of two to [`LONG`] it builds a new
+    /// run and clones every elimination into it, a pointer copy for each:
+    /// linear in the length of the spine, with no sharing of the old run. On
+    /// a longer spine it allocates one link that shares the spine: constant,
+    /// so a spine built by `k` pushes costs `k`.
     ///
     /// # Called by
     ///
     /// [`crate::eval::apply_at`], [`crate::eval::project_at`],
     /// [`crate::eval::match_value`].
     pub fn push(&mut self, elim: Elim) {
-        self.extend(std::iter::once(elim));
+        self.0 = match std::mem::take(&mut self.0) {
+            Run::None => Run::One(elim),
+            Run::One(first) => Run::Many([first, elim].into_iter().collect()),
+            Run::Many(run) if run.len() < LONG => {
+                Run::Many(run.iter().cloned().chain([elim]).collect())
+            }
+            Run::Many(run) => Run::Long(Rc::new(Long {
+                first: run[0].clone(),
+                len: run.len().saturating_add(1),
+                rest: Spine(Run::Many(run)),
+                last: elim,
+                flat: OnceCell::new(),
+            })),
+            Run::Long(long) => Run::Long(Rc::new(Long {
+                first: long.first.clone(),
+                len: long.len.saturating_add(1),
+                rest: Spine(Run::Long(long)),
+                last: elim,
+                flat: OnceCell::new(),
+            })),
+        };
     }
 }
 
@@ -522,23 +651,9 @@ impl FromIterator<Elim> for Spine {
 
 impl Extend<Elim> for Spine {
     fn extend<I: IntoIterator<Item = Elim>>(&mut self, elims: I) {
-        let mut elims = elims.into_iter();
-        if let Run::None = self.0 {
-            let Some(first) = elims.next() else {
-                return;
-            };
-            self.0 = Run::One(first);
+        for elim in elims {
+            self.push(elim);
         }
-        let Some(second) = elims.next() else {
-            return;
-        };
-        let before = std::mem::take(&mut self.0);
-        let run: Rc<[Elim]> = match before {
-            Run::One(first) => [first, second].into_iter().chain(elims).collect(),
-            Run::Many(run) => run.iter().cloned().chain([second]).chain(elims).collect(),
-            Run::None => [second].into_iter().chain(elims).collect(),
-        };
-        self.0 = Run::Many(run);
     }
 }
 
@@ -556,7 +671,11 @@ impl IntoIterator for Spine {
     type IntoIter = Elims;
 
     fn into_iter(self) -> Elims {
-        Elims { run: self.0, at: 0 }
+        let run = match self.0 {
+            Run::Long(long) => Run::Many(Rc::clone(long.flat.get_or_init(|| long.run()))),
+            run => run,
+        };
+        Elims { run, at: 0 }
     }
 }
 
@@ -582,6 +701,8 @@ impl Iterator for Elims {
                 self.at = self.at.saturating_add(1);
                 elim
             }
+            // A shared spine is read as its run before it is taken.
+            Run::Long(_) => None,
         }
     }
 }
