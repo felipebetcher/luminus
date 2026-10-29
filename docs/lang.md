@@ -10391,8 +10391,10 @@ families, and `Own` and `After` are the same at a machine. A parent passes
 the result of the child's slot as `out`, and a driver passes the result of
 the `TaskCell`.
 
+A step hands up a `Step`: `.Done`, `.Wait(want)`, or `.WaitShielded(want)`,
+the same wait for a request that a stop of the task does not reach (below).
+
 ```
-pub Step = type { pub Done, pub Wait(want: Request) };
 pub Wake = type (asked: Option(Request)) {
     pub Start(none: Eq(asked, .None)),
     pub Replied(want: 0 Request, reply: Reply(want), same: Eq(asked, .Some(value = want))),
@@ -10443,22 +10445,13 @@ different machines may share one area, whose size is that of the deepest
 path, with no change to any driver.
 
 **Requests and replies.** A request is what a task waits on: one
-operation, and a bound on how long.
-
-```
-pub Shielded = * type { pub Yes, pub No };
-pub Bound = type { pub Bound(until: Instant, shielded: Shielded) };
-pub no_bound: Bound = .Bound(until = never, shielded = .No);
-pub Request = type { pub Request(op: Op, bound: Bound) };
-```
-
-`until` is an absolute deadline, in nanoseconds of the monotonic clock
-(section 6), and `never` waits with no deadline. A request that reaches
-`until` ends `.TimedOut`. `shielded` says whether a stop of the task
-reaches the request (below); it is a type of its own because a `Bool` is
-erased and the driver reads it at run time. A bound is written at every
-request, since a binder of run-time type has no default (LUS2022), and
-`no_bound` is the bound of no deadline that a stop reaches.
+operation, and a bound on how long, `Request(op, bound)`. The bound is the
+deadline alone, `until`, an absolute count of nanoseconds of the monotonic
+clock (section 6), and `never` waits with no deadline. A request that
+reaches `until` ends `.TimedOut`. A bound is written at every request,
+since a binder of run-time type has no default (LUS2022). Whether a stop
+reaches the request is not in the request: the step says it by the tag it
+hands the request up with, `.Wait` or `.WaitShielded`.
 
 An `Op` is one of these, each with the tokens it needs:
 
@@ -10482,8 +10475,8 @@ The reply to a request is `Reply(want)`, one family indexed by the request,
 so it has one layout at every index (section 5): the tokens the operation
 took, given back, and a `Result` of its value or a `Stopped`. A read has
 two constructors: `.Read`, which ran, with the bytes that came or the
-error of the system, and `.ReadStopped`, which did not run, with the
-buffer at its content before.
+error of the system, and `.ReadStopped`, which took nothing from the
+stream, with the buffer full at a content it does not name.
 
 ```
 pub Stopped = type { pub Failed(error: Error), pub Cancelled, pub TimedOut };
@@ -10499,9 +10492,11 @@ function of `driver.lus` builds each request with the equation to it, as
 **Cancel safety.** One rule holds on every driver: every request gets
 exactly one reply, the reply is built only once the system no longer
 touches the buffer, and every reply gives the tokens back. A reply that is
-`.Cancelled` or `.TimedOut` consumed nothing: the reply of a read that was
-stopped is its own constructor, which gives the buffer back at its content
-before and no bytes. A write that went in part ends `.Ok` with the count it
+`.Cancelled` or `.TimedOut` consumed nothing from the stream: the reply of
+a read that was stopped is its own constructor, which gives the buffer back
+full, at a content the reply does not name, and counts no bytes. What a
+failed or cancelled call wrote into the buffer is no data of the stream,
+so a driver may try the read first and stop it after. A write that went in part ends `.Ok` with the count it
 wrote, never `.Cancelled`, and an accept that the system finished before the
 stop ends `.Ok` with the connection, whose `Open` is a token. While a
 request is out no one holds its tokens but the request, which is in the
@@ -10512,13 +10507,13 @@ or free of the buffer checks, and no task is dropped with a request out.
 holds its `Task`: the driver sets the stop flag in the stopped task's
 header, and cancels what that task has in flight at once. The stop is a
 level: the driver reads the flag before it performs each request of the
-task, and a request that is not shielded ends `.Cancelled` at once, with
-nothing done, now and at every request after. A shielded request is
-performed as if the task were not stopped, so a stopped task unwinds by its
+task, and a request handed up with `.Wait` ends `.Cancelled` at once, with
+nothing done, now and at every request after. A request handed up with
+`.WaitShielded` is performed as if the task were not stopped, so a stopped task unwinds by its
 own code: it gives back its buffers, and closes its descriptors with
 shielded requests. Then it ends, and the one that holds its `Task` joins
 it. `.Cancel` gives the `Task` back and writes no event. `.Yield` of a
-stopped task that is not shielded ends `.Cancelled`, so a loop that only
+stopped task handed up with `.Wait` ends `.Cancelled`, so a loop that only
 computes is stopped where it yields.
 
 **No waker.** A request is the registration: the step hands it up, and the
@@ -11339,7 +11334,7 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `driver.lus` | the requests a task makes and their replies, `Op`, `Shielded`, `Bound`, `no_bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform` and `drive`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Task`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`; `GroupCell`, `Group`, `open_group`, `spawn_in`, `join_next`, `release`, `cancel_all`, `shutdown`, `close_group`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform` and `drive`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Task`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`; `GroupCell`, `Group`, `open_group`, `spawn_in`, `join_next`, `release`, `cancel_all`, `shutdown`, `close_group`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
 | `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
 | `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |
 | `evented.lus` | the driver `evented`, which runs the tasks of one thread over epoll or kqueue, through `poller.lus` (section 4.11) |
