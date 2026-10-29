@@ -28,20 +28,15 @@ not done, not decided, or found and not fixed.
 
 ## Found, not fixed
 
-- **Spawning a future that holds an array and an access.** The lowering
-  takes the two (an async function with both as arguments checks). The
-  caller cannot spawn it yet, for two defects of the checker:
-  - passed inline, `driver.spawn(fut = f(..., access = access), ...)` is
-    LUS4001: the access is counted twice, as
-    `f(...).state.access`. The same holds with no array, which is why the
-    fixtures bind the future first;
-  - bound first, `fut = f(...)`, the local holds an array, so it has a
-    cell (2.10), and reading it whole is LUS4005: "the layout of
-    `driver.Future` is not known". By 2.10 the value a call that is no
-    term gave is in hand, so `Filled` of it holds.
-- **A loop as the body's tail after an `await`**, reading through a token,
-  is LUS7001 in the kernel: it reads another problem for a decided hole
-  (with #522). The same loop in a function called there checks.
+- **A future that holds an array, bound to a name**, `fut = f(...)` then
+  `driver.spawn(fut, ...)`, is still LUS4005: `fut` is a local with an
+  address (2.10), and the hole of `Filled` of what its cell holds reads
+  that value as not held in the program, though `fut` is in hand where the
+  hole is asked. The hole's list of what is in hand is built in
+  `holes.rs` (with #522). Given where it is made, the future spawns.
+- **A read of a field of a record held in its cell, then the record
+  whole**, counts the record twice (`b.c[0]` then `(b)` with `b` holding an
+  array and an access). Not traced.
 - **A token's value is not kept.** The equation of the parameters to the
   arguments leaves tokens out: a token in scope is placed and given back
   under a new name. A type of a kept parameter that names a token
