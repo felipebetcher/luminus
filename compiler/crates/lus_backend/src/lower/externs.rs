@@ -2255,7 +2255,23 @@ impl Ask<'_, '_> {
     /// at the call, as it is wherever the build lays a type out.
     fn layout_number(&mut self, known: Known) -> Result<u64, LowerError> {
         let element = self.element()?;
-        self.sized_lay(self.call.depth, &element)?;
+        self.sized_lay(self.call.depth, &element)
+            .map_err(|error| match error {
+                LowerError::NoLayout {
+                    origin,
+                    ty,
+                    why: NoLayout::LengthRuns(length),
+                    ty_text,
+                    why_text,
+                } => LowerError::NoLayout {
+                    origin,
+                    ty,
+                    why: NoLayout::SizeRuns(length),
+                    ty_text,
+                    why_text,
+                },
+                other => other,
+            })?;
         let origin = self.call.origin;
         let fail = |error| core_error(origin, error);
         let Some(id) = self.cx.signature().builtins().global(known) else {
