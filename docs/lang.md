@@ -1899,7 +1899,17 @@ T, token: P)`.
   driver gives a step, its `Host`, the trace `done` the `Host` is at, its
   `Mask` and the thread, is found again after the stop and never kept. A
   step takes no `Blocking` (section 4.11): an async body that waits on
-  another awaits a request.
+  another awaits a request. A kept local bound to a value that computes
+  nothing from what the state holds in the program is kept erased, with its
+  equation: a literal, a constant, a function, a constructor with no field,
+  a key, a local the state holds in the program or keeps so, a field of
+  one, or the address of a field of one. Where the step resumes it binds
+  the local again to that value, and the state holds no byte of it; the
+  equation makes the local the value its field names, so every fact of it
+  holds again. A local with an address, a value used once, a value an
+  operator or a call computes, a definition that names a local with an
+  address, and a local that a loop around the `await` binds as a state are
+  held in the program.
 - **The trace.** An async body names `done` and `host` as any body with
   effects does: its `Host` is at the trace `done` where the body starts, and
   each effect adds to it (section 4.2). A task has a `Host` of its own,
