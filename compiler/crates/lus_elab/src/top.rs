@@ -460,10 +460,14 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         Made::Defined(_, value) => machine_part(&run.ctx, value),
         Made::Declared(..) => None,
     };
-    // The parts of an async function read the terms the ones before made,
-    // the plain function's where its `await`s stand first, so those stay in
-    // the store.
-    let read_later = lowered.is_some();
+    // The other parts of an async function read what the `await`s of the
+    // plain function saw, which its definition writes out last, so those
+    // terms stay in the store. The others are built before the part that
+    // first asks for them begins, and stay below its mark.
+    let read_later = matches!(
+        lowered,
+        Some((_, crate::machine::Part::Of(MachinePart::Plain)))
+    );
     let made = match lowered {
         Some((function, part)) => match crate::machine::prepare(&mut run.ctx, function, part) {
             Ok((tree, number, ty, value)) => {
