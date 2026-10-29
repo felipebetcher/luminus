@@ -31,3 +31,36 @@ hole compiler/tests/holes/ok/a_record_read_by_field_in_its_cell_is_given_whole/m
   hypothesis placed(b.ref.read).not_null: Not(Eq(nat(memory.address(at = b'2.at)), 0))
   hypothesis placed(b.ref.read).inside: Lt(add(nat(memory.address(at = b'2.at)), memory.size(u64)), 18446744073709551616)
   decided
+hole compiler/tests/holes/ok/a_record_read_by_field_in_its_cell_is_given_whole/main.lus:35:5
+  goal Lt(1, 2)
+  decided
+hole compiler/tests/holes/ok/a_record_read_by_field_in_its_cell_is_given_whole/main.lus:35:5
+  goal Lt(1, 2)
+  decided
+hole compiler/tests/holes/ok/a_record_read_by_field_in_its_cell_is_given_whole/main.lus:35:5
+  goal Eq(content_at(update(b'2.c, 1, Uninit), 1), Uninit)
+  decided
+hole compiler/tests/holes/ok/a_record_read_by_field_in_its_cell_is_given_whole/main.lus:35:5
+  goal Eq(length(b'2.c), 2)
+  hypothesis placed(b.access).aligned: memory.Aligned(Pair, b'1.ref)
+  hypothesis placed(b.access).not_null: Not(Eq(nat(memory.address(at = b'1.ref)), 0))
+  hypothesis placed(b.access).inside: Lt(add(nat(memory.address(at = b'1.ref)), memory.size(Pair)), 18446744073709551616)
+  hypothesis placed(b.ref.c).aligned: memory.Aligned(Array(u64, 2), b'1.ref.c.ref)
+  hypothesis placed(b.ref.c).not_null: Not(Eq(nat(memory.address(at = b'1.ref.c.ref)), 0))
+  hypothesis placed(b.ref.c).inside: Lt(add(nat(memory.address(at = b'1.ref.c.ref)), memory.size(Array(u64, 2))), 18446744073709551616)
+  hypothesis placed(b.ref.k).aligned: memory.Aligned(u64, b'1.ref.k.ref)
+  hypothesis placed(b.ref.k).not_null: Not(Eq(nat(memory.address(at = b'1.ref.k.ref)), 0))
+  hypothesis placed(b.ref.k).inside: Lt(add(nat(memory.address(at = b'1.ref.k.ref)), memory.size(u64)), 18446744073709551616)
+  decided
+hole compiler/tests/holes/ok/a_record_read_by_field_in_its_cell_is_given_whole/main.lus:35:5
+  goal Eq(length(update(b'2.c, 1, Uninit)), 2)
+  hypothesis placed(b.access).aligned: memory.Aligned(Pair, b'1.ref)
+  hypothesis placed(b.access).not_null: Not(Eq(nat(memory.address(at = b'1.ref)), 0))
+  hypothesis placed(b.access).inside: Lt(add(nat(memory.address(at = b'1.ref)), memory.size(Pair)), 18446744073709551616)
+  hypothesis placed(b.ref.c).aligned: memory.Aligned(Array(u64, 2), b'1.ref.c.ref)
+  hypothesis placed(b.ref.c).not_null: Not(Eq(nat(memory.address(at = b'1.ref.c.ref)), 0))
+  hypothesis placed(b.ref.c).inside: Lt(add(nat(memory.address(at = b'1.ref.c.ref)), memory.size(Array(u64, 2))), 18446744073709551616)
+  hypothesis placed(b.ref.k).aligned: memory.Aligned(u64, b'1.ref.k.ref)
+  hypothesis placed(b.ref.k).not_null: Not(Eq(nat(memory.address(at = b'1.ref.k.ref)), 0))
+  hypothesis placed(b.ref.k).inside: Lt(add(nat(memory.address(at = b'1.ref.k.ref)), memory.size(u64)), 18446744073709551616)
+  decided

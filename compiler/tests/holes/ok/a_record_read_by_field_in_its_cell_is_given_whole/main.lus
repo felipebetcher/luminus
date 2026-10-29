@@ -28,3 +28,10 @@ bump = function (b: Pair) -> (b: Pair) {
     mut b.k = 7;
     (b)
 };
+
+// A cell of the array is written, and the record is given whole: the cells
+// not written are those of the value in hand.
+poke = function (b: Pair) -> (b: Pair) {
+    mut b.c[1] = 9;
+    (b)
+};

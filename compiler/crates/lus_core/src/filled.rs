@@ -7,7 +7,8 @@
 //! - at an `Array(U, n)`, the value is the list of the contents of its
 //!   cells, and each is `.Init(x)` with `x` filled at `U`. The list is read
 //!   as it is written: a list written out, `contents`, `append`,
-//!   `replicate`, `take`, `drop` and `update`;
+//!   `replicate`, `take`, `drop` and `update`. Under `update` the list is
+//!   still an array of that type, and one in hand is full;
 //! - `nth(items, i, ..)`, an element of a list at an index that may not be
 //!   known, is filled when every value of `items` is, read as `contents`
 //!   reads them;
@@ -1069,7 +1070,7 @@ impl Read<'_> {
         match &forced {
             Value::Array(parts) => {
                 let elem = parts.0.clone();
-                self.cells(&elem, value.clone(), &mut 0, next)
+                self.cells(&elem, value.clone(), Some(ty), &mut 0, next)
             }
             Value::Rigid(Head::Global(id), spine) => {
                 let args: &[Value] = match spine.as_slice() {
@@ -1078,7 +1079,7 @@ impl Read<'_> {
                 };
                 match args {
                     [elem, _] if builtins.global(library::Known::PreludeArray) == Some(*id) => {
-                        self.cells(&elem.clone(), value.clone(), &mut 0, next)
+                        self.cells(&elem.clone(), value.clone(), Some(ty), &mut 0, next)
                     }
                     // `Filled` of `pack(item)` is `Filled` of `item`.
                     [of] if builtins.global(library::Known::BytesUnaligned) == Some(*id) => {
@@ -1215,11 +1216,14 @@ impl Read<'_> {
 
     /// The cells of an array, a list of contents of `elem`: the proof of
     /// `FilledCells(elem, list)`, which `Filled` of the array computes to.
-    /// `at` is the place of the next cell, as far as it is known.
+    /// `array` is the type of the array the list is, while the steps read
+    /// keep its length. `at` is the place of the next cell, as far as it is
+    /// known.
     fn cells(
         &mut self,
         elem: &Value,
         list: Value,
+        array: Option<&Value>,
         at: &mut u64,
         rec: u32,
     ) -> Result<Proved, CoreError> {
@@ -1239,6 +1243,7 @@ impl Read<'_> {
                 .fold(proof, |proof, wrap| wrap(proof))
         };
         let mut list = list;
+        let mut array = array.cloned();
         let mut steps = 0usize;
         loop {
             steps = steps.saturating_add(1);
@@ -1258,13 +1263,14 @@ impl Read<'_> {
                         return Ok(Ok(finish(wraps, proof)));
                     }
                     [_, left, right] if id == builtins.global(library::Known::PreludeAppend) => {
-                        let first = match self.cells(elem, left.clone(), at, next)? {
+                        let first = match self.cells(elem, left.clone(), None, at, next)? {
                             Ok(proof) => proof,
                             Err(stops) => return Ok(Err(stops)),
                         };
                         let (lemma, elem, left, right) =
                             (self.steps.append, elem.clone(), left.clone(), right.clone());
                         list = right.clone();
+                        array = None;
                         wraps.push(Box::new(move |second| {
                             Steps::call(lemma, vec![elem, left, right, first, second])
                         }));
@@ -1298,6 +1304,7 @@ impl Read<'_> {
                         };
                         let (elem, count, inner) = (elem.clone(), count.clone(), cells.clone());
                         list = cells.clone();
+                        array = None;
                         wraps.push(Box::new(move |all| {
                             Steps::call(lemma, vec![elem, count, inner, all])
                         }));
@@ -1329,6 +1336,22 @@ impl Read<'_> {
             if let Some(proof) = self.assumed_cells(elem, &folded)? {
                 return Ok(Ok(finish(wraps, proof)));
             }
+            // An array in hand under the cells written since, as a field of
+            // a record in its cell is: every cell of it is full
+            // (`lang.md` 2.10).
+            if let Some(array) = &array
+                && in_hand_typed(
+                    self.cx,
+                    self.outer,
+                    &|level: Lvl| self.held.get(level.0 as usize) == Some(&true),
+                    &folded,
+                    array,
+                    rec,
+                )?
+            {
+                let held = Steps::call(self.steps.held, vec![array.clone(), folded.clone()]);
+                return Ok(Ok(finish(wraps, held)));
+            }
             if let Value::Unfold(_, _, work) = &folded {
                 list = work.get(self.cx, 0)?;
                 continue;
@@ -1353,6 +1376,7 @@ impl Read<'_> {
                     *at = at.saturating_add(1);
                     let (lemma, elem, rest) = (self.steps.cons, elem.clone(), tail.clone());
                     list = tail.clone();
+                    array = None;
                     wraps.push(Box::new(move |others| {
                         Steps::call(lemma, vec![elem, value, rest, here, others])
                     }));
