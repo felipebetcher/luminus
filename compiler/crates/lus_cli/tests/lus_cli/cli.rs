@@ -1026,7 +1026,10 @@ fn build_of_the_size_word_of_a_type_whose_length_runs_is_lus6002() {
         &[("main.lus", SIZE_OF_A_RUNNING_LENGTH)],
     );
     assert!(err.starts_with("error[LUS6002]: "), "{err}");
-    assert!(err.contains("count"), "{err}");
+    assert!(
+        err.contains("multiply the size of an element by `count`"),
+        "{err}"
+    );
     assert!(err.ends_with("1 error\n"), "{err}");
     names_everything(&err);
 }

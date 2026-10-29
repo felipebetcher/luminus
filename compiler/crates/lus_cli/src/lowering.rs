@@ -226,7 +226,9 @@ pub(crate) fn diagnostic(
             .with_data("type", Data::str(ty_text.clone()));
             match why {
                 NoLayout::StuckOnErased(_) => made.with_data("stuck_on", Data::str(on)),
-                NoLayout::LengthRuns(_) => made.with_data("length", Data::str(on)),
+                NoLayout::LengthRuns(_) | NoLayout::SizeRuns(_) => {
+                    made.with_data("length", Data::str(on))
+                }
                 _ => made,
             }
         }
@@ -513,6 +515,9 @@ fn no_layout_message(
             "the type has no size, so a value of it occupies no place in memory".to_string()
         }
         NoLayout::LengthRuns(_) => format!("`{ty}` has no layout here: `{on}` runs; allocate it"),
+        NoLayout::SizeRuns(_) => format!(
+            "`{ty}` has no size here: `{on}` runs; multiply the size of an element by `{on}`"
+        ),
         NoLayout::BareStr => "`Str` has no size of its own: hold it behind a `Ref`".to_string(),
         NoLayout::TooLarge => {
             "the type takes `2^64` bytes or more, so no cell of it ends below `2^64`".to_string()
