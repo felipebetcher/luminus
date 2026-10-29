@@ -10675,9 +10675,10 @@ and `ring_bell` are externs, written in C.
 **`inline`.** `inline` of `inline.lus` performs every request at once, on
 the thread that asks, with the blocking call of `system.lus` and the
 thread's `Blocking`: `perform` and the stepping loop `drive` are in
-`driver.lus`, and `inline`'s `block_on` is a call of `drive`. A request on
-a descriptor waits with `wait_until` up to its deadline, and reaching it
-ends the request `.TimedOut`. Its `Loop` is `Idle`, a `* type` of one
+`driver.lus`, and `inline`'s `block_on` is a call of `drive`. A read
+waits with `wait_until` up to its deadline before it runs; a write and an
+accept run first and wait so only where they fail with `.WouldBlock`, then
+run again. Reaching the deadline ends the request `.TimedOut`. Its `Loop` is `Idle`, a `* type` of one
 constructor, which has no bytes and counts as `1`. `.Spawn` runs the child
 to its end inside the perform, through its `run`, so the header is unused
 and `inline` keeps no list; `.Join` and `.JoinNext` are answered at once,
