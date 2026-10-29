@@ -10473,7 +10473,7 @@ the spawn to the join, and a child's slot does not move while the child
 runs. So the address of a cell in the frame is the same at every step, and
 a cell that must not move while a task runs, the `TaskCell` of a task it
 spawns or a `GroupCell`, may be a cell of the frame: an `alloca` of one
-cell whose scope holds the join (section 4.2). Its `Task` is used once and
+cell whose scope holds the join (section 4.2). Its `Child` is used once and
 joined before the scope ends, so the cell outlives the task.
 
 **Slots.** A frame holds one slot for each machine its body awaits, not one
