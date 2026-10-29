@@ -4187,27 +4187,6 @@ impl Lowering<'_, '_, '_, '_> {
             let pat = self.tree.pat_tuple(&[(Some(slot_sym), cslot)]);
             let back = self.tree.name(&format!("back#{at}"));
             inner.push(self.tree.let_stmt(pat, None, back, None));
-            // The task's result and the child's are two cells, said where
-            // the result is not built yet.
-            let apart = self.tree.path(&["std", "memory", "apart"]);
-            let mine = {
-                let at_name = self.tree.name("at#");
-                let result = self.tree.field(at_name, "result");
-                self.tree.expr(Expr::AddressOf(result))
-            };
-            let theirs = {
-                let result = cell(self, "result");
-                self.tree.expr(Expr::AddressOf(result))
-            };
-            // The two accesses are found: the one of the task's result is
-            // not the step's `slot#` any more where the move of the state at
-            // entry stated its facts.
-            let list = [
-                self.tree.arg(Some("a"), mine),
-                self.tree.arg(Some("b"), theirs),
-            ];
-            let call = self.tree.call(apart, &list);
-            inner.push(self.tree.expr_stmt(call));
             let Some((_, stop, _)) = self.conts.get(&at).cloned() else {
                 return Err(ElabError::Core(CoreError::BadId));
             };
