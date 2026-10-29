@@ -1601,6 +1601,17 @@ of type `Type`, and that is part of what the declaration assumes:
 `Family: function (F: function (n: Nat) -> 1 Type) -> 1 Type`,
 `Family(function (n) { Self })` is.
 
+In such an argument the parameters of a constructor are not read, at any
+depth. They are the parameters of the type its value has there, which the
+arguments before it and the fields around it fix, and those are read where
+they stand. So `Access(at, .Uninit)` with `at: Ref(Option(Self))` is
+accepted: `.Uninit` is a `Content(Option(Self))`, and `Option(Self)` is the
+argument `T` of `Access`, which is a `Type`. The fields of a constructor
+are read, so `Self` held as a value in such an argument is rejected. A
+token or a fact follows the same rules as any declared former: in
+`Invariant(n, (k: 0 function (x: Self) -> u64), .Atomic, 1)` the content is
+of type `tracked Type`, and `Self` stands to the left of an arrow in it.
+
 ### 2.5 Functions
 
 - `function (binders) -> T { body }` is a function with a declared type.
@@ -10330,27 +10341,31 @@ same eight fields.
 
 **The frame and the cell of a task.** A task runs in a frame, its state and
 the slots of what it awaits. A task that is spawned runs in a `TaskCell`,
-the frame with the task's result and a header that the driver owns:
+the frame with the task's result, a header that the driver owns, and the
+mailbox where a driver that steps the task writes the reply to its request
+(below):
 
 ```
 pub Frame = type (S: Type, C: Type) { pub Frame(state: S, slots: C) };
 pub NoSlots = * type { pub NoSlots };
-pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64) };
+pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64, start: u64) };
 pub TaskCell = type (F: Machine, args: 0 F.Args) {
-    pub TaskCell(header: Header, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
+    pub TaskCell(header: Header, mail: Letter, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
 };
 ```
 
 `NoSlots` is the slots of a task that awaits no child.
 
 The program allocates a `TaskCell` empty, as `memory.alloc` gives it, and
-never reads its header. The header is the same 32 bytes on every driver, so
+never reads its header. The header is the same 40 bytes on every driver, so
 a body that spawns lays out the cell of its child without naming a driver.
 A driver lays a type of its own over a word, as a union of section 2.10:
 `link`, the next cell in a list the driver keeps; `run`, the code address
 that resumes the task; `flags`, whether the task ended and whether it is
 stopped; `waiter`, who waits for its end, a task that joins it or a group
-and a seat. A driver that has no use for a word leaves it.
+and a seat. A driver that has no use for a word leaves it. `start` is no
+driver's: `prepare` makes it atomic and writes it once, and the task's
+tokens wait under the view of that write (below).
 
 The cell is indexed by the arguments, not by a state: the result's type is
 `Output(args)` at every state, and a join reads the result at the
@@ -10575,9 +10590,15 @@ bytes, and a function that runs it:
 - `driver.prepare(fut, at, cell)` starts the task in `at`, a `TaskCell` the
   program gives empty: it takes the future apart, writes the first state,
   forks the child's `Host` from the spawner's, which gets `.Spawned`, and
-  puts the cell's tokens in an `.Atomic` invariant at a new name, under the
-  stamp of the view they were put under (section 4.10), at the level
-  `level_of(F, args)`. It gives the name's `Stake` and `run`, a function of
+  puts the cell's tokens in an `.Atomic` invariant at a new name, at the
+  level `level_of(F, args)`. They are under the stamp of the first write of
+  the header's `start` word, which `prepare` makes atomic (section 4.10).
+  The request carries the word's `Cell` and its whole `Seen`, tokens, and no
+  fact of the thread: a request is a value that a lambda may name, and a
+  lambda captures no `In` (section 2.5). The driver that performs it takes
+  the `In` of that write from the whole `Seen` (`whole_seen`), ends the
+  atomic word, and keeps its access with the header's other words until the
+  join. It gives the name's `Stake` and `run`, a function of
   the cell's bytes that takes the tokens out, runs the task to its end with
   the `Blocking` of the thread that calls it, and puts the ended cell in a
   new invariant. Its premises, that no `Mask` is in the state, the result
@@ -10597,6 +10618,43 @@ bytes, and a function that runs it:
 - `driver.cancel(task).await` stops the task (above) and gives it back. A
   timeout of a task is a join with a deadline, then `cancel`, then a
   shielded join, which gives back what the child held.
+
+**Stepping a spawned task.** `prepare` also makes `step`, which `.Spawn`
+carries beside `run`: one step of the task, for a driver that returns to its
+loop between two steps. Its type names no request in a binder, where
+`Request` would stand to the left of an arrow in `Op` (section 2.4), so the
+request goes out in its result and the reply comes in through an invariant:
+
+```
+pub Letter = type { pub Letter(want: 0 Request, reply: Reply(want)) };
+pub Answer = tracked type (box: Ref(Letter), want: Request, wake: Name, fill: Name) {
+    pub Pending(ticket: Tickets(wake, 1, 1)),
+    pub Answered(letter: 0 Letter, same: Eq(letter.want, want), access: Access(box, .Init(letter)),
+                 ticket: Tickets(fill, 1, 1)),
+};
+```
+
+- The driver wakes the step with `Woken`: `.First`, with the `In` that
+  `whole_seen` gave and the `Stake` of the task's tokens, or `.Again`, with
+  what the last step left.
+- The step gives `Stepped`: `.Ended`, with what `finish` takes, or `.Asked`,
+  with the request by value and its tokens, the empty `mail` cell, and an
+  invariant of the thread at the request, which the step made, so its index
+  is the request the task asked. It holds an `Answer`, `.Pending`; the step
+  keeps the rest of the task in an invariant of the thread, which the family
+  `Parked` names for the driver.
+- `driver.answer` writes the reply into `mail` as a `Letter`, and fills the
+  answer. The driver wakes the step again with the half of the answer's
+  `Stake` and the ticket of `wake` that `answer` gives. The step takes the
+  letter out, and the reply is the reply to what the task asked.
+- A value held `tracked` has no tag, so the two tickets of ghost state say
+  which content the answer has: the driver holds the ticket of `fill` until
+  it fills it, and the step the ticket of `wake` from then on, and each one
+  finds the content that the ticket it holds says.
+
+So a parked request keeps its tokens where the driver keeps the request, and
+the reply comes back with them through the task's own cell: no byte of a
+buffer is copied, and nothing of the step is typed by a request.
 
 An async body allocates its child's cell from a `Heap` it opens from its
 `Host`, as any body does (section 4.2).
