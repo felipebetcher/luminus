@@ -2697,11 +2697,6 @@ pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, Co
 ///
 /// As [`int_order`]: at most `MAX_DEPTH` calls unfolded one at a time.
 ///
-/// # Mirrors
-///
-/// `lus_kernel::arith::read_proposition`, which unfolds the type up to a call
-/// of an order of parts (`lang.md` 3.1).
-///
 /// # Called by
 ///
 /// [`Translation::read_prop`].
