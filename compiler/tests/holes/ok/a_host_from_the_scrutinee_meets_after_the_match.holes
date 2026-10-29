@@ -1,0 +1,3 @@
+hole compiler/tests/holes/ok/a_host_from_the_scrutinee_meets_after_the_match/main.lus:29:22
+  goal Le(1, 2)
+  decided

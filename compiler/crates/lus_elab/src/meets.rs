@@ -289,7 +289,10 @@ pub fn tokens_around(ctx: &mut Ctx) -> Elab<bool> {
 /// `crate::block::match_walk`.
 pub fn start_probe(ctx: &mut Ctx, bodies: Vec<ExprId>) -> Elab<()> {
     let around = tokens::unused(ctx)?;
-    let trace = trace_of_host(ctx, &around)?;
+    let trace = match trace_of_host(ctx, &around)? {
+        Some(trace) => Some(trace),
+        None => trace_of_spent_host(ctx)?,
+    };
     let probe = Probe {
         trace,
         bodies,
@@ -1068,6 +1071,73 @@ fn trace_of_host(ctx: &Ctx, around: &[Unused]) -> Elab<Option<Value>> {
         found = Some(done);
     }
     Ok(found)
+}
+
+/// How far back the uses of tokens are read for the `Host` a scrutinee
+/// took.
+const MAX_USES_BACK: usize = 64;
+
+/// The trace of the `Host` used last, where none is in scope where a
+/// `match` starts: the scrutinee, bound in front of its statement, took it,
+/// and its branches have the `Host` the scrutinee gave back in its value,
+/// one in each. The `match` starts at the trace that `Host` was at, and what
+/// each branch did is a field in front of it, whatever the scrutinee
+/// (`lang.md` 2.6, 4.2).
+///
+/// # Cost
+///
+/// Reads the uses of tokens from the last one back, at most
+/// [`MAX_USES_BACK`], and for each the type at its path: a force and the
+/// fields of each record on it.
+///
+/// # Called by
+///
+/// [`start_probe`].
+fn trace_of_spent_host(ctx: &mut Ctx) -> Elab<Option<Value>> {
+    let Some(host) = ctx.cx().signature().builtins().global(Known::EffectsHost) else {
+        return Ok(None);
+    };
+    let uses: Vec<TokenUse> = ctx
+        .token_uses()
+        .iter()
+        .rev()
+        .take(MAX_USES_BACK)
+        .cloned()
+        .collect();
+    for used in uses {
+        let Some(local) = ctx.local_at(used.root).cloned() else {
+            continue;
+        };
+        // A binding is transparent (`lang.md` 2.7): the fields of a local a
+        // binding defines are read off its value.
+        let mut value = match &local.kind {
+            crate::ctx::LocalKind::Defined(defined) if !used.fields.is_empty() => defined.clone(),
+            _ => Value::var(used.root),
+        };
+        let mut ty = local.ty.clone();
+        let mut reached = true;
+        for &number in &used.fields {
+            let forced = ctx.force(&ty)?;
+            let Some(field) = crate::path::fields_of(ctx, &forced, &value)?
+                .and_then(|fields| fields.into_iter().find(|field| field.number == number))
+            else {
+                reached = false;
+                break;
+            };
+            value = lus_core::eval::project(ctx.cx(), value, number, field.name)?;
+            ty = field.ty;
+        }
+        if !reached {
+            continue;
+        }
+        let forced = ctx.force(&ty)?;
+        if let Some((global, [done])) = forced.call()
+            && global == host
+        {
+            return Ok(Some(done.clone()));
+        }
+    }
+    Ok(None)
 }
 
 /// For the trace of a `Host` that stays a field of the branch's value,

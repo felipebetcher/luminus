@@ -1,0 +1,31 @@
+// The Host goes into the scrutinee, a call bound in front of its statement,
+// and comes back in its value, one in each branch, at two traces. The
+// `match` started at the trace the call took, and what each branch did is
+// a field in front of it, whatever the scrutinee (lang.md 2.6, 4.2). So
+// the Host is in scope after the `match`, and the body gives it back.
+
+(Event, Host) = std.effects;
+
+extern did_something: function (done: List(Event), host: Host(done))
+    -> (did: List(Event), host: Host(.Cons(.Joined(did), done)));
+extern try_it: function (done: List(Event), host: Host(done))
+    -> Result((n: u64, host: Host(.Cons(.Spawned, done))), (host: Host(done)));
+
+// Each branch leaves the Host the scrutinee gave it.
+plain = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), n: u64) {
+    n: u64 = match try_it() {
+        .Ok(value = (n = got)) { got }
+        .Error(reason) { 2 }
+    };
+    (n)
+};
+
+// One branch adds an event that names what only it has.
+more = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), n: u64) {
+    n: u64 = match try_it() {
+        .Ok(value = (n = got)) { did_something(); got }
+        .Error(reason) { 2 }
+    };
+    fact: Le(1, 2) = _;
+    (n)
+};
