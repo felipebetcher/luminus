@@ -7941,6 +7941,141 @@
               (ctor W32))))
         (tail
           (name to))))))
+(def wait_ever
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder waits
+      (type
+        (name Waits)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file))
+          (arg
+            (name waits)))))
+    (binder events
+      (type
+        (name i16)))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Readiness))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (tail
+          (loop
+            (loop_state ran
+              (type
+                (call
+                  (name List)
+                  (arg
+                    (name Event))))
+              (ctor Nil))
+            (loop_state host
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (call
+                      (name append)
+                      (arg
+                        (name ran))
+                      (arg
+                        (name done)))))))
+            (loop_state open
+              (type
+                (call
+                  (name Open)
+                  (arg
+                    (name file))
+                  (arg
+                    (name waits)))))
+            (unbounded)
+            (body
+              (block
+                (let
+                  (tuple
+                    (field_pat result
+                      (name found)))
+                  (call
+                    (name wait_for)
+                    (arg
+                      (name file))
+                    (arg
+                      (name events))
+                    (arg milliseconds
+                      (number -1))))
+                (let
+                  (ctor Ok
+                    (fields
+                      (field_pat value
+                        (name readiness))))
+                  (name found)
+                  (else
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat
+                            (name reason))))
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Error)
+                                (arg
+                                  (name reason))))))))))
+                (let
+                  (ctor TimedOut)
+                  (name readiness)
+                  (else
+                    (branch
+                      (ctor Ready)
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (ctor Ready))))))))))
+                (tail
+                  (call
+                    (self_fn)))))))))))
 (def (pub) wait_until
   (function
     (binder done
@@ -8003,6 +8138,34 @@
                 (name Error)))))))
     (body
       (block
+        (let
+          (ctor No)
+          (binary ==
+            (name until)
+            (name never))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (let
+                  (tuple
+                    (field_pat result
+                      (name found)))
+                  (call
+                    (name wait_ever)
+                    (arg
+                      (name file))
+                    (arg events
+                      (call
+                        (name events_of)
+                        (arg
+                          (name interest))))
+                    (arg waits
+                      (name waits))))
+                (tail
+                  (tuple
+                    (arg result
+                      (name found))))))))
         (tail
           (loop
             (loop_state ran

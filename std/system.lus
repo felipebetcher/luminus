@@ -1505,11 +1505,24 @@ timeout_to = function (start: Instant, until: Instant) -> i32 {
     to
 };
 
+// Waits on `file` with no deadline. `poll` at -1 does not time out, and a
+// turn that finds it did all the same waits again.
+wait_ever = function (done: List(Event), host: Host(done), file: Descriptor, waits: Waits, open: Open(file, waits), events: i16)
+    -> (host: Host(append(_, done)), open, result: Result(Readiness, Error)) {
+    loop (ran: List(Event) = .Nil, host: Host(append(ran, done)), open: Open(file, waits)) unbounded {
+        (result = found) = wait_for(file, events, milliseconds = -1);
+        .Ok(value = readiness) = found else { .Error(reason) { (result = .Error(reason)) } };
+        .TimedOut = readiness else { .Ready { (result = .Ok(value = .Ready)) } };
+        self()
+    }
+};
+
 // Waits until `file` is ready for `interest`, or until the monotonic clock
-// reads `until`; `never` waits for as long as it takes. A wait of more than
-// `longest_wait` milliseconds is several calls of `poll`, each to the clock
-// read before it. It asks `may` whatever `until` is, since a wait with a
-// deadline still waits on the peer until then.
+// reads `until`; `never` waits for as long as it takes, with one `poll` at -1
+// and no clock read. A wait of more than `longest_wait` milliseconds is
+// several calls of `poll`, each to the clock read before it. It asks `may`
+// whatever `until` is, since a wait with a deadline still waits on the peer
+// until then.
 pub wait_until = function (
     done: List(Event),
     host: Host(done),
@@ -1520,6 +1533,12 @@ pub wait_until = function (
     until: Instant,
     may: Blocking,
 ) -> (host: Host(append(_, done)), open, may, result: Result(Readiness, Error)) {
+    .No = until == never else { 
+        .Yes {
+            (result = found) = wait_ever(file, events = events_of(interest), waits = waits);
+            (result = found)
+        }
+    };
     loop (ran: List(Event) = .Nil, host: Host(append(ran, done)), open: Open(file, waits)) unbounded {
         .Ok(value = start) = now(clock = .Monotonic).result else {
             .Error(reason) { (result = .Error(reason)) }

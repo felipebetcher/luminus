@@ -627,44 +627,52 @@ b0(v0: ptr, v1: ptr, v2: Wake_Reply_Result_i64_Error_i32_Stopped_Error_i32_Resul
 
 function std_dsystem_dwait__until(v0: i32, v1: Interest, v2: i64) -> (Result_Readiness_Error_i32) {
 b0(v0: i32, v1: Interest, v2: i64):
-    jump b1()
+    v3 = const 18446744073709551615
+    v4 = compare eq i64 v2, v3 : Dec
+    switch v4 { Yes => b1, No => b2 }
 b1():
-    v3 = make Clock.Monotonic()
-    v4 = call std_dsystem_dnow(v3)
-    switch v4 { Ok => b2, Error => b3 }
-b2(v5: i64):
-    v7 = call std_dsystem_devents__of(v1)
-    v8 = call std_dsystem_dtimeout__to(v5, v2)
-    v9 = call std_dsystem_dwait__for(v0, v7, v8)
-    switch v9 { Ok => b4, Error => b5 }
-b3(v6: Error_i32):
-    v23 = make Result_Readiness_Error_i32.Error(v6)
-    return v23
-b4(v10: Readiness):
-    switch v10 { Ready => b6, TimedOut => b7 }
-b5(v11: Error_i32):
-    v22 = make Result_Readiness_Error_i32.Error(v11)
-    return v22
-b6():
-    v12 = make Readiness.Ready()
-    v13 = make Result_Readiness_Error_i32.Ok(v12)
-    return v13
-b7():
-    v14 = make Clock.Monotonic()
-    v15 = call std_dsystem_dnow(v14)
-    switch v15 { Ok => b8, Error => b9 }
-b8(v16: i64):
-    v18 = compare ult i64 v16, v2 : Dec
-    switch v18 { Yes => b10, No => b11 }
-b9(v17: Error_i32):
-    v21 = make Result_Readiness_Error_i32.Error(v17)
-    return v21
-b10():
-    jump b1()
-b11():
-    v19 = make Readiness.TimedOut()
-    v20 = make Result_Readiness_Error_i32.Ok(v19)
-    return v20
+    v5 = call std_dsystem_devents__of(v1)
+    v6 = call std_dsystem_dwait__ever(v0, v5)
+    return v6
+b2():
+    jump b3()
+b3():
+    v7 = make Clock.Monotonic()
+    v8 = call std_dsystem_dnow(v7)
+    switch v8 { Ok => b4, Error => b5 }
+b4(v9: i64):
+    v11 = call std_dsystem_devents__of(v1)
+    v12 = call std_dsystem_dtimeout__to(v9, v2)
+    v13 = call std_dsystem_dwait__for(v0, v11, v12)
+    switch v13 { Ok => b6, Error => b7 }
+b5(v10: Error_i32):
+    v27 = make Result_Readiness_Error_i32.Error(v10)
+    return v27
+b6(v14: Readiness):
+    switch v14 { Ready => b8, TimedOut => b9 }
+b7(v15: Error_i32):
+    v26 = make Result_Readiness_Error_i32.Error(v15)
+    return v26
+b8():
+    v16 = make Readiness.Ready()
+    v17 = make Result_Readiness_Error_i32.Ok(v16)
+    return v17
+b9():
+    v18 = make Clock.Monotonic()
+    v19 = call std_dsystem_dnow(v18)
+    switch v19 { Ok => b10, Error => b11 }
+b10(v20: i64):
+    v22 = compare ult i64 v20, v2 : Dec
+    switch v22 { Yes => b12, No => b13 }
+b11(v21: Error_i32):
+    v25 = make Result_Readiness_Error_i32.Error(v21)
+    return v25
+b12():
+    jump b3()
+b13():
+    v23 = make Readiness.TimedOut()
+    v24 = make Result_Readiness_Error_i32.Ok(v23)
+    return v24
 }
 
 function std_dsystem_dlast__os__error() -> (Error_i32) {
@@ -846,6 +854,37 @@ b7(v15: Result_Stopped_Error_i32):
     return v18
 }
 
+function std_dsystem_dwait__ever(v0: i32, v1: i16) -> (Result_Readiness_Error_i32) {
+b0(v0: i32, v1: i16):
+    jump b1()
+b1():
+    v2 = const i32 4294967295
+    v3 = call std_dsystem_dwait__for(v0, v1, v2)
+    switch v3 { Ok => b2, Error => b3 }
+b2(v4: Readiness):
+    switch v4 { Ready => b4, TimedOut => b5 }
+b3(v5: Error_i32):
+    v8 = make Result_Readiness_Error_i32.Error(v5)
+    return v8
+b4():
+    v6 = make Readiness.Ready()
+    v7 = make Result_Readiness_Error_i32.Ok(v6)
+    return v7
+b5():
+    jump b1()
+}
+
+function std_dsystem_devents__of(v0: Interest) -> (i16) total {
+b0(v0: Interest):
+    switch v0 { Readable => b1, Writable => b2 }
+b1():
+    v1 = const i16 1
+    return v1
+b2():
+    v2 = const i16 4
+    return v2
+}
+
 function std_dsystem_dwait__for(v0: i32, v1: i16, v2: i32) -> (Result_Readiness_Error_i32) {
 b0(v0: i32, v1: i16, v2: i32):
     v3 = const i16 0
@@ -877,17 +916,6 @@ b4():
     v18 = make Readiness.Ready()
     v19 = make Result_Readiness_Error_i32.Ok(v18)
     return v19
-}
-
-function std_dsystem_devents__of(v0: Interest) -> (i16) total {
-b0(v0: Interest):
-    switch v0 { Readable => b1, Writable => b2 }
-b1():
-    v1 = const i16 1
-    return v1
-b2():
-    v2 = const i16 4
-    return v2
 }
 
 function std_dsystem_dtimeout__to(v0: i64, v1: i64) -> (i32) total {

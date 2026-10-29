@@ -1580,9 +1580,10 @@ module std.system
   item events_of def after 121
   item longest_wait def after 122
   item timeout_to def after 123
-  item pub wait_until def after 124
-  item pub wait_readable def after 125
-  item pub wait_writable def after 126
+  item wait_ever def after 124
+  item pub wait_until def after 125
+  item pub wait_readable def after 126
+  item pub wait_writable def after 127
 module std.driver
   path std/driver.lus
   state ok
