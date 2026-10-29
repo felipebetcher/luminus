@@ -1,0 +1,16 @@
+// A Host forked from main's, used by a function as a thread or a task would
+// use its own, and joined back. Both calls are erased: the program is the two
+// lines it prints (lang.md 4.2).
+
+(Event, Host, puts, fork_host, join_host) = std.effects;
+
+work = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+    puts(text = "the child runs on its own Host");
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    (host = mine, child = fresh) = fork_host();
+    (host = grown) = work(host = fresh);
+    join_host(host = mine, child = grown);
+    puts(text = "joined");
+};

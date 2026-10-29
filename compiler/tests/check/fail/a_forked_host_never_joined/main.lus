@@ -1,0 +1,10 @@
+// A Host that `fork_host` gives is a token: it is joined back, or the
+// program fails to check. Its events would otherwise stand in no trace
+// (lang.md 4.2).
+
+(Event, Host, fork_host) = std.effects;
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    (host = mine, child = lost) = fork_host();   //~ ERROR LUS4001
+    (host = mine)
+};
