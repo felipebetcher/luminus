@@ -1060,10 +1060,11 @@ enum Mentions {
     Both,
     /// The same, with `b` left out before `a`, the order `c` names them in.
     BothAsNamed,
-    /// `Ghosted(n: u64, k: 0 u64, data: Rows(k))`: the cell of `data`
-    /// leaves out the erased field it mentions.
+    /// `Ghosted(n: u64, k: 0 u64, data: Rows(k))`, with the cell of `data`
+    /// leaving out the erased field it mentions.
     Erased,
-    /// The same, with the cell of `data` at the `k` the content has.
+    /// The same, with the cell of `data` at the `k` the content has: a field
+    /// that mentions erased fields only is at the values the access states.
     ErasedKept,
 }
 
@@ -1223,13 +1224,14 @@ fn dependent_cell(how: Mentions) -> (Fm, GlobalId) {
 fn the_cell_of_a_field_leaves_out_every_field_its_type_mentions() {
     // The cell of a field whose type mentions other fields has the type of
     // the field with those left out, directly or through one it mentions,
-    // in the order they are declared (`lang.md` 2.10, 2.13).
+    // in the order they are declared (`lang.md` 2.10, 2.13). A field that
+    // mentions erased fields only is at the values the access states.
     both_accept(dependent_cell(Mentions::Through));
     both_refuse(dependent_cell(Mentions::ThroughOneLeftOut), Why::Mismatch);
     both_accept(dependent_cell(Mentions::Both));
     both_refuse(dependent_cell(Mentions::BothAsNamed), Why::Mismatch);
-    both_accept(dependent_cell(Mentions::Erased));
-    both_refuse(dependent_cell(Mentions::ErasedKept), Why::Mismatch);
+    both_accept(dependent_cell(Mentions::ErasedKept));
+    both_refuse(dependent_cell(Mentions::Erased), Why::Mismatch);
     written_alike(dependent_cell(Mentions::Through));
 }
 

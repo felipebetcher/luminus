@@ -1069,8 +1069,11 @@ fn unused_of_a_projection(sort: SortClass) -> (Tk, GlobalId) {
 fn a_value_of_a_projection_to_a_marked_sort_is_held_at_the_class_of_the_sort() {
     unused_of_a_projection(SortClass::Many).0.accepted();
     unused_of_a_projection(SortClass::Zero).0.accepted();
-    // `State: tracked Type` counts as `tracked`: a token left unused.
-    let (tk, drop) = unused_of_a_projection(SortClass::Tracked);
+    // `State: tracked Type` counts as `tracked`: a token left unused. A
+    // binder that counts as `tracked` is read as one used once where a
+    // binder makes an action, so `drop` is one (`lang.md` 1.3, rule 6).
+    let (mut tk, drop) = unused_of_a_projection(SortClass::Tracked);
+    tk.action(drop);
     tk.refused_for(drop, Why::Marks);
     let (tk, drop) = unused_of_a_projection(SortClass::Any);
     tk.refused_for(drop, Why::Marks);

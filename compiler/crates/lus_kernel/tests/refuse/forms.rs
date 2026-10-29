@@ -1825,8 +1825,8 @@ pub fn whole_by_proof(how: Proof) -> (Fm, GlobalId) {
 /// ```
 /// `Ref(Stack)` is the address of a cell of the some-type: the tuple type of
 /// `items`, erased, and of the `Stack`. The cut goes through to the fields
-/// of the `Stack`, and the cell of `tag` has the type of the field with
-/// `items` left out.
+/// of the `Stack`, and the cell of `tag` has the type of the field at the
+/// `items` the access states (`lang.md` 2.10).
 pub fn through() -> (Fm, GlobalId) {
     let mut fm = Fm::new();
     let u = fm.u64();
@@ -1835,17 +1835,10 @@ pub fn through() -> (Fm, GlobalId) {
         ("#items".to_string(), Written::Ghost, u.clone()),
         ("self".to_string(), Written::None, stack(v("#items"))),
     ]);
-    let tag_cell = E::TupleTy(vec![
-        ("#items".to_string(), Written::Ghost, u.clone()),
-        (
-            "self".to_string(),
-            Written::None,
-            call(E::Global(fm.tag), &[v("#items")]),
-        ),
-    ]);
+    let tag_cell = call(E::Global(fm.tag), &[v("items")]);
     let packed = tuple(some.clone(), &[v("items"), v("old")]);
     let old = fm.init(some.clone(), packed);
-    let tag = tuple(tag_cell.clone(), &[v("items"), of("old", 1)]);
+    let tag = of("old", 1);
     let pieces = tuple_ty(&[
         (
             "#shell",

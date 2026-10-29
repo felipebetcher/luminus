@@ -1302,7 +1302,20 @@ impl Finder<'_> {
                     // then another value. A part that computes, a sum of
                     // two halves, may be the whole it would be swapped for.
                     let written = lus_core::part::of_term(store, &builtins, args[at]).is_some();
-                    if is_part && written {
+                    // Only the part of a token breaks a rule when swapped: a
+                    // later binder of a token type names it. A part that is
+                    // data, as a value kept in a ghost map, may be any part.
+                    let of_a_token =
+                        binders
+                            .iter()
+                            .enumerate()
+                            .skip(at + 1)
+                            .any(|(later, held)| {
+                                let index = u32::try_from(later - at - 1).unwrap_or(u32::MAX);
+                                is_token_type(self.program, held.ty)
+                                    && names_var(store, held.ty, index)
+                            });
+                    if is_part && written && of_a_token {
                         self.node(Mutation::PartSwapped, path, term, Make::PartArg(at));
                     }
                 }
@@ -2167,6 +2180,20 @@ fn applications(
     for (_, part, _) in parts(store, node) {
         applications(store, part, type_con, each);
     }
+}
+
+/// True when `term` names the variable of index `ix` where it stands.
+fn names_var(store: &TermStore, term: TermId, ix: u32) -> bool {
+    let Some(node) = store.term(term) else {
+        return false;
+    };
+    if let Term::Var(found) = node {
+        return found.0 == ix;
+    }
+    parts(store, node).into_iter().any(|(_, part, under)| {
+        let shifted = ix.saturating_add(u32::try_from(under.len()).unwrap_or(u32::MAX));
+        names_var(store, part, shifted)
+    })
 }
 
 /// True when `term` mentions the former `type_con`.

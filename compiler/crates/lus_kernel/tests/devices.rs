@@ -11,7 +11,7 @@ use lus_core::ids::{GlobalId, Ix, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::signature::Signature;
 use lus_core::store::TermStore;
-use lus_core::term::{Form, LetData, Term};
+use lus_core::term::{Form, LetData, Term, Written};
 use lus_elab::files::{Files, ReadError};
 use lus_elab::{collect, load};
 use lus_kernel::Why;
@@ -29,7 +29,7 @@ const INVARIANT: &str = include_str!("../../../../std/invariant.lus");
 /// Two registers, a function that takes the `Device` of one and gives it
 /// back, two functions that a test rewrites, and `main`.
 const PROGRAM: &str = "\
-(Event, Host) = std.effects;
+(Event, Host, Blocking) = std.effects;
 (Ref) = std.memory;
 (Device) = std.device;
 device = std.device;
@@ -45,7 +45,7 @@ keep = function (held: Device(UART0)) -> (held: Device(UART0)) {
     (held)
 };
 
-second = function (host: Host(.Nil)) -> (host: Host(_)) {
+second = function (may: 0 Blocking, host: Host(.Nil)) -> (host: Host(_)) {
     (host)
 };
 
@@ -257,8 +257,9 @@ fn the_device_mentioned_outside_the_start_of_main_is_refused() {
 
 /// The `Device` is bound at the start of `main` and of no other function:
 /// a second function of the type of `main` that starts as `main` does
-/// would hold a second `Device` of each register. It would hold a second
-/// `Blocking` too, which `main` binds first, and that is what is refused.
+/// would hold a second `Device` of each register. `main` binds its `Blocking` first, from nothing;
+/// `second` takes one held at `0`, which is no resource, so the copy binds
+/// that one at `0` and goes on to what is named here.
 #[test]
 fn the_device_bound_by_a_second_function_of_the_type_of_main_is_refused() {
     let refused = kernel_says(&|store, signature, find| {
@@ -269,9 +270,18 @@ fn the_device_bound_by_a_second_function_of_the_type_of_main_is_refused() {
         let Some(Term::Lam(_, body)) = store.term(whole) else {
             panic!("`main` is no lambda");
         };
+        let Some(Term::Let(first)) = store.term(body) else {
+            panic!("`main` starts with no binding");
+        };
+        let mut data = store.let_data(first).expect("the binding");
+        // `may`, the first parameter of `second`, past `host`, bound at `0`.
+        data.value = store.add(Term::Var(Ix(1)), Origin::CHECKER);
+        data.written = Written::Ghost;
+        let binding = store.add_let(data);
+        let body = store.add(Term::Let(binding), Origin::CHECKER);
         rewrite(store, signature, find("second"), body);
     });
-    assert_eq!(refused, vec![("second".to_string(), Why::Blocking)]);
+    assert_eq!(refused, vec![("second".to_string(), Why::Device)]);
 }
 
 /// A `Device` is at the declared value it is the `Device` of: one whose

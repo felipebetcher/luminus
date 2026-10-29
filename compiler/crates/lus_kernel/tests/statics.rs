@@ -7,11 +7,11 @@
 //! access mentioned outside the start of `main`, and a call of
 //! `memory.static` in a body.
 
-use lus_core::ids::{GlobalId, Origin, TermId};
+use lus_core::ids::{GlobalId, Ix, Origin, TermId};
 use lus_core::library::Known;
 use lus_core::signature::{Signature, StaticCell};
 use lus_core::store::TermStore;
-use lus_core::term::Term;
+use lus_core::term::{Term, Written};
 use lus_elab::files::{Files, ReadError};
 use lus_elab::{collect, load};
 use lus_kernel::Why;
@@ -26,7 +26,7 @@ const EFFECTS: &str = include_str!("../../../../std/effects.lus");
 /// A cell, a function that takes its access and gives it back, three
 /// functions that a test rewrites, and `main`.
 const PROGRAM: &str = "\
-(Event, Host) = std.effects;
+(Event, Host, Blocking) = std.effects;
 (Access, Ref) = std.memory;
 memory = std.memory;
 
@@ -44,7 +44,7 @@ place = function (seed: u64) -> Ref(u64) {
     counter
 };
 
-second = function (host: Host(.Nil)) -> (host: Host(_)) {
+second = function (may: 0 Blocking, host: Host(.Nil)) -> (host: Host(_)) {
     (host)
 };
 
@@ -307,10 +307,11 @@ fn a_call_of_static_in_a_body_is_refused() {
     assert_eq!(refused, vec![("place".to_string(), Why::Static)]);
 }
 
-/// The access is bound at the start of `main` and of no other function: a
-/// second function of the type of `main` that starts as `main` does would
-/// hold a second access to the one cell. It would hold a second `Blocking`
-/// too, which `main` binds first, and that is what is refused.
+/// The access is bound at the start of `main` and of no other function:
+/// a second function of the type of `main` that starts as `main` does
+/// would hold a second access to the one cell. `main` binds its `Blocking` first, from nothing;
+/// `second` takes one held at `0`, which is no resource, so the copy binds
+/// that one at `0` and goes on to what is named here.
 #[test]
 fn the_access_bound_by_a_second_function_of_the_type_of_main_is_refused() {
     let refused = kernel_says(&|store, signature, find| {
@@ -321,9 +322,18 @@ fn the_access_bound_by_a_second_function_of_the_type_of_main_is_refused() {
         let Some(Term::Lam(_, body)) = store.term(whole) else {
             panic!("`main` is no lambda");
         };
+        let Some(Term::Let(first)) = store.term(body) else {
+            panic!("`main` starts with no binding");
+        };
+        let mut data = store.let_data(first).expect("the binding");
+        // `may`, the first parameter of `second`, past `host`, bound at `0`.
+        data.value = store.add(Term::Var(Ix(1)), Origin::CHECKER);
+        data.written = Written::Ghost;
+        let binding = store.add_let(data);
+        let body = store.add(Term::Let(binding), Origin::CHECKER);
         rewrite(store, signature, find("second"), body);
     });
-    assert_eq!(refused, vec![("second".to_string(), Why::Blocking)]);
+    assert_eq!(refused, vec![("second".to_string(), Why::Static)]);
 }
 
 /// A record in a cell, a table that is a constant, and the address of an

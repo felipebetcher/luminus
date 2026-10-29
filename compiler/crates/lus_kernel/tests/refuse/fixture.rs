@@ -920,6 +920,14 @@ fn shift_from(b: &mut Builder, term: TermId, by: u32, cutoff: u32) -> TermId {
                     Form::Field(shift_from(b, at, by, cutoff), field, name)
                 }
                 Form::Cut(access) => Form::Cut(shift_from(b, access, by, cutoff)),
+                Form::View(place, access) => Form::View(
+                    shift_from(b, place, by, cutoff),
+                    shift_from(b, access, by, cutoff),
+                ),
+                Form::Empty(access, parts) => {
+                    let access = shift_from(b, access, by, cutoff);
+                    Form::Empty(access, shift_list(b, parts, by, cutoff))
+                }
                 Form::Mend(content, parts) => {
                     let content = shift_from(b, content, by, cutoff);
                     Form::Mend(content, shift_list(b, parts, by, cutoff))
