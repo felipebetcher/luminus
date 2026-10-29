@@ -2334,7 +2334,29 @@ pub perform = function (
         }
         // A member ends inside its spawn here, so there is nothing to wait
         // for and nothing in flight to stop: the group is looked at again.
-        .JoinNext { .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), stopper = looked)) }
+        .JoinNext {
+            .Go = halted else { .Halt { .Ok(value = (reply = .JoinNext(result = .Error(reason = .Cancelled)), stopper = looked)) } };
+            match spawning {
+                // A member ends inside its spawn here, so there is nothing to
+                // wait for: the group is looked at again.
+                .Here { .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), stopper = looked)) }
+                // A member runs on a thread of its own, and a thread has no wait
+                // with a deadline (threads.lus): the driver sleeps a tick, and the
+                // program looks at the group again (`next`).
+                .Apart {
+                    (host = mine) = take_back(aside = aside);
+                    (result = clock, host = after) = system.now(clock = .Monotonic, host = mine);
+                    // Where the clock fails the program looks again at once.
+                    wake: Instant = match clock {
+                        .Ok(value = now) { system.after(now, duration = tick) }
+                        .Error { 0 }
+                    };
+                    (result = slept, host = later) = system.sleep_until(until = wake, host = after);
+                    (aside = again) = put_back(done = spent, host = later);
+                    .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), aside = again, stopper = looked))
+                }
+            }
+        }
         .CancelAll { .Ok(value = (reply = .CancelAll, stopper = looked)) }
     }
 };
