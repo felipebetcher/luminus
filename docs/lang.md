@@ -4773,9 +4773,9 @@ A lambda is code. Two lambdas made from one lambda of the source are one
 value when what they captured is one; their bodies are not run to compare
 them, since a call in a body that is no term gives a new value at each run
 (section 1.3). So a call of a function the checker runs, at value forms,
-whose value holds a lambda, is its own value form: it stands for what it
-computes, and is read as that. The machine of an async function at its
-keys, `ident(T = u64)`, is one (section 2.5).
+whose value holds a lambda whose body runs an action, is its own value
+form: it stands for what it computes, and is read as that. The machine of
+an async function at its keys, `ident(T = u64)`, is one (section 2.5).
 
 A term is **closed** when it mentions no variable of the program: a parameter,
 a loop state, or a name bound by a binding or a pattern, held at `1` or `*`. A

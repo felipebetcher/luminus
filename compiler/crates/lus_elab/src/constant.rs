@@ -751,13 +751,11 @@ fn check_key(ctx: &mut Ctx, table: &mut Table, site: &KeySite) -> Elab<()> {
 
 /// The value form a `const` that computed `value` holds: what it computed,
 /// written back. A call of a function the checker runs that gives a value
-/// holding a lambda is its own value form: the lambda is code, a body that
-/// may bind a call that is no term, and written back it would be another
-/// lambda, which is one value with the computed one only as the same code
-/// over the same captured values (`lang.md` 1.3, 2.15). The call computes
-/// to that value wherever it is read.
+/// holding a lambda whose body runs an action is its own value form: such a
+/// body is code that is not run again to write it back, and the call
+/// computes to that value wherever it is read (`lang.md` 1.3, 2.15).
 fn form_of(ctx: &mut Ctx, term: TermId, value: &Value, ty: &Value) -> Elab<TermId> {
-    if strict::holds_lambda(value, 0)? && calls_a_checker_function(ctx, term) {
+    if calls_a_checker_function(ctx, term) && strict::holds_acting_lambda(ctx.cx(), value, 0)? {
         return Ok(term);
     }
     let depth = ctx.depth();

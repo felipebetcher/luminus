@@ -49,8 +49,8 @@ use crate::class::{ClassFormula, Locals, class_of};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{self, Cx, force, open_telescope, reduce_builtin};
 use crate::ids::{
-    Class, CtorId, FixId, GlobalId, IdHash, Ix, Lvl, MatchId, MetaId, Name, Origin, TelescopeId,
-    TermId, TypeConId,
+    Class, CtorId, FixId, GlobalId, IdHash, Lvl, MatchId, MetaId, Name, TelescopeId, TermId,
+    TypeConId,
 };
 use crate::library::Known;
 use crate::nat;
@@ -213,21 +213,11 @@ pub fn evaluate(cx: &Cx, scope: &Scope<'_>, term: TermId) -> Result<(Value, u64)
 /// Writes a value form back as a term under the binders of a scope of that
 /// many variables.
 ///
-/// A lambda of the value form is code, and is written back as the lambda
-/// it was made from, with what it captured written in place of the
-/// variables it names: its body is not run again. Run again, a binding of
-/// the body bound to a call that is no term, `placed(empty)` of a block
-/// that states the facts of its accesses, is read through, and the `match`
-/// on its name becomes a `match` on the call, which is no path (`lang.md`
-/// 1.3, 2.15, 4.6).
-///
 /// # Cost
 ///
-/// One [`crate::quote::quote`] in `Folded` mode of each part that holds no
-/// lambda, so the term is as large as the value, and a value that was
-/// quoted before at the same depth comes from the memo table of the quoter
-/// without a walk. One walk of the term of each lambda, as a tree, with one
-/// write of each captured value it names, per place it names it.
+/// One [`crate::quote::quote`] of the whole value in `Folded` mode, so the
+/// term is as large as the value, and a value that was quoted before at the
+/// same depth comes from the memo table of the quoter without a walk.
 ///
 /// # Invariants
 ///
@@ -239,136 +229,49 @@ pub fn evaluate(cx: &Cx, scope: &Scope<'_>, term: TermId) -> Result<(Value, u64)
 /// `lus_elab::constant::check_key`,
 /// `lus_backend::lower::body::Lowering::closed_form`.
 pub fn write_back(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<TermId, Stop> {
-    Ok(write_form(cx, depth, value, 0)?)
+    Ok(quote(cx, depth, value, QuoteMode::Folded)?)
 }
 
-/// A part of a value form written back: a constructor or a tuple that holds
-/// a lambda field by field, a lambda as its term, and anything else quoted.
-fn write_form(cx: &mut Cx, depth: Lvl, value: &Value, rec: u32) -> Result<TermId, CoreError> {
+/// Whether a value form holds a lambda whose body runs an action, itself
+/// or in a field of a constructor or a tuple. Such a body is code that is
+/// not run to write it back: run again, a binding of a call that is no term
+/// is read through, and two runs of one such call are two values (`lang.md`
+/// 1.3, 2.15).
+///
+/// # Cost
+///
+/// One walk of the parts of the value, and one
+/// [`crate::check::action::runs_an_action`] of the body of each lambda.
+///
+/// # Called by
+///
+/// `lus_elab::constant::form_of`.
+pub fn holds_acting_lambda(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
-    }
-    if !holds_lambda(value, rec)? {
-        return quote(cx, depth, value, QuoteMode::Folded);
     }
     let next = rec.saturating_add(1);
     match value {
         Value::Lam(closure) => {
-            let lambda = cx
-                .store_mut()
-                .add(Term::Lam(closure.telescope, closure.body), Origin::CHECKER);
-            let mut lambda_env = LambdaEnv {
-                env: &closure.env,
-                depth,
-                written: BTreeMap::new(),
-            };
-            lambda_env.term(cx, lambda, 0, next)
+            let count = cx.store().telescope_len(closure.telescope);
+            let level = closure.env.level();
+            let fresh = (0..count).map(|step| Value::var(Lvl(level.0.saturating_add(step))));
+            let env = closure.env.extend(fresh);
+            let acts = |id: GlobalId| cx.signature().is_action(id);
+            Ok(
+                crate::check::action::runs_an_action(cx, &env, &acts, closure.body, next)?
+                    .is_some(),
+            )
         }
-        Value::Ctor(id, args) => {
-            let mut written = Vec::with_capacity(args.len());
-            for arg in args.iter() {
-                written.push(write_form(cx, depth, arg, next)?);
-            }
-            let head = cx.store_mut().add(Term::Ctor(*id), Origin::CHECKER);
-            let args = cx.store_mut().add_terms(&written);
-            Ok(cx.store_mut().add(Term::App(head, args), Origin::CHECKER))
-        }
-        Value::Tuple(ty, fields) => {
-            let ty = ty.get(cx, next)?;
-            let ty = quote(cx, depth, &ty, QuoteMode::Folded)?;
-            let mut written = Vec::with_capacity(fields.len());
-            for field in fields.iter() {
-                written.push(write_form(cx, depth, field, next)?);
-            }
-            let fields = cx.store_mut().add_terms(&written);
-            Ok(cx.store_mut().add(Term::Tuple(ty, fields), Origin::CHECKER))
-        }
-        other => quote(cx, depth, other, QuoteMode::Folded),
-    }
-}
-
-/// Whether a value form holds a lambda, itself or in a field of a
-/// constructor or a tuple.
-///
-/// # Called by
-///
-/// [`write_form`], `lus_elab::constant::form_of`.
-pub fn holds_lambda(value: &Value, rec: u32) -> Result<bool, CoreError> {
-    if rec >= MAX_DEPTH {
-        return Err(CoreError::TooDeep);
-    }
-    let next = rec.saturating_add(1);
-    match value {
-        Value::Lam(_) => Ok(true),
         Value::Ctor(_, parts) | Value::Tuple(_, parts) => {
             for part in parts.iter() {
-                if holds_lambda(part, next)? {
+                if holds_acting_lambda(cx, part, next)? {
                     return Ok(true);
                 }
             }
             Ok(false)
         }
         _ => Ok(false),
-    }
-}
-
-/// The term of a lambda, with what its closure captured written in place of
-/// each variable of the closure it names.
-struct LambdaEnv<'e> {
-    /// What the lambda captured, by level.
-    env: &'e Env,
-    /// The depth of the scope the value form is written under.
-    depth: Lvl,
-    /// Each captured value written at `depth`, by its level.
-    written: BTreeMap<u32, TermId>,
-}
-
-impl LambdaEnv<'_> {
-    /// `term`, under `inside` binders of the lambda, with each variable of
-    /// the closure replaced by the value it captured, written under them.
-    fn term(
-        &mut self,
-        cx: &mut Cx,
-        term: TermId,
-        inside: u32,
-        rec: u32,
-    ) -> Result<TermId, CoreError> {
-        if rec >= MAX_DEPTH {
-            return Err(CoreError::TooDeep);
-        }
-        let node = cx.store().term(term).ok_or(CoreError::BadId)?;
-        if let Term::Var(Ix(ix)) = node {
-            let Some(outer) = ix.checked_sub(inside) else {
-                return Ok(term);
-            };
-            let level = self
-                .env
-                .len()
-                .checked_sub(outer.saturating_add(1))
-                .ok_or(CoreError::BadId)?;
-            let captured = match self.written.get(&level) {
-                Some(written) => *written,
-                None => {
-                    let value = self
-                        .env
-                        .at_level(Lvl(level))
-                        .ok_or(CoreError::BadId)?
-                        .clone();
-                    let written = write_form(cx, self.depth, &value, rec.saturating_add(1))?;
-                    self.written.insert(level, written);
-                    written
-                }
-            };
-            return crate::weaken::weaken(cx, captured, self.depth, inside);
-        }
-        let next = rec.saturating_add(1);
-        let mut map = |cx: &mut Cx, child: Child| -> Result<TermId, CoreError> {
-            self.term(cx, child.term, inside.saturating_add(child.binders), next)
-        };
-        match crate::children::map_children(cx, node, &mut map)? {
-            Some(moved) => Ok(cx.store_mut().add(moved, Origin::CHECKER)),
-            None => Ok(term),
-        }
     }
 }
 
