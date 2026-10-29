@@ -123,6 +123,50 @@ pub(crate) struct Walk<'f> {
     reads: u32,
 }
 
+/// True when two applications of one former have, at some place, two
+/// parameters that no conversion makes one: in head normal form each is a
+/// variable with its eliminations, and the variables or the numbers of
+/// eliminations differ. A former that grows a parameter at each step, as
+/// `Self(add(lo, k))` does, meets each open instance with a longer chain of
+/// calls; conversion compares two such chains call by call before it
+/// unfolds them, and the head normal forms differ at once.
+///
+/// # Cost
+///
+/// One [`whnf`] of each parameter, kept with the value, so a parameter met
+/// again costs nothing. Then a comparison of two variables and two lengths
+/// per place.
+///
+/// # Invariants
+///
+/// True only where [`crate::conv::conv`] of the two is false: two stuck
+/// variables are the same only at the same variable and spines of one
+/// length (`lang.md` 2.3).
+///
+/// # Called by
+///
+/// `Walk::again`.
+fn apart<S: Terms>(kernel: &mut Kernel<'_, S>, held: &Value, key: &Value) -> Result<bool, Refusal> {
+    let (ValueKind::TypeCon(one, held), ValueKind::TypeCon(other, given)) =
+        (held.kind(), key.kind())
+    else {
+        return Ok(false);
+    };
+    if one != other || held.len() != given.len() {
+        return Ok(false);
+    }
+    for (left, right) in held.iter().zip(given.iter()) {
+        let (left, right) = (whnf(kernel, left)?, whnf(kernel, right)?);
+        if let (ValueKind::Var(at, spine), ValueKind::Var(other_at, other_spine)) =
+            (left.kind(), right.kind())
+            && (at != other_at || spine.len() != other_spine.len())
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// The variable a `match` that does not reduce takes apart, when it is a
 /// variable with nothing applied, and the environment of the `match`.
 ///
@@ -230,7 +274,8 @@ impl<'f> Walk<'f> {
     /// [`crate::eval::whnf`] of its own and, for each binder of a telescope,
     /// one [`crate::eval::binder_type`] and one push on a context (shared,
     /// constant time). A `type` or a stuck `match` met again is compared with
-    /// each instance of its head that is open, by [`crate::conv::conv`]: at
+    /// each instance of its head that is open, by `apart` and then, where no
+    /// parameter is apart, by [`crate::conv::conv`]: at
     /// most `MAX_OPEN` (64) open at once, else [`Why::Limit`]. A walk reads at
     /// most `MAX_READS` (65 536) types in all, else [`Why::Limit`], so a former
     /// that grows its parameters at each step costs up to that many reads. A
@@ -405,7 +450,7 @@ impl<'f> Walk<'f> {
             if *held_head != head {
                 continue;
             }
-            if conv(kernel, cx.depth(), held, &key)? {
+            if !apart(kernel, held, &key)? && conv(kernel, cx.depth(), held, &key)? {
                 return Ok(true);
             }
             if matches!(head, Head::Match(_)) && on_a_piece(kernel, cx, held, *opened, &key)? {

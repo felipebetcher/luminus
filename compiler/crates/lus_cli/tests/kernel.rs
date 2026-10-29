@@ -237,6 +237,34 @@ fn the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget() {
     }
 }
 
+/// A `type` that holds itself further on at each level never meets `Self`,
+/// and the walk of what a field mentions reads it to the limit of `lang.md`
+/// 3.6 (4.8). Each level is compared with every one still open, so that work
+/// has to stay small for the declaration to be checked at once, by the
+/// checker and by the kernel.
+fn a_type_that_holds_itself_further_on_is_declared_at_once() {
+    let repo = lus_testkit::repo_root();
+    let std_root = format!("std={}", repo.join("std").to_string_lossy());
+    let file = repo
+        .join("compiler/tests/build/a_type_that_holds_itself_further_on_at_each_level/main.lus")
+        .to_string_lossy()
+        .into_owned();
+    let args: Vec<String> = ["check", "--root", &std_root, &file, "--timings"]
+        .iter()
+        .map(|arg| (*arg).to_string())
+        .collect();
+    let mut out = Vec::new();
+    let mut err = Vec::new();
+    let status = lus_testkit::with_big_stack(|| lus_cli::run(&args, &mut out, &mut err));
+    let err = String::from_utf8_lossy(&err).into_owned();
+    assert_eq!(status, 0, "{}{err}", String::from_utf8_lossy(&out));
+    let types = lap(&err, "types and holes");
+    let kernel = lap(&err, "kernel");
+    println!("types and holes {types:.1} ms, kernel {kernel:.1} ms");
+    assert!(types < 10_000.0, "{err}");
+    assert!(kernel < 10_000.0, "{err}");
+}
+
 /// The integer types of a library of a test, as `machine.lus` declares
 /// them (`lang.md` 2.11): `u64` is a definition of `Integer`, the declared
 /// type the backend's table holds.
@@ -1694,6 +1722,10 @@ fn main() {
         support::plain(
             "the_kernel_refuses_nothing_the_checker_accepts",
             the_kernel_refuses_nothing_the_checker_accepts,
+        ),
+        support::plain(
+            "a_type_that_holds_itself_further_on_is_declared_at_once",
+            a_type_that_holds_itself_further_on_is_declared_at_once,
         ),
         support::plain(
             "the_kernel_has_a_lap_of_its_own_and_the_library_checks_within_its_budget",
