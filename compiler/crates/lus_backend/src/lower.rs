@@ -26,6 +26,7 @@ pub mod elide;
 pub mod erase;
 pub mod externs;
 pub mod facts;
+pub mod forward;
 pub mod instance;
 pub mod leaves;
 pub mod names;
@@ -118,8 +119,10 @@ pub fn lower_entries_laid(
     unkinded(cx, info)?;
     let lowered = body::lower_program(cx, levels, info, names, global_name, entries, target)?;
     let mut program = lowered.program;
+    let mut sized = lowered.sized;
     elide::elide(&mut program, &lowered.roles);
-    let program = settled(program, &lowered.sized, target)?;
+    forward::drop_forwards(&mut program, &lowered.lambdas, &mut sized);
+    let program = settled(program, &sized, target)?;
     Ok((program, lowered.data, lowered.laid))
 }
 

@@ -248,6 +248,7 @@ fn lower_walk(
         recursive: BTreeMap::new(),
         self_types: BTreeMap::new(),
         lambdas: 0,
+        plain_lambdas: BTreeSet::new(),
         local_cycles: 0,
         local_selves: Vec::new(),
         current: first.unwrap_or(GlobalId::new(0)),
@@ -382,6 +383,7 @@ fn lower_walk(
     }
     let sized = std::mem::take(&mut lowering.sized);
     let roles = std::mem::take(&mut lowering.roles);
+    let lambdas = std::mem::take(&mut lowering.plain_lambdas);
     let again = lowering.short.then(|| kin_of(&lowering.tail_calls));
     builder
         .finish()
@@ -392,6 +394,7 @@ fn lower_walk(
                 data,
                 laid,
                 roles,
+                lambdas,
             };
             (lowered, again)
         })
@@ -413,6 +416,9 @@ pub struct Lowered {
     /// What each parameter of the function of each instance is: the copies
     /// of held values that are dropped read it.
     pub roles: Roles,
+    /// The function of each lambda that is no local function: one that only
+    /// forwards is dropped.
+    pub lambdas: BTreeSet<FuncId>,
 }
 
 /// A definition C calls: the function its entry calls, and its C prototype.
@@ -1138,6 +1144,8 @@ struct Lowering<'a> {
     self_types: BTreeMap<FixId, TermId>,
     /// How many lambdas were built: the number in the next one's name.
     lambdas: u32,
+    /// The function of each lambda built that is no local function.
+    plain_lambdas: BTreeSet<FuncId>,
     /// The cells of static memory the program mentions, each made the first
     /// time it is met (`lang.md` 2.2).
     statics: BTreeMap<GlobalId, DataId>,
@@ -1559,6 +1567,9 @@ impl<'a> Lowering<'a> {
             .builder_mut()
             .declare_function(&name, results.clone())
             .map_err(|_| internal(origin, "the runtime IR refused a lambda's function"))?;
+        if fix.is_none() {
+            self.plain_lambdas.insert(func);
+        }
         let address = match cycle {
             Some(_) => {
                 let convention = Plain {

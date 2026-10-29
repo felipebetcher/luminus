@@ -744,8 +744,10 @@ of a cycle with a `Type` binder or a key finds no slot for a held array,
 the whole program is walked again from the start, with the instances each
 one reaches by tail calls, which the first walk collected.
 
-Three passes over the runtime IR follow the walk. `lower/elide` drops the
-copies of a held block that are the same memory. `lower/facts` settles the
+Four passes over the runtime IR follow the walk. `lower/elide` drops the
+copies of a held block that are the same memory. `lower/forward` drops a
+lambda that only calls another function with its own parameters, and its
+uses take that function. `lower/facts` settles the
 facts that rest on the whole program, whether a function returns, and the
 size behind each `dereferenceable` address, which is the target's. Then the
 program is held against the verifier and the layouts of the target; a
@@ -782,6 +784,7 @@ backend lays it out, by `lus_core::layout::declared`.
 | `lower/body/memory` | The cells of locals, the addresses of fields, the array literals, and a binder given back in place, which lives in the cell its caller hands over. An array value of more leaves than a value lists, and a record whose fields have more, is held in a slot of the frame, its address its one leaf, a field of the record read at its offset, moved by `memcpy`, given back in a slot the caller passes, and kept in one slot for a whole loop or recursion cycle, which every function of the cycle takes. A constructor held in memory is a struct of its fields, so an array held in it is in one piece |
 | `lower/body/constant` | The value of a constant in read-only static data, and a cell of static memory (`memory.static`) in writable data, lowered by the same walk into blocks of no function and read back from them |
 | `lower/elide` | The copies of a held block that are the same memory: a slot filled once from a block that does not change while it is read is that block, and so is one field of a record cell filled so, where no other address of the slot reaches it; a slot filled by the last use of another is the other; the slot of the result is the one the function made it in; and a copy of a block onto itself goes. What a function does with each address parameter, read across the whole program, says which call may write a block |
+| `lower/forward` | A lambda whose one block calls a function of no cycle with the block's parameters, in order, and returns what the call gives: every use of it takes the callee, and the functions after it move down. A lambda around a C symbol or a function of a cycle stays, since those are called another way |
 | `lower/externs` | The table of externs that are instructions; every other extern as a C symbol with its prototype (LUS6006, LUS6010, LUS6011, LUS6012), under the symbol its declaration names after `=`; one written with `...` as a symbol of the C types before it, the binders after it what each call passes there (LUS6013); the entries of threads |
 | `lower/facts` | The facts of a function: that it returns, what each address it takes or gives is, and which words it takes are powers of two. A `Ref` is never null by its type; `noalias`, `readonly` and `dereferenceable` are what `lus_core::check::alias` reads in the body. Whether it returns and the size behind an address are settled once the program is whole |
 | `lower/names` | An injective rewriting of a name into one the text form accepts |
