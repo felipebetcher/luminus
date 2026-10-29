@@ -23,6 +23,7 @@ use lus_core::library::Known;
 use lus_core::signature::{GlobalKind, Signature};
 use lus_core::term::Term;
 
+use crate::class::{self, Class4};
 use crate::conv::conv;
 use crate::ending::{FormerTerm, former_terms, parts_and_defaults_into};
 use crate::eval::{eval, whnf};
@@ -31,6 +32,7 @@ use crate::statics::{check_cell, points_to};
 use crate::value::Few;
 use crate::value::few;
 use crate::value::{Elim, Env, Value, ValueKind};
+use crate::typing::Context;
 use crate::{Kernel, Refusal, Why};
 
 /// A kind of token `main` holds from its first statement (`lang.md` 4.2).
@@ -398,6 +400,55 @@ fn is_inside<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
         };
         at = whnf(kernel, &outer)?;
     }
+}
+
+/// True when `ty` is the type of a token at an address inside a cell of
+/// static memory, an access or a `Shell`, whose content is neither `.Uninit`
+/// nor of a type of class `*`. `lang.md` 4.2, "What `main` may leave": a
+/// cell of static memory left at the `}` of `main` holds `.Uninit` or a
+/// content of class `*`, the condition the end of the cell of a local asks.
+/// A content the kernel cannot read as `.Uninit` is taken as full.
+///
+/// # Cost
+///
+/// One [`whnf`] of the type, the walk of [`is_inside`] outwards from the
+/// address, one [`whnf`] of the content, and one class walk of the type of
+/// the cell where the content is not `.Uninit`.
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::static_that_dies`, what a cell of static
+/// memory may hold at the `}` of `main` (`lang.md` 4.2).
+///
+/// # Called by
+///
+/// `crate::marks::Walk::may_be_left`.
+pub fn dies_in_static<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    cx: &Context,
+    ty: &Value,
+) -> Result<bool, Refusal> {
+    if !is_inside(kernel, ty)? {
+        return Ok(false);
+    }
+    let builtins = lus_core::signature::Signature::builtins(kernel.signature);
+    let ty = whnf(kernel, ty)?;
+    let ValueKind::Global(_, spine) = ty.kind() else {
+        return Ok(false);
+    };
+    let [Elim::App(args)] = spine.as_slice() else {
+        return Ok(false);
+    };
+    let [cell_ty, _, content, _] = args.as_slice() else {
+        return Ok(false);
+    };
+    let content = whnf(kernel, content)?;
+    if let ValueKind::Ctor(ctor, _) = content.kind()
+        && Some(*ctor) == builtins.ctor(Known::PreludeContentCtorUninit)
+    {
+        return Ok(false);
+    }
+    Ok(class::class_of(kernel, cx, cell_ty)? != Class4::Many)
 }
 
 /// What a mention found in a term is.
