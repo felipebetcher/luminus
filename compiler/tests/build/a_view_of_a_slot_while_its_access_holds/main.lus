@@ -1,23 +1,69 @@
-// A record with a slot for a task whose first state is not known when the
-// record is made: the slot is a cell of the some-type `TaskCell(T = Out)`
+// A record with a slot for a task whose arguments are not known when the
+// record is made: the slot is a cell of the some-type `TaskCell(F = echo)`
 // (lang.md 2.3, 2.10). Once a task is written there, the access to the slot
-// states its first state, and the address of the slot is an address of the
-// task's own cell at that state (lang.md 3.4), which a function written over
-// that exact state takes.
+// states its arguments, and the address of the slot is an address of the
+// task's own cell at those arguments (lang.md 3.4), which a function written
+// over those exact arguments takes.
 
-(Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Heap) = std.memory;
-(TaskCell, Bell, NoChildren) = std.driver;
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access) = std.memory;
+(ThreadId, Mask) = std.invariant;
+(Machine, Request, Step, Wake, Frame, NoSlots, AfterOf, TaskCell) = std.driver;
 memory = std.memory;
 
-Out = function (state: 0 u64) -> Type { u64 };
+// ---- A task that gives its state --------------------------------------------
+// Its arguments are its first state, it asks nothing, and its one step moves
+// the state to the result.
 
-Parent = type { Parent(count: u64, slot: TaskCell(T = Out)) };
+echo_output = function (args: 0 u64) -> Type { u64 };
+echo_state = function (args: 0 u64) -> Type { u64 };
+echo_awaiting = 0 function (args: 0 u64, state: 0 u64) -> Option(Request) { .None };
+echo_slots = function (args: 0 u64) -> Type { NoSlots };
+echo_access = function (args: 0 u64, at: Ref(NoSlots), state: 0 u64) -> tracked Type { Access(at, .Uninit) };
 
-// Written over the exact first state: it reads the state of the cell.
-state_of = function (first: 0 u64, at: Ref(TaskCell(Out, first)), state: Access(at.state.ref, .Init(first)))
+echo_start = function (args: u64, at: Ref(NoSlots), empty: Access(at, .Uninit))
+    -> (state: u64, filled: Filled(state), fresh: Eq(echo_awaiting(args, state), .None), slots: Access(at, .Uninit)) {
+    (state = args, fresh = .Refl, slots = empty)
+};
+
+echo_step = function (
+    args: 0 u64,
+    at: Ref(Frame(u64, NoSlots)),
+    out: Ref(u64),
+    state: 0 u64,
+    own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: Access(at.slots.ref, .Uninit)),
+    got: Wake(echo_awaiting(args, state)),
+    thread: ThreadId,
+    done: List(Event),
+    host: Host(done),
+    root: Mask(thread, .Top),
+) -> Result(
+    (
+        host: Host(append(_, done)),
+        next: Step,
+        after: 0 u64,
+        own: AfterOf(echo_state, echo_output, echo_awaiting, echo_slots, echo_access, args, at, out, next, after),
+        root: Mask(thread, .Top),
+    ),
+    Exited,
+) {
+    (access = cell, filled = full, result = slot, slots = kids) = own;
+    .Start = got else { .Replied(same = same) { match same { } } };
+    (got = value) = memory.move_out(at = at.state.ref);
+    mut out.deref = value;
+    .Ok(value = (next = .Done, after = state))
+};
+
+echo: Machine = .Machine(start = echo_start, step = echo_step, Args = u64, Output = echo_output, State = echo_state, Awaiting = echo_awaiting, Slots = echo_slots, SlotAccess = echo_access);
+
+// ---- The slot ---------------------------------------------------------------
+
+Parent = type { Parent(count: u64, slot: TaskCell(F = echo)) };
+
+// Written over the exact arguments: it reads the state in the cell's frame.
+state_of = function (args: 0 u64, at: Ref(TaskCell(echo, args)), first: 0 u64, state: Access(at.frame.state.ref, .Init(first)))
     -> (state, value: u64) {
-    (got = value) = memory.read(at = at.state.ref);
+    (got = value) = memory.read(at = at.frame.state.ref);
     (value)
 };
 
@@ -27,18 +73,23 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .None { .Error(reason = exit(status = 1)) }
     };
     mut parent.count = 1;
-    mut parent.slot = .TaskCell(state = 7, result = 0, ended = .Bell(count = 0, waiter = 0), children = .NoChildren);
-    (value = seven) = state_of(at = parent.slot.ref, first = 7);
+    task: TaskCell(echo, 7) = .TaskCell(
+        header = .Header(link = 0, run = 0, flags = 0, waiter = 0),
+        result = 0,
+        frame = .Frame(state = 7, slots = .NoSlots),
+    );
+    mut parent.slot = task;
+    (value = seven) = state_of(at = parent.slot.ref, args = 7);
     match seven == 7 {
         .Yes { puts(text = "the view read the state of the task in the slot"); }
         .No { puts(text = "the view read another state"); }
     };
     // The slot is emptied before the record is freed: its access is whole
     // again once the fields the call took are mended.
-    memory.move_out(at = parent.slot.state.ref);
+    memory.move_out(at = parent.slot.header.ref);
     memory.move_out(at = parent.slot.result.ref);
-    memory.move_out(at = parent.slot.ended.ref);
-    memory.move_out(at = parent.slot.children.ref);
+    memory.move_out(at = parent.slot.frame.state.ref);
+    memory.move_out(at = parent.slot.frame.slots.ref);
     memory.free(at = parent);
     close_heap();
     .Ok(value = { })

@@ -1,15 +1,16 @@
-// A future made where `spawn` takes it holds the access it was given: the
+// A future made where `block_on` takes it holds the access it was given: the
 // access goes where the future goes, and is used once (lang.md 4.6).
 
 (Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Heap) = std.memory;
 (Name) = std.ghost;
 (ThreadId, Mask) = std.invariant;
-(Instance, Handle) = std.driver;
+(Loop, TaskCell) = std.driver;
 (Duration) = std.system;
-(inline, Kept) = std.inline;
+(inline) = std.inline;
 memory = std.memory;
 driver = std.driver;
+system = std.system;
 
 short: Duration = 1000000;
 
@@ -41,7 +42,8 @@ largest_later = async function (
     long: Eq(length(items), nat(n)),
     access: Access(values, items),
 ) -> (most: u64, access: Access(values, items)) {
-    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (most = 0) } };
+    .Sleep(result = slept) = driver.sleep_until(until = system.after(now, duration = short)).await;
     match slept {
         .Ok { puts(text = "slept with the buffer borrowed"); }
         .Error { puts(text = "the sleep failed"); }
@@ -52,8 +54,7 @@ largest_later = async function (
 lend = function (
     inst: Name,
     thread: ThreadId,
-    rt: Instance(inline, inst, thread),
-    on: Handle(inline, inst, 1),
+    rt: Loop(inline, inst, thread),
     values: Ref(Array(u64, 4)),
     items: List(u64),
     long: Eq(length(items), 4),
@@ -64,22 +65,20 @@ lend = function (
     done: List(Event),
     host: Host(done),
 ) -> Result(
-    (rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), access: Access(values, items), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
+    (rt: Loop(inline, inst, thread), access: Access(values, items), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))),
     Exited,
 ) {
     .Some(value = (at = cell)) = memory.alloc(
-        T = largest_later.Cell(
-            Kept,
-            (n = 4, values, items = items, long = long, access = access),
-            largest_later.start(Kept, (n = 4, values, items = items, long = long, access = access)),
-        ),
+        T = TaskCell(largest_later, (n = 4, values, items = items, long = long, access = access)),
     ).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = spawned, on = handed, task = running)) = driver.spawn(fut = largest_later(n = 4, values, items = items, long = long, access = access), at = cell, rt, on) else {
-        .Error(reason) { .Error(reason) }
-    };
-    .Ok(value = (on = joined)) = driver.join(at = cell, on = handed, task = running) else {
+    .Ok(value = (rt = again)) = driver.block_on(
+        fut = largest_later(n = 4, values, items = items, long = long, access = access),
+        at = cell,
+        rt,
+        D = inline,
+    ) else {
         .Error(reason) { .Error(reason) }
     };
     (got = (most = m, access = back)) = memory.move_out(at = cell.result.ref);
@@ -88,19 +87,19 @@ lend = function (
         .No { puts(text = "the task gave another cell"); }
     };
     memory.free(at = cell);
-    .Ok(value = (rt = spawned, on = joined, access = back))
+    .Ok(value = (rt = again, access = back))
 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
     data: Array(u64, 4) = [3, 9, 4, 1];
-    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+    .Some(value = (rt = here)) = driver.open(D = inline).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after, on = back)) = lend(rt = here, on = handle, values = data.ref) else {
+    .Ok(value = (rt = after)) = lend(rt = here, values = data.ref) else {
         .Error(reason) { .Error(reason) }
     };
-    driver.close(rt = after, on = back);
+    driver.close(rt = after);
     close_heap();
     .Ok(value = { })
 };

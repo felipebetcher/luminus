@@ -1,22 +1,22 @@
-error[LUS2001]: type mismatch: expected `memory.Ref(driver.TaskCell(Out, 7))`, found `memory.Ref(driver.TaskCell(Out, S = u64, C = driver.NoChildren))`
-  --> compiler/tests/check/fail/an_empty_cell_at_another_type/main.lus:21:36
+error[LUS2001]: type mismatch: expected `memory.Ref(driver.TaskCell(echo, (7)))`, found `memory.Ref(driver.TaskCell(echo))`
+  --> compiler/tests/check/fail/an_empty_cell_at_another_type/main.lus:20:43
    |
-21 |     child: Ref(TaskCell(Out, 7)) = at;   //~ ERROR LUS2001
-   |                                    ^^
-   = expected: memory.Ref(driver.TaskCell(Out, 7))
-   = found: memory.Ref(driver.TaskCell(Out, S = u64, C = driver.NoChildren))
-   = difference: at = argument 0, expected = driver.TaskCell(Out, 7), found = driver.TaskCell(Out, S = u64, C = driver.NoChildren)
+20 |     child: Ref(TaskCell(echo, (n = 7))) = at;   //~ ERROR LUS2001
+   |                                           ^^
+   = expected: memory.Ref(driver.TaskCell(echo, (7)))
+   = found: memory.Ref(driver.TaskCell(echo))
+   = difference: at = argument 0, expected = driver.TaskCell(echo, (7)), found = driver.TaskCell(echo)
 note: the argument that differs is a `Type`, and section 3.4 takes no cast there
-  --> compiler/tests/check/fail/an_empty_cell_at_another_type/main.lus:21:36
+  --> compiler/tests/check/fail/an_empty_cell_at_another_type/main.lus:20:43
 
-error[LUS2001]: type mismatch: expected `memory.Ref(driver.TaskCell(Out, 8))`, found `memory.Ref(driver.TaskCell(Out, S = u64, C = driver.NoChildren))`
-  --> compiler/tests/check/fail/an_empty_cell_at_another_type/main.lus:28:36
+error[LUS2001]: type mismatch: expected `memory.Ref(driver.TaskCell(echo, (8)))`, found `memory.Ref(driver.TaskCell(echo))`
+  --> compiler/tests/check/fail/an_empty_cell_at_another_type/main.lus:27:43
    |
-28 |     other: Ref(TaskCell(Out, 8)) = at;   //~ ERROR LUS2001
-   |                                    ^^
-   = expected: memory.Ref(driver.TaskCell(Out, 8))
-   = found: memory.Ref(driver.TaskCell(Out, S = u64, C = driver.NoChildren))
-   = difference: at = argument 0, expected = driver.TaskCell(Out, 8), found = driver.TaskCell(Out, S = u64, C = driver.NoChildren)
+27 |     other: Ref(TaskCell(echo, (n = 8))) = at;   //~ ERROR LUS2001
+   |                                           ^^
+   = expected: memory.Ref(driver.TaskCell(echo, (8)))
+   = found: memory.Ref(driver.TaskCell(echo))
+   = difference: at = argument 0, expected = driver.TaskCell(echo, (8)), found = driver.TaskCell(echo)
 note: the argument that differs is a `Type`, and section 3.4 takes no cast there
-  --> compiler/tests/check/fail/an_empty_cell_at_another_type/main.lus:28:36
+  --> compiler/tests/check/fail/an_empty_cell_at_another_type/main.lus:27:43
 2 errors

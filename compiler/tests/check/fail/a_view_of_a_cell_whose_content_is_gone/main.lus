@@ -8,23 +8,23 @@
 (TaskCell) = std.driver;
 memory = std.memory;
 
-Out = function (state: 0 u64) -> Type { u64 };
+echo = async function (n: u64) -> u64 { n };
 
-Parent = type { Parent(state: u64, slot: TaskCell(T = Out)) };
+Parent = type { Parent(count: u64, slot: TaskCell(F = echo)) };
 
 // While the access states the content, the view reads the cell.
-while_held = function (at: Ref(Parent), value: 0 TaskCell(T = Out), whole: Access(at.slot.ref, .Init(value)))
+while_held = function (at: Ref(Parent), value: 0 TaskCell(F = echo), whole: Access(at.slot.ref, .Init(value)))
     -> (whole) {
-    child: Ref(TaskCell(Out, value.first)) = at.slot.ref;
-    (got = state) = memory.read(at = child.state.ref);
+    child: Ref(TaskCell(echo, value.args)) = at.slot.ref;
+    (got = result) = memory.read(at = child.result.ref);
 };
 
-// Once the state is moved out through the view, its access says `.Uninit`:
+// Once the result is moved out through the view, its access says `.Uninit`:
 // the access through the view holds no value there, and a read is refused.
-after_emptied = function (at: Ref(Parent), value: 0 TaskCell(T = Out), whole: Access(at.slot.ref, .Init(value))) {
-    child: Ref(TaskCell(Out, value.first)) = at.slot.ref;
-    (got = old) = memory.move_out(at = child.state.ref);
-    (got = again) = memory.read(at = child.state.ref);   //~ ERROR LUS2002
+after_emptied = function (at: Ref(Parent), value: 0 TaskCell(F = echo), whole: Access(at.slot.ref, .Init(value))) {
+    child: Ref(TaskCell(echo, value.args)) = at.slot.ref;
+    (got = old) = memory.move_out(at = child.result.ref);
+    (got = again) = memory.read(at = child.result.ref);   //~ ERROR LUS2002
 };
 
 // The slot written back to `.Uninit`: the accesses to the fields are mended
@@ -32,28 +32,28 @@ after_emptied = function (at: Ref(Parent), value: 0 TaskCell(T = Out), whole: Ac
 // stated is gone: a read through the address viewed finds an empty cell. An
 // empty cell is one of the full type at any parameters, so a write through it
 // is a write of the empty cell at those (lang.md 2.10).
-emptied = function (at: Ref(TaskCell(T = Out)), access: Access(at, .Uninit)) -> (access) { };
+emptied = function (at: Ref(TaskCell(F = echo)), access: Access(at, .Uninit)) -> (access) { };
 
-after_written_back = function (at: Ref(Parent), value: 0 TaskCell(T = Out), whole: Access(at.slot.ref, .Init(value)))
+after_written_back = function (at: Ref(Parent), value: 0 TaskCell(F = echo), whole: Access(at.slot.ref, .Init(value)))
     -> (whole: Access(at.slot.ref, .Uninit)) {
-    child: Ref(TaskCell(Out, value.first)) = at.slot.ref;
-    memory.move_out(at = child.state.ref);
+    child: Ref(TaskCell(echo, value.args)) = at.slot.ref;
+    memory.move_out(at = child.header.ref);
     memory.move_out(at = child.result.ref);
-    memory.move_out(at = child.ended.ref);
-    memory.move_out(at = child.children.ref);
+    memory.move_out(at = child.frame.state.ref);
+    memory.move_out(at = child.frame.slots.ref);
     emptied(at = at.slot.ref);
-    (got = gone) = memory.read(at = child.state.ref);   //~ ERROR LUS2002
+    (got = gone) = memory.read(at = child.header.ref);   //~ ERROR LUS2002
 };
 
 // The access to the whole cell stays at the some-type: through the view, a
 // field is reached at the parameters it states, and the whole is not.
-whole_through_the_view = function (at: Ref(Parent), value: 0 TaskCell(T = Out), whole: Access(at.slot.ref, .Init(value)))
+whole_through_the_view = function (at: Ref(Parent), value: 0 TaskCell(F = echo), whole: Access(at.slot.ref, .Init(value)))
     -> (whole) {
-    child: Ref(TaskCell(Out, value.first)) = at.slot.ref;
+    child: Ref(TaskCell(echo, value.args)) = at.slot.ref;
     (got = all) = memory.read(at = child);   //~ ERROR LUS4018
 };
 
 // With no access that states the content, the address is of the some-type.
-not_held = function (at: Ref(Parent), first: 0 u64) {
-    child: Ref(TaskCell(Out, first)) = at.slot.ref;   //~ ERROR LUS2001
+not_held = function (at: Ref(Parent), first: 0 echo.Args) {
+    child: Ref(TaskCell(echo, first)) = at.slot.ref;   //~ ERROR LUS2001
 };

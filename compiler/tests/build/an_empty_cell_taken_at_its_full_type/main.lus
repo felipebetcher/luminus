@@ -1,25 +1,65 @@
-// A slot for a task whose first state is not known when the record is made:
-// a cell of the some-type `TaskCell(T = Out)`. Empty, it is an empty cell of
-// the full type at any first state (lang.md 2.10): the task is started in it
-// at its first state, a function over that exact state runs it, and once its
+// A slot for a task whose arguments are not known when the record is made:
+// a cell of the some-type `TaskCell(F = echo)`. Empty, it is an empty cell of
+// the full type at any arguments (lang.md 2.10): the task is started in it at
+// its arguments, `block_on` over those exact arguments runs it, and once its
 // fields are emptied the cell is taken back at the some-type and freed.
 
-(Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access) = std.memory;
-(TaskCell, Bell) = std.driver;
+(ThreadId, Mask) = std.invariant;
+(Machine, Request, Step, Wake, Frame, NoSlots, AfterOf, TaskCell) = std.driver;
+(inline) = std.inline;
 memory = std.memory;
+driver = std.driver;
 
-Out = function (state: 0 u64) -> Type { u64 };
+// ---- A task that gives its state --------------------------------------------
+// Its arguments are its first state, it asks nothing, and its one step moves
+// the state to the result.
 
-Parent = type { Parent(count: u64, slot: TaskCell(T = Out)) };
+echo_output = function (args: 0 u64) -> Type { u64 };
+echo_state = function (args: 0 u64) -> Type { u64 };
+echo_awaiting = 0 function (args: 0 u64, state: 0 u64) -> Option(Request) { .None };
+echo_slots = function (args: 0 u64) -> Type { NoSlots };
+echo_access = function (args: 0 u64, at: Ref(NoSlots), state: 0 u64) -> tracked Type { Access(at, .Uninit) };
 
-// The shape of a step: the cell at the exact first state, its state full,
-// its result empty and the slots of its children empty, as `StepOf` takes
-// them.
-step = function (first: 0 u64, at: Ref(TaskCell(Out, first)),
-    cell: Access(at.state.ref, .Init(first)), slot: Access(at.result.ref, .Uninit),
-    kids: Access(at.children.ref, .Uninit))
-    -> (cell, slot, kids) { };
+echo_start = function (args: u64, at: Ref(NoSlots), empty: Access(at, .Uninit))
+    -> (state: u64, filled: Filled(state), fresh: Eq(echo_awaiting(args, state), .None), slots: Access(at, .Uninit)) {
+    (state = args, fresh = .Refl, slots = empty)
+};
+
+echo_step = function (
+    args: 0 u64,
+    at: Ref(Frame(u64, NoSlots)),
+    out: Ref(u64),
+    state: 0 u64,
+    own: (access: Access(at.state.ref, .Init(state)), filled: Filled(state), result: Access(out, .Uninit), slots: Access(at.slots.ref, .Uninit)),
+    got: Wake(echo_awaiting(args, state)),
+    thread: ThreadId,
+    done: List(Event),
+    host: Host(done),
+    root: Mask(thread, .Top),
+) -> Result(
+    (
+        host: Host(append(_, done)),
+        next: Step,
+        after: 0 u64,
+        own: AfterOf(echo_state, echo_output, echo_awaiting, echo_slots, echo_access, args, at, out, next, after),
+        root: Mask(thread, .Top),
+    ),
+    Exited,
+) {
+    (access = cell, filled = full, result = slot, slots = kids) = own;
+    .Start = got else { .Replied(same = same) { match same { } } };
+    (got = value) = memory.move_out(at = at.state.ref);
+    mut out.deref = value;
+    .Ok(value = (next = .Done, after = state))
+};
+
+echo: Machine = .Machine(start = echo_start, step = echo_step, Args = u64, Output = echo_output, State = echo_state, Awaiting = echo_awaiting, Slots = echo_slots, SlotAccess = echo_access);
+
+// ---- The slot ---------------------------------------------------------------
+
+Parent = type { Parent(count: u64, slot: TaskCell(F = echo)) };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
@@ -27,13 +67,20 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
         .None { .Error(reason = exit(status = 1)) }
     };
     mut parent.count = 1;
-    child: Ref(TaskCell(Out, 7)) = parent.slot.ref;
-    mut child.state = 7;
-    mut child.ended = .Bell(count = 0, waiter = 0);
-    step(at = child, first = 7);
-    memory.move_out(at = child.state.ref);
-    memory.move_out(at = child.ended.ref);
-    puts(text = "the child ran in the slot at its first state");
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    // `block_on` asks a cell of `TaskCell(echo, 7)`: the empty slot is taken
+    // at those arguments, and its fields stay at them while the task runs.
+    .Ok(value = (rt = again)) = driver.block_on(fut = .Future(args = 7, same = .Refl), at = parent.slot.ref, rt = here, D = inline, F = echo, args = 7) else {
+        .Error(reason) { .Error(reason) }
+    };
+    driver.close(rt = again);
+    (got = seven) = memory.move_out(at = parent.slot.result.ref);
+    match seven == 7 {
+        .Yes { puts(text = "the child ran in the slot at its arguments"); }
+        .No { puts(text = "the child gave another result"); }
+    };
+    // Every field of the slot is empty now: it is taken back at the
+    // some-type, and the record is whole.
     memory.free(at = parent);
     close_heap();
     .Ok(value = { })
