@@ -573,7 +573,12 @@ fn facts_of<S: Terms>(store: &S, signature: &Signature, body: TermId) -> Option<
 /// # Called by
 ///
 /// `crate::ending::facts_of`, [`projection_in`].
-pub(crate) fn held_field<S: Terms>(store: &S, signature: &Signature, base: TermId, field: u32) -> Option<TermId> {
+pub(crate) fn held_field<S: Terms>(
+    store: &S,
+    signature: &Signature,
+    base: TermId,
+    field: u32,
+) -> Option<TermId> {
     let mut at = base;
     for _ in 0..MAX_HELD {
         match store.term(at)? {
@@ -643,13 +648,16 @@ pub(crate) fn holds_endless<S: Terms>(
                 }
                 None => return false,
             },
-            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_))) => store.terms(args),
+            Some(Term::App(head, args)) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+                store.terms(args)
+            }
             Some(Term::Tuple(_, fields)) => store.terms(fields),
             _ => return false,
         };
         return fields.iter().any(|&field| match store.term(field) {
             Some(Term::Global(held)) => {
-                entry(table, held) || holds_endless(store, signature, table, held, rec.saturating_add(1))
+                entry(table, held)
+                    || holds_endless(store, signature, table, held, rec.saturating_add(1))
             }
             _ => false,
         });
@@ -710,7 +718,13 @@ const MAX_HELD: u32 = 64;
 /// [`mention_in`], [`projection_in`], [`held_name`].
 fn endless<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     entry(&kernel.info.may_not_end, id)
-        || holds_endless(kernel.store, kernel.signature, &kernel.info.may_not_end, id, 0)
+        || holds_endless(
+            kernel.store,
+            kernel.signature,
+            &kernel.info.may_not_end,
+            id,
+            0,
+        )
 }
 
 /// The number of parameters of a global, for its recursive calls: the binders
@@ -1117,7 +1131,13 @@ pub fn held_name<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
 /// `crate::typing::app_type`.
 pub fn held_argument<S: Terms>(kernel: &Kernel<'_, S>, id: GlobalId) -> bool {
     !entry(&kernel.info.may_not_end, id)
-        && holds_endless(kernel.store, kernel.signature, &kernel.info.may_not_end, id, 0)
+        && holds_endless(
+            kernel.store,
+            kernel.signature,
+            &kernel.info.may_not_end,
+            id,
+            0,
+        )
 }
 
 /// A local function or loop where typing stands, at `at`: an `unbounded`
@@ -1193,7 +1213,9 @@ fn check_entry<S: Terms>(
     // A global of the cycle mentions every other, so they are all true as soon
     // as one has a reason; the reason of `id` itself is named first.
     let table = &info.may_not_end;
-    let endless = |id: GlobalId| entry(table, id) || holds_endless(kernel.store, kernel.signature, table, id, 0);
+    let endless = |id: GlobalId| {
+        entry(table, id) || holds_endless(kernel.store, kernel.signature, table, id, 0)
+    };
     let mut reason = own_reason(info, cycle, facts, &endless);
     if reason.is_none() {
         let theirs = cycle

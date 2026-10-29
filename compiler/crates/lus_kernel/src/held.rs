@@ -277,7 +277,9 @@ fn is_blocking<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool,
         return Ok(false);
     };
     let ty = whnf(kernel, ty)?;
-    Ok(matches!(ty.kind(), ValueKind::Global(former, spine) if *former == blocking && spine.is_empty()))
+    Ok(
+        matches!(ty.kind(), ValueKind::Global(former, spine) if *former == blocking && spine.is_empty()),
+    )
 }
 
 /// True when `ty` is the type of a `Device`, whatever its address and its

@@ -2493,7 +2493,8 @@ fn app_type<S: Terms>(
         // that runs is built for: none of these is a mention (`lang.md` 2.8).
         let held = match store.term(arg) {
             Some(Term::Global(id))
-                if (matches!(store.term(fun), Some(Term::Ctor(_))) && ending::held_name(kernel, id))
+                if (matches!(store.term(fun), Some(Term::Ctor(_)))
+                    && ending::held_name(kernel, id))
                     || ((ending::forms_a_type(store, kernel.signature, fun)
                         || (binder.key && cx.position() == Position::Runtime))
                         && ending::held_argument(kernel, id)) =>
@@ -3426,7 +3427,10 @@ fn proj_type<S: Terms>(
     // A projection off a record whose fields are known reads one field: the
     // base is no mention, and a field that may not end is refused where it
     // must end (`lang.md` 2.8).
-    let base_ty = match (ending::projection_in(kernel, cx, base, field, at)?, kernel.store.term(base)) {
+    let base_ty = match (
+        ending::projection_in(kernel, cx, base, field, at)?,
+        kernel.store.term(base),
+    ) {
         (true, Some(Term::Global(id))) => global_type(kernel, id, at)?,
         _ => type_of(kernel, cx, base)?,
     };

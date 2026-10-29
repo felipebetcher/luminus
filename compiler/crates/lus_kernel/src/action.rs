@@ -376,7 +376,11 @@ fn holds_action<S: Terms>(
 /// The term of the field `field` of `base` where `base` is a constructor
 /// applied in full, read through the bodies of globals that are no
 /// function: `inline.Block` with `inline` a constructor value.
-fn field_of_constructor<S: Terms>(kernel: &Kernel<'_, S>, base: TermId, field: u32) -> Option<TermId> {
+fn field_of_constructor<S: Terms>(
+    kernel: &Kernel<'_, S>,
+    base: TermId,
+    field: u32,
+) -> Option<TermId> {
     let store = kernel.store;
     let mut at = base;
     for _ in 0..64 {
