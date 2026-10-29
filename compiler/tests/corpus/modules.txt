@@ -1326,16 +1326,17 @@ module std.arc
   item start def after 51
   item pub new def after 52
   item pub get def after 53
-  item one_more def after 54
-  item pub clone def after 55
-  item Mine def after 56
-  item alive def after 57
-  item Out def after 58
-  item one_less def after 59
-  item claim def after 60
-  item not_last def after 61
-  item finish def after 62
-  item pub drop def after 63
+  item alive def after 54
+  item found_above def after 55
+  item one_more def after 56
+  item pub clone def after 57
+  item Mine def after 58
+  item Out def after 59
+  item one_less def after 60
+  item claim def after 61
+  item not_last def after 62
+  item finish def after 63
+  item pub drop def after 64
 module std.mutex
   path std/mutex.lus
   state ok
