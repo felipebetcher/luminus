@@ -10451,7 +10451,9 @@ clock (section 6), and `never` waits with no deadline. A request that
 reaches `until` ends `.TimedOut`. A bound is written at every request,
 since a binder of run-time type has no default (LUS2022). Whether a stop
 reaches the request is not in the request: the step says it by the tag it
-hands the request up with, `.Wait` or `.WaitShielded`.
+hands the request up with, `.Wait` or `.WaitShielded`. A `.Join` and a
+`.JoinNext` are the exception: each carries a `shielded` field of its own,
+which its reply's type reads (below).
 
 An `Op` is one of these, each with the tokens it needs:
 
@@ -10606,10 +10608,11 @@ bytes, and a function that runs it:
 - `driver.join(task, bound).await` waits for the task to end. It gives
   `Joined(head, id, lane)`, the fact that the end word was met ended and no
   thread is left to join, or `GaveUp(bound)`, why it gave up, `.TimedOut`
-  or `.Cancelled`, with the fact that its bound let it; either way the
-  promise comes back, and a join that gave up is asked again. At
-  `forever`, which no deadline or stop reaches, the join cannot give up,
-  and `surely` refutes the error. `driver.ended(at, held, joined)` then
+  or `.Cancelled`, with the fact that it could, `Stoppable`; either way the
+  promise comes back, and a join that gave up is asked again. `Stoppable`
+  reads the join's deadline and its own `shielded` field: a join at
+  `forever`, `until` at `never` and shielded, cannot give up, and `surely`
+  refutes the error, so the join is total. `driver.ended(at, held, joined)` then
   takes the cell whole, the header included: the `Host` with `.Joined(did)`
   in front, the result at `.Init(value)`, the state and the slots empty.
   The result stays in the cell, where the caller, who knows its type, reads
