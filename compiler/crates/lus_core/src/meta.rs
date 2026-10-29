@@ -780,6 +780,28 @@ impl MetaStore {
         count(self.scopes.len())
     }
 
+    /// Takes back the solutions of the metas from `from` on, whose
+    /// definition is done and whose terms the store wrote again elsewhere
+    /// ([`crate::store::TermStore::cut_back`]): a solution that stayed would
+    /// read terms that are no more. They are let go of as
+    /// [`MetaStore::release`] says too.
+    ///
+    /// # Cost
+    ///
+    /// One step for each meta from `from` on, and one release.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::compact_definition`.
+    pub fn forget_solutions(&mut self, from: u32) {
+        for entry in self.metas.iter_mut().skip(from as usize) {
+            entry.solution = None;
+        }
+        self.removals = self.removals.saturating_add(1);
+        self.changes = self.changes.saturating_add(1);
+        self.release();
+    }
+
     /// Lets go of what every meta and every scope node made so far holds
     /// for reading their scopes: the environments, the closed types, the
     /// types of the binders. The definitions they were made in are written

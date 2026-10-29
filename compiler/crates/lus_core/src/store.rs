@@ -9,6 +9,10 @@
 //! range that does not fit gives an empty slice, so no malformed id can make
 //! the compiler panic.
 
+mod compact;
+
+pub use compact::Tail;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};

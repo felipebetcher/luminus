@@ -997,6 +997,10 @@ pub struct Ctx<'s> {
     asks_holes_in_place: bool,
     /// What each of those goals answered there.
     asked_in_place: Vec<(Origin, Asked)>,
+    /// Whether each definition, once done, has the store cut back to where
+    /// it began and what its signature reaches written again there
+    /// ([`Ctx::compact_definition`]).
+    compacts: bool,
     /// The work the search of one goal of 3.1 may do, where a test lowers
     /// it: a goal that passes it is LUS9003 (`lang.md` 3.1).
     hole_budget: Option<u64>,
@@ -1289,6 +1293,7 @@ impl<'s> Ctx<'s> {
             holes_decided: false,
             asks_holes_in_place: false,
             asked_in_place: Vec::new(),
+            compacts: false,
             hole_budget: None,
             reports_holes: false,
             hole_reads: crate::reads::Reads::default(),
@@ -5937,6 +5942,57 @@ impl<'s> Ctx<'s> {
             self.most_work.set(self.most_work.get().max(took));
         }
         self.cx.set_work(u64::MAX);
+    }
+
+    /// Has every definition, once done, drop what it made that the
+    /// signature does not reach ([`Ctx::compact_definition`]). A run whose
+    /// reader reads only the signature and the store after it turns it on;
+    /// one that reads the metas or the sites of holes after the run does
+    /// not.
+    ///
+    /// # Cost
+    ///
+    /// Constant.
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::elaborate_each`.
+    pub fn compact_definitions(&mut self) {
+        self.compacts = true;
+    }
+
+    /// Whether the definitions are compacted ([`Ctx::compact_definitions`]).
+    pub fn compacts(&self) -> bool {
+        self.compacts
+    }
+
+    /// Cuts the store back to `mark`, where a definition began, and writes
+    /// again from there what the signature reaches of what the definition
+    /// made: the rest, most of what a body makes, is read no more. The metas
+    /// of the definition, from `first_meta` on, lose their solutions, which
+    /// read terms that are gone.
+    ///
+    /// # Cost
+    ///
+    /// Linear in what the definition added to the store, plus one look at
+    /// each global, type and constructor of the signature
+    /// ([`lus_core::signature::Signature::relocate`]).
+    ///
+    /// # Called by
+    ///
+    /// `crate::top::item_statement`.
+    pub fn compact_definition(
+        &mut self,
+        mark: lus_core::store::StoreMark,
+        first_meta: u32,
+    ) -> Elab<()> {
+        let mut tail = self.cx.store_mut().cut_back(mark);
+        let mut signature = std::mem::take(self.cx.signature_mut());
+        let moved = signature.relocate(self.cx.store_mut(), &mut tail);
+        *self.cx.signature_mut() = signature;
+        moved?;
+        self.cx.metas_mut().forget_solutions(first_meta);
+        Ok(())
     }
 
     /// Starts a definition: it owns the metavariables and the origins from

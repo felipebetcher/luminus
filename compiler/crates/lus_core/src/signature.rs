@@ -1308,6 +1308,58 @@ impl Signature {
         &self.builtins
     }
 
+    /// Writes each term, telescope, list and decided hole of the signature
+    /// that stands past the mark of `tail` again from that mark: the store
+    /// went back to the mark, and what a definition made that nothing reads
+    /// is gone (`TermStore::cut_back`).
+    ///
+    /// # Cost
+    ///
+    /// One look at each global, cell, type, constructor and equation of the
+    /// signature, and one copy of what each reaches past the mark.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::compact_definition`.
+    pub fn relocate(
+        &mut self,
+        store: &mut crate::store::TermStore,
+        tail: &mut crate::store::Tail,
+    ) -> Result<(), CoreError> {
+        for decl in &mut self.globals {
+            decl.ty = tail.term(store, decl.ty)?;
+            if let Some(body) = decl.body {
+                decl.body = Some(tail.term(store, body)?);
+            }
+        }
+        for cell in self.statics.values_mut() {
+            cell.ty = tail.term(store, cell.ty)?;
+            cell.value = tail.term(store, cell.value)?;
+        }
+        for decl in &mut self.type_cons {
+            decl.params = tail.telescope(store, decl.params)?;
+            decl.indices = tail.telescope(store, decl.indices)?;
+        }
+        for decl in &mut self.ctors {
+            decl.fields = tail.telescope(store, decl.fields)?;
+            decl.result_indices = tail.list(store, decl.result_indices, 0)?;
+        }
+        let equations = &mut self.builtins.equations;
+        for decided in [
+            &mut equations.lt_yes,
+            &mut equations.lt_no,
+            &mut equations.eq_no,
+        ]
+        .into_iter()
+        .chain(equations.misses.iter_mut())
+        {
+            if let Some(id) = *decided {
+                *decided = Some(tail.decided(store, id)?);
+            }
+        }
+        Ok(())
+    }
+
     /// The names the checker treats specially, to set them as the prelude and
     /// `machine.lus` are read. It empties every class formula: `Str`
     /// decides a class.
