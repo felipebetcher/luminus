@@ -531,7 +531,11 @@ impl Spine {
         }
     }
 
-    /// How many eliminations wait, in constant time.
+    /// How many eliminations wait.
+    ///
+    /// # Cost
+    ///
+    /// Constant: a shared run keeps its length.
     pub fn len(&self) -> usize {
         match &self.0 {
             Run::None => 0,
@@ -546,7 +550,11 @@ impl Spine {
         matches!(self.0, Run::None)
     }
 
-    /// The elimination applied first, in constant time.
+    /// The elimination applied first.
+    ///
+    /// # Cost
+    ///
+    /// Constant: a shared run keeps its first elimination.
     pub fn first(&self) -> Option<&Elim> {
         match &self.0 {
             Run::None => None,
@@ -556,7 +564,11 @@ impl Spine {
         }
     }
 
-    /// The elimination applied last, in constant time.
+    /// The elimination applied last.
+    ///
+    /// # Cost
+    ///
+    /// Constant: a shared run keeps its last elimination.
     pub fn last(&self) -> Option<&Elim> {
         match &self.0 {
             Run::None => None,

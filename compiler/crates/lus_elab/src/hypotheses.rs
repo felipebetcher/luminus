@@ -1237,7 +1237,7 @@ pub(crate) fn fresh_env(count: Lvl) -> Env {
 /// the binders of the site and the size of their definitions; none for a binder
 /// no branch defined, which costs a lookup. A name moved under the same
 /// binders before it for an earlier site is taken as it was moved then
-/// (`Ctx::moved_names`), so a name costs its move once in a block.
+/// ([`crate::ctx::Ctx::moved_names`]), so a name costs its move once in a block.
 ///
 /// # Called by
 ///
