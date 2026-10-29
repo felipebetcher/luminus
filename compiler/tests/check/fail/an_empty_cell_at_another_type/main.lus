@@ -4,26 +4,25 @@
 // the parameters its content states reaches it.
 
 (Ref, Access) = std.memory;
-(TaskCell, Bell) = std.driver;
-memory = std.memory;
+(TaskCell) = std.driver;
 
-Out = function (state: 0 u64) -> Type { u64 };
+echo = async function (n: u64) -> u64 { n };
 
 // Empty: taken at the full type, and back.
-emptied = function (at: Ref(TaskCell(T = Out)), empty: Access(at, .Uninit)) -> (empty) {
-    child: Ref(TaskCell(Out, 7)) = at;
+emptied = function (at: Ref(TaskCell(F = echo)), empty: Access(at, .Uninit)) -> (empty) {
+    child: Ref(TaskCell(echo, (n = 7))) = at;
 };
 
-// Its fields written first: the cell is cut, and no access to it is empty.
-written_first = function (at: Ref(TaskCell(T = Out)), empty: Access(at, .Uninit))
-    -> (empty: Access(at.state.ref, 7)) {
-    mut at.state = 7;
-    child: Ref(TaskCell(Out, 7)) = at;   //~ ERROR LUS2001
+// A field written first: the cell is cut, and no access to it is empty.
+written_first = function (at: Ref(TaskCell(F = echo)), empty: Access(at, .Uninit))
+    -> (empty: Access(at.header.ref, .Header(link = 0, run = 0, flags = 0, waiter = 0))) {
+    mut at.header = .Header(link = 0, run = 0, flags = 0, waiter = 0);
+    child: Ref(TaskCell(echo, (n = 7))) = at;   //~ ERROR LUS2001
 };
 
-// Full at the first state 7: it is a cell of `TaskCell(Out, 7)`, and of no
-// other.
-full = function (at: Ref(TaskCell(T = Out)), value: 0 TaskCell(Out, 7), whole: Access(at, .Init(value)))
+// Full at the arguments 7: it is a cell of `TaskCell(echo, (n = 7))`, and
+// of no other.
+full = function (at: Ref(TaskCell(F = echo)), value: 0 TaskCell(echo, (n = 7)), whole: Access(at, .Init(value)))
     -> (whole) {
-    other: Ref(TaskCell(Out, 8)) = at;   //~ ERROR LUS2001
+    other: Ref(TaskCell(echo, (n = 8))) = at;   //~ ERROR LUS2001
 };

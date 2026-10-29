@@ -1614,11 +1614,14 @@ impl<'k, 'a, S: Terms> Walk<'k, 'a, S> {
 
     /// Refuses the first runtime use, in a function's body, of a variable of
     /// class `1` or `*` bound outside the function. A variable of class `0`
-    /// is not captured: a runtime use of it is refused at its binder.
+    /// is not captured: a runtime use of it is refused at its binder. A key
+    /// is no capture: the function is built once for each of its values
+    /// (`lang.md` 2.5, 2.15).
     fn check_captures(&mut self, scope: &Scope, flow: &Flow) -> Result<(), Refusal> {
         for (lvl, tree) in flow.used() {
+            let key = scope.typing.closedness(*lvl) == Closedness::Key;
             let captured = match scope.bound(*lvl) {
-                Some(Bound::Value(class)) => class != Class::Zero,
+                Some(Bound::Value(class)) => class != Class::Zero && !key,
                 Some(Bound::Loop | Bound::Function) => false,
                 None => true,
             };

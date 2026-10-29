@@ -341,24 +341,23 @@ pub enum MachinePart {
     Args,
     /// Where the machine stopped, with what it keeps there in the program.
     Frame,
-    /// What it keeps there that names what the driver keeps of a race.
+    /// What it keeps there erased: the equation of each parameter it keeps
+    /// to the argument the task started with.
     Held,
     /// The state: the frame and what is held.
     State,
     /// The type of its result.
     Output,
-    /// The record of the slots of the children it awaits.
+    /// The record of the slots of the children it awaits, one for each
+    /// callee.
     Children,
     /// What it holds of those slots in each state.
     Kids,
     /// What it waits for in each state.
     Asks,
-    /// The state it starts in, made of its arguments: an erased function,
-    /// whose call a type names.
+    /// The state it starts in, built where the task starts from its
+    /// arguments, with the facts that it is full and waits on nothing yet.
     Start,
-    /// The same state, built where the task starts, with the equation that
-    /// it is the one `Start` gives.
-    Begin,
     /// The step.
     Step,
     /// What a call of the function is: the future of its arguments, which
@@ -376,11 +375,9 @@ pub const MACHINE_NAMES: &[&str] = &[
     "memory",
     "invariant",
     "effects",
-    "Leaf",
     "Request",
     "Reply",
     "Machine",
-    "StepOf",
     "TaskCell",
     "ThreadId",
     "Mask",
@@ -402,15 +399,7 @@ pub const MACHINE_NAMES: &[&str] = &[
     "State",
     "Output",
     "Asks",
-    "Needs",
-    "Cell",
     "step",
-    "Later",
-    "Block",
-    "hold",
-    "kept",
-    "rest",
-    "get",
     "same",
     "reply",
     "want",
@@ -430,9 +419,6 @@ pub const MACHINE_NAMES: &[&str] = &[
     "host",
     "root",
     "may",
-    "Later#",
-    "Block#",
-    "hold#",
     "perform#",
     "at#",
     "got#",
@@ -450,28 +436,21 @@ pub const MACHINE_NAMES: &[&str] = &[
     "Args",
     "args",
     "start",
-    "capturable",
     "Future",
-    "Pending",
-    "pending",
-    "NoChildren",
     "Children",
     "Kids",
-    "C",
     "Access",
     "Uninit",
     "child#",
     "fut",
     "Slot",
     "step_machine",
-    "apart",
     "move_out",
     "init_same",
     "cast",
     "sym",
     "Wake",
     "Shell",
-    "Bell",
     "Error",
     "reason",
     "cell",
@@ -480,10 +459,6 @@ pub const MACHINE_NAMES: &[&str] = &[
     "kids",
     "left",
     "right",
-    "ended",
-    "count",
-    "waiter",
-    "children",
     "content",
     "Family",
     "eq",
@@ -500,18 +475,36 @@ pub const MACHINE_NAMES: &[&str] = &[
     "cell#",
     "from#",
     "written#",
-    "capturable#",
     "filled",
     "filled#",
     "Filled",
-    "begin",
-    "Capturable",
-    "0",
     "record",
     "start_machine",
     "kids0#",
     "first#",
-    "Pending",
+    "Frame",
+    "OwnOf",
+    "AfterOf",
+    "Awaiting",
+    "Slots",
+    "SlotAccess",
+    "access",
+    "slots",
+    "fresh",
+    "empty",
+    "out#",
+    "own",
+    "out",
+    "done",
+    "Exited",
+    "Event",
+    "List",
+    "Result",
+    "append",
+    "Step",
+    "cell0#",
+    "slot0#",
+    "emptied",
 ];
 
 impl MachinePart {
@@ -519,7 +512,8 @@ impl MachinePart {
     /// the first `await`, `reply#0` for the reply to the first, `f#0` for
     /// the first field the checker names, `asked#0`, `want#0` and `same#0`
     /// for a request a call builds, and for an `await` on a future the slot
-    /// `c#0`, the child's arguments `a#0` and state `s#0`, and the names the
+    /// `c#0`, the child's arguments `a#0` and state `s#0`, the arguments the
+    /// state read holds `ra#0`, and the names the
     /// step gives what it takes apart there, `loop#0` for the label of a
     /// loop the step writes, at the depth of the loops around it, and `t#0`
     /// for what a loop written where a stop resumes hands its first turn, and
@@ -543,7 +537,7 @@ impl MachinePart {
                 format!("after#{at}"),
                 format!("back#{at}"),
                 format!("cslot#{at}"),
-                format!("told#{at}"),
+                format!("ra#{at}"),
                 format!("r#{at}"),
                 format!("fa#{at}"),
                 format!("fs#{at}"),
@@ -557,7 +551,7 @@ impl MachinePart {
     }
 
     /// Every part, in the order of the definitions.
-    pub const ALL: [MachinePart; 12] = [
+    pub const ALL: [MachinePart; 11] = [
         MachinePart::Plain,
         MachinePart::Args,
         MachinePart::Frame,
@@ -568,7 +562,6 @@ impl MachinePart {
         MachinePart::Kids,
         MachinePart::Asks,
         MachinePart::Start,
-        MachinePart::Begin,
         MachinePart::Step,
     ];
 
@@ -589,7 +582,6 @@ impl MachinePart {
             MachinePart::Kids => "#Kids",
             MachinePart::Asks => "#Asks",
             MachinePart::Start => "#start",
-            MachinePart::Begin => "#begin",
             MachinePart::Step => "#step",
             MachinePart::Future => "#future",
         }

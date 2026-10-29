@@ -4,18 +4,16 @@
 // machine to stop, and in the start value of a loop's state the loop has not
 // begun, so no state of the loop holds what the step resumes with.
 
-(Duration) = std.system;
-(Machine) = std.driver;
+(Instant) = std.system;
+driver = std.driver;
 
-short: Duration = 1000000;
-
-outside = function () -> u64 {
-    .One(answer = .Sleep(result = slept)) = .One(leaf = .Sleep(duration = short)).await;   //~ ERROR LUS2043
+outside = function (until: Instant) -> u64 {
+    .Sleep(result = slept) = driver.sleep_until(until).await;   //~ ERROR LUS2043
     1
 };
 
-in_a_start_value = async function () -> u64 {
-    loop (asked = .One(leaf = .Sleep(duration = short)).await) {   //~ ERROR LUS2043
+in_a_start_value = async function (until: Instant) -> u64 {
+    loop (asked = driver.sleep_until(until).await) {   //~ ERROR LUS2043
         1
     }
 };

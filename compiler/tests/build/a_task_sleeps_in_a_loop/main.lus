@@ -2,201 +2,103 @@
 // the state its turn kept, each `self` a turn of the loop again (lang.md 2.5,
 // 2.8).
 
-(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
-(Ref, Access, Heap) = std.memory;
-(Name) = std.ghost;
-(ThreadId, Mask) = std.invariant;
-(Machine, TaskCell, Instance, Handle, Task) = std.driver;
-(Duration) = std.system;
-(inline, Kept) = std.inline;
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+(Instant, Duration, never) = std.system;
 memory = std.memory;
 driver = std.driver;
+system = std.system;
 
 short: Duration = 1000000;
+
+// A round sleeps twice.
+round_length: Duration = 2000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
 
 // Counts down from 3, sleeping at each turn, and gives 0 when the count is
 // out. The test and the binding before the `await` are read after it: the
 // state keeps `next` and, erased, that it is `left - 1` and that `0 < left`,
-// so the turn the stop resumes owes the loop's measure as any turn does.
+// so the turn the stop resumes owes the loop's measure as any turn does. The
+// deadline of each sleep is a state of the loop, which the request names,
+// and the first one an argument.
 
-counts = async function () -> u64 {
-    loop (left: u64 = 3, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+counts = async function (first: Instant) -> u64 {
+    loop (left: u64 = 3, until: Instant = first, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
         .Yes = 0 < left else {
             .No { left }
         };
         next = left - 1;
-        .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
+        .Sleep(result = slept) = driver.sleep_until(until).await;
         match slept {
             .Ok { puts(text = "slept in the loop"); }
             .Error { puts(text = "a sleep in the loop failed"); }
         };
-        self(left = next)
+        self(left = next, until = system.after(now = until, duration = short))
     }
 };
 
 // Three rounds, each an inner loop that sleeps twice; the inner loop ends
 // before it sleeps, so where it ends the outer loop goes on from the inner
-// one's body (lang.md 2.14, nested loops).
+// one's body (lang.md 2.14, nested loops). Each round starts its sleeps at
+// the deadline of the outer loop's turn.
 
-rounds = async function () -> u64 {
-    loop (round: u64 = 2, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
-        naps = loop (left: u64 = 2, napped: List(Event) = .Nil, host: Host(append(napped, append(ran, done)))) {
+rounds = async function (first: Instant) -> u64 {
+    loop (round: u64 = 2, start: Instant = first, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        naps = loop (left: u64 = 2, until: Instant = start, napped: List(Event) = .Nil, host: Host(append(napped, append(ran, done)))) {
             .Yes = 0 < left else {
                 .No { left }
             };
-            .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
+            .Sleep(result = slept) = driver.sleep_until(until).await;
             match slept {
                 .Ok { puts(text = "slept in the inner loop"); }
                 .Error { puts(text = "a sleep in the inner loop failed"); }
             };
-            self(left = left - 1)
+            self(left = left - 1, until = system.after(now = until, duration = short))
         };
         puts(text = "a round ended");
         .Yes = 0 < round else {
             .No { naps }
         };
-        self(round = round - 1)
+        self(round = round - 1, start = system.after(now = start, duration = round_length))
     }
 };
 
 // ---- The program ------------------------------------------------------------
-// The machine of an async function is a key, so a function over any of them
-// spawns it: the step at the driver's `Later`, and the driver's
-// `hold`, which keeps a `Kept` leaf erased behind a function of `Unit`
-// (lang.md 3.8).
-
-spawn_on_inline = function (
-    F: const Machine,
-    args: 0 F.Args,
-    first: 0 F.State(Kept, args),
-    inst: Name,
-    thread: ThreadId,
-    rt: Instance(inline, inst, thread),
-    on: Handle(inline, inst, 1),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    done: List(Event),
-    host: Host(done),
-    held: Capturable(F.Args),
-    cell: Ref(TaskCell(function (state) { F.Output(args) }, first, F.Children(Kept, args))),
-    state: Access(cell.state.ref, .Init(first)),
-    filled: Filled(first),
-    slot: Access(cell.result.ref, .Uninit),
-    kids: F.Kids(Kept, args, cell.children.ref, first),
-    word: Access(cell.ended.ref, .Bell(count = 0, waiter = 0)),
-    fresh: Eq(F.Asks(args, first, Later = Kept), .None),
-    plain: NoMask(F.State(Kept, args)),
-    moves: inline.Moves(F.State(Kept, args)),
-    capturable: Capturable(F.State(Kept, args)),
-    gives: NoMask(F.Output(args)),
-    slots: NoMask(F.Children(Kept, args)),
-    holds: function (at: Ref(F.Children(Kept, args)), state: 0 F.State(Kept, args)) -> NoMask(F.Kids(Kept, args, at, state)),
-) -> Result(
-    (
-        rt: Instance(inline, inst, thread),
-        on: Handle(inline, inst, 1),
-        root: Mask(thread, .Top),
-        may: Blocking,
-        host: Host(append(_, done)),
-        task: Task(inline, inst, cell, function (at, state) { F.Kids(Kept, args, at, state) }),
-    ),
-    Exited,
-) {
-    driver.spawn_step(
-        cell,
-        rt,
-        on,
-        step = F.step(Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, capturable = held, first = first),
-        D = inline,
-        Asks = function (state) { F.Asks(args, state, Later = Kept) },
-        Kids = function (at, state) { F.Kids(Kept, args, at, state) },
-        filled = filled,
-        fresh = fresh,
-        plain = plain,
-        moves = moves,
-        capturable = capturable,
-        gives = gives,
-        slots = slots,
-        holds = holds,
-    )
-};
-
-count_down = function (
-    inst: Name,
-    thread: ThreadId,
-    rt: Instance(inline, inst, thread),
-    on: Handle(inline, inst, 1),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    heap: Heap,
-    done: List(Event),
-    host: Host(done),
-) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
-    .Some(value = (at = cell)) = memory.alloc(T = counts.Cell(Kept, .Args, counts.start(Kept, .Args))).made else {
-        .None { .Error(reason = exit(status = 1)) }
-    };
-    (state = begun, same = started) = const driver.start_machine(args = .Args, F = counts, Later = Kept);
-    .Refl = started;
-    mut cell.state = begun;
-    mut cell.ended = .Bell(count = 0, waiter = 0);
-    .Ok(value = (rt = spawned, on = handed, task = child)) =
-        spawn_on_inline(rt, on, cell, F = counts, args = .Args, first = counts.start(Kept, .Args), fresh = .Refl) else {
-        .Error(reason) { .Error(reason) }
-    };
-    .Ok(value = (on = reaped, left = ended)) = driver.reap(at = cell, on = handed, task = child) else {
-        .Error(reason) { .Error(reason) }
-    };
-    .Ok = ended else { .Error { .Error(reason = exit(status = 1)) } };
-    match cell.result == 0 {
-        .Yes { puts(text = "the loop ended"); }
-        .No { puts(text = "the loop gave another result"); }
-    };
-    memory.free(at = cell);
-    .Ok(value = (rt = spawned, on = reaped))
-};
-
-in_rounds = function (
-    inst: Name,
-    thread: ThreadId,
-    rt: Instance(inline, inst, thread),
-    on: Handle(inline, inst, 1),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    heap: Heap,
-    done: List(Event),
-    host: Host(done),
-) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
-    .Some(value = (at = cell)) = memory.alloc(T = rounds.Cell(Kept, .Args, rounds.start(Kept, .Args))).made else {
-        .None { .Error(reason = exit(status = 1)) }
-    };
-    (state = begun, same = started) = const driver.start_machine(args = .Args, F = rounds, Later = Kept);
-    .Refl = started;
-    mut cell.state = begun;
-    mut cell.ended = .Bell(count = 0, waiter = 0);
-    .Ok(value = (rt = spawned, on = handed, task = child)) =
-        spawn_on_inline(rt, on, cell, F = rounds, args = .Args, first = rounds.start(Kept, .Args), fresh = .Refl) else {
-        .Error(reason) { .Error(reason) }
-    };
-    .Ok(value = (on = reaped, left = ended)) = driver.reap(at = cell, on = handed, task = child) else {
-        .Error(reason) { .Error(reason) }
-    };
-    .Ok = ended else { .Error { .Error(reason = exit(status = 1)) } };
-    match cell.result == 0 {
-        .Yes { puts(text = "the rounds ended"); }
-        .No { puts(text = "the rounds gave another result"); }
-    };
-    memory.free(at = cell);
-    .Ok(value = (rt = spawned, on = reaped))
-};
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
-    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    (until = first) = wake_at(duration = short);
+    .Some(value = (at = counter)) = memory.alloc(T = TaskCell(counts, (first))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = once, on = first)) = count_down(rt = here, on = handle) else { .Error(reason) { .Error(reason) } };
-    .Ok(value = (rt = after, on = back)) = in_rounds(rt = once, on = first) else { .Error(reason) { .Error(reason) } };
-    driver.close(rt = after, on = back);
+    .Ok(value = (rt = once)) = driver.block_on(fut = counts(first), at = counter, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match counter.result == 0 {
+        .Yes { puts(text = "the loop ended"); }
+        .No { puts(text = "the loop gave another result"); }
+    };
+    memory.free(at = counter);
+    (until = later) = wake_at(duration = short);
+    .Some(value = (at = rounder)) = memory.alloc(T = TaskCell(rounds, (first = later))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = twice)) = driver.block_on(fut = rounds(first = later), at = rounder, rt = once, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match rounder.result == 0 {
+        .Yes { puts(text = "the rounds ended"); }
+        .No { puts(text = "the rounds gave another result"); }
+    };
+    memory.free(at = rounder);
+    driver.close(rt = twice);
     close_heap();
     .Ok(value = { })
 };

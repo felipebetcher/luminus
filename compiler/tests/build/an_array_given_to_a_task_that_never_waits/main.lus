@@ -6,8 +6,8 @@
 (Heap) = std.memory;
 (Name) = std.ghost;
 (ThreadId, Mask) = std.invariant;
-(Instance, Handle) = std.driver;
-(inline, Kept) = std.inline;
+(Loop, TaskCell) = std.driver;
+(inline) = std.inline;
 memory = std.memory;
 driver = std.driver;
 
@@ -18,23 +18,17 @@ second = async function (cells: Array(u64, 4)) -> u64 {
 run = function (
     inst: Name,
     thread: ThreadId,
-    rt: Instance(inline, inst, thread),
-    on: Handle(inline, inst, 1),
+    rt: Loop(inline, inst, thread),
     root: Mask(thread, .Top),
     may: Blocking,
     heap: Heap,
     done: List(Event),
     host: Host(done),
-) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
-    .Some(value = (at = cell)) = memory.alloc(
-        T = second.Cell(Kept, (cells = [4, 8, 15, 16]), second.start(Kept, (cells = [4, 8, 15, 16]))),
-    ).made else {
+) -> Result((rt: Loop(inline, inst, thread), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(second, (cells = [4, 8, 15, 16]))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = spawned, on = handed, task = running)) = driver.spawn(fut = second(cells = [4, 8, 15, 16]), at = cell, rt, on) else {
-        .Error(reason) { .Error(reason) }
-    };
-    .Ok(value = (on = joined)) = driver.join(at = cell, on = handed, task = running) else {
+    .Ok(value = (rt = again)) = driver.block_on(fut = second(cells = [4, 8, 15, 16]), at = cell, rt, D = inline) else {
         .Error(reason) { .Error(reason) }
     };
     got = cell.result;
@@ -43,18 +37,18 @@ run = function (
         .No { puts(text = "the task read another cell"); }
     };
     memory.free(at = cell);
-    .Ok(value = (rt = spawned, on = joined))
+    .Ok(value = (rt = again))
 };
 
 main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     open_heap();
-    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+    .Some(value = (rt = here)) = driver.open(D = inline).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Ok(value = (rt = after, on = back)) = run(rt = here, on = handle) else {
+    .Ok(value = (rt = after)) = run(rt = here) else {
         .Error(reason) { .Error(reason) }
     };
-    driver.close(rt = after, on = back);
+    driver.close(rt = after);
     close_heap();
     .Ok(value = { })
 };

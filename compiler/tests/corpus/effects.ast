@@ -45,14 +45,6 @@
           (binder text
             (type
               (name Str)))))
-      (ctor_decl (pub) Slept
-        (fields
-          (binder seconds
-            (type
-              (name i64)))
-          (binder nanoseconds
-            (type
-              (name i64)))))
       (ctor_decl (pub) Spawned)
       (ctor_decl (pub) Joined
         (fields
@@ -129,6 +121,85 @@
                     (arg
                       (name done)))))))
           (given read))))))
+(extern (pub) fork_host
+  (type
+    (mark tracked
+      (function
+        (binder done
+          (type
+            (call
+              (name List)
+              (arg
+                (name Event)))))
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (name done)))))
+        (result
+          (tuple_type
+            (binder host
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (call
+                      (ctor Cons)
+                      (arg
+                        (ctor Spawned))
+                      (arg
+                        (name done)))))))
+            (binder child
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (ctor Nil)))))))))))
+(extern (pub) join_host
+  (type
+    (mark tracked
+      (function
+        (binder done
+          (type
+            (call
+              (name List)
+              (arg
+                (name Event)))))
+        (binder did
+          (type
+            (call
+              (name List)
+              (arg
+                (name Event)))))
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (name done)))))
+        (binder child
+          (type
+            (call
+              (name Host)
+              (arg
+                (name did)))))
+        (result
+          (tuple_type
+            (binder host
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (call
+                      (ctor Cons)
+                      (arg
+                        (call
+                          (ctor Joined)
+                          (arg
+                            (name did))))
+                      (arg
+                        (name done)))))))))))))
 (def (pub) open_heap
   (mark tracked
     (function

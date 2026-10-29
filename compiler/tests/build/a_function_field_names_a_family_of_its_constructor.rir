@@ -1,0 +1,40 @@
+variant Maybe { Yes; No; }
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the test ran through its field"
+string s1 = "the test said no"
+cell d0: i64 = { 7 }
+
+function main_dmain() -> () {
+b0():
+    v0 = code main_dbelow__ten
+    v1 = data d0
+    v2 = load v1 : i64
+    v3 = callcode v0(v2) : (i64) -> (Maybe)
+    switch v3 { Yes => b1, No => b2 }
+b1():
+    v4 = string s0
+    v5 = callsymbol puts(v4)
+    jump b3()
+b2():
+    v6 = string s1
+    v7 = callsymbol puts(v6)
+    jump b3()
+b3():
+    return
+}
+
+function main_dbelow__ten(v0: i64) -> (Maybe) total {
+b0(v0: i64):
+    v1 = const 10
+    v2 = compare ult i64 v0, v1 : Dec
+    switch v2 { Yes => b1, No => b2 }
+b1():
+    v3 = make Maybe.Yes()
+    return v3
+b2():
+    v4 = make Maybe.No()
+    return v4
+}
+
+main = main_dmain

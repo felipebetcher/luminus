@@ -1,299 +1,57 @@
 // inline.lus
 // The driver that performs every request at once, on the thread that asks.
 //
-// A task runs to its end inside its spawn: each request it hands up is
-// performed there, by `submit`, with the blocking call of system.lus, and its
-// reply handed back down. So no ticket is ever made, a reap never waits, and a race of two
-// leaves performs the first and keeps the second: with no concurrency, the
-// first to come is the first asked. A program that needs two waits to race
-// spawns on a driver that has a loop.
+// `block_on` steps the root task, and performs each request it hands up with
+// the blocking call of system.lus and the thread's Blocking (driver.perform).
+// A `.Spawn` runs the child to its end inside its perform, so the task that
+// spawns waits for it there, and a `.Join` finds it ended. Nothing runs at
+// once with anything else: a program whose tasks must wait on each other at
+// the same time runs on a driver that has a loop.
 //
-// The loop has nothing to keep, since every task ends inside its spawn: its
-// state is a byte. The name of the instance is that of its rights, which
-// driver.lus makes. What a
-// handle points at is one byte of static memory, the same for every
-// instance, since there is no queue to share and nothing reads it.
+// The loop has nothing to keep, since every task ends inside the request
+// that spawned it: its state is a type of one constructor and no field, of
+// no bytes, which counts as `1` (lang.md 1.1, 4.11).
 
-(Ref, Access, Heap, Alloc, Part) = std.memory;
+(Ref, Heap) = std.memory;
 (Event, Host, Blocking, Exited) = std.effects;
 (ThreadId, Mask) = std.invariant;
 (Name) = std.ghost;
-(Driver, Right, Leaf, Answer, Request, Reply, Raced, Step, Wake, TaskCell, CellAfter, StepOf, Bell, Listen, Ring, Fired, cancelled, unblocked, reblocked, make_event, end_event, wait_event, wake_event) = std.driver;
-(Stopped, Error) = std.system;
-ghost = std.ghost;
-memory = std.memory;
-system = std.system;
+(Driver, Machine, TaskCell, Fresh, Ended) = std.driver;
+driver = std.driver;
 
-nowhere = memory.static(value = 0, T = u8);
-
-pub Idle = function (inst: Name, home: ThreadId) -> Type { u8 };
-pub Nowhere = function (inst: Name) -> Type { u8 };
-
-// A task that has ended: its result in its cell, its state gone, no child
-// held, and the Ring of its bell.
-pub Finished = type (
-    S: Type,
-    T: function (state: 0 S) -> Type,
-    first: 0 S,
-    C: Type,
-    at: Ref(TaskCell(T, first, C)),
-    inst: Name,
-    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
-) {
-    pub Finished(
-        value: 0 T(first),
-        result: Access(at.result.ref, .Init(value)),
-        state: Access(at.state.ref, .Uninit),
-        kids: Access(at.children.ref, .Uninit),
-        ring: Ring(at.ended.ref),
-    ),
-};
-
-// What this driver keeps of a race: the leaf that did not come, which the
-// task asks again or cancels. Nothing is in flight, so the leaf is all there
-// is to keep.
-pub Kept = type (kept: Leaf) { Kept(leaf: Leaf): Self(leaf) };
-
-later = function (leaf: Leaf) -> (rest: Kept(leaf)) {
-    (rest = .Kept(leaf))
-};
-
-kept = function (kept: 0 Leaf, rest: Kept(kept)) -> (leaf: Leaf, same: Eq(leaf, kept)) {
-    .Kept(leaf) = rest;
-    (leaf, same = .Refl)
-};
-
-// Never made: a type with no constructor, as Exited.
-pub NoTicket = tracked type (inst: Name, n: Nat, want: Request(Kept)) { };
+pub Idle = * type { pub Idle };
 
 open = function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done))
-    -> (root, may, heap, host: Host(append(_, done)), made: Option((rt: u8, at: Ref(u8)))) {
-    (made = .Some(value = (rt = 0, at = nowhere)))
+    -> (root, may, heap, host: Host(append(_, done)), made: Option(Idle)) {
+    (made = .Some(value = .Idle))
 };
 
-// The whole right comes back, and is given up: no handle is out.
-close = function (inst: Name, thread: ThreadId, rt: u8, at: Ref(u8), right: Right(inst, 1), heap: Heap) -> (heap) {
-    ghost.forget(own = right);
+close = function (inst: Name, thread: ThreadId, rt: Idle, heap: Heap) -> (heap) {
+    .Idle = rt;
 };
 
-// Nothing to turn: every task ended inside its spawn.
-turn = function (inst: Name, thread: ThreadId, rt: u8, root: Mask(thread, .Top), may: Blocking, done: List(Event), host: Host(done))
-    -> Result((rt: u8, root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), left: usize), Exited) {
-    .Ok(value = (rt, left = 0))
-};
-
-// The error of the system as a request gives it.
-failed = function (T: 1 Type, got: Result(T, Error)) -> Result(T, Stopped) {
-    match got {
-        .Ok(value) { .Ok(value) }
-        .Error(reason) { .Error(reason = .Failed(error = reason)) }
-    }
-};
-
-// One leaf, with the blocking call. A read or a write first polls with no
-// bound where the descriptor is a stream, so it waits on the peer with `may`;
-// on a regular file the poll returns at once.
-perform_leaf = function (thread: ThreadId, root: Mask(thread, .Top), may: Blocking, leaf: Leaf, done: List(Event), host: Host(done))
-    -> (root, may, host: Host(append(_, done)), reply: Answer(leaf)) {
-    match leaf {
-        .Read(file, buffer, size, waits = waits, free = free) {
-            system.wait_readable(file, milliseconds = -1, waits = waits);
-            (may = clear) = unblocked(waits = waits, free = free);
-            (result, may = back, fresh = fresh) = system.read_bytes(file, buffer, size, waits = waits, may = clear);
-            reblocked(waits = waits, free = free, may = back);
-            (reply = .Read(result = failed(got = result), fresh = fresh))
-        }
-        .Write(file, buffer, count, waits = waits, free = free) {
-            system.wait_writable(file, milliseconds = -1, waits = waits);
-            (may = clear) = unblocked(waits = waits, free = free);
-            (result, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear);
-            reblocked(waits = waits, free = free, may = back);
-            (reply = .Write(result = failed(got = result)))
-        }
-        .Accept(file) {
-            system.wait_readable(file, milliseconds = -1, waits = .NonBlocking);
-            (result) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .Blocking);
-            (reply = .Accept(result = failed(got = result)))
-        }
-        .Sleep(duration) {
-            (result) = system.sleep(duration);
-            match result {
-                .Ok { (reply = .Sleep(result = .Ok(value = .Unit))) }
-                .Error(reason = .Woken(error)) { (reply = .Sleep(result = .Error(reason = .Failed(error)))) }
-            }
-        }
-        .Notify(ev) {
-            (result, listen = heard) = wait_event(ev);
-            (reply = .Notify(result, listen = heard))
-        }
-        .Pause { (reply = .Pause(result = .Unit)) }
-    }
-};
-
-// Every request at once. A race performs its first leaf and keeps the second.
-pub perform = function (thread: ThreadId, root: Mask(thread, .Top), may: Blocking, want: Request(Kept), done: List(Event), host: Host(done))
-    -> (root, may, host: Host(append(_, done)), reply: Reply(want)) {
-    match want {
-        .One(leaf) {
-            (reply = answer) = perform_leaf(leaf);
-            (reply = .One(answer))
-        }
-        .Any(first, second) {
-            (reply = answer) = perform_leaf(leaf = first);
-            (rest = left) = later(leaf = second);
-            (reply = .Any(raced = .First(reply = answer, rest = left)))
-        }
-        .Resume(rest) {
-            (leaf, same = same) = kept(rest);
-            (reply = answer) = perform_leaf(leaf);
-            match same { .Refl { (reply = .Resume(answer)) } }
-        }
-        .Cancel(rest) {
-            (leaf, same = same) = kept(rest);
-            (reply = answer) = cancelled(leaf);
-            match same { .Refl { (reply = .Cancel(answer)) } }
-        }
-    }
-};
-
-submit = function (inst: Name, thread: ThreadId, rt: u8, root: Mask(thread, .Top), may: Blocking,
-                   want: Request(Kept), done: List(Event), host: Host(done))
-    -> (rt: u8, root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)),
-        made: Result(Reply(want), (n: Nat, ticket: NoTicket(inst, n, want)))) {
-    (reply = answer) = perform(want);
-    (rt, made = .Ok(value = answer))
-};
-
-// No ticket was ever made: a match with no branch on a type with no
-// constructor.
-try_claim = function (inst: Name, n: Nat, want: 0 Request(Kept), thread: ThreadId, rt: u8,
-                      root: Mask(thread, .Top), ticket: NoTicket(inst, n, want), done: List(Event), host: Host(done))
-    -> (rt: u8, root: Mask(thread, .Top), host: Host(append(_, done)), made: Result(Reply(want), NoTicket(inst, n, want))) {
-    match ticket { }
-};
-
-// No ticket is ever made, so no task is ever parked.
-park = function (
+// Steps the root task to its end on its own Host. The state of a task never
+// leaves this thread, so the driver asks nothing of it.
+block_on = function (
     inst: Name,
-    S: Type,
-    T: function (state: 0 S) -> Type,
-    first: 0 S,
-    Asks: 0 function (state: 0 S) -> Option(Request(Kept)),
-    C: Type,
-    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
-    part: Part,
-    at: Ref(u8),
-    right: Right(inst, part),
-    cell: Ref(TaskCell(T, first, C)),
-    current: 0 S,
-    state: Access(cell.state.ref, .Init(current)),
-    filled: Filled(current),
-    slot: Access(cell.result.ref, .Uninit),
-    kids: Kids(cell.children.ref, current),
-    ring: Ring(cell.ended.ref),
-    n: Nat,
-    want: 0 Request(Kept),
-    ticket: NoTicket(inst, n, want),
-    asks: Eq(Asks(current), .Some(value = want)),
-    plain: NoMask(S),
-    moves: Unit,
-    gives: NoMask(T(first)),
-    slots: NoMask(C),
-    holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
-    step: StepOf(T, first, Asks, Kids),
+    thread: ThreadId,
+    F: const Machine,
+    args: 0 F.Args,
+    at: Ref(TaskCell(F, args)),
+    rt: Idle,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    fresh: Fresh(at),
+    send: Unit,
     done: List(Event),
     host: Host(done),
-) -> (right: Right(inst, part), host: Host(append(_, done)), task: Finished(cell, inst, Kids)) {
-    match ticket { }
+) -> Result((rt: Idle, root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
+    .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
+    .Ok(value = (host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
+        driver.drive(at = at.frame.ref, out = at.result.ref, F = F, args = args, state = first, own = tokens, fresh = none, host = child) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (rt, ended = .Ended(shell = sh, header = hd, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran)))
 };
 
-// Every task ends inside its spawn, so this is how each one comes back.
-finish = function (
-    inst: Name,
-    S: Type,
-    T: function (state: 0 S) -> Type,
-    first: 0 S,
-    C: Type,
-    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
-    cell: Ref(TaskCell(T, first, C)),
-    value: 0 T(first),
-    result: Access(cell.result.ref, .Init(value)),
-    state: Access(cell.state.ref, .Uninit),
-    kids: Access(cell.children.ref, .Uninit),
-    ring: Ring(cell.ended.ref),
-) -> (task: Finished(cell, inst, Kids)) {
-    (task = .Finished(value = value))
-};
-
-reap = function (inst: Name, S: Type, T: function (state: 0 S) -> Type, first: 0 S, C: Type,
-                 Kids: function (at: Ref(C), state: 0 S) -> tracked Type, cell: Ref(TaskCell(T, first, C)), thread: ThreadId,
-                 part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Finished(cell, inst, Kids), may: Blocking, done: List(Event), host: Host(done))
-    -> Result(
-        (
-            right: Right(inst, part),
-            root: Mask(thread, .Top),
-            may: Blocking,
-            host: Host(append(_, done)),
-            left: Result(
-                (
-                    value: 0 T(first),
-                    result: Access(cell.result.ref, .Init(value)),
-                    state: Access(cell.state.ref, .Uninit),
-                    kids: Access(cell.children.ref, .Uninit),
-                    ring: Ring(cell.ended.ref),
-                ),
-                Finished(cell, inst, Kids),
-            ),
-        ),
-        Exited,
-    ) {
-    .Finished(value = v) = task;
-    .Ok(value = (left = .Ok(value = (value = v))))
-};
-
-claim = function (inst: Name, S: Type, T: function (state: 0 S) -> Type, first: 0 S, C: Type,
-                  Kids: function (at: Ref(C), state: 0 S) -> tracked Type, cell: Ref(TaskCell(T, first, C)), thread: ThreadId,
-                  part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Finished(cell, inst, Kids),
-                  fired: Fired(cell.ended.ref), may: Blocking, done: List(Event), host: Host(done))
-    -> Result(
-        (
-            right: Right(inst, part),
-            root: Mask(thread, .Top),
-            may: Blocking,
-            host: Host(append(_, done)),
-            value: 0 T(first),
-            result: Access(cell.result.ref, .Init(value)),
-            state: Access(cell.state.ref, .Uninit),
-            kids: Access(cell.children.ref, .Uninit),
-            ring: Ring(cell.ended.ref),
-        ),
-        Exited,
-    ) {
-    .Finished(value = v) = task;
-    .Ok(value = (value = v))
-};
-
-event = function (inst: Name, part: Part, thread: ThreadId, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), heap: Heap)
-    -> (
-        right: Right(inst, part),
-        root: Mask(thread, .Top),
-        heap: Heap,
-        made: Option((ev: Ref(Bell), listen: Listen(ev), ring: Ring(ev), alloc: Alloc(ev))),
-    ) {
-    .Some(value = (at = ev)) = memory.alloc(T = Bell).made else { .None { (made = .None) } };
-    mut ev.deref = .Bell(count = 0, waiter = 0);
-    (listen = ear, ring = bell) = make_event(ev);
-    (made = .Some(value = (ev, listen = ear, ring = bell)))
-};
-
-close_event = function (inst: Name, part: Part, at: Ref(u8), right: Right(inst, part), ev: Ref(Bell), listen: Listen(ev), ring: Ring(ev),
-                        alloc: Alloc(ev), heap: Heap)
-    -> (right: Right(inst, part), heap: Heap) {
-    end_event(ev, listen = listen, ring = ring);
-    memory.free(at = ev);
-};
-
-// `hold` keeps a leaf the task runs on from erased behind a function of
-// `Unit`: a `Kept` is in the program, and a step generic in its driver's
-// `Later` reaches one only through it (lang.md 4.11).
-pub inline: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event, Later = Kept, Moves = function (S) { Unit }, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) });
+pub inline: Driver = .Driver(open, close, block_on, Loop = function (inst, home) { Idle }, Send = function (S) { Unit });
