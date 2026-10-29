@@ -44,17 +44,17 @@ parent = async function (times: Times) -> u64 {
             0
         }
     };
-    (run, v = v, saw = seen, n = n, stake = whole, fact = sealed) =
+    (run, v = v, saw = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
         driver.prepare(fut = naps(times), at = child, F = naps, args = (times), cell = cell);
-    .Spawn(task = spawned) = driver.spawn(at = child, run, v = v, saw = seen, n = n, stake = whole).await;
-    (task) = driver.spawned(at = child, task = spawned);
+    .Spawn(key, held = promised) =
+        driver.spawn(at = child, run, v = v, saw = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+    (task) = driver.spawned(at = child, key, held = promised);
     puts(text = "the parent spawned the task");
-    .Join(result = joined, task = back) = driver.join(bound = driver.no_bound, task = task).await;
-    match joined {
-        .Ok { puts(text = "the parent joined the task"); }
-        .Error { puts(text = "the join gave up"); }
-    };
-    driver.ended(at = child, task = back);
+    // No deadline and no stop reach this join, so it gives what ended
+    // (lang.md 4.11).
+    .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
+    puts(text = "the parent joined the task");
+    driver.ended(at = child, held = back, joined = driver.surely(joined));
     (got) = memory.move_out(at = child.result.ref);
     memory.free(at = child);
     close_heap();
