@@ -368,6 +368,15 @@ fn holds_action<S: Terms>(
                 todo.push((form, depth, under));
                 continue;
             }
+            // A type is an erased position, where a mention runs nothing:
+            // the type of a binder of a function holds no action, though it
+            // names a machine whose step is one (rule 6 of `lang.md` 1.3).
+            Term::Pi(..) | Term::TupleTy(..) => continue,
+            Term::Lam(telescope, body) => {
+                let binders = store.telescope_len(telescope);
+                todo.push((body, depth, under.saturating_add(binders)));
+                continue;
+            }
             _ => {}
         }
         match ending::parts_into(store, signature, node, &mut parts) {
