@@ -157,8 +157,6 @@ struct Core {
 enum Reach {
     /// By a name in scope there.
     Name(Symbol),
-    /// By a name in scope there, bound to a function of `Unit` that gives it.
-    Thunk(Symbol),
     /// By its value, a term under as many binders as its level.
     Value(TermId),
 }
@@ -511,10 +509,6 @@ impl Reaching<'_, '_> {
         };
         match how {
             Reach::Name(sym) => self.named(sym),
-            Reach::Thunk(sym) => {
-                let thunk = self.named(sym)?;
-                self.applied_to_unit(thunk)
-            }
             Reach::Value(value) => self.term(value, level, 0, rec + 1),
         }
     }
@@ -534,15 +528,6 @@ impl Reaching<'_, '_> {
             .checked_sub(level.saturating_add(1))
             .ok_or(ElabError::Core(CoreError::BadId))?;
         Ok(self.ctx.add(Term::Var(Ix(ix)), self.origin))
-    }
-
-    /// `thunk(.Unit)`.
-    fn applied_to_unit(&mut self, thunk: TermId) -> Elab<TermId> {
-        let loc = self.ctx.definition_loc();
-        let (_, ctor) = crate::block::unit_of(self.ctx, loc)?;
-        let unit = self.ctx.add(Term::Ctor(ctor), self.origin);
-        let args = self.ctx.cx_mut().store_mut().add_terms(&[unit]);
-        Ok(self.ctx.add(Term::App(thunk, args), self.origin))
     }
 }
 
@@ -2021,10 +2006,6 @@ enum How {
     Erased,
     /// A fact of numbers, of a type of class `0`, erased by its class.
     Fact,
-    /// Erased, behind a function of `Unit`: a value the request names, which
-    /// the request took, and whose type holds what no state may hold
-    /// (`lang.md` 3.8).
-    Thunk,
 }
 
 /// What a state of the frame keeps, and the request it waits on.
@@ -2159,10 +2140,6 @@ struct Lowering<'g, 'a, 'c, 's> {
     /// The `await` whose child is being stepped, and the name its arguments
     /// are read by there: `a#k` where it starts, `ra#k` where it resumes.
     child_args: Option<(usize, String)>,
-    /// The names bound, where a stop resumes, to what the state keeps of a
-    /// value only the request names: an erased function of `Unit`, read
-    /// applied to `.Unit`.
-    thunks: BTreeSet<Symbol>,
     /// The slot of each `await` on a future, by its number: the number of
     /// the first `await` on the same callee, whose slot every `await` on it
     /// shares (`lang.md` 4.11).
@@ -2279,7 +2256,6 @@ fn build_parts<'s>(
         names: None,
         got: None,
         child_args: None,
-        thunks: BTreeSet::new(),
         slots,
     };
     let defs = lowering.parts(&name_text, &data, body, result)?;
@@ -3310,34 +3286,10 @@ impl Lowering<'_, '_, '_, '_> {
                     });
                 }
                 How::Erased | How::Fact => {
-                    let mut value = self.tree.name_of(user);
-                    if self.thunks.contains(&user) {
-                        let unit = self.tree.ctor("Unit");
-                        let arg = self.tree.arg(None, unit);
-                        value = self.tree.call(value, &[arg]);
-                    }
-                    erased.push(Arg {
-                        name: field_name,
-                        value,
-                    });
-                }
-                // Kept behind a function already where the stop resumed, it
-                // is kept as it is.
-                How::Thunk if self.thunks.contains(&user) => {
                     let value = self.tree.name_of(user);
                     erased.push(Arg {
                         name: field_name,
                         value,
-                    });
-                }
-                How::Thunk => {
-                    let body = self.tree.name_of(user);
-                    let body = self.tree.block(&[], Some(body));
-                    let u = self.tree.pat_named("u");
-                    let thunk = self.tree.lambda(&[(None, u)], body);
-                    erased.push(Arg {
-                        name: field_name,
-                        value: thunk,
                     });
                 }
             }
@@ -3394,7 +3346,7 @@ impl Lowering<'_, '_, '_, '_> {
             } else if let Some(sym) = local.sym
                 && visible(&stop.seen, *level, sym)
             {
-                reach.insert(*level, self.reach_of(sym));
+                reach.insert(*level, Reach::Name(sym));
             }
         }
         let _ = at;
@@ -3429,17 +3381,11 @@ impl Lowering<'_, '_, '_, '_> {
         };
         let mut binders = BTreeMap::new();
         let mut fields = Vec::new();
-        let thunks = std::mem::take(&mut self.thunks);
         for field in &stop.fields {
             let name = match field.user {
                 Some(user) if !renamed.contains(&user) => user,
                 _ => field.field,
             };
-            // A value only the request names is bound to the function the
-            // state keeps it behind, which a type after the stop reads.
-            if field.how == How::Thunk {
-                self.thunks.insert(name);
-            }
             binders.insert(field.level, name);
             fields.push((field.field, self.tree.pat_name(name)));
         }
@@ -3488,7 +3434,6 @@ impl Lowering<'_, '_, '_, '_> {
         };
         let body = self.tree.block(&out, Some(tail));
         self.tree.span = span;
-        self.thunks = thunks;
         Ok((pat, body))
     }
 
@@ -3947,18 +3892,9 @@ impl Lowering<'_, '_, '_, '_> {
             }
         }
         for (level, name) in binders {
-            reach.insert(*level, self.reach_of(*name));
+            reach.insert(*level, Reach::Name(*name));
         }
         Rc::new(reach)
-    }
-
-    /// How a name in scope is read: applied to `.Unit` where it is bound to
-    /// what the state keeps of a value only the request names.
-    fn reach_of(&self, name: Symbol) -> Reach {
-        match self.thunks.contains(&name) {
-            true => Reach::Thunk(name),
-            false => Reach::Name(name),
-        }
     }
 
     /// The state read, opened at the top of each branch of the step. With no
@@ -4525,7 +4461,20 @@ impl Lowering<'_, '_, '_, '_> {
                     ),
                 ));
             }
-            kept.insert(level, How::Thunk);
+            // The state keeps it erased: the request, which may take it, is
+            // rebuilt from the state only in types (`lang.md` 2.5).
+            if local
+                .sym
+                .filter(|sym| visible(&seen, level, *sym))
+                .is_none()
+            {
+                return Err(not_kept(
+                    self.ctx,
+                    node,
+                    "this request names a value with no name, which the state keeps a copy of: bind it to a name".to_string(),
+                ));
+            }
+            kept.insert(level, How::Erased);
         }
         // The facts the checker holds of what is kept: each local whose type
         // is a fact of numbers that names only kept values, so that the code
@@ -4598,13 +4547,6 @@ impl Lowering<'_, '_, '_, '_> {
                 ));
             }
             let user = local.sym.filter(|sym| visible(&seen, *level, *sym));
-            if *how == How::Thunk && user.is_none() {
-                return Err(not_kept(
-                    self.ctx,
-                    node,
-                    "this request names a value with no name, which the state keeps a copy of: bind it to a name".to_string(),
-                ));
-            }
             fields.push(Field {
                 level: *level,
                 field: self.tree.sym(&format!("f#{index}")),
@@ -5028,9 +4970,8 @@ impl PartNames {
 impl Lowering<'_, '_, '_, '_> {
     /// How the locals of the plain function are reached where the fields of
     /// the state after an `await` are bound by their names: each field by its
-    /// name, and a transparent binding by its value. A field held behind a
-    /// function, as `thunk` says.
-    fn field_reach(&mut self, stop: &Stop, thunk: bool) -> Elab<Rc<BTreeMap<u32, Reach>>> {
+    /// name, and a transparent binding by its value.
+    fn field_reach(&mut self, stop: &Stop) -> Elab<Rc<BTreeMap<u32, Reach>>> {
         let mut reach = BTreeMap::new();
         for (level, local) in &stop.seen.locals {
             if let Some(value) = local.value {
@@ -5038,11 +4979,7 @@ impl Lowering<'_, '_, '_, '_> {
             }
         }
         for field in &stop.fields {
-            let how = match field.how {
-                How::Thunk if thunk => Reach::Thunk(field.field),
-                _ => Reach::Name(field.field),
-            };
-            reach.insert(field.level, how);
+            reach.insert(field.level, Reach::Name(field.field));
         }
         Ok(Rc::new(reach))
     }
@@ -5087,7 +5024,7 @@ impl Lowering<'_, '_, '_, '_> {
                 ctors.push((name, Vec::new()));
                 continue;
             };
-            let reach = self.field_reach(stop, true)?;
+            let reach = self.field_reach(stop)?;
             let mut fields = Vec::with_capacity(stop.fields.len());
             for field in &stop.fields {
                 let ty = self.core_of(field.ty, field.level, reach.clone());
@@ -5102,17 +5039,6 @@ impl Lowering<'_, '_, '_, '_> {
                         self.tree.marked(Mark::Zero, ty)
                     }
                     How::Erased | How::Fact => ty,
-                    How::Thunk => {
-                        let unit = self.tree.name("Unit");
-                        let u = self.tree.binder("u", unit);
-                        let thunk = self.tree.function(&[u], Some(ty), None);
-                        // A function whose result is of class `0` is erased
-                        // with no mark (`lang.md` 1.2).
-                        match self.zero_field(stop, field) {
-                            true => thunk,
-                            false => self.tree.marked(Mark::Zero, thunk),
-                        }
-                    }
                 };
                 fields.push(self.tree.binder_of(field.field, ty));
             }
@@ -5170,17 +5096,14 @@ impl Lowering<'_, '_, '_, '_> {
     }
 
     /// Of each parameter, the field of the frame that keeps it at this
-    /// stop, if the state keeps it as a value: one only a request names is
-    /// kept behind a function, erased, which no equation of values holds.
+    /// stop, if the state keeps it.
     fn param_fields(&self, stop: &Stop) -> Vec<Option<Symbol>> {
         self.param_levels
             .iter()
             .map(|level| {
                 stop.fields
                     .iter()
-                    .find(|field| {
-                        field.level == *level && field.user.is_some() && field.how != How::Thunk
-                    })
+                    .find(|field| field.level == *level && field.user.is_some())
                     .map(|field| field.field)
             })
             .collect()
@@ -5543,7 +5466,7 @@ impl Lowering<'_, '_, '_, '_> {
                 let pat =
                     self.tree
                         .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
-                let reach = self.field_reach(&stop, true)?;
+                let reach = self.field_reach(&stop)?;
                 let asks = self.child_asks(machine, &reach, at);
                 branches.push((pat, self.tree.block(&[], Some(asks))));
                 continue;
@@ -5551,7 +5474,7 @@ impl Lowering<'_, '_, '_, '_> {
             let pat = self
                 .tree
                 .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
-            let reach = self.field_reach(&stop, true)?;
+            let reach = self.field_reach(&stop)?;
             let want = self.core_of(stop.want, stop.want_level, reach);
             let some = self.tree.ctor("Some");
             let arg = self.tree.arg(Some("value"), want);
@@ -6049,7 +5972,7 @@ impl Lowering<'_, '_, '_, '_> {
             if self.slot_of(*at) != *at {
                 continue;
             }
-            let reach = self.field_reach(stop, false)?;
+            let reach = self.field_reach(stop)?;
             let f = self.core_of(machine.0, machine.1, reach);
             let slot = self.tree.path(&["std", "driver", "Slot"]);
             let arg = self.tree.arg(Some("F"), f);
@@ -6134,7 +6057,7 @@ impl Lowering<'_, '_, '_, '_> {
             let pat = self
                 .tree
                 .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
-            let reach = self.field_reach(&stop, true)?;
+            let reach = self.field_reach(&stop)?;
             let held = self.slot_tokens(machine, &reach, at, &slots);
             branches.push((pat, self.tree.block(&[], Some(held))));
         }
