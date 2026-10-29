@@ -944,22 +944,31 @@ pub spawn = function (
     )
 };
 
-// Asks for a task's end, within `bound`: a `.Join` request, whose reply
-// gives the Task back, `.Join(result, task)`, with `.Ok` once the task has
-// ended, or why it gave up waiting. `ended` then takes the cell apart.
-pub join = function (F: 0 Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), task: Task(at), bound: Bound, capturable: Capturable(F.Args))
-    -> (want: Request, same: Eq(want, .Request(op = .Join(Done = done_of(at, capturable), task = task), bound))) {
-    (want = .Request(op = .Join(Done = done_of(at, capturable), task = task), bound), same = .Refl)
+// The task a `.Spawn` reply gave, at the cell it runs in. The reply types it
+// at its own `Done`, which only the equation of the reply's index says is the
+// one of the cell; a state keeps what the code before an `await` knew of the
+// values it keeps, not that equation, so a task kept across an `await` is
+// kept at this type (lang.md 2.5, 3.4).
+pub spawned = tracked function (F: 0 Machine, args: 0 F.Args, at: 0 Ref(TaskCell(F, args)), task: Task(at)) -> (task: Task(at)) {
+    (task)
 };
 
+// Asks for a task's end, within `bound`: a `.Join` request, whose reply
+// gives the task back, `.Join(result, task)`, with `.Ok` once the task has
+// ended, or why it gave up waiting. `ended` then takes the cell apart. It
+// takes the task at the `Done` of the reply that gave it, so what a state
+// keeps of the task is the request's as it is.
+pub join = function (Done: function (m: Name, w: View) -> 0 Type, task: Joinable(Done), bound: Bound)
+    -> (want: Request, same: Eq(want, .Request(op = .Join(Done = Done, task = task), bound))) {
+    (want = .Request(op = .Join(Done = Done, task = task), bound), same = .Refl)
+};
 // Stops a task: a `.Cancel` request, whose reply gives the Task back. The
 // task's request in flight, or its next one, ends `.Cancelled` unless it is
 // shielded; the task unwinds by its own code and ends, and is joined.
-pub cancel = function (F: 0 Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), task: Task(at), capturable: Capturable(F.Args))
-    -> (want: Request, same: Eq(want, .Request(op = .Cancel(Done = done_of(at, capturable), task = task), bound = no_bound))) {
-    (want = .Request(op = .Cancel(Done = done_of(at, capturable), task = task), bound = no_bound), same = .Refl)
+pub cancel = function (Done: function (m: Name, w: View) -> 0 Type, task: Joinable(Done))
+    -> (want: Request, same: Eq(want, .Request(op = .Cancel(Done = Done, task = task), bound = no_bound))) {
+    (want = .Request(op = .Cancel(Done = Done, task = task), bound = no_bound), same = .Refl)
 };
-
 // The cell of a task that a join answered: its result, its state and slots
 // gone, and `.Joined(did)` in this Host, with what the task did. The result
 // stays in the cell, where the caller, who knows F, reads it (lang.md 4.11).
