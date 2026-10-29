@@ -838,8 +838,8 @@ pub Promised = tracked type (Done: function (m: Name, w: View) -> 0 Type, head: 
 // program holds. A request carries the two words and the tokens apart: a
 // field of a request whose type took `Done` would have no layout, since the
 // request binds `Done` (lang.md section 5).
-pub Pending = type (Done: function (m: Name, w: View) -> 0 Type, head: Ref(Header)) {
-    pub Pending(place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
+pub Child = type (Done: function (m: Name, w: View) -> 0 Type, head: Ref(Header)) {
+    pub Child(place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
 };
 
 // The header's `link` and `flags` words, empty: what a spawn hands its driver
@@ -1507,7 +1507,7 @@ pub done_of = function (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), 
 // names the cell's address, so the cell does not move from the spawn to the
 // join.
 pub Task = function (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), capturable: Capturable(F.Args)) -> Type {
-    Pending(done_of(at, capturable), at.header.ref)
+    Child(done_of(at, capturable), at.header.ref)
 };
 
 // The cell back from its bytes: the address of a cell seen as its bytes and
@@ -2246,7 +2246,7 @@ pub spawned = function (
     key: u64,
     held: Promised(done_of(at, capturable), at.header.ref),
 ) -> (task: Task(at, capturable)) {
-    (task = .Pending(place = at.header.ref, key, here = .Refl, held = held))
+    (task = .Child(place = at.header.ref, key, here = .Refl, held = held))
 };
 
 // Asks for a task's end, within `bound`: a `.Join` request, whose reply
@@ -2254,18 +2254,18 @@ pub spawned = function (
 // asks once the task has ended, or why it gave up waiting. It takes the task
 // at the `Done` of the reply that gave it, so what a state keeps of the task
 // is the request's as it is.
-pub join = function (Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), task: Pending(Done, head), bound: Bound)
+pub join = function (Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), task: Child(Done, head), bound: Bound)
     -> (want: Request, same: Eq(want, .Request(op = .Join(place = task.place, key = task.key, Done = Done, head = head, here = task.here, held = task.held), bound))) {
-    .Pending(place, key, here = here, held = held) = task;
+    .Child(place, key, here = here, held = held) = task;
     (want = .Request(op = .Join(place, key, Done = Done, head = head, here = here, held = held), bound), same = .Refl)
 };
 
 // Stops a task: a `.Cancel` request, whose reply gives the Task back. The
 // task's request in flight, or its next one, ends `.Cancelled` unless it is
 // shielded; the task unwinds by its own code and ends, and is joined.
-pub cancel = function (Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), task: Pending(Done, head))
+pub cancel = function (Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), task: Child(Done, head))
     -> (want: Request, same: Eq(want, .Request(op = .Cancel(place = task.place, key = task.key, Done = Done, head = head, here = task.here, held = task.held), bound = no_bound))) {
-    .Pending(place, key, here = here, held = held) = task;
+    .Child(place, key, here = here, held = held) = task;
     (want = .Request(op = .Cancel(place, key, Done = Done, head = head, here = here, held = held), bound = no_bound), same = .Refl)
 };
 
