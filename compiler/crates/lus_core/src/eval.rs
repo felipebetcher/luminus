@@ -346,6 +346,9 @@ pub struct Cx {
     /// The name not written while its own definition is: a definition is
     /// written over the names before it, never with itself.
     hidden: Cell<Option<Lvl>>,
+    /// How many runs of [`Cx::without_names`] are open. While one is, no
+    /// value is written as a name.
+    names_off: Cell<u32>,
     /// How many glued values were unfolded. It is a count and not a borrow, so
     /// a `Content` keeps `eval` on a shared reference.
     forces: Cell<u64>,
@@ -410,6 +413,7 @@ impl Cx {
             names: Names::default(),
             names_on: Cell::new(0),
             hidden: Cell::new(None),
+            names_off: Cell::new(0),
             forces: Cell::new(0),
             def_reads: Cell::new(0),
             def_asks: Cell::new(0),
@@ -699,6 +703,25 @@ impl Cx {
         self.hidden.replace(level)
     }
 
+    /// Runs `body` with every value written out, never as a name: an error
+    /// shows what the source wrote, and a name is the checker's own
+    /// (`lang.md` 4.2).
+    ///
+    /// # Cost
+    ///
+    /// That of `body`. A value a name stood for is written whole, as long as
+    /// it is.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::error`, where an error writes a value.
+    pub fn without_names<T>(&mut self, body: impl FnOnce(&mut Cx) -> T) -> T {
+        self.names_off.set(self.names_off.get().saturating_add(1));
+        let made = body(self);
+        self.names_off.set(self.names_off.get().saturating_sub(1));
+        made
+    }
+
     /// Whether a variable is a name.
     pub fn is_name(&self, level: Lvl) -> bool {
         self.name_of(level).is_some()
@@ -714,7 +737,8 @@ impl Cx {
     ///
     /// # Invariants
     ///
-    /// `None` for the name [`Cx::hide_name`] hides.
+    /// `None` for the name [`Cx::hide_name`] hides, and for every name
+    /// inside [`Cx::without_names`].
     ///
     /// # Called by
     ///
@@ -722,6 +746,9 @@ impl Cx {
     /// `lus_elab::unify::rename::rename`, `lus_elab::unify::spine_variable`,
     /// `lus_elab::indices::name_the_indices`.
     pub fn named(&self, value: &Value) -> Option<Lvl> {
+        if self.names_off.get() > 0 {
+            return None;
+        }
         let identity = value.identity()?;
         let level = *self.names.by_identity.get(&identity)?;
         if self.hidden.get() == Some(level) {

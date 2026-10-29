@@ -411,14 +411,17 @@ impl Ctx<'_> {
     }
 
     /// A value as a term, forced as far as a glued call and quoted with every
-    /// call kept as it was written, under `scope`.
+    /// call kept as it was written, under `scope`. A value the checker named
+    /// is written out, since the source never wrote the name.
     fn written_term(&mut self, value: &Value, scope: &[Name]) -> Option<TermId> {
         let depth = Lvl(u32::try_from(scope.len()).unwrap_or(u32::MAX));
         let forced = match force_at_with(self.cx(), value.clone(), 0, Unfolding::No) {
             Ok(forced) => forced,
             Err(_) => value.clone(),
         };
-        quote(self.cx_mut(), depth, &forced, QuoteMode::Folded).ok()
+        self.cx_mut()
+            .without_names(|cx| quote(cx, depth, &forced, QuoteMode::Folded))
+            .ok()
     }
 
     /// The two sides of an equation, as the two texts an error shows.
