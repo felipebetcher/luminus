@@ -1892,8 +1892,10 @@ T, token: P)`.
   after it reads by name, the tokens nothing used yet, and what the request
   names. It keeps, erased, every fact the checker holds of what it keeps:
   each hypothesis whose type is a fact of numbers (section 3.1) that names
-  only kept values, and the definition of each kept local bound to a value,
-  as an equation, but for a parameter whose type names a key, whose layout
+  only kept values, or an equation of two addresses that does, as `index`
+  gives of the address of a cell (section 3.2), and the definition of each
+  kept local bound to a value, as an equation, but for a parameter whose
+  type names a key, whose layout
   is known only at each instance, as an array's is (section 3.1). A stop
   decides each fact again where it stands (section 3.1, "When"), and the code after it reads them as hypotheses. What the
   driver gives a step, its `Host`, the trace `done` the `Host` is at, its
@@ -2854,7 +2856,10 @@ backend holds it where it wants. A local whose `.ref` is taken anywhere in its
 scope, or whose type holds an `Array` that is not behind a `Ref` nor in a field
 written `0` or `tracked`, is a **local with an address**:
 
-- It is a cell, and it lives in the frame from its binding. Its whole access is
+- It is a cell, and it lives in the frame from its binding. In an async
+  body, a local whose scope holds an `await` lives in the frame of the task,
+  not in the frame of a step: its address is the same at every step, and no
+  stop copies it (section 4.11). Its whole access is
   in scope from there, with no name. So is its **frame mark**, a token of the
   built-in type `Frame(at)`, with `at` the address of the cell. The end of the
   cell takes it, once, and nothing else does: no declaration gives a frame mark
@@ -10441,13 +10446,35 @@ The state's access comes with the fact that the state is full,
 `Filled(state)`: `start` gives it with the first state, the step gives it
 with the next at each `.Wait`, and the driver keeps it with the task in
 `Own`. The step writes the state whole, a value in hand, so the checker
-decides it there (section 3.1), and a read of an array in a state after an
-`await` reads cells known full. A local with an address lives across an
-`await` by value: the state keeps what its cell holds, and the step gives
-it a cell again where it binds it (section 2.10). So a cell that must not
-move while a task runs, the `TaskCell` of a task it spawns or a
-`GroupCell`, is not a local of an async body that awaits: it comes from
-the arguments, from static memory or from the heap.
+decides it there (section 3.1).
+
+**A cell in the frame.** A local with an address whose scope holds an
+`await`, bound by `x = e;`, and the cell of an `alloca` whose scope holds
+one, live in the frame, not in the state (section 2.10). `Slots` holds one
+cell for each, beside the slots of the children, at one offset in every
+state, and the step reads and writes the local there, as the body does. A
+stop writes no byte of it. The state keeps what the cell holds erased,
+with `Filled` of it, and `SlotAccess` at that state holds the access to
+the cell at that content, and the facts the stop keeps that name the
+address of a cell: a state is over the arguments and names no frame. A
+cell whose access the stop does not hold, as one given to a task it
+spawned, is not among the tokens of `SlotAccess`, and a cell that holds
+nothing is there empty. So a read of an array in a state after an `await`
+reads cells known full, and touches only what it reads. The type of a
+cell in the frame names the arguments and the keys only; a parameter the
+state keeps is read there as the argument it is equal to. Any other local
+with an address, one whose type names another value of the body or one a
+pattern or a loop binds, lives across an `await` by value: the state keeps
+what its cell holds, and the step gives it a cell again where it binds
+it.
+
+A frame does not move: the cell of a task, a `TaskCell`, does not move from
+the spawn to the join, and a child's slot does not move while the child
+runs. So the address of a cell in the frame is the same at every step, and
+a cell that must not move while a task runs, the `TaskCell` of a task it
+spawns or a `GroupCell`, may be a cell of the frame: an `alloca` of one
+cell whose scope holds the join (section 4.2). Its `Task` is used once and
+joined before the scope ends, so the cell outlives the task.
 
 **Slots.** A frame holds one slot for each machine its body awaits, not one
 for each `.await`: awaits run one after another, and a child ends and
@@ -10654,11 +10681,12 @@ bytes, and a function that runs it:
   back. A timeout of a task is a join with a deadline, then `cancel`, then a
   join at `forever`, which gives back what the child held.
 
-An async body allocates its child's cell from a `Heap` it opens from its
-`Host`, as any body does (section 4.2). A request carries the header's
-address, the `key` and `Promised` apart, not a `Child`: a field of a
-request whose type applies a family the same constructor binds has no
-layout (LUS6002).
+An async body gives its child a cell of its frame, an `alloca` whose scope
+holds the join (above), or a cell from a `Heap` it opens from its `Host`, as
+any body does (section 4.2). The driver sees the address of the cell either
+way. A request carries the header's address, the `key` and `Promised`
+apart, not a `Child`: a field of a request whose type applies a family the
+same constructor binds has no layout (LUS6002).
 
 **The end of a spawned task.** A spawn is answered while the child may
 run, so what the parent holds is a promise of the task's end, not the
