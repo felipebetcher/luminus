@@ -3444,6 +3444,19 @@ impl Lowering<'_, '_, '_, '_> {
                     )),
                 }
             }
+            // A `match` with no `await` whose branches start a loop written
+            // again: each `self` there hands on `from#`, so each branch is
+            // lowered as a tail, as one with an `await` is.
+            Some(Val::Source(id))
+                if rest.iter().any(|frame| frame.looped.is_some())
+                    && let Expr::Match {
+                        scrutinee,
+                        branches,
+                    } = *self.tree.src.expr(id)
+                    && calls_a_loop(self.tree.src, id) =>
+            {
+                self.cut_match(scrutinee, branches, rest)
+            }
             _ => self.flow(tail, rest, out),
         }
     }
@@ -3565,9 +3578,6 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(self.tree.matching(scrutinee, &cut))
     }
 
-    /// The frame of the loop a call in tail position starts again, and its
-    /// arguments: `self(...)` is the innermost loop's, and the label of a
-    /// loop is that loop's (`lang.md` 2.14).
     /// Whether the local a `self` names by `sym` is erased or a token where
     /// the `await`s of the body saw it, and never a value that runs.
     fn not_run(&self, sym: Symbol) -> bool {
@@ -3583,6 +3593,9 @@ impl Lowering<'_, '_, '_, '_> {
         found
     }
 
+    /// The frame of the loop a call in tail position starts again, and its
+    /// arguments: `self(...)` is the innermost loop's, and the label of a
+    /// loop is that loop's (`lang.md` 2.14).
     fn loop_called(&self, call: ExprId, rest: &[Frame]) -> Option<(usize, Range<Arg>)> {
         let Expr::Call { head, args } = *self.tree.src.expr(call) else {
             return None;
@@ -3775,6 +3788,27 @@ fn first_await(src: &Ast, node: lus_syntax::ast::NodeId) -> Option<ExprId> {
         todo.extend(kids);
     }
     None
+}
+
+/// Whether a node calls `self` of the loop around it: a function or a loop
+/// written inside has `self`s of its own.
+fn calls_a_loop(src: &Ast, node: ExprId) -> bool {
+    let mut todo = vec![lus_syntax::ast::NodeId::Expr(node)];
+    while let Some(node) = todo.pop() {
+        if let lus_syntax::ast::NodeId::Expr(id) = node
+            && let Expr::Call { head, .. } = *src.expr(id)
+            && matches!(src.expr(head), Expr::SelfFn)
+        {
+            return true;
+        }
+        if let lus_syntax::ast::NodeId::Expr(id) = node
+            && matches!(src.expr(id), Expr::Function(_) | Expr::Loop(_))
+        {
+            continue;
+        }
+        todo.extend(src.children(node));
+    }
+    false
 }
 
 /// How a statement holds an `await`.

@@ -212,8 +212,12 @@ fn recursive_ctor(ctx: &Ctx, id: CtorId) -> Elab<bool> {
         env = env.push(Value::var(Lvl(at)));
     }
     for field in &fields {
-        let ty = ctx.eval_in(&env, field.ty)?;
-        if matches!(ctx.force(&ty)?, Value::TypeCon(found, _) if found == own) {
+        // A field typed by what the parameters alone do not fix, an index
+        // the constructor's type names, is no field of the type itself.
+        let Ok(ty) = ctx.eval_in(&env, field.ty) else {
+            continue;
+        };
+        if matches!(ctx.force(&ty), Ok(Value::TypeCon(found, _)) if found == own) {
             return Ok(true);
         }
         env = env.push(Value::var(Lvl(env.len())));
