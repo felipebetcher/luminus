@@ -21,7 +21,7 @@ in_a_start_value = async function (until: Instant) -> u64 {
 };
 
 leaf = async function () -> u64 {
-    .One(answer = .Sleep(result = slept)) = .One(leaf = .Sleep(duration = short)).await;
+    .Sleep(result = slept) = driver.sleep_until(until = 0).await;
     4
 };
 
