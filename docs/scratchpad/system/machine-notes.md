@@ -28,14 +28,21 @@ not done, not decided, or found and not fixed.
 
 ## Found, not fixed
 
-- **A copied parameter whose type names another.** What is held keeps
-  each parameter equal to its argument. For `(n: u64, v: Vec(n))` the
-  equation of `v` is cast along the equation of `n`, and the step's stop
-  writes another cast: a match on a proof converts to no other proof
-  (3.4), so the stop fails as `a_task_holds_an_open_file` did. A value used
-  once or a token keeps no equation, which is why that fixture passes; a
-  copied value still does. One equation of the whole tuple of the
-  parameters, `Eq((p = p, ...), args#)`, would need no cast.
+- **An access as an argument.** A task's arguments must be objective
+  (`Objective(Args)`, 2.5, 3.8), and an `Access` is not: `(at: Ref(T),
+  access: Access(at, cells))` as parameters is LUS3007, "the content holds
+  `memory.Access(values, items)`, in the field `read`: put it under `At`".
+  `At` asks a view (`std/atomic.lus`), which only the thread drivers give.
+  So a task cannot be lent a buffer on `inline`; it can take its address
+  and its length (`a_task_reads_an_array_with_its_length`).
+- **An array as an argument** is LUS2044 at the first `await`, read before
+  it or after: "a token held in a field of a value with no name lives
+  across this `await`". The array is a place, and the access to that place
+  is not kept.
+- **A token's value is not kept.** The equation of the parameters to the
+  arguments leaves tokens out: a token in scope is placed and given back
+  under a new name. A type of a kept parameter that names a token
+  parameter would fail.
 - **The meet defect** (with #522): a block with an exit, where the tail path
   calls a function that gives a token back and the exit does not, is
   LUS4023, though 2.6 asks the exit for a token of that type. It also stops
