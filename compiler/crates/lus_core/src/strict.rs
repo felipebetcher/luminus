@@ -11,11 +11,13 @@
 //!
 //! **What is erased is not run and not carried.** An argument, a binding or
 //! a hypothesis whose binder is erased is not evaluated at all: its variable
-//! holds the term and the variables it stands under, and the lazy evaluator
-//! makes its value only when a type, a class or the value written back reads
-//! it. So the erased `fuel.below(_)` of a loop costs one small cell a turn,
-//! whatever the number of turns, and running it could only get stuck where
-//! the program does not. When the lazy evaluator makes a value, it is given
+//! holds the term and the variables of the run the term names, and the lazy
+//! evaluator makes its value only when a type, a class or the value written
+//! back reads it. So the erased `fuel.below(_)` of a loop costs one small
+//! cell a turn and keeps of its turn only what it names, and running it
+//! could only get stuck where the program does not. The fuel of a turn names
+//! the fuel of the turn before, as its proof does, so those cells are kept
+//! for as long as the loop runs. When the lazy evaluator makes a value, it is given
 //! the variables the term names and nothing else, so a value it makes holds
 //! no erased chain it does not need. A type is read for its class by its
 //! head first, as it is written, so that a class never runs a call that a
@@ -38,7 +40,7 @@
 //! is named: a runtime variable, an `extern` with no equation, a definition
 //! that may not end, a function that needs a cell.
 
-use std::cell::OnceCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::rc::Rc;
 
@@ -273,23 +275,69 @@ enum Make {
     Field(u32, Name),
 }
 
-/// An erased part, kept as the term and the variables it stands under. Its
-/// value is made by the lazy evaluator the first time it is read, and kept.
+/// An erased part, kept as the term and what it stands under. Its value is
+/// made by the lazy evaluator the first time it is read, and kept.
+///
+/// It keeps the variables of the run its term names and no other: a part
+/// delayed in one turn of a loop, the fuel of the next turn among them,
+/// holds the few values it reads and not every variable of its turn, so
+/// what a long run keeps of its past turns is the parts that read one
+/// another and nothing beside them.
+///
+/// Once made, the part lets its variables go: the value holds what it needs
+/// of them.
+///
+/// # Invariants
+///
+/// The term stands under `base` and then `bound` variables of the run;
+/// until the part is made, `named` holds the slot of each of those the term
+/// names, by its index where the term stands, in increasing order, and it is
+/// empty after. A variable of the run not in `named` is not read when the
+/// part is made.
 struct Delayed {
-    vars: Vars,
+    base: Env,
+    bound: u32,
+    named: RefCell<Vec<(u32, Slot)>>,
     term: TermId,
     make: Make,
     made: OnceCell<Value>,
 }
 
 impl Delayed {
-    fn slot(vars: &Vars, term: TermId, make: Make) -> Slot {
-        Slot::Delayed(Rc::new(Delayed {
-            vars: vars.clone(),
-            term,
-            make,
-            made: OnceCell::new(),
-        }))
+    /// How many binders the term stands under.
+    fn depth(&self) -> Lvl {
+        Lvl(self.base.len().saturating_add(self.bound))
+    }
+
+    /// The slot of the variable of the run at `ix`, when the term names it.
+    fn named(&self, ix: u32) -> Option<Slot> {
+        let named = self.named.borrow();
+        let at = named.binary_search_by_key(&ix, |(at, _)| *at).ok()?;
+        named.get(at).map(|(_, slot)| slot.clone())
+    }
+}
+
+// A delayed part may name one made in the turn before it, and so on as far
+// back as the loop has run, so the chain is let go one part at a time rather
+// than by a recursion as deep as the chain.
+impl Drop for Delayed {
+    fn drop(&mut self) {
+        let mut stack: Vec<Rc<Delayed>> = Vec::new();
+        take_delayed(self.named.get_mut(), &mut stack);
+        while let Some(delayed) = stack.pop() {
+            if let Ok(mut delayed) = Rc::try_unwrap(delayed) {
+                take_delayed(delayed.named.get_mut(), &mut stack);
+            }
+        }
+    }
+}
+
+/// Moves the delayed parts among `named` onto `stack`.
+fn take_delayed(named: &mut Vec<(u32, Slot)>, stack: &mut Vec<Rc<Delayed>>) {
+    for (_, slot) in named.drain(..) {
+        if let Slot::Delayed(delayed) = slot {
+            stack.push(delayed);
+        }
     }
 }
 
@@ -367,42 +415,17 @@ impl Vars {
     }
 }
 
-// A chain of delayed parts is as long as the loop that made it, so it is let
-// go one node at a time rather than by a recursion as deep as the chain.
+// A list of variables is as long as the body that bound them, so it is let
+// go one node at a time rather than by a recursion as deep as the list.
 impl Drop for VarNode {
     fn drop(&mut self) {
-        // The rest of a list is followed in place; only the variables of a
-        // delayed part that goes with it wait on a stack, which a list with
-        // no delayed part never allocates.
-        let mut stack = Vec::new();
-        let mut next = self.unlink(&mut stack);
-        loop {
-            let node = match next.take() {
-                Some(node) => node,
-                None => match stack.pop() {
-                    Some(node) => node,
-                    None => return,
-                },
-            };
-            if let Ok(mut node) = Rc::try_unwrap(node) {
-                next = node.unlink(&mut stack);
+        let mut next = self.rest.take();
+        while let Some(node) = next {
+            match Rc::try_unwrap(node) {
+                Ok(mut node) => next = node.rest.take(),
+                Err(_) => return,
             }
         }
-    }
-}
-
-impl VarNode {
-    /// Takes what this node holds of other nodes: the rest of its list, which
-    /// it gives back, and the variables of its delayed part, which go onto
-    /// `stack`.
-    fn unlink(&mut self, stack: &mut Vec<Rc<VarNode>>) -> Option<Rc<VarNode>> {
-        if let Slot::Delayed(delayed) = &mut self.slot
-            && let Some(delayed) = Rc::get_mut(delayed)
-            && let Some(top) = delayed.vars.top.take()
-        {
-            stack.push(top);
-        }
-        self.rest.take()
     }
 }
 
@@ -528,6 +551,39 @@ impl<'c, 's> Run<'c, 's> {
         Ok(vars.base.extend(values.into_iter().rev()))
     }
 
+    /// An erased part of `term` read in `vars`, made only when something
+    /// reads it. It keeps the variables of the run the term names.
+    ///
+    /// # Cost
+    ///
+    /// One lookup of the variables the term names, kept for the run, and a
+    /// walk of the variables of the run down to the outermost of them.
+    fn delay(&mut self, vars: &Vars, term: TermId, make: Make) -> Result<Slot, Stop> {
+        let bound = vars.bound();
+        let free = self.free(term, vars.depth())?;
+        let mut named = Vec::new();
+        let mut node = vars.top.as_deref();
+        let mut ix = 0u32;
+        for &wanted in free.iter().take_while(|&&at| at < bound) {
+            while let Some(here) = node {
+                if ix == wanted {
+                    named.push((ix, here.slot.clone()));
+                    break;
+                }
+                ix = ix.saturating_add(1);
+                node = here.rest.as_deref();
+            }
+        }
+        Ok(Slot::Delayed(Rc::new(Delayed {
+            base: vars.base.clone(),
+            bound,
+            named: RefCell::new(named),
+            term,
+            make,
+            made: OnceCell::new(),
+        })))
+    }
+
     /// The value of a delayed part, made now if nothing made it before. What
     /// it names that is delayed too is made first, oldest first, with a list
     /// of its own: a chain of them is as long as a loop.
@@ -541,19 +597,19 @@ impl<'c, 's> Run<'c, 's> {
                 todo.pop();
                 continue;
             }
-            let free = self.free(next.term, next.vars.depth())?;
+            let free = self.free(next.term, next.depth())?;
             let before = todo.len();
             for &ix in free.iter() {
-                if let Some(Held::Delayed(earlier)) = next.vars.get(ix)
+                if let Some(Slot::Delayed(earlier)) = next.named(ix)
                     && earlier.made.get().is_none()
                 {
-                    todo.push(Rc::clone(earlier));
+                    todo.push(earlier);
                 }
             }
             if todo.len() > before {
                 continue;
             }
-            let env = self.env_with(&next.vars, &free)?;
+            let env = self.env_of(&next)?;
             let value = eval::eval(self.cx, &env, next.term)?;
             let value = match next.make {
                 Make::Value => value,
@@ -562,9 +618,31 @@ impl<'c, 's> Run<'c, 's> {
             };
             // Nothing set it in between: this is the only place that sets it.
             let _ = next.made.set(value);
+            // The value holds what it needs of what the part named.
+            next.named.borrow_mut().clear();
             todo.pop();
         }
         Ok(delayed.made.get().cloned().ok_or(CoreError::Malformed)?)
+    }
+
+    /// The environment the lazy evaluator reads the term of a delayed part
+    /// in: its base, and the value of every variable of the run the term
+    /// names, made already.
+    fn env_of(&mut self, delayed: &Delayed) -> Result<Env, Stop> {
+        let named = delayed.named.borrow().clone();
+        // The term stands under the variables of the run, named or not, so
+        // each has its place, even where the term reads only the base.
+        let mut values = vec![unread(); delayed.bound as usize];
+        for (ix, slot) in named {
+            let value = match slot {
+                Slot::Ready(value) => value,
+                Slot::Delayed(earlier) => self.made(&earlier)?,
+            };
+            if let Some(place) = values.get_mut(ix as usize) {
+                *place = value;
+            }
+        }
+        Ok(delayed.base.extend(values.into_iter().rev()))
     }
 
     /// The value of every slot, a delayed one made now: what a constructor,
@@ -942,7 +1020,7 @@ impl<'c, 's> Run<'c, 's> {
                         if let Some(stuck) = self.never_ends(data.value)? {
                             return Err(Stop::Stuck(stuck));
                         }
-                        Delayed::slot(&vars, data.value, Make::Value)
+                        self.delay(&vars, data.value, Make::Value)?
                     } else {
                         let value = self.eval(&vars, data.value)?;
                         Slot::Ready(self.whnf(value)?)
@@ -1177,7 +1255,7 @@ impl<'c, 's> Run<'c, 's> {
                 let value = self.eval(vars, term)?;
                 Slot::Ready(self.whnf(value)?)
             } else if delay {
-                Delayed::slot(vars, term, Make::Value)
+                self.delay(vars, term, Make::Value)?
             } else {
                 Slot::Ready(self.lazy(vars, term)?)
             };
@@ -1575,7 +1653,7 @@ impl<'c, 's> Run<'c, 's> {
                     .ok_or(CoreError::BadId)?
                     .to_vec();
                 for hypothesis in hypotheses {
-                    let proof = Delayed::slot(&body_vars, hypothesis.ty, Make::Refl);
+                    let proof = self.delay(&body_vars, hypothesis.ty, Make::Refl)?;
                     body_vars = body_vars.push(proof);
                 }
                 (body_vars, branch.body)
@@ -1632,7 +1710,7 @@ impl<'c, 's> Run<'c, 's> {
                 let mut body_vars = vars.clone();
                 for (at, field) in fields.iter().enumerate() {
                     let at = u32::try_from(at).map_err(|_| CoreError::Malformed)?;
-                    let slot = Delayed::slot(vars, data.scrutinee, Make::Field(at, field.name));
+                    let slot = self.delay(vars, data.scrutinee, Make::Field(at, field.name))?;
                     body_vars = body_vars.push(slot);
                 }
                 let hypotheses = self
@@ -1642,7 +1720,7 @@ impl<'c, 's> Run<'c, 's> {
                     .ok_or(CoreError::BadId)?
                     .to_vec();
                 for hypothesis in hypotheses {
-                    let proof = Delayed::slot(&body_vars, hypothesis.ty, Make::Refl);
+                    let proof = self.delay(&body_vars, hypothesis.ty, Make::Refl)?;
                     body_vars = body_vars.push(proof);
                 }
                 (body_vars, branch.body)
