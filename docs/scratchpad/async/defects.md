@@ -305,12 +305,14 @@ A fourth, LUS9003 when the step of an async function asks a single slot empty at
 
 # Checker defects found by io.lus
 
-The same command checks each program. Three are fixed, each with a
+The same command checks each program. Seven are fixed, each with a
 program of `compiler/tests/build`; the rest are open.
 
 ## 7. An access to an erased array among the arguments of an async function runs the checker out of memory
 
-Open; a session of its own has it. An async function whose arguments hold
+Fixed in `54e7be65` (a length hole owed twice in the step), merged at
+`0fecf2f1`: the program below checks in 1.6 s and 55 MB. `io.lus` takes
+its buffer as `cells: 0 Array(u8, nat(size))` again. An async function whose arguments hold
 `cells: 0 Array(u8, n)` and an `Access(buffer, cells)`, kept across one
 sleep, takes 8 to 14 GB and is killed. It checks in 1.5 s where the
 content is written out (`Access(buffer, [.Uninit, .Uninit, .Uninit, .Uninit])`),
@@ -475,7 +477,10 @@ there, and refuses a kept fact typed by `f#11` given where the code reads
 `sent` (LUS7001, at a `Le(nat(f#11), ...)` against `Le(nat(sent), ...)`).
 The same shape with no buffer, a fact about `sent` used after the stop
 with `sent` itself, checks. `io.lus` copies the state into a local
-before the stop and names only the copy after it.
+before the stop and names only the copy after it. Still refused after
+`2d953093`. The copy is made by a call whose body computes: `place`
+gives `left = size - got`. A helper that only gives its argument back
+reduces, and the copy is then the state again.
 
 ```lus
 (Event, Host) = std.effects;
@@ -614,7 +619,7 @@ what was kept of a hypothesis is not what the scope holds
 
 ## 15. A child's result typed by its arguments loses them where the parent resumes
 
-Open. A parent that awaits a child whose result holds
+Open, half done. A parent that awaits a child whose result holds
 `access: Access(buffer, items)`, `buffer` and `items` among the child's
 arguments, gets the access at `Access(ra#1.buffer, ra#1.items)` after the
 stop; nothing ties `ra#1` to the values the parent passed, so the parent
@@ -623,6 +628,45 @@ cannot give it back at `Access(buffer, items)` (LUS2001, "expected
 Left unnamed, the field is LUS4023 and LUS5003. The shape: `sends` awaits
 `pushes(file = s, size, buffer, bound, items = items, long = long, open = linked)`,
 where `pushes` is the loop of `a_loop_writes_a_buffer_to_a_connection`.
+
+A fix was tried and not committed. The plain function hands `child#` the
+child's arguments, so the step can read them. The state keeps erased what
+they name, the tokens among them as a request's are, and keeps an
+equation `fg#k: Eq(fa#k, <those arguments>)` beside `fa#k`. The resumed
+branch matches `.Refl = fg#k`, which makes `ra#k` those arguments.
+(`fg#k` has to be in `MachinePart::numbered`, or `Gen::sym` gives the
+function's own name.) The checker then accepts a parent that consumes
+the token the child gives back. The kernel refuses one that returns the
+token in its own result, and the refusal comes from
+`forms::field_type`. An equation per argument fails earlier: an argument
+whose type names another (`free: Free(waits)`) is not at one type on
+both sides. Leaving `fg#k` a hypothesis, with no match, is not enough: a
+call that unifies, such as `close_descriptor(file, open = back)`, does
+not read it.
+
+```lus
+(Event, Host) = std.effects;
+(Descriptor, Open, Instant) = std.system;
+driver = std.driver;
+
+nap = async function (file: Descriptor, open: Open(file, .NonBlocking), until: Instant) -> (n: u8, open: Open(file, .NonBlocking)) {
+    .Sleep(result = slept) = driver.sleep_until(until).await;
+    (n = 1, open = open)
+};
+
+// Kernel refusal with the fix; LUS2001 at `ra#0.file` without it.
+naps = async function (file: Descriptor, open: Open(file, .NonBlocking), until: Instant) -> (n: u8, open: Open(file, .NonBlocking)) {
+    (n = k, open = back) = nap(file, until, open = open).await;
+    (n = k, open = back)
+};
+
+main = function () -> u8 { 0 };
+```
+
+So a server written as one async function cannot await `read_line` and
+then `write_all` on the same buffer. The echo program,
+`an_echo_server_and_client_on_the_inline_driver`, runs each step as a
+root task, whose cell is typed at the arguments the caller writes.
 
 ## 16. A loop cannot start after a stop with the Host as a state
 
@@ -634,6 +678,20 @@ type `host: Host(append(ran, done))` (LUS4018, "`host` went to ...") nor
 body starts; a loop after a connect is a child of its own.
 
 ## 17. Smaller ones
+
+- A loop state named `got` takes the name of the first field of `from#`
+  in the loop written again after a stop. `read_exact` names its state
+  `have`.
+- A fact that is a field of a call's result, `(at, since = since) =
+  place(...)`, is a transparent binding, so the state does not keep it as
+  a fact. The measure of a loop then cannot read it after the stop. Give
+  it to a call there: `grown(..., since = since)`.
+- The plain functions of three tasks run with `block_on`, each with
+  its cell, in one `main` are deeper than the checker goes (LUS9002). The
+  echo program has one function for each side.
+- An async function whose one parameter is a token is LUS2020 at that
+  parameter: "write `(start)`: one bare name is the field of its name".
+  Its arguments are a one-field tuple.
 
 - A local named `want` awaited, `want = ...; reply = want.await;`, is
   LUS2020 "write `want`: a bare name fills the binder of its name":
@@ -655,3 +713,71 @@ once = async function (n: Nat, buffer: Ref(Array(u8, n)), held: Bytes(buffer), b
 
 main = function () -> u8 { 0 };
 ```
+
+## 18. A child whose body has an `unbounded` loop cannot be awaited
+
+Open. `child#` takes the child's machine as `F: 0 Machine`, and the
+machine of a function with an `unbounded` loop may not end. A record that
+may not end stands in an erased position only as an argument of a type
+former (lang.md 2.8), so every `await` of such a child is LUS5003. An
+accept loop is such a child. `io.lus` gives its loops measures, so a
+caller may await them. Holding `F` in the program needs an entry the
+checker cannot write, and `const F` is a key in a function type
+(LUS2018).
+
+```lus
+(Event, Host) = std.effects;
+(Bound) = std.driver;
+driver = std.driver;
+
+spins = async function (turns: u64, bound: Bound) -> (left: u64) {
+    loop (left: u64 = turns, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
+        .Yes = 0 < left else { .No { (left) } };
+        .Sleep(result = slept) = driver.sleep_until(until = bound.until).await;
+        self(left = left - 1)
+    }
+};
+
+parent = async function (bound: Bound) -> u64 {
+    (left) = spins(turns = 2, bound).await;
+    left
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 19. A loop handed a token to a child it awaits
+
+Fixed in `dc6bfaf0`, with `a_loop_hands_a_token_to_a_child_at_each_turn`.
+A token the future took before the `await` was kept by the state, as a
+token nothing used yet, and the loop written again where the step
+resumed started from it: LUS4001, "`held` is used more than once".
+
+## 20. A token state whose type names a state of class `0`
+
+Fixed in `4881d0a4`, with `a_token_state_of_a_loop_is_at_an_erased_state`.
+`8ecc9a4` carried every state of class `0` in `from#` as a proof, and
+`held: Ticket(seen)` named a `seen: Nat` the loop written again no longer
+had (LUS1004). A state the types of the states name stays a state.
+
+## 21. An array local named in the arguments of a task cell loses the cell
+
+Open. `TaskCell(io.write_all, (..., buffer = data.ref, cells = data))`
+names the local array `data` where its content is meant. After
+`block_on` and `move_out`, `memory.free(at = cell)` finds no
+`Access(cell, Uninit)` (LUS4018, "`_'1.access` went to `block_on`"). An
+erased local holding the content works:
+`bytes: 0 Array(u8, 4) = [104, 105, 33, 10];` and `cells = bytes`.
+
+
+## 22. A loop whose buffer's content is a state
+
+Fixed in `2d953093`, with `a_loop_reads_into_a_buffer_at_each_new_content`.
+A loop whose states are a buffer's content, `content: 0 Array(u8, n)`,
+and its fullness, `full: Filled(content)`, reads into the buffer at each
+turn. Where the loop is written again after the stop, `from#` came after
+the erased state, which the order of a call refuses (LUS2020, "`content`
+is erased; write it after `from#`"). The proof `full` was decided by a
+hole at the type the loop declares, and said nothing of the content it
+stood for (LUS4005 at the read). `from#` now carries the proof, and the
+first turn binds it by its name.
