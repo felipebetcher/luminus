@@ -1785,15 +1785,13 @@ impl<'k, 'a, 'c, S: Terms> Machine<'k, 'a, 'c, S> {
         // In a run that reads its fields apart, an erased proof of one
         // constructor is not reduced either: each field is a symbol.
         let apart_here = self.apart_fields && self.erased_one_ctor(data.type_con);
-        let scrutinee = if waits(&scrutinee)
-            && symbol(&scrutinee).is_none()
-            && !nothing_to_read
-            && !apart_here
-        {
-            apart(self.kernel, |kernel| eval::whnf(kernel, &scrutinee))?
-        } else {
-            scrutinee
-        };
+        let scrutinee =
+            if waits(&scrutinee) && symbol(&scrutinee).is_none() && !nothing_to_read && !apart_here
+            {
+                apart(self.kernel, |kernel| eval::whnf(kernel, &scrutinee))?
+            } else {
+                scrutinee
+            };
         let taken = match scrutinee.kind() {
             ValueKind::Ctor(ctor, args) => {
                 let Some((params, _)) = eval::ctor_shape(self.kernel, *ctor) else {
