@@ -843,6 +843,12 @@ pub fn pairs_read(
     candidate: Option<&Value>,
 ) -> Elab<()> {
     let of_a_request = candidate.is_some();
+    // Only a problem of 3.1 or 3.2 reads a pair (`lang.md` 4.6). A judgment
+    // read off a type, `Objective` or `NoMask` among them, reads no fact of
+    // two tokens, whatever its goal names.
+    if !of_a_request && !reads_pairs(ctx, goal) {
+        return Ok(());
+    }
     let builtins = ctx.cx().signature().builtins();
     if builtins.global(Known::MemoryApart).is_none()
         && builtins.global(Known::MemoryAgree).is_none()
@@ -919,6 +925,25 @@ pub fn pairs_read(
         }
     }
     Ok(())
+}
+
+/// Whether a hole of this goal is a problem of 3.1 or 3.2 (`lang.md` 4.6):
+/// arithmetic, with `Full` and the bounds of a depth, or an equality. The
+/// judgments read off a type, of 3.3, 3.5, 3.7, 3.8 and 4.8, read none.
+///
+/// # Cost
+///
+/// One [`crate::holes::decides_a_hole`]: two forces of the head of the goal.
+///
+/// # Called by
+///
+/// [`pairs_read`].
+fn reads_pairs(ctx: &Ctx, goal: &Value) -> bool {
+    use crate::holes::GoalKind;
+    matches!(
+        crate::holes::decides_a_hole(ctx.cx(), goal, 0),
+        Some(GoalKind::Arithmetic | GoalKind::Equality | GoalKind::Cells | GoalKind::Depth)
+    )
 }
 
 /// Whether a goal that mentions no variable holds by its own terms: 3.1
