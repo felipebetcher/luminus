@@ -861,7 +861,13 @@ pub fn with_cells(
             continue;
         }
         let is_ref = pointee(ctx, &local.ty)?.is_some();
-        if address_taken(ctx, sym, is_ref, nodes) || holds_array(ctx, &local.ty, 0)? {
+        // A local the checker writes, a name with `#` that no source can
+        // write, as the state an async function's step takes apart, is
+        // taken apart and never indexed; so is a parameter of the future of
+        // an async function, which only gathers them in a tuple. Either has
+        // a cell only where its address is taken (`lang.md` 2.5, 2.10).
+        let written = ctx.session().interner.get(sym).contains('#') || in_a_future(ctx);
+        if address_taken(ctx, sym, is_ref, nodes) || !written && holds_array(ctx, &local.ty, 0)? {
             found.push((local.name, local.level, local.ty.clone()));
         }
     }
@@ -870,6 +876,19 @@ pub fn with_cells(
     }
     let leaves = scope_leaves(ctx, scope);
     cells(ctx, &found, &leaves, origin, body)
+}
+
+/// Whether the definition being elaborated is the future of an async
+/// function, `name#future`, which the checker writes (`lang.md` 2.5).
+///
+/// Cost: one lookup of the definition's name.
+/// Invariants: none.
+/// Mirrors: none.
+/// Called by: [`with_cells`].
+fn in_a_future(ctx: &Ctx) -> bool {
+    let suffix = lus_syntax::ast::MachinePart::Future.suffix();
+    ctx.definition()
+        .is_some_and(|definition| ctx.session().interner.get(definition.sym).ends_with(suffix))
 }
 
 /// What the target of a write runs before its cell is reached, in order:

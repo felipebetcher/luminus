@@ -2030,6 +2030,9 @@ struct Lowering<'g, 'a, 'c, 's> {
     /// function, where they follow `Later#` and `Block#`.
     params: Vec<Symbol>,
     param_levels: Vec<u32>,
+    /// The type of each parameter, as the plain function declares it, under
+    /// the binders before it: what is known of one where no `await` saw it.
+    param_types: Vec<Option<TermId>>,
     /// Whether a field of the frame is used once, which the state is then.
     frame_runs_once: bool,
     /// The numbers of the `await`s on a future: the machine has a slot for
@@ -2075,6 +2078,23 @@ fn build_parts<'s>(
             None => never(ctx, function, "an async function with no plain function"),
         });
     }
+    // The types of the parameters, read off the plain function's type: they
+    // come after the two binders the lowering gives it.
+    let param_types: Vec<Option<TermId>> = {
+        let cx = ctx.cx();
+        let binders = plain
+            .and_then(|item| ctx.global_of_item(item))
+            .and_then(|global| cx.signature().global(global))
+            .and_then(|decl| match cx.store().term(decl.ty) {
+                Some(Term::Pi(telescope, _, _)) => cx.store().telescope(telescope),
+                _ => None,
+            })
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
+        (0..data.params.len as usize)
+            .map(|at| binders.get(at + 2).map(|binder| binder.ty))
+            .collect()
+    };
     let mut zonked = BTreeMap::new();
     for (at, one) in seen {
         zonked.insert(at, zonk_seen(ctx, one)?);
@@ -2134,6 +2154,7 @@ fn build_parts<'s>(
         param_levels: (0..data_params.len())
             .map(|at| u32::try_from(at + 2).unwrap_or(u32::MAX))
             .collect(),
+        param_types,
         frame_runs_once: false,
         futures: awaits
             .iter()
@@ -2145,18 +2166,7 @@ fn build_parts<'s>(
         got: None,
     };
     let defs = lowering.parts(&name_text, &data, body, result)?;
-    let mut top = Vec::new();
-    if std::env::var("LUS_DBG_PARTS").is_ok() {
-        for (_, (_, value)) in &defs {
-            let pat = tree.pat_named("part");
-            top.push(tree.let_stmt(pat, None, *value, None));
-        }
-    }
-    let interner = tree.interner;
-    let (tree, cores) = tree.finish(&top);
-    if !top.is_empty() {
-        eprintln!("{}", lus_syntax::print::print_ast(tree, "", interner));
-    }
+    let (tree, cores) = tree.finish(&[]);
     Ok(Built {
         tree,
         number,
@@ -2429,12 +2439,7 @@ impl Lowering<'_, '_, '_, '_> {
         // then not be the arguments the type names. An array held in the
         // program is a local with an address, whose cell a block gives
         // (`lang.md` 2.10), so with one the body is a block.
-        let arrays = (0..params.len()).any(|index| self.param_is_array(index));
-        let body = match arrays {
-            true => self.tree.block(&[], Some(value)),
-            false => value,
-        };
-        Ok(self.tree.function(&binders, Some(ty), Some(body)))
+        Ok(self.tree.function(&binders, Some(ty), Some(value)))
     }
 
     /// The arguments as a value of `name#Args`: the tuple of the parameters,
@@ -5153,28 +5158,34 @@ impl Lowering<'_, '_, '_, '_> {
         let Some(level) = self.param_levels.get(index) else {
             return true;
         };
+        let array = self.param_is_array(index);
         self.seen
             .values()
             .find_map(|seen| seen.locals.get(level))
-            .is_none_or(|local| {
+            .map_or(!array, |local| {
                 let token = local.held == Held::Token || local.token;
-                let array = self.param_is_array(index);
                 !token && !array
             })
     }
 
     /// Whether the parameter numbered `index` is an array held in the
     /// program, as the plain function saw it.
+    /// With no `await`, nothing saw it, and its declared type says it.
     fn param_is_array(&self, index: usize) -> bool {
         let Some(level) = self.param_levels.get(index) else {
             return false;
         };
-        self.seen
-            .values()
-            .find_map(|seen| seen.locals.get(level))
-            .is_some_and(|local| {
+        match self.seen.values().find_map(|seen| seen.locals.get(level)) {
+            Some(local) => {
                 matches!(local.held, Held::Once | Held::Many) && self.names_an_array(local.ty)
-            })
+            }
+            None => self
+                .param_types
+                .get(index)
+                .copied()
+                .flatten()
+                .is_some_and(|ty| self.names_an_array(ty)),
+        }
     }
 
     /// Whether a type is an array. An address holds none, whatever it
