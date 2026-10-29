@@ -13,7 +13,7 @@ ord = std.ord;
 search = examples.binary_search;
 (Host, puts) = std.effects;
 
-main = function (host: Host) -> (host) {
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
     // An array is a local with an address, and its whole access is in scope
     // from here (lang.md 2.10).
     numbers: Array(u64, 2) = [1, 2];
