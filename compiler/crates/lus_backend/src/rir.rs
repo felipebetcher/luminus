@@ -573,6 +573,45 @@ impl FloatCompare {
     }
 }
 
+/// The operation of an update in place: `Rmw` of `atomic.lus`, the
+/// `atomicrmw` operations of LLVM it lowers to (`lang.md` 4.10).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+pub enum Rmw {
+    /// `add`, which wraps.
+    Add,
+    /// `sub`, which wraps.
+    Sub,
+    /// `or`, bit by bit.
+    Or,
+    /// `and`, bit by bit.
+    And,
+}
+
+impl Rmw {
+    /// Every operation, in the order `atomic.lus` declares them.
+    pub const ALL: [Rmw; 4] = [Rmw::Add, Rmw::Sub, Rmw::Or, Rmw::And];
+
+    /// Its name in LLVM, and in the text form after `atomic`.
+    pub fn text(self) -> &'static str {
+        match self {
+            Rmw::Add => "add",
+            Rmw::Sub => "sub",
+            Rmw::Or => "or",
+            Rmw::And => "and",
+        }
+    }
+
+    /// The value the cell holds after the update of `found` by `by`.
+    pub fn apply(self, found: u64, by: u64) -> u64 {
+        match self {
+            Rmw::Add => found.wrapping_add(by),
+            Rmw::Sub => found.wrapping_sub(by),
+            Rmw::Or => found | by,
+            Rmw::And => found & by,
+        }
+    }
+}
+
 /// The memory order of an atomic instruction: the orders of C11, and the
 /// order of an instruction over a sequential cell (`lang.md` 4.10).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
@@ -1334,22 +1373,15 @@ pub enum Op {
         /// The variant it gives back beside the value.
         dec: VariantId,
     },
-    /// Adds to the `i64` of an atomic cell in place, in one instruction, and
-    /// gives the value that was there. The sum wraps.
-    AtomicAdd {
+    /// Updates the `i64` of an atomic cell in place, in one instruction, by
+    /// `op` and `by`, and gives the value that was there. A sum and a
+    /// difference wrap.
+    AtomicRmw {
+        /// The operation.
+        op: Rmw,
         /// The address of the cell.
         at: ValueId,
-        /// What is added, an `i64`.
-        by: ValueId,
-        /// Any order.
-        order: Order,
-    },
-    /// Subtracts from the `i64` of an atomic cell in place, in one
-    /// instruction, and gives the value that was there. The difference wraps.
-    AtomicSub {
-        /// The address of the cell.
-        at: ValueId,
-        /// What is subtracted, an `i64`.
+        /// The operand, an `i64`.
         by: ValueId,
         /// Any order.
         order: Order,
@@ -1969,7 +2001,7 @@ impl Program {
             }
             Op::Load { ty, .. } => one(*ty),
             Op::Store { .. } => Some(Vec::new()),
-            Op::AtomicLoad { .. } | Op::AtomicAdd { .. } | Op::AtomicSub { .. } => one(Ty::I64),
+            Op::AtomicLoad { .. } | Op::AtomicRmw { .. } => one(Ty::I64),
             Op::Address { .. } | Op::Expose { .. } => one(Ty::I64),
             Op::NumberOf { .. } => one(Ty::I8),
             Op::ByteOf { .. } | Op::Freeze { .. } => one(Ty::Byte),
