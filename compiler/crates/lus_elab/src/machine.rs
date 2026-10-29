@@ -3032,9 +3032,11 @@ impl Lowering<'_, '_, '_, '_> {
                 default: None,
             });
         }
-        // The machine at the keys, which the call names by name.
+        // The machine at the keys. The record is a function the checker
+        // runs, so a `const` key is a binder of its own, given by its name,
+        // and a type is erased, given after it (`lang.md` 2.3, 2.15).
         let record = self.tree.sym(name);
-        let record = self.keyed(record, Vec::new(), true);
+        let record = self.record_at(record);
         let held = self.args_value(params);
         let former = self.tree.path(&["std", "driver", "Future"]);
         let list = [self.tree.arg(None, record), self.tree.arg(None, held)];
@@ -5632,13 +5634,15 @@ impl Lowering<'_, '_, '_, '_> {
         self.tree.core(Core { term, depth, reach })
     }
 
-    /// The keys as binders of a part, as written, or without `const` in a
-    /// `type`, whose parameters are read in types only.
-    fn key_binders(&mut self, of_type: bool) -> Elab<Vec<Binder>> {
+    /// The keys as binders of a part: as written in a part that runs, and
+    /// without `const` in an erased one, a `type` or a function of class
+    /// `0`, which reads them in types only and is given them as any erased
+    /// binder is (`lang.md` 2.15).
+    fn key_binders(&mut self, erased: bool) -> Elab<Vec<Binder>> {
         let keys = self.keys.clone();
         let mut binders = Vec::with_capacity(keys.len());
         for key in keys {
-            let written = match of_type {
+            let written = match erased {
                 true => crate::function::under_const(self.tree.src, key.ty).unwrap_or(key.ty),
                 false => key.ty,
             };
@@ -5767,7 +5771,9 @@ impl Lowering<'_, '_, '_, '_> {
         // type with no field in the program would be of class `0` unmarked.
         // The state that holds the frame is used once where it is.
         self.frame_runs_once = runs_once;
-        let mark = (!runs_once).then_some(Mark::Many);
+        // A field whose type names a key has its class at each instance,
+        // so the frame of a function with keys says none (`lang.md` 1.3).
+        let mark = (!runs_once && self.keys.is_empty()).then_some(Mark::Many);
         let keys = self.key_binders(true)?;
         Ok(self.tree.type_def(mark, &keys, &ctors))
     }
@@ -5796,7 +5802,7 @@ impl Lowering<'_, '_, '_, '_> {
             return Ok(tuple);
         }
         // At the keys, a function of them (`lang.md` 2.5).
-        let keys = self.key_binders(false)?;
+        let keys = self.key_binders(true)?;
         let sort = self.tree.expr(Expr::Type);
         let body = self.tree.block(&[], Some(tuple));
         Ok(self.tree.function(&keys, Some(sort), Some(body)))
@@ -5989,7 +5995,7 @@ impl Lowering<'_, '_, '_, '_> {
         // (`lang.md` 4.11).
         let args_ty = self.tree.marked(Mark::Zero, args_ty);
         let frame_ty = self.tree.marked(Mark::Zero, frame_ty);
-        let mut binders = self.key_binders(false)?;
+        let mut binders = self.key_binders(true)?;
         binders.push(self.tree.binder("args#", args_ty));
         binders.push(self.tree.binder("frame", frame_ty));
         let start = self.start_pattern(params);
@@ -6079,7 +6085,7 @@ impl Lowering<'_, '_, '_, '_> {
                     .iter()
                     .any(|field| matches!(field.how, How::Kept(Held::Once | Held::Token)))
             });
-        let mark = (!once).then_some(Mark::Many);
+        let mark = (!once && self.keys.is_empty()).then_some(Mark::Many);
         Ok(self.tree.type_def(mark, &params, &[(state, fields)]))
     }
 
@@ -6131,7 +6137,7 @@ impl Lowering<'_, '_, '_, '_> {
         }
         let result = self.copy_expr(result)?;
         let body = self.tree.block(&stmts, Some(result));
-        let mut binders = self.key_binders(false)?;
+        let mut binders = self.key_binders(true)?;
         binders.push(args);
         Ok(self.tree.function(&binders, Some(sort), Some(body)))
     }
@@ -6148,7 +6154,7 @@ impl Lowering<'_, '_, '_, '_> {
         let state = self.state_at(names);
         // The state is only read in types here (`lang.md` 4.11).
         let state = self.tree.marked(Mark::Zero, state);
-        let mut binders = self.key_binders(false)?;
+        let mut binders = self.key_binders(true)?;
         binders.push(args);
         binders.push(self.tree.binder("state", state));
         let option = self.tree.name("Option");
@@ -6732,7 +6738,7 @@ impl Lowering<'_, '_, '_, '_> {
         let state = self.state_at(names);
         // Only read in types (`lang.md` 4.11).
         let state_erased = self.tree.marked(Mark::Zero, state);
-        let mut binders = self.key_binders(false)?;
+        let mut binders = self.key_binders(true)?;
         binders.extend([
             self.args_binder(names, true),
             self.tree.binder("at", children),
@@ -7001,6 +7007,33 @@ impl Lowering<'_, '_, '_, '_> {
         let head = self.tree.name_of(names.start);
         let call = self.tree.call(head, &list);
         self.keyed_lambda(&["args", "at"], &["empty"], call)
+    }
+
+    /// The record at the keys: each `const` key by its bare name, then each
+    /// type `K = K`.
+    fn record_at(&mut self, record: Symbol) -> ExprId {
+        let src = self.tree.src;
+        let keys = self.keys.clone();
+        let (named, erased): (Vec<&Binder>, Vec<&Binder>) = keys
+            .iter()
+            .partition(|key| crate::function::read_prefix(src, key.ty).key.is_some());
+        let mut list = Vec::with_capacity(keys.len());
+        for key in named {
+            let value = self.tree.name_of(key.name.sym);
+            list.push(Arg { name: None, value });
+        }
+        for key in erased {
+            let value = self.tree.name_of(key.name.sym);
+            list.push(Arg {
+                name: Some(key.name),
+                value,
+            });
+        }
+        let head = self.tree.name_of(record);
+        match list.is_empty() {
+            true => head,
+            false => self.tree.call(head, &list),
+        }
     }
 
     /// `K = K` for each key.
