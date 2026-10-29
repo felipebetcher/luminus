@@ -1,12 +1,15 @@
 # Builds the compiler and its tests on the machine a cloud session runs on,
-# Ubuntu x86_64 at /workspace/luminus, and publishes the build directory as an
-# asset of the release `build-cache`, one per branch and one `latest`.
-# `scripts/cloud-setup.sh` downloads it, so a cloud session starts with the
-# crates compiled and recompiles only what its branch changed.
+# Ubuntu x86_64 at /workspace/luminus, and publishes the build directory as
+# the one asset of the release `build-cache`. `scripts/cloud-setup.sh`
+# downloads it, whatever branch the session is on, and the session's hook
+# dates every file before the build except those its branch changed since
+# the commit the asset was built at: cargo recompiles that difference and
+# nothing else. One starting state serves every session.
 #
 # It runs only when asked, since a run takes most of an hour of the
-# repository's minutes: `gh workflow run "build cache" --ref BRANCH`, from a
-# machine with the GitHub CLI, when a branch is about to get cloud sessions.
+# repository's minutes, and seldom: when the difference between the base
+# and the branches has grown enough to be worth a run.
+#   gh workflow run "build cache" --ref BRANCH
 #
 # The asset holds the libraries, the fingerprints and the `lus` binary, not
 # the test executables: those are relinked by cargo when a session needs
@@ -67,15 +70,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          branch=$(echo "${GITHUB_REF_NAME}" | tr '/' '-')
           cd /opt/luminus
-          cp target.tar.zst "target-${branch}-x86_64-linux.tar.zst"
-          cp target.tar.zst "target-latest-x86_64-linux.tar.zst"
-          cp target/commit "commit-${branch}.txt"
-          cp target/commit "commit-latest.txt"
+          cp target.tar.zst target-x86_64-linux.tar.zst
+          cp target/commit commit.txt
           gh release view build-cache -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
             || gh release create build-cache -R "$GITHUB_REPOSITORY" --title "build cache" \
                  --notes "The build directory of the compiler, for a cloud session to download. Written by the build cache workflow; not a release of anything."
-          gh release upload build-cache -R "$GITHUB_REPOSITORY" --clobber \
-            "target-${branch}-x86_64-linux.tar.zst" "target-latest-x86_64-linux.tar.zst" \
-            "commit-${branch}.txt" "commit-latest.txt"
+          gh release upload build-cache -R "$GITHUB_REPOSITORY" --clobber target-x86_64-linux.tar.zst commit.txt

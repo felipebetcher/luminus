@@ -1273,9 +1273,10 @@ On Linux the compiler needs `clang` of LLVM 21 (section 3.8), which Ubuntu
 with the toolchain of `compiler/rust-toolchain.toml` and cargo-nextest, and is
 the setup script of a cloud session's environment. It also downloads the
 build directory that the workflow `.github/workflows/build-cache.yml`
-publishes for a branch, as an asset of the release `build-cache`, so a
-session starts with the crates compiled; the workflow runs when asked,
-`gh workflow run "build cache" --ref BRANCH`. `scripts/session-start.sh` runs at
+publishes as the one asset of the release `build-cache`, one starting state
+for every session, so a session starts with the crates compiled; the
+workflow runs when asked, `gh workflow run "build cache" --ref BRANCH`, and
+seldom. `scripts/session-start.sh` runs at
 the start of every session, does nothing outside the cloud, and in the cloud
 links that build directory, dates every file older than it except those the
 session's branch changed since the commit it was built at, and starts a build

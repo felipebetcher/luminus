@@ -67,9 +67,9 @@ if ! command -v cargo-nextest >/dev/null 2>&1; then
 fi
 
 # ---- the build directory -------------------------------------------------------
-# The build cache workflow (.github/workflows/build-cache.yml) publishes the
-# build directory of each branch as an asset of the release `build-cache`.
-# This downloads the one of the branch the clone is on, else the latest, into
+# The build cache workflow (.github/workflows/build-cache.yml) publishes one
+# build directory as the asset of the release `build-cache`: one starting
+# state for every session, whatever its branch. This downloads it into
 # /opt/luminus/target, with the commit it was built at in
 # /opt/luminus/target/commit; `scripts/session-start.sh` then tells cargo what
 # that commit and the session's differ in. Where no asset can be downloaded,
@@ -77,24 +77,20 @@ fi
 mkdir -p /opt/luminus/target
 export CARGO_TARGET_DIR=/opt/luminus/target
 cd "$repo/compiler"
-branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null | sed -E 's/-[a-z0-9]{6}$//' | tr '/' '-')
 owner_repo=$(git remote get-url origin 2>/dev/null | sed -E 's#.*github.com[:/]##; s#\.git$##')
 owner_repo=${owner_repo:-enjoylifefully/luminus}
 # The session's GitHub access is a proxy that serves the REST routes of
 # api.github.com, not GraphQL and not writes to releases, so the asset is
 # found by the REST listing and fetched by its id.
+name=target-x86_64-linux.tar.zst
+id=$(gh api "repos/$owner_repo/releases/tags/build-cache" --jq ".assets[] | select(.name == \"$name\") | .id" 2>/tmp/gh.err | head -1 || true)
 fetched=""
-assets=$(gh api "repos/$owner_repo/releases/tags/build-cache" --jq '.assets[] | "\(.id) \(.name)"' 2>/tmp/gh.err || true)
-for name in "target-${branch}-x86_64-linux.tar.zst" "target-latest-x86_64-linux.tar.zst"; do
-    [ -n "$branch" ] || [ "$name" != "target--x86_64-linux.tar.zst" ] || continue
-    id=$(printf '%s\n' "$assets" | awk -v n="$name" '$2 == n {print $1; exit}')
-    [ -n "$id" ] || continue
+if [ -n "$id" ]; then
     if gh api -H "Accept: application/octet-stream" "repos/$owner_repo/releases/assets/$id" > /tmp/target.tar.zst 2>>/tmp/gh.err \
         || wget -qO /tmp/target.tar.zst "https://github.com/$owner_repo/releases/download/build-cache/$name"; then
         fetched=$name
-        break
     fi
-done
+fi
 if [ -n "$fetched" ]; then
     rm -rf /opt/luminus/target
     tar -C /opt/luminus -xf /tmp/target.tar.zst --zstd || tar -C /opt/luminus -x --use-compress-program=unzstd -f /tmp/target.tar.zst
