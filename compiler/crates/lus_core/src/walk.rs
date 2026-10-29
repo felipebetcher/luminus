@@ -88,6 +88,13 @@ pub(crate) trait Rules: Sized {
     /// When it is not, it is a leaf.
     const BRANCHES: bool = true;
 
+    /// Whether the first `match` that does not reduce, read where no other
+    /// is being read, adds nothing when its reach does not end: a family
+    /// that calls itself on other terms for ever mentions none the walk
+    /// meets, and the walk goes on with the rest of the type (`lang.md`
+    /// 4.8).
+    const ENDLESS_MATCH_ADDS_NOTHING: bool = false;
+
     /// The answer that adds nothing: a sort, `Self`, a type with no field.
     fn neutral() -> Self::Answer;
 
@@ -183,7 +190,8 @@ struct Opened {
 /// holds one entry per variable the walk opened, outermost first, and a part
 /// that opens variables truncates it back to where it began when it returns.
 /// An error leaves the stacks as they stood, and the walk is not read after
-/// it. `formers` and `matches` never hold more than [`MAX_FORMERS`] entries,
+/// it, but where [`Walk::branches`] takes a reach that does not end as one
+/// that adds nothing: it puts the stacks back as they were before it. `formers` and `matches` never hold more than [`MAX_FORMERS`] entries,
 /// and `read` never passes [`MAX_FORMERS_READ`]: one more is `TooDeep`.
 ///
 /// # Mirrors
@@ -470,6 +478,40 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// it is another type, read again up to the limit, as a `type` is
     /// (`lang.md` 3.6).
     fn branches(
+        &mut self,
+        id: MatchId,
+        env: &Env,
+        whole: &Value,
+        rec: u32,
+    ) -> Result<R::Answer, CoreError> {
+        if !R::ENDLESS_MATCH_ADDS_NOTHING || !self.matches.is_empty() {
+            return self.read_branches(id, env, whole, rec);
+        }
+        // The stacks as they stand, put back when the reach does not end,
+        // and the reads it took given back, so the rest of the type is read
+        // as if this `match` were not there.
+        let kept = (
+            self.inner.len(),
+            self.path.len(),
+            self.formers.len(),
+            self.read,
+        );
+        match self.read_branches(id, env, whole, rec) {
+            Err(CoreError::TooDeep) => {
+                self.inner.truncate(kept.0);
+                self.path.truncate(kept.1);
+                self.formers.truncate(kept.2);
+                self.matches.clear();
+                self.read = kept.3.saturating_add(1);
+                Ok(R::neutral())
+            }
+            answer => answer,
+        }
+    }
+
+    /// The branches of a `match` that does not reduce, as [`Walk::branches`]
+    /// reads them.
+    fn read_branches(
         &mut self,
         id: MatchId,
         env: &Env,

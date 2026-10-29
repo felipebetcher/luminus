@@ -1,0 +1,11 @@
+// `Filled(state)` of a variable `state` calls itself on the parts of a
+// layout that nothing computes, at other values, for ever. It mentions no
+// mask the walk meets (lang.md 4.8), so `Holder(state)` mentions none.
+
+take = function (T: Type, x: T, plain: NoMask(T)) -> T { x };
+
+Holder = type (S: Type, state: 0 S) { Holder(filled: Filled(state)) };
+
+ask = function (S: Type, state: 0 S, plain: NoMask(S), h: Holder(state)) -> Holder(state) {
+    take(x = h)
+};
