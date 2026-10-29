@@ -5626,11 +5626,7 @@ impl<'s> Ctx<'s> {
     /// # Called by
     ///
     /// `crate::tokens::take_cast`.
-    pub(crate) fn solve_written(
-        &mut self,
-        unknown: &Value,
-        term: TermId,
-    ) -> Elab<bool> {
+    pub(crate) fn solve_written(&mut self, unknown: &Value, term: TermId) -> Elab<bool> {
         let Value::Flex(meta, _) = unknown else {
             return Ok(false);
         };

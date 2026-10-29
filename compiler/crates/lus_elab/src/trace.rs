@@ -75,7 +75,12 @@ const MAX_CASES: u32 = 64;
 /// # Called by
 ///
 /// Every term the step writes.
-fn named_term(ctx: &mut Ctx, depth: Lvl, value: &Value, mode: QuoteMode) -> Result<TermId, CoreError> {
+fn named_term(
+    ctx: &mut Ctx,
+    depth: Lvl,
+    value: &Value,
+    mode: QuoteMode,
+) -> Result<TermId, CoreError> {
     ctx.cx_mut().with_names(|cx| quote(cx, depth, value, mode))
 }
 
@@ -393,7 +398,12 @@ fn layers_out(
         let at = &*here;
         match layer {
             Layer::Cons { head, tail } => {
-                let behind = applied(ctx, at, append, &[item.clone(), (*did).clone(), done.clone()])?;
+                let behind = applied(
+                    ctx,
+                    at,
+                    append,
+                    &[item.clone(), (*did).clone(), done.clone()],
+                )?;
                 let front = Value::Ctor(
                     cons,
                     std::rc::Rc::from(vec![item.clone(), head.clone(), (*did).clone()]),
@@ -442,8 +452,18 @@ fn layers_out(
                     continue;
                 }
                 *bare = false;
-                let behind = applied(ctx, at, append, &[item.clone(), (*did).clone(), done.clone()])?;
-                let both = applied(ctx, at, append, &[item.clone(), front.clone(), (*did).clone()])?;
+                let behind = applied(
+                    ctx,
+                    at,
+                    append,
+                    &[item.clone(), (*did).clone(), done.clone()],
+                )?;
+                let both = applied(
+                    ctx,
+                    at,
+                    append,
+                    &[item.clone(), front.clone(), (*did).clone()],
+                )?;
                 // append(append(front, did), done) = append(front, append(did, done))
                 let assoc = lemma(
                     ctx,
@@ -523,8 +543,16 @@ fn bind_layer(
         return Ok(());
     };
     let list = list_of(ctx, item)?;
-    let behind = applied(ctx, here, append, &[item.clone(), did.clone(), done.clone()])?;
-    let said = Value::TypeCon(eq, std::rc::Rc::from(vec![list.clone(), whole.clone(), behind]));
+    let behind = applied(
+        ctx,
+        here,
+        append,
+        &[item.clone(), did.clone(), done.clone()],
+    )?;
+    let said = Value::TypeCon(
+        eq,
+        std::rc::Rc::from(vec![list.clone(), whole.clone(), behind]),
+    );
     let said = named_term(ctx, here.depth, &said, QuoteMode::Folded)?;
     chain.push((ctx.made_name("proof"), said, made));
     here.depth = Lvl(here.depth.0 + 1);

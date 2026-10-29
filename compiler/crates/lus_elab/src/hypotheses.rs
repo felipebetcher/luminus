@@ -1250,10 +1250,7 @@ pub fn refinements(ctx: &mut Ctx, site: &HoleSite) -> Vec<(Lvl, Value)> {
     let mut before: u64 = 0;
     for (at, level) in site.binders.iter().enumerate() {
         let below = before;
-        before = before
-            .rotate_left(5)
-            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            ^ u64::from(level.0);
+        before = before.rotate_left(5).wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ u64::from(level.0);
         // A name is the definition of its binder too: one step, written
         // over the names before it and never with itself, so a hole reads
         // a long index as a name and its one equation (`lang.md` 3.1, 4.2).

@@ -3557,7 +3557,10 @@ fn no_token(ctx: &mut Ctx, request: &Request, asked: &Value, scan: &Scan, last: 
             let mut found = None;
             for candidate in scan.candidates.iter().filter(|one| one.used.is_none()) {
                 if let Ok(Some(types)) = other_type(ctx, asked, &candidate.ty) {
-                    found = Some((path_text(ctx, candidate.root, &candidate.steps.to_vec()), types));
+                    found = Some((
+                        path_text(ctx, candidate.root, &candidate.steps.to_vec()),
+                        types,
+                    ));
                     break;
                 }
             }

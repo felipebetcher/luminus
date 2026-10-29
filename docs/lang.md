@@ -1236,7 +1236,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     twice(say = puts);       // the checker writes the lambda around `puts`
     twice(say = shout);
     exactly(say = puts);
-    exactly(say = shout);    //~ ERROR LUS2001
+    exactly(say = shout);    // error: its events are found, not written (LUS2001)
 };
 ```
 

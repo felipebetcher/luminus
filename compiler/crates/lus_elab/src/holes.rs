@@ -7560,7 +7560,9 @@ fn visit(
     let term = quote(cx, depth, &value, QuoteMode::Folded)?;
     let term = zonk(cx, depth, term)?;
     let named = levels_named(cx, depth, term)?;
-    read.named_by_defs.borrow_mut().extend(named.iter().copied());
+    read.named_by_defs
+        .borrow_mut()
+        .extend(named.iter().copied());
     for one in named {
         if read.defs.contains_key(&one) && !visit(cx, read, one, path)? {
             return Ok(false);
