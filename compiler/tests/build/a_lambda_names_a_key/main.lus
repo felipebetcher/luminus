@@ -1,0 +1,39 @@
+// A lambda that runs names a key of the function it stands in: the function
+// is built once for each value of its keys, and the lambda with it, so the
+// key is no variable it captures (lang.md 2.5, 2.15).
+
+(Event, Host, puts) = std.effects;
+memory = std.memory;
+
+Ops = * type { Ops(flip: function (x: u64) -> u64) };
+Step = function (x: u64) -> u64;
+
+flip_low = function (x: u64) -> u64 { x ^ 1 };
+ops: Ops = .Ops(flip = flip_low);
+
+// Read at run time, so that the calls below are not computed by the checker.
+three = memory.static(value = 3, T = u64);
+
+// The lambda calls through the key `O`, and passes it on to `apply`.
+lift = function (O: const Ops) -> Step {
+    function (y) { O.flip(x = y) }
+};
+
+apply = function (O: const Ops, z: u64) -> u64 { O.flip(x = z) };
+
+lift_again = function (O: const Ops) -> Step {
+    function (y) { apply(z = y, O = O) }
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    f = const lift(O = ops);
+    g = const lift_again(O = ops);
+    match f(x = three.deref) == 2 {
+        .Yes { puts(text = "the first lambda called through the key"); }
+        .No { puts(text = "the first lambda lost its key"); }
+    };
+    match g(x = three.deref + 1) == 5 {
+        .Yes { puts(text = "the second lambda passed the key on"); }
+        .No { puts(text = "the second lambda lost its key"); }
+    };
+};

@@ -1,0 +1,3 @@
+the first lambda called through the key
+the second lambda passed the key on
+exit 0

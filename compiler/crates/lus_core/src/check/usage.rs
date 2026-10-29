@@ -3015,7 +3015,9 @@ impl<'a> Walk<'a> {
                 continue;
             }
             let slot = self.slots.get(at).cloned().ok_or(CoreError::BadId)?;
-            if slot.code || slot.class == Class::Zero {
+            // A key is a closed value in each copy of the body, as the
+            // lambda is, so it is no capture (`lang.md` 2.5, 2.15).
+            if slot.code || slot.key || slot.class == Class::Zero {
                 continue;
             }
             let level = Lvl(count(at));
