@@ -28,13 +28,17 @@ not done, not decided, or found and not fixed.
 
 ## Found, not fixed
 
-- **An async function with no `await` and an array argument** fails: with
-  no stop the lowering sees no local, so it reads every argument as in the
-  equation and none as an array (LUS9003 and a missing `f#224`).
-- **An argument list with an array and an access together**: the future's
-  body is a block when an argument is an array, which gives its cell, and
-  a block states the facts of an access, which renames it, so `same` of
-  the future fails. Not tried.
+- **Spawning a future that holds an array and an access.** The lowering
+  takes the two (an async function with both as arguments checks). The
+  caller cannot spawn it yet, for two defects of the checker:
+  - passed inline, `driver.spawn(fut = f(..., access = access), ...)` is
+    LUS4001: the access is counted twice, as
+    `f(...).state.access`. The same holds with no array, which is why the
+    fixtures bind the future first;
+  - bound first, `fut = f(...)`, the local holds an array, so it has a
+    cell (2.10), and reading it whole is LUS4005: "the layout of
+    `driver.Future` is not known". By 2.10 the value a call that is no
+    term gave is in hand, so `Filled` of it holds.
 - **A loop as the body's tail after an `await`**, reading through a token,
   is LUS7001 in the kernel: it reads another problem for a decided hole
   (with #522). The same loop in a function called there checks.
