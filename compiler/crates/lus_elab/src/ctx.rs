@@ -5247,7 +5247,7 @@ impl<'s> Ctx<'s> {
     ///
     /// # Called by
     ///
-    /// `crate::function::open_signature`.
+    /// `crate::function::open_signature`, `crate::function::binders_and_result`.
     pub fn set_key(&mut self, level: Lvl) {
         if let Some(local) = self
             .locals
