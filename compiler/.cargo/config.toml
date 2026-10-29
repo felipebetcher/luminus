@@ -1,0 +1,6 @@
+# On Linux, link with lld: most of a test build is linking the test
+# binaries, and lld links them several times faster than the system linker.
+# scripts/cloud-setup.sh installs it with clang 21. Nothing for macOS.
+[target.x86_64-unknown-linux-gnu]
+linker = "clang"
+rustflags = ["-C", "link-arg=-fuse-ld=lld"]

@@ -8,7 +8,8 @@
 # What it installs, and why:
 # - clang 21 from apt.llvm.org. The backend prints LLVM IR as text for LLVM 21
 #   and calls `clang` to optimize, assemble and link (docs/compiler.md 3.8).
-#   Ubuntu 24.04 ships clang 18. `clang` on the path becomes clang 21.
+#   Ubuntu 24.04 ships clang 18. `clang` on the path becomes clang 21, and
+#   `ld.lld` lld 21, which compiler/.cargo/config.toml links with.
 # - GNU time, for the measurements `compiler/bench.sh` reads.
 # - the Rust toolchain of `compiler/rust-toolchain.toml`, through rustup.
 # - cargo-nextest, which `compiler/check.sh` runs the tests with.
@@ -42,6 +43,9 @@ if ! clang-21 --version >/dev/null 2>&1; then
 fi
 update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 210
 update-alternatives --set clang /usr/bin/clang-21
+# compiler/.cargo/config.toml links with lld on Linux: `ld.lld` on the path.
+update-alternatives --install /usr/bin/ld.lld ld.lld /usr/bin/ld.lld-21 210
+update-alternatives --set ld.lld /usr/bin/ld.lld-21
 command -v /usr/bin/time >/dev/null || apt-get install -y --no-install-recommends time
 clang --version | head -1
 

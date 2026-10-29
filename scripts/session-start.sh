@@ -47,11 +47,11 @@ fi
 # `compiler/tests`, which build the `lus` binary they run), then every other
 # test binary. The steps are the two the build cache was built with: cargo
 # unifies features per invocation, so another selection, `--bin lus` alone,
-# would compile the crates again. With the cache the first step relinks the
-# test binaries of `lus_cli` in a minute, and the second the other crates'
-# in about a quarter of an hour; a fixture asked for meanwhile waits for the
-# step that holds the lock, then builds its one binary. The log says which
-# step is running and when each ended.
+# would compile the crates again. The cache keeps the test binaries, one for
+# the plain tests of each crate and one for each fixture suite, so a step
+# relinks only those of the crates the branch changed; a fixture asked for
+# meanwhile waits for the step that holds the lock, then builds its one
+# binary. The log says which step is running and when each ended.
 (
     cd compiler && nohup sh -c '
         for step in "-p lus_cli --tests" "--workspace --tests"; do
