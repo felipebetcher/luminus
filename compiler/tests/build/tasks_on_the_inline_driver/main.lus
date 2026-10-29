@@ -24,7 +24,7 @@ long: Duration = .Duration(seconds = 0, nanoseconds = 2000000);
 
 Nap = * type { Fresh, Once, Twice };
 
-naps_ask = 0 function (state: Nap) -> Option(Request(Kept)) {
+naps_ask = 0 function (state: 0 Nap) -> Option(Request(Kept)) {
     match state {
         .Fresh { .None }
         .Once { .Some(value = .One(leaf = .Sleep(duration = short))) }
@@ -32,7 +32,7 @@ naps_ask = 0 function (state: Nap) -> Option(Request(Kept)) {
     }
 };
 
-Count = function (state: Nap) -> Type { u64 };
+Count = function (state: 0 Nap) -> Type { u64 };
 
 naps = function (
     at: Ref(TaskCell(Count, .Fresh)),
@@ -106,7 +106,7 @@ Race = * type {
     AfterLong(rest: 0 function (u: Unit) -> Kept(.Sleep(duration = short))),
 };
 
-race_ask = 0 function (state: Race) -> Option(Request(Kept)) {
+race_ask = 0 function (state: 0 Race) -> Option(Request(Kept)) {
     match state {
         .Fresh { .None }
         .Racing { .Some(value = .Any(first = .Sleep(duration = short), second = .Sleep(duration = long))) }
@@ -116,7 +116,7 @@ race_ask = 0 function (state: Race) -> Option(Request(Kept)) {
 };
 
 // Which sleep came first: 1 for the short one, 2 for the long one.
-First = function (state: Race) -> Type { u64 };
+First = function (state: 0 Race) -> Type { u64 };
 
 race = function (
     at: Ref(TaskCell(First, .Fresh)),

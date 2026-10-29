@@ -353,8 +353,12 @@ pub enum MachinePart {
     Kids,
     /// What it waits for in each state.
     Asks,
-    /// The state it starts in, made of its arguments.
+    /// The state it starts in, made of its arguments: an erased function,
+    /// whose call a type names.
     Start,
+    /// The same state, built where the task starts, with the equation that
+    /// it is the one `Start` gives.
+    Begin,
     /// The step.
     Step,
     /// What a call of the function is: the future of its arguments, which
@@ -495,6 +499,9 @@ pub const MACHINE_NAMES: &[&str] = &[
     "slot#",
     "cell#",
     "from#",
+    "objective#",
+    "begin",
+    "Objective",
     "0",
     "record",
     "start_machine",
@@ -546,7 +553,7 @@ impl MachinePart {
     }
 
     /// Every part, in the order of the definitions.
-    pub const ALL: [MachinePart; 11] = [
+    pub const ALL: [MachinePart; 12] = [
         MachinePart::Plain,
         MachinePart::Args,
         MachinePart::Frame,
@@ -557,6 +564,7 @@ impl MachinePart {
         MachinePart::Kids,
         MachinePart::Asks,
         MachinePart::Start,
+        MachinePart::Begin,
         MachinePart::Step,
     ];
 
@@ -577,6 +585,7 @@ impl MachinePart {
             MachinePart::Kids => "#Kids",
             MachinePart::Asks => "#Asks",
             MachinePart::Start => "#start",
+            MachinePart::Begin => "#begin",
             MachinePart::Step => "#step",
             MachinePart::Future => "#future",
         }

@@ -10,7 +10,7 @@
 (TaskCell, Bell, NoChildren) = std.driver;
 memory = std.memory;
 
-Out = function (state: u64) -> Type { u64 };
+Out = function (state: 0 u64) -> Type { u64 };
 
 Parent = type { Parent(count: u64, slot: TaskCell(T = Out)) };
 

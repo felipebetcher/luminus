@@ -49,7 +49,7 @@ spawn_on_inline = function (
     objective: Objective(F.State(Kept, args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Children(Kept, args)),
-    holds: function (at: Ref(F.Children(Kept, args)), state: F.State(Kept, args)) -> NoMask(F.Kids(Kept, args, at, state)),
+    holds: function (at: Ref(F.Children(Kept, args)), state: 0 F.State(Kept, args)) -> NoMask(F.Kids(Kept, args, at, state)),
 ) -> Result(
     (
         rt: Instance(inline, inst, thread),
@@ -65,7 +65,7 @@ spawn_on_inline = function (
         cell,
         rt,
         on,
-        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, first = first),
+        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, objective = held, first = first),
         D = inline,
         Asks = function (state) { F.Asks(args, state, Later = Kept) },
         Kids = function (at, state) { F.Kids(Kept, args, at, state) },
@@ -88,13 +88,15 @@ naps_in_a_parent = function (
     heap: Heap,
     host: Host,
 ) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host), Exited) {
-    .Some(value = (at = cell)) = memory.alloc(T = parent.Cell(Kept, .Args, parent.start(args = .Args, Later = Kept))).made else {
+    .Some(value = (at = cell)) = memory.alloc(T = parent.Cell(Kept, .Args, parent.start(Kept, .Args))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    mut cell.state = const parent.start(args = .Args, Later = Kept);
+    (state = begun, same = started) = const driver.start_machine(args = .Args, F = parent, Later = Kept);
+    .Refl = started;
+    mut cell.state = begun;
     mut cell.ended = .Bell(count = 0, waiter = 0);
     .Ok(value = (rt = spawned, on = handed, task = child)) =
-        spawn_on_inline(rt, on, cell, F = parent, args = .Args, first = parent.start(args = .Args, Later = Kept), fresh = .Refl) else {
+        spawn_on_inline(rt, on, cell, F = parent, args = .Args, first = parent.start(Kept, .Args), fresh = .Refl) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (on = reaped, left = ended)) = driver.reap(at = cell, on = handed, task = child) else {

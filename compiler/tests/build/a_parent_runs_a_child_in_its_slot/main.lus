@@ -38,7 +38,7 @@ Kids0 = type { Kids0(c0: Slot(F = naps, Later = Kept)) };
 PState = * type { PStart, PAwait(s: 0 naps.State(Kept, .Args)) };
 
 // What the parent waits on: what naps waits on in the state it keeps.
-PAsks = 0 function (state: PState) -> Option(driver.Request(Kept)) {
+PAsks = 0 function (state: 0 PState) -> Option(driver.Request(Kept)) {
     match state {
         .PStart { .None }
         .PAwait(s = s) { naps.Asks(.Args, s, Later = Kept) }
@@ -47,14 +47,14 @@ PAsks = 0 function (state: PState) -> Option(driver.Request(Kept)) {
 
 // What the parent holds of its slots: nothing in it at the start; while naps
 // runs, what the cut of the slot leaves, at naps' first state.
-PKids = function (at: Ref(Kids0), state: PState) -> tracked Type {
+PKids = function (at: Ref(Kids0), state: 0 PState) -> tracked Type {
     match state {
         .PStart { Access(at, .Uninit) }
         .PAwait(s = s) {
             (
                 record: Shell(at, .Uninit),
-                slot: Shell(at.c0.ref, .Uninit, T = Slot(naps, Kept, .Args, naps.start(args = .Args, Later = Kept))),
-                cell: Shell(at.c0.cell.ref, .Uninit, T = naps.Cell(Kept, .Args, naps.start(args = .Args, Later = Kept))),
+                slot: Shell(at.c0.ref, .Uninit, T = Slot(naps, Kept, .Args, naps.start(Kept, .Args))),
+                cell: Shell(at.c0.cell.ref, .Uninit, T = naps.Cell(Kept, .Args, naps.start(Kept, .Args))),
                 state: Access(at.c0.cell.state.ref, .Init(s), T = naps.State(Kept, .Args)),
                 result: Access(at.c0.cell.result.ref, .Uninit, T = naps.Output(.Args)),
                 ended: Access(at.c0.cell.ended.ref, .Bell(count = 0, waiter = 0)),
@@ -64,9 +64,7 @@ PKids = function (at: Ref(Kids0), state: PState) -> tracked Type {
     }
 };
 
-PCount = function (state: PState) -> Type { u64 };
-
-nfirst: naps.State(Kept, .Args) = const naps.start(args = .Args, Later = Kept);
+PCount = function (state: 0 PState) -> Type { u64 };
 
 pstep = function (
     at: Ref(TaskCell(PCount, .PStart, Kids0)),
@@ -95,17 +93,16 @@ pstep = function (
         .PStart {
             .Refl = read;
             .Start = got else { .Replied(same = same) { match same { } } };
-            child: Ref(Slot(naps, Kept, .Args, nfirst)) = at.children.c0.ref;
-            mut child.cell.state = nfirst;
+            child: Ref(Slot(naps, Kept, .Args, naps.start(Kept, .Args))) = at.children.c0.ref;
+            (state = begun) = const driver.start_machine(args = .Args, F = naps, Later = Kept);
+            mut child.cell.state = begun;
             mut child.cell.ended = .Bell(count = 0, waiter = 0);
-            .Ok(value = (next = n, after = a, cell = back)) = driver.step_machine(at = child.cell.ref, got = .Start(none = .Refl), F = naps, Block = Block, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = .Args, first = nfirst, state = nfirst) else {
+            .Ok(value = (next = n, after = a, cell = back)) = driver.step_machine(at = child.cell.ref, got = .Start(none = .Refl), F = naps, Block = Block, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = .Args, first = naps.start(Kept, .Args), state = naps.start(Kept, .Args)) else {
                 .Error(reason) { .Error(reason) }
             };
             match n {
                 .Wait(want) {
                     (state = cstate, slot = cslot, asks = told, kids = ckids) = back;
-                    // The parent's slot and naps' are two cells.
-                    (left = mine, right = theirs) = memory.apart(a = at.result.ref, b = child.cell.result.ref, left = slot, right = cslot);
                     mut at.state = .PAwait(s = a);
                     .Ok(value = (next = .Wait(want), after = .PAwait(s = a)))
                 }
@@ -124,15 +121,13 @@ pstep = function (
             is: Eq(.PAwait(s = s), state) = init_same(read);
             held: PKids(at.children.ref, .PAwait(s = s)) = kids;
             woke: Wake(PAsks(.PAwait(s = s))) = cast(value = got, Family = function (x: PState) -> Type { Wake(PAsks(x)) }, eq = sym(is));
-            child: Ref(Slot(naps, Kept, .Args, nfirst)) = at.children.c0.ref;
-            .Ok(value = (next = n, after = a, cell = back)) = driver.step_machine(at = child.cell.ref, got = woke, F = naps, Block = Block, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = .Args, first = nfirst, state = s) else {
+            child: Ref(Slot(naps, Kept, .Args, naps.start(Kept, .Args))) = at.children.c0.ref;
+            .Ok(value = (next = n, after = a, cell = back)) = driver.step_machine(at = child.cell.ref, got = woke, F = naps, Block = Block, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = .Args, first = naps.start(Kept, .Args), state = s) else {
                 .Error(reason) { .Error(reason) }
             };
             match n {
                 .Wait(want) {
                     (state = cstate, slot = cslot, asks = told, kids = ckids) = back;
-                    // The parent's slot and naps' are two cells.
-                    (left = mine, right = theirs) = memory.apart(a = at.result.ref, b = child.cell.result.ref, left = slot, right = cslot);
                     mut at.state = .PAwait(s = a);
                     .Ok(value = (next = .Wait(want), after = .PAwait(s = a)))
                 }

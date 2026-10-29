@@ -2328,6 +2328,8 @@ impl Lowering<'_, '_, '_, '_> {
         defs.insert(Part::Of(MachinePart::Asks), (None, asks));
         let start = self.start_def(&names);
         defs.insert(Part::Of(MachinePart::Start), (None, start));
+        let begin = self.begin_def(&names);
+        defs.insert(Part::Of(MachinePart::Begin), (None, begin));
         let step = self.step_def(&names, step_branches);
         defs.insert(Part::Of(MachinePart::Step), (None, step));
         let (ty, record) = self.record(&names);
@@ -3915,13 +3917,12 @@ impl Lowering<'_, '_, '_, '_> {
                 let result = cell(self, "result");
                 self.tree.expr(Expr::AddressOf(result))
             };
-            let slot = self.tree.name("slot#");
-            let cslot = self.tree.name(&format!("cslot#{at}"));
+            // The two accesses are found: the one of the task's result is
+            // not the step's `slot#` any more where the move of the state at
+            // entry stated its facts.
             let list = [
                 self.tree.arg(Some("a"), mine),
                 self.tree.arg(Some("b"), theirs),
-                self.tree.arg(Some("left"), slot),
-                self.tree.arg(Some("right"), cslot),
             ];
             let call = self.tree.call(apart, &list);
             inner.push(self.tree.expr_stmt(call));
@@ -4037,13 +4038,13 @@ impl Lowering<'_, '_, '_, '_> {
     /// the result and, with children, what the step holds of their slots. A
     /// write through an address in the body of a loop makes the access a
     /// state (`lang.md` 2.14). Each holds at every turn what it held at the
-    /// entry: only an exit writes it. The outermost loop finds its cell by
-    /// search, since the read of the state gave a new access back and no
-    /// variable named `cell#` is in scope there; a loop inside it starts
-    /// from the variable of the loop around, which no turn used.
+    /// entry: only an exit writes it. The outermost loop finds its cell and
+    /// its slot by search, since no variable of those names is in scope
+    /// there; a loop inside it starts from the variables of the loop around,
+    /// which no turn used.
     ///
     /// ```text
-    /// cell#: std.memory.Access(at#.state.ref, .Init(state)),
+    /// cell#: std.memory.Access(at#.state.ref, .Uninit),
     /// slot#: std.memory.Access(at#.result.ref, .Uninit),
     /// kids#: name#Kids(at#.children.ref, whole#, Later# = Later#, args# = args#),
     /// ```
@@ -4057,11 +4058,9 @@ impl Lowering<'_, '_, '_, '_> {
             this.tree.call(access, &list)
         };
         let mut states = Vec::new();
-        let init = self.tree.ctor("Init");
-        let state = self.tree.name("state");
-        let arg = self.tree.arg(None, state);
-        let held = self.tree.call(init, &[arg]);
-        let ty = token(self, "state", held);
+        // The step took the state out of its cell at entry (`lang.md` 4.11).
+        let empty = self.tree.ctor("Uninit");
+        let ty = token(self, "state", empty);
         states.push(LoopState {
             name: self.tree.ident("cell#"),
             ty: Some(ty),
@@ -4783,6 +4782,7 @@ impl Free<'_> {
 struct PartNames {
     args: Symbol,
     start: Symbol,
+    begin: Symbol,
     frame: Symbol,
     held: Symbol,
     state: Symbol,
@@ -4799,6 +4799,7 @@ impl PartNames {
         PartNames {
             args: of(MachinePart::Args),
             start: of(MachinePart::Start),
+            begin: of(MachinePart::Begin),
             frame: of(MachinePart::Frame),
             held: of(MachinePart::Held),
             state: of(MachinePart::State),
@@ -5204,6 +5205,8 @@ impl Lowering<'_, '_, '_, '_> {
         let later = later_type(self.tree);
         let args = self.args_binder(names, false);
         let state = self.state_of_later(names);
+        // The state is only read in types here (`lang.md` 4.11).
+        let state = self.tree.marked(Mark::Zero, state);
         let binders = [
             self.tree.binder(LATER, later),
             args,
@@ -5286,9 +5289,65 @@ impl Lowering<'_, '_, '_, '_> {
     /// frame, each equal to itself.
     fn start_def(&mut self, names: &PartNames) -> ExprId {
         let later = later_type(self.tree);
-        let args = self.args_binder(names, false);
+        let args = self.args_binder(names, true);
         let binders = [self.tree.binder(LATER, later), args];
         let result = self.state_of_later(names);
+        let value = self.start_value();
+        let body = self.tree.block(&[], Some(value));
+        // A call of it is a term, which a type names: the state may be used
+        // once, and a function that gives such a value is an action (rule 6
+        // of `lang.md` 1.3). `begin` of the record builds it where the task
+        // starts.
+        let function = self.tree.function(&binders, Some(result), Some(body));
+        self.tree.marked(Mark::Zero, function)
+    }
+
+    /// `name#begin`: the first state, built where the task starts from the
+    /// arguments it holds, with the equation that it is the one `name#start`
+    /// gives, by the definition of that one (`lang.md` 4.11).
+    ///
+    /// ```text
+    /// function (Later#, args#: name#Args) -> (state: name#State(Later#, args#),
+    ///     same: Eq(state, name#start(Later#, args#))) { (state = ..., same = .Refl) }
+    /// ```
+    fn begin_def(&mut self, names: &PartNames) -> ExprId {
+        let later = later_type(self.tree);
+        let args = self.args_binder(names, false);
+        let binders = [self.tree.binder(LATER, later), args];
+        let state_ty = self.state_of_later(names);
+        let same_ty = {
+            let eq = self.tree.name("Eq");
+            let state = self.tree.name("state");
+            let head = self.tree.name_of(names.start);
+            let later = self.tree.name(LATER);
+            let args = self.tree.name("args#");
+            let list = [
+                self.tree.arg(Some(LATER), later),
+                self.tree.arg(Some("args#"), args),
+            ];
+            let first = self.tree.call(head, &list);
+            let list = [self.tree.arg(None, state), self.tree.arg(None, first)];
+            self.tree.call(eq, &list)
+        };
+        let fields = [
+            self.tree.binder("state", state_ty),
+            self.tree.binder("same", same_ty),
+        ];
+        let result = self.tree.tuple_type(&fields);
+        let value = self.start_value();
+        let refl = self.tree.ctor("Refl");
+        let entries = [
+            self.tree.arg(Some("state"), value),
+            self.tree.arg(Some("same"), refl),
+        ];
+        let tuple = self.tree.tuple(&entries);
+        let body = self.tree.block(&[], Some(tuple));
+        self.tree.function(&binders, Some(result), Some(body))
+    }
+
+    /// The first state, read off `args#`: `.State(frame = .Start(p = args#.p,
+    /// ...), held = (f#k = .Refl, ...))`.
+    fn start_value(&mut self) -> ExprId {
         let mut fields = Vec::new();
         let mut eqs = Vec::new();
         for (index, param) in self.params.clone().into_iter().enumerate() {
@@ -5322,9 +5381,7 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.arg(Some("held"), held),
         ];
         let state = self.tree.ctor("State");
-        let value = self.tree.call(state, &args);
-        let body = self.tree.block(&[], Some(value));
-        self.tree.function(&binders, Some(result), Some(body))
+        self.tree.call(state, &args)
     }
 
     /// `name#step`: given the driver's `Block` and `Later`, its `hold`, the
@@ -5338,11 +5395,20 @@ impl Lowering<'_, '_, '_, '_> {
         let args = self.args_binder(names, true);
         let state = self.state_of_later(names);
         let first = self.tree.marked(Mark::Zero, state);
+        let objective = {
+            let head = self.tree.name("Objective");
+            let args_ty = self.tree.name_of(names.args);
+            let arg = self.tree.arg(None, args_ty);
+            self.tree.call(head, &[arg])
+        };
         let binders = [
             self.tree.binder(BLOCK, block),
             self.tree.binder(LATER, later),
             self.tree.binder(HOLD, hold),
             args,
+            // That the arguments are objective: the step's families capture
+            // them (`lang.md` 2.5, 3.8), and whoever steps it decides it.
+            self.tree.binder("objective#", objective),
             // `first#`: no name of the program is hidden by it.
             self.tree.binder("first#", first),
         ];
@@ -5379,7 +5445,9 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.arg(Some("C"), children),
         ];
         let result = self.tree.call(step_of, &args);
-        // `(got = whole#, same = read#) = std.memory.read(at = at#.state.ref);`
+        // `(got = whole#, same = read#) = std.memory.move_out(at = at#.state.ref);`
+        // The state is a value the cell owns: the step takes it out, and a
+        // stop writes the next one back (`lang.md` 4.11).
         let whole = self.tree.pat_named("whole#");
         let read_pat = self.tree.pat_named("read#");
         let got_sym = self.tree.sym("got");
@@ -5387,7 +5455,7 @@ impl Lowering<'_, '_, '_, '_> {
         let pat = self
             .tree
             .pat_tuple(&[(Some(got_sym), whole), (Some(same_sym), read_pat)]);
-        let read = self.tree.path(&["std", "memory", "read"]);
+        let read = self.tree.path(&["std", "memory", "move_out"]);
         let at = self.tree.name("at#");
         let cell = self.tree.field(at, "state");
         let address = self.tree.expr(Expr::AddressOf(cell));
@@ -5418,8 +5486,6 @@ impl Lowering<'_, '_, '_, '_> {
         if children {
             let kids = self.tree.pat_named("kids0#");
             params.push((Some("kids"), kids));
-            let slot = self.tree.pat_named("slot#");
-            params.push((Some("slot"), slot));
         }
         // The type of the cell a loop the step writes carries names the
         // state (see `Lowering::written_states`).
@@ -5481,7 +5547,7 @@ impl Lowering<'_, '_, '_, '_> {
         self.tree.call(asks, &list)
     }
 
-    /// `F.start(args = a#k, Later = Later#)`: the first state of the child
+    /// `F.start(Later#, a#k)`: the first state of the child
     /// awaited at the `await` numbered `at`.
     fn child_first(
         &mut self,
@@ -5493,10 +5559,8 @@ impl Lowering<'_, '_, '_, '_> {
         let start = self.tree.field(f, "start");
         let args = self.tree.name(&format!("a#{at}"));
         let later = self.tree.name(LATER);
-        let list = [
-            self.tree.arg(Some("args"), args),
-            self.tree.arg(Some("Later"), later),
-        ];
+        // `start` is an erased function: its arguments are by position.
+        let list = [self.tree.arg(None, later), self.tree.arg(None, args)];
         self.tree.call(start, &list)
     }
 
@@ -5988,14 +6052,28 @@ impl Lowering<'_, '_, '_, '_> {
                 body,
             )
         };
-        // `start` is the top-level function itself: a lambda that runs takes
-        // no family binder such as `Later` (`lang.md` 2.5).
-        let start = self.tree.name_of(names.start);
-        // That the arguments are objective, which a step's type asks of what
-        // its lambdas capture (`lang.md` 3.8), the checker finds.
+        // `start = function (Later#, args#) { name#start(Later#, args#) }`:
+        // a lambda takes the field's kind, a named erased function its own.
+        let start = {
+            let head = self.tree.name_of(names.start);
+            let later = self.tree.name(LATER);
+            let args = self.tree.name("args#");
+            let list = [
+                self.tree.arg(Some(LATER), later),
+                self.tree.arg(Some("args#"), args),
+            ];
+            let call = self.tree.call(head, &list);
+            let body = self.tree.block(&[], Some(call));
+            let later_pat = self.tree.pat_named(LATER);
+            let args_pat = self.tree.pat_named("args#");
+            // An erased function takes every binder by position.
+            self.tree
+                .lambda(&[(None, later_pat), (None, args_pat)], body)
+        };
+        let begin = self.tree.name_of(names.begin);
         let ctor = self.tree.ctor("Machine");
         let args = [
-            self.tree.arg(Some("start"), start),
+            self.tree.arg(Some("begin"), begin),
             self.tree.arg(Some("step"), step),
             self.tree.arg(Some("Args"), args_ty),
             self.tree.arg(Some("State"), state),
@@ -6005,6 +6083,8 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.arg(Some("Children"), children),
             self.tree.arg(Some("Kids"), kids),
             self.tree.arg(Some("Asks"), asks),
+            // Erased, so after the fields that run.
+            self.tree.arg(Some("start"), start),
         ];
         let value = self.tree.call(ctor, &args);
         (ty, value)

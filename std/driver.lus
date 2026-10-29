@@ -275,7 +275,7 @@ pub NoChildren = * type { pub NoChildren };
 // at its end, and the slots of the children it awaits. The result's type
 // depends on the state it started with, `first`, which no field holds after
 // the first step.
-pub TaskCell = type (S: Type, T: function (state: S) -> Type, first: 0 S, C: Type = NoChildren) {
+pub TaskCell = type (S: Type, T: function (state: 0 S) -> Type, first: 0 S, C: Type = NoChildren) {
     pub TaskCell(state: S, result: T(first), ended: Bell, children: C),
 };
 
@@ -284,12 +284,12 @@ pub TaskCell = type (S: Type, T: function (state: S) -> Type, first: 0 S, C: Typ
 // gone, and no child held.
 pub CellAfter = function (
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
     Later: function (kept: 0 Leaf) -> Type,
-    Asks: 0 function (state: S) -> Option(Request(Later)),
+    Asks: 0 function (state: 0 S) -> Option(Request(Later)),
     C: Type,
-    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
     at: Ref(TaskCell(T, first, C)),
     next: Step(Later),
     after: S,
@@ -325,11 +325,11 @@ pub StepOf = function (
     Block: function (thread: ThreadId) -> tracked Type,
     Later: function (kept: 0 Leaf) -> Type,
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
-    Asks: 0 function (state: S) -> Option(Request(Later)),
+    Asks: 0 function (state: 0 S) -> Option(Request(Later)),
     C: Type,
-    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
 ) -> Type {
     function (
         at: Ref(TaskCell(T, first, C)),
@@ -362,33 +362,39 @@ pub StepOf = function (
 // the driver beside what every step gets (nothing yet); the type of its result
 // at those arguments, the same at every state; the cell it runs in; the slots
 // of the children it awaits, and what it holds of them in each state; what it
-// waits on in each state; the state it starts in; and its step. The body never
-// names `Later`: a state holds a value of it only erased, behind `hold`, which
-// the driver gives where its `Later` is known. A `Machine` is a key or
-// nothing, as an `Allocator` is.
+// waits on in each state; the state it starts in, erased, which types name;
+// the function that builds that state from the arguments where the task
+// starts; and its step. A state is a value the cell owns, which may be used
+// once: the step takes it out and writes the next one back, and a function
+// that names a state in a type takes it erased. The body never names
+// `Later`: a state holds a value of it only erased, behind `hold`, which the
+// driver gives where its `Later` is known. A `Machine` is a key or nothing,
+// as an `Allocator` is.
 
 pub Machine = * type {
     pub Machine(
         Args: Type,
-        State: function (Later: function (kept: 0 Leaf) -> 1 Type, args: Args) -> Type,
+        State: function (Later: function (kept: 0 Leaf) -> 1 Type, args: 0 Args) -> Type,
         Needs: tracked Type,
-        Output: function (args: Args) -> Type,
-        Cell: function (Later: function (kept: 0 Leaf) -> 1 Type, args: Args, first: 0 State(Later, args)) -> Type,
-        Children: function (Later: function (kept: 0 Leaf) -> 1 Type, args: Args) -> Type,
+        Output: function (args: 0 Args) -> Type,
+        Cell: function (Later: function (kept: 0 Leaf) -> 1 Type, args: 0 Args, first: 0 State(Later, args)) -> Type,
+        Children: function (Later: function (kept: 0 Leaf) -> 1 Type, args: 0 Args) -> Type,
         Kids: function (
             Later: function (kept: 0 Leaf) -> 1 Type,
-            args: Args,
+            args: 0 Args,
             at: Ref(Children(Later, args)),
-            state: State(Later, args),
+            state: 0 State(Later, args),
         ) -> tracked Type,
-        Asks: 0 function (Later: function (kept: 0 Leaf) -> 1 Type, args: Args, state: State(Later, args)) -> Option(Request(Later)),
-        start: function (Later: function (kept: 0 Leaf) -> 1 Type, args: Args) -> State(Later, args),
-        objective: Objective(Args),
+        Asks: 0 function (Later: function (kept: 0 Leaf) -> 1 Type, args: 0 Args, state: 0 State(Later, args)) -> Option(Request(Later)),
+        start: 0 function (Later: function (kept: 0 Leaf) -> 1 Type, args: 0 Args) -> State(Later, args),
+        begin: function (Later: function (kept: 0 Leaf) -> 1 Type, args: Args)
+            -> (state: State(Later, args), same: Eq(state, start(Later, args))),
         step: function (
             Block: function (thread: ThreadId) -> tracked Type,
             Later: function (kept: 0 Leaf) -> 1 Type,
             hold: function (kept: 0 Leaf, rest: 0 Later(kept)) -> (get: 0 function (u: Unit) -> Later(kept), same: Eq(get(.Unit), rest)),
             args: 0 Args,
+            objective: Objective(Args),
             first: 0 State(Later, args),
         ) -> StepOf(
             Block,
@@ -409,11 +415,11 @@ pub step_child = function (
     Block: function (thread: ThreadId) -> tracked Type,
     Later: function (kept: 0 Leaf) -> Type,
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
-    Asks: 0 function (state: S) -> Option(Request(Later)),
+    Asks: 0 function (state: 0 S) -> Option(Request(Later)),
     C: Type,
-    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
     step: StepOf(Block, T, first, Asks, Kids, C = C),
     at: Ref(TaskCell(T, first, C)),
     state: 0 S,
@@ -446,20 +452,22 @@ pub start_machine = function (
     F: const Machine,
     Later: function (kept: 0 Leaf) -> 1 Type,
     args: F.Args,
-) -> (state: F.State(Later, args), same: Eq(state, F.start(args, Later = Later))) {
-    (state = F.start(args, Later = Later), same = .Refl)
+) -> (state: F.State(Later, args), same: Eq(state, F.start(Later, args))) {
+    F.begin(args, Later = Later)
 };
 
 // One step of the machine of an async function, as a child in its parent's
 // slot: the machine is a key, so its step is known where the program is built
 // (lang.md 2.15), and the parent gives it the driver's `Block`, `Later` and
-// `hold` it was given.
+// `hold` it was given. The step's families capture the arguments, so they are
+// objective (lang.md 2.5, 3.8): the caller, which knows `F`, decides it.
 pub step_machine = function (
     F: const Machine,
     Block: function (thread: ThreadId) -> tracked Type,
     Later: function (kept: 0 Leaf) -> 1 Type,
     hold: function (kept: 0 Leaf, rest: 0 Later(kept)) -> (get: 0 function (u: Unit) -> Later(kept), same: Eq(get(.Unit), rest)),
     args: 0 F.Args,
+    objective: Objective(F.Args),
     first: 0 F.State(Later, args),
     at: Ref(TaskCell(function (state) { F.Output(args) }, first, F.Children(Later, args))),
     state: 0 F.State(Later, args),
@@ -483,7 +491,7 @@ pub step_machine = function (
     Exited,
 ) {
     step_child(
-        step = F.step(Block = Block, Later = Later, hold = hold, args = args, first = first),
+        step = F.step(Block = Block, Later = Later, hold = hold, args = args, objective = objective, first = first),
         at,
         got,
         Asks = function (state) { F.Asks(args, state, Later = Later) },
@@ -609,11 +617,11 @@ pub Driver = * type {
         Running: function (
             inst: Name,
             S: Type,
-            T: function (state: S) -> Type,
+            T: function (state: 0 S) -> Type,
             first: 0 S,
             C: Type,
             at: Ref(TaskCell(T, first, C)),
-            Kids: function (at: Ref(C), state: S) -> tracked Type,
+            Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
         ) -> Type,
         Ticket: function (inst: Name, n: Nat, want: Request(Later)) -> Type,
         Block: function (thread: ThreadId) -> tracked Type,
@@ -641,11 +649,11 @@ pub Driver = * type {
         park: function (
             inst: Name,
             S: Type,
-            T: function (state: S) -> Type,
+            T: function (state: 0 S) -> Type,
             first: 0 S,
-            Asks: 0 function (state: S) -> Option(Request(Later)),
+            Asks: 0 function (state: 0 S) -> Option(Request(Later)),
             C: Type,
-            Kids: function (at: Ref(C), state: S) -> tracked Type,
+            Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
             part: Part,
             at: Ref(Shared(inst)),
             right: Right(inst, part),
@@ -663,16 +671,16 @@ pub Driver = * type {
             objective: Objective(S),
             gives: NoMask(T(first)),
             slots: NoMask(C),
-            holds: function (at: Ref(C), state: S) -> NoMask(Kids(at, state)),
+            holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
             step: StepOf(Block, T, first, Asks, Kids),
         ) -> (right: Right(inst, part), task: Running(inst, cell, Kids)),
         finish: function (
             inst: Name,
             S: Type,
-            T: function (state: S) -> Type,
+            T: function (state: 0 S) -> Type,
             first: 0 S,
             C: Type,
-            Kids: function (at: Ref(C), state: S) -> tracked Type,
+            Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
             cell: Ref(TaskCell(T, first, C)),
             value: 0 T(first),
             result: Access(cell.result.ref, .Init(value)),
@@ -713,10 +721,10 @@ pub Driver = * type {
         reap: function (
             inst: Name,
             S: Type,
-            T: function (state: S) -> Type,
+            T: function (state: 0 S) -> Type,
             first: 0 S,
             C: Type,
-            Kids: function (at: Ref(C), state: S) -> tracked Type,
+            Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
             cell: Ref(TaskCell(T, first, C)),
             thread: ThreadId,
             part: Part,
@@ -748,10 +756,10 @@ pub Driver = * type {
         claim: function (
             inst: Name,
             S: Type,
-            T: function (state: S) -> Type,
+            T: function (state: 0 S) -> Type,
             first: 0 S,
             C: Type,
-            Kids: function (at: Ref(C), state: S) -> tracked Type,
+            Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
             cell: Ref(TaskCell(T, first, C)),
             thread: ThreadId,
             part: Part,
@@ -810,11 +818,11 @@ pub Task = type (
     D: Driver,
     inst: Name,
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
     C: Type,
     at: Ref(TaskCell(T, first, C)),
-    Kids: function (at: Ref(C), state: S) -> tracked Type = function (at: Ref(C), state: S) -> tracked Type { Access(at, .Uninit) },
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type = function (at: Ref(C), state: 0 S) -> tracked Type { Access(at, .Uninit) },
 ) {
     pub Task(inner: D.Running(inst, at, Kids), listen: Listen(at.ended.ref)),
 };
@@ -907,11 +915,11 @@ pub spawn_step = function (
     D: const Driver,
     inst: Name,
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
-    Asks: 0 function (state: S) -> Option(Request(D.Later)),
+    Asks: 0 function (state: 0 S) -> Option(Request(D.Later)),
     C: Type,
-    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
     cell: Ref(TaskCell(T, first, C)),
     thread: ThreadId,
     rt: Instance(D, inst, thread),
@@ -928,7 +936,7 @@ pub spawn_step = function (
     objective: Objective(S),
     gives: NoMask(T(first)),
     slots: NoMask(C),
-    holds: function (at: Ref(C), state: S) -> NoMask(Kids(at, state)),
+    holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
     host: Host,
     step: StepOf(D.Block, T, first, Asks, Kids),
 ) -> Result(
@@ -997,10 +1005,10 @@ pub reap = function (
     D: const Driver,
     inst: Name,
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
     C: Type,
-    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
     at: Ref(TaskCell(T, first, C)),
     thread: ThreadId,
     part: Part,
@@ -1056,8 +1064,9 @@ pub spawn = function (
     inst: Name,
     F: const Machine,
     first: 0 F.Args,
+    args_objective: Objective(F.Args),
     fut: Future(F, first),
-    at: Ref(TaskCell(function (state) { F.Output(first) }, F.start(args = first, Later = D.Later), F.Children(D.Later, first))),
+    at: Ref(TaskCell(function (state) { F.Output(first) }, F.start(D.Later, first), F.Children(D.Later, first))),
     thread: ThreadId,
     rt: Instance(D, inst, thread),
     part: Part,
@@ -1066,14 +1075,14 @@ pub spawn = function (
     may: D.Block(thread),
     state: Access(at.state.ref, .Uninit),
     slot: Access(at.result.ref, .Uninit),
-    kids: F.Kids(D.Later, first, at.children.ref, F.start(args = first, Later = D.Later)),
+    kids: F.Kids(D.Later, first, at.children.ref, F.start(D.Later, first)),
     word: Access(at.ended.ref, .Uninit),
-    fresh: Eq(F.Asks(first, F.start(args = first, Later = D.Later), Later = D.Later), .None),
+    fresh: Eq(F.Asks(first, F.start(D.Later, first), Later = D.Later), .None),
     plain: NoMask(F.State(D.Later, first)),
     objective: Objective(F.State(D.Later, first)),
     gives: NoMask(F.Output(first)),
     slots: NoMask(F.Children(D.Later, first)),
-    holds: function (at: Ref(F.Children(D.Later, first)), state: F.State(D.Later, first)) -> NoMask(F.Kids(D.Later, first, at, state)),
+    holds: function (at: Ref(F.Children(D.Later, first)), state: 0 F.State(D.Later, first)) -> NoMask(F.Kids(D.Later, first, at, state)),
     host: Host,
 ) -> Result(
     (
@@ -1089,13 +1098,14 @@ pub spawn = function (
     .Future(state = args, pending = p, same = e) = fut;
     .Pending = p;
     .Refl = e;
-    mut at.state = F.start(args, Later = D.Later);
+    (state = s, same = began) = F.begin(args, Later = D.Later);
+    mut at.state = s;
     mut at.ended = .Bell(count = 0, waiter = 0);
     spawn_step(
         cell = at,
         rt,
         on,
-        step = F.step(Block = D.Block, Later = D.Later, hold = D.hold, args = first, first = F.start(args = first, Later = D.Later)),
+        step = F.step(Block = D.Block, Later = D.Later, hold = D.hold, args = first, objective = args_objective, first = F.start(D.Later, first)),
         D = D,
         Asks = function (state) { F.Asks(first, state, Later = D.Later) },
         Kids = function (at, state) { F.Kids(D.Later, first, at, state) },
@@ -1118,10 +1128,10 @@ pub join = function (
     D: const Driver,
     inst: Name,
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
     C: Type,
-    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
     at: Ref(TaskCell(T, first, C)),
     thread: ThreadId,
     part: Part,

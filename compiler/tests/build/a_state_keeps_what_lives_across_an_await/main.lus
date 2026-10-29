@@ -62,7 +62,7 @@ spawn_on_inline = function (
     objective: Objective(F.State(Kept, args)),
     gives: NoMask(F.Output(args)),
     slots: NoMask(F.Children(Kept, args)),
-    holds: function (at: Ref(F.Children(Kept, args)), state: F.State(Kept, args)) -> NoMask(F.Kids(Kept, args, at, state)),
+    holds: function (at: Ref(F.Children(Kept, args)), state: 0 F.State(Kept, args)) -> NoMask(F.Kids(Kept, args, at, state)),
 ) -> Result(
     (
         rt: Instance(inline, inst, thread),
@@ -78,7 +78,7 @@ spawn_on_inline = function (
         cell,
         rt,
         on,
-        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, first = first),
+        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, objective = held, first = first),
         D = inline,
         Asks = function (state) { F.Asks(args, state, Later = Kept) },
         Kids = function (at, state) { F.Kids(Kept, args, at, state) },
@@ -96,13 +96,15 @@ main = function (host: Host) -> Result((host: Host), Exited) {
     .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    .Some(value = (at = cell)) = memory.alloc(T = keeps.Cell(Kept, (count = 10), keeps.start(args = (count = 10), Later = Kept))).made else {
+    .Some(value = (at = cell)) = memory.alloc(T = keeps.Cell(Kept, (count = 10), keeps.start(Kept, (count = 10)))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    mut cell.state = const keeps.start(args = (count = 10), Later = Kept);
+    (state = begun, same = started) = const driver.start_machine(args = (count = 10), F = keeps, Later = Kept);
+    .Refl = started;
+    mut cell.state = begun;
     mut cell.ended = .Bell(count = 0, waiter = 0);
     .Ok(value = (rt = spawned, on = handed, task = kept)) =
-        spawn_on_inline(rt = here, on = handle, cell, F = keeps, args = (count = 10), first = keeps.start(args = (count = 10), Later = Kept), fresh = .Refl) else {
+        spawn_on_inline(rt = here, on = handle, cell, F = keeps, args = (count = 10), first = keeps.start(Kept, (count = 10)), fresh = .Refl) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (on = reaped, left = ended)) = driver.reap(at = cell, on = handed, task = kept) else {
@@ -115,13 +117,15 @@ main = function (host: Host) -> Result((host: Host), Exited) {
         .No { puts(text = "the state lost what lived across an await"); }
     };
     memory.free(at = cell);
-    .Some(value = (at = echo)) = memory.alloc(T = echoes.Cell(Kept, (count = 7), echoes.start(args = (count = 7), Later = Kept))).made else {
+    .Some(value = (at = echo)) = memory.alloc(T = echoes.Cell(Kept, (count = 7), echoes.start(Kept, (count = 7)))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    mut echo.state = const echoes.start(args = (count = 7), Later = Kept);
+    (state = echo_first, same = echo_started) = const driver.start_machine(args = (count = 7), F = echoes, Later = Kept);
+    .Refl = echo_started;
+    mut echo.state = echo_first;
     mut echo.ended = .Bell(count = 0, waiter = 0);
     .Ok(value = (rt = again, on = lent, task = echoed)) =
-        spawn_on_inline(rt = spawned, on = reaped, cell = echo, F = echoes, args = (count = 7), first = echoes.start(args = (count = 7), Later = Kept), fresh = .Refl) else {
+        spawn_on_inline(rt = spawned, on = reaped, cell = echo, F = echoes, args = (count = 7), first = echoes.start(Kept, (count = 7)), fresh = .Refl) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (on = back, left = finished)) = driver.reap(at = echo, on = lent, task = echoed) else {

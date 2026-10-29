@@ -37,8 +37,8 @@ pub Waiting = type (inst: Name, n: Nat, want: Request(Kept)) { Waiting(held: Req
 // What a worker is given: the cell of the task, what its state and its slot
 // hold, what it holds of its children's slots, the Ring of its bell, the
 // request it asked, and its step.
-pub Job = type (S: Type, T: function (state: S) -> Type, first: 0 S, Asks: 0 function (state: S) -> Option(Request(Kept)),
-                C: Type, Kids: function (at: Ref(C), state: S) -> tracked Type, cell: Ref(TaskCell(T, first, C))) {
+pub Job = type (S: Type, T: function (state: 0 S) -> Type, first: 0 S, Asks: 0 function (state: 0 S) -> Option(Request(Kept)),
+                C: Type, Kids: function (at: Ref(C), state: 0 S) -> tracked Type, cell: Ref(TaskCell(T, first, C))) {
     pub Job(
         at: Ref(TaskCell(T, first, C)),
         current: 0 S,
@@ -56,7 +56,7 @@ pub Job = type (S: Type, T: function (state: S) -> Type, first: 0 S, Asks: 0 fun
 // held, and the Ring; or the stop of the program. The `.Error` holds an
 // `Exited`, which is never built, so the type is laid out as its `.Ok`, which
 // holds tokens alone: it has no size (lang.md 3.3, section 5).
-pub Done = function (S: Type, T: function (state: S) -> Type, first: 0 S, C: Type, cell: Ref(TaskCell(T, first, C))) -> Type {
+pub Done = function (S: Type, T: function (state: 0 S) -> Type, first: 0 S, C: Type, cell: Ref(TaskCell(T, first, C))) -> Type {
     Result(
         (
             value: 0 T(first),
@@ -73,15 +73,15 @@ pub Done = function (S: Type, T: function (state: S) -> Type, first: 0 S, C: Typ
 // or ended before it was parked.
 pub Worker = type (
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
     C: Type,
     cell: Ref(TaskCell(T, first, C)),
     inst: Name,
-    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
 ) {
     pub Started(thread: Thread(Done(cell))),
-    pub Unstarted(Asks: 0 function (state: S) -> Option(Request(Kept)), job: Job(Asks, Kids, cell)),
+    pub Unstarted(Asks: 0 function (state: 0 S) -> Option(Request(Kept)), job: Job(Asks, Kids, cell)),
     pub Ended(
         value: 0 T(first),
         result: Access(cell.result.ref, .Init(value)),
@@ -95,11 +95,11 @@ pub Worker = type (
 // after step, until the task ends and its bell rings. Its loop may not end.
 work = function (
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
-    Asks: 0 function (state: S) -> Option(Request(Kept)),
+    Asks: 0 function (state: 0 S) -> Option(Request(Kept)),
     C: Type,
-    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
     cell: 0 Ref(TaskCell(T, first, C)),
     job: Job(Asks, Kids, cell),
     thread: ThreadId,
@@ -171,11 +171,11 @@ try_claim = function (inst: Name, n: Nat, want: 0 Request(Kept), thread: ThreadI
 park = function (
     inst: Name,
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
-    Asks: 0 function (state: S) -> Option(Request(Kept)),
+    Asks: 0 function (state: 0 S) -> Option(Request(Kept)),
     C: Type,
-    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
     part: Part,
     at: Ref(u8),
     right: Right(inst, part),
@@ -193,7 +193,7 @@ park = function (
     objective: Objective(S),
     gives: NoMask(T(first)),
     slots: NoMask(C),
-    holds: function (at: Ref(C), state: S) -> NoMask(Kids(at, state)),
+    holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
     step: StepOf(Block, T, first, Asks, Kids),
 ) -> (right: Right(inst, part), task: Worker(cell, inst, Kids)) {
     .Waiting(held) = ticket;
@@ -208,10 +208,10 @@ park = function (
 finish = function (
     inst: Name,
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
     C: Type,
-    Kids: function (at: Ref(C), state: S) -> tracked Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
     cell: Ref(TaskCell(T, first, C)),
     value: 0 T(first),
     result: Access(cell.result.ref, .Init(value)),
@@ -224,8 +224,8 @@ finish = function (
 
 // Joins the worker. A task no thread could be made for cannot run here, so
 // the program stops.
-reap = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, C: Type,
-                 Kids: function (at: Ref(C), state: S) -> tracked Type, cell: Ref(TaskCell(T, first, C)), thread: ThreadId,
+reap = function (inst: Name, S: Type, T: function (state: 0 S) -> Type, first: 0 S, C: Type,
+                 Kids: function (at: Ref(C), state: 0 S) -> tracked Type, cell: Ref(TaskCell(T, first, C)), thread: ThreadId,
                  part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Worker(cell, inst, Kids), may: Blocking, host: Host)
     -> Result(
         (
@@ -257,8 +257,8 @@ reap = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S
 };
 
 // A task whose bell rang has ended: its worker is joined.
-claim = function (inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, C: Type,
-                  Kids: function (at: Ref(C), state: S) -> tracked Type, cell: Ref(TaskCell(T, first, C)), thread: ThreadId,
+claim = function (inst: Name, S: Type, T: function (state: 0 S) -> Type, first: 0 S, C: Type,
+                  Kids: function (at: Ref(C), state: 0 S) -> tracked Type, cell: Ref(TaskCell(T, first, C)), thread: ThreadId,
                   part: Part, at: Ref(u8), right: Right(inst, part), root: Mask(thread, .Top), task: Worker(cell, inst, Kids),
                   fired: Fired(cell.ended.ref), may: Blocking, host: Host)
     -> Result(
