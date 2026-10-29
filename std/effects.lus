@@ -33,7 +33,6 @@ pub Event = 0 type {
     pub Read(descriptor: i32, bytes: List(u8)),
     pub Wrote(descriptor: i32, bytes: List(u8)),
     pub Put(text: Str),
-    pub Slept(seconds: i64, nanoseconds: i64),
     pub Spawned,
     pub Joined(did: List(Self)),
 };
@@ -52,6 +51,31 @@ pub extern puts: function (
     part: Part,
     read: Access(text, bytes, part),
 ) -> (host: Host(.Cons(.Put(bytes), done)), read);
+
+// ---- A Host of its own -----------------------------------------------------
+// A thread or a task that runs beside the one that made it does its effects on
+// a Host of its own, so its trace is its own and the same on every runtime
+// (lang.md 4.2). `fork_host` makes that Host, with nothing done, and writes
+// `.Spawned` on the maker's. `join_host` takes it back with all it did, `did`,
+// and writes `.Joined(did)` on the joiner's. Both are erased: a Host has no
+// bytes, so neither is code.
+//
+// What they assert, and nothing proves: every event of `did` happened after
+// the `.Spawned` and before the `.Joined(did)` that bracket it, and the two
+// traces are not ordered between those points. That holds because the child
+// Host exists only between the two calls. It is a token, so it is used once:
+// it is given back to `join_host`, or kept in a token that is (a thread's or a
+// task's handle), or the program fails to check (LUS4001). `main` gives its
+// own Host back, and a cell of static memory holds nothing linear at the end
+// of `main` (lang.md 4.2), so no child Host outlives the program unjoined. They
+// are `pub` so that a runtime written in Luminus forks and joins as
+// `threads.lus` does.
+
+pub extern fork_host: tracked function (done: List(Event), host: Host(done))
+    -> (host: Host(.Cons(.Spawned, done)), child: Host(.Nil));
+
+pub extern join_host: tracked function (done: List(Event), did: List(Event), host: Host(done), child: Host(did))
+    -> (host: Host(.Cons(.Joined(did), done)));
 
 // Memory is a token opened from the Host. There is one allocator behind every
 // Heap, so opening two is harmless, and neither function is code: both only

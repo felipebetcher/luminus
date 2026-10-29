@@ -1,5 +1,9 @@
 slept
 a millisecond went by
+slept to the deadline
+the deadline has passed
+a passed deadline returns
+the start came first
+past the end is never
 the calendar is past 2020
-a second of nanoseconds is refused
 exit 0

@@ -8,7 +8,7 @@
 driver = std.driver;
 
 nap = async function (times: u64) -> u64 {
-    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = .Duration(seconds = 0, nanoseconds = 1000000)).await;
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = 1000000).await;
     match slept {
         .Ok { puts(text = "slept"); }
         .Error { puts(text = "the sleep failed"); }
@@ -18,7 +18,7 @@ nap = async function (times: u64) -> u64 {
 
 // With no parameters the future holds `.Args`.
 rest = async function () -> u64 {
-    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = .Duration(seconds = 0, nanoseconds = 1000000)).await;
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = 1000000).await;
     match slept {
         .Ok { puts(text = "rested"); }
         .Error { puts(text = "the rest failed"); }

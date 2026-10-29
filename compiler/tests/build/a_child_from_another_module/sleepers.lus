@@ -4,7 +4,7 @@
 (Duration) = std.system;
 driver = std.driver;
 
-short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+short: Duration = 1000000;
 
 pub naps = async function () -> u64 {
     .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;

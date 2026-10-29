@@ -29,7 +29,9 @@ pub extern Thread: function (R: Type) -> 1 Type;
 // at the address that the caller wrote, and the program goes on with it. The
 // Host comes back beside the result with `.Spawned` in front, made or not:
 // the trace says that `spawn` ran, and `made` says whether a thread did
-// (lang.md 4.2).
+// (lang.md 4.2). The thread's Host is the child of a `fork_host`
+// (effects.lus): it runs from nothing done, and `join` gives it to
+// `join_host`.
 //
 // `run` is a plain function value: what it needs of the program is its
 // `state`. It takes the identity of its thread, with the Host, the Mask of
@@ -67,7 +69,8 @@ pub extern spawn: function (
 // then the joining thread's, as the thread that ended held it. The thread may
 // never end, so the wait asks the Blocking of the thread that joins, and
 // gives it back. The Host comes back with `.Joined(did)` in front: `did` is
-// what the thread did, which its handle does not say (lang.md 4.2).
+// what the thread did, which its handle does not say (lang.md 4.2). It is
+// the `join_host` (effects.lus) of the Host `spawn` forked for the thread.
 pub extern join: function (R: Type, thread: Thread(R), done: List(Event), host: Host(done), may: Blocking)
     -> (may, did: List(Event), host: Host(.Cons(.Joined(did), done)), result: R);
 

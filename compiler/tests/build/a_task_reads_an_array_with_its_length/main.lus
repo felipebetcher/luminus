@@ -15,7 +15,7 @@
 memory = std.memory;
 driver = std.driver;
 
-short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+short: Duration = 1000000;
 
 counted = async function (n: Nat, values: Ref(Array(u64, n)), count: u64, count_ok: Eq(nat(count), n))
     -> (count: u64, at: Ref(Array(u64, n))) {

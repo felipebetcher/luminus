@@ -15,7 +15,7 @@
 memory = std.memory;
 driver = std.driver;
 
-short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+short: Duration = 1000000;
 
 // The largest cell of the buffer.
 largest = function (

@@ -7,7 +7,7 @@
 (Duration) = std.system;
 (Machine) = std.driver;
 
-short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+short: Duration = 1000000;
 
 outside = function () -> u64 {
     .One(answer = .Sleep(result = slept)) = .One(leaf = .Sleep(duration = short)).await;   //~ ERROR LUS2043
