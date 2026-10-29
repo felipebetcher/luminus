@@ -1476,11 +1476,11 @@ neither target, `backend.rs` returns without building.
 **The table of mutants.** The `mutants` test makes each mutation that
 breaks a rule once in each definition where it applies. Every mutant of
 every mutation, those that may give another well-typed program too, takes
-hours, so it is a tool and not a test: the same file is the example
-`mutants`. `cargo run --release -p lus_kernel --example mutants` prints the
-table, refused, accepted and convertible, accepted and different, for each
-mutation, and exits with status 1 after naming each mutant that breaks a
-rule and passes.
+hours, so it is the test `the_whole_table` of the same binary, ignored
+unless asked for: `cargo test --release -p lus_kernel --test mutants --
+--ignored the_whole_table --nocapture` prints the table, refused, accepted
+and convertible, accepted and different, for each mutation, and fails after
+naming each mutant that breaks a rule and passes.
 
 **Parity with C.** `parity.rs` compares the hot loop of `binary_search` of
 `examples/binary_search.lus` with the one of `bsearch` of
