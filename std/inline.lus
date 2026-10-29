@@ -18,7 +18,7 @@
 (Event, Host, Blocking, Exited) = std.effects;
 (ThreadId, Mask) = std.invariant;
 (Name) = std.ghost;
-(Driver, Lent, Right, Leaf, Answer, Request, Reply, Raced, Step, Wake, TaskCell, CellAfter, StepOf, Bell, Listen, Ring, Fired, cancelled, unblocked, reblocked, make_event, end_event, wait_event, wake_event) = std.driver;
+(Driver, Right, Leaf, Answer, Request, Reply, Raced, Step, Wake, TaskCell, CellAfter, StepOf, Bell, Listen, Ring, Fired, cancelled, unblocked, reblocked, make_event, end_event, wait_event, wake_event) = std.driver;
 (Stopped, Error) = std.system;
 ghost = std.ghost;
 memory = std.memory;
@@ -28,13 +28,6 @@ nowhere = memory.static(value = 0, T = u8);
 
 pub Idle = function (inst: Name, home: ThreadId) -> Type { u8 };
 pub Nowhere = function (inst: Name) -> Type { u8 };
-// A step never blocks the thread it runs on, which every task of the
-// instance shares: what waits goes through a request (lang.md 4.11).
-pub Block = function (thread: ThreadId) -> tracked Type { Lent };
-
-// What a step is lent, made and taken back around the task's steps.
-lend = tracked function (thread: ThreadId) -> (lent: Block(thread)) { (lent = .Lent) };
-unlend = tracked function (thread: ThreadId, lent: Block(thread)) { .Lent = lent; };
 
 // A task that has ended: its result in its cell, its state gone, no child
 // held, and the Ring of its bell.
@@ -207,7 +200,7 @@ park = function (
     gives: NoMask(T(first)),
     slots: NoMask(C),
     holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
-    step: StepOf(Block, T, first, Asks, Kids),
+    step: StepOf(T, first, Asks, Kids),
 ) -> (right: Right(inst, part), task: Finished(cell, inst, Kids)) {
     match ticket { }
 };
@@ -301,4 +294,4 @@ close_event = function (inst: Name, part: Part, at: Ref(u8), right: Right(inst, 
 // `hold` keeps a leaf the task runs on from erased behind a function of
 // `Unit`: a `Kept` is in the program, and a step generic in its driver's
 // `Later` reaches one only through it (lang.md 4.11).
-pub inline: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event, Later = Kept, Block = Block, lend = lend, unlend = unlend, Moves = function (S) { Unit }, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) });
+pub inline: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event, Later = Kept, Moves = function (S) { Unit }, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) });

@@ -171,8 +171,8 @@ struct Seen {
     /// The locals that bind, by their level.
     locals: BTreeMap<u32, SeenLocal>,
     /// The tokens nothing used yet, each as its local and how many fields
-    /// into it, but the ones the driver gives a step: a `Host`, the `Mask`
-    /// of the thread, and what `Block` gives.
+    /// into it, but the ones the driver gives a step: a `Host` and the `Mask`
+    /// of the thread.
     unused: Vec<(u32, usize)>,
     /// The request, as the call that answers it in the plain function takes
     /// it, with how many binders it stands under there.
@@ -223,7 +223,6 @@ enum Held {
 /// The names the checker gives the binders it adds, which no source can
 /// write, so no name of the program is hidden by one.
 const LATER: &str = "Later#";
-const BLOCK: &str = "Block#";
 const HOLD: &str = "hold#";
 const PERFORM: &str = "perform#";
 const CHILD: &str = "child#";
@@ -231,7 +230,7 @@ const CHILD: &str = "child#";
 /// The names of what the driver gives a step and takes back at each exit:
 /// none of them is kept in a state (`lang.md` 4.2, 4.8). `done` is the
 /// trace the `Host` is given at.
-const GIVEN: [&str; 5] = ["thread", "done", "host", "root", "may"];
+const GIVEN: [&str; 4] = ["thread", "done", "host", "root"];
 
 // ---- the entry points --------------------------------------------------------
 
@@ -588,19 +587,9 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
             },
         );
     }
-    let block = ctx
-        .locals()
-        .iter()
-        .rev()
-        .find(|local| {
-            local
-                .sym
-                .is_some_and(|sym| ctx.session().interner.get(sym) == BLOCK)
-        })
-        .map(|local| local.level);
     let mut unused = Vec::new();
     for token in crate::tokens::unused(ctx)? {
-        if !given(ctx, &token.ty, block)? {
+        if !given(ctx, &token.ty)? {
             unused.push((token.root.0, token.steps.len()));
         }
     }
@@ -618,9 +607,9 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
 }
 
 /// Whether a token is one the driver gives a step and takes back at each
-/// exit: a `Host`, a `Mask`, or a value of `Block#` (`lang.md` 4.2, 4.8). It
-/// is found again after the stop and never kept in a state.
-fn given(ctx: &Ctx, ty: &Value, block: Option<Lvl>) -> Elab<bool> {
+/// exit: a `Host` or a `Mask` (`lang.md` 4.2, 4.8). It is found again after
+/// the stop and never kept in a state.
+fn given(ctx: &Ctx, ty: &Value) -> Elab<bool> {
     use lus_core::library::Known;
     use lus_core::value::Head;
     let builtins = ctx.cx().signature().builtins();
@@ -631,7 +620,6 @@ fn given(ctx: &Ctx, ty: &Value, block: Option<Lvl>) -> Elab<bool> {
         | Value::Unfold(lus_core::value::UnfoldHead::Global(id), _, _) => {
             Some(id) == host || Some(id) == mask
         }
-        Value::Rigid(Head::Var(level), _) => Some(level) == block,
         _ => false,
     })
 }
@@ -1595,17 +1583,9 @@ fn later_type(tree: &mut Gen) -> ExprId {
     tree.function(&[kept], Some(sort), None)
 }
 
-/// `function (thread: std.invariant.ThreadId) -> tracked Type`.
-fn block_type(tree: &mut Gen) -> ExprId {
-    let thread = tree.path(&["std", "invariant", "ThreadId"]);
-    let thread = tree.binder("thread", thread);
-    let sort = tree.expr(Expr::Type);
-    let sort = tree.marked(Mark::Tracked, sort);
-    tree.function(&[thread], Some(sort), None)
-}
-
-/// The binders the driver gives a step: `thread`, `done`, `host`, `root`
-/// and `may`, with the types `StepOf` gives them. The `Host` is at the trace
+/// The binders the driver gives a step: `thread`, `done`, `host` and
+/// `root`, with the types `StepOf` gives them. A step takes no `Blocking`
+/// (`lang.md` 4.11). The `Host` is at the trace
 /// `done` (`lang.md` 4.2).
 fn given_binders(tree: &mut Gen) -> Vec<Binder> {
     let thread = tree.path(&["std", "invariant", "ThreadId"]);
@@ -1618,17 +1598,15 @@ fn given_binders(tree: &mut Gen) -> Vec<Binder> {
     let arg = tree.arg(None, done);
     let host = tree.call(host, &[arg]);
     let root = mask_type(tree);
-    let may = may_type(tree);
     vec![
         tree.binder("thread", thread),
         tree.binder("done", done_ty),
         tree.binder("host", host),
         tree.binder("root", root),
-        tree.binder("may", may),
     ]
 }
 
-/// The fields the driver takes back from a step: `host`, `root` and `may`.
+/// The fields the driver takes back from a step: `host` and `root`.
 /// The `Host` is at what the step did in front of `done`, which a body
 /// finds (`lang.md` 4.2).
 fn given_fields(tree: &mut Gen) -> Vec<Binder> {
@@ -1641,12 +1619,7 @@ fn given_fields(tree: &mut Gen) -> Vec<Binder> {
     let arg = tree.arg(None, trace);
     let host = tree.call(host, &[arg]);
     let root = mask_type(tree);
-    let may = may_type(tree);
-    vec![
-        tree.binder("host", host),
-        tree.binder("root", root),
-        tree.binder("may", may),
-    ]
+    vec![tree.binder("host", host), tree.binder("root", root)]
 }
 
 /// `std.invariant.Mask(thread, .Top)`.
@@ -1658,16 +1631,8 @@ fn mask_type(tree: &mut Gen) -> ExprId {
     tree.call(mask, &args)
 }
 
-/// `Block#(thread)`.
-fn may_type(tree: &mut Gen) -> ExprId {
-    let block = tree.name(BLOCK);
-    let thread = tree.name("thread");
-    let arg = tree.arg(None, thread);
-    tree.call(block, &[arg])
-}
-
 /// The plain function: the body as the program wrote it, given the driver's
-/// `Later` and `Block`, the parameters, a function that answers a request,
+/// `Later`, the parameters, a function that answers a request,
 /// and what the driver gives a step. Its result is what it gives back to the
 /// driver and the result of the body.
 fn build_plain<'s>(
@@ -1731,8 +1696,7 @@ fn plain_function(
     result: ExprId,
 ) -> Result<ExprId, Misplaced> {
     let later = later_type(tree);
-    let block = block_type(tree);
-    let mut params = vec![tree.binder(LATER, later), tree.binder(BLOCK, block)];
+    let mut params = vec![tree.binder(LATER, later)];
     params.extend(copy_params(tree, data)?);
     let perform = perform_type(tree);
     params.push(tree.binder(PERFORM, perform));
@@ -2093,7 +2057,7 @@ struct Lowering<'g, 'a, 'c, 's> {
     /// The level of `Later#` in the plain function.
     later: Option<u32>,
     /// The parameters of the function, and their levels in the plain
-    /// function, where they follow `Later#` and `Block#`.
+    /// function, where they follow `Later#`.
     params: Vec<Symbol>,
     param_levels: Vec<u32>,
     /// The type of each parameter, as the plain function declares it, under
@@ -2158,7 +2122,7 @@ fn build_parts<'s>(
             .map(<[_]>::to_vec)
             .unwrap_or_default();
         (0..data.params.len as usize)
-            .map(|at| binders.get(at + 2).map(|binder| binder.ty))
+            .map(|at| binders.get(at + 1).map(|binder| binder.ty))
             .collect()
     };
     let mut zonked = BTreeMap::new();
@@ -2170,8 +2134,8 @@ fn build_parts<'s>(
     // out: a leaf the request keeps is the one the race named.
     // The machine of each future, as the plain function hands it to
     // `child#`.
-    let calls = performed(ctx, function, data.params.len.saturating_add(2), 1)?;
-    let machines = performed(ctx, function, data.params.len.saturating_add(3), 0)?;
+    let calls = performed(ctx, function, data.params.len.saturating_add(1), 1)?;
+    let machines = performed(ctx, function, data.params.len.saturating_add(2), 0)?;
     let futures = future_awaits(ctx, src, body);
     if calls.len().saturating_add(machines.len()) == zonked.len() {
         let mut calls = calls.into_iter();
@@ -2218,7 +2182,7 @@ fn build_parts<'s>(
         later,
         params: data_params.iter().map(|binder| binder.name.sym).collect(),
         param_levels: (0..data_params.len())
-            .map(|at| u32::try_from(at + 2).unwrap_or(u32::MAX))
+            .map(|at| u32::try_from(at + 1).unwrap_or(u32::MAX))
             .collect(),
         param_types,
         frame_runs_once: false,
@@ -2247,7 +2211,7 @@ fn build_parts<'s>(
 /// many binders it stands under: the request each call of `perform#` hands
 /// up, or the machine each call of `child#` awaits. The plain function is
 /// the definition the parser wrote just before the parts; its binders are
-/// `Later#`, `Block#`, the parameters, then `perform#` and `child#`.
+/// `Later#`, the parameters, then `perform#` and `child#`.
 fn performed(ctx: &Ctx, function: ExprId, level: u32, argument: usize) -> Elab<Vec<(TermId, u32)>> {
     let body = plain_item(ctx, function)
         .and_then(|item| ctx.global_of_item(item))
@@ -4065,7 +4029,6 @@ impl Lowering<'_, '_, '_, '_> {
                 false => self.got_name(),
             };
             let f = self.core_of(machine.0, machine.1, reach.clone());
-            let block = self.tree.name(BLOCK);
             let hold = self.tree.name(HOLD);
             let args_value = self.tree.name(&args);
             let first = self.child_first(machine, &reach, at);
@@ -4077,7 +4040,6 @@ impl Lowering<'_, '_, '_, '_> {
                 self.tree.arg(Some("at"), child_cell),
                 self.tree.arg(Some("got"), got),
                 self.tree.arg(Some("F"), f),
-                self.tree.arg(Some("Block"), block),
                 self.tree.arg(Some("hold"), hold),
                 self.tree.arg(Some("args"), args_value),
                 self.tree.arg(Some("first"), first),
@@ -4369,7 +4331,6 @@ impl Lowering<'_, '_, '_, '_> {
             local.sym.is_some_and(|sym| {
                 let text = self.tree.interner.get(sym);
                 text == LATER
-                    || text == BLOCK
                     || text == PERFORM
                     || text == CHILD
                     || text.starts_with("want#")
@@ -5832,12 +5793,11 @@ impl Lowering<'_, '_, '_, '_> {
             .is_none_or(|local| matches!(local.held, Held::Once | Held::Many))
     }
 
-    /// `name#step`: given the driver's `Block` and `Later`, its `hold`, the
+    /// `name#step`: given the driver's `Later`, its `hold`, the
     /// arguments and the state the task started with, the step, a function
     /// of the type `StepOf` of `std.driver`. The type of the result is the
     /// same at every state: it is read off the arguments.
     fn step_def(&mut self, names: &PartNames, branches: Vec<(PatId, ExprId)>) -> ExprId {
-        let block = block_type(self.tree);
         let later = later_type(self.tree);
         let hold = hold_type(self.tree);
         let args = self.args_binder(names, true);
@@ -5850,7 +5810,6 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.call(head, &[arg])
         };
         let binders = [
-            self.tree.binder(BLOCK, block),
             self.tree.binder(LATER, later),
             self.tree.binder(HOLD, hold),
             args,
@@ -5862,7 +5821,6 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.binder("first#", first),
         ];
         let step_of = self.tree.path(&["std", "driver", "StepOf"]);
-        let block_name = self.tree.name(BLOCK);
         let output = self.output_of_args(names);
         let first_name = self.tree.name("first#");
         let asks = self.asks_at_state(names, LATER, "args#");
@@ -5886,7 +5844,6 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.lambda(&[(None, at_pat), (None, state_pat)], body)
         };
         let args = [
-            self.tree.arg(None, block_name),
             self.tree.arg(None, output),
             self.tree.arg(None, first_name),
             self.tree.arg(None, asks),

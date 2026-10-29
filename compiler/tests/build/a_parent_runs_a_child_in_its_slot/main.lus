@@ -10,9 +10,9 @@
 (Ref, Access, Shell, Heap) = std.memory;
 (Name) = std.ghost;
 (ThreadId, Mask) = std.invariant;
-(Machine, TaskCell, Slot, Instance, Handle, Task, Step, Wake, CellAfter, StepOf, NoChildren, Bell, Lent) = std.driver;
+(Machine, TaskCell, Slot, Instance, Handle, Task, Step, Wake, CellAfter, StepOf, NoChildren, Bell) = std.driver;
 (Duration) = std.system;
-(inline, Kept, Block) = std.inline;
+(inline, Kept) = std.inline;
 memory = std.memory;
 driver = std.driver;
 
@@ -78,7 +78,6 @@ pstep = function (
     done: List(Event),
     host: Host(done),
     root: Mask(thread, .Top),
-    may: Lent,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -86,7 +85,6 @@ pstep = function (
         after: 0 PState,
         cell: CellAfter(PAsks, PKids, at, next, after),
         root: Mask(thread, .Top),
-        may: Lent,
     ),
     Exited,
 ) {
@@ -99,7 +97,7 @@ pstep = function (
             (state = begun) = const driver.start_machine(args = .Args, F = naps, Later = Kept);
             mut child.cell.state = begun;
             mut child.cell.ended = .Bell(count = 0, waiter = 0);
-            .Ok(value = (next = n, after = a, cell = back)) = driver.step_machine(at = child.cell.ref, got = .Start(none = .Refl), F = naps, Block = Block, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = .Args, first = naps.start(Kept, .Args), state = naps.start(Kept, .Args)) else {
+            .Ok(value = (next = n, after = a, cell = back)) = driver.step_machine(at = child.cell.ref, got = .Start(none = .Refl), F = naps, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = .Args, first = naps.start(Kept, .Args), state = naps.start(Kept, .Args)) else {
                 .Error(reason) { .Error(reason) }
             };
             match n {
@@ -124,7 +122,7 @@ pstep = function (
             held: PKids(at.children.ref, .PAwait(s = s)) = kids;
             woke: Wake(PAsks(.PAwait(s = s))) = cast(value = got, Family = function (x: PState) -> Type { Wake(PAsks(x)) }, eq = sym(is));
             child: Ref(Slot(naps, Kept, .Args, naps.start(Kept, .Args))) = at.children.c0.ref;
-            .Ok(value = (next = n, after = a, cell = back)) = driver.step_machine(at = child.cell.ref, got = woke, F = naps, Block = Block, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = .Args, first = naps.start(Kept, .Args), state = s) else {
+            .Ok(value = (next = n, after = a, cell = back)) = driver.step_machine(at = child.cell.ref, got = woke, F = naps, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = .Args, first = naps.start(Kept, .Args), state = s) else {
                 .Error(reason) { .Error(reason) }
             };
             match n {

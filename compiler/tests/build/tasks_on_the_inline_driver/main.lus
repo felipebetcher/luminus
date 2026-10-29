@@ -11,7 +11,7 @@
 (Ref, Access, Heap) = std.memory;
 (Name) = std.ghost;
 (ThreadId, Mask) = std.invariant;
-(Request, Step, Wake, TaskCell, CellAfter, Instance, Handle, Lent) = std.driver;
+(Request, Step, Wake, TaskCell, CellAfter, Instance, Handle) = std.driver;
 (Duration) = std.system;
 (inline, Kept) = std.inline;
 memory = std.memory;
@@ -46,7 +46,6 @@ naps = function (
     done: List(Event),
     host: Host(done),
     root: Mask(thread, .Top),
-    may: Lent,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -54,7 +53,6 @@ naps = function (
         after: 0 Nap,
         cell: CellAfter(naps_ask, function (at, state) { Access(at, .Uninit) }, at, next, after),
         root: Mask(thread, .Top),
-        may: Lent,
     ),
     Exited,
 ) {
@@ -132,7 +130,6 @@ race = function (
     done: List(Event),
     host: Host(done),
     root: Mask(thread, .Top),
-    may: Lent,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -140,7 +137,6 @@ race = function (
         after: 0 Race,
         cell: CellAfter(race_ask, function (at, state) { Access(at, .Uninit) }, at, next, after),
         root: Mask(thread, .Top),
-        may: Lent,
     ),
     Exited,
 ) {
