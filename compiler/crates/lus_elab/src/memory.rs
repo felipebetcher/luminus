@@ -5942,7 +5942,7 @@ pub(crate) fn empty_between(
 /// The values of the parameters a some-type leaves out at which its value
 /// has the type `full`, found by unification under fresh unknowns and read
 /// back where each is known; `None` where `full` is no type of its value.
-/// Nothing the unification solved stays.
+/// Nothing the unification solved stays; the terms the values stand on do.
 fn full_params(
     ctx: &mut Ctx,
     some: &Value,
@@ -5988,6 +5988,11 @@ fn full_params(
         }
         params.push(value);
     }
+    // The values read back stand on terms written since the checkpoint: the
+    // arguments of a child, a tuple, name its type by a telescope there. The
+    // rewind keeps those terms, or the telescope's number would name another
+    // one written later.
+    ctx.note_kept_terms();
     ctx.rewind(checkpoint);
     Ok(Some(params))
 }

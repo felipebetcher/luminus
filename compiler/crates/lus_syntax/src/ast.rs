@@ -519,7 +519,8 @@ impl MachinePart {
     /// the first `await`, `reply#0` for the reply to the first, `f#0` for
     /// the first field the checker names, `asked#0`, `want#0` and `same#0`
     /// for a request a call builds, and for an `await` on a future the slot
-    /// `c#0`, the child's arguments `a#0` and state `s#0`, and the names the
+    /// `c#0`, the child's arguments `a#0` and state `s#0`, the arguments the
+    /// state read holds `ra#0`, and the names the
     /// step gives what it takes apart there, `loop#0` for the label of a
     /// loop the step writes, at the depth of the loops around it, and `t#0`
     /// for what a loop written where a stop resumes hands its first turn, and
@@ -543,7 +544,7 @@ impl MachinePart {
                 format!("after#{at}"),
                 format!("back#{at}"),
                 format!("cslot#{at}"),
-                format!("told#{at}"),
+                format!("ra#{at}"),
                 format!("r#{at}"),
                 format!("fa#{at}"),
                 format!("fs#{at}"),
