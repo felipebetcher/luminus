@@ -1,0 +1,17 @@
+hole compiler/tests/holes/ok/a_depth_of_a_type_that_holds_an_alloc/main.lus:12:53
+  goal Lt(depth(memory.Alloc(at, part = part)), level)
+  hypothesis under: Lt(depth(T), level)
+  decided
+hole compiler/tests/holes/ok/a_depth_of_a_type_that_holds_an_alloc/main.lus:17:38
+  goal Lt(depth(Box(T)), level)
+  hypothesis under: Lt(depth(T), level)
+  decided
+hole compiler/tests/holes/ok/a_depth_of_a_type_that_holds_an_alloc/main.lus:22:56
+  goal Eq(depth(memory.Alloc(at, part = part)), depth(T))
+  decided
+hole compiler/tests/holes/ok/a_depth_of_a_type_that_holds_an_alloc/main.lus:27:72
+  goal Le(depth((a: memory.Alloc(at, part = part), b: Box(T))), depth(T))
+  decided
+hole compiler/tests/holes/ok/a_depth_of_a_type_that_holds_an_alloc/main.lus:32:49
+  goal Eq(depth(memory.Alloc(at, part = part)), 0)
+  decided
