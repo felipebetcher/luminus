@@ -350,11 +350,20 @@ pub fn left_out_with_length(
         return Ok(term);
     };
     // A list that carries its length already, and a variable that is an
-    // array, are given as they are.
+    // array, are given as they are. An unknown solved by `sized_meta` is
+    // such a list, written as the unknown: its proof is a hole already, and
+    // owing the length again would make a second hole of the same list.
     if matches!(
         ctx.cx().store().term(term),
         Some(Term::Form(form)) if matches!(ctx.cx().store().form(form), Some(Form::Sized(..)))
     ) {
+        return Ok(term);
+    }
+    if let Value::Rigid(Head::Form(form), spine) =
+        lus_core::eval::force_keeping_lengths(ctx.cx(), value.clone(), 0)?
+        && spine.is_empty()
+        && matches!(*form, FormValue::Sized(..))
+    {
         return Ok(term);
     }
     if let Value::Rigid(Head::Var(level), spine) = ctx.force(value)?
