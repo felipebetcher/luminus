@@ -8,9 +8,9 @@
 (Ref, Access, Heap) = std.memory;
 (Name) = std.ghost;
 (ThreadId, Mask) = std.invariant;
-(Machine, TaskCell, Instance, Handle, Task) = std.driver;
+(Instance, Handle) = std.driver;
 (Duration) = std.system;
-(inline, Kept, Block) = std.inline;
+(inline, Kept) = std.inline;
 memory = std.memory;
 driver = std.driver;
 
@@ -80,61 +80,9 @@ parent = async function () -> u64 {
 };
 
 // ---- The program ------------------------------------------------------------
-// The machine of an async function is a key, so a function over any of them
-// spawns it: the step at the driver's `Block` and `Later`, and the driver's
-// `hold`, which keeps a `Kept` leaf erased behind a function of `Unit`
-// (lang.md 3.8).
-
-spawn_on_inline = function (
-    F: const Machine,
-    args: 0 F.Args,
-    first: 0 F.State(Kept, args),
-    inst: Name,
-    thread: ThreadId,
-    rt: Instance(inline, inst, thread),
-    on: Handle(inline, inst, 1),
-    root: Mask(thread, .Top),
-    may: Blocking,
-    host: Host,
-    held: Objective(F.Args),
-    cell: Ref(TaskCell(function (state) { F.Output(args) }, first, F.Children(Kept, args))),
-    state: Access(cell.state.ref, .Init(first)),
-    slot: Access(cell.result.ref, .Uninit),
-    kids: F.Kids(Kept, args, cell.children.ref, first),
-    word: Access(cell.ended.ref, .Bell(count = 0, waiter = 0)),
-    fresh: Eq(F.Asks(args, first, Later = Kept), .None),
-    plain: NoMask(F.State(Kept, args)),
-    objective: Objective(F.State(Kept, args)),
-    gives: NoMask(F.Output(args)),
-    slots: NoMask(F.Children(Kept, args)),
-    holds: function (at: Ref(F.Children(Kept, args)), state: F.State(Kept, args)) -> NoMask(F.Kids(Kept, args, at, state)),
-) -> Result(
-    (
-        rt: Instance(inline, inst, thread),
-        on: Handle(inline, inst, 1),
-        root: Mask(thread, .Top),
-        may: Blocking,
-        host: Host,
-        task: Task(inline, inst, cell, function (at, state) { F.Kids(Kept, args, at, state) }),
-    ),
-    Exited,
-) {
-    driver.spawn(
-        cell,
-        rt,
-        on,
-        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, first = first),
-        D = inline,
-        Asks = function (state) { F.Asks(args, state, Later = Kept) },
-        Kids = function (at, state) { F.Kids(Kept, args, at, state) },
-        fresh = fresh,
-        plain = plain,
-        objective = objective,
-        gives = gives,
-        slots = slots,
-        holds = holds,
-    )
-};
+// Each task is spawned by its future, `naps()`, which runs nothing: `spawn`
+// starts it in an empty cell, and `join` waits for its end and gives the cell
+// back, with the result in it (lang.md 4.11).
 
 sleep_twice = function (
     inst: Name,
@@ -149,16 +97,12 @@ sleep_twice = function (
     .Some(value = (at = sleeper)) = memory.alloc(T = naps.Cell(Kept, .Args, naps.start(args = .Args, Later = Kept))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    mut sleeper.state = const naps.start(args = .Args, Later = Kept);
-    mut sleeper.ended = .Bell(count = 0, waiter = 0);
-    .Ok(value = (rt = spawned, on = handed, task = napped)) =
-        spawn_on_inline(rt, on, cell = sleeper, F = naps, args = .Args, first = naps.start(args = .Args, Later = Kept), fresh = .Refl) else {
+    .Ok(value = (rt = spawned, on = handed, task = napped)) = driver.spawn(fut = naps(), at = sleeper, rt, on) else {
         .Error(reason) { .Error(reason) }
     };
-    .Ok(value = (on = reaped, left = woke)) = driver.reap(at = sleeper, on = handed, task = napped) else {
+    .Ok(value = (on = reaped)) = driver.join(at = sleeper, on = handed, task = napped) else {
         .Error(reason) { .Error(reason) }
     };
-    .Ok = woke else { .Error { .Error(reason = exit(status = 1)) } };
     match sleeper.result == 2 {
         .Yes { puts(text = "the sleeper ended"); }
         .No { puts(text = "the sleeper gave another result"); }
@@ -180,16 +124,12 @@ naps_in_a_parent = function (
     .Some(value = (at = cell)) = memory.alloc(T = parent.Cell(Kept, .Args, parent.start(args = .Args, Later = Kept))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    mut cell.state = const parent.start(args = .Args, Later = Kept);
-    mut cell.ended = .Bell(count = 0, waiter = 0);
-    .Ok(value = (rt = spawned, on = handed, task = child)) =
-        spawn_on_inline(rt, on, cell, F = parent, args = .Args, first = parent.start(args = .Args, Later = Kept), fresh = .Refl) else {
+    .Ok(value = (rt = spawned, on = handed, task = child)) = driver.spawn(fut = parent(), at = cell, rt, on) else {
         .Error(reason) { .Error(reason) }
     };
-    .Ok(value = (on = reaped, left = ended)) = driver.reap(at = cell, on = handed, task = child) else {
+    .Ok(value = (on = reaped)) = driver.join(at = cell, on = handed, task = child) else {
         .Error(reason) { .Error(reason) }
     };
-    .Ok = ended else { .Error { .Error(reason = exit(status = 1)) } };
     match cell.result == 2 {
         .Yes { puts(text = "the parent ended with what naps gave"); }
         .No { puts(text = "the parent gave another result"); }
@@ -211,16 +151,12 @@ race_two = function (
     .Some(value = (at = racer)) = memory.alloc(T = race.Cell(Kept, .Args, race.start(args = .Args, Later = Kept))).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    mut racer.state = const race.start(args = .Args, Later = Kept);
-    mut racer.ended = .Bell(count = 0, waiter = 0);
-    .Ok(value = (rt = spawned, on = handed, task = raced)) =
-        spawn_on_inline(rt, on, cell = racer, F = race, args = .Args, first = race.start(args = .Args, Later = Kept), fresh = .Refl) else {
+    .Ok(value = (rt = spawned, on = handed, task = raced)) = driver.spawn(fut = race(), at = racer, rt, on) else {
         .Error(reason) { .Error(reason) }
     };
-    .Ok(value = (on = reaped, left = ended)) = driver.reap(at = racer, on = handed, task = raced) else {
+    .Ok(value = (on = reaped)) = driver.join(at = racer, on = handed, task = raced) else {
         .Error(reason) { .Error(reason) }
     };
-    .Ok = ended else { .Error { .Error(reason = exit(status = 1)) } };
     match racer.result == 1 {
         .Yes { puts(text = "the racer saw the short sleep first"); }
         .No { puts(text = "the racer saw the long sleep first"); }

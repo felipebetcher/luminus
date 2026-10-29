@@ -203,7 +203,7 @@ b2(v1: i8, v2: ptr):
 function main_dspawn__on__inline_d2(v0: i8, v1: ptr nonnull, v2: ptr nonnull) -> (i8, ptr) {
 b0(v0: i8, v1: ptr, v2: ptr):
     v3 = call main_dkeeps_x23_step_d8()
-    v4, v5 = call std_ddriver_dspawn_d9(v2, v0, v1, v3)
+    v4, v5 = call std_ddriver_dspawn__step_d9(v2, v0, v1, v3)
     return v4, v5
 }
 
@@ -223,7 +223,7 @@ b2():
 function main_dspawn__on__inline_d4(v0: i8, v1: ptr nonnull, v2: ptr nonnull) -> (i8, ptr) {
 b0(v0: i8, v1: ptr, v2: ptr):
     v3 = call main_dechoes_x23_step_d11()
-    v4, v5 = call std_ddriver_dspawn_d12(v2, v0, v1, v3)
+    v4, v5 = call std_ddriver_dspawn__step_d12(v2, v0, v1, v3)
     return v4, v5
 }
 
@@ -260,7 +260,7 @@ b0():
     return v0
 }
 
-function std_ddriver_dspawn_d9(v0: ptr nonnull, v1: i8, v2: ptr nonnull, v3: code) -> (i8, ptr) {
+function std_ddriver_dspawn__step_d9(v0: ptr nonnull, v1: i8, v2: ptr nonnull, v3: code) -> (i8, ptr) {
 b0(v0: ptr, v1: i8, v2: ptr, v3: code):
     v4 = fieldaddr v0, TaskCell, 2
     v5 = slot Wake_held
@@ -310,7 +310,7 @@ b0():
     return v0
 }
 
-function std_ddriver_dspawn_d12(v0: ptr nonnull, v1: i8, v2: ptr nonnull, v3: code) -> (i8, ptr) {
+function std_ddriver_dspawn__step_d12(v0: ptr nonnull, v1: i8, v2: ptr nonnull, v3: code) -> (i8, ptr) {
 b0(v0: ptr, v1: i8, v2: ptr, v3: code):
     v4 = fieldaddr v0, TaskCell_1, 2
     v5 = slot Wake_held

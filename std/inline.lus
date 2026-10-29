@@ -291,4 +291,7 @@ close_event = function (inst: Name, part: Part, at: Ref(u8), right: Right(inst, 
     memory.free(at = ev);
 };
 
-pub inline: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event);
+// `hold` keeps a leaf the task runs on from erased behind a function of
+// `Unit`: a `Kept` is in the program, and a step generic in its driver's
+// `Later` reaches one only through it (lang.md 4.11).
+pub inline: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) });

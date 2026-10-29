@@ -164,7 +164,7 @@ run_parent = function (
     mut cell.state = .PStart;
     mut cell.ended = .Bell(count = 0, waiter = 0);
     .Ok(value = (rt = spawned, on = handed, task = running)) =
-        driver.spawn(cell, rt, on, step = pstep, D = inline, Asks = PAsks, Kids = PKids, fresh = .Refl) else {
+        driver.spawn_step(cell, rt, on, step = pstep, D = inline, Asks = PAsks, Kids = PKids, fresh = .Refl) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (on = reaped, left = ended)) = driver.reap(at = cell, on = handed, task = running) else {

@@ -1507,6 +1507,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **The driver gives a step `hold`.** A step generic in `Later` cannot capture a value of it: what a lambda captures must hold objective facts, and nothing says so of a variable (3.8). The driver knows its `Later` and writes the lambda once, erased. Rejected: an `Objective(Later(kept))` premise, which is false for `inline`'s `Kept`, since a leaf holds an `Access`.
 
+**A program spawns an async function by its future, and the driver's record carries `hold`.** The future holds the arguments, so `spawn` writes the first state itself, and the program allocates the cell and nothing else; a spawn generic in the driver needs the driver's `hold`, so the record gives it. `join` leaves the result in the cell: a generic `T` says nothing of its layout, so moving it out would ask a fact no generic code has, and the caller, who knows `T`, reads it there. Rejected: a spawn over a step the program writes for each machine, the form a hand-written step still uses as `spawn_step`; `hold` as an argument of every spawn.
+
 **`Pending` is a token with no bytes.** A future that nothing awaits ran nothing, and a program that drops one has lost work it meant to do: the usage of a token says so, with no rule of its own. Rejected: a lint for an unused future, which a model reads as a warning to skip.
 
 ## 5. Compilation

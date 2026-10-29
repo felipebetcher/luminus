@@ -223,7 +223,7 @@ sleep_twice = function (
     mut sleeper.state = .Fresh;
     mut sleeper.ended = .Bell(count = 0, waiter = 0);
     .Ok(value = (rt = spawned, on = handed, task = napped)) =
-        driver.spawn(cell = sleeper, rt, on, step = naps, D = inline, Asks = naps_ask, Kids = function (at, state) { Access(at, .Uninit) }, fresh = .Refl) else {
+        driver.spawn_step(cell = sleeper, rt, on, step = naps, D = inline, Asks = naps_ask, Kids = function (at, state) { Access(at, .Uninit) }, fresh = .Refl) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (on = reaped, left = woke)) = driver.reap(at = sleeper, on = handed, task = napped) else {
@@ -254,7 +254,7 @@ race_two = function (
     mut racer.state = .Fresh;
     mut racer.ended = .Bell(count = 0, waiter = 0);
     .Ok(value = (rt = spawned, on = handed, task = raced)) =
-        driver.spawn(cell = racer, rt, on, step = race, D = inline, Asks = race_ask, Kids = function (at, state) { Access(at, .Uninit) }, fresh = .Refl) else {
+        driver.spawn_step(cell = racer, rt, on, step = race, D = inline, Asks = race_ask, Kids = function (at, state) { Access(at, .Uninit) }, fresh = .Refl) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (on = reaped, left = ended)) = driver.reap(at = racer, on = handed, task = raced) else {

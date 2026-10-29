@@ -306,4 +306,4 @@ close_event = function (inst: Name, part: Part, at: Ref(u8), right: Right(inst, 
     memory.free(at = ev);
 };
 
-pub threads: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event);
+pub threads: Driver = .Driver(open, close, turn, park, finish, submit, try_claim, reap, claim, event, close_event, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) });

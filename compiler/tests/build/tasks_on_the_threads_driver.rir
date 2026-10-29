@@ -141,7 +141,7 @@ b5(v9: ptr):
     v17 = fieldaddr v13, Bell, 1
     store v17, v15
     v18 = code main_dnaps
-    v19, v20, v21 = call std_ddriver_dspawn_d8(v9, v0, v1, v18)
+    v19, v20, v21 = call std_ddriver_dspawn__step_d8(v9, v0, v1, v18)
     v22, v23 = call std_ddriver_dreap_d10(v9, v20, v21)
     switch v23 { Ok => b6, Error => b7 }
 b6():
@@ -198,7 +198,7 @@ b5(v9: ptr):
     v17 = fieldaddr v13, Bell, 1
     store v17, v15
     v18 = code main_drace
-    v19, v20, v21 = call std_ddriver_dspawn_d11(v9, v0, v1, v18)
+    v19, v20, v21 = call std_ddriver_dspawn__step_d11(v9, v0, v1, v18)
     v22, v23 = call std_ddriver_dreap_d13(v9, v20, v21)
     switch v23 { Ok => b6, Error => b7 }
 b6():
@@ -248,7 +248,7 @@ b0():
     return v2
 }
 
-function std_ddriver_dspawn_d8(v0: ptr nonnull, v1: i8, v2: ptr nonnull, v3: code) -> (i8, ptr, Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
+function std_ddriver_dspawn__step_d8(v0: ptr nonnull, v1: i8, v2: ptr nonnull, v3: code) -> (i8, ptr, Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
 b0(v0: ptr, v1: i8, v2: ptr, v3: code):
     v4 = fieldaddr v0, TaskCell, 2
     v5 = slot Wake_held
@@ -384,7 +384,7 @@ b2(v4: Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_
     return v1, v7
 }
 
-function std_ddriver_dspawn_d11(v0: ptr nonnull, v1: i8, v2: ptr nonnull, v3: code) -> (i8, ptr, Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
+function std_ddriver_dspawn__step_d11(v0: ptr nonnull, v1: i8, v2: ptr nonnull, v3: code) -> (i8, ptr, Worker_ptr_ptr_Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_i64_ptr_code) {
 b0(v0: ptr, v1: i8, v2: ptr, v3: code):
     v4 = fieldaddr v0, TaskCell_1, 2
     v5 = slot Wake_held

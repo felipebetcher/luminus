@@ -99,7 +99,7 @@ spawn_on_inline = function (
     ),
     Exited,
 ) {
-    driver.spawn(
+    driver.spawn_step(
         cell,
         rt,
         on,

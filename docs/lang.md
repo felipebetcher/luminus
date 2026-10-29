@@ -9720,13 +9720,14 @@ says what the compiler puts after it.
 - `step`, a function of the type `StepOf` over the driver's `Block` and
   `Later`, and `hold`.
 
-`Later` ranges over `function (kept: 0 Leaf) -> 1 Type`: what a driver
-keeps of a request is in the program, never a fact. A `Machine` holds types,
+`Later` ranges over `function (kept: 0 Leaf) -> 1 Type`, in a `Machine` and
+in a `Driver`: what a driver keeps of a request is in the program, never a
+fact. A `Machine` holds types,
 so it is a key or nothing (section 2.15): a program generic in the machine
 takes `F: const Machine`, and `driver.step_machine` steps one in a slot.
 
 **`hold`.** A step generic in `Later` cannot capture a value of it (section
-3.8). The driver gives it `hold`, a function that keeps a value of its
+3.8). The driver gives it `hold`, a field of its record, a function that keeps a value of its
 `Later` erased behind a function of `Unit`, with the equation that it gives
 the value back. `inline`'s is `function (kept, rest = rest) { (function (u)
 { rest }, .Refl) }`.
@@ -9744,6 +9745,17 @@ takes the empty slot at the child's first state, writes the state and the
 bell, and steps the child at once. On `.Wait` it waits on the child's request;
 on `.Done` it moves the result out, empties the slot, and goes on. The
 child's state stays in its slot.
+
+**Spawning and joining.** `driver.spawn(fut, at = cell, on)` starts an async
+function from its future in the background, on the instance of the handle
+`on`. The cell is one of `F.Cell` as `memory.alloc` gives it, empty: `spawn`
+takes the future apart, which ends its `Pending`, writes the first state and
+the bell, and runs the task as `spawn_step` runs a step written by hand,
+at the driver's `Block`, `Later` and `hold`. It gives a `Task`. `driver.join(at
+= cell, on, task)` waits for the task to end, on its bell, so it asks
+`Blocking`, and gives the cell's accesses back: the result in the cell, the
+state and the slots of its children empty, and the bell. `reap` claims a task
+that has ended without waiting, or gives it back.
 
 ## 5. Compilation
 
@@ -10319,7 +10331,7 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and whose constructor each function writes; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `driver.lus` | the requests a task makes and their replies, `Leaf`, `Answer`, `Request`, `Reply`, `Wake`, `Step`; the cell of a task, `TaskCell`, `NoChildren`, `CellAfter`, `StepOf`; `Machine`, `Future`, `Pending`, `Slot`, `step_child`, `start_machine`, `step_machine` (section 4.11); `Driver`, with `Instance`, `Handle`, `Task`, `open`, `close`, `share`, `merge`, `run`, `spawn`, `reap` |
+| `driver.lus` | the requests a task makes and their replies, `Leaf`, `Answer`, `Request`, `Reply`, `Wake`, `Step`; the cell of a task, `TaskCell`, `NoChildren`, `CellAfter`, `StepOf`; `Machine`, `Future`, `Pending`, `Slot`, `step_child`, `start_machine`, `step_machine` (section 4.11); `Driver`, with `Instance`, `Handle`, `Task`, `open`, `close`, `share`, `merge`, `run`, `spawn`, `spawn_step`, `join`, `reap` (section 4.11) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
