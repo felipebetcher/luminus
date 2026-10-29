@@ -76,13 +76,13 @@ read again against its extern and the file is written again with
 | `threads.lus` | 3 | 1 | | 2 | 2 | | |
 | `trade.lus` | 3 | 1 | | 2 | 2 | | |
 | `device.lus` | 2 | | | 2 | 2 | | |
-| `effects.lus` | 4 | 2 | | 2 | 2 | | |
+| `effects.lus` | 6 | 2 | | 4 | 4 | | |
 | `bytes.lus` | 26 | 5 | | 21 | 21 | | |
 | `machine.lus` | 32 | 3 | | 29 | 29 | | |
 | `floats.lus` | 18 | 2 | | 16 | 16 | | |
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
-| `system.lus` | 21 | | | 21 | | | 21 |
-| all | 244 | 48 | 1 | 195 | 174 | | 21 |
+| `system.lus` | 25 | | | 25 | | | 25 |
+| all | 250 | 48 | 1 | 201 | 176 | | 25 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -448,6 +448,14 @@ beginning of a run. What `exit` gives, an `Exited`, is a type of no
 constructor, which holds of no state: its lemma gives `False`, and a loop
 that never ends gives it.
 
+`fork_host` and `join_host` give a thread or a task a `Host` of its own and
+take it back. The model keeps no trace, so each is a move of the `Host`:
+`fork_host` makes the child's from nothing, and holds for any reading of
+`Host` that holds with no premise, `⊢ Host`, as `spawn_spec` asks;
+`join_host` gives the child's up, and holds whatever `Host` is. What the
+externs say of the trace, that the child's events stand between
+`.Spawned` and `.Joined(did)`, has no counterpart in the model.
+
 **A string literal.** The checker gives a string literal
 `Frozen(literal, bytes)` with nothing written (`lang.md` 2.11, 4.6): its
 bytes are read-only static data, which nobody writes or frees. The model
@@ -479,6 +487,8 @@ the hardware takes the bits.
 | `device.write` | instruction | `write` | `std/device.v` | same |
 | `puts` | call to C | `puts_spec` | `std/effects.v` | same |
 | `exit` | call to C | `exit_spec` | `std/effects.v` | same |
+| `fork_host` | move | `fork_host` | `std/effects.v` | same |
+| `join_host` | move | `join_host` | `std/effects.v` | same |
 
 Names of `bytes.lus`: `piece` (`Piece`, which names an address and no
 type), `low_byte` (`low_byte`), `from_numbers` (`from_numbers`),
@@ -627,21 +637,24 @@ memory: `read` and `recv` store the bytes that came into the first cells
 of the buffer and none past them; `write` and `send` load the cells they
 send; `fstat`, `clock_gettime`, `nanosleep`, `accept`, `getsockname` and
 `poll` store some value of the type of the cell they are given and load
-nothing else; `open`, `getenv`, `connect`, `bind` and `setsockopt` load
+nothing else; `accept4` does what `accept` does; `clock_nanosleep` loads
+the time it is given and stores some value in the other cell, as
+`nanosleep` does; `open`, `getenv`, `connect`, `bind` and `setsockopt` load
 the string or the record they are given; `getenv` gives a string that is
 `str_frozen`, as a literal is; `__error` and `__errno_location` give an
 access to a cell of the thread that holds a value, and `error_cell_done`
-ends it; `close`, `socket` and `listen` touch no cell.
+ends it; `close`, `socket`, `listen`, `fcntl` and `shutdown` touch no
+cell.
 
 | Extern | Kind | Lemma | File | Statement |
 |---|---|---|---|---|
 | `error_cell_of_macos`, `error_cell_of_linux` | call to C | | | none |
 | `error_cell_done` | move | | | none |
-| `system.close`, `socket`, `listen` | call to C | | | none |
+| `system.close`, `socket`, `listen`, `fcntl`, `shutdown` | call to C | | | none |
 | `system.open`, `getenv`, `connect`, `bind`, `setsockopt` | call to C | | | none |
 | `system.read`, `recv` | call to C | | | none |
 | `system.write`, `send` | call to C | | | none |
-| `fstat`, `clock_gettime`, `nanosleep`, `accept`, `getsockname`, `poll` | call to C | | | none |
+| `fstat`, `clock_gettime`, `nanosleep`, `clock_nanosleep`, `accept`, `accept4`, `getsockname`, `poll` | call to C | | | none |
 
 ### `driver.lus`
 

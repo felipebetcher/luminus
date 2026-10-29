@@ -158,6 +158,8 @@ std/device.v freezes 08ce0d0f9fb92264
 std/device.v read 1031692f0b3b4bb2
 std/device.v write fafebefb9453421d
 std/effects.v exit_spec 728081bed8533360
+std/effects.v fork_host 793d993622952984
+std/effects.v join_host 00d7f655c9ee23ff
 std/effects.v puts_spec 4f05c5378a74f8d2
 std/ghost.v cut d82a6bfdaab4e6d0
 std/ghost.v forget 17fa0d9023953be6
