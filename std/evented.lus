@@ -12,8 +12,10 @@
 // the call and the park is not lost (lang.md 4.11).
 //
 // The loop steps the root task of `block_on`, whose machine is a key, so
-// each step is a direct call. A spawned task is stepped through the cell it
-// runs in, which a later driver writes; `.Spawn` stops the program here.
+// each step is a direct call. A spawned task sits in a seat of the loop and
+// is stepped through its cell and its mailbox (driver.lus): a seat is
+// visited from a ring, and a turn of the loop waits on the poller only when
+// no task can run.
 
 (Ref, Access, Heap, Part) = std.memory;
 memory = std.memory;
@@ -65,32 +67,6 @@ key_of = function (file: Descriptor) -> u64 {
     }
 };
 
-// Whether a wait reported the key with a bit of `mask`.
-Found = * type { Found, Missing };
-
-found_in = function (
-    n: Nat,
-    events: Ref(Array(poller.Event, n)),
-    cells: 0 Array(poller.Event, n),
-    part: Part,
-    access: Access(events, cells, part),
-    full: Filled(cells),
-    count: usize,
-    within: Le(nat(count), n),
-    key: u64,
-    mask: u32,
-) -> (access, found: Found) {
-    loop (i: usize = 0) {
-        .Yes = i < count else { .No { (found = .Missing) } };
-        (happened = seen) = poller.happened(events, i, full = full);
-        .Yes = seen.key == key else { .No { self(i = i + 1) } };
-        match seen.what & mask == 0 {
-            .Yes { self(i = i + 1) }
-            .No { (found = .Found) }
-        }
-    }
-};
-
 // The bit a request waits for.
 mask_of = function (interest: Interest) -> u32 {
     match interest {
@@ -124,575 +100,6 @@ arm = function (
         }
     }
 };
-
-// The turns of a park, once the registration is made.
-watch = function (
-    done: List(Event),
-    host: Host(done),
-    may: Blocking,
-    held: Poller,
-    polls: Polls(held),
-    n: Nat,
-    events: Ref(Array(poller.Event, n)),
-    cells: 0 Array(poller.Event, n),
-    access: Access(events, cells),
-    full: Filled(cells),
-    size: usize,
-    whole: Eq(nat(size), n),
-    file: Descriptor,
-    interest: Interest,
-    until: Instant,
-) -> (
-    host: Host(append(_, done)),
-    may,
-    polls,
-    after: 0 Array(poller.Event, n),
-    access: Access(events, after),
-    still: Filled(after),
-    result: Result(Unit, Stopped),
-) {
-    key = key_of(file);
-    mask = mask_of(interest);
-    loop (
-        cells: 0 Array(poller.Event, n) = cells,
-        access: Access(events, cells) = access,
-        full: Filled(cells) = full,
-        ran: List(Event) = .Nil,
-        host: Host(append(ran, done)),
-    ) unbounded {
-        (result = caught, still = kept) = poller.wait(poller = held, events, size, until, full = full);
-        .Ok(value = .Caught(count, within = within)) = caught else {
-            .Error(reason) {
-                match reason {
-                    .Interrupted { self(full = kept) }
-                    _ { (result = .Error(reason = .Failed(error = reason)), still = kept) }
-                }
-            }
-        };
-        (found) = found_in(events, count, key, mask, full = kept, within = within);
-        .Missing = found else { .Found { (result = .Ok(value = .Unit), still = kept) } };
-        .Ok(value = now) = system.now(clock = .Monotonic).result else {
-            .Error(reason) { (result = .Error(reason = .Failed(error = reason)), still = kept) }
-        };
-        match now < until {
-            .Yes { self(full = kept) }
-            .No { (result = .Error(reason = .TimedOut), still = kept) }
-        }
-    }
-};
-
-
-// Parks the task on `file` until it is ready for `interest`, or until the
-// monotonic clock reads `until`: one wait of the poller for each turn, with
-// the deadline as its timeout. Readiness that the wait reports for another
-// key goes: this loop runs one task, and its other descriptors are tried at
-// once when they are asked. It waits on the peer of the descriptor, so it
-// asks the thread's Blocking (lang.md 4.2).
-park = function (
-    done: List(Event),
-    host: Host(done),
-    may: Blocking,
-    held: Poller,
-    polls: Polls(held),
-    n: Nat,
-    events: Ref(Array(poller.Event, n)),
-    cells: 0 Array(poller.Event, n),
-    access: Access(events, cells),
-    full: Filled(cells),
-    size: usize,
-    whole: Eq(nat(size), n),
-    file: Descriptor,
-    waits: Waits,
-    open: Open(file, waits),
-    interest: Interest,
-    until: Instant,
-) -> (
-    host: Host(append(_, done)),
-    may,
-    polls,
-    after: 0 Array(poller.Event, n),
-    access: Access(events, after),
-    still: Filled(after),
-    open,
-    result: Result(Unit, Stopped),
-) {
-    (result = armed) = arm(held, file, waits = waits);
-    .Ok = armed else { .Error(reason) { (result = .Error(reason = .Failed(error = reason)), still = full) } };
-    (result, still = still) = watch(held, events, size, file, interest, until, full = full);
-    (result, still = still)
-};
-
-// Waits until the monotonic clock reads `until`, with nothing else to wait
-// on: a sleep of the one task. Each turn is one wait of the poller.
-sleep_to = function (
-    done: List(Event),
-    host: Host(done),
-    may: Blocking,
-    held: Poller,
-    polls: Polls(held),
-    n: Nat,
-    events: Ref(Array(poller.Event, n)),
-    cells: 0 Array(poller.Event, n),
-    access: Access(events, cells),
-    full: Filled(cells),
-    size: usize,
-    whole: Eq(nat(size), n),
-    until: Instant,
-) -> (
-    host: Host(append(_, done)),
-    may,
-    polls,
-    after: 0 Array(poller.Event, n),
-    access: Access(events, after),
-    still: Filled(after),
-    result: Result(Unit, Stopped),
-) {
-    loop (
-        cells: 0 Array(poller.Event, n) = cells,
-        access: Access(events, cells) = access,
-        full: Filled(cells) = full,
-        ran: List(Event) = .Nil,
-        host: Host(append(ran, done)),
-    ) unbounded {
-        (result = caught, still = kept) = poller.wait(poller = held, events, size, until, full = full);
-        .Ok = caught else {
-            .Error(reason) {
-                match reason {
-                    .Interrupted { self(full = kept) }
-                    _ { (result = .Error(reason = .Failed(error = reason)), still = kept) }
-                }
-            }
-        };
-        .Ok(value = now) = system.now(clock = .Monotonic).result else {
-            .Error(reason) { (result = .Error(reason = .Failed(error = reason)), still = kept) }
-        };
-        match now < until {
-            .Yes { self(full = kept) }
-            .No { (result = .Ok(value = .Unit), still = kept) }
-        }
-    }
-};
-
-// ---- Each request ----------------------------------------------------------
-
-// How a read ended: it ran, with the bytes that came or the error of the
-// system, or it was stopped, and the buffer comes back full at what it holds.
-Reading = type (n: Nat, buffer: Ref(Array(u8, n))) {
-    Ran(
-        fresh: List(u8),
-        result: Result(system.Came(fresh), system.Error),
-        within: Le(length(fresh), n),
-        after: 0 Array(u8, n),
-        access: Access(buffer, after),
-        still: Filled(after),
-        prefix: Eq(take(length(fresh), after), contents(fresh)),
-    ),
-    Gave(why: Stopped, after: 0 Array(u8, n), access: Access(buffer, after), still: Filled(after)),
-};
-
-// A read, at once and again each time the descriptor is ready, until it does
-// not block or its deadline passes.
-read_parked = function (
-    done: List(Event),
-    host: Host(done),
-    may: Blocking,
-    held: Poller,
-    polls: Polls(held),
-    k: Nat,
-    events: Ref(Array(poller.Event, k)),
-    cells: 0 Array(poller.Event, k),
-    access: Access(events, cells),
-    full: Filled(cells),
-    slots: usize,
-    whole: Eq(nat(slots), k),
-    file: Descriptor,
-    waits: Waits,
-    open: Open(file, waits),
-    free: Free(waits),
-    n: Nat,
-    buffer: Ref(Array(u8, n)),
-    before: 0 Array(u8, n),
-    lent: Access(buffer, before),
-    size: usize,
-    sized: Eq(nat(size), n),
-    filled: Filled(before),
-    until: Instant,
-) -> (
-    host: Host(append(_, done)),
-    may,
-    polls,
-    after: 0 Array(poller.Event, k),
-    access: Access(events, after),
-    still: Filled(after),
-    open,
-    outcome: Reading(buffer),
-) {
-    loop (
-        before: 0 Array(u8, n) = before,
-        lent: Access(buffer, before) = lent,
-        filled: Filled(before) = filled,
-        cells: 0 Array(poller.Event, k) = cells,
-        access: Access(events, cells) = access,
-        full: Filled(cells) = full,
-        ran: List(Event) = .Nil,
-        host: Host(append(ran, done)),
-    ) unbounded {
-        (may = clear) = driver.unblocked(waits = waits, free = free);
-        (result, may = back, fresh = fresh, access = got, still = kept) =
-            system.read_bytes(file, buffer, size, waits = waits, may = clear, access = lent, whole = sized, full = filled);
-        driver.reblocked(waits = waits, free = free, may = back);
-        .Error(reason) = result else {
-            .Ok(value) { (outcome = .Ran(result = .Ok(value), fresh = fresh, access = got, still = kept), still = full) }
-        };
-        .WouldBlock = reason else {
-            _ { (outcome = .Ran(result = .Error(reason), fresh = fresh, access = got, still = kept), still = full) }
-        };
-        (result = parked, still = ready) = park(held, events, size = slots, file, interest = .Readable, until, full = full, waits = waits);
-        .Ok = parked else { .Error(reason = why) { (outcome = .Gave(why, access = got, still = kept), still = ready) } };
-        self(lent = got, filled = kept, full = ready)
-    }
-};
-
-// A write, the same way. A write that went in part ends `.Ok` with what it
-// wrote: the caller writes the rest (lang.md 4.11).
-write_parked = function (
-    done: List(Event),
-    host: Host(done),
-    may: Blocking,
-    held: Poller,
-    polls: Polls(held),
-    k: Nat,
-    events: Ref(Array(poller.Event, k)),
-    cells: 0 Array(poller.Event, k),
-    access: Access(events, cells),
-    full: Filled(cells),
-    slots: usize,
-    whole: Eq(nat(slots), k),
-    file: Descriptor,
-    waits: Waits,
-    open: Open(file, waits),
-    free: Free(waits),
-    n: Nat,
-    buffer: Ref(Array(u8, n)),
-    sent: 0 Array(u8, n),
-    lent: Access(buffer, sent),
-    count: usize,
-    under: Le(nat(count), n),
-    filled: Filled(sent),
-    until: Instant,
-) -> (
-    host: Host(append(_, done)),
-    may,
-    polls,
-    after: 0 Array(poller.Event, k),
-    access: Access(events, after),
-    still: Filled(after),
-    open,
-    lent,
-    result: Result(system.Wrote(count), Stopped),
-) {
-    loop (
-        cells: 0 Array(poller.Event, k) = cells,
-        access: Access(events, cells) = access,
-        full: Filled(cells) = full,
-        ran: List(Event) = .Nil,
-        host: Host(append(ran, done)),
-    ) unbounded {
-        (may = clear) = driver.unblocked(waits = waits, free = free);
-        (result = wrote, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear, access = lent, within = under, full = filled);
-        driver.reblocked(waits = waits, free = free, may = back);
-        .Error(reason) = wrote else { .Ok(value) { (result = .Ok(value), still = full) } };
-        .WouldBlock = reason else { _ { (result = .Error(reason = .Failed(error = reason)), still = full) } };
-        (result = parked, still = ready) = park(held, events, size = slots, file, interest = .Writable, until, full = full, waits = waits);
-        .Ok = parked else { .Error(reason = why) { (result = .Error(reason = why), still = ready) } };
-        self(full = ready)
-    }
-};
-
-// An accept on a listener that does not block, the same way. The connection
-// it takes does not block either.
-accept_parked = function (
-    done: List(Event),
-    host: Host(done),
-    may: Blocking,
-    held: Poller,
-    polls: Polls(held),
-    k: Nat,
-    events: Ref(Array(poller.Event, k)),
-    cells: 0 Array(poller.Event, k),
-    access: Access(events, cells),
-    full: Filled(cells),
-    slots: usize,
-    whole: Eq(nat(slots), k),
-    file: Descriptor,
-    open: Open(file, .NonBlocking),
-    until: Instant,
-) -> (
-    host: Host(append(_, done)),
-    may,
-    polls,
-    after: 0 Array(poller.Event, k),
-    access: Access(events, after),
-    still: Filled(after),
-    open,
-    result: Result(system.Accepted(.NonBlocking), Stopped),
-) {
-    loop (
-        cells: 0 Array(poller.Event, k) = cells,
-        access: Access(events, cells) = access,
-        full: Filled(cells) = full,
-        ran: List(Event) = .Nil,
-        host: Host(append(ran, done)),
-    ) unbounded {
-        (result = took) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
-        .Error(reason) = took else { .Ok(value) { (result = .Ok(value), still = full) } };
-        .WouldBlock = reason else { _ { (result = .Error(reason = .Failed(error = reason)), still = full) } };
-        (result = parked, still = ready) = park(held, events, size = slots, file, interest = .Readable, until, full = full, waits = .NonBlocking);
-        .Ok = parked else { .Error(reason = why) { (result = .Error(reason = why), still = ready) } };
-        self(full = ready)
-    }
-};
-
-// Performs one request of the task that runs, with the poller and the array
-// of events of the loop, and gives its reply. A request that would block
-// parks the task until the descriptor is ready or the deadline passes; no
-// other task runs meanwhile, so no request is stopped by another and no
-// reply is `.Cancelled`. A spawn stops the program: this loop steps one task.
-answer = function (
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    held: Poller,
-    polls: Polls(held),
-    k: Nat,
-    events: Ref(Array(poller.Event, k)),
-    cells: 0 Array(poller.Event, k),
-    access: Access(events, cells),
-    full: Filled(cells),
-    slots: usize,
-    whole: Eq(nat(slots), k),
-    want: Request,
-    done: List(Event),
-    host: Host(done),
-) -> Result(
-    (
-        root: Mask(thread, .Top),
-        may: Blocking,
-        polls: Polls(held),
-        after: 0 Array(poller.Event, k),
-        access: Access(events, after),
-        still: Filled(after),
-        host: Host(append(_, done)),
-        reply: Reply(want),
-    ),
-    Exited,
-) {
-    .Request(op, bound) = want;
-    match op {
-        .Read(file, buffer, size, waits = waits, free = free, access = lent, whole = sized, full = filled) {
-            (outcome, still = ready) = read_parked(
-                held,
-                events,
-                slots,
-                file,
-                buffer,
-                size,
-                until = bound.until,
-                full = full,
-                waits = waits,
-                free = free,
-                lent = lent,
-                sized = sized,
-                filled = filled,
-            );
-            match outcome {
-                .Ran(result, fresh = fresh) { .Ok(value = (reply = .Read(result, fresh = fresh), still = ready)) }
-                .Gave(why, still = kept) { .Ok(value = (reply = .ReadStopped(why, still = kept), still = ready)) }
-            }
-        }
-        .Write(file, buffer, count, waits = waits, free = free, access = lent, within = under, full = filled) {
-            (result = wrote, still = ready) = write_parked(
-                held,
-                events,
-                slots,
-                file,
-                buffer,
-                count,
-                until = bound.until,
-                full = full,
-                waits = waits,
-                free = free,
-                lent = lent,
-                under = under,
-                filled = filled,
-            );
-            .Ok(value = (reply = .Write(result = wrote), still = ready))
-        }
-        .Accept(file) {
-            (result = took, still = ready) = accept_parked(held, events, slots, file, until = bound.until, full = full);
-            .Ok(value = (reply = .Accept(result = took), still = ready))
-        }
-        .Connect(file, to) {
-            (result = begun) = system.begin_connect(file, to);
-            .Ok(value = how) = begun else {
-                .Error(reason) { .Ok(value = (reply = .Connect(result = .Error(reason = .Failed(error = reason))), still = full)) }
-            };
-            .InProgress = how else { .Connected { .Ok(value = (reply = .Connect(result = .Ok(value = .Unit)), still = full)) } };
-            (result = parked, still = ready) = park(held, events, size = slots, file, interest = .Writable, until = bound.until, full = full, waits = .NonBlocking);
-            .Ok = parked else { .Error(reason = why) { .Ok(value = (reply = .Connect(result = .Error(reason = why)), still = ready)) } };
-            (result = made) = system.pending_error(file, waits = .NonBlocking);
-            match made {
-                .Ok { .Ok(value = (reply = .Connect(result = .Ok(value = .Unit)), still = ready)) }
-                .Error(reason) { .Ok(value = (reply = .Connect(result = .Error(reason = .Failed(error = reason))), still = ready)) }
-            }
-        }
-        .Ready(file, interest, waits = waits) {
-            (result = parked, still = ready) = park(held, events, size = slots, file, interest, until = bound.until, full = full, waits = waits);
-            .Ok(value = (reply = .Ready(result = parked), still = ready))
-        }
-        .Notify(ev) {
-            // A bell rings from any thread, and no other task runs here:
-            // the thread waits on the bell's word.
-            (listen = heard, rung = rang) = driver.wait_bell(ev);
-            .Ok(value = (reply = .Notify(result = .Ok(value = rang), listen = heard), still = full))
-        }
-        .Sleep {
-            (result = slept, still = ready) = sleep_to(held, events, size = slots, until = bound.until, full = full);
-            .Ok(value = (reply = .Sleep(result = slept), still = ready))
-        }
-        .Yield { .Ok(value = (reply = .Yield(result = .Ok(value = .Unit)), still = full)) }
-        // A group's join is answered at once: `next` looks at the seats again,
-        // and the program asks again while none ended (lang.md 4.11).
-        .JoinNext { .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)), still = full)) }
-        .CancelAll { .Ok(value = (reply = .CancelAll, still = full)) }
-        .Spawn {
-            puts(text = "evented: a spawned task is not stepped by this driver");
-            .Error(reason = exit(status = 70))
-        }
-        .Join(place, key, here = here, held = promise) {
-            (result = joined, held = back) = driver.join_ended(place, here = here, held = promise, thread = thread);
-            (result = given) = driver.joining(bound, result = joined);
-            .Ok(value = (reply = .Join(key, result = given, held = back), still = full))
-        }
-        .Cancel(key, held = promise) { .Ok(value = (reply = .Cancel(key, held = promise), still = full)) }
-    }
-};
-
-// ---- The loop of the root --------------------------------------------------
-
-// Steps the root task from the state in its frame to its end: each step a
-// direct call, and each request it hands up answered over the poller.
-run_root = function (
-    F: const Machine,
-    args: 0 F.Args,
-    at: Ref(driver.Frame(F.State(args), F.Slots(args))),
-    out: Ref(F.Output(args)),
-    state: 0 F.State(args),
-    own: Own(F, args, at, out, state),
-    fresh: Eq(F.Awaiting(args, state), .None),
-    thread: ThreadId,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    held: Poller,
-    polls: Polls(held),
-    k: Nat,
-    events: Ref(Array(poller.Event, k)),
-    cells: 0 Array(poller.Event, k),
-    access: Access(events, cells),
-    full: Filled(cells),
-    slots: usize,
-    whole: Eq(nat(slots), k),
-    done: List(Event),
-    host: Host(done),
-) -> Result(
-    (
-        root: Mask(thread, .Top),
-        may: Blocking,
-        polls: Polls(held),
-        after: 0 Array(poller.Event, k),
-        access: Access(events, after),
-        still: Filled(after),
-        host: Host(append(_, done)),
-        own: driver.After(F, args, at, out, .Done, state),
-    ),
-    Exited,
-) {
-    loop (
-        current: 0 F.State(args) = state,
-        own: Own(F, args, at, out, current) = own,
-        got: Wake(F.Awaiting(args, current)) = .Start(none = fresh),
-        cells: 0 Array(poller.Event, k) = cells,
-        access: Access(events, cells) = access,
-        full: Filled(cells) = full,
-        ran: List(Event) = .Nil,
-        host: Host(append(ran, done)),
-        root: Mask(thread, .Top),
-        may: Blocking,
-    ) unbounded {
-        .Ok(value = (next, after = after, own = left)) = driver.step_machine(at, out, got, F = F, args = args, state = current, own = own) else {
-            .Error(reason) { .Error(reason) }
-        };
-        match next {
-            .Done { .Ok(value = (still = full, own = left)) }
-            .Wait(want) {
-                (access = a, filled = f, result = r, slots = s, asks = told) = left;
-                .Ok(value = (reply = answered, still = ready)) = answer(held, events, slots, want, thread = thread, full = full) else {
-                    .Error(reason) { .Error(reason) }
-                };
-                self(
-                    got = .Replied(reply = answered, want = want, same = told),
-                    current = after,
-                    own = (access = a, filled = f, result = r, slots = s),
-                    full = ready,
-                )
-            }
-        }
-    }
-};
-
-// Runs the root on its own Host, with an array of events on this thread's
-// stack. The state of a task never leaves this thread, so the driver asks
-// nothing of it (lang.md 4.11).
-block_on = function (
-    inst: Name,
-    thread: ThreadId,
-    F: const Machine,
-    args: 0 F.Args,
-    at: Ref(TaskCell(F, args)),
-    rt: Polling,
-    root: Mask(thread, .Top),
-    may: Blocking,
-    fresh: Fresh(at),
-    send: Unit,
-    done: List(Event),
-    host: Host(done),
-) -> Result((rt: Polling, root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
-    .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
-    .Polling(poller = held, polls = right) = rt;
-    events: Array(poller.Event, 64) = [poller.blank; 64];
-    .Ok(value = (polls = back, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) = run_root(
-        at = at.frame.ref,
-        out = at.result.ref,
-        held,
-        events = events.ref,
-        slots = room,
-        F = F,
-        args = args,
-        state = first,
-        own = tokens,
-        fresh = none,
-        polls = right,
-        host = child,
-    ) else {
-        .Error(reason) { .Error(reason) }
-    };
-    .Ok(value = (
-        rt = .Polling(poller = held, polls = back),
-        ended = .Ended(shell = sh, header = hd, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
-    ))
-};
-
-pub evented: Driver = .Driver(open, close, block_on, Loop = function (inst, home) { Polling }, Send = function (S) { Unit });
 
 // ---- A request that waits --------------------------------------------------
 // What the loop keeps of a request it could not answer at once: what the
@@ -752,6 +159,7 @@ Parked = type (want: Request) {
         same: Eq(want, .Request(op = .Ready(file, interest, waits = waits, open = given, free = free), bound)),
     ),
     Sleeping(bound: driver.Bound, same: Eq(want, .Request(op = .Sleep, bound))),
+    Yielding(bound: driver.Bound, same: Eq(want, .Request(op = .Yield, bound))),
     Joining(
         Done: function (m: Name, w: View) -> 0 Type,
         head: 0 Ref(Header),
@@ -897,7 +305,7 @@ try_now = function (
     low: Lt(1, nat(mine)),
     done: List(Event),
     host: Host(done),
-) -> (root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), tried: Tried(want)) {
+) -> (root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), tried: Tried(want), bound: driver.Bound) {
     .Request(op, bound) = want;
     match op {
         .Read(file, buffer, size, waits = waits, open = given, free = free, n = n, before = before, access = lent, whole = sized, full = filled) {
@@ -905,64 +313,66 @@ try_now = function (
             (result, may = back, fresh = fresh, access = got, still = kept) =
                 system.read_bytes(file, buffer, size, waits = waits, may = clear, access = lent, whole = sized, full = filled);
             driver.reblocked(waits = waits, free = free, may = back);
-            .Error(reason) = result else { .Ok(value) { (tried = .Answered(reply = .Read(result = .Ok(value), fresh = fresh, access = got, still = kept))) } };
-            .WouldBlock = reason else { _ { (tried = .Answered(reply = .Read(result = .Error(reason), fresh = fresh, access = got, still = kept))) } };
-            (tried = .Waiting(parked = .Reading(file, buffer, size, bound, waits = waits, given = given, free = free, n = n, before = before, lent = lent, whole = sized, full = filled, access = got, still = kept, same = .Refl)))
+            .Error(reason) = result else { .Ok(value) { (tried = .Answered(reply = .Read(result = .Ok(value), fresh = fresh, access = got, still = kept)), bound) } };
+            .WouldBlock = reason else { _ { (tried = .Answered(reply = .Read(result = .Error(reason), fresh = fresh, access = got, still = kept)), bound) } };
+            (tried = .Waiting(parked = .Reading(file, buffer, size, bound, waits = waits, given = given, free = free, n = n, before = before, lent = lent, whole = sized, full = filled, access = got, still = kept, same = .Refl)), bound)
         }
         .Write(file, buffer, count, waits = waits, open = given, free = free, n = n, cells = cells, access = lent, within = under, full = filled) {
             (may = clear) = driver.unblocked(waits = waits, free = free);
             (result = wrote, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear, access = lent, within = under, full = filled);
             driver.reblocked(waits = waits, free = free, may = back);
-            .Error(reason) = wrote else { .Ok(value) { (tried = .Answered(reply = .Write(result = .Ok(value)))) } };
-            .WouldBlock = reason else { _ { (tried = .Answered(reply = .Write(result = .Error(reason = .Failed(error = reason))))) } };
-            (tried = .Waiting(parked = .Writing(file, buffer, count, bound, waits = waits, given = given, free = free, n = n, cells = cells, lent = lent, within = under, full = filled, same = .Refl)))
+            .Error(reason) = wrote else { .Ok(value) { (tried = .Answered(reply = .Write(result = .Ok(value))), bound) } };
+            .WouldBlock = reason else { _ { (tried = .Answered(reply = .Write(result = .Error(reason = .Failed(error = reason)))), bound) } };
+            (tried = .Waiting(parked = .Writing(file, buffer, count, bound, waits = waits, given = given, free = free, n = n, cells = cells, lent = lent, within = under, full = filled, same = .Refl)), bound)
         }
         .Accept(file, open = given) {
             (result = took) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
-            .Error(reason) = took else { .Ok(value) { (tried = .Answered(reply = .Accept(result = .Ok(value)))) } };
-            .WouldBlock = reason else { _ { (tried = .Answered(reply = .Accept(result = .Error(reason = .Failed(error = reason))))) } };
-            (tried = .Waiting(parked = .Accepting(file, bound, given = given, same = .Refl)))
+            .Error(reason) = took else { .Ok(value) { (tried = .Answered(reply = .Accept(result = .Ok(value))), bound) } };
+            .WouldBlock = reason else { _ { (tried = .Answered(reply = .Accept(result = .Error(reason = .Failed(error = reason)))), bound) } };
+            (tried = .Waiting(parked = .Accepting(file, bound, given = given, same = .Refl)), bound)
         }
         .Connect(file, to, open = given) {
             (result = begun) = system.begin_connect(file, to);
-            .Ok(value = how) = begun else { .Error(reason) { (tried = .Answered(reply = .Connect(result = .Error(reason = .Failed(error = reason))))) } };
-            .InProgress = how else { .Connected { (tried = .Answered(reply = .Connect(result = .Ok(value = .Unit)))) } };
-            (tried = .Waiting(parked = .Connecting(file, to, bound, given = given, same = .Refl)))
+            .Ok(value = how) = begun else { .Error(reason) { (tried = .Answered(reply = .Connect(result = .Error(reason = .Failed(error = reason)))), bound) } };
+            .InProgress = how else { .Connected { (tried = .Answered(reply = .Connect(result = .Ok(value = .Unit))), bound) } };
+            (tried = .Waiting(parked = .Connecting(file, to, bound, given = given, same = .Refl)), bound)
         }
-        .Ready(file, interest, waits = waits, open = given, free = free) { (tried = .Waiting(parked = .Readying(file, interest, bound, waits = waits, given = given, free = free, same = .Refl))) }
+        .Ready(file, interest, waits = waits, open = given, free = free) { (tried = .Waiting(parked = .Readying(file, interest, bound, waits = waits, given = given, free = free, same = .Refl)), bound) }
         .Notify(ev) {
             (listen = heard, rung = rang) = driver.wait_bell(ev);
-            (tried = .Answered(reply = .Notify(result = .Ok(value = rang), listen = heard)))
+            (tried = .Answered(reply = .Notify(result = .Ok(value = rang), listen = heard)), bound)
         }
-        .Sleep { (tried = .Waiting(parked = .Sleeping(bound, same = .Refl))) }
-        .Yield { (tried = .Answered(reply = .Yield(result = .Ok(value = .Unit)))) }
+        .Sleep { (tried = .Waiting(parked = .Sleeping(bound, same = .Refl)), bound) }
+        // A yield lets every other task that can run run first: it waits
+        // until the next turn of the loop.
+        .Yield { (tried = .Waiting(parked = .Yielding(bound, same = .Refl)), bound) }
         .Spawn(cell, run, step, head, size = size, n = n, sid = sid, first = first, Done = Done, Parked = Parks, stake = whole, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter) {
-            (tried = .Waiting(parked = .Spawning(cell, run, step, head, bound, size = size, n = n, sid = sid, first = first, Done = Done, Parks = Parks, given = whole, began = begun, saw = seen, lent = words, ends = ender, waits = waiter, stake = whole, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter, same = .Refl)))
+            (tried = .Waiting(parked = .Spawning(cell, run, step, head, bound, size = size, n = n, sid = sid, first = first, Done = Done, Parks = Parks, given = whole, began = begun, saw = seen, lent = words, ends = ender, waits = waiter, stake = whole, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter, same = .Refl)), bound)
         }
         .Join(place, key, Done = Done, head = head, here = here, held = held) {
             (result = found, held = back) = join_once(place, expected = 0, mine, here = here, held = held, was_open = driver.zero_open(.Refl), open = two_up(mine, low));
             match found {
                 .Some(value = joined) {
                     match joined {
-                        .Ok(value = met) { (tried = .Answered(reply = .Join(key, result = .Ok(value = met), held = back))) }
+                        .Ok(value = met) { (tried = .Answered(reply = .Join(key, result = .Ok(value = met), held = back)), bound) }
                         .Error(reason = why) {
                             // A join that no stop and no deadline reach waits
                             // on: it gives up for nothing.
                             match gave_up(shielded = bound.shielded, until = bound.until, why) {
-                                .Ok(value = reason) { (tried = .Answered(reply = .Join(key, result = .Error(reason), held = back))) }
-                                .Error { (tried = .Waiting(parked = .Joining(place, key, bound, here = here, given = held, held = back, same = .Refl))) }
+                                .Ok(value = reason) { (tried = .Answered(reply = .Join(key, result = .Error(reason), held = back)), bound) }
+                                .Error { (tried = .Waiting(parked = .Joining(place, key, bound, here = here, given = held, held = back, same = .Refl)), bound) }
                             }
                         }
                     }
                 }
-                .None { (tried = .Waiting(parked = .Joining(place, key, bound, here = here, given = held, held = back, same = .Refl))) }
+                .None { (tried = .Waiting(parked = .Joining(place, key, bound, here = here, given = held, held = back, same = .Refl)), bound) }
             }
         }
-        .Cancel(place, key, here = here, held = held) { (tried = .Waiting(parked = .Cancelling(place, key, bound, here = here, given = held, held = held, same = .Refl))) }
+        .Cancel(place, key, here = here, held = held) { (tried = .Waiting(parked = .Cancelling(place, key, bound, here = here, given = held, held = held, same = .Refl)), bound) }
         // A group's join waits until a task of the loop ends: the program
         // looks at the group again then (lang.md 4.11).
-        .JoinNext(group) { (tried = .Waiting(parked = .Grouping(group, bound, same = .Refl))) }
-        .CancelAll(group, live, seats, stride) { (tried = .Waiting(parked = .Stopping(group, live, seats, stride, bound, same = .Refl))) }
+        .JoinNext(group) { (tried = .Waiting(parked = .Grouping(group, bound, same = .Refl)), bound) }
+        .CancelAll(group, live, seats, stride) { (tried = .Waiting(parked = .Stopping(group, live, seats, stride, bound, same = .Refl)), bound) }
     }
 };
 
@@ -1032,6 +442,10 @@ retry = function (
                 .Yes { (tried = .Waiting(parked = .Sleeping(bound, same = .Refl))) }
                 .No { (tried = .Answered(reply = .Sleep(result = .Ok(value = .Unit)))) }
             }
+        }
+        .Yielding(bound, same = same) {
+            .Refl = same;
+            (tried = .Answered(reply = .Yield(result = .Ok(value = .Unit))))
         }
         .Joining(place, key, bound, Done = Done, head = head, here = here, given = given, held = held, same = same) {
             .Refl = same;
@@ -1109,6 +523,13 @@ give_up = function (
             match why {
                 .TimedOut { (tried = .Answered(reply = .Sleep(result = .Ok(value = .Unit)))) }
                 _ { (tried = .Answered(reply = .Sleep(result = .Error(reason = why)))) }
+            }
+        }
+        .Yielding(bound, same = same) {
+            .Refl = same;
+            match why {
+                .TimedOut { (tried = .Answered(reply = .Yield(result = .Ok(value = .Unit)))) }
+                _ { (tried = .Answered(reply = .Yield(result = .Error(reason = why)))) }
             }
         }
         .Joining(place, key, bound, Done = Done, head = head, here = here, given = given, held = held, same = same) {
@@ -1206,8 +627,7 @@ Seat = type (thread: ThreadId) {
         m: Name,
         parked: Parks(m, s, wake, thread),
         stake: Stake(m, 1),
-        until: Instant,
-        bits: u32,
+        bound: driver.Bound,
         stop: u64,
     ),
 };
@@ -1215,39 +635,12 @@ Seat = type (thread: ThreadId) {
 // How many tasks a loop runs at once, and how many descriptors it watches:
 // a task's seat and a descriptor's entry are indices of the loop's arrays.
 seat_room: usize = 256;
-ring_room: usize = 1024;
 watch_room: usize = 4096;
 
-// The arrays of the loop, full, with their accesses: the seats, the ring of
-// the seats to visit, from `front`, `count` of them (a seat may be in it more
-// than once, and a visit finds what it has to do), and for each descriptor
-// the seats that wait to read and to write it, each 1 more than its index, 0
-// for none, with what the poller reported of it since: `reader | writer << 16
-// | bits << 32`; the seats freed, a stack of `spares` of them, and `fresh`,
-// below which every seat has been used.
-Tasks = type (thread: ThreadId) {
-    Tasks(
-        seats: Ref(Array(Seat(thread), 256)),
-        ring: Ref(Array(u64, 1024)),
-        front: u64,
-        count: u64,
-        watch: Ref(Array(u64, 4096)),
-        spare: Ref(Array(u64, 256)),
-        spares: u64,
-        fresh: u64,
-        held: 0 Array(Seat(thread), 256),
-        holds: Access(seats, held),
-        full: Filled(held),
-        queued: 0 Array(u64, 1024),
-        queues: Access(ring, queued),
-        set: Filled(queued),
-        watched: 0 Array(u64, 4096),
-        watches: Access(watch, watched),
-        known: Filled(watched),
-        kept: 0 Array(u64, 256),
-        keeps: Access(spare, kept),
-        whole: Filled(kept),
-    ),
+// An array of words of the loop, full: plain values that a turn reads and
+// writes by index, each index checked against `size`.
+Table = type (n: Nat, at: Ref(Array(u64, n))) {
+    Table(place: Ref(Array(u64, n)), here: Eq(place, at), size: usize, whole: Eq(nat(size), n), cells: 0 Array(u64, n), access: Access(at, cells), full: Filled(cells)),
 };
 
 // Full cells, once one of them is taken out and a value put back.
@@ -1260,66 +653,1251 @@ refilled = function (T: Type, cells: List(Content(T)), at: Nat, value: T, all: F
     )
 };
 
+// The word at `i`, or 0 past the end.
+word_at = function (n: Nat, at: 0 Ref(Array(u64, n)), table: Table(at), i: u64) -> (table: Table(at), word: u64) {
+    .Table(place, size, here = here, whole = whole, cells = cells, access = access, full = full) = table;
+    .Refl = here;
+    .Refl = whole;
+    match i < size {
+        .Yes(proof = inside) {
+            (got, access = back) = memory.read_at(at = place, i, inside = inside, full = filled_at(cells, nat(i), full, inside), access = access);
+            (table = .Table(place, size, here = .Refl, whole = .Refl, cells = cells, access = back, full = full), word = got)
+        }
+        .No { (table = .Table(place, size, here = .Refl, whole = .Refl, cells = cells, access = access, full = full), word = 0) }
+    }
+};
+
+// The word at `i`, written; nothing past the end.
+set_at = function (n: Nat, at: 0 Ref(Array(u64, n)), table: Table(at), i: u64, value: u64) -> (table: Table(at)) {
+    .Table(place, size, here = here, whole = whole, cells = cells, access = access, full = full) = table;
+    .Refl = here;
+    .Refl = whole;
+    match i < size {
+        .Yes(proof = inside) {
+            (got = old, access = gone) = memory.move_out_at(at = place, i, inside = inside, full = filled_at(cells, nat(i), full, inside), access = access);
+            (access = back) = memory.write_at(at = place, i, value, inside = inside, access = gone);
+            (table = .Table(place, size, here = .Refl, whole = .Refl, cells = update(update(cells, nat(i), .Uninit), nat(i), .Init(value)), access = back, full = refilled(cells, nat(i), value, full, _)))
+        }
+        .No { (table = .Table(place, size, here = .Refl, whole = .Refl, cells = cells, access = access, full = full)) }
+    }
+};
+
+// The addresses of the arrays of a loop.
+Places = type (thread: ThreadId) {
+    Places(
+        seats: Ref(Array(Seat(thread), 256)),
+        ring: Ref(Array(u64, 256)),
+        marks: Ref(Array(u64, 256)),
+        untils: Ref(Array(u64, 256)),
+        spare: Ref(Array(u64, 256)),
+        watch: Ref(Array(u64, 4096)),
+    ),
+};
+
+// The tasks of a loop: their seats, and beside them, at a seat's index, its
+// mark and its deadline. The ring holds the seats to visit, `count` of them
+// from `front`, each once: the mark of a seat in it has `in_ring`. A mark
+// holds too what the poller reported for the seat since it was parked, and
+// `on_group` where it waits for a group. The deadline of a seat is that of
+// the request it waits on, `never` where it waits on none. `spare` is a stack
+// of `spares` freed seats, and below `fresh` every seat has been used. The
+// watch table holds for each descriptor the task that waits to read it and
+// the one that waits to write it, as `who` says (`reader | writer << 16`).
+Tasks = type (thread: ThreadId, places: Places(thread)) {
+    Tasks(
+        seats: Ref(Array(Seat(thread), 256)),
+        ring: Table(places.ring),
+        front: u64,
+        count: u64,
+        marks: Table(places.marks),
+        untils: Table(places.untils),
+        spare: Table(places.spare),
+        spares: u64,
+        fresh: u64,
+        watch: Table(places.watch),
+        here: Eq(seats, places.seats),
+        held: 0 Array(Seat(thread), 256),
+        holds: Access(seats, held),
+        full: Filled(held),
+    ),
+};
+
+in_ring: u64 = 9223372036854775808;
+on_group: u64 = 4611686018427387904;
+low_bits: u64 = 4294967295;
+
+// Who waits on a descriptor or on a task's end: 1 for the root, `i + 2` for
+// the seat `i`. A join writes `who + 1` in the end word it waits on, which is
+// 2 and more (driver.lus, the end word).
+root_who: u64 = 1;
+
 // Puts `seat` at `i` and gives what was there.
-swap_seat = function (thread: ThreadId, tasks: Tasks(thread), i: usize, inside: Lt(nat(i), 256), seat: Seat(thread))
-    -> (tasks: Tasks(thread), old: Seat(thread)) {
-    .Tasks(seats, ring, front, count, watch, spare, spares, fresh, held = cells, holds = all, full = filled, queued = q, queues = qa, set = qs, watched = w, watches = wa, known = wk, kept = k, keeps = ka, whole = kw) = tasks;
+swap_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64, seat: Seat(thread))
+    -> (tasks: Tasks(places), old: Seat(thread)) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = cells, holds = all, full = filled) = tasks;
+    .Yes(proof = inside) = i < seat_room else {
+        .No { (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = cells, holds = all, full = filled), old = seat) }
+    };
     (got = old, access = gone) = memory.move_out_at(at = seats, i, inside = inside, full = filled_at(cells, nat(i), filled, inside), access = all);
     (access = back) = memory.write_at(at = seats, i, value = seat, inside = inside, access = gone);
     again = refilled(cells, nat(i), seat, filled, _);
-    (tasks = .Tasks(seats, ring, front, count, watch, spare, spares, fresh, holds = back, full = again, queues = qa, set = qs, watches = wa, known = wk, kept = k, keeps = ka, whole = kw), old)
+    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, holds = back, full = again), old)
 };
 
-// A word of a full array of words, written.
-set_word = function (n: Nat, at: Ref(Array(u64, n)), cells: 0 Array(u64, n), access: Access(at, cells), full: Filled(cells), i: usize, inside: Lt(nat(i), n), value: u64)
-    -> (cells: 0 Array(u64, n), access: Access(at, cells), full: Filled(cells)) {
-    (got = old, access = gone) = memory.move_out_at(at, i, inside = inside, full = filled_at(cells, nat(i), full, inside), access = access);
-    (access = back) = memory.write_at(at, i, value, inside = inside, access = gone);
-    (cells = update(update(cells, nat(i), .Uninit), nat(i), .Init(value)), access = back, full = refilled(cells, nat(i), value, full, _))
-};
-
-// Puts the seat `i` at the back of the ring. A ring that is full drops it,
-// which no loop of `seat_room` seats meets: a seat is put there once for
-// each thing that wakes it, and each visit takes one.
-queue = function (thread: ThreadId, tasks: Tasks(thread), i: u64) -> (tasks: Tasks(thread)) {
-    .Tasks(seats, ring, front, count, watch, spare, spares, fresh, held = h, holds = a, full = f, queued = q, queues = qa, set = qs, watched = w, watches = wa, known = wk, kept = k, keeps = ka, whole = kw) = tasks;
-    .Yes = count < ring_room else {
-        .No { (tasks = .Tasks(seats, ring, front, count, watch, spare, spares, fresh, held = h, holds = a, full = f, queued = q, queues = qa, set = qs, watched = w, watches = wa, known = wk, kept = k, keeps = ka, whole = kw)) }
+// Puts `seat` at `i`, which a turn emptied: its seat was taken out with
+// `swap_seat` and `.Free` put there.
+put_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64, seat: Seat(thread), done: List(Event), host: Host(done))
+    -> Result((tasks: Tasks(places), host: Host(append(_, done))), Exited) {
+    (tasks = back, old = none) = swap_seat(tasks, i, seat);
+    .Free = none else {
+        _ {
+            puts(text = "evented: a seat was put where a task sat");
+            .Error(reason = exit(status = 70))
+        }
     };
-    spot = front % ring_room + count;
-    place = spot % ring_room;
-    (cells = q2, access = qa2, full = qs2) = set_word(at = ring, i = place, value = i, cells = q, access = qa, full = qs);
-    (tasks = .Tasks(seats, ring, front, count = count + 1, watch, spare, spares, fresh, held = h, holds = a, full = f, queued = q2, queues = qa2, set = qs2, watched = w, watches = wa, known = wk, kept = k, keeps = ka, whole = kw))
+    .Ok(value = (tasks = back))
 };
 
-// The seat at the front of the ring, taken off it.
-unqueue = function (thread: ThreadId, tasks: Tasks(thread)) -> (tasks: Tasks(thread), next: Option(u64)) {
-    .Tasks(seats, ring, front, count, watch, spare, spares, fresh, held = h, holds = a, full = f, queued = q, queues = qa, set = qs, watched = w, watches = wa, known = wk, kept = k, keeps = ka, whole = kw) = tasks;
+// Puts the seat `i` at the back of the ring, with `bits` added to its mark,
+// unless it is there.
+queue = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64, bits: u64) -> (tasks: Tasks(places)) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
+    (table = m, word = mark) = word_at(table = marks, i);
+    match mark & in_ring == 0 {
+        .Yes {
+            (table = m2) = set_at(table = m, i, value = mark | bits | in_ring);
+            (table = r2) = set_at(table = ring, i = add_wrap(a = front, b = count).sum % seat_room, value = i);
+            (tasks = .Tasks(seats, ring = r2, front, count = add_wrap(a = count, b = 1).sum, marks = m2, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f))
+        }
+        .No {
+            (table = m2) = set_at(table = m, i, value = mark | bits);
+            (tasks = .Tasks(seats, ring, front, count, marks = m2, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f))
+        }
+    }
+};
+
+// The seat at the front of the ring, taken off it, with its mark, which is
+// cleared: `seat_room` where the ring is empty.
+unqueue = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), next: u64, mark: u64) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
     .No = count == 0 else {
-        .Yes { (tasks = .Tasks(seats, ring, front, count, watch, spare, spares, fresh, held = h, holds = a, full = f, queued = q, queues = qa, set = qs, watched = w, watches = wa, known = wk, kept = k, keeps = ka, whole = kw), next = .None) }
+        .Yes { (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f), next = seat_room, mark = 0) }
     };
-    place = front % ring_room;
-    got = ring[place];
-    after = place + 1;
-    (tasks = .Tasks(seats, ring, front = after % ring_room, count = count - 1, watch, spare, spares, fresh, held = h, holds = a, full = f, queued = q, set = qs, watched = w, watches = wa, known = wk, kept = k, keeps = ka, whole = kw), next = .Some(value = got))
+    (table = r2, word = i) = word_at(table = ring, i = front);
+    (table = m, word = mark) = word_at(table = marks, i);
+    (table = m2) = set_at(table = m, i, value = 0);
+    (sum = after) = add_wrap(a = front, b = 1);
+    (tasks = .Tasks(seats, ring = r2, front = after % seat_room, count = count - 1, marks = m2, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f), next = i, mark)
 };
 
-// The entry of a descriptor: 0 where it is past the table.
-watch_of = function (thread: ThreadId, tasks: Tasks(thread), file: u64) -> (tasks: Tasks(thread), entry: u64) {
-    .Tasks(seats, ring, front, count, watch, spare, spares, fresh, held = h, holds = a, full = f, queued = q, queues = qa, set = qs, watched = w, watches = wa, known = wk, kept = k, keeps = ka, whole = kw) = tasks;
-    entry: u64 = match file < watch_room {
-        .Yes { watch[file] }
-        .No { 0 }
-    };
-    (tasks = .Tasks(seats, ring, front, count, watch, spare, spares, fresh, held = h, holds = a, full = f, queued = q, queues = qa, set = qs, watched = w, known = wk, kept = k, keeps = ka, whole = kw), entry)
+// Wakes `who`: the seat is queued with `bits`; the root's are given back,
+// for the loop to keep.
+wake = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), who: u64, bits: u64) -> (tasks: Tasks(places), root_bits: u64) {
+    match who < 2 {
+        .Yes {
+            match who == root_who {
+                .Yes { (tasks, root_bits = bits | in_ring) }
+                .No { (tasks, root_bits = 0) }
+            }
+        }
+        .No {
+            (tasks = woke) = queue(tasks, i = who - 2, bits);
+            (tasks = woke, root_bits = 0)
+        }
+    }
 };
 
-// The entry of a descriptor, written; nothing where it is past the table.
-set_watch = function (thread: ThreadId, tasks: Tasks(thread), file: u64, entry: u64) -> (tasks: Tasks(thread)) {
-    .Tasks(seats, ring, front, count, watch, spare, spares, fresh, held = h, holds = a, full = f, queued = q, queues = qa, set = qs, watched = w, watches = wa, known = wk, kept = k, keeps = ka, whole = kw) = tasks;
-    .Yes = file < watch_room else {
-        .No { (tasks = .Tasks(seats, ring, front, count, watch, spare, spares, fresh, held = h, holds = a, full = f, queued = q, queues = qa, set = qs, watched = w, watches = wa, known = wk, kept = k, keeps = ka, whole = kw)) }
-    };
-    (cells = w2, access = wa2, full = wk2) = set_word(at = watch, i = file, value = entry, cells = w, access = wa, full = wk);
-    (tasks = .Tasks(seats, ring, front, count, watch, spare, spares, fresh, held = h, holds = a, full = f, queued = q, queues = qa, set = qs, watched = w2, watches = wa2, known = wk2, kept = k, keeps = ka, whole = kw))
+// A seat for a new task: one freed, or one never used. `seat_room` where
+// every seat is taken.
+take_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), seat: u64) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
+    match spares == 0 {
+        .No {
+            (table = s2, word = got) = word_at(table = spare, i = spares - 1);
+            (tasks = .Tasks(seats, ring, front, count, marks, untils, spare = s2, spares = spares - 1, fresh, watch, here = here, held = h, holds = a, full = f), seat = got)
+        }
+        .Yes {
+            match fresh < seat_room {
+                .Yes { (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh = fresh + 1, watch, here = here, held = h, holds = a, full = f), seat = fresh) }
+                .No { (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f), seat = seat_room) }
+            }
+        }
+    }
 };
+
+// The seat `i`, freed: no deadline, and on the stack of spares.
+give_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64) -> (tasks: Tasks(places)) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
+    (table = u2) = set_at(table = untils, i, value = never);
+    (table = s2) = set_at(table = spare, i = spares, value = i);
+    (tasks = .Tasks(seats, ring, front, count, marks, untils = u2, spare = s2, spares = add_wrap(a = spares, b = 1).sum, fresh, watch, here = here, held = h, holds = a, full = f))
+};
+
+// The deadline of the seat `i`, set.
+set_until = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64, until: Instant) -> (tasks: Tasks(places)) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
+    (table = u2) = set_at(table = untils, i, value = until);
+    (tasks = .Tasks(seats, ring, front, count, marks, untils = u2, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f))
+};
+
+// Who the seat `i` is.
+who_of = function (i: u64) -> u64 { add_wrap(a = i, b = 2).sum };
+
+// The value a join of `who` writes in an end word: 2 and more.
+mine_of = function (who: u64) -> (mine: u64, low: Lt(1, nat(mine))) {
+    (sum = m) = add_wrap(a = who, b = 1);
+    match 1 < m {
+        .Yes(proof = low) { (mine = m, low = low) }
+        .No { (mine = 2) }
+    }
+};
+
+// Whether the header at `address` is one that a stop names: the one at
+// `base` where `stride` is 0, else that of a seat `i` of an array of cells at
+// `base`, `stride` bytes each, with the bit `i` of `live` set.
+named_by = function (address: u64, base: u64, stride: u64, live: u64) -> u64 {
+    (diff = d) = sub_wrap(a = address, b = base);
+    match stride == 0 {
+        .Yes {
+            match d == 0 {
+                .Yes { 1 }
+                .No { 0 }
+            }
+        }
+        .No {
+            i = d / stride;
+            match i < 64 {
+                .Yes {
+                    match live >> i & 1 == 1 {
+                        .Yes { 1 }
+                        .No { 0 }
+                    }
+                }
+                .No { 0 }
+            }
+        }
+    }
+};
+
+// Stops the task at seat `i` where a stop names its header: its seat is
+// marked stopped, so that its next request ends `.Cancelled`, and the request
+// it waits on ends so now, unless it is shielded. A seat that a stop does not
+// name is left as it was (lang.md 4.11).
+stop_seat = function (
+    thread: ThreadId,
+    places: 0 Places(thread),
+    root: Mask(thread, .Top),
+    tasks: Tasks(places),
+    i: u64,
+    base: u64,
+    stride: u64,
+    live: u64,
+    done: List(Event),
+    host: Host(done),
+) -> Result((root: Mask(thread, .Top), tasks: Tasks(places), host: Host(append(_, done))), Exited) {
+    (tasks = out, old = seat) = swap_seat(tasks, i, seat = .Free);
+    match seat {
+        .Free { .Ok(value = (tasks = out)) }
+        .Fresh(cell, step, head, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, saw = saw, stake = stake) {
+            set: u64 = match named_by(address = memory.address(at = head), base, stride, live) == 1 {
+                .Yes { 1 }
+                .No { stop }
+            };
+            .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat = .Fresh(cell, step, head, stop = set, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, saw = saw, stake = stake)) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = (tasks = back))
+        }
+        .Woke(cell, step, head, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, ticket = ticket, m = m, parked = parked, stake = stake) {
+            set: u64 = match named_by(address = memory.address(at = head), base, stride, live) == 1 {
+                .Yes { 1 }
+                .No { stop }
+            };
+            .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat = .Woke(cell, step, head, stop = set, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, ticket = ticket, m = m, parked = parked, stake = stake)) else { .Error(reason) { .Error(reason) } };
+            .Ok(value = (tasks = back))
+        }
+        .Asleep(cell, step, head, waiting, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) {
+            .Yes = named_by(address = memory.address(at = head), base, stride, live) == 1 else {
+                .No {
+                    .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat = .Asleep(cell, step, head, waiting, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake)) else { .Error(reason) { .Error(reason) } };
+                    .Ok(value = (tasks = back))
+                }
+            };
+            .No = bound.shielded else {
+                .Yes {
+                    .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat = .Asleep(cell, step, head, waiting, box, bound, stop = 1, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake)) else { .Error(reason) { .Error(reason) } };
+                    .Ok(value = (tasks = back))
+                }
+            };
+            (mine, low = low) = mine_of(who = who_of(i));
+            (tried) = give_up(parked = waiting, why = .Cancelled, mine, want = want, low = low);
+            match tried {
+                .Answered(reply) {
+                    (half = back_half, waking = waking) = driver.answer(box, reply, want = want, s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, empty = empty);
+                    .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat = .Woke(cell, step, head, stop = 1, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake)) else { .Error(reason) { .Error(reason) } };
+                    (tasks = timed) = set_until(tasks = back, i, until = never);
+                    (tasks = queued) = queue(tasks = timed, i, bits = 0);
+                    .Ok(value = (tasks = queued))
+                }
+                .Waiting(parked = kept) {
+                    .Ok(value = (tasks = back)) = put_seat(tasks = out, i, seat = .Asleep(cell, step, head, waiting = kept, box, bound, stop = 1, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake)) else { .Error(reason) { .Error(reason) } };
+                    .Ok(value = (tasks = back))
+                }
+            }
+        }
+    }
+};
+
+// How many seats have been used: every task sits below it.
+used = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), fresh: u64) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
+    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f), fresh)
+};
+
+// Stops each task whose header a stop names, seat by seat.
+stop_all = function (
+    thread: ThreadId,
+    places: 0 Places(thread),
+    root: Mask(thread, .Top),
+    tasks: Tasks(places),
+    base: u64,
+    stride: u64,
+    live: u64,
+    done: List(Event),
+    host: Host(done),
+) -> Result((root: Mask(thread, .Top), tasks: Tasks(places), host: Host(append(_, done))), Exited) {
+    (tasks = counted, fresh) = used(tasks);
+    loop (i: u64 = 0, tasks: Tasks(places) = counted, ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
+        .Yes = i < fresh else { .No { .Ok(value = (tasks)) } };
+        .Ok(value = (tasks = after)) = stop_seat(tasks, i, base, stride, live) else { .Error(reason) { .Error(reason) } };
+        self(i = i + 1, tasks = after)
+    }
+};
+
+// The requests that the loop answers itself, with its seats: a spawn takes a
+// seat for the new task, which is stepped from the ring; a stop marks the
+// seats it names (lang.md 4.11). Any other request comes back as it was.
+perform = function (
+    thread: ThreadId,
+    places: 0 Places(thread),
+    root: Mask(thread, .Top),
+    tasks: Tasks(places),
+    want: 0 Request,
+    tried: Tried(want),
+    done: List(Event),
+    host: Host(done),
+) -> Result((root: Mask(thread, .Top), tasks: Tasks(places), host: Host(append(_, done)), tried: Tried(want)), Exited) {
+    .Waiting(parked) = tried else { .Answered(reply) { .Ok(value = (tasks, tried = .Answered(reply))) } };
+    match parked {
+        .Spawning(cell, run, step, head, bound, size = size, n = n, sid = sid, first = first, Done = Done, Parks = Parks, given = given, began = began, saw = saw, lent = lent, ends = ends, waits = waits, stake = whole, begun = begun, seen = seen, words = words, ender = ender, waiter = waiter, same = same) {
+            .Refl = same;
+            (tasks = took, seat = j) = take_seat(tasks);
+            .Yes = j < seat_room else {
+                .No {
+                    puts(text = "evented: every seat of the loop holds a task");
+                    .Error(reason = exit(status = 70))
+                }
+            };
+            // The whole Seen of the start word says that this thread has seen
+            // its first write, under whose view the child's tokens wait; the
+            // word is plain again after, the driver's until the join.
+            (saw = in_view) = atomic.whole_seen(at = head.start.ref, cell = begun, seen = seen);
+            (access = started) = atomic.unshare(at = head.start.ref);
+            (access = start) = memory.forget(at = head.start.ref, access = started);
+            .Words(link = link, flags = flags) = words;
+            (link = laid) = driver.no_thread(head, link = link);
+            .Ok(value = (tasks = placed)) = put_seat(
+                tasks = took,
+                i = j,
+                seat = .Fresh(cell, step, head, stop = 0, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, saw = in_view, stake = whole),
+            ) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (tasks = queued) = queue(tasks = placed, i = j, bits = 0);
+            .Ok(value = (tasks = queued, tried = .Answered(reply = .Spawn(key = j, held = .Promised(link = laid, flagged = flags, start = start, waiter = waiter)))))
+        }
+        .Cancelling(place, key, bound, Done = Done, head = head, here = here, given = given, held = held, same = same) {
+            .Refl = same;
+            .Ok(value = (tasks = after)) = stop_seat(tasks, i = key, base = memory.address(at = place), stride = 0, live = 1) else {
+                .Error(reason) { .Error(reason) }
+            };
+            .Ok(value = (tasks = after, tried = .Answered(reply = .Cancel(key, held = held))))
+        }
+        .Stopping(group, live, seats, stride, bound, same = same) {
+            .Refl = same;
+            // A stride of 0 names one header: no group has one.
+            .No = stride == 0 else { .Yes { .Ok(value = (tasks, tried = .Answered(reply = .CancelAll))) } };
+            .Ok(value = (tasks = after)) = stop_all(tasks, base = seats, stride, live) else {
+                .Error(reason) { .Error(reason) }
+            };
+            .Ok(value = (tasks = after, tried = .Answered(reply = .CancelAll)))
+        }
+        _ { .Ok(value = (tasks, tried = .Waiting(parked))) }
+    }
+};
+
+// The sides of a descriptor a task waits on, in the watch table.
+read_side: u64 = 0;
+write_side: u64 = 1;
+
+// Writes `who` as the task that waits on `side` of the descriptor `key`.
+set_watcher = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), key: u64, who: u64, side: u64) -> (tasks: Tasks(places)) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
+    (table = w1, word = entry) = word_at(table = watch, i = key);
+    mine = who & 65535;
+    value: u64 = match side == read_side {
+        .Yes { entry & 4294901760 | mine }
+        .No { entry & 65535 | mine << 16 }
+    };
+    (table = w2) = set_at(table = w1, i = key, value);
+    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch = w2, here = here, held = h, holds = a, full = f))
+};
+
+// Who waits on each side of the descriptor `key`, as the poller reported it.
+watchers = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), key: u64) -> (tasks: Tasks(places), reader: u64, writer: u64) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
+    (table = w1, word = entry) = word_at(table = watch, i = key);
+    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch = w1, here = here, held = h, holds = a, full = f), reader = entry & 65535, writer = entry >> 16 & 65535)
+};
+
+// The registration of `file` made or made again, and `who` written as the
+// task that waits on `side` of it.
+watch_on = function (
+    done: List(Event),
+    host: Host(done),
+    held: Poller,
+    polls: Polls(held),
+    thread: ThreadId,
+    places: 0 Places(thread),
+    tasks: Tasks(places),
+    file: Descriptor,
+    waits: Waits,
+    open: Open(file, waits),
+    who: u64,
+    side: u64,
+) -> (host: Host(append(_, done)), polls, tasks: Tasks(places), open, result: Result(Unit, system.Error)) {
+    (result = armed) = arm(held, file, waits = waits);
+    .Ok = armed else { .Error(reason) { (tasks, result = .Error(reason)) } };
+    (tasks = set) = set_watcher(tasks, key = key_of(file), who, side);
+    (tasks = set, result = .Ok(value = .Unit))
+};
+
+// A request that waits, made to wait: the descriptor it waits on armed, with
+// `who` written on its side, and the deadline at which the loop visits it
+// again; 0 for a yield, which waits only for the next turn. `group` is
+// `on_group` where it waits for a group, which any end wakes. Where the
+// poller fails it, it is given up with the error.
+arm_parked = function (
+    done: List(Event),
+    host: Host(done),
+    held: Poller,
+    polls: Polls(held),
+    thread: ThreadId,
+    places: 0 Places(thread),
+    root: Mask(thread, .Top),
+    tasks: Tasks(places),
+    want: 0 Request,
+    parked: Parked(want),
+    who: u64,
+    mine: u64,
+    low: Lt(1, nat(mine)),
+) -> (host: Host(append(_, done)), polls, root: Mask(thread, .Top), tasks: Tasks(places), tried: Tried(want), until: Instant, group: u64) {
+    match parked {
+        .Reading(file, buffer, size, bound, waits = waits, given = given, free = free, n = n, before = before, lent = earlier, whole = sized, full = first_full, access = lent, still = filled, same = same) {
+            (tasks = set, result = armed) = watch_on(held, tasks, file, who, side = read_side, waits = waits);
+            again: Parked(want) = .Reading(file, buffer, size, bound, waits = waits, given = given, free = free, n = n, before = before, lent = earlier, whole = sized, full = first_full, access = lent, still = filled, same = same);
+            .Ok = armed else {
+                .Error(reason) {
+                    (tried) = give_up(parked = again, why = .Failed(error = reason), mine, want = want, low = low);
+                    (tasks = set, tried, until = never, group = 0)
+                }
+            };
+            (tasks = set, tried = .Waiting(parked = again), until = bound.until, group = 0)
+        }
+        .Writing(file, buffer, count, bound, waits = waits, given = given, free = free, n = n, cells = cells, lent = earlier, within = under, full = filled, access = lent, same = same) {
+            (tasks = set, result = armed) = watch_on(held, tasks, file, who, side = write_side, waits = waits);
+            again: Parked(want) = .Writing(file, buffer, count, bound, waits = waits, given = given, free = free, n = n, cells = cells, lent = earlier, within = under, full = filled, access = lent, same = same);
+            .Ok = armed else {
+                .Error(reason) {
+                    (tried) = give_up(parked = again, why = .Failed(error = reason), mine, want = want, low = low);
+                    (tasks = set, tried, until = never, group = 0)
+                }
+            };
+            (tasks = set, tried = .Waiting(parked = again), until = bound.until, group = 0)
+        }
+        .Accepting(file, bound, given = given, same = same) {
+            (tasks = set, result = armed) = watch_on(held, tasks, file, who, side = read_side, waits = .NonBlocking);
+            again: Parked(want) = .Accepting(file, bound, given = given, same = same);
+            .Ok = armed else {
+                .Error(reason) {
+                    (tried) = give_up(parked = again, why = .Failed(error = reason), mine, want = want, low = low);
+                    (tasks = set, tried, until = never, group = 0)
+                }
+            };
+            (tasks = set, tried = .Waiting(parked = again), until = bound.until, group = 0)
+        }
+        .Connecting(file, to, bound, given = given, same = same) {
+            (tasks = set, result = armed) = watch_on(held, tasks, file, who, side = write_side, waits = .NonBlocking);
+            again: Parked(want) = .Connecting(file, to, bound, given = given, same = same);
+            .Ok = armed else {
+                .Error(reason) {
+                    (tried) = give_up(parked = again, why = .Failed(error = reason), mine, want = want, low = low);
+                    (tasks = set, tried, until = never, group = 0)
+                }
+            };
+            (tasks = set, tried = .Waiting(parked = again), until = bound.until, group = 0)
+        }
+        .Readying(file, interest, bound, waits = waits, given = given, free = free, same = same) {
+            side: u64 = match interest {
+                .Readable { read_side }
+                .Writable { write_side }
+            };
+            (tasks = set, result = armed) = watch_on(held, tasks, file, who, side, waits = waits);
+            again: Parked(want) = .Readying(file, interest, bound, waits = waits, given = given, free = free, same = same);
+            .Ok = armed else {
+                .Error(reason) {
+                    (tried) = give_up(parked = again, why = .Failed(error = reason), mine, want = want, low = low);
+                    (tasks = set, tried, until = never, group = 0)
+                }
+            };
+            (tasks = set, tried = .Waiting(parked = again), until = bound.until, group = 0)
+        }
+        .Sleeping(bound, same = same) { (tasks, tried = .Waiting(parked = .Sleeping(bound, same = same)), until = bound.until, group = 0) }
+        .Yielding(bound, same = same) { (tasks, tried = .Waiting(parked = .Yielding(bound, same = same)), until = 0, group = 0) }
+        .Grouping(group, bound, same = same) { (tasks, tried = .Waiting(parked = .Grouping(group, bound, same = same)), until = bound.until, group = on_group) }
+        _ { (tasks, tried = .Waiting(parked), until = never, group = 0) }
+    }
+};
+
+// Adds `bits` to the mark of the seat `i`, which stays where it is.
+mark_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64, bits: u64) -> (tasks: Tasks(places)) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
+    (table = m1, word = mark) = word_at(table = marks, i);
+    (table = m2) = set_at(table = m1, i, value = mark | bits);
+    (tasks = .Tasks(seats, ring, front, count, marks = m2, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f))
+};
+
+// The deadline of the seat `i`.
+until_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64) -> (tasks: Tasks(places), until: Instant) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
+    (table = u1, word = until) = word_at(table = untils, i);
+    (tasks = .Tasks(seats, ring, front, count, marks, untils = u1, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f), until)
+};
+
+// A request a task of `who` hands up, begun: tried at once, answered by the
+// loop where it is the loop's own, or made to wait.
+begin = function (
+    done: List(Event),
+    host: Host(done),
+    held: Poller,
+    polls: Polls(held),
+    thread: ThreadId,
+    places: 0 Places(thread),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    tasks: Tasks(places),
+    want: Request,
+    who: u64,
+) -> Result(
+    (host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, tasks: Tasks(places), tried: Tried(want), bound: driver.Bound, until: Instant, group: u64),
+    Exited,
+) {
+    (mine, low = low) = mine_of(who);
+    (tried = first, bound) = try_now(want, mine, low = low);
+    .Ok(value = (tasks = after, tried = second)) = perform(tasks, tried = first, want = want) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Waiting(parked) = second else {
+        .Answered(reply) { .Ok(value = (tasks = after, tried = .Answered(reply), bound, until = never, group = 0)) }
+    };
+    (tasks = armed, tried = third, until, group) = arm_parked(held, tasks = after, parked, who, mine, want = want, low = low);
+    .Ok(value = (tasks = armed, tried = third, bound, until, group))
+};
+
+// What a step of the task at seat `i` left, taken in: where it ended, its
+// promise ends and its seat is freed, and `joiner` is the end word's value
+// it found, which names who joins it, 0 for none; where it asks, its request
+// is begun, and the task is queued with its answer or sits asleep on it. A
+// stopped task's request that waits ends `.Cancelled` at once, unless it is
+// shielded (lang.md 4.11).
+settle = function (
+    done: List(Event),
+    host: Host(done),
+    held: Poller,
+    polls: Polls(held),
+    thread: ThreadId,
+    places: 0 Places(thread),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    tasks: Tasks(places),
+    i: u64,
+    size: Nat,
+    cell: Ref(Array(u8, size)),
+    n: Name,
+    first: Write,
+    Done: function (m: Name, w: View) -> 0 Type,
+    Parks: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
+    step: StepOf(cell, n, view(first), Done, Parks),
+    head: Ref(Header),
+    ender: Ender(Done, head.waiter.ref),
+    stop: u64,
+    stepped: driver.Stepped(Done, Parks, thread),
+) -> Result((host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, tasks: Tasks(places), over: u64, joiner: u64), Exited) {
+    .Asked(want, box, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) = stepped else {
+        .Ended(task = task) {
+            (old) = driver.finish(word = head.waiter.ref, ender = ender, task = task);
+            (tasks = freed) = give_seat(tasks, i);
+            .Ok(value = (tasks = freed, over = 1, joiner = old))
+        }
+    };
+    .Ok(value = (tasks = begun, tried = first_try, bound, until, group)) = begin(held, tasks, want, who = who_of(i)) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (tried = tried) = match stop == 1 {
+        .Yes {
+            match bound.shielded {
+                .No {
+                    match first_try {
+                        .Waiting(parked = waiting) {
+                            (mine, low = low) = mine_of(who = who_of(i));
+                            give_up(parked = waiting, why = .Cancelled, mine, want = want, low = low)
+                        }
+                        .Answered(reply) { (tried = .Answered(reply)) }
+                    }
+                }
+                .Yes { (tried = first_try) }
+            }
+        }
+        .No { (tried = first_try) }
+    };
+    match tried {
+        .Answered(reply) {
+            (half = back_half, waking = waking) = driver.answer(box, reply, want = want, s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, empty = empty);
+            .Ok(value = (tasks = placed)) = put_seat(
+                tasks = begun,
+                i,
+                seat = .Woke(cell, step, head, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake),
+            ) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (tasks = queued) = queue(tasks = placed, i, bits = 0);
+            .Ok(value = (tasks = queued, over = 0, joiner = 0))
+        }
+        .Waiting(parked = waiting) {
+            .Ok(value = (tasks = placed)) = put_seat(
+                tasks = begun,
+                i,
+                seat = .Asleep(cell, step, head, waiting, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
+            ) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (tasks = timed) = set_until(tasks = placed, i, until);
+            (tasks = marked) = mark_seat(tasks = timed, i, bits = group);
+            .Ok(value = (tasks = marked, over = 0, joiner = 0))
+        }
+    }
+};
+
+// A task whose request waited, once it was tried again or given up: stepped
+// where it is answered, asleep again where it still waits.
+resume = function (
+    done: List(Event),
+    host: Host(done),
+    held: Poller,
+    polls: Polls(held),
+    thread: ThreadId,
+    places: 0 Places(thread),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    tasks: Tasks(places),
+    i: u64,
+    mark: u64,
+    size: Nat,
+    cell: Ref(Array(u8, size)),
+    n: Name,
+    first: Write,
+    Done: function (m: Name, w: View) -> 0 Type,
+    Parks: function (m: Name, s: Name, wake: Name, thread: ThreadId) -> 0 Type,
+    step: StepOf(cell, n, view(first), Done, Parks),
+    head: Ref(Header),
+    ender: Ender(Done, head.waiter.ref),
+    want: 0 Request,
+    tried: Tried(want),
+    box: Ref(driver.Letter),
+    s: Name,
+    wake: Name,
+    fill: Name,
+    answer: Invariant(s, driver.Answer(box, want, wake, fill), .Local(thread), driver.answer_level),
+    half: Stake(s, 1/2),
+    ticket: Tickets(fill, 1, 1),
+    empty: Access(box, .Uninit),
+    m: Name,
+    parked: Parks(m, s, wake, thread),
+    stake: Stake(m, 1),
+    bound: driver.Bound,
+    stop: u64,
+) -> Result((host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, tasks: Tasks(places), over: u64, joiner: u64), Exited) {
+    match tried {
+        .Answered(reply) {
+            (tasks = timed) = set_until(tasks, i, until = never);
+            (half = back_half, waking = waking) = driver.answer(box, reply, want = want, s = s, wake = wake, fill = fill, fact = answer, half = half, ticket = ticket, empty = empty);
+            .Ok(value = (stepped)) = step(at = cell, woken = .Again(s = s, wake = wake, half = back_half, ticket = waking, m = m, parked = parked, stake = stake), same = .Refl) else {
+                .Error(reason) { .Error(reason) }
+            };
+            settle(held, tasks = timed, i, cell, step, head, stop, stepped, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender)
+        }
+        .Waiting(parked = kept) {
+            // A group's wait looks again at the next end.
+            group: u64 = match mark & on_group == 0 {
+                .Yes { 0 }
+                .No { on_group }
+            };
+            .Ok(value = (tasks = placed)) = put_seat(
+                tasks,
+                i,
+                seat = .Asleep(cell, step, head, waiting = kept, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake),
+            ) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (tasks = marked) = mark_seat(tasks = placed, i, bits = group);
+            .Ok(value = (tasks = marked, over = 0, joiner = 0))
+        }
+    }
+};
+
+// Visits the seat `i`, taken off the ring with its mark: a task to step is
+// stepped; a request that waits is tried again with what the poller reported
+// of it, or given up where its deadline passed, and the task is stepped
+// where it is answered.
+visit = function (
+    done: List(Event),
+    host: Host(done),
+    held: Poller,
+    polls: Polls(held),
+    thread: ThreadId,
+    places: 0 Places(thread),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    tasks: Tasks(places),
+    i: u64,
+    mark: u64,
+    now: Instant,
+) -> Result((host: Host(append(_, done)), polls: Polls(held), root: Mask(thread, .Top), may: Blocking, tasks: Tasks(places), over: u64, joiner: u64), Exited) {
+    (tasks = out, old = seat) = swap_seat(tasks, i, seat = .Free);
+    match seat {
+        .Free { .Ok(value = (tasks = out, over = 0, joiner = 0)) }
+        .Fresh(cell, step, head, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, saw = saw, stake = stake) {
+            .Ok(value = (stepped)) = step(at = cell, woken = .First(saw = saw, stake = stake), same = .Refl) else { .Error(reason) { .Error(reason) } };
+            settle(held, tasks = out, i, cell, step, head, stop, stepped, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender)
+        }
+        .Woke(cell, step, head, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, s = s, wake = wake, half = half, ticket = ticket, m = m, parked = parked, stake = stake) {
+            .Ok(value = (stepped)) = step(at = cell, woken = .Again(s = s, wake = wake, half = half, ticket = ticket, m = m, parked = parked, stake = stake), same = .Refl) else {
+                .Error(reason) { .Error(reason) }
+            };
+            settle(held, tasks = out, i, cell, step, head, stop, stepped, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender)
+        }
+        .Asleep(cell, step, head, waiting, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) {
+            (tasks = looked, until) = until_of(tasks = out, i);
+            (mine, low = low) = mine_of(who = who_of(i));
+            match now < until {
+                .Yes {
+                    (to = bits) = convert_wrap(x = mark & low_bits, sign = .Unsigned, width = .W32);
+                    (tried) = retry(parked = waiting, bits, now, mine, want = want, low = low);
+                    .Ok(value = (tasks = later, over, joiner)) = resume(held, tasks = looked, i, mark, cell, step, head, tried, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) else {
+                        .Error(reason) { .Error(reason) }
+                    };
+                    .Ok(value = (tasks = later, over, joiner))
+                }
+                .No {
+                    (tried) = give_up(parked = waiting, why = .TimedOut, mine, want = want, low = low);
+                    .Ok(value = (tasks = later, over, joiner)) = resume(held, tasks = looked, i, mark, cell, step, head, tried, box, bound, stop, size = size, n = n, first = first, Done = Done, Parks = Parks, ender = ender, want = want, s = s, wake = wake, fill = fill, answer = answer, half = half, ticket = ticket, empty = empty, m = m, parked = parked, stake = stake) else {
+                        .Error(reason) { .Error(reason) }
+                    };
+                    .Ok(value = (tasks = later, over, joiner))
+                }
+            }
+        }
+    }
+};
+
+// What the end of a task wakes: who joins it, from the value it found in
+// its end word, 2 and more; and every task that waits for a group, which
+// looks again (lang.md 4.11). The root's bits come back.
+ends_wake = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), over: u64, joiner: u64, root_group: u64) -> (tasks: Tasks(places), root_bits: u64) {
+    .Yes = over == 1 else { .No { (tasks, root_bits = 0) } };
+    who: u64 = match joiner < 2 {
+        .Yes { 0 }
+        .No { joiner - 1 }
+    };
+    (tasks = joined, root_bits = by_join) = wake(tasks, who, bits = 0);
+    (tasks = counted, fresh) = used(tasks = joined);
+    by_group: u64 = match root_group == 0 {
+        .Yes { 0 }
+        .No { in_ring }
+    };
+    loop (i: u64 = 0, tasks: Tasks(places) = counted) unbounded {
+        .Yes = i < fresh else { .No { (tasks, root_bits = by_join | by_group) } };
+        .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh = top, watch, here = here, held = h, holds = a, full = f) = tasks;
+        (table = m1, word = mark) = word_at(table = marks, i);
+        back: Tasks(places) = .Tasks(seats, ring, front, count, marks = m1, untils, spare, spares, fresh = top, watch, here = here, held = h, holds = a, full = f);
+        match mark & on_group == 0 {
+            .Yes { self(i = i + 1, tasks = back) }
+            .No {
+                (tasks = woke) = queue(tasks = back, i, bits = 0);
+                self(i = i + 1, tasks = woke)
+            }
+        }
+    }
+};
+
+// The nearest deadline: `from`, or a seat's before it.
+nearest = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), from: Instant) -> (tasks: Tasks(places), until: Instant) {
+    (tasks = counted, fresh) = used(tasks);
+    loop (i: u64 = 0, tasks: Tasks(places) = counted, best: Instant = from) unbounded {
+        .Yes = i < fresh else { .No { (tasks, until = best) } };
+        (tasks = looked, until) = until_of(tasks, i);
+        match until < best {
+            .Yes { self(i = i + 1, tasks = looked, best = until) }
+            .No { self(i = i + 1, tasks = looked, best) }
+        }
+    }
+};
+
+// Queues each seat whose deadline `now` reached.
+expire = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), now: Instant) -> (tasks: Tasks(places)) {
+    (tasks = counted, fresh) = used(tasks);
+    loop (i: u64 = 0, tasks: Tasks(places) = counted) unbounded {
+        .Yes = i < fresh else { .No { (tasks) } };
+        (tasks = looked, until) = until_of(tasks, i);
+        match until < now {
+            .Yes {
+                (tasks = woke) = queue(tasks = looked, i, bits = 0);
+                self(i = i + 1, tasks = woke)
+            }
+            .No {
+                match until == now {
+                    .Yes {
+                        (tasks = woke) = queue(tasks = looked, i, bits = 0);
+                        self(i = i + 1, tasks = woke)
+                    }
+                    .No { self(i = i + 1, tasks = looked) }
+                }
+            }
+        }
+    }
+};
+
+// Wakes who waits on each descriptor a wait reported: the reader where it
+// can be read, the writer where it can be written, and both where it hung
+// up or failed. The root's bits come back.
+dispatch = function (
+    thread: ThreadId,
+    places: 0 Places(thread),
+    tasks: Tasks(places),
+    n: Nat,
+    events: Ref(Array(poller.Event, n)),
+    cells: 0 Array(poller.Event, n),
+    part: Part,
+    access: Access(events, cells, part),
+    full: Filled(cells),
+    caught: Result(poller.Caught(n), system.Error),
+) -> (access, tasks: Tasks(places), root_bits: u64) {
+    // A wait that failed, interrupted most often, reported nothing.
+    .Ok(value = .Caught(count, within = within)) = caught else { .Error { (tasks, root_bits = 0) } };
+    reading = const { convert_wrap(x = poller.readable | poller.hung_up | poller.failed, sign = .Unsigned, width = .W64).to };
+    writing = const { convert_wrap(x = poller.writable | poller.hung_up | poller.failed, sign = .Unsigned, width = .W64).to };
+    loop (i: usize = 0, tasks: Tasks(places) = tasks, bits: u64 = 0) {
+        .Yes = i < count else { .No { (tasks, root_bits = bits) } };
+        (happened = seen) = poller.happened(events, i, full = full);
+        (to = what) = convert_wrap(x = seen.what, sign = .Unsigned, width = .W64);
+        (tasks = looked, reader, writer) = watchers(tasks, key = seen.key);
+        to_read: u64 = match what & reading == 0 {
+            .Yes { 0 }
+            .No { reader }
+        };
+        to_write: u64 = match what & writing == 0 {
+            .Yes { 0 }
+            .No { writer }
+        };
+        (tasks = by_read, root_bits = read_bits) = wake(tasks = looked, who = to_read, bits = what);
+        (tasks = by_write, root_bits = write_bits) = wake(tasks = by_read, who = to_write, bits = what);
+        self(i = i + 1, tasks = by_write, bits = bits | read_bits | write_bits)
+    }
+};
+
+// One wait of the poller, until the nearest deadline: the tasks it reports
+// queued, then those whose deadline came. It gives the clock after, and the
+// root's bits. The wait blocks the thread, so it asks its Blocking.
+turn = function (
+    done: List(Event),
+    host: Host(done),
+    may: Blocking,
+    held: Poller,
+    polls: Polls(held),
+    thread: ThreadId,
+    places: 0 Places(thread),
+    tasks: Tasks(places),
+    n: Nat,
+    events: Ref(Array(poller.Event, n)),
+    cells: 0 Array(poller.Event, n),
+    access: Access(events, cells),
+    full: Filled(cells),
+    size: usize,
+    whole: Eq(nat(size), n),
+    root_until: Instant,
+) -> Result(
+    (
+        host: Host(append(_, done)),
+        may: Blocking,
+        polls: Polls(held),
+        tasks: Tasks(places),
+        after: 0 Array(poller.Event, n),
+        access: Access(events, after),
+        still: Filled(after),
+        root_bits: u64,
+        now: Instant,
+    ),
+    Exited,
+) {
+    (tasks = looked, until) = nearest(tasks, from = root_until);
+    (result = caught, still = kept) = poller.wait(poller = held, events, size, until, full = full);
+    (tasks = woke, root_bits) = dispatch(tasks = looked, events, caught, full = kept);
+    .Ok(value = now) = system.now(clock = .Monotonic).result else {
+        .Error {
+            puts(text = "evented: the monotonic clock failed");
+            .Error(reason = exit(status = 70))
+        }
+    };
+    (tasks = due) = expire(tasks = woke, now);
+    .Ok(value = (tasks = due, root_bits, now, still = kept))
+};
+
+// Where the root stands: it runs, with what wakes it, or its request waits.
+Rooted = type (asked: Option(Request)) {
+    Running(got: Wake(asked)),
+    Sleeping(want: 0 Request, waiting: Parked(want), same: Eq(asked, .Some(value = want))),
+};
+
+// A free seat, as a content names it.
+free_seat = 0 function (thread: ThreadId) -> Seat(thread) { .Free };
+
+// The seats of a loop, all free.
+free_seats = function (thread: ThreadId, at: Ref(Array(Seat(thread), 256)), access: Access(at, [.Uninit; 256]))
+    -> (access: Access(at, [Content.Init(free_seat(thread = thread)); 256])) {
+    loop (
+        i: u64 = 0,
+        i_ok: Le(nat(i), 256),
+        access: Access(at, append([Content.Init(free_seat(thread = thread)); nat(i)], [.Uninit; sub(256, nat(i))])),
+    ) {
+        .Yes = i < seat_room else {
+            .No {
+                full = fill_done(free_seat(thread = thread), _, _, k = nat(i), n = 256, spare = sub(256, nat(i)));
+                (access)
+            }
+        };
+        mut at[i] = .Free;
+        next = i + 1;
+        step = fill_step(free_seat(thread = thread), _, _, k = nat(i), next = nat(next), spare = sub(256, nat(i)), rest = sub(256, nat(next)));
+        self(i = next)
+    }
+};
+
+// The cells of an array emptied below `i`, once the cell `i` is emptied too.
+wipe_step = function (T: Type, cells: List(Content(T)), i: Nat, next: Nat, grown: Eq(next, .Succ(i)), inside: Lt(i, length(cells)))
+    -> Eq(update(append(replicate(i, Content.Uninit), drop(i, cells)), i, .Uninit), append(replicate(next, Content.Uninit), drop(next, cells))) {
+    .Refl = grown;
+    match cells {
+        .Nil { match inside { } }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(j) { cons_same(self(tail, .Refl, lt_pred(_, _, inside), i = j, next = .Succ(j)), head = .Uninit) }
+            }
+        }
+    }
+};
+
+// The cell `i` of an array emptied below `i` is the array's own.
+wipe_at = function (T: Type, cells: List(Content(T)), i: Nat, inside: Lt(i, length(cells)))
+    -> Eq(content_at(append(replicate(i, Content.Uninit), drop(i, cells)), i), content_at(cells, i)) {
+    match cells {
+        .Nil { match inside { } }
+        .Cons(head, tail) {
+            match i {
+                .Zero { .Refl }
+                .Succ(j) { self(tail, j, lt_pred(_, _, inside)) }
+            }
+        }
+    }
+};
+
+// The cells of an array emptied below its length.
+wipe_done = function (T: Type, cells: List(Content(T)), k: Nat, n: Nat, full: Eq(k, n), long: Eq(length(cells), n))
+    -> Eq(append(replicate(k, Content.Uninit), drop(k, cells)), replicate(n, Content.Uninit)) {
+    .Refl = full;
+    .Refl = long;
+    match cells {
+        .Nil { .Refl }
+        .Cons(head, tail) { cons_same(self(tail, .Refl, .Refl, k = length(tail), n = length(tail)), head = .Uninit) }
+    }
+};
+
+// Empties the seats of a loop at its end. A task joined before its parent
+// ended (lang.md 4.11), so every seat is free there; one that is not stops
+// the program.
+empty_seats = function (
+    thread: ThreadId,
+    at: Ref(Array(Seat(thread), 256)),
+    cells: 0 Array(Seat(thread), 256),
+    access: Access(at, cells),
+    full: Filled(cells),
+    done: List(Event),
+    host: Host(done),
+) -> Result((host: Host(append(_, done)), access: Access(at, [.Uninit; 256])), Exited) {
+    loop (
+        i: u64 = 0,
+        i_ok: Le(nat(i), 256),
+        access: Access(at, append(replicate(nat(i), Content.Uninit), drop(nat(i), cells))),
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+    ) {
+        .Yes(proof = inside) = i < seat_room else {
+            .No {
+                emptied = wipe_done(cells, _, _, k = nat(i), n = 256);
+                .Ok(value = (access))
+            }
+        };
+        here = cast(value = filled_at(cells, nat(i), full, inside), Family = function (c: Content(Seat(thread))) -> 0 Type { Full(c) }, eq = sym(wipe_at(cells, nat(i), inside)));
+        (got = seat, access = gone) = memory.move_out_at(at, i, inside = inside, full = here, access = access);
+        next = i + 1;
+        step = wipe_step(cells, _, inside, i = nat(i), next = nat(next));
+        .Free = seat else {
+            _ {
+                puts(text = "evented: a task outlived the root that spawned it");
+                .Error(reason = exit(status = 70))
+            }
+        };
+        self(i = next)
+    }
+};
+
+// Steps the root task from the state in its frame to its end, and the tasks
+// it spawns while it runs: the root is stepped while it has a reply; then
+// each seat on the ring is visited; then the root's request is tried again
+// where it was woken; and where nothing runs, the loop waits on the poller
+// until the nearest deadline. A task ends only once its parent joined it, so
+// the loop ends with the root (lang.md 4.11).
+run_loop = function (
+    F: const Machine,
+    args: 0 F.Args,
+    at: Ref(driver.Frame(F.State(args), F.Slots(args))),
+    out: Ref(F.Output(args)),
+    state: 0 F.State(args),
+    own: Own(F, args, at, out, state),
+    fresh: Eq(F.Awaiting(args, state), .None),
+    thread: ThreadId,
+    places: 0 Places(thread),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    held: Poller,
+    polls: Polls(held),
+    tasks: Tasks(places),
+    k: Nat,
+    events: Ref(Array(poller.Event, k)),
+    cells: 0 Array(poller.Event, k),
+    access: Access(events, cells),
+    full: Filled(cells),
+    slots: usize,
+    whole: Eq(nat(slots), k),
+    done: List(Event),
+    host: Host(done),
+) -> Result(
+    (
+        root: Mask(thread, .Top),
+        may: Blocking,
+        polls: Polls(held),
+        tasks: Tasks(places),
+        after: 0 Array(poller.Event, k),
+        access: Access(events, after),
+        still: Filled(after),
+        host: Host(append(_, done)),
+        own: driver.After(F, args, at, out, .Done, state),
+    ),
+    Exited,
+) {
+    (mine, low = low) = const mine_of(who = root_who);
+    loop (
+        current: 0 F.State(args) = state,
+        own: Own(F, args, at, out, current) = own,
+        rooted: Rooted(F.Awaiting(args, current)) = .Running(got = .Start(none = fresh)),
+        tasks: Tasks(places) = tasks,
+        now: Instant = 0,
+        root_until: Instant = never,
+        root_bits: u64 = 0,
+        root_group: u64 = 0,
+        cells: 0 Array(poller.Event, k) = cells,
+        access: Access(events, cells) = access,
+        full: Filled(cells) = full,
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+        root: Mask(thread, .Top),
+        may: Blocking,
+        polls: Polls(held),
+    ) unbounded {
+        match rooted {
+            .Running(got) {
+                .Ok(value = (next, after = after, own = left)) = driver.step_machine(at, out, got, F = F, args = args, state = current, own = own) else {
+                    .Error(reason) { .Error(reason) }
+                };
+                .Wait(want) = next else { .Done { .Ok(value = (tasks, still = full, own = left)) } };
+                (access = a, filled = f, result = r, slots = s, asks = told) = left;
+                .Ok(value = (tasks = begun, tried, until, group)) = begin(held, tasks, want, who = root_who) else {
+                    .Error(reason) { .Error(reason) }
+                };
+                match tried {
+                    .Answered(reply) {
+                        self(rooted = .Running(got = .Replied(reply, want = want, same = told)), tasks = begun, now, root_until, root_bits, root_group, current = after, own = (access = a, filled = f, result = r, slots = s))
+                    }
+                    .Waiting(parked = waiting) {
+                        self(rooted = .Sleeping(waiting, want = want, same = told), tasks = begun, now, root_until = until, root_bits = 0, root_group = group, current = after, own = (access = a, filled = f, result = r, slots = s))
+                    }
+                }
+            }
+            .Sleeping(waiting, want = want, same = told) {
+                (tasks = taken, next = i, mark) = unqueue(tasks);
+                match i < seat_room {
+                    .Yes {
+                        .Ok(value = (tasks = visited, over, joiner)) = visit(held, tasks = taken, i, mark, now) else {
+                            .Error(reason) { .Error(reason) }
+                        };
+                        (tasks = woke, root_bits = by_end) = ends_wake(tasks = visited, over, joiner, root_group);
+                        self(rooted = .Sleeping(waiting, want = want, same = told), tasks = woke, now, root_until, root_bits = root_bits | by_end, root_group)
+                    }
+                    .No {
+                        // Nothing on the ring: the root is tried again where
+                        // it was woken or its deadline came, or the loop waits.
+                        due: u64 = match root_until < now {
+                            .Yes { 1 }
+                            .No {
+                                match root_until == now {
+                                    .Yes { 1 }
+                                    .No { 0 }
+                                }
+                            }
+                        };
+                        match due | root_bits & in_ring == 0 {
+                            .Yes {
+                                .Ok(value = (tasks = turned, root_bits = by_turn, now = later, still = kept)) = turn(held, tasks = taken, events, size = slots, root_until, full = full) else {
+                                    .Error(reason) { .Error(reason) }
+                                };
+                                self(rooted = .Sleeping(waiting, want = want, same = told), tasks = turned, now = later, root_until, root_bits = root_bits | by_turn, root_group, full = kept)
+                            }
+                            .No {
+                                (to = bits) = convert_wrap(x = root_bits & low_bits, sign = .Unsigned, width = .W32);
+                                match due == 1 {
+                                    .Yes {
+                                        (tried) = give_up(parked = waiting, why = .TimedOut, mine, want = want, low = low);
+                                        match tried {
+                                            .Answered(reply) {
+                                                self(rooted = .Running(got = .Replied(reply, want = want, same = told)), tasks = taken, now, root_until = never, root_bits = 0, root_group = 0)
+                                            }
+                                            .Waiting(parked = kept) {
+                                                self(rooted = .Sleeping(waiting = kept, want = want, same = told), tasks = taken, now, root_until, root_bits = 0, root_group)
+                                            }
+                                        }
+                                    }
+                                    .No {
+                                        (tried) = retry(parked = waiting, bits, now, mine, want = want, low = low);
+                                        match tried {
+                                            .Answered(reply) {
+                                                self(rooted = .Running(got = .Replied(reply, want = want, same = told)), tasks = taken, now, root_until = never, root_bits = 0, root_group = 0)
+                                            }
+                                            .Waiting(parked = kept) {
+                                                self(rooted = .Sleeping(waiting = kept, want = want, same = told), tasks = taken, now, root_until, root_bits = 0, root_group)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// Runs the root on its own Host, with the arrays of the loop on this thread's
+// stack: its events, its seats and their marks, deadlines and spares, its
+// ring and its watch table. The state of a task never leaves this thread,
+// so the driver asks nothing of it (lang.md 4.11).
+block_on = function (
+    inst: Name,
+    thread: ThreadId,
+    F: const Machine,
+    args: 0 F.Args,
+    at: Ref(TaskCell(F, args)),
+    rt: Polling,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    fresh: Fresh(at),
+    send: Unit,
+    done: List(Event),
+    host: Host(done),
+) -> Result((rt: Polling, root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
+    .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
+    .Polling(poller = held, polls = right) = rt;
+    events: Array(poller.Event, 64) = [poller.blank; 64];
+    (seats, blank) = memory.alloca(count = seat_room, T = Seat(thread));
+    (access = cells) = memory.spread(at = seats, access = blank);
+    free_seats(at = seats, access = cells);
+    ring: Array(u64, 256) = [0; 256];
+    marks: Array(u64, 256) = [0; 256];
+    untils: Array(u64, 256) = [never; 256];
+    spare: Array(u64, 256) = [0; 256];
+    watch: Array(u64, 4096) = [0; 4096];
+    places: Places(thread) = .Places(seats, ring = ring.ref, marks = marks.ref, untils = untils.ref, spare = spare.ref, watch = watch.ref);
+    tasks: Tasks(places) = .Tasks(
+        seats,
+        ring = .Table(place = ring.ref, size = seat_room, here = .Refl, whole = .Refl),
+        front = 0,
+        count = 0,
+        marks = .Table(place = marks.ref, size = seat_room, here = .Refl, whole = .Refl),
+        untils = .Table(place = untils.ref, size = seat_room, here = .Refl, whole = .Refl),
+        spare = .Table(place = spare.ref, size = seat_room, here = .Refl, whole = .Refl),
+        spares = 0,
+        fresh = 0,
+        watch = .Table(place = watch.ref, size = watch_room, here = .Refl, whole = .Refl),
+        here = .Refl,
+    );
+    .Ok(value = (tasks = left, polls = back, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) = run_loop(
+        at = at.frame.ref,
+        out = at.result.ref,
+        held,
+        tasks,
+        events = events.ref,
+        slots = room,
+        F = F,
+        args = args,
+        state = first,
+        own = tokens,
+        fresh = none,
+        polls = right,
+        host = child,
+    ) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Tasks(seats = s, ring = r, marks = m, untils = u, spare = p, watch = w, here = there, holds = kept, full = whole) = left;
+    .Refl = there;
+    .Ok(value = (access = cleared)) = empty_seats(at = s, access = kept, full = whole, host = host) else { .Error(reason) { .Error(reason) } };
+    memory.gather(at = seats, access = cleared);
+    .Table = r;
+    .Table = m;
+    .Table = u;
+    .Table = p;
+    .Table = w;
+    .Ok(value = (
+        rt = .Polling(poller = held, polls = back),
+        ended = .Ended(shell = sh, header = hd, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran),
+    ))
+};
+
+pub evented: Driver = .Driver(open, close, block_on, Loop = function (inst, home) { Polling }, Send = function (S) { Unit });
