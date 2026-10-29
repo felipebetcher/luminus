@@ -85,7 +85,7 @@ main = function (host: Host(.Nil)) -> Exited {
     (piece = right) = memory.slice(at = data.ref, from = 4, count = 4);
     // The access to `data` is cut at 4 where the state asks the access to
     // `left`. Each branch leaves the two ranges in scope, as it found them.
-    summed: Result((a: u64, b: u64), Exited) = match threads.spawn(state = (values = left), run = sum_half) {
+    summed: Result((a: u64, b: u64), Exited) = match threads.spawn(state = (values = left), run = sum_half).made {
         .Ok(value = worker) {
             // main sums its half while the thread sums the other.
             .Ok(value = (total = b)) = sum_of(values = right, count = 4) else {

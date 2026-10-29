@@ -19,7 +19,7 @@ fill = function (state: u64, thread: ThreadId, done: List(Event), host: Host(don
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
-    match threads.spawn(state = 7, run = fill) {
+    match threads.spawn(state = 7, run = fill).made {
         .Ok(value = worker) {
             rows = threads.join(thread = worker).result;
             match last(values = rows) == 7 { .Yes { puts(text = "a thread gives back 5000 words"); } .No { puts(text = "the thread's words are wrong"); } };

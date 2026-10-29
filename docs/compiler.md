@@ -491,7 +491,13 @@ makes, where an address is a symbol and not a number, and where `read` and
 ### 3.4 The core and its passes
 
 **The core.** Terms live in a store and name each other by id. A `Term` is
-16 bytes, which a test asserts. Terms are not hash-consed. Functions, calls
+16 bytes, which a test asserts. A node with no list of its own, a variable,
+a global, a projection, a literal number, an unknown, is shared: adding one
+equal to a node of the store, at the same origin, gives back that node
+(`TermStore::add`), and a leaf the checker makes has a slot of its own. A
+node that holds a list of its own, a call, a function, a tuple, a `let`, a
+`match`, is made anew at each add, and so is a node made apart for what an
+overwrite writes later (`TermStore::add_apart`). Functions, calls
 and tuples are n-ary. Evaluation (`eval`) is normalization by evaluation
 with glued values: a call of a definition keeps the call as written and its
 unfolding. Conversion (`conv`) is one traversal and is unification too.

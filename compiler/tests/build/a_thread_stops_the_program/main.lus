@@ -22,7 +22,7 @@ work = function (state: u64, thread: ThreadId, done: List(Event), host: Host(don
 // The result of a thread on `state`, or of the work done here where no
 // thread could be made.
 run_one = function (state: u64, done: List(Event), host: Host(done), may: Blocking) -> Result((got: u64, done: List(Event), host: Host(done), may: Blocking), Exited) {
-    match threads.spawn(state, run = work) {
+    match threads.spawn(state, run = work).made {
         .Ok(value = worker) {
             .Ok(value = got) = threads.join(thread = worker).result else { .Error(reason) { .Error(reason) } };
             .Ok(value = (got))

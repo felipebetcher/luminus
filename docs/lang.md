@@ -6908,7 +6908,8 @@ pub close_heap = tracked function (done: List(Event), host: Host(done), heap: He
 ```
 
 `Put` is a line `puts` wrote, `Read` and `Wrote` the bytes a call moved
-through a descriptor, and `Joined` what a thread did before it was joined.
+through a descriptor, `Spawned` a call of `spawn`, and `Joined` the `join`
+of a thread, with what the thread did.
 A call names `text` or `status` and nothing else: `puts(text = "hello");`.
 The `Host` is found, `done` is found from it, and the `Host` comes back with
 no name (section 2.7). `puts` writes its event in its type. `exit`,
@@ -7401,11 +7402,14 @@ pub extern spawn: function (
     R: function (state: S) -> Type,
     state: S,
     plain: NoMask(S),
+    done: List(Event),
+    host: Host(done),
     run: function (state: S, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
         -> (host: Host(append(_, done)), root, may, result: R(state)),
-) -> Result(Thread(R(state)), (back: S, same: Eq(back, state)));
+) -> (host: Host(.Cons(.Spawned, done)), made: Result(Thread(R(state)), (back: S, same: Eq(back, state))));
 
-pub extern join: function (R: Type, thread: Thread(R), may: Blocking) -> (may, result: R);
+pub extern join: function (R: Type, thread: Thread(R), done: List(Event), host: Host(done), may: Blocking)
+    -> (may, did: List(Event), host: Host(.Cons(.Joined(did), done)), result: R);
 ```
 
 - `plain` says that the state mentions no `Mask` or `Opened` (section
@@ -7423,7 +7427,12 @@ pub extern join: function (R: Type, thread: Thread(R), may: Blocking) -> (may, r
 - The result type is a family over the state, `R(state)`. So a token that
   comes back speaks of the address that went in: an access in the result is
   `Access(state.values, ...)`.
-- `spawn` gives the handle, `.Ok`, or the state back, `.Error`, when no
+- `spawn` and `join` are effects (above). `spawn` gives the `Host` back with
+  `.Spawned` in front, whether a thread was made or not, and `made` says
+  which. `join` gives it back with `.Joined(did)` in front, where `did` is
+  what the thread did: the handle does not say it, so it is a field of the
+  result that only the event names.
+- `made` of `spawn` is the handle, `.Ok`, or the state back, `.Error`, when no
   thread could be made. The state comes back as `back`, with the fact that
   it is the state that was given, `same: Eq(back, state)`. So a token in it
   is at the address that the caller wrote: after `.Refl = same;` an access
@@ -7482,10 +7491,10 @@ count_half = function (state: Half, thread: ThreadId, done: List(Event), host: H
 data: Array(u64, 1000) = [0; 1000];
 (piece = left) = memory.slice(at = data.ref, from = 0, count = 500);
 (piece = right) = memory.slice(at = data.ref, from = 500, count = 500);
-.Ok(value = first) = threads.spawn(state = (values = left), run = count_half) else {
+.Ok(value = first) = threads.spawn(state = (values = left), run = count_half).made else {
     .Error(reason = (back, same)) { ... }
 };                                     // the access to `data` is cut by range, and one range goes
-.Ok(value = second) = threads.spawn(state = (values = right), run = count_half) else {
+.Ok(value = second) = threads.spawn(state = (values = right), run = count_half).made else {
     .Error(reason = (back, same)) { ... }
 };
 (count = a) = threads.join(thread = first).result;

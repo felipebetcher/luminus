@@ -677,7 +677,9 @@ pub Driver = * type {
             slots: NoMask(C),
             holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
             step: StepOf(T, first, Asks, Kids),
-        ) -> (right: Right(inst, part), task: Running(inst, cell, Kids)),
+            done: List(Event),
+            host: Host(done),
+        ) -> (right: Right(inst, part), host: Host(append(_, done)), task: Running(inst, cell, Kids)),
         finish: function (
             inst: Name,
             S: Type,
