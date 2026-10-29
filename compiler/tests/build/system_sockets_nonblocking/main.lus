@@ -1,0 +1,150 @@
+// Non-blocking sockets over the loopback, in one thread. A non-blocking
+// listener with no connection waiting, and a non-blocking connection with no
+// bytes waiting, each fail with `.WouldBlock` where a blocking one would wait.
+// The client ends its sending half with `shutdown_write` and still reads the
+// answer; a blocking socket is turned non-blocking by `set_nonblocking`
+// (lang.md 6).
+
+(Event, Host, Blocking, puts) = std.effects;
+system = std.system;
+(Descriptor, Open, Error) = std.system;
+
+// "ping".
+ping: Array(u8, 4) = [112, 105, 110, 103];
+
+// Says whether a call that would have waited said so.
+said = function (done: List(Event), host: Host(done), error: Error) -> (host: Host(append(_, done))) {
+    match error {
+        .WouldBlock { puts(text = "it would block"); }
+        _ { puts(text = "another error"); }
+    };
+};
+
+// Reads what waits on `file`, after waiting for it, and says how many bytes
+// came: 0 is the end of the stream.
+take = function (done: List(Event), host: Host(done), file: Descriptor, open: Open(file, .NonBlocking))
+    -> (host: Host(append(_, done)), open) {
+    system.wait_readable(file, milliseconds = 5000);
+    buffer: Array(u8, 16) = [0; 16];
+    (result) = system.receive_bytes(file, buffer = buffer.ref, size = 16);
+    match result {
+        .Ok(value = .Came(count)) {
+            match count == 4 {
+                .Yes { puts(text = "four bytes came"); }
+                .No {
+                    match count == 0 {
+                        .Yes { puts(text = "the stream ended"); }
+                        .No { puts(text = "another count came"); }
+                    };
+                }
+            };
+        }
+        .Error(reason) { said(error = reason); }
+    };
+};
+
+// Sends the four bytes.
+send = function (done: List(Event), host: Host(done), file: Descriptor, waits: system.Waits, open: Open(file, waits), may: system.May(waits))
+    -> (host: Host(append(_, done)), open, may) {
+    text = ping;
+    match system.send_bytes(file, buffer = text.ref, count = 4).result {
+        .Ok(value = .Wrote(written)) {
+            match written == 4 {
+                .Yes { puts(text = "sent four bytes"); }
+                .No { puts(text = "sent fewer bytes"); }
+            };
+        }
+        .Error { puts(text = "send failed"); }
+    };
+};
+
+// A connection taken at once, both ends, and the four bytes each way.
+talk = function (
+    done: List(Event),
+    host: Host(done),
+    may: Blocking,
+    listener: Descriptor,
+    open: Open(listener, .NonBlocking),
+    bound: system.Endpoint,
+) -> (host: Host(append(_, done)), may, open) {
+    .Ok(value = .Opened(file = client)) = system.connect_tcp(to = bound).result else {
+        .Error { puts(text = "cannot connect"); }
+    };
+    .Ok(value = .Accepted(file = server)) = system.accept_connection(listener, mode = .NonBlocking).result else {
+        .Error {
+            puts(text = "cannot accept");
+            system.close_descriptor(file = client);
+        }
+    };
+    puts(text = "accepted a non-blocking connection");
+    // Nothing was sent yet.
+    buffer: Array(u8, 16) = [0; 16];
+    match system.receive_bytes(file = server, buffer = buffer.ref, size = 16).result {
+        .Ok { puts(text = "bytes came from nowhere"); }
+        .Error(reason) { said(error = reason); }
+    };
+    send(file = client);
+    take(file = server);
+    match system.shutdown_write(file = client).result {
+        .Ok { puts(text = "the client is done sending"); }
+        .Error { puts(text = "shutdown failed"); }
+    };
+    take(file = server);
+    // The client still reads.
+    send(file = server);
+    .Ok(value = quick) = system.set_nonblocking(file = client).result else {
+        .Error(reason = (open = back)) {
+            puts(text = "cannot set non-blocking");
+            system.close_descriptor(file = client, open = back);
+            system.close_descriptor(file = server);
+        }
+    };
+    take(file = client);
+    match system.receive_bytes(file = client, buffer = buffer.ref, size = 16).result {
+        .Ok(value = .Came(count)) {
+            match count == 0 {
+                .Yes { puts(text = "the client sees the end"); }
+                .No { puts(text = "the client reads more"); }
+            };
+        }
+        .Error(reason) { said(error = reason); }
+    };
+    system.close_descriptor(file = client);
+    system.close_descriptor(file = server);
+};
+
+run = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Host(append(_, done)), may) {
+    at: system.Endpoint = .Endpoint(address = system.loopback, port = 0);
+    .Ok(value = .Opened(file = listener)) = system.listen_tcp(at, backlog = 4, mode = .NonBlocking).result else {
+        .Error { puts(text = "cannot listen"); }
+    };
+    puts(text = "listening without blocking");
+    .Ok(value = bound) = system.local_endpoint(socket = listener).result else {
+        .Error {
+            puts(text = "no endpoint");
+            system.close_descriptor(file = listener);
+        }
+    };
+    // No connection waits yet.
+    match system.accept_connection(listener, mode = .NonBlocking).result {
+        .Ok(value = .Accepted(file = early)) {
+            puts(text = "a connection came from nowhere");
+            system.close_descriptor(file = early);
+        }
+        .Error(reason) { said(error = reason); }
+    };
+    talk(listener, bound);
+    system.close_descriptor(file = listener);
+    // A socket made non-blocking, bound to nothing.
+    match system.socket_tcp(mode = .NonBlocking).result {
+        .Ok(value = .Opened(file = lone)) {
+            puts(text = "made a non-blocking socket");
+            system.close_descriptor(file = lone);
+        }
+        .Error { puts(text = "cannot make a socket"); }
+    };
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    run();
+};

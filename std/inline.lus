@@ -112,7 +112,7 @@ perform_leaf = function (thread: ThreadId, root: Mask(thread, .Top), may: Blocki
         }
         .Accept(file) {
             system.wait_readable(file, milliseconds = -1, waits = .NonBlocking);
-            (result) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit);
+            (result) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .Blocking);
             (reply = .Accept(result = failed(got = result)))
         }
         .Sleep(duration) {

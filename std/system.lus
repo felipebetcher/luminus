@@ -234,6 +234,48 @@ pub close_descriptor = function (done: List(Event), host: Host(done), file: Desc
     }
 };
 
+// `fcntl` is variadic, and its third argument goes by the variadic ABI
+// (lang.md 5). `F_GETFL` reads none, and is given 0.
+extern fcntl: function (done: List(Event), host: Host(done), descriptor: i32, command: i32, ..., value: i32)
+    -> (host: Host(append(_, done)), status: i32);
+
+// `F_GETFL` and `F_SETFL`, alike on both, and `O_NONBLOCK`, which is not.
+get_status_flags: i32 = 3;
+set_status_flags: i32 = 4;
+nonblocking_flag: i32 = const match target { .Arm64Apple { 4 } .X86_64Linux { 2048 } };
+// Every flag but O_NONBLOCK.
+blocking_mask: i32 = const match target { .Arm64Apple { -5 } .X86_64Linux { -2049 } };
+
+// Sets the O_NONBLOCK bit of `descriptor` to `bit`, `nonblocking_flag` or 0,
+// and keeps its other flags. Gives what the failing `fcntl` gave, or 0.
+mark_nonblocking = function (done: List(Event), host: Host(done), descriptor: i32, bit: i32)
+    -> (host: Host(append(_, done)), status: i32) {
+    (status = flags) = fcntl(descriptor, command = get_status_flags, value = 0);
+    .No = flags < 0 else { .Yes { (status = flags) } };
+    (status) = fcntl(descriptor, command = set_status_flags, value = flags & blocking_mask | bit);
+    (status)
+};
+
+// Sets `file` so that a read or a write fails with `.WouldBlock` where it
+// would wait, `fcntl(F_SETFL, O_NONBLOCK)`. The flag is the open file
+// description's, not the descriptor's: a descriptor `dup`'d from this one,
+// or inherited by another process, shares it and turns non-blocking too.
+// Where `fcntl` fails the mode is as it was, and the right comes back at it.
+pub set_nonblocking = function (done: List(Event), host: Host(done), file: Descriptor, waits: Waits, open: Open(file, waits))
+    -> (host: Host(append(_, done)), result: Result(Open(file, .NonBlocking), (error: Error, open: Open(file, waits)))) {
+    (status) = mark_nonblocking(descriptor = file.number, bit = nonblocking_flag);
+    match status < 0 {
+        .Yes {
+            (error) = last_os_error();
+            (result = .Error(reason = (error, open = open)))
+        }
+        .No {
+            .Open = open;
+            (result = .Ok(value = .Open))
+        }
+    }
+};
+
 // ---- Files -----------------------------------------------------------------
 // What a file is opened for, and what `open_file` does where the file is or
 // is not there. Each is a set of `O_*` flags of C.
@@ -1015,13 +1057,72 @@ set_option = function (done: List(Event), host: Host(done), descriptor: i32, opt
     (status)
 };
 
-// SO_NOSIGPIPE on macOS; nothing on Linux, whose sends say it.
-quiet = function (done: List(Event), host: Host(done), descriptor: i32) -> (host: Host(append(_, done)), result: Result(Opened(.Blocking), Error)) {
+// The modes a socket may have: it waits on a peer, or fails where it would.
+// A socket is never `.Never`, so a call that makes one at `mode` asks this,
+// which the checker finds where `mode` is `.Blocking` or `.NonBlocking`.
+pub OnPeer = function (waits: Waits) -> 0 Type {
+    match waits {
+        .Never { Empty }
+        .Blocking { Unit }
+        .NonBlocking { Unit }
+    }
+};
+
+// `SOCK_CLOEXEC` and `SOCK_NONBLOCK`, flags of `socket` and `accept4` on
+// Linux; macOS has neither, and no `accept4`.
+close_on_exec: i32 = 524288;
+socket_nonblocking: i32 = 2048;
+
+// The flags a socket of `mode` is made with: on Linux it is closed on `exec`
+// and non-blocking where asked, in the one call that makes it.
+socket_flags = function (mode: const Waits) -> i32 {
+    match target {
+        .Arm64Apple { 0 }
+        .X86_64Linux {
+            match mode {
+                .NonBlocking { const { close_on_exec | socket_nonblocking } }
+                _ { close_on_exec }
+            }
+        }
+    }
+};
+
+// The socket `descriptor`, which a call just made at the flags of `mode`, set
+// as the rest of the library asks: on macOS SO_NOSIGPIPE, and its mode by
+// `fcntl`, which no flag of `socket` or `accept` sets there; `settle` is
+// `.Yes` where the mode may not be the one asked, as after `accept`, which
+// passes the listener's O_NONBLOCK on. Nothing on Linux, whose sends say
+// MSG_NOSIGNAL and whose flags set the mode. Where a call fails, the socket
+// is closed.
+quiet = function (
+    done: List(Event),
+    host: Host(done),
+    descriptor: i32,
+    mode: const Waits,
+    peer: OnPeer(mode),
+    settle: const Bool,
+) -> (host: Host(append(_, done)), result: Result(Opened(mode), Error)) {
     file: Descriptor = .Descriptor(number = descriptor);
     match target {
         .Arm64Apple {
             (status) = set_option(descriptor, option = no_signal_option);
-            match status == 0 {
+            .Yes = status == 0 else {
+                .No {
+                    (error) = last_os_error();
+                    close(descriptor);
+                    (result = .Error(reason = error))
+                }
+            };
+            (status = marked) = match mode {
+                .NonBlocking { mark_nonblocking(descriptor, bit = nonblocking_flag) }
+                _ {
+                    match settle {
+                        .Yes { mark_nonblocking(descriptor, bit = 0) }
+                        .No { (status = 0) }
+                    }
+                }
+            };
+            match marked == 0 {
                 .Yes { (result = .Ok(value = .Opened(file, open = .Open))) }
                 .No {
                     (error) = last_os_error();
@@ -1034,20 +1135,29 @@ quiet = function (done: List(Event), host: Host(done), descriptor: i32) -> (host
     }
 };
 
-// A new TCP socket, set so that a send to a peer that is gone does not stop
-// the program. It is not set O_NONBLOCK, so it blocks.
-new_socket = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), result: Result(Opened(.Blocking), Error)) {
-    (descriptor) = socket(domain = internet, kind = stream, protocol = 0);
+// A new TCP socket at `mode`, set so that a send to a peer that is gone does
+// not stop the program.
+new_socket = function (done: List(Event), host: Host(done), mode: const Waits, peer: OnPeer(mode))
+    -> (host: Host(append(_, done)), result: Result(Opened(mode), Error)) {
+    (descriptor) = socket(domain = internet, kind = const { stream | socket_flags(mode = mode) }, protocol = 0);
     match descriptor < 0 {
         .Yes {
             (error) = last_os_error();
             (result = .Error(reason = error))
         }
         .No {
-            (result) = quiet(descriptor);
+            (result) = quiet(descriptor, mode = mode, peer = peer, settle = .No);
             (result)
         }
     }
+};
+
+// A TCP socket at `mode` that is bound to nothing and connected to nothing.
+// A non-blocking one is the socket of a `connect` that a driver waits on.
+pub socket_tcp = function (done: List(Event), host: Host(done), mode: const Waits, peer: OnPeer(mode))
+    -> (host: Host(append(_, done)), result: Result(Opened(mode), Error)) {
+    (result) = new_socket(mode = mode, peer = peer);
+    (result)
 };
 
 // The error of the call that just failed, and the socket closed. The error is
@@ -1062,7 +1172,7 @@ fail_closing = function (done: List(Event), host: Host(done), file: Descriptor, 
 // A TCP connection to `to`. `connect` waits for the peer to answer.
 pub connect_tcp = function (done: List(Event), host: Host(done), may: Blocking, to: Endpoint)
     -> (host: Host(append(_, done)), may, result: Result(Opened(.Blocking), Error)) {
-    .Ok(value = .Opened(file)) = new_socket().result else {
+    .Ok(value = .Opened(file)) = new_socket(mode = .Blocking).result else {
         .Error(reason) { (result = .Error(reason)) }
     };
     address: InternetAddress = address_of(endpoint = to);
@@ -1076,13 +1186,14 @@ pub connect_tcp = function (done: List(Event), host: Host(done), may: Blocking, 
     }
 };
 
-// A TCP socket that listens at `at`, with at most `backlog` connections
-// waiting; port 0 asks the system for a free one, which `local_endpoint`
-// gives. SO_REUSEADDR is set, so a port that a closed socket held is taken
-// again at once.
-pub listen_tcp = function (done: List(Event), host: Host(done), at: Endpoint, backlog: i32)
-    -> (host: Host(append(_, done)), result: Result(Opened(.Blocking), Error)) {
-    .Ok(value = .Opened(file)) = new_socket().result else {
+// A TCP socket at `mode` that listens at `at`, with at most `backlog`
+// connections waiting; port 0 asks the system for a free one, which
+// `local_endpoint` gives. SO_REUSEADDR is set, so a port that a closed socket
+// held is taken again at once. A non-blocking listener's `accept` fails with
+// `.WouldBlock` where no connection waits.
+pub listen_tcp = function (done: List(Event), host: Host(done), at: Endpoint, backlog: i32, mode: const Waits, peer: OnPeer(mode))
+    -> (host: Host(append(_, done)), result: Result(Opened(mode), Error)) {
+    .Ok(value = .Opened(file)) = new_socket(mode = mode, peer = peer).result else {
         .Error(reason) { (result = .Error(reason)) }
     };
     (status = reused) = set_option(descriptor = file.number, option = reuse_address);
@@ -1131,8 +1242,60 @@ pub Accepted = type (waits: Waits) {
     pub Accepted(file: Descriptor, open: Open(file, waits), peer: Endpoint),
 };
 
-// Waits for a connection to `listener`, and takes it. `accept` does not pass
-// O_NONBLOCK on, so the connection blocks.
+// The one call that takes a connection at the flags of its mode, on Linux.
+// The address it writes is the peer's.
+extern accept4: function (
+    done: List(Event),
+    host: Host(done),
+    descriptor: i32,
+    address: Ref(InternetAddress),
+    before: 0 InternetAddress,
+    address_access: Access(address, before),
+    length: Ref(u32),
+    length_before: 0 u32,
+    length_access: Access(length, length_before),
+    flags: i32,
+) -> (
+    host: Host(append(_, done)),
+    after: 0 InternetAddress,
+    address_access: Access(address, after),
+    length_after: 0 u32,
+    length_access: Access(length, length_after),
+    descriptor: i32,
+);
+
+// The descriptor of a connection to `listener`, taken at the flags of `mode`
+// on Linux, `accept4`; macOS has no `accept4`, and `quiet` sets the mode
+// after. Each is one call over a cell of its own (lang.md 6).
+take_connection = function (
+    done: List(Event),
+    host: Host(done),
+    listener: i32,
+    mode: const Waits,
+    address: Ref(InternetAddress),
+    before: 0 InternetAddress,
+    address_access: Access(address, before),
+    length: Ref(u32),
+    length_before: 0 u32,
+    length_access: Access(length, length_before),
+) -> (
+    host: Host(append(_, done)),
+    after: 0 InternetAddress,
+    address_access: Access(address, after),
+    length_after: 0 u32,
+    length_access: Access(length, length_after),
+    descriptor: i32,
+) {
+    match target {
+        .Arm64Apple { accept(descriptor = listener, address, length) }
+        .X86_64Linux { accept4(descriptor = listener, address, length, flags = const socket_flags(mode = mode)) }
+    }
+};
+
+// Waits for a connection to `listener`, and takes it at `mode`, whatever the
+// listener's own: a non-blocking listener may give a blocking connection,
+// and the other way. A non-blocking listener with no connection waiting gives
+// `.WouldBlock`.
 pub accept_connection = function (
     done: List(Event),
     host: Host(done),
@@ -1140,21 +1303,43 @@ pub accept_connection = function (
     waits: Waits,
     open: Open(listener, waits),
     may: May(waits),
-) -> (host: Host(append(_, done)), open, may, result: Result(Accepted(.Blocking), Error)) {
+    mode: const Waits,
+    peer: OnPeer(mode),
+) -> (host: Host(append(_, done)), open, may, result: Result(Accepted(mode), Error)) {
     address: InternetAddress = blank_address;
     length: u32 = address_size;
-    (descriptor) = accept(descriptor = listener.number, address = address.ref, length = length.ref);
+    (descriptor) = take_connection(listener = listener.number, address = address.ref, length = length.ref, mode = mode);
     match descriptor < 0 {
         .Yes {
             (error) = last_os_error();
             (result = .Error(reason = error))
         }
         .No {
-            peer = endpoint_of(address);
-            match quiet(descriptor).result {
-                .Ok(value = .Opened(file)) { (result = .Ok(value = .Accepted(file, peer))) }
+            from = endpoint_of(address);
+            match quiet(descriptor, mode = mode, peer = peer, settle = .Yes).result {
+                .Ok(value = .Opened(file)) { (result = .Ok(value = .Accepted(file, peer = from))) }
                 .Error(reason) { (result = .Error(reason)) }
             }
+        }
+    }
+};
+
+extern shutdown: function (done: List(Event), host: Host(done), descriptor: i32, how: i32) -> (host: Host(append(_, done)), status: i32);
+
+// `SHUT_WR`, alike on both.
+shut_write: i32 = 1;
+
+// Ends the sending half of a connection: the peer reads the end of the stream
+// once it has read what was sent, and this end may still read. Closing alone
+// cannot say that. The descriptor stays open, and is closed as any other.
+pub shutdown_write = function (done: List(Event), host: Host(done), file: Descriptor, waits: Waits, open: Open(file, waits))
+    -> (host: Host(append(_, done)), open, result: Result(Unit, Error)) {
+    (status) = shutdown(descriptor = file.number, how = shut_write);
+    match status == 0 {
+        .Yes { (result = .Ok(value = .Unit)) }
+        .No {
+            (error) = last_os_error();
+            (result = .Error(reason = error))
         }
     }
 };
