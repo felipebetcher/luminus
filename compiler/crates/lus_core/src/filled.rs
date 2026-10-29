@@ -81,7 +81,9 @@ pub enum Why {
     /// This part of the value is not written out, and its type holds an
     /// array: nothing says its cells are full.
     NotWritten(Value, Value),
-    /// The layout of this type is not known: it may hold an array.
+    /// The layout of this type is not known: it may hold an array, or it is
+    /// a tuple type or a `type` whose layout does not compute, which a value
+    /// written out is not read through (`lang.md` 3.1).
     Layout(Value),
     /// These cells of an array are not written out: nothing says they are
     /// full.
@@ -1003,6 +1005,11 @@ impl Read<'_> {
                     }
                     _ => unwritten(self),
                 }
+            }
+            Value::TupleTy(..) | Value::TypeCon(..)
+                if crate::layout::closed_laid(self.cx, &forced)?.is_none() =>
+            {
+                Ok(self.stops(Why::Layout(ty.clone())))
             }
             Value::TupleTy(closure, _) => {
                 let Value::Tuple(_, values) = force_at(self.cx, value.clone(), rec)? else {

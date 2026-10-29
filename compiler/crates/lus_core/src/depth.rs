@@ -17,7 +17,10 @@
 //!   `bound`;
 //! - an `Invariant` reaches nothing;
 //! - a type variable, an application of a variable and a call that does not
-//!   reduce reach `depth` of themselves, which nothing computes;
+//!   reduce reach what `Q` reaches, where a fact in scope, `Le(depth(P),
+//!   depth(Q))` or `Lt(depth(P), .Succ(depth(Q)))` or a function type that
+//!   ends in one, has `P` that part at an instance. With no such fact they
+//!   reach `depth` of themselves, which nothing computes;
 //! - any other type reaches nothing.
 //!
 //! The same walk says whether a type mentions a `Mask` or an `Opened`, which
@@ -60,7 +63,11 @@ pub struct Reach {
 
 /// Everything the type `ty`, which stands under `locals`, reaches, in the
 /// order the walk meets it: the fields in order, the constructors in order,
-/// and a `type` met again at other parameters read where it stands.
+/// and a `type` met again at other parameters read where it stands. `known`
+/// are the types of the facts on a depth in scope, `Le(depth(P), e)` or a
+/// function type that ends in one, read where a part nothing computes
+/// stands; the second answer is the places in `known` of those that bounded
+/// a part.
 ///
 /// `levels` takes the edges that comparing the parameters of a `type` with
 /// those it was met at records. A reach that does not end is `TooDeep`.
@@ -86,10 +93,16 @@ pub fn reaches(
     levels: &mut LevelGraph,
     locals: Locals<'_>,
     ty: &Value,
-) -> Result<Vec<Reach>, CoreError> {
-    let mut walk = Walk::new(cx, levels, locals, Depth::default());
+    known: &[Value],
+) -> Result<(Vec<Reach>, Vec<usize>), CoreError> {
+    let depth = Depth {
+        found: Vec::new(),
+        known: known.to_vec(),
+        used: Vec::new(),
+    };
+    let mut walk = Walk::new(cx, levels, locals, depth);
     walk.judge(ty.clone(), 0)?;
-    Ok(walk.rules.found)
+    Ok((walk.rules.found, walk.rules.used))
 }
 
 /// The first `Mask` or `Opened` that the type `ty`
@@ -261,10 +274,15 @@ pub fn depth_of(cx: &Cx, value: &Value, rec: u32) -> Result<Option<Value>, CoreE
 }
 
 /// The rules of `depth`.
-#[derive(Default)]
 struct Depth {
     /// What was reached so far.
     found: Vec<Reach>,
+    /// The type of each fact on a depth in scope, `Le(depth(P), e)` or a
+    /// function type that ends in one.
+    known: Vec<Value>,
+    /// The places in `known` of the facts that bounded a part, in the order
+    /// first used.
+    used: Vec<usize>,
 }
 
 /// Records one thing the type reaches, where the walk stands.
@@ -277,6 +295,30 @@ fn reach(walk: &mut Walk<'_, Depth>, bound: Value, ty: Value, computed: bool) {
         under,
         path,
     });
+}
+
+/// A part that nothing computes reaches what a fact on its depth in scope
+/// bounds it by, `depth(Q)`, read where it stands: the walk of `Q` there
+/// (`lang.md` 3.6). With no such fact it reaches `depth` of itself. A fact
+/// whose bound is no `depth(Q)` is no bound of a part: it is a fact of 3.1.
+fn bounded(walk: &mut Walk<'_, Depth>, ty: Value, rec: u32) -> Result<(), CoreError> {
+    let depth = walk.level();
+    let known = walk.rules.known.clone();
+    for (number, fact) in known.iter().enumerate() {
+        let Some(bound) =
+            crate::check::nosize::depth_bound_by(walk.cx, walk.levels, depth, (fact, &ty), rec)?
+        else {
+            continue;
+        };
+        let Some(of) = depth_of(walk.cx, &bound, rec)? else {
+            continue;
+        };
+        if !walk.rules.used.contains(&number) {
+            walk.rules.used.push(number);
+        }
+        return walk.judge(of, rec);
+    }
+    atom(walk, ty)
 }
 
 /// A part that nothing computes reaches `depth` of itself.
@@ -318,7 +360,7 @@ impl Rules for Depth {
             .body
             .is_some()
         {
-            return atom(walk, whole);
+            return bounded(walk, whole, rec);
         }
         // An `Invariant` is a fact, and what its content reaches is behind
         // its level.
@@ -367,9 +409,9 @@ impl Rules for Depth {
 
     /// A type variable, an application of a variable, and a field of a
     /// declared value are atoms. Any other type reaches nothing.
-    fn leaf(walk: &mut Walk<'_, Depth>, whole: Value, _: u32) -> Result<(), CoreError> {
+    fn leaf(walk: &mut Walk<'_, Depth>, whole: Value, rec: u32) -> Result<(), CoreError> {
         match whole {
-            Value::Rigid(Head::Var(_) | Head::Global(_), _) => atom(walk, whole),
+            Value::Rigid(Head::Var(_) | Head::Global(_), _) => bounded(walk, whole, rec),
             _ => Ok(()),
         }
     }
@@ -439,9 +481,12 @@ impl Rules for Mentions<'_> {
         {
             return Ok(unread(walk, whole));
         }
+        // A `Blocking` is of the thread that holds it, as its `Mask` is: it is
+        // never stored either (`lang.md` 4.2, 4.8).
         let never = [
             builtins.global(Known::InvariantMask),
             builtins.global(Known::InvariantOpened),
+            builtins.global(Known::EffectsBlocking),
         ];
         if never.contains(&Some(id)) {
             return Ok(NoMask::No(part(walk, whole)));

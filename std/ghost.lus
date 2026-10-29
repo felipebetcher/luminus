@@ -2113,6 +2113,84 @@ pub map_ext = function (
     }
 };
 
+// Two maps of one entry at one key join to the map of that entry joined: at
+// the key both entries meet, and at any other Positive neither map holds
+// anything. The two entries and the key are compared at every Positive by a
+// lambda that captures them, so their types are objective (lang.md 2.5); a
+// call decides both at its `F` and its `K`.
+pub map_join_singletons = function (
+    K: Type,
+    F: 0 Type,
+    joins: Joins(F),
+    keys: Key(K),
+    key: K,
+    a: F,
+    b: F,
+    entries: Objective(F),
+    keyed: Objective(K),
+) -> Eq(
+    map_join(joins, map_singleton(keys, key, a), map_singleton(keys, key, b)),
+    map_singleton(keys, key, joins.join(a, b)),
+) {
+    map_ext(
+        function (at) {
+            match eq_positive(a = keys.at(key), b = at) {
+                .Yes(proof = here) {
+                    match here {
+                        .Refl {
+                            joined = find_join(
+                                joins,
+                                map_singleton(keys, key, a),
+                                map_singleton(keys, key, b),
+                                keys.at(key),
+                            );
+                            left = find_single(K, keys.at(key), value = a);
+                            right = find_single(K, keys.at(key), value = b);
+                            both = find_single(K, keys.at(key), value = joins.join(a, b));
+                            first = cong_with(
+                                function (held) { Option(F) },
+                                function (held) { Option(F) },
+                                function (held, x) { option_join(joins, x, held) },
+                                map_find(map_singleton(keys, key, b), keys.at(key)),
+                                left,
+                            );
+                            second = cong_with(
+                                function (held) { Option(F) },
+                                function (held) { Option(F) },
+                                function (held, y) { option_join(joins, held, y) },
+                                .Some(value = a),
+                                right,
+                            );
+                            trans(trans(trans(joined, first), second), sym(both))
+                        }
+                    }
+                }
+                .No(refutation = apart) {
+                    joined = find_join(joins, map_singleton(keys, key, a), map_singleton(keys, key, b), at);
+                    left = find_single_other(K, keys.at(key), at, a, apart);
+                    right = find_single_other(K, keys.at(key), at, b, apart);
+                    both = find_single_other(K, keys.at(key), at, joins.join(a, b), apart);
+                    first = cong_with(
+                        function (held) { Option(F) },
+                        function (held) { Option(F) },
+                        function (held, x) { option_join(joins, x, held) },
+                        map_find(map_singleton(keys, key, b), at),
+                        left,
+                    );
+                    second = cong_with(
+                        function (held) { Option(F) },
+                        function (held) { Option(F) },
+                        function (held, y) { option_join(joins, held, y) },
+                        .None,
+                        right,
+                    );
+                    trans(trans(trans(joined, first), second), sym(both))
+                }
+            }
+        },
+    )
+};
+
 // ---- Maps of each kind -----------------------------------------------------
 // A kind of map is Map(K, F) at an F with its Joins. It joins by `map_join` at
 // that Joins, and its laws are `map_assoc`, `map_comm` and `map_unit` there. A

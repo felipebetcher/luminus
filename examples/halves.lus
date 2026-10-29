@@ -22,7 +22,7 @@
 memory = std.memory;
 threads = std.threads;
 (Ref, Access) = std.memory;
-(Event, Host, exit, Exited) = std.effects;
+(Event, Host, Blocking, exit, Exited) = std.effects;
 (ThreadId, Mask) = std.invariant;
 
 // The sum of the cells of an array, through any part of the access to it.
@@ -69,8 +69,8 @@ Summed = function (state: Half) -> Type {
 
 // Where the sum stops the program, the Host and the Mask are not given back:
 // that path never gets to its end (lang.md 2.6).
-sum_half = function (state: Half, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top))
-    -> (host: Host(append(_, done)), root, result: Summed(state)) {
+sum_half = function (state: Half, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+    -> (host: Host(append(_, done)), root, may, result: Summed(state)) {
     // The access goes into scope with no name.
     (values) = state;
     .Ok(value = (total)) = sum_of(values, count = 4) else {
@@ -91,7 +91,7 @@ main = function (host: Host(.Nil)) -> Exited {
             .Ok(value = (total = b)) = sum_of(values = right, count = 4) else {
                 .Error(reason) { .Error(reason) }
             };
-            .Ok(value = (total = a)) = threads.join(thread = worker) else {
+            .Ok(value = (total = a)) = threads.join(thread = worker).result else {
                 .Error(reason) { .Error(reason) }
             };
             .Ok(value = (a, b))

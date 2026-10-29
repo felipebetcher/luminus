@@ -449,9 +449,11 @@ pub fn field_held<S: Terms>(
 
 /// True when a binder or a result declared of class `class` makes what takes
 /// or gives it act as a token does (`lang.md` 1.2, rule 6 of 1.3): its type
-/// is known to be used once, whether its class is known or not.
+/// is known to be used once, whether its class is known or not, or it counts
+/// as `tracked`, as `P` with `P: tracked Type` does: what it holds is counted
+/// as a token at every instance.
 pub fn acts(class: Class4) -> bool {
-    class.known_once()
+    class.known_once() || class == Class4::Absent
 }
 
 /// Checks what is written at the head of a binder's type against the type
@@ -1110,6 +1112,22 @@ pub enum Formula {
         /// The class of `T` as a value held `tracked` reads it.
         held: Box<Formula>,
     },
+    /// The field at that place of that constructor, read at the instance:
+    /// its type waits on a parameter in a way no part of a formula names, as
+    /// `gate: K.Gate` does, where `K.Gate` is a type only once `K` is given.
+    /// The class of an applied type is computed after substitution (`lang.md`
+    /// 1.3, rule 2).
+    Field {
+        /// The constructor.
+        ctor: CtorId,
+        /// The place of the field among its fields, from zero.
+        place: usize,
+        /// How many of the arguments are the parameters.
+        params: usize,
+    },
+    /// A part that is read only at the instance, as [`Formula::Field`]
+    /// says, before the field it stands in is known.
+    Instance,
 }
 
 /// The walk of one question: the formers whose formula is being computed, the
@@ -1856,9 +1874,17 @@ impl<S: Terms> Walk<'_, '_, S> {
             };
             let mut inner = cx.clone();
             let mut values = vars.clone();
-            for binder in &fields {
+            for (place, binder) in fields.iter().enumerate() {
                 let ty = crate::eval::eval(self.kernel, &Env::new().extend(&values), binder.ty)?;
-                parts.push(self.field_formula(&inner, binder.written, &ty, count)?);
+                let part = self.field_formula(&inner, binder.written, &ty, count)?;
+                parts.push(match waits(&part) {
+                    true => Formula::Field {
+                        ctor,
+                        place,
+                        params: count,
+                    },
+                    false => part,
+                });
                 values.push(Value::var(inner.depth()));
                 inner = inner.push(Local {
                     ty,
@@ -1989,6 +2015,9 @@ impl<S: Terms> Walk<'_, '_, S> {
                 }
                 self.formula_of(cx, elem, params)
             }
+            // A parameter with a projection or a call after it is a type
+            // only at the instance.
+            ValueKind::Var(lvl, _) if param(*lvl) => Ok(Formula::Instance),
             _ => Ok(Formula::Constant(self.class_of(cx, &ty)?)),
         }
     }
@@ -2053,6 +2082,8 @@ impl<S: Terms> Walk<'_, '_, S> {
                     held: Box::new(held),
                 })
             }
+            // The inner field is read where the outer former is given.
+            Formula::Field { .. } | Formula::Instance => Formula::Instance,
         })
     }
 
@@ -2131,7 +2162,88 @@ impl<S: Terms> Walk<'_, '_, S> {
                 };
                 Ok(read_tracked(class, held))
             }
+            Formula::Field {
+                ctor,
+                place,
+                params,
+            } => match args.get(..*params) {
+                Some(given) => self.field_at(cx, *ctor, *place, given),
+                None => Err(self.refuse(Why::Malformed)),
+            },
+            // Every part read at the instance stands in a field.
+            Formula::Instance => Ok(Class4::Unknown),
         }
+    }
+
+    /// The class of the field at `place` of `ctor`, with the parameters of
+    /// its former given: each field before it is a local, of its type at
+    /// those parameters, as the fields of a record are read (`lang.md` 1.3,
+    /// rule 2).
+    ///
+    /// # Cost
+    ///
+    /// One evaluation of the type of each field up to `place`, and one
+    /// [`Walk::field`] of the last.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_core::class::Walk::class` of an applied `type`, whose fields it
+    /// reads at the arguments (`lang.md` 1.3).
+    ///
+    /// # Called by
+    ///
+    /// `Walk::evaluate_at`.
+    fn field_at(
+        &mut self,
+        cx: &Context,
+        ctor: CtorId,
+        place: usize,
+        given: &[Value],
+    ) -> Result<Class4, Refusal> {
+        let store = self.kernel.store;
+        let Some(fields) = self
+            .kernel
+            .signature
+            .ctor(ctor)
+            .and_then(|decl| store.telescope(decl.fields))
+            .map(<[Binder]>::to_vec)
+        else {
+            return Err(self.refuse(Why::Malformed));
+        };
+        let mut inner = cx.clone();
+        let mut values = given.to_vec();
+        for (at, binder) in fields.iter().enumerate() {
+            let ty = crate::eval::eval(self.kernel, &Env::new().extend(&values), binder.ty)?;
+            if at == place {
+                return self.field(&inner, binder, &ty);
+            }
+            values.push(Value::var(inner.depth()));
+            inner = inner.push(Local {
+                ty,
+                definition: None,
+            });
+        }
+        Err(self.refuse(Why::Malformed))
+    }
+}
+
+/// True when a formula holds a part that is read only at the instance.
+///
+/// # Cost
+///
+/// One walk of the formula.
+///
+/// # Called by
+///
+/// `Walk::formula_of_ctors`.
+fn waits(formula: &Formula) -> bool {
+    match formula {
+        Formula::Instance => true,
+        Formula::Constant(_) | Formula::Param(_) | Formula::Field { .. } => false,
+        Formula::Max(parts) => parts.iter().any(waits),
+        Formula::Runs(inner) | Formula::Former(_, inner) | Formula::Tagged(inner) => waits(inner),
+        Formula::Takes(taken, otherwise) => taken.iter().any(waits) || waits(otherwise),
+        Formula::Marked { class, held } => waits(class) || waits(held),
     }
 }
 

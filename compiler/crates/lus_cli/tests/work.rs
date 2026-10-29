@@ -233,9 +233,9 @@ fn costs_nothing_for_the_facts_that_share_no_atom_with_its_goal((count, most): (
 /// store through two fields and mend the record.
 const GROW: &str = r#"
 memory = std.memory;
-(Ref, Region, Access, Alloc, Allocator) = std.memory;
+(Ref, Access, Allocator) = std.memory;
 
-pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory.malloc) {
+pub Vec = type (T: 1 Type, items: List(T), A: Allocator = memory.malloc, inst: A.Instance = A.home(.Unit)) {
     Vec(
         len: u64,
         cap: u64,
@@ -243,31 +243,32 @@ pub Vec = type (T: 1 Type, items: List(T), id: Region, A: Allocator(id) = memory
         len_ok: Eq(nat(len), length(items)),
         cap_ok: Le(nat(len), nat(cap)),
         buf_access: Access(buf, append(contents(items), [.Uninit; sub(nat(cap), nat(len))])),
-        alloc: Alloc(buf, id),
+        alloc: A.Owned(inst, buf, 1),
     ),
 };
 
 pub grow = function (
     T: 1 Type,
-    id: Region,
-    A: const Allocator(id),
-    state: A.State,
-    vector: Ref(Vec(T = T, A = A)),
-    held: 0 Vec(T = T, A = A),
+    A: const Allocator,
+    inst: A.Instance,
+    state: A.State(inst),
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
+    fits: A.Fits(T),
 ) -> (
     state,
-    after: 0 Vec(held.items, A = A),
+    after: 0 Vec(held.items, A = A, inst = inst),
     access: Access(vector, after),
     room: Maybe(Lt(nat(after.len), nat(after.cap))),
 ) {
     len = vector.len;
     cap = vector.cap;
     .No = len < cap else {
-        .Yes { (room = .Yes) }
+        .Yes { (state, room = .Yes) }
     };
     .Ok(value = (sum = double)) = add_checked(a = cap, b = cap) else {
-        .Error { (room = .No) }
+        .Error { (state, room = .No) }
     };
     bigger = double + 1;
     cells = append(contents(held.items), [.Uninit; sub(nat(cap), nat(len))]);
@@ -286,24 +287,26 @@ pub grow = function (
         first = sub(nat(cap), nat(len)),
     );
     buf = vector.buf;
-    match A.resize(at = buf, count = bigger).made {
+    (state = resized, made = moved) = A.resize(state, at = buf, count = bigger, inst = inst, fits = fits);
+    match moved {
         .Ok(value = (to)) {
             mut vector.cap = bigger;
             mut vector.buf = to;
-            (room = .Yes)
+            (state = resized, room = .Yes)
         }
         .Error(reason = old) {
-            .Some(value = (at = fresh)) = A.alloc_array(count = bigger, T = T).made else {
-                .None { (room = .No) }
+            (state = given, made = got) = A.alloc_array(state = resized, count = bigger, T = T, inst = inst, fits = fits);
+            .Some(value = (at = fresh)) = got else {
+                .None { (state = given, room = .No) }
             };
             fresh_front = take_replicate(.Uninit, _, T = Content(T), m = nat(cap), n = nat(bigger));
             fresh_back = drop_replicate(nat(cap), nat(bigger), .Uninit, T = Content(T));
             (piece = front, same = front_at) = memory.slice(at = fresh, from = 0, count = cap);
             memory.move_array(count = cap, source = buf, target = front);
-            A.free_array(at = buf);
+            (state = taken) = A.free_array(state = given, at = buf, inst = inst);
             mut vector.cap = bigger;
             mut vector.buf = fresh;
-            (room = .Yes)
+            (state = taken, room = .Yes)
         }
     }
 };

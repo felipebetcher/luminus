@@ -55,6 +55,12 @@ string s24 = "read failed"
 
 function main_dmain() -> () {
 b0():
+    call main_drun()
+    return
+}
+
+function main_drun() -> () {
+b0():
     v0 = const i32 2130706433
     v1 = const i16 0
     v2 = const i32 1

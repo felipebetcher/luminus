@@ -734,6 +734,16 @@ impl<'c, 's> Run<'c, 's> {
                 // the class of the sort its type ends in.
                 Some(Term::Global(id)) => {
                     let decl = signature.global(id).ok_or(CoreError::BadId)?;
+                    // A sort `0 Type` or `* Type` holds types of that class
+                    // only, and the body was checked against it (rule 2 of
+                    // `lang.md` 1.3): a call has that class whatever it
+                    // computes to. `Filled` of a closed array is a tuple as
+                    // deep as the array, and is never read.
+                    if let Some(class @ (Class::Zero | Class::Many)) =
+                        declared_sort(store, decl.ty, args.len())
+                    {
+                        return Ok(Some(class));
+                    }
                     let reduces = decl.kind == GlobalKind::Def
                         && decl.unfold == Unfold::Transparent
                         && !(self.scope.may_not_end)(id);

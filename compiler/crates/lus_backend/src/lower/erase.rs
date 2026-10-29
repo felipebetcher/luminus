@@ -601,7 +601,34 @@ pub fn open_fields(
     env: Env,
     depth: Lvl,
 ) -> Result<Vec<Field>, CoreError> {
-    open_with(cx, levels, telescope_id, env, depth, &|_| None)
+    open_with(cx, levels, telescope_id, env, depth, &|_| None, None)
+}
+
+/// The fields of a constructor of a `type` whose parameters are `params`,
+/// as [`open_fields`] opens them. A field whose class is not known at the
+/// arguments in `env` takes the class it has under the parameters as the
+/// type declares them, where that class is `tracked` or `0`: a type that
+/// belongs to `tracked Type` or `0 Type` does so by its class, at every
+/// argument (`lang.md` 1.3, rule 2), and has no byte. So `alloc:
+/// A.Owned(buf, 1)` has none where `A` is a variable no scope types, as an
+/// erased parameter folded into a key is.
+pub fn open_ctor_fields(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    params: TelescopeId,
+    telescope_id: TelescopeId,
+    env: Env,
+    depth: Lvl,
+) -> Result<Vec<Field>, CoreError> {
+    open_with(
+        cx,
+        levels,
+        telescope_id,
+        env,
+        depth,
+        &|_| None,
+        Some(params),
+    )
 }
 
 /// The same, over the caller's scope: a field whose type is a variable of
@@ -616,11 +643,12 @@ pub fn open_fields_in(
     env: Env,
 ) -> Result<Vec<Field>, CoreError> {
     let outer = |level: Lvl| locals.ty(level).cloned();
-    open_with(cx, levels, telescope_id, env, locals.depth(), &outer)
+    open_with(cx, levels, telescope_id, env, locals.depth(), &outer, None)
 }
 
 /// The fields of a telescope, with `outer` giving the type of a variable
-/// below them.
+/// below them, and `declared` the parameters of the `type` whose
+/// constructor they are, when they are.
 fn open_with(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -628,18 +656,29 @@ fn open_with(
     env: Env,
     depth: Lvl,
     outer: &dyn Fn(Lvl) -> Option<Value>,
+    declared: Option<TelescopeId>,
 ) -> Result<Vec<Field>, CoreError> {
     let binders = cx
         .store()
         .telescope(telescope_id)
         .ok_or(CoreError::BadId)?
         .to_vec();
+    let declared = match declared {
+        Some(params) => Some(declared_classes(cx, params, &binders)?),
+        None => None,
+    };
     let base = depth.0.max(env.len());
     let mut env = env;
     let mut opened = Vec::with_capacity(binders.len());
+    // Each type is kept as it evaluates too: a call of a definition that does
+    // not reduce has the class of the sort it declares, which forcing would
+    // lose to the `match` it unfolds to (rule 2 of `lang.md` 1.3).
+    let mut evaluated = Vec::with_capacity(binders.len());
     for (place, binder) in binders.iter().enumerate() {
         let level = Lvl(base.saturating_add(count(place)));
-        let ty = force(cx, eval(cx, &env, binder.ty)?)?;
+        let value = eval(cx, &env, binder.ty)?;
+        let ty = force(cx, value.clone())?;
+        evaluated.push(value);
         opened.push((ty, binder.written, level));
         env = env.push(Value::var(level));
     }
@@ -650,7 +689,7 @@ fn open_with(
         None => outer(level),
     };
     let mut fields = Vec::with_capacity(opened.len());
-    for (ty, written, level) in opened {
+    for (place, ((ty, written, level), value)) in opened.into_iter().zip(evaluated).enumerate() {
         let binds_type = is_type_or_family(cx, above, &ty)?;
         let class = match written {
             // `tracked T` owns the value out of the program, whatever the
@@ -658,7 +697,15 @@ fn open_with(
             Written::Tracked => Class::Tracked,
             Written::Ghost => Class::Zero,
             Written::Once => Class::One,
-            Written::None => class_of(cx, class::Locals::Lookup(above, &lookup), &ty)?.counts_as(),
+            Written::None => {
+                let here = class_of(cx, class::Locals::Lookup(above, &lookup), &value)?;
+                let as_declared = declared.as_ref().and_then(|classes| classes.get(place));
+                match (here, as_declared) {
+                    (Class4::Unknown | Class4::One, Some(Class4::Tracked)) => Class::Tracked,
+                    (Class4::Unknown | Class4::One, Some(Class4::Zero)) => Class::Zero,
+                    _ => here.counts_as(),
+                }
+            }
         };
         let presence = presence_of_class(cx, levels, above, class, &ty)?;
         fields.push(Field {
@@ -672,9 +719,69 @@ fn open_with(
     Ok(fields)
 }
 
+/// The class of each field of a constructor under the parameters of its
+/// `type` as it declares them: each parameter and each field a variable,
+/// typed by its declaration.
+///
+/// # Cost
+///
+/// One `eval` and one `force` of each parameter's type and each field's
+/// type, and one [`class_of`] of each field's type. A layout asks it once
+/// per type key, and a constructor's fields once per instance.
+///
+/// # Invariants
+///
+/// The telescope of the parameters is closed, so its variables name nothing
+/// of the scope. They are opened past every local a branch defined
+/// ([`Cx::past_defs`]): a lowering inside a branch has those definitions in
+/// force, and a variable opened at the level of one would be read as that
+/// local (`lang.md` 2.6), as [`class::Locals::closed_in`] says of a closed
+/// type.
+///
+/// # Called by
+///
+/// `open_with`, for [`open_ctor_fields`] and [`ctor_fields`].
+fn declared_classes(
+    cx: &mut Cx,
+    params: TelescopeId,
+    fields: &[Binder],
+) -> Result<Vec<Class4>, CoreError> {
+    let declared = cx
+        .store()
+        .telescope(params)
+        .ok_or(CoreError::BadId)?
+        .to_vec();
+    let base = cx.past_defs().0;
+    let at = |place: usize| Lvl(base.saturating_add(count(place)));
+    let mut env = Env::empty();
+    let mut types = Vec::with_capacity(declared.len().saturating_add(fields.len()));
+    for binder in &declared {
+        let ty = eval(cx, &env, binder.ty)?;
+        types.push(force(cx, ty)?);
+        env = env.push(Value::var(at(types.len().saturating_sub(1))));
+    }
+    let mut classes = Vec::with_capacity(fields.len());
+    for binder in fields {
+        let ty = eval(cx, &env, binder.ty)?;
+        let lookup = |level: Lvl| {
+            level
+                .0
+                .checked_sub(base)
+                .and_then(|place| types.get(place as usize).cloned())
+        };
+        let above = at(types.len());
+        classes.push(class_of(cx, class::Locals::Lookup(above, &lookup), &ty)?);
+        types.push(force(cx, ty)?);
+        env = env.push(Value::var(at(types.len().saturating_sub(1))));
+    }
+    Ok(classes)
+}
+
 /// What each field of a constructor is at runtime when its type's parameters
 /// are `params`, standing in the scope of `locals`. The fields are fresh
-/// variables above the scope, so each one's type sees the fields before it.
+/// variables above the scope, so each one's type sees the fields before it,
+/// and a field's class not known there is read as the type declares it, as
+/// [`open_ctor_fields`] reads it.
 pub fn ctor_fields(
     cx: &mut Cx,
     levels: &mut LevelGraph,
@@ -682,17 +789,30 @@ pub fn ctor_fields(
     ctor: CtorId,
     params: &[Value],
 ) -> Result<Vec<Presence>, LowerError> {
-    let fields = cx
+    let decl = *cx.signature().ctor(ctor).ok_or(internal(
+        Origin::CHECKER,
+        "a constructor the signature does not hold",
+    ))?;
+    let declared = cx
         .signature()
-        .ctor(ctor)
+        .type_con(decl.type_con)
         .ok_or(internal(
             Origin::CHECKER,
-            "a constructor the signature does not hold",
+            "a type the signature does not hold",
         ))?
-        .fields;
+        .params;
     let env = Env::empty().extend(params.iter().cloned());
-    let opened = open_fields_in(cx, levels, locals, fields, env)
-        .map_err(|error| core_error(Origin::CHECKER, error))?;
+    let outer = |level: Lvl| locals.ty(level).cloned();
+    let opened = open_with(
+        cx,
+        levels,
+        decl.fields,
+        env,
+        locals.depth(),
+        &outer,
+        Some(declared),
+    )
+    .map_err(|error| core_error(Origin::CHECKER, error))?;
     Ok(opened.iter().map(|field| field.presence).collect())
 }
 

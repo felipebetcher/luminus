@@ -323,27 +323,27 @@ Section spawn.
   (** The state is the words [ws] at [src], at any part, and [P], every
       token of it, which goes in by move. The function runs in a new
       thread, on the address of a copy of the state and the address of the
-      empty place of the result. It has a [Mask] at the top and a [Host]
-      of its own, which it gives back, and the state's cells with any content. It
+      empty place of the result. It has a [Mask] at the top, a [Host] and a
+      [Blocking] of its own, which it gives back, and the state's cells with any content. It
       gives the words [rs] of the result in their place, with [Q rs].
       [spawn] gives the zero and [P] back, or the handle. The words at
       [src] are as they were in both cases. The level is any level above
       the depth of [Q]. *)
-  Lemma spawn_spec (Host : vProp) ns nr P Q run src ws q l tid Φ :
-    (⊢ Host) → (∀ rs, below (Q rs) l) →
+  Lemma spawn_spec (Host Blocking : vProp) ns nr P Q run src ws q l tid Φ :
+    (⊢ Host) → (⊢ Blocking) → (∀ rs, below (Q rs) l) →
     access (array any ns) src (Init (words ws)) q -∗ P -∗
-    (∀ tid' k ls lr, P -∗ closed (Thread k) -∗ Host -∗
+    (∀ tid' k ls lr, P -∗ closed (Thread k) -∗ Host -∗ Blocking -∗
       access (array any ns) ls (Init (words ws)) 1 -∗
       access (array any nr) lr Uninit 1 -∗
       vlwp tid' ⊤ (run [ #ls; #lr])%E (λ _,
-        closed (Thread k) ∗ Host ∗ (∃ c, access (array any ns) ls c 1) ∗
+        closed (Thread k) ∗ Host ∗ Blocking ∗ (∃ c, access (array any ns) ls c 1) ∗
         ∃ rs, access (array any nr) lr (Init (words rs)) 1 ∗
           interp mask (Q rs))) -∗
     (∀ w, access (array any ns) src (Init (words ws)) q -∗
       (⌜w = #0⌝ ∗ P ∨ ∃ h, ⌜w = #h⌝ ∗ thread ns nr h Q) -∗ Φ w) -∗
     vlwp tid ⊤ (spawn ns nr [of_val run; #src])%E Φ.
   Proof.
-    iIntros (HHost HQ) "Hsrc HP Hrun HΦ".
+    iIntros (HHost HBlocking HQ) "Hsrc HP Hrun HΦ".
     iDestruct (access_array_len with "Hsrc") as %Hws.
     rewrite /words length_fmap in Hws. vlwp_rec.
     vlwp_bind (alloc_cells _ _). iApply vlwp_base; [done|].
@@ -381,8 +381,8 @@ Section spawn.
     { iIntros "!>" (tid' k) "Hroot". vlwp_op. vlwp_op. rewrite Nat2Z.id.
       vlwp_bind (App (of_val run) _).
       iApply (vlwp_wand with "[HP Hrun Hroot Hs Hres]").
-      { iApply ("Hrun" with "HP Hroot [] Hs Hres"). iApply HHost. }
-      iIntros (w) "(_ & _ & [%c Hs] & %rs & Hres & HQ)". vlwp_seq.
+      { iApply ("Hrun" with "HP Hroot [] [] Hs Hres"); [iApply HHost|iApply HBlocking]. }
+      iIntros (w) "(_ & _ & _ & [%c Hs] & %rs & Hres & HQ)". vlwp_seq.
       destruct (state_content ns c) as [c' <-].
       (* The write of 1 publishes the state's cells, the result, and the
          half of the stake and of the [Seen] of this thread. *)
@@ -403,17 +403,22 @@ Section spawn.
 
   (** ** [join] *)
 
-  (** [join] takes the handle and the whole access to the place of the
-      result, with any content. It writes the result there, and gives [Q]
-      of it: what the function gave in its thread. The handle is not given
-      back, and the block of the thread is freed. *)
-  Lemma join_spec ns nr h Q dst (c : content (array any nr)) tid Φ :
-    thread ns nr h Q -∗ access (array any nr) dst c 1 -∗
-    (∀ rs, access (array any nr) dst (Init (words rs)) 1 -∗
+  (** [join] takes the handle, a [Blocking], and the whole access to the
+      place of the result, with any content. It gives the [Blocking] back,
+      writes the result there, and gives [Q] of it: what the function gave
+      in its thread. The handle is not given back, and the block of the
+      thread is freed. *)
+  Lemma join_spec (Blocking : vProp) ns nr h Q dst (c : content (array any nr)) tid Φ :
+    thread ns nr h Q -∗ Blocking -∗ access (array any nr) dst c 1 -∗
+    (∀ rs, Blocking -∗ access (array any nr) dst (Init (words rs)) 1 -∗
       interp mask (Q rs) -∗ Φ #☠) -∗
     vlwp tid ⊤ (join ns nr [ #h; #dst])%E Φ.
   Proof.
-    iIntros "(%n & %γ & %γj & %Hn & #Hi & Hst & Hsh & Hj & Hb) Hd HΦ".
+    iIntros "(%n & %γ & %γj & %Hn & #Hi & Hst & Hsh & Hj & Hb) HB Hd HΦ".
+    (* The loop does not touch the [Blocking]: it goes back with the result. *)
+    iAssert (∀ rs, access (array any nr) dst (Init (words rs)) 1 -∗
+               interp mask (Q rs) -∗ Φ #☠)%I with "[HB HΦ]" as "HΦ".
+    { iIntros (rs) "Hd HQ". iApply ("HΦ" with "HB Hd HQ"). }
     iLöb as "IH". vlwp_rec. vlwp_bind (Wide _ _ _ _ _).
     iApply (shared_load _ _ _ _ _ _ _ AcqRel _ (once γj)
               (λ z, ⌜z = 1%Z⌝ ∗ interp mask (given ns nr h γ Q n))%I
@@ -543,12 +548,12 @@ Section client.
     wp_apply (local_begin (array any 1) with "[//]"); [done|].
     iIntros (r) "[Hr _]". vlwp_let.
     vlwp_bind (spawn _ _ _).
-    iApply (spawn_spec True 8 1 (access u8 data (Init 0%Z) 1)
+    iApply (spawn_spec True True 8 1 (access u8 data (Init 0%Z) 1)
               (incr_result data) incr s (LitV <$> mem_loc data 8) 1 0 with "Hs Hd");
-      [by iPureIntro|intros rs; by split| |].
-    { iIntros (tid' k ls lr) "Hd Hroot _ Hs Hr".
+      [by iPureIntro|by iPureIntro|intros rs; by split| |].
+    { iIntros (tid' k ls lr) "Hd Hroot _ _ Hs Hr".
       iApply (incr_spec with "Hd Hs Hr").
-      iIntros "Hd Hs Hr". iFrame "Hroot". iSplit; [done|].
+      iIntros "Hd Hs Hr". iFrame "Hroot". iSplit; [done|]. iSplit; [done|].
       iSplitL "Hs"; [by iExists _|]. iExists [ #1]. iFrame "Hr".
       iSplit; [done|]. iExact "Hd". }
     iIntros (w) "Hs [[-> Hd]|(%h & -> & Hh)]"; vlwp_let.
@@ -564,8 +569,8 @@ Section client.
       wp_apply (read_one any with "Hr"); [done..|].
       iIntros (w) "[[%Hw _] _]". simplify_eq/=. wp_op. done.
     - vlwp_bind (BinOp _ _ _). iApply vlwp_base; [done|]. wp_op. vlwp_if.
-      vlwp_bind (join _ _ _). iApply (join_spec with "Hh Hr").
-      iIntros (rs) "Hr [-> Hd]". vlwp_seq.
+      vlwp_bind (join _ _ _). iApply (join_spec True with "Hh [//] Hr").
+      iIntros (rs) "_ Hr [-> Hd]". vlwp_seq.
       iApply vlwp_base; [done|].
       rewrite /words /=. iDestruct (as_cell with "Hr") as "Hr".
       rewrite at_cell_0.

@@ -25,7 +25,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `memory_map.v` | The steps of the memory of ORC11 under a map on the words of its messages. |
 | `erasure.v` | Prophecies are erased: a safe program is safe with them taken out. `expose` and `from_exposed` are their own erasure. |
 | `example.v` | Two small programs proved with the lemmas and nothing else, and safe by soundness. |
-| `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe. |
+| `numbers.v` | The number of an address: `address`, `with_address`, `expose`, `from_exposed`, `==`, `placed`, and two programs proved safe; `size_word` and `align_word`. |
 | `widths.v` | The integers of every sign and width, the operations of `machine.lus` as programs over the pure operators of the machine, and the bytes of an integer. |
 | `floats.v` | The floats of both precisions as the words of their bits, the operations of `floats.lus` as programs over the pure operators of the machine, and the functions of `floats.lus` that their statements name. |
 | `std/memory.v` | `retype`: the same address at another type, its three laws, and `at_cell` over it. |
@@ -204,8 +204,9 @@ read as "The form of a statement" says.
 Names: `Ref` (a location), `Access` (`access`), `Frozen` (`frozen`),
 `Shell` (`shell`), `at_offset`, `Exposed` (`exposed`: the address is in
 the set of the addresses the machine exposed, and its type has a size),
-`Alloc` (`alloc`). `Aligned` is `aligned`. `Part`, `Region` and `Heap` are
-data (above). The checker: `static`.
+`Alloc` (`alloc`), `heap_instance` (a `gname` that no ghost state is
+allocated at: malloc's formers do not read it). `Aligned` is `aligned`.
+`Part`, `Region` and `Heap` are data (above). The checker: `static`.
 
 `size` and `align` are definitions of the library over `layout` of the
 prelude, and the model reads them as `ty_size` and `ty_align`. `retype` is
@@ -233,6 +234,9 @@ no larger than a range of one, holds (`cell_fits`).
 | `retype_retype` | fact | `retype_retype` | `std/memory.v` | same | `first`, `second`, `both` |
 | `address` | instruction | `address_spec`, with `addr` | `numbers.v` | same | |
 | `address_retype` | fact | `address_retype` | `std/memory.v` | same | `fits` |
+| `address_offset` | fact | `address_offset` | `numbers.v` | same | `within` |
+| `size_word` | instruction | `size_word_spec`, with `ty_size` | `numbers.v` | the size is below `2^64`, which the backend checks at the instance | |
+| `align_word` | instruction | `align_word_spec`, with `ty_align` | `numbers.v` | same | |
 | `eq_ref` | instruction | `eq_ref_spec`; of two live cells, `numbers_apart` | `numbers.v` | same | |
 | `with_address` | instruction | `with_address_spec` | `numbers.v` | same | `not_null`, `fits` |
 | `with_address_same` | fact | `with_address_address` | `numbers.v` | same | `not_null`, `fits` |
@@ -242,11 +246,11 @@ no larger than a range of one, holds (`cell_fits`).
 | `leak` | move | `leak` | `heap.v` | same | |
 | `split_alloc` | move | `split_alloc` | `heap.v` | same | |
 | `join_alloc` | move | `join_alloc` | `heap.v` | same | |
-| `alloc` | call to C | `alloc_spec` | `heap.v` | same | |
-| `alloc_array` | call to C | `alloc_array` | `heap.v` | same | |
-| `resize_array` | call to C | `resize_array` | `heap.v` | same | `spare` |
-| `free` | call to C | `free` | `heap.v` | same | |
-| `free_array` | call to C | `free_array` | `heap.v` | same | |
+| `alloc` | call to C | `alloc_spec` | `heap.v` | same | `inst`, `fits` |
+| `alloc_array` | call to C | `alloc_array` | `heap.v` | same | `inst`, `fits` |
+| `resize_array` | call to C | `resize_array` | `heap.v` | same | `spare`, `inst`, `fits` |
+| `free` | call to C | `free` | `heap.v` | same | `inst` |
+| `free_array` | call to C | `free_array` | `heap.v` | same | `inst` |
 | `free_libc` | call to C | `free_libc` | `heap.v` | same | |
 | `move_array` | call to C | `move_array` | `heap.v` | same | |
 | `alloca` | instruction | `alloca`: the cell of a local of `Array(T, nat(count))`, empty, ended by `local_end` | `builtin.v` | same | |
@@ -426,8 +430,11 @@ tokens and any masks.
 
 ### `bytes.lus`, `device.lus`, `effects.lus`
 
-Names of `device.lus`: `Device` (`device`). Of `effects.lus`: `Host`, which
-has no reading, and `Str`, read at an access as `str_access`.
+Names of `device.lus`: `Device` (`device`). Of `effects.lus`: `Host` and
+`Blocking`, which have no reading, and `Str`, read at an access as
+`str_access`. A wait on another agent is no step of the machine, so
+`spawn_spec` and `join_spec` take `Blocking` as a parameter, as they take
+`Host`: each holds whatever it is.
 
 `puts` and `exit` are `puts_spec` and `exit_spec` of `std/effects.v`,
 which hold whatever `Host` is: `Host` has no reading. The machine has no output, so `puts` is what it does to memory:
@@ -635,6 +642,23 @@ ends it; `close`, `socket` and `listen` touch no cell.
 | `system.read`, `recv` | call to C | | | none |
 | `system.write`, `send` | call to C | | | none |
 | `fstat`, `clock_gettime`, `nanosleep`, `accept`, `getsockname`, `poll` | call to C | | | none |
+
+### `driver.lus`
+
+The bell, the word a task waits on and another rings, behind two calls to
+C that the program links. Neither has its lemma yet, for the reason of
+`system.lus`: each calls the futex of the machine, a step the system
+takes. What each owes is what it does to the cell of the `Bell`.
+`wait_bell` loads `count` at `.Acquire` until it reads a value that is not
+zero, and stores nothing; the futex waits on the low four bytes of
+`count`. `ring_bell` adds one to `count` at `.Release` and wakes every
+waiter. Neither touches `waiter`. The `Ring` holds the access to the cell
+while a waiter loads `count`, which is why both are in C.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `wait_bell` | call to C | | | none |
+| `ring_bell` | call to C | | | none |
 
 ### `machine.lus`, `prelude.lus`
 
@@ -2475,23 +2499,26 @@ by the new thread and 1 is `Final`.
 - What goes in comes out as the family says. `spawn_spec` takes the access
   to the words `ws` of the state at `src`, at any part, and `P`, every
   token of the state. It takes a proof that the function, given `P`, a
-  `Mask` at `.Top`, a `Host`, the whole access to the copy of the state and
-  the whole access to the empty place of the result, gives the `Mask` and
-  the `Host` back, the cells of the state with any content, and words `rs`
-  in the place of the result with `Q rs`. It gives the access at `src`
-  back as it was, and the zero with `P`, or the handle. `join_spec` takes
-  the handle and the whole access to a place of `nr` words with any
-  content, and gives the words `rs` there with `Q rs`. `Q` is a code for
+  `Mask` at `.Top`, a `Host`, a `Blocking`, the whole access to the copy of
+  the state and the whole access to the empty place of the result, gives
+  the `Mask`, the `Host` and the `Blocking` back, the cells of the state
+  with any content, and words `rs` in the place of the result with `Q rs`.
+  It gives the access at `src` back as it was, and the zero with `P`, or
+  the handle. `join_spec` takes the handle, a `Blocking` and the whole
+  access to a place of `nr` words with any content, and gives the
+  `Blocking` back and the words `rs` there with `Q rs`. `Q` is a code for
   each list of words, as the content of an invariant is: it is kept in the
   invariant of the thread, published by the last write of the thread.
 - `.Error` is the zero. `spawn` only read the state, so it is where the
   caller wrote it, with its words: that is `same`, and `P` comes back. The
   machine always forks, so the allocator is the only one that refuses.
 - `Host` has no reading in the model (`std/effects.v`, `open_heap` of
-  `heap.v`). `spawn` makes the `Host` of the new thread from nothing, as
-  the signature of the library does. So `spawn_spec` holds for any reading
-  of `Host` that holds with no premise, `⊢ Host`. `True` is one, and
-  `par_client` uses it.
+  `heap.v`), and neither has `Blocking`. `spawn` makes the `Host` and the
+  `Blocking` of the new thread from nothing, as the signature of the
+  library does. So `spawn_spec` holds for any reading of each that holds
+  with no premise, `⊢ Host` and `⊢ Blocking`. `True` is one, and
+  `par_client` uses it for both. `join_spec` holds for any reading of
+  `Blocking`: the loop on the flag only carries it.
 - The load that reads 1 has read the last write, since 1 is `Final`. So it
   takes what that write published, against the token of the handle.
 - The block is freed. The new thread and the handle each hold half of the

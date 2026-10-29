@@ -990,19 +990,14 @@ impl<'a> Translation<'a> {
             return Ok(Some(Read { prop, negated }));
         }
         // The orders of parts are definitions by cross products, so they
-        // are read before anything unfolds them.
-        let folded = force_at_with(cx, inner.clone(), 0, Unfolding::No)?;
-        if let Some((id, args)) = global_call(&folded)
-            && let [left, right] = args.as_ref()
-        {
-            if self.builtins.global(Known::MemoryPartLe) == Some(id) {
-                let prop = Prop::PartLe(left.clone(), right.clone());
-                return Ok(Some(Read { prop, negated }));
-            }
-            if self.builtins.global(Known::MemoryPartLt) == Some(id) {
-                let prop = Prop::PartLt(left.clone(), right.clone());
-                return Ok(Some(Read { prop, negated }));
-            }
+        // are read before anything unfolds them, wherever a call unfolds to
+        // one.
+        if let Some((strict, left, right)) = part_order(cx, &inner)? {
+            let prop = match strict {
+                true => Prop::PartLt(left, right),
+                false => Prop::PartLe(left, right),
+            };
+            return Ok(Some(Read { prop, negated }));
         }
         let forced = force_at(cx, inner, 0)?;
         let Value::TypeCon(id, args) = forced else {
@@ -1488,7 +1483,9 @@ impl<'a> Translation<'a> {
         };
         let none = |_: Lvl| None;
         let locals = crate::class::Locals::Lookup(self.depth, &none);
-        let found = crate::depth::reaches(cx, self.levels, locals, &of)?;
+        // A fact on a depth is read by the hole of a depth only (`lang.md`
+        // 3.6); here `depth(P)` is computed from `P` alone.
+        let (found, _) = crate::depth::reaches(cx, self.levels, locals, &of, &[])?;
         // A bound may stand under the fields before its own, as in a tuple
         // type; one that names any of them is a binder inside `P`.
         for reach in &found {
@@ -2756,9 +2753,53 @@ fn is_nat(cx: &Cx, builtins: &Builtins, ty: &Value) -> Result<bool, CoreError> {
 /// [`Translation::read_prop`], `lus_elab::holes::shape_of`.
 pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, CoreError> {
     let builtins = *cx.signature().builtins();
-    if builtins.global(Known::PreludeIntLe).is_none()
-        && builtins.global(Known::PreludeIntLt).is_none()
-    {
+    let orders = (
+        builtins.global(Known::PreludeIntLe),
+        builtins.global(Known::PreludeIntLt),
+    );
+    order_call(cx, ty, orders)
+}
+
+/// The two sides of `PartLe(p, q)` or `PartLt(p, q)`, with true for the
+/// strict one, when the type is one of the two or is a call that unfolds to
+/// one: the order of parts is read where its call stands, before it unfolds
+/// to its cross products (`lang.md` 3.1). `rules.Inv(.Some(value = 1))`,
+/// whose field is a function that gives `PartLe(p, 1)` on `.Some(value =
+/// p)`, is `PartLe(1, 1)` after the steps that apply it.
+///
+/// # Cost
+///
+/// As [`int_order`]: at most `MAX_DEPTH` calls unfolded one at a time.
+///
+/// # Called by
+///
+/// [`Translation::read_prop`].
+pub fn part_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, CoreError> {
+    let builtins = *cx.signature().builtins();
+    let orders = (
+        builtins.global(Known::MemoryPartLe),
+        builtins.global(Known::MemoryPartLt),
+    );
+    order_call(cx, ty, orders)
+}
+
+/// The two sides of a call of `le` or of `lt`, with true for `lt`, when the
+/// type unfolds to one, one call at a time.
+///
+/// # Cost
+///
+/// One [`force_at_with`] without unfolding, then one more for each call
+/// unfolded: at most `MAX_DEPTH`, past which it gives `TooDeep`.
+///
+/// # Called by
+///
+/// [`int_order`], [`part_order`].
+fn order_call(
+    cx: &Cx,
+    ty: &Value,
+    (le, lt): (Option<GlobalId>, Option<GlobalId>),
+) -> Result<Option<(bool, Value, Value)>, CoreError> {
+    if le.is_none() && lt.is_none() {
         return Ok(None);
     }
     let mut at = force_at_with(cx, ty.clone(), 0, Unfolding::No)?;
@@ -2766,10 +2807,10 @@ pub fn int_order(cx: &Cx, ty: &Value) -> Result<Option<(bool, Value, Value)>, Co
         if let Some((id, args)) = global_call(&at)
             && let [left, right] = args.as_ref()
         {
-            if builtins.global(Known::PreludeIntLe) == Some(id) {
+            if le == Some(id) {
                 return Ok(Some((false, left.clone(), right.clone())));
             }
-            if builtins.global(Known::PreludeIntLt) == Some(id) {
+            if lt == Some(id) {
                 return Ok(Some((true, left.clone(), right.clone())));
             }
         }

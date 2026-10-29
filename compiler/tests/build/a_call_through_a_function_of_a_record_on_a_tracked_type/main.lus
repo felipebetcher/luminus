@@ -1,0 +1,31 @@
+// A record holds a function whose binder is of a type the record chooses,
+// `Right: tracked Type`. That type counts as `tracked`: what it holds is
+// counted as a token at every instance, so a call through `O.pass` is an
+// action, in the body and at `ops`, where it takes a token (lang.md 1.3,
+// rules 2 and 6).
+
+(Event, Host, puts) = std.effects;
+
+Ops = * type { Ops(Right: tracked Type, pass: function (right: Right) -> (right)) };
+Hold = type (O: Ops) { Hold(at: u64, right: O.Right) };
+through = function (O: const Ops, on: Hold(O)) -> (on) {
+    .Hold(at, right = r) = on;
+    (right = back) = O.pass(right = r);
+    (on = .Hold(at, right = back))
+};
+
+Key = tracked type { Key };
+keep = function (right: Key) -> (right) { };
+ops: Ops = .Ops(pass = keep, Right = Key);
+
+run = function (done: List(Event), host: Host(done), at: u64) -> (host: Host(append(_, done)), back: u64) {
+    on: Hold(ops) = .Hold(at, right = .Key);
+    (on = again) = through(on, O = ops);
+    .Hold(at = back, right = .Key) = again;
+    puts(text = "passed");
+    (back)
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    (back) = run(at = 7);
+};

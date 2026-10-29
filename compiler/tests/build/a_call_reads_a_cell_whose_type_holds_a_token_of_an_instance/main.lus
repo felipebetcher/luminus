@@ -1,0 +1,32 @@
+// A field of a type is the token of a record given as a parameter, `gate:
+// K.Gate(nat(n))`, and the record is a constant. The class of `Held(3,
+// kit)` is computed after substitution: `kit.Gate` is `Open`, a token, so
+// `Held(3, kit)` is used once and is laid out as its two words (lang.md 1.3,
+// rule 2; section 5). A call that reads the cell of a local of that type
+// finds its access.
+
+(Host, puts) = std.effects;
+(Ref, Access) = std.memory;
+
+Kit = * type { Kit(Gate: function (n: Nat) -> tracked Type) };
+
+Open = tracked type (n: Nat) { Open };
+
+kit: Kit = .Kit(Gate = Open);
+
+Held = type (items: Nat, K: Kit = kit) { Held(n: u64, m: u64, gate: K.Gate(nat(n))) };
+
+last = function (K: 0 Kit, at: Ref(Held(K = K)), held: 0 Held(K = K), read: Access(at, held))
+    -> (m: u64, read) {
+    (m = at.m)
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    box: Held(3) = .Held(n = 3, m = 9, gate = .Open);
+    (m) = last(at = box.ref);
+    .Held(gate = .Open) = box;
+    match m == 9 {
+        .Yes { puts(text = "read 9"); }
+        .No { puts(text = "wrong"); }
+    };
+};

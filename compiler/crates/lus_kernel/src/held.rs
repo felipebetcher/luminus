@@ -1,14 +1,14 @@
 //! What `main` holds and may leave (`lang.md` 4.2, 4.8; 2.2 for static
 //! memory and the registers).
 //!
-//! Three kinds of token are declared values no name of a program reaches:
-//! the `Mask` of the first thread, the access to each cell of static
-//! memory and the `Device` of each declared value. Each is in scope in
-//! `main` from its first statement, as the value of one binding at the
-//! start of the body, and `main` may leave it. A mention of one anywhere
-//! else would be a second token of one thread, one cell or one register,
-//! and is refused. The three are one rule; what differs between them is the
-//! data of `Held`.
+//! Four kinds of token are declared values no name of a program reaches:
+//! the `Mask` and the `Blocking` of the first thread, the access to each
+//! cell of static memory and the `Device` of each declared value. Each is
+//! in scope in `main` from its first statement, as the value of one
+//! binding at the start of the body, and `main` may leave it. A mention of
+//! one anywhere else would be a second token of one thread, one cell or one
+//! register, and is refused. The four are one rule; what differs between
+//! them is the data of `Held`.
 //!
 //! `main` has the type `function (host: Host(.Nil)) -> (host: Host(_))` and no other
 //! (4.2). The core carries a name as a number, so the kernel is told which
@@ -38,6 +38,8 @@ use crate::{Kernel, Refusal, Why};
 pub enum Held {
     /// The `Mask` of the first thread (4.8).
     Root,
+    /// The `Blocking` of the first thread (4.2).
+    Blocking,
     /// The access to a cell of static memory (2.2).
     Access,
     /// The `Device` of a declared value (2.2).
@@ -46,12 +48,13 @@ pub enum Held {
 
 impl Held {
     /// Every kind, in the order the kernel checks them.
-    pub const ALL: [Held; 3] = [Held::Root, Held::Access, Held::Device];
+    pub const ALL: [Held; 4] = [Held::Root, Held::Blocking, Held::Access, Held::Device];
 
     /// True when the global `id` is a token of this kind.
     fn holds(self, signature: &Signature, id: GlobalId) -> bool {
         match self {
             Held::Root => signature.builtins().first_root == Some(id),
+            Held::Blocking => signature.builtins().first_blocking == Some(id),
             Held::Access => signature.static_of_access(id).is_some(),
             Held::Device => signature.value_of_device(id).is_some(),
         }
@@ -65,6 +68,7 @@ impl Held {
     pub fn why(self) -> Why {
         match self {
             Held::Root => Why::Root,
+            Held::Blocking => Why::Blocking,
             Held::Access => Why::Static,
             Held::Device => Why::Device,
         }
@@ -76,20 +80,22 @@ impl Held {
     fn maker(self, signature: &Signature) -> Option<GlobalId> {
         match self {
             Held::Access => signature.builtins().global(Known::MemoryStatic),
-            Held::Root | Held::Device => None,
+            Held::Root | Held::Blocking | Held::Device => None,
         }
     }
 
     /// True when `ty`, under `depth` locals, is the type of the token of
     /// this kind a binding at the start of `main` binds: `Mask(first, .Top)`,
-    /// an access at a cell of static memory, whatever it holds and whatever
-    /// the part, or a `Device`, whatever its address and its part.
+    /// `Blocking`, an access at a cell of static memory, whatever it holds
+    /// and whatever the part, or a `Device`, whatever its address and its
+    /// part.
     ///
     /// # Cost
     ///
     /// One test of the kind. The `Mask` costs one [`conv`] against a type built for
-    /// the test; an access costs two [`whnf`], one of the type and one of its
-    /// address; a `Device` costs one [`whnf`] of the type.
+    /// the test; a `Blocking` one [`whnf`] of the type; an access costs two
+    /// [`whnf`], one of the type and one of its address; a `Device` costs one
+    /// [`whnf`] of the type.
     ///
     /// # Called by
     ///
@@ -102,6 +108,7 @@ impl Held {
     ) -> Result<bool, Refusal> {
         match self {
             Held::Root => is_first_root(kernel, depth, ty),
+            Held::Blocking => is_blocking(kernel, ty),
             Held::Access => is_access(kernel, ty),
             Held::Device => is_device(kernel, ty),
         }
@@ -180,7 +187,7 @@ fn is_host_at_start<S: Terms>(
 }
 
 /// The bindings at the start of `main` in the global `id` that bind a token
-/// of the kind `held`, each as its id, its term and its value. The three
+/// of the kind `held`, each as its id, its term and its value. The four
 /// kinds come in any order (`lang.md` 4.2).
 fn bound_at_start<S: Terms>(
     kernel: &mut Kernel<'_, S>,
@@ -275,6 +282,30 @@ fn is_access<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
     ))
 }
 
+/// True when `ty` is `Blocking` of `effects.lus`.
+///
+/// # Cost
+///
+/// One [`whnf`] of the type.
+///
+/// # Mirrors
+///
+/// `lus_core::check::usage::Walk::is_first_root`, which takes a `Blocking`
+/// as a token `main` may leave (`lang.md` 4.2).
+///
+/// # Called by
+///
+/// [`Held::is_bound_type`], [`may_leave`].
+fn is_blocking<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
+    let Some(blocking) = kernel.signature.builtins().global(Known::EffectsBlocking) else {
+        return Ok(false);
+    };
+    let ty = whnf(kernel, ty)?;
+    Ok(
+        matches!(ty.kind(), ValueKind::Global(former, spine) if *former == blocking && spine.is_empty()),
+    )
+}
+
 /// True when `ty` is the type of a `Device`, whatever its address and its
 /// part.
 fn is_device<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, Refusal> {
@@ -289,16 +320,16 @@ fn is_device<S: Terms>(kernel: &mut Kernel<'_, S>, ty: &Value) -> Result<bool, R
 }
 
 /// True when `ty`, under `depth` locals, is the type of a token `main` may
-/// leave at its `}` (`lang.md` 4.2): the `Mask` of the first thread,
-/// which ends with the thread; a token at an address inside a cell of
-/// static memory; or a `Device`. A cell and a register do not end.
+/// leave at its `}` (`lang.md` 4.2): the `Mask` and the `Blocking` of the
+/// first thread, which end with the thread; a token at an address inside a
+/// cell of static memory; or a `Device`. A cell and a register do not end.
 ///
 /// # Cost
 ///
-/// Up to three tests in turn: a [`conv`] for the `Mask`, then for an address
-/// inside static memory one [`whnf`] of the type and one for each step outwards
-/// from the address to its cell, linear in the nesting of the address, then one
-/// [`whnf`] for a `Device`.
+/// Up to four tests in turn: a [`conv`] for the `Mask`, one [`whnf`] for a
+/// `Blocking`, then for an address inside static memory one [`whnf`] of the
+/// type and one for each step outwards from the address to its cell, linear in
+/// the nesting of the address, then one [`whnf`] for a `Device`.
 ///
 /// # Mirrors
 ///
@@ -313,7 +344,10 @@ pub fn may_leave<S: Terms>(
     depth: Lvl,
     ty: &Value,
 ) -> Result<bool, Refusal> {
-    Ok(is_first_root(kernel, depth, ty)? || is_inside(kernel, ty)? || is_device(kernel, ty)?)
+    Ok(is_first_root(kernel, depth, ty)?
+        || is_blocking(kernel, ty)?
+        || is_inside(kernel, ty)?
+        || is_device(kernel, ty)?)
 }
 
 /// True when `ty` is the type of a token at an address inside a cell of
@@ -484,7 +518,7 @@ pub fn check_held<S: Terms>(
         kernel.cache.clear();
         checked?;
     }
-    // The type former `id` is bound to mentions none of the three either.
+    // The type former `id` is bound to mentions none of the four either.
     match former {
         Some(former) => check_former_held(kernel, former),
         None => Ok(()),
@@ -504,6 +538,8 @@ fn check_kind<S: Terms>(
     match held {
         Held::Root if kernel.signature.builtins().first_root.is_none() => return Ok(()),
         Held::Root => {}
+        Held::Blocking if kernel.signature.builtins().first_blocking.is_none() => return Ok(()),
+        Held::Blocking => {}
         Held::Access => more = check_cell(kernel, id)?,
         Held::Device => check_device(kernel, id)?,
     }

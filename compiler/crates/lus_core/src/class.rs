@@ -329,6 +329,117 @@ pub fn needs_tag(
     Walk::new(cx, locals, None).needs_tag(id, args, 0)
 }
 
+/// What the unification of the result indices of two constructors comes
+/// to, with the fields of both as the only unknowns (`lang.md` 2.10).
+#[derive(Clone, Debug)]
+pub(crate) enum Unified {
+    /// Two different constructors or numbers meet, or a field is set against
+    /// a term that holds it under a constructor: the two never unify.
+    Clash,
+    /// Every equation was solved or dropped, with none left open.
+    Done,
+    /// The first equation no rule decides, its two sides, and the fields
+    /// solved before it, each by its level.
+    Stopped(Value, Value, BTreeMap<Lvl, Value>),
+}
+
+/// The unification of two lists of result indices by the rules of `lang.md`
+/// 2.6, left to right, where only a variable at `fields` or above is solved:
+/// those are the fields of the two constructors. A variable below `fields`
+/// is one the parameters name, and stands as it is (`lang.md` 2.10). The
+/// unification stops at the first equation no rule decides, as
+/// `Walk::may_unify` does.
+///
+/// # Cost
+///
+/// One pass over the equations, each split at a constructor into one
+/// equation per field. Each step puts the definitions made so far into both
+/// sides, and an occurs check reads the side a field is set against once.
+/// The steps are bounded by `MAX_DEPTH`.
+///
+/// # Invariants
+///
+/// Every level in the map of [`Unified::Stopped`] is at `fields` or above,
+/// and no definition in it names its own level.
+///
+/// # Called by
+///
+/// [`crate::layout::decided`], whose mirror in the kernel checks this
+/// again.
+pub(crate) fn unify_fields(
+    cx: &Cx,
+    left: &[Value],
+    right: &[Value],
+    fields: Lvl,
+    depth: Lvl,
+) -> Result<Unified, CoreError> {
+    let walk = Walk::new(cx, Locals::closed(), None);
+    let mut made: BTreeMap<Lvl, Value> = BTreeMap::new();
+    let mut queue: std::collections::VecDeque<(Value, Value)> =
+        left.iter().cloned().zip(right.iter().cloned()).collect();
+    let solvable = |value: &Value| variable(value).filter(|level| level.0 >= fields.0);
+    let mut steps = 0u32;
+    while let Some((one, other)) = queue.pop_front() {
+        if steps >= MAX_DEPTH {
+            return Err(CoreError::TooDeep);
+        }
+        steps = steps.saturating_add(1);
+        let one = walk.put_in(&one, &made, steps)?;
+        let other = walk.put_in(&other, &made, steps)?;
+        if walk.equal(&one, &other, steps)? {
+            continue;
+        }
+        let (level, against) = match (solvable(&one), solvable(&other)) {
+            // Two fields: the one bound later takes the definition.
+            (Some(level), Some(theirs)) => {
+                match level.0 >= theirs.0 {
+                    true => made.insert(level, other),
+                    false => made.insert(theirs, one),
+                };
+                continue;
+            }
+            (Some(level), None) => (level, other),
+            (None, Some(level)) => (level, one),
+            (None, None) => {
+                // A variable of the parameters against anything but itself
+                // is decided by no rule.
+                if variable(&one).is_some() || variable(&other).is_some() {
+                    return Ok(Unified::Stopped(one, other, made));
+                }
+                if let (Value::Nat(_), Value::Nat(_)) = (&one, &other) {
+                    return Ok(Unified::Clash);
+                }
+                let (Some(first), Some(second)) = (
+                    crate::index_unify::as_constructor(cx, &one),
+                    crate::index_unify::as_constructor(cx, &other),
+                ) else {
+                    return Ok(Unified::Stopped(one, other, made));
+                };
+                if first.ctor != second.ctor {
+                    return Ok(Unified::Clash);
+                }
+                if first.fields.len() != second.fields.len() {
+                    return Ok(Unified::Stopped(one, other, made));
+                }
+                for pair in first.fields.into_iter().zip(second.fields).rev() {
+                    queue.push_front(pair);
+                }
+                continue;
+            }
+        };
+        match crate::index_unify::occurs(cx, level, depth, &against, true, steps)? {
+            crate::index_unify::Occurs::Absent => {
+                made.insert(level, against);
+            }
+            crate::index_unify::Occurs::UnderCtor => return Ok(Unified::Clash),
+            crate::index_unify::Occurs::Elsewhere => {
+                return Ok(Unified::Stopped(Value::var(level), against, made));
+            }
+        }
+    }
+    Ok(Unified::Done)
+}
+
 /// A type that a sort does not hold, where a type of that sort is expected.
 #[derive(Clone, Debug)]
 pub struct Misfit {
@@ -496,14 +607,21 @@ pub fn formula(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
 ///
 /// [`formula`], `lus_elab::roles::structural_class`.
 pub fn structural(cx: &Cx, id: TypeConId) -> Result<ClassFormula, CoreError> {
-    structural_as(cx, id, false)
+    structural_as(cx, id, false, false)
 }
 
 /// [`structural`], read as a value in the program reads the fields, or as
-/// one held `tracked` does.
-fn structural_as(cx: &Cx, id: TypeConId, held: bool) -> Result<ClassFormula, CoreError> {
+/// one held `tracked` does, and with every class counted or only what is
+/// known.
+fn structural_as(
+    cx: &Cx,
+    id: TypeConId,
+    held: bool,
+    known: bool,
+) -> Result<ClassFormula, CoreError> {
     let mut fixpoint = Fixpoint {
         held,
+        known,
         ..Fixpoint::default()
     };
     fixpoint.guesses.insert(id, Sym::zero());
@@ -538,9 +656,10 @@ fn structural_as(cx: &Cx, id: TypeConId, held: bool) -> Result<ClassFormula, Cor
     if !fixpoint.tainted {
         for (former, guess) in &fixpoint.guesses {
             let declared = cx.signature().type_con(*former).and_then(|decl| decl.class);
-            match (held, declared) {
-                (false, None) => cx.signature().keep_class_formula(*former, guess.formula()),
-                (true, None | Some(Class::Zero)) => {
+            match (held, known, declared) {
+                (false, false, None) => cx.signature().keep_class_formula(*former, guess.formula()),
+                (false, true, None) => cx.signature().keep_known_formula(*former, guess.formula()),
+                (true, false, None | Some(Class::Zero)) => {
                     cx.signature().keep_held_formula(*former, guess.formula());
                 }
                 _ => {}
@@ -564,6 +683,8 @@ struct Fixpoint {
     tainted: bool,
     /// Whether the fields are read as a value held `tracked` reads them.
     held: bool,
+    /// Whether only what is known is counted.
+    known: bool,
 }
 
 /// The class of the fields of every constructor of a former, over fresh
@@ -576,9 +697,10 @@ fn fields_class(cx: &Cx, id: TypeConId, fixpoint: &mut Fixpoint) -> Result<Sym, 
         .ok_or(CoreError::BadId)?
         .to_vec();
     let ctors = decl.ctors.clone();
-    let held = fixpoint.held;
+    let (held, known) = (fixpoint.held, fixpoint.known);
     let mut walk = Walk::new(cx, Locals::closed_in(cx), Some(fixpoint));
     walk.held = held;
+    walk.known = known;
     walk.own = Some(id);
     walk.params = count(params.len());
     let mut env = Env::empty();
@@ -1160,11 +1282,16 @@ impl<'a, 'f> Walk<'a, 'f> {
     /// type is of class `0` or `*` here. A mark is read at each instance:
     /// at `0` the field holds a fact, and at `*` it only mentions a value
     /// that has nothing to count (`lang.md` 1.2). A class that waits on a
-    /// parameter is not known to be either, and counts as `tracked`.
+    /// parameter is not known to be either, and counts as `tracked`. The
+    /// mark says the field is used once, so the class its type counts as
+    /// answers even where only what is known counts (rule 6 of `lang.md`
+    /// 1.3).
     fn marked_tracked(&mut self, ty: Value, rec: u32) -> Result<Sym, CoreError> {
         let around = std::mem::replace(&mut self.held, true);
+        let known = std::mem::replace(&mut self.known, false);
         let found = self.class(ty, rec);
         self.held = around;
+        self.known = known;
         let found = found?;
         Ok(
             match found == Sym::zero() || found == Sym::constant(Class4::Many) {
@@ -1185,9 +1312,15 @@ impl<'a, 'f> Walk<'a, 'f> {
             Some(class) => return Ok(Sym::constant(class.into())),
             None => {}
         }
-        let kept = match self.held {
-            true => self.cx.signature().held_formula(id),
-            false => self.cx.signature().class_formula(id),
+        // Only what is known counts: a field that only counts as a class, by
+        // the sort of a parameter or of a field of one, adds nothing, so the
+        // formula of every class does not answer (rule 2 of `lang.md` 1.3).
+        let known = self.known;
+        let kept = match (self.held, known) {
+            (true, false) => self.cx.signature().held_formula(id),
+            (false, false) => self.cx.signature().class_formula(id),
+            (false, true) => self.cx.signature().known_formula(id),
+            (true, true) => None,
         };
         let held = self.held;
         let formula = match kept {
@@ -1202,7 +1335,7 @@ impl<'a, 'f> Walk<'a, 'f> {
                         ClassFormula::Constant(Class::Zero)
                     }
                 },
-                None => structural_as(self.cx, id, held)?,
+                None => structural_as(self.cx, id, held, known)?,
             },
         };
         let found = self.instance(&formula, args, rec)?;

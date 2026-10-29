@@ -1005,6 +1005,32 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
 };
 ";
 
+/// `size_word` of a type whose length runs: the type has no layout at the
+/// instance, and the build says so where it asks for its size (`lang.md` 5).
+const SIZE_OF_A_RUNNING_LENGTH: &str = "\
+(Host) = std.effects;
+(size_word) = std.memory;
+bytes_of = function (count: u64) -> u64 {
+    (n) = size_word(T = Array(u64, nat(count)));
+    n
+};
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    n = bytes_of(count = 3);
+};
+";
+
+#[test]
+fn build_of_the_size_word_of_a_type_whose_length_runs_is_lus6002() {
+    let err = refused_by_the_lowering(
+        "build_size_word_runs",
+        &[("main.lus", SIZE_OF_A_RUNNING_LENGTH)],
+    );
+    assert!(err.starts_with("error[LUS6002]: "), "{err}");
+    assert!(err.contains("count"), "{err}");
+    assert!(err.ends_with("1 error\n"), "{err}");
+    names_everything(&err);
+}
+
 #[test]
 fn build_of_a_type_of_2_to_the_64_bytes_or_more_is_lus6002() {
     let err = refused_by_the_lowering("build_too_large", &[("main.lus", TOO_LARGE)]);

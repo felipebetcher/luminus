@@ -2842,7 +2842,23 @@ impl Decide<'_> {
         (of, level): (&Value, &Value),
         closed: TermId,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
-        let found = reaches(cx, levels, lus_core::class::Locals::Types(&scope.types), of)?;
+        // A fact on a depth in scope bounds a part that nothing computes,
+        // and the decided term holds each one that did, as a judgment read
+        // off a type holds the facts of its form (`lang.md` 3).
+        let mut depth_facts = Vec::new();
+        let mut known = Vec::new();
+        for fact in &scope.facts {
+            if lus_core::check::nosize::is_depth_fact(cx, &fact.ty, 0)? {
+                depth_facts.push(fact.term);
+                known.push(fact.ty.clone());
+            }
+        }
+        let locals = lus_core::class::Locals::Types(&scope.types);
+        let (found, used) = reaches(cx, levels, locals, of, &known)?;
+        let depth_facts: Vec<TermId> = used
+            .iter()
+            .filter_map(|number| depth_facts.get(*number).copied())
+            .collect();
         if let [only] = &found[..]
             && !only.computed
             && only.under.is_empty()
@@ -2907,13 +2923,15 @@ impl Decide<'_> {
             Ok(Ok((Evidence::Depth(cases), facts.unwrap_or_default())))
         })?;
         match proved {
-            Ok((evidence, facts)) => Ok(Ok(decided_meta(
-                cx,
-                scope,
-                closed,
-                &terms_of(&facts),
-                evidence,
-            )?)),
+            Ok((evidence, facts)) => {
+                let mut held = terms_of(&facts);
+                for term in depth_facts {
+                    if !held.contains(&term) {
+                        held.push(term);
+                    }
+                }
+                Ok(Ok(decided_meta(cx, scope, closed, &held, evidence)?))
+            }
             Err(error) => {
                 let reach = failed.borrow().and_then(|at| found.get(at));
                 Ok(Err(self.depth_error(
@@ -3050,7 +3068,10 @@ impl Decide<'_> {
             }
             FilledWhy::Layout(part) => {
                 let part = self.show(cx, scope, part)?;
-                format!("the layout of `{part}`{stands} is not known, and it may hold an array")
+                format!(
+                    "the layout of `{part}`{stands} is not known: `Filled` of it does not \
+                     compute, and only a fact in scope gives it"
+                )
             }
         };
         let mut data = vec![("type", Data::str(of)), ("value", Data::str(shown.clone()))];

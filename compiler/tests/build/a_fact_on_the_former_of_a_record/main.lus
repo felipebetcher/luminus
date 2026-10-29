@@ -1,0 +1,33 @@
+// A fact of the form `Objective` on the former of a record, `function (n: Nat)
+// -> Objective(K.Gate(n))`, says it of that former applied, wherever it
+// stands. Here it stands in a field of the type of `held`, which a lambda
+// captures, so the capture is objective (lang.md 2.5, 3.8).
+
+(Event, Host, puts) = std.effects;
+
+Kit = * type {
+    Kit(Gate: function (n: Nat) -> tracked Type),
+};
+
+Held = type (K: Kit) {
+    Held(n: u64, gate: K.Gate(nat(n))),
+};
+
+pass = function (
+    K: 0 Kit,
+    held: 0 Held(K),
+    objective: function (n: Nat) -> Objective(K.Gate(n)),
+    done: List(Event),
+    host: Host(done),
+) -> (host: Host(append(_, done))) {
+    kept: 0 function (u: Unit) -> Held(K) = function (u) { held };
+    puts(text = "the capture is objective");
+};
+
+Open = tracked type (n: Nat) { Open };
+
+kit: Kit = .Kit(Gate = Open);
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    pass(K = kit, held = .Held(n = 1, gate = .Open));
+};

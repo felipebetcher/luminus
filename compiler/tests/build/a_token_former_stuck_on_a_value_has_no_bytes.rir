@@ -1,0 +1,32 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the gate is asked"
+string s1 = "nothing is asked"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 3
+    call main_dpass(v0)
+    v1 = const 7
+    call main_dpass(v1)
+    return
+}
+
+function main_dpass(v0: i64) -> () total {
+b0(v0: i64):
+    v1 = const 5
+    v2 = compare ult i64 v0, v1 : Dec
+    switch v2 { Yes => b1, No => b2 }
+b1():
+    v3 = string s0
+    v4 = callsymbol puts(v3)
+    jump b3()
+b2():
+    v5 = string s1
+    v6 = callsymbol puts(v5)
+    jump b3()
+b3():
+    return
+}
+
+main = main_dmain

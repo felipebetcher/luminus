@@ -1,0 +1,29 @@
+// A former declared `-> tracked Type` gives a type with no bytes, whatever
+// it computes to (lang.md 1.3): `Gated(n)` is a `Gate` below 5 and `Unit`
+// from 5 on, and in `pass` it waits on `n`, a value in the program. The class
+// is the one its definition declares, so `may` takes no place in the result
+// of `pass`, and no layout waits on `n`.
+
+(Event, Host, puts) = std.effects;
+
+Gate = tracked type { Gate };
+
+Gated = function (n: u64) -> tracked Type {
+    match n < 5 {
+        .Yes { Gate }
+        .No { Unit }
+    }
+};
+
+pass = function (done: List(Event), host: Host(done), n: u64, may: Gated(n)) -> (host: Host(append(_, done)), may) {
+    match n < 5 {
+        .Yes { puts(text = "the gate is asked"); }
+        .No { puts(text = "nothing is asked"); }
+    };
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    (may = back) = pass(n = 3, may = .Gate);
+    .Gate = back;
+    pass(n = 7, may = .Unit);
+};

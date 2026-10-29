@@ -67,6 +67,17 @@ pub close_heap = tracked function (done: List(Event), host: Host(done), heap: He
     .Heap = heap;
 };
 
+// ---- Waiting on another --------------------------------------------------
+// Blocking is the right to wait on another agent: a call that holds it may
+// return only when a peer, a lock holder or a thread acts, and that one may
+// never act. A wait that the clock or the hardware ends, `sleep` or the read of
+// a regular file, does not ask it. It is a token with no bytes. `main` holds
+// one from its first statement, with no name, as it holds the Mask of the
+// first thread, and may leave it (lang.md 4.2). A function that does not take
+// one waits on nobody.
+
+pub extern Blocking: tracked Type;
+
 // ---- Stopping --------------------------------------------------------------
 // `exit` ends the process with a status, and never returns. It gives an
 // Exited, which nothing else gives: a type with no constructor, as Empty, that

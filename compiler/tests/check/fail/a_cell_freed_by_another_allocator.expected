@@ -1,0 +1,18 @@
+error[LUS4022]: a value that holds tokens is opened outside its module: the `memory.Alloc(mine)` that `alloc` asks is inside `_'1.alloc`, a `Mine`, which only `kept.lus` opens
+  --> compiler/tests/check/fail/a_cell_freed_by_another_allocator/main.lus:16:5
+   |
+16 |     memory.free(at = mine);   //~ ERROR LUS4022
+   |     ^^^^^^^^^^^^^^^^^^^^^^
+   = binder: alloc
+   = request: memory.Alloc(mine)
+   = content: _'1.alloc
+   = module: kept.lus
+
+error[LUS4018]: there is no access here: no `kept.Mine(theirs, 1)` is in scope for `alloc`
+  --> compiler/tests/check/fail/a_cell_freed_by_another_allocator/main.lus:23:5
+   |
+23 |     kept.take_back(at = theirs);   //~ ERROR LUS4018
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = binder: alloc
+   = request: kept.Mine(theirs, 1)
+2 errors

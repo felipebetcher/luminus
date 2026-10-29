@@ -555,11 +555,15 @@ pub(super) fn erased_by_type(cx: &Cx, ty: TermId) -> Result<bool, CoreError> {
 }
 
 /// [`super::function_type::Reading::used_once`], with the types of the variables as a caller has them.
+/// A type that counts as `tracked`, `P` with `P: tracked Type`, holds what is
+/// counted as a token at every instance, so it is used once here as a type
+/// known to be is (rule 6 of `lang.md` 1.3).
 ///
 /// # Cost
 ///
 /// One [`known_class_of`] of the type when nothing is written on the binder,
-/// else constant. Does not walk the type beyond what that does.
+/// and one [`class::class_of`] more where that class is `0` or `*`; else
+/// constant.
 ///
 /// # Called by
 ///
@@ -574,7 +578,14 @@ pub(super) fn used_once_under(
         Written::Ghost => Class::Zero,
         Written::Once => Class::One,
         Written::Tracked => Class::Tracked,
-        Written::None => known_class_of(cx, locals, ty)?,
+        Written::None => match known_class_of(cx, locals, ty)? {
+            Class::Zero | Class::Many
+                if class::class_of(cx, locals, ty)? == class::Class4::Tracked =>
+            {
+                Class::Tracked
+            }
+            known => known,
+        },
     };
     Ok(match declared {
         Class::Tracked => Some(Mark::Tracked),

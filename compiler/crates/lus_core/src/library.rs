@@ -682,6 +682,14 @@ table! {
     /// (`lang.md` 2.10).
     MemoryAlign: "memory" "align" Global;
     ///
+    /// `size_word` of `memory.lus`, the size of a type as a word of the
+    /// program, which the backend fills in at each instance.
+    MemorySizeWord: "memory" "size_word" Global;
+    ///
+    /// `align_word` of `memory.lus`, the alignment of a type as a word of the
+    /// program, which the backend fills in at each instance.
+    MemoryAlignWord: "memory" "align_word" Global;
+    ///
     /// `Ref` of `memory.lus`, the former of the type of an address: one word,
     /// never null, of class `*` whatever it points to (`lang.md` 2.10).
     MemoryRef: "memory" "Ref" Global;
@@ -693,6 +701,10 @@ table! {
     /// `Alloc` of `memory.lus`, the token that is the right to free an
     /// allocation (`lang.md` 4.2).
     MemoryAlloc: "memory" "Alloc" Global;
+    ///
+    /// `Allocator` of `memory.lus`, the record of an allocator, whose field
+    /// `Owned` is the right to free a cell it gave (`lang.md` 4.7).
+    MemoryAllocator: "memory" "Allocator" Type;
     ///
     /// `Frozen` of `memory.lus`, the fact that a part of the access to a
     /// cell is gone for good (`lang.md` 4.6).
@@ -975,6 +987,10 @@ table! {
     /// The token `main` takes and gives back (`lang.md` 5).
     EffectsHost: "effects" "Host" Global;
     EffectsPuts: "effects" "puts" Global;
+    ///
+    /// `Blocking` of `effects.lus`, the right to wait on another agent, of
+    /// which `main` holds one from its first statement (`lang.md` 4.2).
+    EffectsBlocking: "effects" "Blocking" Global;
     EffectsExit: "effects" "exit" Global;
     ///
     /// `Exited` of `effects.lus`, what `exit` gives: a type with no

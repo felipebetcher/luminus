@@ -158,19 +158,20 @@
 
 use std::collections::BTreeMap;
 
-use lus_core::eval::{Cx, close_body, force};
+use lus_core::eval::{Cx, apply, close_body, eval, force};
 use lus_core::float::FloatOp;
 use lus_core::ids::{GlobalId, Lvl, Name, Origin};
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::signature::GlobalKind;
-use lus_core::value::Value;
+use lus_core::term::Term;
+use lus_core::value::{Args, Env, Value};
 
 use super::body::memory::{
     Access, HeldParts, LeafPaths, held_at, held_parts, holds_held, is_unaligned, leaf_paths,
 };
 use super::elide::Role;
-use super::erase::{Presence, open_fields};
+use super::erase::{Presence, core_error, open_fields};
 use super::leaves::{IntegerKey, LeafError, Leaves, integer_key};
 use super::{LowerError, NoLayout, VariadicWrong, no_layout};
 use crate::layout::Target;
@@ -271,6 +272,12 @@ pub enum Row {
     ByteValue,
     /// `retype(T, U, at)` of `memory.lus`: the address given.
     Same,
+    /// `size_word(T)` of `memory.lus`: the size of `T` in bytes, a constant
+    /// of the instance.
+    SizeWord,
+    /// `align_word(T)` of `memory.lus`: the alignment of `T`, a constant of
+    /// the instance.
+    AlignWord,
     /// `pack(T, item)` and `unpack(T, item)` of `bytes.lus`: `item`, leaf by
     /// leaf.
     Whole,
@@ -537,7 +544,7 @@ enum IntegerShape {
 }
 
 /// Each extern of the library that is not of the integers, and its row.
-const FIXED: [(Known, Row); 44] = [
+const FIXED: [(Known, Row); 46] = [
     (Known::MemoryAllocFunction, Row::Alloc),
     (Known::MemoryAllocArray, Row::AllocArray),
     (Known::MemoryResizeArray, Row::Resize),
@@ -574,6 +581,8 @@ const FIXED: [(Known, Row); 44] = [
     (Known::MemoryFromExposed, Row::FromExposed),
     (Known::MemoryEqRef, Row::EqRef),
     (Known::MemoryRetype, Row::Same),
+    (Known::MemorySizeWord, Row::SizeWord),
+    (Known::MemoryAlignWord, Row::AlignWord),
     (Known::BytesNumber, Row::ByteNumber),
     (Known::BytesValue, Row::ByteValue),
     (Known::BytesPack, Row::Whole),
@@ -1028,6 +1037,8 @@ impl Externs {
             Row::ByteNumber => Kind::ByteOf,
             Row::ByteValue => Kind::NumberOf,
             Row::Same => Kind::Same,
+            Row::SizeWord => Kind::Word(ask.layout_number(Known::MemorySize)?),
+            Row::AlignWord => Kind::Word(ask.layout_number(Known::MemoryAlign)?),
             Row::Whole => Kind::Whole,
             Row::CopyBytes => Kind::CopyBytes {
                 memcpy: self.fixed(ask, Fixed::Memcpy)?,
@@ -2235,6 +2246,31 @@ impl Ask<'_, '_> {
             .ok_or_else(|| self.internal("the type argument of an extern is not given"))
     }
 
+    /// `size(T)` or `align(T)` of `memory.lus`, by `known`, at the type
+    /// argument of the call, as the checker computes it from the table of
+    /// layouts (`lang.md` 5): the number `size_word` and `align_word` owe by
+    /// their equation. The type is closed at an instance, so it computes
+    /// where it has a layout. One that has none at the instance, as
+    /// `Array(u64, nat(count))` with `count` a value that runs, is LUS6002
+    /// at the call, as it is wherever the build lays a type out.
+    fn layout_number(&mut self, known: Known) -> Result<u64, LowerError> {
+        let element = self.element()?;
+        self.sized_lay(self.call.depth, &element)?;
+        let origin = self.call.origin;
+        let fail = |error| core_error(origin, error);
+        let Some(id) = self.cx.signature().builtins().global(known) else {
+            return Err(self.internal("the size or the alignment of a type is not declared"));
+        };
+        let head = self.cx.store_mut().add(Term::Global(id), origin);
+        let head = eval(self.cx, &Env::empty(), head).map_err(fail)?;
+        let applied = apply(self.cx, head, Args::from(vec![element])).map_err(fail)?;
+        match force(self.cx, applied).map_err(fail)? {
+            Value::Nat(number) => u64::try_from(&number)
+                .map_err(|_| self.internal("a size or an alignment past 64 bits")),
+            _ => Err(self.internal("the size or the alignment of a closed type does not compute")),
+        }
+    }
+
     /// What a place of `T` holds in memory, or `None` when `T` has no size and
     /// a place of it takes no byte.
     fn element_lay(&mut self) -> Result<Option<Lay>, LowerError> {
@@ -2720,6 +2756,8 @@ enum Kind {
     },
     /// The address given, moved.
     Same,
+    /// A word that is a constant of the instance.
+    Word(u64),
     /// The value given, every leaf of it: the same bits at another type.
     Whole,
     Alloc(Alloc),
@@ -3009,6 +3047,7 @@ impl Plan {
                 let [from] = out.ones()?;
                 value(vec![from])
             }
+            Kind::Word(number) => value(out.op(Op::ConstI64(*number))?),
             Kind::Whole => {
                 let [from] = out.operands()?;
                 value(from.to_vec())

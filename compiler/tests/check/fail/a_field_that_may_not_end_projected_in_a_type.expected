@@ -1,0 +1,6 @@
+error[LUS5003]: something that may not end is in an erased position
+  --> compiler/tests/check/fail/a_field_that_may_not_end_projected_in_a_type/main.lus:24:26
+   |
+24 |                 same: Eq(ops.forever(x), 0)) -> u64 {   //~ ERROR LUS5003
+   |                          ^^^^^^^^^^^
+1 error

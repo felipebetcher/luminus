@@ -13,7 +13,7 @@
 arc = std.arc;
 threads = std.threads;
 (Arc) = std.arc;
-(Event, Host, exit, open_heap, close_heap, Exited) = std.effects;
+(Event, Host, Blocking, exit, open_heap, close_heap, Exited) = std.effects;
 (ThreadId, Mask) = std.invariant;
 
 Holder = (handle: Arc(7, T = u64));
@@ -31,7 +31,8 @@ read_and_drop = function (
     done: List(Event),
     host: Host(done),
     root: Mask(thread, .Top),
-) -> (host: Host(append(_, done)), root, result: Read(state)) {
+    may: Blocking,
+) -> (host: Host(append(_, done)), root, may, result: Read(state)) {
     (handle) = state;
     open_heap();
     (got) = arc.get(arc = handle.ref);
@@ -77,10 +78,10 @@ main = function (host: Host(.Nil)) -> Exited {
     (running = second) = threads.start(state = (handle = b), run = read_and_drop);
     (running = third) = threads.start(state = (handle = c), run = read_and_drop);
     (running = fourth) = threads.start(state = (handle = d), run = read_and_drop);
-    (got = from_first) = threads.finish(running = first);
-    (got = from_second) = threads.finish(running = second);
-    (got = from_third) = threads.finish(running = third);
-    (got = from_fourth) = threads.finish(running = fourth);
+    (got = from_first) = threads.finish(running = first).result;
+    (got = from_second) = threads.finish(running = second).result;
+    (got = from_third) = threads.finish(running = third).result;
+    (got = from_fourth) = threads.finish(running = fourth).result;
     // Each is 7, so the sum fits.
     total = from_first + from_second + from_third + from_fourth;
     close_heap();

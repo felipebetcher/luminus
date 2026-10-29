@@ -1,0 +1,34 @@
+// `0 function` on a function that its result erases already says nothing,
+// and a binder of a `0 function` with a type known to be used once writes
+// its `0` (lang.md 1.2). Both hold wherever the type is written: on a local
+// function, on the type of a binding, on the type of a parameter. The marker
+// is on the function type, or on the binder's type.
+
+Token = tracked type { Token };
+
+law = function (n: Nat) -> Eq(add(0, n), n) { .Refl };
+
+local = function (k: Nat) -> u64 {
+    top = 0 function (d: Nat) -> Nat {   //~ ERROR LUS2018
+        match d {
+            .Zero { 0 }
+            .Succ(e) { e }
+        }
+    };
+    0
+};
+
+bound = function (k: Nat) -> u64 {
+    proof: 0 function (u: Unit) -> Eq(add(0, k), k) = function (u) { law(n = k) };   //~ ERROR LUS2018
+    0
+};
+
+taken = function (f: 0 function (n: Nat) -> Nat, k: u64) -> u64 { k };   //~ ERROR LUS2018
+
+held = function (f: 0 function (t: Token) -> u64, k: u64) -> u64 { k };   //~ ERROR LUS2018
+
+// Where a `0 function` is asked, a function that its own type erases is
+// written with no mark: the two types are of one kind (lang.md 2.5).
+step = function (a: Nat, b: Nat, same: Eq(a, b)) -> Eq(add(0, a), add(0, b)) {
+    cong(function (d: Nat) -> Nat { add(0, d) }, same)
+};

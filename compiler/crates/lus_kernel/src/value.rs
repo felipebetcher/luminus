@@ -118,6 +118,38 @@ impl Reach {
         self.context == 0 && self.closures.is_none()
     }
 
+    /// One past the highest variable of a context that may be mentioned: a
+    /// depth above every such variable.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Called by
+    ///
+    /// `crate::size::several`.
+    pub fn context_end(self) -> Lvl {
+        Lvl(self.context)
+    }
+
+    /// True when every variable mentioned is a variable of a closure from
+    /// `first` to before `end`. False says nothing: the bounds may hold a
+    /// variable that is not mentioned.
+    ///
+    /// # Cost
+    ///
+    /// Constant time.
+    ///
+    /// # Called by
+    ///
+    /// `crate::size::names_only`.
+    pub fn among(self, first: Lvl, end: Lvl) -> bool {
+        self.context == 0
+            && self
+                .closures
+                .is_none_or(|(low, high)| first.0 <= low && high < end.0)
+    }
+
     /// False when the variable `lvl` is not mentioned. True says nothing:
     /// the variable is inside the bounds, and may be mentioned or not.
     ///
@@ -343,8 +375,8 @@ impl Value {
     /// # Called by
     ///
     /// [`crate::eval::substitute`], `crate::eval::subst_value`,
-    /// `crate::matching::mentions`, `crate::size::names_a_variable`,
-    /// `crate::arith::Translation::depth`.
+    /// `crate::matching::mentions`, `crate::size::several`,
+    /// `crate::size::names_only`, `crate::arith::Translation::depth`.
     pub fn reach(&self) -> Reach {
         match self.0.reach.get() {
             Some(known) => known,

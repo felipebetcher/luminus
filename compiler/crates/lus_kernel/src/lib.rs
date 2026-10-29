@@ -216,6 +216,9 @@ pub enum Why {
     /// The `Mask` of the first thread is mentioned other than as the
     /// value of the binding around the body of `main` (`lang.md` 4.2, 4.8).
     Root,
+    /// The `Blocking` of the first thread is mentioned other than as the
+    /// value of the binding around the body of `main` (`lang.md` 4.2).
+    Blocking,
     /// A cell of static memory is not a declared address of what it holds,
     /// starts with what is no value form of that type, or has an access
     /// that is not whole with that content; or `memory.static` is called,
@@ -289,6 +292,9 @@ impl fmt::Display for Why {
                 "an instruction runs while a sequential invariant is open that is not over one of its cells"
             }
             Why::Root => "the root mask of the first thread is mentioned outside the start of main",
+            Why::Blocking => {
+                "the blocking of the first thread is mentioned outside the start of main"
+            }
             Why::Static => {
                 "a cell of static memory or its access is not what a definition at the top level makes"
             }
@@ -320,8 +326,8 @@ impl fmt::Display for Why {
 /// signature only, which never change, so [`Checking::module`] hands them on
 /// from one module to the next and each entry is made once. `cache` holds the
 /// values of the global being checked only: [`check_rest`] clears it before and
-/// after the passes that fill it. `sizing` and `laying` are back to empty and
-/// zero after each [`size::closed_laid`].
+/// after the passes that fill it. `sizing` is back to empty after each
+/// [`size::closed_laid`].
 pub struct Kernel<'a, S: Terms = TermStore> {
     /// Every term of the program.
     pub store: &'a S,
@@ -423,10 +429,6 @@ pub struct Kernel<'a, S: Terms = TermStore> {
     /// that is asked again inside its own layout holds itself, and has no
     /// layout (`lang.md` section 5).
     pub sizing: Vec<TypeConId>,
-    /// How many readings of `layout` in conversion are under way: a type of
-    /// several constructors is laid out there only where its parameters
-    /// name no variable (`lang.md` 2.10).
-    pub laying: u32,
     /// When set, the problem read for each certificate, in the order the
     /// evidence is walked, and no certificate is run: what [`arith::read`]
     /// fills a hand-built evidence with.
@@ -486,7 +488,6 @@ struct Kept {
     in_evidence: u32,
     sorts_asked: BTreeMap<MatchId, SortClass>,
     sizing: Vec<TypeConId>,
-    laying: u32,
     readings: Option<Vec<Option<lus_core::arith::problem::Problem>>>,
     decided: BTreeSet<lus_core::ids::DecidedId>,
     goals: BTreeSet<lus_core::ids::DecidedId>,
@@ -518,7 +519,6 @@ impl Kept {
             in_evidence: 0,
             sorts_asked: BTreeMap::new(),
             sizing: Vec::new(),
-            laying: 0,
             readings: None,
             decided: BTreeSet::new(),
             goals: BTreeSet::new(),
@@ -578,7 +578,6 @@ impl<'a, S: Terms> Kernel<'a, S> {
             in_evidence: kept.in_evidence,
             sorts_asked: kept.sorts_asked,
             sizing: kept.sizing,
-            laying: kept.laying,
             readings: kept.readings,
             decided: kept.decided,
             goals: kept.goals,
@@ -610,7 +609,6 @@ impl<'a, S: Terms> Kernel<'a, S> {
             in_evidence: self.in_evidence,
             sorts_asked: self.sorts_asked,
             sizing: self.sizing,
-            laying: self.laying,
             readings: self.readings,
             decided: self.decided,
             goals: self.goals,
@@ -1261,6 +1259,7 @@ mod tests {
             Why::Atomic,
             Why::Sequential,
             Why::Root,
+            Why::Blocking,
             Why::Static,
             Why::Device,
             Why::Table,
@@ -1308,6 +1307,7 @@ mod tests {
                 | Why::Atomic
                 | Why::Sequential
                 | Why::Root
+                | Why::Blocking
                 | Why::Static
                 | Why::Device
                 | Why::Table
@@ -1316,7 +1316,7 @@ mod tests {
                 | Why::Hidden => 1,
             };
         }
-        assert_eq!(counted, 43);
+        assert_eq!(counted, 44);
         all
     }
 

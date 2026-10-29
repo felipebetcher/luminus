@@ -3,14 +3,15 @@
 // takes the Host, and a failing one gives the `errno` it left as an `Error`
 // (lang.md 6). The tokens say that each descriptor is closed once.
 
-(Event, Host, puts) = std.effects;
+(Event, Host, Blocking, puts) = std.effects;
 system = std.system;
 (Descriptor, Open) = std.system;
 
 // "hello\n".
 greeting: Array(u8, 6) = [104, 101, 108, 108, 111, 10];
 
-write_greeting = function (done: List(Event), host: Host(done), file: Descriptor, open: Open(file)) -> (host: Host(append(_, done)), open) {
+write_greeting = function (done: List(Event), host: Host(done), may: Blocking, file: Descriptor, open: Open(file, .Blocking))
+    -> (host: Host(append(_, done)), may, open) {
     text = greeting;
     (result) = system.write_bytes(file, buffer = text.ref, count = 6);
     match result {
@@ -24,7 +25,8 @@ write_greeting = function (done: List(Event), host: Host(done), file: Descriptor
     };
 };
 
-read_greeting = function (done: List(Event), host: Host(done), file: Descriptor, open: Open(file)) -> (host: Host(append(_, done)), open) {
+read_greeting = function (done: List(Event), host: Host(done), may: Blocking, file: Descriptor, open: Open(file, .Blocking))
+    -> (host: Host(append(_, done)), may, open) {
     (result = status) = system.file_status(file);
     match status {
         .Ok(value = .FileStatus(size, kind)) {
@@ -57,7 +59,10 @@ read_greeting = function (done: List(Event), host: Host(done), file: Descriptor,
     };
 };
 
-main = function (host: Host(.Nil)) -> (host: Host(_)) {
+// The whole program. Opening a path and using a socket wait on a peer, so
+// they ask the Blocking that `main` holds, which comes back at every exit
+// (lang.md 4.2).
+run = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Host(append(_, done)), may) {
     made = system.open_file(
         path = "greeting.txt",
         purpose = .Writing,
@@ -120,4 +125,8 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
             };
         }
     };
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    run();
 };

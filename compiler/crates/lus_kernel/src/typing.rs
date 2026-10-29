@@ -2488,7 +2488,30 @@ fn app_type<S: Terms>(
             }
         };
         let arg_cx = holder.under(class);
-        check(kernel, &arg_cx, arg, &expected)?;
+        // A record that holds what may not end is held by a constructor, read
+        // for its identity by a type former, and the instance a key of a call
+        // that runs is built for: none of these is a mention (`lang.md` 2.8).
+        let held = match store.term(arg) {
+            Some(Term::Global(id))
+                if (matches!(store.term(fun), Some(Term::Ctor(_)))
+                    && ending::held_name(kernel, id))
+                    || ((ending::forms_a_type(store, kernel.signature, fun)
+                        || (binder.key && cx.position() == Position::Runtime))
+                        && ending::held_argument(kernel, id)) =>
+            {
+                Some(id)
+            }
+            _ => None,
+        };
+        match held {
+            Some(id) => {
+                let found = global_type(kernel, id, place(kernel, arg))?;
+                if !crate::conv::conv(kernel, arg_cx.depth(), &found, &expected)? {
+                    return Err(kernel.refuse_at(arg, Why::Mismatch));
+                }
+            }
+            None => check(kernel, &arg_cx, arg, &expected)?,
+        }
         // What a key is given in code that runs is closed, and computed as
         // `const` is: a value form, or a `const` that carries one
         // (`lang.md` 2.3, 2.15). A token has no value form, so it is never
@@ -2697,7 +2720,10 @@ fn let_body<S: Terms>(
     is_type(kernel, &cx.erased(), data.ty)?;
     let ty = eval(kernel, cx.env(), data.ty)?;
     class::check_written(kernel, cx, data.written, &ty, place(kernel, data.ty))?;
-    if data.written != Written::Ghost && action::is_action_call(kernel, cx, data.value)? {
+    if data.written != Written::Ghost
+        && (action::is_action_call(kernel, cx, data.value)?
+            || action::calls_tracked(kernel, cx, data.value)?)
+    {
         kernel.code_bindings.insert(id);
     }
     let class = binding_scale(kernel, cx, data.written, &ty, data.value)?;
@@ -2784,8 +2810,9 @@ pub fn binding_scale<S: Terms>(
 ///
 /// One [`crate::class::counting`] of the binder's type. For a binding of class
 /// `0` it also asks [`crate::action::is_action_call`] of the value, when the caller
-/// does not know, and, if that says no, [`may_not_end`] of the value, which walks
-/// the whole value term. Otherwise it follows the value down its projections only.
+/// does not know, and [`crate::action::calls_tracked`], and, if both say no,
+/// [`may_not_end`] of the value, which walks the whole value term. Otherwise it
+/// follows the value down its projections only.
 ///
 /// # Mirrors
 ///
@@ -2814,7 +2841,10 @@ pub fn binding_scale_in<S: Terms>(
         let in_code = written != Written::Ghost
             && match in_code {
                 Some(known) => known,
-                None => action::is_action_call(kernel, cx, value)?,
+                None => {
+                    action::is_action_call(kernel, cx, value)?
+                        || action::calls_tracked(kernel, cx, value)?
+                }
             };
         return Ok(if in_code || may_not_end(kernel, value) {
             Class::One
@@ -3394,7 +3424,16 @@ fn proj_type<S: Terms>(
     field: u32,
     at: Origin,
 ) -> Result<Value, Refusal> {
-    let base_ty = type_of(kernel, cx, base)?;
+    // A projection off a record whose fields are known reads one field: the
+    // base is no mention, and a field that may not end is refused where it
+    // must end (`lang.md` 2.8).
+    let base_ty = match (
+        ending::projection_in(kernel, cx, base, field, at)?,
+        kernel.store.term(base),
+    ) {
+        (true, Some(Term::Global(id))) => global_type(kernel, id, at)?,
+        _ => type_of(kernel, cx, base)?,
+    };
     let base_ty = whnf(kernel, &base_ty)?;
     let base_value = eval(kernel, cx.env(), base)?;
     let earlier = |kernel: &mut Kernel<'_, S>| -> Result<Vec<Value>, Refusal> {

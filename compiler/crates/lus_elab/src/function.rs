@@ -223,18 +223,25 @@ pub fn infer_function_of_class(
     // the body (`lang.md` 2.10).
     let nodes = [lus_syntax::ast::NodeId::Expr(body)];
     let is_main = self_as == SelfAs::Definition && signature.runs && defines_main(ctx);
-    let root = match is_main {
-        true => ctx.cx().signature().builtins().first_root,
-        false => None,
+    let (root, blocking) = match is_main {
+        true => {
+            let builtins = ctx.cx().signature().builtins();
+            (builtins.first_root, builtins.first_blocking)
+        }
+        false => (None, None),
     };
     // What `main` holds from its first statement: the `Mask` of the
-    // first thread, then the access to each cell of static memory, then
-    // the `Device` of each declared value (`lang.md` 4.2).
-    let mut held = |ctx: &mut Ctx| match is_main {
+    // first thread, its `Blocking`, then the access to each cell of static
+    // memory, then the `Device` of each declared value (`lang.md` 4.2).
+    let mut statics = |ctx: &mut Ctx| match is_main {
         true => crate::statics::under_accesses(ctx, origin, &mut |ctx| {
             crate::devices::under_devices(ctx, origin, &mut |ctx| check(ctx, body, &result_ty))
         }),
         false => check(ctx, body, &result_ty),
+    };
+    let mut held = |ctx: &mut Ctx| match blocking {
+        Some(blocking) => under_first_root(ctx, blocking, "may", origin, &mut statics),
+        None => statics(ctx),
     };
     let body =
         crate::memory::with_cells(
@@ -244,7 +251,7 @@ pub fn infer_function_of_class(
             body,
             origin,
             &mut |ctx| match root {
-                Some(root) => under_first_root(ctx, root, origin, &mut held),
+                Some(root) => under_first_root(ctx, root, "root", origin, &mut held),
                 None => held(ctx),
             },
         );
@@ -267,12 +274,14 @@ fn defines_main(ctx: &Ctx) -> bool {
         .is_some_and(|definition| ctx.text(definition.sym) == "main")
 }
 
-/// The body of `main`, with the `Mask` of the first thread in scope from
-/// its first statement, with no name (`lang.md` 4.8): a binding around the
-/// body, which the search finds by its type.
+/// The body of `main`, with a token of the first thread in scope from its
+/// first statement, with no name: its `Mask` (`lang.md` 4.8) or its
+/// `Blocking` (`lang.md` 4.2). It is a binding around the body, which the
+/// search finds by its type; `named` is the name the binding carries.
 fn under_first_root(
     ctx: &mut Ctx,
     root: GlobalId,
+    named: &str,
     origin: Origin,
     body: &mut dyn FnMut(&mut Ctx) -> Elab<TermId>,
 ) -> Elab<TermId> {
@@ -281,7 +290,7 @@ fn under_first_root(
     };
     let ty_value = ctx.eval_in(&Env::empty(), ty)?;
     let value = ctx.add(Term::Global(root), origin);
-    let name = ctx.made_name("root");
+    let name = ctx.made_name(named);
     let outer = ctx.locals_len();
     ctx.push_bound(None, name, ty_value, None);
     let body = body(ctx);
@@ -358,6 +367,12 @@ pub fn signature_of_class(
             other => Callee::of_class(other),
         },
     };
+    // The type of a definition is read by the passes over the core, which
+    // ask the same of it (`lus_core::check::erased::check_group`).
+    if class == PiClass::Zero && !ctx.is_own_function(id) {
+        let shown = (&list[..], &hidden[..]);
+        zero_mark(ctx, expr, shown, (&binders, &entries), result, &around)?;
+    }
     let found = roles::findable(ctx, &binders, &[result]);
     roles::assign(ctx, callee, &mut binders, &entries, &found)?;
     // A hidden binder is always left out: the call finds it.
@@ -415,6 +430,62 @@ pub fn signature_of_class(
         runs: callee == Callee::Runtime && class != PiClass::Tracked,
         tracked: class == PiClass::Tracked,
     })
+}
+
+/// What LUS2018 says of a `0 function` that its result erases already.
+const ZERO_SAYS_NOTHING: &str =
+    "the `0` says nothing: the result erases the function already, so write `function`";
+
+/// What LUS2018 says of a binder of a `0 function` that is used once.
+const ZERO_ON_THE_BINDER: &str = "a `0 function` counts nothing, so it takes nothing that is used once: write `0` on the binder, which then only mentions the value";
+
+/// LUS2018 for what `0 function` asks wherever it is written (`lang.md`
+/// 1.2): the function is not one its result erases already, and a binder
+/// with no mark is not of a type known to be used once. `shown` is the
+/// binders as written and the places of the hidden ones among `signed`, the
+/// binders and their entries; `around` is the scope the type stands in.
+///
+/// # Cost
+///
+/// One telescope added to the store, one term, one [`Ctx::eval_in`] of the
+/// function type with its class computed and one [`roles::class_here`] of
+/// it. Then one look at each binder's entry.
+///
+/// # Mirrors
+///
+/// `lus_kernel::typing::zero_function`, what `0 function` asks of a
+/// function type (`lang.md` 1.2).
+///
+/// # Called by
+///
+/// [`signature_of_class`].
+fn zero_mark(
+    ctx: &mut Ctx,
+    expr: ExprId,
+    shown: (&[AstBinder], &[usize]),
+    signed: (&[Binder], &[Entry]),
+    result: TermId,
+    around: &Env,
+) -> Elab<()> {
+    let (list, hidden) = shown;
+    let (binders, entries) = signed;
+    let origin = ctx.origin_of_expr(expr);
+    let telescope = ctx.cx_mut().store_mut().add_telescope(binders);
+    let computed = ctx.add(Term::Pi(telescope, result, PiClass::Computed), origin);
+    let value = ctx.eval_in(around, computed)?;
+    if roles::class_here(ctx, &value)? == Class4::Zero {
+        return Err(plain_prefix_error(ctx, expr, ZERO_SAYS_NOTHING));
+    }
+    let written = (0..binders.len()).filter(|at| !hidden.contains(at));
+    for (at, source) in written.zip(list) {
+        let (Some(binder), Some(entry)) = (binders.get(at), entries.get(at)) else {
+            continue;
+        };
+        if binder.written == Written::None && matches!(entry.class, Class4::One | Class4::Tracked) {
+            return Err(plain_prefix_error(ctx, source.ty, ZERO_ON_THE_BINDER));
+        }
+    }
+    Ok(())
 }
 
 /// What [`binders_and_result`] gives: the binders, what their roles are read

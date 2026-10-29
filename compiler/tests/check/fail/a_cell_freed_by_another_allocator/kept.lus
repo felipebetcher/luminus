@@ -1,0 +1,24 @@
+// An allocator of the program: malloc underneath, and a right to free of its
+// own. The constructor of `Mine` is not exported, so outside this file a
+// `Mine` is neither made nor taken apart (lang.md 4.1).
+
+memory = std.memory;
+(Ref, Access, Alloc, Heap, Part, heap) = std.memory;
+
+pub Mine = tracked type (T: Type, at: Ref(T), part: Part) {
+    Mine(alloc: Alloc(at, heap, part)),
+};
+
+pub hand_out = function (T: 1 Type, state: Heap)
+    -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Mine(at, 1)))) {
+    .Some(value = (at)) = memory.alloc(T = T).made else {
+        .None { (made = .None) }
+    };
+    (made = .Some(value = (at, alloc = .Mine)))
+};
+
+pub take_back = function (T: 1 Type, state: Heap, at: Ref(T), access: Access(at, .Uninit), alloc: Mine(at, 1))
+    -> (state) {
+    .Mine = alloc;
+    memory.free(at);
+};

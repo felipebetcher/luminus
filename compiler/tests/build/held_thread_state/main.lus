@@ -4,7 +4,7 @@
 // thread is made the state comes back in a `Result`, which is then held
 // whole in memory as well, and the work is done where `spawn` was called.
 
-(Event, Host, puts) = std.effects;
+(Event, Host, Blocking, puts) = std.effects;
 threads = std.threads;
 (ThreadId, Mask) = std.invariant;
 
@@ -12,8 +12,8 @@ last = function (values: Array(u64, 5000)) -> u64 { values[4999] };
 
 Last = function (state: Array(u64, 5000)) -> Type { u64 };
 
-read = function (state: Array(u64, 5000), thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top))
-    -> (host: Host(append(_, done)), root, result: Last(state)) {
+read = function (state: Array(u64, 5000), thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+    -> (host: Host(append(_, done)), root, may, result: Last(state)) {
     (result = last(values = state))
 };
 
@@ -21,7 +21,7 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     data: Array(u64, 5000) = [9; 5000];
     match threads.spawn(state = data, run = read) {
         .Ok(value = worker) {
-            seen = threads.join(thread = worker);
+            seen = threads.join(thread = worker).result;
             match seen == 9 { .Yes { puts(text = "a thread reads the 5000 words of its state"); } .No { puts(text = "the thread's state is wrong"); } };
         }
         .Error(reason = (back)) {

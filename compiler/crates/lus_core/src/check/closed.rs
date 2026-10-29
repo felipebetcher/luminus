@@ -283,7 +283,17 @@ pub fn no_equation(cx: &Cx, id: GlobalId) -> Result<bool, CoreError> {
 }
 
 /// Every global a term mentions, and whether it holds an `unbounded` loop.
-/// The walk keeps its own stack, so a deep term is no deep recursion.
+/// The walk keeps its own stack, so a deep term is no deep recursion. A name
+/// given as a field of a constructor or a tuple is held, and no mention
+/// (`lang.md` 2.8).
+///
+/// # Cost
+///
+/// Walks the term once, and each node a second time to tell its held fields.
+///
+/// # Called by
+///
+/// `crate::check::closed::Table::pending`.
 fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
     let store = cx.store();
     let mut found = Vec::new();
@@ -306,13 +316,28 @@ fn mentions(cx: &Cx, term: TermId) -> Result<(Vec<GlobalId>, bool), CoreError> {
         }
         parts.clear();
         push_children(store, cx.signature(), node, &mut parts)?;
+        // A field of a constructor or a tuple that is the name of a
+        // definition is held, and runs nothing: a record that holds one that
+        // may not end reduces, and a projection of that field stops at it
+        // (`lang.md` 2.8).
+        let held = |child: TermId| match node {
+            Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
+                store.terms(args).contains(&child)
+                    && matches!(store.term(child), Some(Term::Global(_)))
+            }
+            Term::Tuple(_, fields) => {
+                store.terms(fields).contains(&child)
+                    && matches!(store.term(child), Some(Term::Global(_)))
+            }
+            _ => false,
+        };
         // The default of a binder is put in at each call that leaves the
         // binder out, and is read there (`lang.md` 2.3), as the table of
         // what may not end reads it.
         todo.extend(
             parts
                 .iter()
-                .filter(|child| !child.default)
+                .filter(|child| !child.default && !held(child.term))
                 .map(|child| child.term),
         );
     }

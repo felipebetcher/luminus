@@ -36,7 +36,9 @@ use crate::class::{Class4, Locals, branch_bodies, class_of};
 use crate::conv::{ConvAt, ConvMode, NoSolving, convert_at};
 use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, apply_at, close_body, eval_at, force_at, open_telescope};
+use crate::eval::{
+    Cx, Unfolding, apply_at, close_body, eval_at, force_at, force_at_with, open_telescope,
+};
 use crate::ids::{CtorId, GlobalId, Lvl, MatchId, Name, Origin, TermId, TypeConId};
 use crate::level::LevelGraph;
 use crate::library::Known;
@@ -200,8 +202,9 @@ pub(crate) struct Walk<'a, R> {
     /// The formers whose fields the walk is reading, each at its parameters.
     formers: Vec<(TypeConId, Vec<Value>)>,
     /// The `match`es whose branches the walk is reading, each as the stuck
-    /// value it is: its scrutinee and the terms its branches close over.
-    matches: Vec<Value>,
+    /// value it is, its scrutinee and the terms its branches close over, with
+    /// the level the walk stood at when it opened them.
+    matches: Vec<(Value, Lvl)>,
     /// How many applications of `type`s were read so far.
     read: u32,
 }
@@ -235,6 +238,28 @@ impl<'a, R: Rules> Walk<'a, R> {
             formers: Vec::new(),
             matches: Vec::new(),
             read: 0,
+        }
+    }
+
+    /// The type of the variable at `level`, of the scope or one the walk
+    /// opened, when the walk has it.
+    ///
+    /// # Cost
+    ///
+    /// Constant: one look in the scope or in the stack of the walk, and a
+    /// clone that shares the value.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::nosize::Parts::leaf`.
+    pub(crate) fn type_at(&self, level: Lvl) -> Option<Value> {
+        let depth = self.outer.depth();
+        match level.0.checked_sub(depth) {
+            None => self.outer.type_of(level),
+            Some(at) => self
+                .inner
+                .get(at as usize)
+                .and_then(|opened| opened.ty.clone()),
         }
     }
 
@@ -362,8 +387,9 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// constructor, each field evaluated with [`eval_at`] and read in turn, a
     /// function type at each binder and its result, a stuck `match` branch by
     /// branch. A `type` met again at the same parameters ends there, and the
-    /// test is [`Walk::is_self`], one [`Walk::same`] per parameter against each
-    /// `type` of that former the walk stands inside. All the applications of
+    /// test is [`Walk::is_self`], against each `type` of that former the walk
+    /// stands inside: one [`Walk::apart`] per parameter, and one
+    /// [`Walk::same`] per parameter where none is apart. All the applications of
     /// `type`s read in one walk are at most [`MAX_FORMERS_READ`], and at most
     /// [`MAX_FORMERS`] are open at once; one more is `TooDeep`. A walk of a
     /// `type` that holds itself at other parameters therefore costs up to that
@@ -439,9 +465,10 @@ impl<'a, R: Rules> Walk<'a, R> {
     }
 
     /// A `match` that does not reduce: each of its branches. Met again on
-    /// all the same terms it is the type being read and adds nothing; on
-    /// other terms it is another type, read again up to the limit, as a
-    /// `type` is (`lang.md` 3.6).
+    /// all the same terms it is the type being read and adds nothing, and so
+    /// does one met again on a piece of what it takes apart; on other terms
+    /// it is another type, read again up to the limit, as a `type` is
+    /// (`lang.md` 3.6).
     fn branches(
         &mut self,
         id: MatchId,
@@ -450,10 +477,10 @@ impl<'a, R: Rules> Walk<'a, R> {
         rec: u32,
     ) -> Result<R::Answer, CoreError> {
         for at in 0..self.matches.len() {
-            let Some(held) = self.matches.get(at).cloned() else {
+            let Some((held, opened)) = self.matches.get(at).cloned() else {
                 break;
             };
-            if self.same(&held, whole, rec)? {
+            if self.same(&held, whole, rec)? || self.on_a_piece(&held, opened, whole, rec)? {
                 return Ok(R::neutral());
             }
         }
@@ -462,7 +489,7 @@ impl<'a, R: Rules> Walk<'a, R> {
         }
         self.read = self.read.saturating_add(1);
         let bodies = branch_bodies(self.cx, self.level(), id, env, rec)?;
-        self.matches.push(whole.clone());
+        self.matches.push((whole.clone(), self.level()));
         for body in bodies {
             let base = self.inner.len();
             for name in &body.under {
@@ -477,6 +504,77 @@ impl<'a, R: Rules> Walk<'a, R> {
         }
         self.matches.pop();
         Ok(R::neutral())
+    }
+
+    /// True when `whole` is the `match` `held` again, taking apart a piece of
+    /// what `held` takes apart: a variable a branch of `held` bound, at or
+    /// above the level `opened` the walk stood at when it opened `held`, with
+    /// the rest of the terms it closes over the same. That is a recursive
+    /// definition called on a piece of its argument, as `AllFull` of the
+    /// prelude calls itself on the tail of its list: what it gives there is
+    /// what it gives on the whole, by induction on the value taken apart, so
+    /// it adds nothing, as a `type` met again at the same parameters does
+    /// (`lang.md` 3.6).
+    ///
+    /// # Cost
+    ///
+    /// One conversion per term the `match` closes over, and one more where
+    /// the two differ.
+    ///
+    /// # Invariants
+    ///
+    /// Answers yes only where `whole` takes apart a variable bound at or above
+    /// `opened`, so a `match` on a value from outside the walk is read again.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::formation::on_a_piece`, a `match` met again on a piece of
+    /// what it takes apart (`lang.md` 3.6).
+    ///
+    /// # Called by
+    ///
+    /// `crate::walk::Walk::branches`.
+    fn on_a_piece(
+        &mut self,
+        held: &Value,
+        opened: Lvl,
+        whole: &Value,
+        rec: u32,
+    ) -> Result<bool, CoreError> {
+        let stuck = |value: &Value| match value {
+            Value::Rigid(Head::Var(lvl), spine) => match spine.as_slice() {
+                [Elim::Match(id, env)] => Some((*lvl, *id, env.clone())),
+                _ => None,
+            },
+            _ => None,
+        };
+        let (Some((outer, id, before)), Some((piece, again, after))) = (stuck(held), stuck(whole))
+        else {
+            return Ok(false);
+        };
+        if id != again || piece.0 < opened.0 || before.len() != after.len() {
+            return Ok(false);
+        }
+        let outer = Value::var(outer);
+        for at in 0..before.len() {
+            let level = Lvl(at);
+            let (Some(one), Some(other)) = (
+                before.at_level(level).cloned(),
+                after.at_level(level).cloned(),
+            ) else {
+                return Ok(false);
+            };
+            if self.same(&one, &other, rec)? {
+                continue;
+            }
+            // Where the two differ, `held` has the whole and `whole` a
+            // variable bound inside the walk of `held`.
+            let inside = matches!(&other, Value::Rigid(Head::Var(lvl), spine) if spine.is_empty() && lvl.0 >= opened.0);
+            if !inside || !self.same(&one, &outer, rec)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// A tuple type: its fields.
@@ -567,9 +665,22 @@ impl<'a, R: Rules> Walk<'a, R> {
             if former != id || held.len() != given.len() {
                 continue;
             }
+            let pairs: Vec<(&Value, &Value)> = held
+                .iter()
+                .zip(given)
+                .enumerate()
+                .filter(|(place, _)| compared.get(*place).copied().unwrap_or(true))
+                .map(|(_, pair)| pair)
+                .collect();
             let mut same = true;
-            for (place, (one, other)) in held.iter().zip(given).enumerate() {
-                if compared.get(place).copied().unwrap_or(true) && !self.same(one, other, rec)? {
+            for (one, other) in &pairs {
+                if self.apart(one, other, rec)? {
+                    same = false;
+                    break;
+                }
+            }
+            for (one, other) in pairs.iter().take_while(|_| same) {
+                if !self.same(one, other, rec)? {
                     same = false;
                     break;
                 }
@@ -579,6 +690,42 @@ impl<'a, R: Rules> Walk<'a, R> {
             }
         }
         Ok(false)
+    }
+
+    /// Whether two values, each forced to its head, are stuck terms that
+    /// conversion tells apart at once: another variable at the head, or
+    /// another number of eliminations after the same one. Conversion of two
+    /// calls first compares their arguments, and each argument the same way
+    /// down to where the two differ, so a chain of calls such as
+    /// `add(add(lo, k), j)` met again one step longer costs it a time that
+    /// grows with the cube of the chain. The forced forms answer at once,
+    /// and every value [`Walk::is_self`] compares is forced once and kept.
+    ///
+    /// # Cost
+    ///
+    /// Two [`force_at_with`], each the cost of the first forcing of its
+    /// value and constant after it, since a glued call keeps what it unfolds
+    /// to. Then a comparison of two heads and two lengths.
+    ///
+    /// # Invariants
+    ///
+    /// Answers yes only where [`Walk::same`] answers no: two forced stuck
+    /// terms are compared by their heads and then their spines, element by
+    /// element, and spines of two lengths are different.
+    ///
+    /// # Called by
+    ///
+    /// [`Walk::is_self`].
+    fn apart(&mut self, one: &Value, other: &Value, rec: u32) -> Result<bool, CoreError> {
+        let one = force_at_with(self.cx, one.clone(), rec, Unfolding::All)?;
+        let other = force_at_with(self.cx, other.clone(), rec, Unfolding::All)?;
+        Ok(match (&one, &other) {
+            (
+                Value::Rigid(Head::Var(left), left_spine),
+                Value::Rigid(Head::Var(right), right_spine),
+            ) => left != right || left_spine.len() != right_spine.len(),
+            _ => false,
+        })
     }
 
     /// A run of fields, each opened for the ones after it. `Some` is the

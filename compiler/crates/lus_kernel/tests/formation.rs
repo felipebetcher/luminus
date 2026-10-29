@@ -166,7 +166,7 @@ fn reached(name: &str, text: &str) -> Result<Vec<u64>, Why> {
 /// or `None` for an atom of 3.1.
 fn reached_or_atoms(name: &str, text: &str) -> Result<Vec<Option<u64>>, Why> {
     probing(name, text, |kernel, cx, ty| {
-        let bounds = depth::reaches(kernel, cx, ty).map_err(|refusal| refusal.why)?;
+        let bounds = depth::reaches(kernel, cx, ty, &[]).map_err(|refusal| refusal.why)?;
         let mut numbers = Vec::new();
         for (_, bound) in bounds {
             let bound = whnf(kernel, &bound).map_err(|refusal| refusal.why)?;

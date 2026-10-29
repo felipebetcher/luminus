@@ -1,0 +1,171 @@
+// An allocator the program declares: malloc underneath, and a right to free
+// of its own, `Mine`, which the record carries as its `Owned` (lang.md 4.7).
+// A Vec on it is another type than a Vec of malloc, by that token.
+//
+// The Vec grows, takes two items, reads them back through two halves of its
+// access and is freed. Its type names the allocator, so every call after
+// `new` finds the key there.
+
+memory = std.memory;
+vec = std.vec;
+(Name) = std.ghost;
+(Host, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Alloc, Heap, Part, Allocator, part_sum, heap, heap_instance) = std.memory;
+
+// The right to free a cell of `kept`. It holds the Alloc that malloc gave,
+// which only the functions below take out.
+State = function (inst: Name) -> tracked Type { Heap };
+Fits = function (T: Type) -> 0 Type { Unit };
+
+Mine = tracked type (inst: Name, T: Type, at: Ref(T), part: Part) {
+    Mine(alloc: Alloc(at, heap, part)),
+};
+
+hand_out = function (T: 1 Type, inst: Name, state: Heap, fits: Unit)
+    -> (state, made: Option((at: Ref(T), access: Access(at, .Uninit), alloc: Mine(inst, at, 1)))) {
+    .Some(value = (at)) = memory.alloc(T = T).made else {
+        .None { (made = .None) }
+    };
+    (made = .Some(value = (at, alloc = .Mine)))
+};
+
+hand_out_array = function (T: 1 Type, inst: Name, state: Heap, count: usize, fits: Unit)
+    -> (
+        state,
+        made: Option((
+            at: Ref(Array(T, nat(count))),
+            access: Access(at, [.Uninit; nat(count)]),
+            alloc: Mine(inst, at, 1),
+        )),
+    ) {
+    .Some(value = (at)) = memory.alloc_array(count, T = T).made else {
+        .None { (made = .None) }
+    };
+    (made = .Some(value = (at, alloc = .Mine)))
+};
+
+resize = function (
+    T: 1 Type,
+    n: Nat,
+    inst: Name,
+    state: Heap,
+    at: Ref(Array(T, n)),
+    cells: 0 Array(T, n),
+    count: usize,
+    spare: Eq(drop(nat(count), cells), [.Uninit; sub(n, nat(count))]),
+    access: Access(at, cells),
+    alloc: Mine(inst, at, 1),
+    fits: Unit,
+) -> (
+    state,
+    made: Result(
+        (
+            to: Ref(Array(T, nat(count))),
+            access: Access(to, append(take(nat(count), cells), [.Uninit; sub(nat(count), n)])),
+            alloc: Mine(inst, to, 1),
+        ),
+        (access: Access(at, cells), alloc: Mine(inst, at, 1)),
+    ),
+) {
+    .Mine = alloc;
+    match memory.resize_array(at, count, cells = cells, spare = spare).made {
+        .Ok(value = (to)) { (made = .Ok(value = (to, alloc = .Mine))) }
+        .Error { (made = .Error(reason = (alloc = .Mine))) }
+    }
+};
+
+take_back = function (T: 1 Type, inst: Name, state: Heap, at: Ref(T), access: Access(at, .Uninit), alloc: Mine(inst, at, 1))
+    -> (state) {
+    .Mine = alloc;
+    memory.free(at);
+};
+
+take_back_array = function (
+    T: 1 Type,
+    n: Nat,
+    inst: Name,
+    state: Heap,
+    at: Ref(Array(T, n)),
+    access: Access(at, [.Uninit; n]),
+    alloc: Mine(inst, at, 1),
+) -> (state) {
+    .Mine = alloc;
+    memory.free_array(at);
+};
+
+split = tracked function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, alloc: Mine(inst, at, part_sum(p, q)))
+    -> (left: Mine(inst, at, p), right: Mine(inst, at, q)) {
+    .Mine(alloc = whole) = alloc;
+    (left = one, right = two) = memory.split_alloc(at, by = heap, p = p, q = q, alloc = whole);
+    (left = .Mine(alloc = one), right = .Mine(alloc = two))
+};
+
+join = tracked function (inst: Name, T: Type, at: Ref(T), p: Part, q: Part, left: Mine(inst, at, p), right: Mine(inst, at, q))
+    -> (alloc: Mine(inst, at, part_sum(p, q))) {
+    .Mine(alloc = one) = left;
+    .Mine(alloc = two) = right;
+    (alloc = both) = memory.join_alloc(at, by = heap, p = p, q = q, left = one, right = two);
+    (alloc = .Mine(alloc = both))
+};
+
+leak = tracked function (inst: Name, T: Type, at: Ref(T), part: Part, alloc: Mine(inst, at, part)) {
+    .Mine(alloc = inner) = alloc;
+    memory.leak(at, by = heap, part = part, alloc = inner);
+};
+
+kept: Allocator = .Allocator(
+    alloc = hand_out,
+    alloc_array = hand_out_array,
+    resize,
+    free = take_back,
+    free_array = take_back_array,
+    Instance = Name,
+    State = State,
+    Owned = Mine,
+    Fits = Fits,
+    split = split,
+    join = join,
+    leak = leak,
+    home = function (here) { heap_instance },
+);
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    open_heap();
+    .Some(value = numbers) = vec.new(cap = 0, T = u64, A = kept).made else {
+        .None {
+            puts(text = "out of memory");
+            close_heap();
+        }
+    };
+    .Yes = vec.grow(vector = numbers.ref).room else {
+        .No {
+            puts(text = "out of memory");
+            vec.free(vector = numbers);
+            close_heap();
+        }
+    };
+    vec.push(vector = numbers.ref, item = 7);
+    .Yes = vec.grow(vector = numbers.ref).room else {
+        .No {
+            puts(text = "out of memory");
+            vec.clear(vector = numbers.ref);
+            vec.free(vector = numbers);
+            close_heap();
+        }
+    };
+    vec.push(vector = numbers.ref, item = 9);
+    // Two readers, each with half of the access. A read below part 1 cuts
+    // the Vec by field, and its right to free, a `Mine`, comes out at half
+    // of its part too (lang.md 4.7).
+    (left = one, right = two) = memory.split_part(at = numbers.ref, p = 1/2, q = 1/2);
+    (got = first, read = one_back) = vec.get(vector = numbers.ref, index = 0, read = one);
+    (got = second, read = two_back) = vec.get(vector = numbers.ref, index = 1, read = two);
+    memory.join_part(at = numbers.ref, left = one_back, right = two_back);
+    match first + second == 16 {
+        .Yes { puts(text = "7 and 9 came back"); }
+        .No { puts(text = "the items are wrong"); }
+    };
+    vec.clear(vector = numbers.ref);
+    vec.free(vector = numbers);
+    close_heap();
+};

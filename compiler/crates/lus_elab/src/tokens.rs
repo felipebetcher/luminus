@@ -1754,7 +1754,22 @@ fn everything(ctx: &mut Ctx, request: &Request) -> Elab<Scan> {
 ///
 /// Every field is read, however deep. A field whose type is the type of a
 /// value above it on the path holds itself, and its fields would have no
-/// end: it is a candidate, and the walk does not go into it.
+/// end: it is a candidate, and the walk does not go into it. Only a declared
+/// `type` can hold itself: a tuple type is what a term computes, and a term
+/// that computes a type ends, so its fields end too. A `Filled` of a closed
+/// array of `n` cells is a tuple `n` deep.
+///
+/// # Cost
+///
+/// One forcing of the type, and for a record one [`crate::path::fields_of`]
+/// and a walk of each field. A declared `type` is compared by conversion with
+/// each value above it on the path that is of the same former; a tuple type
+/// is compared with none, so a chain of tuples `n` deep costs `n` steps and
+/// no conversion.
+///
+/// # Called by
+///
+/// [`fields_of_node`], `crate::tokens::scope::read_under`.
 fn walk(
     ctx: &mut Ctx,
     node: Candidate,
@@ -1781,10 +1796,13 @@ fn walk(
         }
         return Ok(());
     };
-    for one in above.iter() {
-        if crate::call::converts_as_is(ctx, one, &forced)? {
-            out.cut = true;
-            return Ok(());
+    if let Value::TypeCon(former, _) = &forced {
+        for one in above.iter() {
+            let same_former = matches!(one, Value::TypeCon(other, _) if other == former);
+            if same_former && crate::call::converts_as_is(ctx, one, &forced)? {
+                out.cut = true;
+                return Ok(());
+            }
         }
     }
     let Some(fields) = crate::path::fields_of(ctx, &forced, &node.value)? else {
