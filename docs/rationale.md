@@ -135,6 +135,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **No postfix after an expression that ends in `}`.** Branches have no separator, so `match v { .A { x } .B { y } }` would read `{ x }.B` as a path and `{ x } (a, b)` as a call. It is one rule for every such expression, not one per form.
 
+**`async` and `await` are reserved words.** They are the words of Rust, Swift, JavaScript, Python and C#, so a writer who knows one of them reads them at once. Rejected: names of the library for them, which a program could rebind.
+
 **`.ref` and `.deref` are steps, `mut` heads a write, and the grammar has no other form for memory.** An address is a value of a type of the library, and the right to use it is a token (2.10, 4.6). So the grammar needs a way to take an address and a way to follow one, and nothing else. Rejected: the lends `ref` and `mut` as prefixes of an expression, with the types `Ref e` and `Mut e -> U`.
 
 ### 2.2 Definitions
@@ -302,6 +304,18 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A lambda's parameter list is positional, and a call through a value writes the names of its type.** The lambda has its types from context and names its binders as it likes. The call is to a counted callee, whose names are those of the value's type.
 
 **A body belongs to the nearest `function`.** The parser picks without types, and the inner reading is what a closing brace suggests. A block around the result type says the other.
+
+**An async function is a definition whose state the checker derives from its checked body.** The body is checked once, as written, and the state of each stop is read off its scope there, as rustc lays out a coroutine from typed MIR and Kotlin spills from typed bytecode. The step it makes is checked again by the kernel. What the checker cannot lay out is refused, never boxed. Rejected: a state the program writes, as a `loop` does, which repeats what the body already says; a lowering on core terms, which the kernel would check as a hand-built term.
+
+**`await` is postfix, `e.await`.** It has no question of precedence: `f().await.x` reads in the order it runs, where the prefix `await f().x` means `await (f().x)` in JavaScript and Python, and a chain needs no parentheses. It stands where a projection does. Rejected: the prefix `await e`, familiar, for that ambiguity; `await(e)`, which looks like the application of something that is no term of the core.
+
+**A future is awaited in a slot of the parent's cell.** The child's step needs its cell at an address, and a field of a sum has none (2.10), so the parent's frame cannot hold it. One slot for each `.await` on a future, side by side as Zig embeds a callee's frame, gives each child an address and costs no allocation. The child's state stays in its slot, and the parent steps it where it is. Rejected: writing the child's body into the parent's, which changes the type of the parent's step with each child and every driver with it; copying the child's state into the parent's frame at each stop.
+
+**A stop keeps every fact the checker holds of what it keeps.** A stop must not lose what the code after it was checked under: `.Yes = 0 < left` before an `await` and `left - 1` after it check in the body, and must check in the step. A fact has no bytes, so keeping it costs nothing that runs. Rejected: keeping only the facts the program names, which makes the program restate what the checker already knew.
+
+**A loop around an `await` is written again at the top of the branch that resumes.** The resumed turn is the loop's first, and the loop's states start from what the state kept. The turn binds no name a later turn binds again, and its `self` owes the measure as any turn does, proved from the kept facts. Rejected: writing the loop again inside the resumed turn, which binds again names that turn already has; `unbounded` on the loops the step writes, which makes the step, and the `Machine` that names it, a definition that may not end, which no type may mention (2.8).
+
+**A value of the driver's `Later` is not kept in the program.** Its layout is the driver's, and the body names no driver. A state keeps one only erased, behind the driver's `hold`. Rejected: a state over a fixed `Later`, since the body names no driver.
 
 ### 2.6 `match`
 
@@ -1487,6 +1501,14 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A view is data, and the order of views is proved.** `View`, `none`, `join`, `ViewLe` and `Write` were declared, and `le_refl` and `le_trans` assumed. A view is the finite map of the model from a location to the time of the last write seen there, so it is defined as that: a list of stamps, the later time of a location counting, with `join` the append. The order is pointwise `Le`, and its two laws follow from those of `Le`. `ViewLe` is a type of its own over that order and not a definition, because a call that is given one finds the two views by unification, and a definition is not inverted. `Write` is a stamp and a view, and `view` its projection. What a thread has seen, `In`, `At` and the rest, stays declared: it is the machine. Rejected: a list sorted by location, whose order no type enforces, and which buys nothing the maximum at a location does not give; the views as the model's `gmap`, which the language does not have.
 
+### 4.11 Async functions and drivers
+
+**A `Machine` is a record over the driver's `Later` and the arguments.** A request names `Later`, so a state may, and the type of the result is fixed at the start, so every state is over the arguments the task started with. It holds types, so it is a key, and a program generic in it takes `F: const Machine`. Rejected: a state over a fixed `Later`.
+
+**The driver gives a step `hold`.** A step generic in `Later` cannot capture a value of it: what a lambda captures must hold objective facts, and nothing says so of a variable (3.8). The driver knows its `Later` and writes the lambda once, erased. Rejected: an `Objective(Later(kept))` premise, which is false for `inline`'s `Kept`, since a leaf holds an `Access`.
+
+**`Pending` is a token with no bytes.** A future that nothing awaits ran nothing, and a program that drops one has lost work it meant to do: the usage of a token says so, with no rule of its own. Rejected: a lint for an unused future, which a model reads as a warning to skip.
+
 ## 5. Compilation
 
 **Erasure is sound by two known arguments, and both rest on the externs.** A function over an erased argument is constant in it, the non-interference theorem of Theocharis and Brady, which covers rules 1 to 4 of 1.3. Rule 5 is the singleton elimination of Coq's extraction: the one constructor that fits is the only value there can be, so the `match` has nothing to look at, and with none the code is unreachable. Both need the erased context to be consistent, so the types of the externs have to be true of the machine, all together (2.2).
@@ -1646,6 +1668,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 **A message says what to write.** "Missing `cap = ...`", "`T` is erased; write it after `cap`", "write `.None`". A type is printed as it is written, implicit arguments left out, and when the two sides of a mismatch would print the same, the first argument that differs is printed by name on both; Lean, Rocq and GHC need a global switch for that, and here by-name is how an implicit is written. A missing branch is printed, as Zig and Rust print a witness. Rejected: a global switch for printing implicit arguments, as Lean, Rocq and GHC have.
 
 **An error of the search says where the token went.** A token that is missing was in scope before, and the repair is at the statement that took it: "`read_b` went to `spawn` at line 12, and comes back at the `join`".
+
+**Two codes for the async lowering.** An `await` that no state of the machine can stand at (LUS2043) and what a stop cannot keep (LUS2044) have their own repairs: move the `await` to a statement, or take apart or erase what crosses it. Rejected: reusing "a statement that is not allowed here" and "cannot infer", which point the writer at the wrong repair.
 
 **A library that lacks a name a form stands for is LUS1004.** An operator, `.ref`, a write through an index, a list literal and the cast of a token found by a proof of its argument are each sugar for a name of `std/`: the form is the language, and the name is what the run has to declare. A run whose library lacks it is not missing a feature of the compiler; it is missing a name, and the repair is in the library, so the error is the one of a name not in scope, with a note that says which form asked for it. Rejected: LUS9001, which says the compiler does not build the form yet and so points the writer at the wrong thing; a code of its own, which would say no more than LUS1004 with its note.
 

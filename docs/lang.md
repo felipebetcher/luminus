@@ -567,7 +567,7 @@ expr    ::= prefix* operand | expr op expr
 prefix  ::= mark | const                              in this order, each at most once
 mark    ::= 0 | 1 | tracked | *
 operand ::= primary postfix*                          no postfix after a primary that ends in }
-postfix ::= ( arg, ... ) | step | . ref
+postfix ::= ( arg, ... ) | step | . ref | . await
 step    ::= . name | . deref | [ expr ]
 primary ::= Type | self | Self | name | number | string | _ | . Ctor
           | ( binder, ... )                           a tuple type
@@ -576,6 +576,7 @@ primary ::= Type | self | Self | name | number | string | _ | . Ctor
           | block
           | [mark] type [name] [ ( binder, ... ) ] { ctor, ... }
           | [mark] function [name] ( binder, ... ) [ -> result ] [ block ]
+          | async function ( binder, ... ) -> expr block    a definition only
           | function ( field, ... ) block             a lambda
           | match expr { branch* }
           | loop [name] ( state, ... ) [unbounded] block
@@ -727,9 +728,9 @@ it is ASCII. White space only separates tokens.
   a name is not a type by its first letter. `_` by itself is the hole.
 - The reserved words are `Type`, `type`, `function`, `match`, `as`, `else`,
   `loop`, `unbounded`, `pub`, `extern`, `self`, `Self`, `const`, `tracked`,
-  `ref`, `mut` and `deref`. None of them can be a name, a field included.
-  `ref` and `deref` stand after a dot only, and `mut` at the head of a write
-  only. `tuple`, `return`, `decreases`, `import` and `axiom` are names, and
+  `ref`, `mut`, `deref`, `async` and `await`. None of them can be a name, a
+  field included. `ref`, `deref` and `await` stand after a dot only, `async`
+  before `function` only, and `mut` at the head of a write only. `tuple`, `return`, `decreases`, `import` and `axiom` are names, and
   `Ref` is a name of the library.
 - A number is decimal digits: no separator, no other base. `-` right before
   the digits, with no white space between them, where an operand starts, is
@@ -1734,6 +1735,52 @@ on itself is written with a declared type.
 forward declaration, has to end: structurally on a parameter or a written
 `fuel`, or by a measure the checker finds (sections 2.8 and 2.14). A tracked
 function ends, whatever it calls (section 2.8).
+
+**Async functions.** `name = async function (binders) -> T { body }` is a
+definition of the top level, and nothing else is: `async` stands before the
+`function` of such a definition only (LUS0005). Its value is a `Machine` of
+`driver.lus` (section 4.11), a key: the checker makes the states of the body,
+what it waits on in each, the cell it runs in, and its step. `T` may name
+the parameters: it is read at the arguments the task started with.
+
+- **A call.** `name(args)` runs nothing. It evaluates the arguments, finds
+  the tokens as any call does, and gives a `Future(name, args)`, which holds
+  the arguments and a `Pending(name)`. `Pending` is a token with no bytes, so
+  a future left on the floor is LUS4001: `.await` it or give it to a driver.
+  Taken apart, `.Pending = p;` ends it.
+- **`e.await`.** On a request, `e` of type `Request(Later)` of `driver.lus`,
+  it is the reply, of type `Reply(e)`: the body stops there until the driver
+  answers. A request a call builds is read through the equation the call
+  gives with it, `(want, same: Eq(want, ...))`, so the reply names what was
+  asked (section 2.6). On a future, `e` is a call of an async function
+  written there, `child(args).await`, and it is the child's result: the
+  child runs in a slot of this task's cell, and this task waits on what the
+  child waits on.
+- **Where it stands.** An `await` stands in the body of an async function,
+  as the value of a statement, at the end of a block, or in a branch of a
+  `match` or the body of a `loop` that is one. In a lambda, in the start
+  value of a loop's state, inside an expression, or outside an async body,
+  it is LUS2043: no state of the machine stands there.
+- **What a stop keeps.** The state after an `await` keeps what the code
+  after it reads by name, the tokens nothing used yet, and what the request
+  names. It keeps, erased, every fact the checker holds of what it keeps:
+  each hypothesis whose type is a fact of numbers (section 3.1) that names
+  only kept values, and the definition of each kept local bound to a value,
+  as an equation. A stop decides each fact again where it stands (section
+  3.1, "When"), and the code after it reads them as hypotheses. What the
+  driver gives a step, its `Host`, its `Mask`, its `Block` and the thread,
+  is found again after the stop and never kept.
+- **What a stop cannot keep.** A value of the driver's `Later` in the
+  program: its layout is the driver's, so a state holds one only erased,
+  behind the driver's `hold` (section 4.11). A token in a field of a record:
+  take the record apart before the `await`. A type that names what the
+  driver gives. Each is LUS2044.
+- **A loop.** A `loop` whose body holds an `await` is a loop of the step
+  where the code enters it. Where a stop inside it resumes, the step writes
+  it again before anything else, with the resumed turn as its first turn:
+  its states start from what the state kept, and that turn's `self` owes
+  the loop's measure as any turn does, proved from the kept facts (section
+  2.14).
 
 ### 2.6 `match`
 
@@ -9652,6 +9699,52 @@ it writes.
 A read whose order does not acquire never passes a later store: section 5
 says what the compiler puts after it.
 
+### 4.11 Async functions and drivers
+
+`driver.lus` declares what the checker makes of an async function (section
+2.5) and what a driver runs.
+
+**`Machine`.** The value of an async function is a record of `Machine`:
+
+- `Args`, its parameters as one type, what a future holds;
+- `State(Later, args)`, its states, over the driver's `Later` and the
+  arguments it started with;
+- `Needs`, what it asks of the driver beside what every step gets;
+- `Output(args)`, the type of its result, the same at every state;
+- `Cell(Later, args, first)`, the `TaskCell` it runs in;
+- `Children(Later, args)`, the record of the slots of the children it
+  awaits, one `Slot` for each `.await` on a future, and `Kids(Later, args,
+  at, state)`, the tokens it holds of them in each state;
+- `Asks(Later, args, state)`, what it waits on in each state;
+- `start(Later, args)`, its first state;
+- `step`, a function of the type `StepOf` over the driver's `Block` and
+  `Later`, and `hold`.
+
+`Later` ranges over `function (kept: 0 Leaf) -> 1 Type`: what a driver
+keeps of a request is in the program, never a fact. A `Machine` holds types,
+so it is a key or nothing (section 2.15): a program generic in the machine
+takes `F: const Machine`, and `driver.step_machine` steps one in a slot.
+
+**`hold`.** A step generic in `Later` cannot capture a value of it (section
+3.8). The driver gives it `hold`, a function that keeps a value of its
+`Later` erased behind a function of `Unit`, with the equation that it gives
+the value back. `inline`'s is `function (kept, rest = rest) { (function (u)
+{ rest }, .Refl) }`.
+
+**`Future` and `Pending`.** `Pending(F)` is a token with no bytes. `Future(F,
+first)` holds the arguments, the `Pending`, and the equation that the
+arguments are `first`. A call of an async function builds one (section 2.5).
+
+**Slots.** `TaskCell(T, first, C)` has a field `children` of type `C`, which
+is `NoChildren` where the task awaits no future. A `Slot(F, Later, args,
+first)` holds a child's cell at the arguments and first state it started
+with, both erased, so one cell of `Slot(F = F, Later = Later)` holds a child
+at any arguments. Where the parent first reaches an `.await` on a future, it
+takes the empty slot at the child's first state, writes the state and the
+bell, and steps the child at once. On `.Wait` it waits on the child's request;
+on `.Done` it moves the result out, empties the slot, and goes on. The
+child's state stays in its slot.
+
 ## 5. Compilation
 
 What is left in the program is what is of class `*` or `1` at the instance.
@@ -10226,6 +10319,7 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and whose constructor each function writes; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
+| `driver.lus` | the requests a task makes and their replies, `Leaf`, `Answer`, `Request`, `Reply`, `Wake`, `Step`; the cell of a task, `TaskCell`, `NoChildren`, `CellAfter`, `StepOf`; `Machine`, `Future`, `Pending`, `Slot`, `step_child`, `start_machine`, `step_machine` (section 4.11); `Driver`, with `Instance`, `Handle`, `Task`, `open`, `close`, `share`, `merge`, `run`, `spawn`, `reap` |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
@@ -10514,6 +10608,8 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2040 | a write to a top-level definition | The name: "`limit` is a top-level definition, and nothing writes it: bind a local, `limit_now = limit;`" (section 2.7). |
 | LUS2041 | a mention of `main` | Where `main` is named: a call of it, `self` inside it, or its name as a value or in a type. Nothing names `main` but its definition (section 4.2). |
 | LUS2042 | a `match` on an `Exited` | The scrutinee: "an `Exited` is never taken apart: give it back, in the result of the function, up to `main`" (section 4.2). |
+| LUS2043 | an `await` where no async body stops | Where the `await` stands: "an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one" (section 2.5). |
+| LUS2044 | what lives across an `await` cannot be kept | What it is and why: a value of the driver's `Later`, a token in a field of a record, a type that names what the driver gives (section 2.5). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lex` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |

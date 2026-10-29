@@ -1,14 +1,14 @@
-error[LUS0005]: a statement that is not allowed here: an `await` stands in the body of an async function: here no machine stops
+error[LUS2043]: an `await` where no async body stops: an `await` stands in the body of an async function: here no machine stops
   --> compiler/tests/check/fail/an_await_where_no_state_stands/main.lus:13:45
    |
-13 |     .One(answer = .Sleep(result = slept)) = .One(leaf = .Sleep(duration = short)).await;   //~ ERROR LUS0005
+13 |     .One(answer = .Sleep(result = slept)) = .One(leaf = .Sleep(duration = short)).await;   //~ ERROR LUS2043
    |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = place: an `await` stands in the body of an async function: here no machine stops
 
-error[LUS0005]: a statement that is not allowed here: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+error[LUS2043]: an `await` where no async body stops: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
   --> compiler/tests/check/fail/an_await_where_no_state_stands/main.lus:18:19
    |
-18 |     loop (asked = .One(leaf = .Sleep(duration = short)).await) {   //~ ERROR LUS0005
+18 |     loop (asked = .One(leaf = .Sleep(duration = short)).await) {   //~ ERROR LUS2043
    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = place: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
 not checked: case.main.in_a_start_value#Args (mentions in_a_start_value#plain)

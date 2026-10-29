@@ -10,12 +10,12 @@
 short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
 
 outside = function () -> u64 {
-    .One(answer = .Sleep(result = slept)) = .One(leaf = .Sleep(duration = short)).await;   //~ ERROR LUS0005
+    .One(answer = .Sleep(result = slept)) = .One(leaf = .Sleep(duration = short)).await;   //~ ERROR LUS2043
     1
 };
 
 in_a_start_value = async function () -> u64 {
-    loop (asked = .One(leaf = .Sleep(duration = short)).await) {   //~ ERROR LUS0005
+    loop (asked = .One(leaf = .Sleep(duration = short)).await) {   //~ ERROR LUS2043
         1
     }
 };

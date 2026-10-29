@@ -333,7 +333,7 @@ pub fn await_here(ctx: &mut Ctx, expr: ExprId, request: ExprId) -> Elab<(TermId,
         })
     });
     let Some((key, at)) = found else {
-        return Err(not_here(
+        return Err(no_stop(
             ctx,
             ctx.expr_loc(expr),
             "an `await` stands in the body of an async function: here no machine stops",
@@ -579,7 +579,8 @@ fn given(ctx: &Ctx, ty: &Value, block: Option<Lvl>) -> Elab<bool> {
 
 // ---- errors ------------------------------------------------------------------
 
-/// LUS0005 for an async form where it does not stand.
+/// LUS0005 for an `async` that stands before no definition of the top
+/// level, or a limit of the machine.
 fn not_here(ctx: &Ctx, loc: lus_diag::span::Loc, why: &str) -> ElabError {
     let _ = ctx;
     ElabError::of(
@@ -588,9 +589,26 @@ fn not_here(ctx: &Ctx, loc: lus_diag::span::Loc, why: &str) -> ElabError {
     )
 }
 
-/// LUS2002 for what lives across an `await` and cannot be kept in a state.
+/// LUS2043 for an `await` where no machine stops (`lang.md` 2.5).
+fn no_stop(ctx: &Ctx, loc: lus_diag::span::Loc, why: &str) -> ElabError {
+    let _ = ctx;
+    ElabError::of(
+        Diagnostic::new(codes::AWAIT_WHERE_NO_STATE_STANDS, loc, why.to_string())
+            .with_data("place", Data::str(why)),
+    )
+}
+
+/// LUS2044 for what lives across an `await` and cannot be kept in a state
+/// (`lang.md` 2.5).
 fn not_kept(ctx: &Ctx, at: ExprId, why: String) -> ElabError {
-    ElabError::cannot_infer(ctx.expr_loc(at), &why)
+    ElabError::of(
+        Diagnostic::new(
+            codes::NOT_KEPT_ACROSS_AN_AWAIT,
+            ctx.expr_loc(at),
+            why.clone(),
+        )
+        .with_data("reason", Data::str(&why)),
+    )
 }
 
 /// A place no program reaches.
@@ -1714,9 +1732,9 @@ fn perform_type(tree: &mut Gen) -> ExprId {
     tree.function(&params, Some(result), None)
 }
 
-/// LUS0005 for an `await` where no state of the machine can stand.
+/// LUS2043 for an `await` where no state of the machine can stand.
 fn misplaced(ctx: &Ctx, at: ExprId) -> ElabError {
-    not_here(
+    no_stop(
         ctx,
         ctx.expr_loc(at),
         "an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand",
