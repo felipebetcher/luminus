@@ -810,7 +810,6 @@ pub collect = tracked function (
     (task = t, access = a)
 };
 
-
 // ---- The stop of a spawned task ----------------------------------------------
 // A stop is a level, a bit of the end word: the one that holds the task sets
 // it, and the task's driver reads it before each request of the task that is
@@ -1293,7 +1292,7 @@ pub Op = type {
     // The stop of every live member of a group: `live` is the mask of its
     // seats, `seats` the address of seat 0 and `stride` the size of a seat,
     // so a driver finds each member's header by its address, its key.
-    pub CancelAll(group: Ref(GroupHead), live: u64, seats: u64, stride: u64),
+    pub CancelAll(group: Ref(GroupHead)),
 };
 
 // What a task waits on: one operation, with its bound.
@@ -1442,8 +1441,7 @@ pub Reply = type (want: Request) {
     ): Self(.Request(op = .Cancel(place, key, Done = Done, head = head, here = here, held = given), bound)),
     pub JoinNext(group: 0 Ref(GroupHead), bound: 0 Bound, result: Result(Unit, Stopped))
         : Self(.Request(op = .JoinNext(group), bound)),
-    pub CancelAll(group: 0 Ref(GroupHead), live: 0 u64, seats: 0 u64, stride: 0 u64, bound: 0 Bound)
-        : Self(.Request(op = .CancelAll(group, live, seats, stride), bound)),
+    pub CancelAll(group: 0 Ref(GroupHead), bound: 0 Bound): Self(.Request(op = .CancelAll(group), bound)),
 };
 
 // A request a function builds is the function's result, a new value that
@@ -1708,7 +1706,6 @@ pub Future = 1 type (F: Machine, first: 0 F.Args) {
 
 // ---- Spawned tasks ---------------------------------------------------------
 
-
 // The cell a program allocates to spawn a task, or to run one with
 // `block_on`. Its layout names no driver: a body that spawns prepares the
 // child's cell, and names none (lang.md 4.11). `mail` is where a driver that
@@ -1899,7 +1896,6 @@ slept_at = tracked function (
 ) -> (held: Asleep(at, s, wake, thread)) {
     .Refl = is;
 };
-
 
 // ---- Performing a request with the thread's Blocking --------------------
 // What `inline` does with every request, and what a spawned task's `run`
@@ -2338,7 +2334,6 @@ pub perform = function (
         .CancelAll { .Ok(value = (reply = .CancelAll, stopper = looked)) }
     }
 };
-
 
 // Runs a task from the state in its frame to its end, on this thread: each
 // step in turn, and each request it hands up performed at once. Every step
@@ -2811,7 +2806,6 @@ seal = function (
     );
     (n)
 };
-
 
 // Prepares a task in an empty cell: takes the future apart, writes the first
 // state, makes the promise of its end over the header's `waiter` word, gives
@@ -3526,7 +3520,6 @@ pub empty_free = function (A: Type, n: Nat) -> AllFree(empty_seats(n, A = A)) {
     }
 };
 
-
 pub GroupCell = type (F: Machine, n: Nat) {
     pub GroupCell(head: GroupHead, seats: Array(TaskCell(F = F), n)),
 };
@@ -3724,12 +3717,10 @@ total_free = function (A: Type, k: Part, l: List(Option(Member(A))), empty: AllF
 
 
 
-
 // The content of the invariant: the two cells, at any state.
 pub GroupWords = function (head: Ref(GroupHead), eid: Name, wid: Name) -> tracked Type {
     (e: 0 u64, ended: SeqCell(head.ended.ref, eid, e), w: 0 u64, waiter: SeqCell(head.waiter.ref, wid, w))
 };
-
 
 pub words_level: Nat = 1;
 
@@ -3915,7 +3906,6 @@ pub Without = tracked type (
         rest: Self(head, ids, memory.at_offset(at, 1, count = sub(k, 1)), r, t, F = F, n = sub(k, 1)),
     ): Self(head, ids, at, .Cons(m, r), .Succ(t), F = F, n = k),
 };
-
 
 // A seat's tokens at an address equal to it.
 seat_moved = tracked function (
@@ -4271,7 +4261,6 @@ right_at = tracked function (
     .Refl = same;
     (words = words, right = right)
 };
-
 
 // The group's part of a member's end: the seat's bit set in `ended` with one
 // `fetch_or`, and `waiter` read. The group is the address in the run word.
@@ -5031,7 +5020,6 @@ pub Placing = tracked type (
     ),
 };
 
-
 // Takes the lowest free seat and prepares the future there, half of what the
 // group keeps going with the member; or gives the future and the group back
 // where every seat holds a task. A free seat is the lowest bit clear in
@@ -5409,6 +5397,44 @@ pub Joining = tracked type (
     ),
 };
 
+// What a group holds while the promise of seat `s` is out as a task: the
+// group with that seat taken out.
+pub Away = tracked type (
+    F: Machine,
+    n: Nat,
+    at: Ref(GroupCell(F, n)),
+    members: List(Option(F.Args)),
+    s: u64,
+    cell: Ref(TaskCell(F = F)),
+    ids: GroupIds,
+    m: Member(F.Args),
+) {
+    Away(
+        shell: Shell(at, .Uninit),
+        hshell: Shell(at.head.ref, .Uninit),
+        mask: 0 u64,
+        live: Access(at.head.live.ref, .Init(mask)),
+        first: 0 u32,
+        start: Access(at.head.start.ref, .Init(first)),
+        c: 0 u32,
+        count: Access(at.head.count.ref, .Init(c)),
+        counted: Eq(nat(c), n),
+        small: Le(n, 64),
+        words: WordsFact(at.head.ref, ids),
+        kept: Part,
+        right: Right(at.head.ref, ids, kept),
+        slots: 0 List(Option(Member(F.Args))),
+        named: Eq(args_of(slots), members),
+        long: Eq(length(slots), n),
+        masked: Eq(nat(mask), lmask(slots)),
+        sum: Eq(total(kept, slots), 1),
+        inside: Lt(nat(s), length(slots)),
+        is: Eq(seat_at(slots, nat(s)), .Some(value = m)),
+        at_seat: Eq(cell, memory.at_cell(at.seats.ref, nat(s))),
+        rest: Without(at.head.ref, ids, at.seats.ref, slots, nat(s), F = F, n = n),
+    ),
+};
+
 // What `next` gives.
 pub Next = type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), members: List(Option(F.Args))) {
     // Seat `s` ended: its result, at the arguments it held, and the rest of
@@ -5426,6 +5452,18 @@ pub Next = type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), members: List(Opt
     pub Drained(group: Group(at, members), empty: AllFree(members)),
     // No live member has ended yet.
     pub NotYet(group: Group(at, members)),
+    // Seat `s` ended on a thread of its own, which the driver joins: the
+    // promise of its end, taken out of the group as a task. The program
+    // joins it, `driver.join(task, bound = driver.forever)`, and gives the
+    // promise back with `rejoined`; `next` then answers the seat.
+    pub Threaded(
+        s: u64,
+        cell: Ref(TaskCell(F = F)),
+        ids: GroupIds,
+        m: 0 Member(F.Args),
+        task: Child(member_done(m.args, cell, at.head.ref, ids, m.part, m.capturable, F = F), cell.header.ref),
+        away: Away(at, members, s, cell, ids, m, F = F, n = n),
+    ),
 };
 
 // A one of an `&` of two words is a one of each.
@@ -5468,6 +5506,41 @@ seats_at = tracked function (
 moved_any = tracked function (T: Type, a: Ref(T), b: Ref(T), same: Eq(a, b), content: Content(T), access: Access(a, content)) -> (access: Access(b, content)) {
     .Refl = same;
     (access)
+};
+
+// Puts the promise of seat `s` back in its seat, once the program joined it:
+// the group as it was. Nothing runs.
+pub rejoined = function (
+    F: Machine,
+    n: Nat,
+    at: 0 Ref(GroupCell(F, n)),
+    members: 0 List(Option(F.Args)),
+    s: 0 u64,
+    cell: 0 Ref(TaskCell(F = F)),
+    ids: GroupIds,
+    m: 0 Member(F.Args),
+    away: Away(at, members, s, cell, ids, m, F = F, n = n),
+    held: Promised(member_done(m.args, cell, at.head.ref, ids, m.part, m.capturable, F = F), cell.header.ref),
+) -> (group: Group(at, members)) {
+    .Away(
+        words = words,
+        kept = kept,
+        right = right,
+        slots = l,
+        named = named,
+        long = long,
+        masked = masked,
+        sum = sum,
+        inside = inside,
+        is = is,
+        at_seat = at_seat,
+        rest = others,
+    ) = away;
+    (seat = still) = seat_back(F, head = at.head.ref, ids = ids, cell = cell, m = seat_at(l, nat(s)), held = m, is = is, seat = held);
+    (seat = home) = seat_moved(F, head = at.head.ref, ids = ids, from = cell, to = memory.at_cell(at.seats.ref, nat(s)), m = seat_at(l, nat(s)), same = at_seat, seat = still);
+    (seats = put) = put_seat(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, l = l, s = nat(s), x = seat_at(l, nat(s)), inside = inside, rest = others, seat = home);
+    (seats = again) = seats_at(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, from = reseat(l, nat(s), seat_at(l, nat(s))), to = l, same = reseat_same(nat(s), l = l), seats = put);
+    (group = .Group(ids = ids, words = words, kept = kept, right = right, slots = l, named = named, long = long, masked = masked, sum = sum, seats = again))
 };
 
 // A member that did not end goes back to its seat, and the group to the
@@ -5701,7 +5774,10 @@ pub next = function (
                             (next = waiting)
                         }
                     };
-                    // A member that runs on a thread of its own is the driver's to join.
+                    // A member that runs on a thread of its own is the driver's to
+                    // join: its promise goes to the program as a task, which
+                    // the driver's `.Join` takes. A group keeps no key of a
+                    // seat; the join of a thread needs none.
                     link_word = cell.header.ref;
                     lane = bytes.value_at(raw = bytes.bytes_of(at = link_word.link.ref), T = Lane);
                     (got = handle, same = lane_was) = memory.move_out(at = lane);
@@ -5709,29 +5785,34 @@ pub next = function (
                         .Some(value = thread_made) {
                             mut lane.deref = .Some(value = thread_made);
                             .Refl = inited(lane_was);
-                            (next = waiting) = unjoined(
-                                F,
-                                at,
-                                s,
-                                members = members,
-                                ids = ids,
-                                words = shared,
-                                kept = kept,
-                                right = (stake = whole_seen, ended = seen_back, waiter = seen_waiter),
-                                l = l,
-                                named = named,
-                                long = long,
-                                masked = masked,
-                                sum = sum,
-                                inside = inside,
-                                m = m,
-                                is = is,
-                                cell = cell,
-                                at_seat = at_seat,
-                                rest = others,
-                                promised = .Promised(lane = old_lane, flagged = flags_word, waiter = waits_after),
-                            );
-                            (next = waiting)
+                            (
+                                next = .Threaded(
+                                    s,
+                                    cell,
+                                    task = .Child(
+                                        place = cell.header.ref,
+                                        key = 0,
+                                        here = .Refl,
+                                        held = .Promised(lane = old_lane, flagged = flags_word, waiter = waits_after),
+                                    ),
+                                    ids = ids,
+                                    m = m,
+                                    away = .Away(
+                                        words = shared,
+                                        kept = kept,
+                                        right = (stake = whole_seen, ended = seen_back, waiter = seen_waiter),
+                                        slots = l,
+                                        named = named,
+                                        long = long,
+                                        masked = masked,
+                                        sum = sum,
+                                        inside = inside,
+                                        is = is,
+                                        at_seat = at_seat,
+                                        rest = others,
+                                    ),
+                                ),
+                            )
                         }
                     };
                     mut lane.deref = .None;
@@ -5906,52 +5987,104 @@ pub join_next = function (head: Ref(GroupHead), bound: Bound)
     (want = .Request(op = .JoinNext(group = head), bound), same = .Refl)
 };
 
-// Stops every live member of the group: a `.CancelAll` request. Each
-// member's request in flight, or its next one, ends `.Cancelled` unless it is
-// shielded, and the members unwind by their own code and end; `next` then
-// answers each (lang.md 4.11).
-pub cancel_all = function (
+// Stops every live member of the group: the stop bit set in each live
+// seat's end word, through the Waiter the group holds (`halt`). Each member's
+// request in flight, or its next one, ends `.Cancelled` unless it is
+// shielded; the members unwind by their own code and end, and `next` then
+// answers each (lang.md 4.11). It visits the live seats only, each by a
+// `ctz` of `live` above the last one stopped. A member that ended is left as
+// it is. `cancel_all` then tells the driver, which wakes what a member waits
+// on.
+pub stop_all = function (
     F: const Machine,
     n: const Nat,
     at: Ref(GroupCell(F, n)),
     members: 0 List(Option(F.Args)),
     group: Group(at, members),
-) -> (
-    group: Group(at, members),
-    live: u64,
-    seats: u64,
-    stride: u64,
-    want: Request,
-    same: Eq(want, .Request(op = .CancelAll(group = at.head.ref, live, seats, stride), bound = no_bound)),
-) {
-    .Group(
-        mask = word,
-        first = from,
-        c = c,
-        counted = counted,
-        small = small,
-        ids = ids,
-        words = shared,
-        kept = kept,
-        right = keep,
-        slots = l,
-        named = named,
-        long = long,
-        masked = masked,
-        sum = sum,
-        seats = all,
-    ) = group;
-    current = at.head.live;
-    (n = size_of_seat) = memory.size_word(T = TaskCell(F = F));
-    base = memory.address(at = at.seats.ref);
-    (
-        live = current,
-        seats = base,
-        stride = size_of_seat,
-        want = .Request(op = .CancelAll(group = at.head.ref, live = current, seats = base, stride = size_of_seat), bound = no_bound),
-        group = .Group(ids = ids, words = shared, kept = kept, right = keep, slots = l, named = named, long = long, masked = masked, sum = sum, seats = all),
-        same = .Refl,
-    )
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (root: Mask(thread, .Top), group: Group(at, members)) {
+    loop (from: u64 = 0, group: Group(at, members) = group, root: Mask(thread, .Top)) unbounded {
+        .Yes = from < 64 else { .No { (group) } };
+        .Group(
+            mask = word,
+            first = turn,
+            c = c,
+            counted = counted,
+            small = small,
+            ids = ids,
+            words = shared,
+            kept = kept,
+            right = right,
+            slots = l,
+            named = named,
+            long = long,
+            masked = masked,
+            sum = sum,
+            seats = seats,
+        ) = group;
+        (got = current, same = was) = memory.read(at = at.head.live.ref);
+        cur_is: Eq(word, current) = inited(was);
+        mask_now: Eq(nat(current), lmask(l)) = trans(cong(function (x) { nat(x) }, sym(cur_is)), masked);
+        (diff = above) = sub_wrap(a = 0, b = 1 << from);
+        (result = pick, same = pick_is) = and(a = current, b = above);
+        match pick == 0 {
+            .Yes {
+                (group = .Group(ids = ids, words = shared, kept = kept, right = right, slots = l, named = named, long = long, masked = masked, sum = sum, seats = seats))
+            }
+            .No {
+                (count = s, same = lowest) = ctz(a = pick);
+                below: Lt(nat(s), 64) = trailing_zeros_below(63, nat(pick), _, _);
+                at_lowest: Eq(nat(s), trailing_zeros(64, nat(pick))) = _;
+                one = trans(cong(function (k) { bit_at(nat(pick), k) }, at_lowest), ctz_bit(64, nat(pick), _));
+                (in_live, also_above) = and_word_one(pick, current, above, nat(s), below, pick_is, one);
+                live_bit: Eq(taken_at(l, nat(s)), 1) = trans(sym(lmask_bit(l, nat(s))), trans(sym(cong(function (x) { bit_at(x, nat(s)) }, mask_now)), in_live));
+                (inside, held) = taken_inside(l, nat(s), live_bit);
+                (value = m, is = is) = occupant(held);
+                (seat = here, rest = others) = take_seat(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, l = l, s = nat(s), seats = seats);
+                (cell, same = at_seat) = memory.index(at = at.seats.ref, i = s);
+                (seat = moved_here) = seat_moved(
+                    F,
+                    head = at.head.ref,
+                    ids = ids,
+                    from = memory.at_cell(at.seats.ref, nat(s)),
+                    to = cell,
+                    m = seat_at(l, nat(s)),
+                    same = sym(at_seat),
+                    seat = here,
+                );
+                (seat = promised) = seat_held(F, head = at.head.ref, ids = ids, cell = cell, m = seat_at(l, nat(s)), held = m, is = is, seat = moved_here);
+                .Promised(lane = lane, link = laid, flagged = flags_word, waiter = waits) = promised;
+                (waiter = stopped) = halt(word = cell.header.waiter.ref, waiter = waits);
+                (seat = still) = seat_back(
+                    F,
+                    head = at.head.ref,
+                    ids = ids,
+                    cell = cell,
+                    m = seat_at(l, nat(s)),
+                    held = m,
+                    is = is,
+                    seat = .Promised(lane = lane, link = laid, flagged = flags_word, waiter = stopped),
+                );
+                (seat = home) = seat_moved(F, head = at.head.ref, ids = ids, from = cell, to = memory.at_cell(at.seats.ref, nat(s)), m = seat_at(l, nat(s)), same = at_seat, seat = still);
+                (seats = put) = put_seat(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, l = l, s = nat(s), x = seat_at(l, nat(s)), inside = inside, rest = others, seat = home);
+                (seats = again) = seats_at(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, from = reseat(l, nat(s), seat_at(l, nat(s))), to = l, same = reseat_same(nat(s), l = l), seats = put);
+                self(
+                    from = s + 1,
+                    group = .Group(ids = ids, words = shared, kept = kept, right = right, slots = l, named = named, long = long, masked = masked, sum = sum, seats = again),
+                )
+            }
+        }
+    }
+};
+
+// Tells the driver that the group's members were stopped: a `.CancelAll`
+// request, which a driver with requests parked answers by waking those of
+// the stopped members. On a driver that parks nothing it is answered at
+// once.
+pub cancel_all = function (head: Ref(GroupHead))
+    -> (want: Request, same: Eq(want, .Request(op = .CancelAll(group = head), bound = no_bound))) {
+    (want = .Request(op = .CancelAll(group = head), bound = no_bound), same = .Refl)
 };
 
 // ---- The record ------------------------------------------------------------
