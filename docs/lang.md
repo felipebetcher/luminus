@@ -441,7 +441,7 @@ position that runs or is tracked is reported at the mention (LUS4002).
    type of no size, and a type of several constructors whose indices leave
    one at each instance (section 3.3), whose bytes tell no constructor
    (section 5). A type of several constructors of which every one but one
-   is never built, as `Result((host: Host), Exited)`, has nothing to tell
+   is never built, as `Result((host: Host(_)), Exited)`, has nothing to tell
    apart: its value is that one, and the `match` is its branch (section 5).
    Any other `match` on a value in the program is a jump on its tag and a
    use of it, whatever its constructors (section 2.6).
@@ -814,7 +814,7 @@ position that runs, it is an error (LUS4002). In an erased position it is
 allowed.
 
 **Declared types.** A declared type or former writes its class in the place
-of `Type` (rule 2 of 1.3): `extern Byte: * Type`, `extern Host: tracked
+of `Type` (rule 2 of 1.3): `extern Byte: * Type`, `extern Blocking: tracked
 Type`, `extern Exposed: function (T: Type, at: Ref(T)) -> 0 Type`, `extern Ref: function (T: Type) -> * Type`.
 Bare `Type` in a declaration is the error "declare the class" (LUS2017). The
 class says what the type is:
@@ -837,10 +837,10 @@ value is a `type` with the same fields in the same order, with a private
 constructor when it is a resource:
 
 ```lus
-(Host) = std.effects;
+(Event, Host) = std.effects;
 
 pub Pipe = 1 type { Pipe(read: u64, write: u64) };
-pub extern pipe_new: function (host: Host) -> (host, made: Pipe);
+pub extern pipe_new: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), made: Pipe);
 ```
 
 An opaque C type is a `0 Type`, held behind a `Ref`: the program handles
@@ -1189,6 +1189,50 @@ that tuple with no name: `-> (piece: Access(element, _))` gives an access
 whose content the result does not name. A result that is no tuple has no
 field to add, so it writes no `_`: `-> Frozen(at, _)` is an error, and the
 result names its content or is a tuple. In a body `_` is a hole (below).
+
+**A written trace where one is found.** A function value whose type writes
+the trace of its `Host`, as `puts` writes `Host(.Cons(.Put(bytes), done))`,
+stands where a function type is asked that differs from it only in giving
+`Host(append(_, done))` (section 4.2). The checker writes the lambda that
+calls it there, and finds its `_` from what the call gave, as at an exit.
+The reverse is a type mismatch (LUS2001): the trace of a function whose
+body finds it is no part of its type, so it does not stand where its events
+are asked. The message says to write the trace in its signature.
+
+```lus
+(Event, Host, Str, puts) = std.effects;
+(Ref, Part, Access) = std.memory;
+
+Say = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part: Part,
+                read: Access(text, bytes, part))
+    -> (host: Host(append(_, done)), read);
+
+Exact = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part: Part,
+                  read: Access(text, bytes, part))
+    -> (host: Host(.Cons(.Put(bytes), done)), read);
+
+shout = function (done: List(Event), host: Host(done), text: Ref(Str), bytes: 0 Str, part: Part,
+                  read: Access(text, bytes, part))
+    -> (host: Host(append(_, done)), read) {
+    puts(text);
+};
+
+twice = function (done: List(Event), host: Host(done), say: Say) -> (host: Host(append(_, done))) {
+    say(text = "hello");
+    say(text = "again");
+};
+
+exactly = function (done: List(Event), host: Host(done), say: Exact) -> (host: Host(append(_, done))) {
+    say(text = "hello");
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    twice(say = puts);       // the checker writes the lambda around `puts`
+    twice(say = shout);
+    exactly(say = puts);
+    exactly(say = shout);    //~ ERROR LUS2001
+};
+```
 
 **Some value of a type.** A `type` written with no positional argument,
 where it has positional binders, is the type of some value of it, a
@@ -1975,7 +2019,12 @@ every branch left the cell full, that field is the value they left, and the
 content is `.Init` of it, so the cell is known to be full after the `match`
 here too. A
 content that names what only a branch has does not leave it: "give it in the
-value of the branch" (LUS4023). A local that the branches rebind has, after
+value of the branch" (LUS4023). The `Host` is the exception, whatever the
+scrutinee. Where the branches leave it with different traces, what each
+branch did is an erased field of the value of the branch, and the trace
+after the `match` is that field in front of the trace the `match` started
+with, `append(did, done)` (section 4.2). The field is made in the branch,
+so it may name what only the branch has. A local that the branches rebind has, after
 the `match`, the value they agree on, or the `match` of the scrutinee over
 what each left. Its type after the `match` is the type the first branch that
 falls through leaves it with, which a write may have changed (section 2.7);
@@ -2191,7 +2240,7 @@ written before it, a name or a call, are bound before it, so they read what
 was there before it ran:
 
 ```
-exit(status = match c == 1 { .Yes { puts(text = "a"); 1 } .No { 2 } });   // the Host goes through the match
+exit(status = match c == 1 { .Yes { puts(text = "a"); 1 } .No { 2 } });   // the Host goes through the match, and leaves it behind what its branch did
 y: u64 = x ^ { mut x = a; x };          // reads x before the block writes it, and the block after
 ```
 
@@ -4350,8 +4399,8 @@ has to reach this one (section 2.2).
   the variables of the enclosing scope held at `*` or `0` (`items`, `key`), and
   the tokens in scope. What is used once in the program is a state.
 - **Tokens.** A token from outside that is no state is captured, and the body
-  may use it: read through an access, allocate with the `Heap`, print with the
-  `Host`. At every `self` it has the type it had at the entry: it is asked
+  may use it: read through an access, allocate with the `Heap`, stop the
+  program with the `Host`. At every `self` it has the type it had at the entry: it is asked
   there, as a call asks a found binder. At an exit the value of the loop is
   made first, and may take a captured token as a `tracked` field of it, or
   as several where the checker splits it by part for them (section 4.6). A
@@ -4360,7 +4409,20 @@ has to reach this one (section 2.2).
   tokens. A token that the body leaves with another type is the error "carry
   it as a state" (LUS4023). A token that changes is a state: a `tracked` state
   with no start value, found at the entry and at every `self`. A state is
-  taken, as a parameter is. It leaves the loop only in the loop's value.
+  taken, as a parameter is. It leaves the loop only in the loop's value,
+  but for the `Host` (below).
+- **Effects.** A body that does an effect changes the trace of the `Host`
+  at every turn (section 4.2), so the `Host` is a state, with what the turns
+  did as a state before it: `ran: List(Event) = .Nil, host:
+  Host(append(ran, done))`, where `done` is the trace where the loop starts.
+  `ran` is found at each `self`, as an erased state is: what the `Host` in
+  scope there has in front of `done`. At an exit where the value of the loop
+  takes the `Host`, what the loop did is `ran` and what the last turn did in
+  front of it. A loop that carries the `Host` as a state and is not the end
+  of its body gives the `Host` back beside its value at every exit, at the
+  trace the loop started from, behind what the loop did, which is a field of
+  its value. A loop whose value takes the `Host` gives nothing back beside
+  it.
 - **Writes.** A write in the body through an address changes the content of an
   access. So does `mut x = e;` on a local with an address from outside (section
   2.10). That access is then a state, whose type says what the cell holds at
@@ -4441,8 +4503,8 @@ found: Option((row: u64, col: u64)) = loop rows (i: u64 = 0) {
     }
 };
 
-serve = function (host: Host) -> (host) {
-    loop () unbounded {
+serve = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+    loop (ran: List(Event) = .Nil, host: Host(append(ran, done))) unbounded {
         .Some(value = command) = poll().got else { .None { self() } };   // the Host is found, and comes back
         match command {
             .Stop { }
@@ -4452,10 +4514,12 @@ serve = function (host: Host) -> (host) {
 };
 ```
 
-In `serve` the `Host` is captured: `poll` takes it and gives it back, so it is
-at every `self` what it was at the entry. The loop is the last expression of
-`serve`, so its value is the result `(host)`: at the exit that value takes the
-`Host`, once.
+In `serve` the `Host` is a state: `poll` takes it and gives it back with
+what it did in front, so it is not at every `self` what it was at the entry.
+`ran` is found at each `self`, what the turns so far did. The loop is the
+last expression of `serve`, so its value is the result `(host: Host(append(_,
+done)))`: at the exit that value takes the `Host`, once, and its `_` is
+what the last `poll` did in front of `ran`.
 
 **How it ends.** A `loop` that says `unbounded` owes nothing. A `function`
 with a body, or a `loop` that says nothing, that calls itself is accepted by
@@ -6700,51 +6764,126 @@ and for threads. Those of invariants, of ghost state and of atomics are in
 sections 4.8 to 4.10.
 
 **`Host`.** `Host` is the right to do anything observable. It is a token
-with no index, declared in `effects.lus`. `main` takes it, and gives it
-back, or gives the `Exited` of `exit` (below), or either in a `Result`:
+declared in `effects.lus`, and its index is the **trace**: the events done
+so far, newest first. `main` takes it with nothing done, and gives it back
+at the trace its body leaves, or gives the `Exited` of `exit` (below), or
+either in a `Result`:
 
 ```
-main = function (host: Host) -> (host) { ... };
-main = function (host: Host) -> Exited { ... };
-main = function (host: Host) -> Result((host: Host), Exited) { ... };
+main = function (host: Host(.Nil)) -> (host: Host(_)) { ... };
+main = function (host: Host(.Nil)) -> Exited { ... };
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) { ... };
 ```
 
-`main` has one of these types and no other (LUS6005). A result `(host)` is
-a tuple of class `tracked`, so the body has no value, and the `Host` is
-found at each exit (section 2.5); in a `Result` it is `.Ok(value = { })`.
+`main` has one of these types and no other (LUS6005). The `_` is a field of
+the result with no name (section 2.3): what `main` did, which the checker
+finds. A result `(host: Host(_))` is a tuple of class `tracked`, so the body
+has no value, and the `Host` is found at each exit (section 2.5); in a
+`Result` it is `.Ok(value = { })`.
 `main` is the one of the root module, the file named on the
 command line (section 5), and nothing calls it, itself included: a call of it
 would get a second `Mask(invariant.first, .Top)` and a second access to each
 cell of static memory (below). Nothing names it either but its definition: a
 call, a `self` inside it, and its name as a value or in a type are LUS2041.
 
-**Effects.** An effect is a function that takes the `Host` and gives it
-back. So the order of two effects is in their types: the second takes the
-`Host` that the first gave. A declared function that runs and takes no token
-is a function of its arguments (rule 6 of 1.3). `effects.lus` declares the
-`Host` and what takes it:
+**Effects.** An effect is a function that takes the `Host` at a trace and
+gives it back at that trace with what it did in front. So the order of two
+effects is in their types: the second takes the `Host` that the first gave.
+A declared function that runs and takes no token is a function of its
+arguments (rule 6 of 1.3). `effects.lus` declares the events, the `Host`
+and what takes it:
 
 ```
-pub extern Host: tracked Type;
+pub Event = 0 type {
+    pub Read(descriptor: i32, bytes: List(u8)),
+    pub Wrote(descriptor: i32, bytes: List(u8)),
+    pub Put(text: Str),
+    pub Slept(seconds: i64, nanoseconds: i64),
+    pub Spawned,
+    pub Joined(did: List(Self)),
+};
 
-pub extern puts: function (host: Host, text: Ref(Str), bytes: 0 Str, part: Part,
-                           read: Access(text, bytes, part))
-    -> (host, read);
+pub extern Host: function (done: List(Event)) -> tracked Type;
+
+pub extern puts: function (
+    done: List(Event),
+    host: Host(done),
+    text: Ref(Str),
+    bytes: 0 Str,
+    part: Part,
+    read: Access(text, bytes, part),
+) -> (host: Host(.Cons(.Put(bytes), done)), read);
 
 pub Exited = tracked type { };
-pub extern exit: function (host: Host, status: u64) -> Exited;
+pub extern exit: function (done: List(Event), host: Host(done), status: u64) -> Exited;
 
-pub open_heap = tracked function (host: Host) -> (host, heap: Heap) { (heap = .Heap) };
-pub close_heap = tracked function (host: Host, heap: Heap) -> (host) { .Heap = heap; };
+pub open_heap = tracked function (done: List(Event), host: Host(done)) -> (host, heap: Heap) {
+    (heap = .Heap)
+};
+pub close_heap = tracked function (done: List(Event), host: Host(done), heap: Heap) -> (host) {
+    .Heap = heap;
+};
 ```
 
+`Put` is a line `puts` wrote, `Read` and `Wrote` the bytes a call moved
+through a descriptor, and `Joined` what a thread did before it was joined.
 A call names `text` or `status` and nothing else: `puts(text = "hello");`.
-The `Host` is found, and comes back with no name (section 2.7). `puts` reads
-the string through an access of any part, which it gives back. For a string
-literal the `Frozen` of the literal answers (section 4.6).
+The `Host` is found, `done` is found from it, and the `Host` comes back with
+no name (section 2.7). `puts` writes its event in its type. `exit`,
+`open_heap` and `close_heap` add none. `puts` reads the string through an
+access of any part, which it gives back. For a string literal the `Frozen`
+of the literal answers (section 4.6).
+
+**The trace of a function.** A function with effects takes `done:
+List(Event), host: Host(done)` and gives `host: Host(append(_, done))`:
+
+```lus
+(Event, Host, puts) = std.effects;
+
+greet = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) {
+    puts(text = "hello");
+    puts(text = "world");
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    greet();
+    greet();
+};
+```
+
+`done` is implicit: a call finds it from the `Host` in scope. The `_` is a
+field of the result with no name (section 2.3): what the body did, which the
+checker finds at each exit. It is no part of the function's type, so a
+caller knows that the trace it gets back is its own with something in
+front, and not what. A function whose caller has to know its events writes
+them, as `puts` does: `-> (host: Host(.Cons(.Put("b"), .Cons(.Put("a"),
+done))))`, which conversion checks against what the body did.
+
+**What a body did.** Where a result or a state of a loop asks
+`Host(append(did, done))` with `did` not written, and the `Host` in scope is
+`Host(held)`, `did` is what `held` has in front of `done`. Each `.Cons` is
+taken off in turn. An `append` whose front is stuck, what a callee did, is
+kept whole, as one layer. A `match` stuck on its scrutinee, left by a
+`match` of the program, is a `match` in `did`. On a path that gives an
+`Exited`, `did` is the `match` with no branch on the `Exited` (section 2.6).
+The checker proves `Eq(held, append(did, done))` with the lemmas of the
+prelude, `append_nil_front`, `cons_same` with `append_cons_front`,
+`append_same`, `append_assoc`, `sym` and `trans`, and casts the `Host` along
+that proof (section 3.4). It never reduces `append` over a trace the program
+holds: that trace may rest on a value read at run time, which the kernel
+does not reduce over (rule 6 of 1.3). What is found is a field of the
+body's own value. Nothing is inferred across functions.
+
+**A long index is named.** Where a statement ends, each index of a token
+it made that is built over the index before, `.Cons(e, done)` of a trace or
+`snoc(items, item)` of a `Vec`, is bound to an erased local with no name in
+the program. A term written after it writes that local in the place of the
+index, so a body of many effects writes each event once, and its size grows
+as its statements do. Every reader reads the local as the index it stands
+for, so nothing a program writes or proves changes.
 
 **`Exited`.** `exit` ends the process with a status, and never returns. It
-takes the `Host` and gives an `Exited`, which nothing else gives. `Exited`
+takes the `Host` at any trace and gives an `Exited`, which nothing else gives. `Exited`
 has no constructor, and a `match` on one is an error (LUS2042), so nothing
 is proved from it: the one thing done with one is to give it back. It is a
 token, used once, so it is not dropped (LUS4001). A function that may stop
@@ -6752,13 +6891,16 @@ the program says so in its result, `Result(T, Exited)`, or `Exited` when
 it never comes back, and its caller passes the `.Error` up with a binding
 with exits (section 2.7), up to `main` if need be:
 
-```
-first = function (found: Option(u64), host: Host) -> Result((got: u64, host: Host), Exited) {
+```lus
+(Event, Host, Exited, exit) = std.effects;
+
+first = function (found: Option(u64), done: List(Event), host: Host(done))
+    -> Result((got: u64, host: Host(done)), Exited) {
     .Some(value = got) = found else { .None { .Error(reason = exit(status = 1)) } };
     .Ok(value = (got))
 };
 
-main = function (host: Host) -> Exited {
+main = function (host: Host(.Nil)) -> Exited {
     .Ok(value = (got)) = first(found = .Some(value = 7)) else { .Error(reason) { reason } };
     exit(status = got)
 };
@@ -6766,23 +6908,24 @@ main = function (host: Host) -> Exited {
 
 So a signature that names no `Exited` never stops the program. A path that
 gives an `Exited` never gets to its end, and leaves what it holds there
-(section 2.6). No `.Error` of an `Exited` is ever built: `Result(T, Exited)`
+(section 2.6). `first` gives the `Host` back at the trace it took: the
+path that does something never returns. No `.Error` of an `Exited` is ever built: `Result(T, Exited)`
 has the layout of `T` (section 5).
 
 A thread stops the program the same way. Its result says so: `R(state)` is
 a `Result(T, Exited)`, which `join` gives to the thread that joins, and that
 thread passes the `.Error` up as from any call. On the path that stops, `run` gives back neither
-its `Host`, which `exit` took, nor its `Mask`: the path never gets to its
+its `Host`, which `exit` took, nor its `Mask` and its `Blocking`: the path never gets to its
 end, and the fields its tuple asks are owed to no one (section 2.6).
 
 ```
 Summed = function (state: Half) -> Type { Result((total: u64, read: Access(state.values, state.items)), Exited) };
 
-sum_half = function (state: Half, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: Summed(state)) {
+sum_half = function (state: Half, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+    -> (host: Host(append(_, done)), root, may, result: Summed(state)) {
     (values) = state;
     .Ok(value = (total)) = sum_of(values, count = 4) else {
-        .Error(reason) { (result = .Error(reason)) }   // no `host`, no `root`
+        .Error(reason) { (result = .Error(reason)) }   // no `host`, no `root`, no `may`
     };
     (result = .Ok(value = (total)))
 };
@@ -7095,11 +7238,11 @@ pub extern spawn: function (
     R: function (state: S) -> Type,
     state: S,
     plain: NoMask(S),
-    run: function (state: S, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-        -> (host, root, result: R(state)),
+    run: function (state: S, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+        -> (host: Host(append(_, done)), root, may, result: R(state)),
 ) -> Result(Thread(R(state)), (back: S, same: Eq(back, state)));
 
-pub extern join: function (R: Type, thread: Thread(R)) -> R;
+pub extern join: function (R: Type, thread: Thread(R), may: Blocking) -> (may, result: R);
 ```
 
 - `plain` says that the state mentions no `Mask` or `Opened` (section
@@ -7132,7 +7275,10 @@ pub extern join: function (R: Type, thread: Thread(R)) -> R;
   `flag.lus` and `arc_shared.lus` go on there.
 - The thread has a `Host` and a `Mask` at `.Top` of its own (section 4.8),
   which `run` takes and gives back, but on a path that stops the program
-  (above). They end with the thread. A thread that
+  (above). Its `Host` starts at a trace `run` does not know, and comes back
+  with what the thread did in front of it. It has a `Blocking` of its own
+  too, the right of `effects.lus` to wait on another thread, and `join`,
+  which waits, asks the one of the thread that joins and gives it back. They end with the thread. A thread that
   allocates opens its own `Heap` from its `Host`. There is one `malloc`
   behind every `Heap`, so a cell that a thread allocated and gave back in
   its result, with its access and its `Alloc`, is freed under the `Heap` of
@@ -7162,11 +7308,11 @@ Counted = function (state: Half) -> Type {
     (count: u64, at_most: Le(nat(count), 500), read: Access(state.values, state.cells))
 };
 
-count_half = function (state: Half, thread: ThreadId, host: Host, root: Mask(thread, .Top))
-    -> (host, root, result: Counted(state)) {
+count_half = function (state: Half, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+    -> (host: Host(append(_, done)), root, may, result: Counted(state)) {
     (values) = state;                  // `read` goes into scope with no name
     (count) = count_zero(values);      // `read` goes, and comes back
-    (result = (count = count))         // `at_most`, `read`, `host` and `root` are found
+    (result = (count))                 // `at_most`, `read`, `host`, `root` and `may` are found
 };
 
 data: Array(u64, 1000) = [0; 1000];
@@ -7178,8 +7324,8 @@ data: Array(u64, 1000) = [0; 1000];
 .Ok(value = second) = threads.spawn(state = (values = right), run = count_half) else {
     .Error(reason = (back, same)) { ... }
 };
-(count = a) = threads.join(thread = first);
-(count = b) = threads.join(thread = second);   // the two ranges are back
+(count = a) = threads.join(thread = first).result;
+(count = b) = threads.join(thread = second).result;   // the two ranges are back
 total = a + b;                         // it fits: each is at most 500
 mut data[0] = 7;                       // the access to `data` is mended where it is asked
 ```
@@ -9907,7 +10053,7 @@ definition and every tracked function. After that:
   a type of no constructor is laid out as that one alone, a record with no
   tag: no value holds a field of a type of no constructor, so the others are
   never built. `Result(T, Exited)` has the layout of `T` (section 4.2),
-  `Result(u64, Exited)` is one `u64`, and `Result((host: Host), Exited)` has
+  `Result(u64, Exited)` is one `u64`, and `Result((host: Host(_)), Exited)` has
   no byte. A value of another constructor is unreachable code, and so is
   the branch of a `match` that takes it;
 - a type of two constructors that needs a tag, one with no leaf in the
@@ -10434,11 +10580,11 @@ the compiler's.
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `append_same`, `append_nil_front`, `append_cons_front`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
-| `effects.lus` | `Host`, `Str`, `puts`, `Exited`, `exit`, `open_heap`, `close_heap` |
+| `effects.lus` | `Str`, `Event`, `Host`, whose index is the trace, `puts`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `Clock`, `now`, `elapsed`, `Woken`, `sleep`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`; `Readiness`, `wait_readable`, `wait_writable` (below) |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
@@ -10494,22 +10640,24 @@ closes it:
 
 ```lus
 (Ref, Access) = std.memory;
-(Host, Str) = std.effects;
+(Event, Host, Str) = std.effects;
 
 extern File: 0 Type;
 extern Open: function (file: Ref(File)) -> tracked Type;
 
 extern fopen: function (
-    host: Host,
+    done: List(Event),
+    host: Host(done),
     path: Ref(Str),
     path_bytes: 0 Str,
     path_read: Access(path, path_bytes, part = _),
     mode: Ref(Str),
     mode_bytes: 0 Str,
     mode_read: Access(mode, mode_bytes, part = _),
-) -> (host, path_read, mode_read, made: Option((file: Ref(File), open: Open(file))));
+) -> (host: Host(append(_, done)), path_read, mode_read, made: Option((file: Ref(File), open: Open(file))));
 
-extern fclose: function (host: Host, file: Ref(File), open: Open(file)) -> (host, status: i32);
+extern fclose: function (done: List(Event), host: Host(done), file: Ref(File), open: Open(file))
+    -> (host: Host(append(_, done)), status: i32);
 ```
 
 `File` is a `0 Type`: the program handles none of its bytes, and holds no
@@ -10527,18 +10675,18 @@ nothing it was not asked to. A declared tracked function ends the access:
 the cell stays the thread's.
 
 ```lus
-(Host) = std.effects;
+(Event, Host) = std.effects;
 (Ref, Access, read) = std.memory;
 (target) = std.target;
 
-extern error_cell_of_macos: function (host: Host)
-    -> (host, at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) = "__error";
-extern error_cell_of_linux: function (host: Host)
-    -> (host, at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) =
+extern error_cell_of_macos: function (done: List(Event), host: Host(done))
+    -> (host: Host(append(_, done)), at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) = "__error";
+extern error_cell_of_linux: function (done: List(Event), host: Host(done))
+    -> (host: Host(append(_, done)), at: Ref(i32), number: 0 i32, access: Access(at, .Init(number))) =
     "__errno_location";
 extern error_cell_done: tracked function (at: Ref(i32), number: 0 i32, access: Access(at, .Init(number)));
 
-error_number = function (host: Host) -> (host, number: i32) {
+error_number = function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done)), number: i32) {
     (at) = match target {
         .Arm64Apple { error_cell_of_macos() }
         .X86_64Linux { error_cell_of_linux() }
@@ -10557,7 +10705,10 @@ uses, `open`, `read`, `write`, `close`, `fstat`, `clock_gettime`,
 `nanosleep`, `getenv`, `socket`, `setsockopt`, `bind`, `listen`, `accept`,
 `connect`, `getsockname`, `send`, `recv` and `poll`, under their C names
 and not `pub`; what it exports is named in full words. Each call takes the
-`Host` and gives it back. A call that fails gives `.Error` of an `Error`,
+`Host` and gives it back with what it did in front (section 4.2). `read`
+writes its event in its type, `Host(.Cons(.Read(descriptor, fresh), done))`
+with `fresh` the bytes it read, and every other call gives `Host(append(_,
+done))`. A call that fails gives `.Error` of an `Error`,
 the `errno` it left read by `last_os_error` with the `Host` it gave back.
 `Error` has one constructor for each code it names, and `.Other(number)`;
 `number_of` and `error_of` go between a name and its number on the
@@ -10691,7 +10842,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS1011 | a `pub` signature mentions a private name | The `pub` definition or constructor, and the private definition its type mentions: "`make` is `pub` and its type mentions `Secret`, which is not". |
 | LUS1012 | a label is never mentioned | The label, and the `function`, `type` or `loop` it names. `self` or `Self` names the innermost one. |
 | LUS1013 | a root that is not a directory, two roots with one name, one directory under two names, or a name that is a file and a folder | The `--root` arguments, or the path. |
-| LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. |
+| LUS2001 | type mismatch | Both types in normal form, as they are written, implicit arguments left out, and the first argument where they differ. When the two would print the same, that argument by name on both sides: "expected `Vec(items, T = u64)`, found `Vec(items, T = Str)`". When section 3.4 was tried, the equation it could not prove, with what LUS3001 and LUS3002 show. When a scrutinee was abstracted, the entry of the context that stayed unrefined. A pattern of a shape no value of the type takes, an operand of an operator that is no integer, and a constructor whose written result is not the type it belongs to are the same error: what was found. A function whose trace its body finds, given where its events are asked (section 2.3): "write the trace in its signature". |
 | LUS2002 | cannot infer | The expected type of the hole, the unknown that stayed open, and each equation that still waits on it. For a binder left out, "cannot infer `name`; write `name = ...`", with the hypotheses that each unify where several propositions do (section 2.3). |
 | LUS2003 | unreachable branch | The earlier branch that covers it. When no branch covers it and the indices rule the constructor out, the two indices that cannot be equal. When no constructor of the type fits there at all, that the `match` takes no branch. |
 | LUS2004 | retired | Was "ambiguous constructor". A constructor is `.name` in the type the place expects, or `Type.name` (section 2.3). |
@@ -10780,7 +10931,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS6002 | a runtime binder has no layout | The binder in the program, or the step that lays the type out, and the erased value its type is stuck on, the length that runs, or that the type takes `2^64` bytes or more: "`Array(u64, nat(count))` has no layout here: `count` runs; allocate it". |
 | LUS6003 | retired | Was "a recursive call needs a new lambda type at every turn". A lambda captures no runtime variable (section 2.5). |
 | LUS6004 | a definition calls itself at a larger type | The call, and the two instances, with their `Type` arguments and keys: the one being built and the larger one it asks for. A chain of instances of one cycle that grows past 256 is the same error: that depth is a limit of the compiler. |
-| LUS6005 | `main` has the wrong type | Its type, and the ones it may have: `function (host: Host) -> (host)`, `-> Exited` or `-> Result((host: Host), Exited)`. A file built with no `main`: "the file has no `main`", at the start of the file. |
+| LUS6005 | `main` has the wrong type | Its type, and the ones it may have: `function (host: Host(.Nil)) -> (host: Host(_))`, `-> Exited` or `-> Result((host: Host(_)), Exited)`. A file built with no `main`: "the file has no `main`", at the start of the file. |
 | LUS6006 | an `extern` symbol has two C types | The two declarations, or the two instances of one generic `extern`, and the C types each gives the symbol. An erased function, a tracked function and an instruction of the backend's table are no symbols. |
 | LUS6007 | retired | Was "a function value with captures is stored or returned". A function value is a code address (section 5). |
 | LUS6008 | an instance erases a binder the generic body reads or matches on | The definition, the argument and the binder: "give `T` the class `*` or `1`, or match on a type with a tag". |
