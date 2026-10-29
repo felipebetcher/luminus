@@ -386,7 +386,7 @@ error[LUS7001]: the kernel refuses a definition the checker accepted: the kernel
   = first difference: fact 0, read from the goal; the checker read 1 unknowns and the kernel 2
 ```
 
-# Four more found by the groups
+# More found by the groups
 
 ## 18. An indexed family whose `Self` leaves an implicit parameter out is refused by the kernel
 
@@ -444,6 +444,10 @@ In `std/driver.lus`, `Seats` had a parameter `capturable: Capturable(F.Args)` an
 ## 21. A parameter named `at` of an async function meets the step's own `at`
 
 An async function with a parameter `at: Ref(GroupCell(F, n))` fails with LUS2001, "expected `spawn_in#Kids(at, State(...))`, found `memory.Access(at, Uninit)`": the step's binder `at`, the address of the slots, and the parameter share the name. Renamed `gc`, it passes.
+
+## 22. The kernel read a type as code where a machine's arguments named another machine (fixed, 0e12d64a)
+
+`block_on` of `outer`, whose argument is `Ref(TaskCell(echo, (x = 1)))`, was refused in `main` (LUS7001, "a call that is no term stands where no code is", at the definition). The checker writes `outer.State(args)` in the types of the cell `block_on` gives back. The kernel's `holds_action` took the field `State` off the record, a lambda over `outer#Args`, and read the lambda's binder type: the tuple type names `echo`, whose record holds its step, an action. A type is an erased position (rule 6 of lang.md 1.3), so `holds_action` now skips Pi and tuple types and the binder types of a lambda. Every program whose async function takes a group's cell hit it. Fixture: build/a_machine_named_in_the_type_of_another_ones_argument.
 
 ## 7. The way back from a cell laid over another's bytes misses the address law
 
