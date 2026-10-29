@@ -47,7 +47,9 @@ pulls = async function (
         );
         reply = asked.await;
         .Read(result = came, open = back, after = now, access = given, still = still) = reply else {
-            .ReadStopped(open = back, access = given) { (last = 0, after = content, full = full, open = back, access = given) }
+            .ReadStopped(open = back, after = left_at, access = given, still = left_full) {
+                (last = 0, after = left_at, full = left_full, open = back, access = given)
+            }
         };
         match came {
             .Ok(value = .Came(count)) { self(turns = next, last = count, content = now, full = still, usable = back, whole = given) }

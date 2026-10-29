@@ -275,9 +275,9 @@ pub read_exact = async function (
                 (got = more, below = under, up = up) = grown(size, at, count = k, fresh = fresh, long = counted_k, fits = fits, inside = kept, since = since);
                 self(have = more, below = under, content = next, full = next_full, usable = back, whole = again)
             }
-            .ReadStopped(why, open = back, access = given) {
+            .ReadStopped(why, open = back, after = left_at, access = given, still = left_full) {
                 (now = same, filled = same_full, access = again) =
-                    mend_from(size, buffer, from = at, piece, content = held, full = held_full, within = kept, on = on, after = cells, still = filled, front = front, lent = given);
+                    mend_from(size, buffer, from = at, piece, content = held, full = held_full, within = kept, on = on, after = left_at, still = left_full, front = front, lent = given);
                 (got = at, result = .Error(reason = .Stopped(why)), below = kept, after = same, full = same_full, open = back, access = again)
             }
         }
@@ -387,9 +387,9 @@ pub read_line = async function (
                 (got = more, below = under, up = up) = grown(size, at, count = k, fresh = fresh, long = counted_k, fits = fits, inside = kept, since = since);
                 self(scanned = at, have = more, below = under, content = next, full = next_full, usable = back, whole = again)
             }
-            .ReadStopped(why, open = back, access = given) {
+            .ReadStopped(why, open = back, after = left_at, access = given, still = left_full) {
                 (now = same, filled = same_full, access = again) =
-                    mend_from(size, buffer, from = at, piece, content = kept_content, full = kept_full, within = kept, on = on, after = cells, still = filled, front = front, lent = given);
+                    mend_from(size, buffer, from = at, piece, content = kept_content, full = kept_full, within = kept, on = on, after = left_at, still = left_full, front = front, lent = given);
                 (filled = at, result = .Error(reason = .Stopped(why)), below = kept, after = same, full = same_full, open = back, access = again)
             }
         }
