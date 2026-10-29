@@ -774,6 +774,15 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
             order.unwrap_or_default()
         );
     }
+    // A cell of static memory does not end, so what it holds at the `}` of
+    // `main` stays there: a value used once would be dropped (`lang.md`
+    // 4.2), as one in the cell of a local would at its `}`.
+    if error.code == CheckCode::CellCannotDie {
+        let cell = value("cell").unwrap_or_default();
+        return format!(
+            "`{cell}` holds a value used once at the `}}` of `main`: a cell of static memory ends `main` empty, or holding a value of class `*`"
+        );
+    }
     // A prefix that does not fit says why, as the elaborator's own do.
     if error.code == CheckCode::ChosenOnNoDefinition {
         return value("reason").unwrap_or_default();

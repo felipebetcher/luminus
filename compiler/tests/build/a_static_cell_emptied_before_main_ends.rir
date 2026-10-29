@@ -1,0 +1,31 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the ticket came back out"
+string s1 = "another ticket came out"
+cell d0: i64 = { 0 }
+
+function main_dmain() -> () total {
+b0():
+    v0 = data d0
+    v1 = load v0 : i64
+    v2 = data d0
+    v3 = const 7
+    store v2, v3
+    v4 = data d0
+    v5 = load v4 : i64
+    v6 = const 7
+    v7 = compare eq i64 v5, v6 : Dec
+    switch v7 { Yes => b1, No => b2 }
+b1():
+    v8 = string s0
+    v9 = callsymbol puts(v8)
+    jump b3()
+b2():
+    v10 = string s1
+    v11 = callsymbol puts(v10)
+    jump b3()
+b3():
+    return
+}
+
+main = main_dmain
