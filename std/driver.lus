@@ -14,7 +14,7 @@
 
 (Ref, Access, Shell, Heap, size) = std.memory;
 memory = std.memory;
-(Event, Host, Blocking, Exited, exit, fork_host, join_host) = std.effects;
+(Event, Host, Blocking, Exited, exit, fork_host, join_host, Aside, set_aside, take_back, put_back) = std.effects;
 (ThreadId, Mask, Invariant, Stake, Permanent) = std.invariant;
 invariant = std.invariant;
 (Name, Algebra) = std.ghost;
@@ -23,7 +23,8 @@ ghost = std.ghost;
 atomic = std.atomic;
 (Tickets) = std.mutex;
 mutex = std.mutex;
-(Thread) = std.threads;
+(Thread, Running) = std.threads;
+threads = std.threads;
 bytes = std.bytes;
 (Descriptor, Waits, Open, May, Accepted, Came, Wrote, Stopped, Instant, never, Endpoint, Interest) = std.system;
 system = std.system;
@@ -879,17 +880,23 @@ pub surely = function (head: 0 Ref(Header), id: Name, lane: 0 Lane, joined: Resu
     }
 };
 
-// Lays the handle of no thread over the `link` word, which is empty: the
-// cell of a u64 becomes its bytes, and the bytes a cell of a `Lane`, whose
-// layout is one word and whole (lang.md 2.10).
-pub no_thread = function (head: Ref(Header), link: Access(head.link.ref, .Uninit))
-    -> (link: Access(bytes.value_at(raw = bytes.bytes_of(at = head.link.ref), T = Lane), .Init(.None))) {
+// Lays a handle of a thread, or of none, over the `link` word, which is
+// empty: the cell of a u64 becomes its bytes, and the bytes a cell of a
+// `Lane`, whose layout is one word and whole (lang.md 2.10).
+pub lay = function (head: Ref(Header), link: Access(head.link.ref, .Uninit), handle: Lane)
+    -> (link: Access(bytes.value_at(raw = bytes.bytes_of(at = head.link.ref), T = Lane), .Init(handle))) {
     (aligned = word_aligned) = memory.placed(at = head.link.ref);
     raw_aligned = bytes.aligned_bytes(head.link.ref, word_aligned);
     (bytes = raw) = bytes.as_bytes(at = head.link.ref);
     (cell = laid) = bytes.as_uninit(raw = bytes.bytes_of(at = head.link.ref), T = Lane, whole = .Refl, aligned = raw_aligned, access = raw);
     lane = bytes.value_at(raw = bytes.bytes_of(at = head.link.ref), T = Lane);
-    mut lane.deref = .None;
+    mut lane.deref = handle;
+};
+
+// The handle of no thread, where the task ran on the thread that spawned it.
+pub no_thread = function (head: Ref(Header), link: Access(head.link.ref, .Uninit))
+    -> (link: Access(bytes.value_at(raw = bytes.bytes_of(at = head.link.ref), T = Lane), .Init(.None))) {
+    lay(head, handle = .None, link = link)
 };
 
 // The other way: a handle of no thread is taken out, and the word is a u64
@@ -918,6 +925,15 @@ pub unlaid = function (head: Ref(Header), link: Access(bytes.value_at(raw = byte
     same = bytes.value_at_bytes_of(at = head.link.ref);
 };
 
+// Where a driver that performs each request at once runs the tasks a task
+// spawns: on the thread that asks, to its end inside the spawn, or each on a
+// thread of its own. A spawned task's `run` is made where the task is
+// prepared, which names no driver, so the driver hands it this word, and the
+// task's own spawns are performed the same way. The word is not the perform
+// itself: a function over `Request` inside a request would name the type it
+// is a field of (lang.md 2.4).
+pub Spawning = * type { pub Here, pub Apart };
+
 // What runs a spawned task where the driver chooses: a function of the cell's
 // address, seen as its bytes, so that its type names no machine; a request
 // cannot name one, since a machine names its requests (lang.md 2.4). It takes
@@ -926,7 +942,8 @@ pub unlaid = function (head: Ref(Header), link: Access(bytes.value_at(raw = byte
 // `Blocking`, and gives what the parent joins: the ended cell in a new
 // invariant, whose fact the family `Done` of the request names. A type in the
 // request in its place would sit a level above what it holds, and a task
-// holds a view, which is above every request (lang.md 1.4).
+// holds a view, which is above every request (lang.md 1.4). The driver's own
+// Host is lent to it set aside, for the threads its spawns start.
 pub RunOf = function (size: Nat, cell: Ref(Array(u8, size)), n: Name, v: View, Done: function (m: Name, w: View) -> 0 Type) -> Type {
     function (
         at: Ref(Array(u8, size)),
@@ -936,7 +953,10 @@ pub RunOf = function (size: Nat, cell: Ref(Array(u8, size)), n: Name, v: View, D
         may: Blocking,
         saw: In(v),
         stake: Stake(n, 1),
-    ) -> Result((root: Mask(thread, .Top), may: Blocking, task: Joinable(Done)), Exited)
+        spawning: Spawning,
+        spent: List(Event),
+        aside: Aside(spent),
+    ) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), task: Joinable(Done)), Exited)
 };
 
 // One operation, with the tokens it needs.
@@ -1636,18 +1656,178 @@ joining = function (
     joining_of(shielded = bound.shielded, until = bound.until, result, head = head, id = id, lane = lane)
 };
 
+// What the thread of a spawned task is given: the task's cell and its `run`,
+// what `run` takes out of the invariant, and the side of the promise that
+// ends the task. The state of a thread moves once, through its start, which
+// synchronizes (lang.md 4.2), so nothing here need be objective.
+Job = type {
+    Job(
+        size: Nat,
+        n: Name,
+        v: View,
+        Done: function (m: Name, w: View) -> 0 Type,
+        cell: Ref(Array(u8, size)),
+        run: RunOf(cell, n, v, Done),
+        stake: Stake(n, 1),
+        saw: In(v),
+        head: Ref(Header),
+        ender: Ender(Done, head.waiter.ref),
+    ),
+};
+
+// The thread of a spawned task: it runs the task to its end with this
+// thread's Blocking, the task's own spawns on threads of their own, and ends
+// the promise of its end. The thread's Host is the driver's here: the task
+// runs on its own. Whoever joins it waits on the thread first, so no one is
+// woken at the end.
+work = function (job: Job, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
+    -> (host: Host(append(_, done)), root: Mask(thread, .Top), may: Blocking, result: Exits) {
+    .Job(cell, run, head, stake = whole, saw = seen, ender = ends) = job;
+    (aside = mine) = set_aside(host = host);
+    .Ok(value = (aside = back, task = ended_task)) = run(at = cell, spawning = .Apart, same = .Refl, thread = thread, saw = seen, stake = whole, aside = mine) else {
+        .Error(reason) { (result = .Error(reason)) }
+    };
+    (host = again) = take_back(aside = back);
+    finish(word = head.waiter.ref, ender = ends, task = ended_task);
+    (result = .Ok(value = .Unit), host = again)
+};
+
+// Whether the end word was found at 1.
+Probed = * type { Ended, Running };
+
+// Looks at the end word without waiting: an exchange of 0 for 2, which finds
+// 1 where the task ended, and, where it wrote 2, the exchange back. A task
+// that ends between the two finds 2 and writes 1 over it, which the second
+// exchange finds.
+probe = function (Done: function (m: Name, w: View) -> 0 Type, word: Ref(u64), waiter: Waiter(Done, word), thread: ThreadId, root: Mask(thread, .Top))
+    -> (waiter: Waiter(Done, word), root: Mask(thread, .Top), probed: Probed) {
+    (met, waiter = written) = meet(word, expected = 0, desired = 2, waiter = waiter, was_open = zero_open(.Refl), open = two_open(.Refl));
+    match met {
+        .Over { (probed = .Ended, waiter = written) }
+        .Other { (probed = .Running, waiter = written) }
+        .Waiting {
+            (met = undone, waiter = back) = meet(word, expected = 2, desired = 0, waiter = written, was_open = two_open(.Refl), open = zero_open(.Refl));
+            match undone {
+                .Over { (probed = .Ended, waiter = back) }
+                .Waiting { (probed = .Running, waiter = back) }
+                .Other { (probed = .Running, waiter = back) }
+            }
+        }
+    }
+};
+
+// How long a join with a deadline sleeps between two looks: a thread has no
+// wait with a deadline (threads.lus), so the join looks at the end word every
+// millisecond until the deadline.
+tick: u64 = 1000000;
+
+// Looks at the end word until the task ended or the clock reads `until`.
+// With no deadline it does not look: the thread is joined at once, which
+// waits for the end.
+waited = function (
+    Done: function (m: Name, w: View) -> 0 Type,
+    word: Ref(u64),
+    waiter: Waiter(Done, word),
+    until: Instant,
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    done: List(Event),
+    host: Host(done),
+) -> (host: Host(append(_, done)), root: Mask(thread, .Top), waiter: Waiter(Done, word), probed: Probed) {
+    .No = until == never else { .Yes { (probed = .Ended, waiter = waiter) } };
+    loop (
+        waiter: Waiter(Done, word) = waiter,
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+        root: Mask(thread, .Top),
+    ) unbounded {
+        (probed, waiter = looked) = probe(word, waiter = waiter);
+        .Running = probed else { .Ended { (probed = .Ended, waiter = looked) } };
+        (result = clock) = system.now(clock = .Monotonic);
+        .Ok(value = now) = clock else { .Error { (probed = .Running, waiter = looked) } };
+        .Yes = now < until else { .No { (probed = .Running, waiter = looked) } };
+        next = system.after(now, duration = tick);
+        wake: Instant = match next < until {
+            .Yes { next }
+            .No { until }
+        };
+        system.sleep_until(until = wake);
+        self(waiter = looked)
+    }
+};
+
+// Joins the thread in `link`, where there is one, with this thread's
+// Blocking: what it gives is the task's end, or the stop of the program.
+join_worker = function (handle: Lane, done: List(Event), host: Host(done), may: Blocking)
+    -> (host: Host(append(_, done)), may: Blocking, result: Exits) {
+    match handle {
+        .Some(value = worker) {
+            (result = ran) = threads.join(thread = worker);
+            (result = ran)
+        }
+        .None { (result = .Ok(value = .Unit)) }
+    }
+};
+
+// The join of a task that may run on a thread of its own: once the task
+// ended, the thread is joined, with this thread's Blocking, and the handle in
+// `link` is none again, so the join meets the end word at 1 (`join_ended`).
+// With no deadline it waits for the thread; with one it looks at the end
+// word until then, and gives the task back as it was where it has not ended.
+join_thread = function (
+    Done: function (m: Name, w: View) -> 0 Type,
+    head: 0 Ref(Header),
+    place: Ref(Header),
+    here: Eq(place, head),
+    held: Promised(Done, head),
+    until: Instant,
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    done: List(Event),
+    host: Host(done),
+) -> Result(
+    (
+        root: Mask(thread, .Top),
+        may: Blocking,
+        host: Host(append(_, done)),
+        held: Promised(Done, head),
+        result: Result(Joined(head, held.waiter.id, held.lane), Stopped),
+    ),
+    Exited,
+) {
+    .Refl = here;
+    .Promised(lane = old, flagged = flags, waiter = waits) = held;
+    (probed = seen, waiter = looked) = waited(word = place.waiter.ref, until, waiter = waits);
+    .Ended = seen else {
+        .Running { .Ok(value = (result = .Error(reason = .TimedOut), held = .Promised(lane = old, flagged = flags, waiter = looked))) }
+    };
+    lane = bytes.value_at(raw = bytes.bytes_of(at = place.link.ref), T = Lane);
+    (got = handle, same = was) = memory.move_out(at = lane);
+    (result = exits) = join_worker(handle);
+    .Ok = exits else { .Error(reason) { .Error(reason) } };
+    mut lane.deref = .None;
+    (result, held = back) = join_ended(place, here = .Refl, held = .Promised(lane = .None, flagged = flags, waiter = looked));
+    .Ok(value = (result, held = back))
+};
+
 // Performs one request with the blocking call of system.lus, on the thread
 // that asks, and gives its reply. A spawned task runs to its end here, with
-// this thread's Blocking; a join and a cancel of it find it ended. No task is
-// stopped on this thread, so no reply is `.Cancelled`.
+// this thread's Blocking, or on a thread of its own, as `spawning` says; a
+// join waits for that thread. The task's effects are on its Host, and the
+// driver's, the start and the join of a thread, on the one set aside (lang.md
+// 4.11).
 pub perform = function (
     thread: ThreadId,
     root: Mask(thread, .Top),
     may: Blocking,
     want: Request,
+    spawning: Spawning,
+    spent: List(Event),
+    aside: Aside(spent),
     done: List(Event),
     host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), reply: Reply(want)), Exited) {
+) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), host: Host(append(_, done)), reply: Reply(want)), Exited) {
     .Request(op, bound) = want;
     match op {
         .Read(file, buffer, size, waits = waits, free = free) {
@@ -1700,19 +1880,51 @@ pub perform = function (
             }
         }
         .Yield { .Ok(value = (reply = .Yield(result = .Ok(value = .Unit)))) }
-        .Spawn(cell, run, head, stake = whole, saw = saw, words = .Words(link = link, flags = flags), ender = ender, waiter = waiter) {
-            .Ok(value = (task = ended_task)) = run(at = cell, same = .Refl, thread = thread, saw = saw, stake = whole) else {
-                .Error(reason) { .Error(reason) }
-            };
-            // Nobody waits yet: the spawn has not been answered.
-            finish(word = head.waiter.ref, ender = ender, task = ended_task);
-            (link = laid) = no_thread(head, link = link);
-            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, waiter = waiter))))
+        .Spawn(cell, run, head, size = size, n = n, v = v, Done = Done, stake = whole, saw = saw, words = .Words(link = link, flags = flags), ender = ender, waiter = waiter) {
+            match spawning {
+                .Here {
+                    .Ok(value = (aside = back, task = ended_task)) = run(at = cell, spawning, same = .Refl, thread = thread, saw = saw, stake = whole, aside = aside) else {
+                        .Error(reason) { .Error(reason) }
+                    };
+                    // Nobody waits yet: the spawn has not been answered.
+                    finish(word = head.waiter.ref, ender = ender, task = ended_task);
+                    (link = laid) = no_thread(head, link = link);
+                    .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, waiter = waiter)), aside = back))
+                }
+                .Apart {
+                    job: Job = .Job(cell, run, head, size = size, n = n, v = v, Done = Done, stake = whole, saw = saw, ender = ender);
+                    (host = mine) = take_back(aside = aside);
+                    (running, host = after) = threads.start(
+                        state = job,
+                        run = function (given, thread = t, done = d, host = h, root = r, may = m) { work(job = given, thread = t, host = h, root = r, may = m) },
+                        R = function (state) { Exits },
+                        host = mine,
+                    );
+                    (aside = back) = put_back(done = spent, host = after);
+                    match running {
+                        .Started(thread = made) {
+                            (link = laid) = lay(head, handle = .Some(value = made), link = link);
+                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, waiter = waiter)), aside = back))
+                        }
+                        .Done(result = here) {
+                            // No thread could be made, and the task ran to its
+                            // end here, as `threads.start` does (lang.md 4.2).
+                            .Ok = here else { .Error(reason) { .Error(reason) } };
+                            (link = laid) = no_thread(head, link = link);
+                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, waiter = waiter)), aside = back))
+                        }
+                    }
+                }
+            }
         }
         .Join(place, key, here = here, held = held) {
-            (result = joined, held = back) = join_ended(place, here = here, held = held, thread = thread);
-            (result = answer) = joining(bound, result = joined);
-            .Ok(value = (reply = .Join(key, result = answer, held = back)))
+            (host = mine) = take_back(aside = aside);
+            .Ok(value = (result = joined, host = after, held = back)) = join_thread(place, until = bound.until, here = here, held = held, thread = thread, host = mine) else {
+                .Error(reason) { .Error(reason) }
+            };
+            (result = answer, host = later) = joining(bound, result = joined, host = after);
+            (aside = again) = put_back(done = spent, host = later);
+            .Ok(value = (reply = .Join(key, result = answer, held = back), aside = again))
         }
         .Cancel(key, held = held) { .Ok(value = (reply = .Cancel(key, held = held))) }
     }
@@ -1721,7 +1933,9 @@ pub perform = function (
 
 // Runs a task from the state in its frame to its end, on this thread: each
 // step in turn, and each request it hands up performed at once. Every step
-// runs on the Host it is given, so the trace is the task's own.
+// runs on the Host it is given, so the trace is the task's own; the driver's
+// is set aside. `inline` and `workers` are this loop, with the spawns of
+// their tasks performed here and apart.
 pub drive = function (
     F: const Machine,
     args: 0 F.Args,
@@ -1730,16 +1944,20 @@ pub drive = function (
     state: 0 F.State(args),
     own: Own(F, args, at, out, state),
     fresh: Eq(F.Awaiting(args, state), .None),
+    spawning: Spawning,
+    spent: List(Event),
+    aside: Aside(spent),
     thread: ThreadId,
     root: Mask(thread, .Top),
     may: Blocking,
     done: List(Event),
     host: Host(done),
-) -> Result((root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), own: After(F, args, at, out, .Done, state)), Exited) {
+) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), host: Host(append(_, done)), own: After(F, args, at, out, .Done, state)), Exited) {
     loop (
         current: 0 F.State(args) = state,
         own: Own(F, args, at, out, current) = own,
         got: Wake(F.Awaiting(args, current)) = .Start(none = fresh),
+        aside: Aside(spent) = aside,
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
         root: Mask(thread, .Top),
@@ -1749,14 +1967,40 @@ pub drive = function (
             .Error(reason) { .Error(reason) }
         };
         match next {
-            .Done { .Ok(value = (own = left)) }
+            .Done { .Ok(value = (aside = aside, own = left)) }
             .Wait(want) {
                 (access = a, filled = f, result = r, slots = k, asks = told) = left;
-                .Ok(value = (reply = answer)) = perform(want, thread = thread) else { .Error(reason) { .Error(reason) } };
-                self(got = .Replied(reply = answer, want = want, same = told), current = after, own = (access = a, filled = f, result = r, slots = k))
+                .Ok(value = (reply = answer, aside = back)) = perform(want, spawning, thread = thread, aside = aside) else { .Error(reason) { .Error(reason) } };
+                self(got = .Replied(reply = answer, want = want, same = told), current = after, own = (access = a, filled = f, result = r, slots = k), aside = back)
             }
         }
     }
+};
+
+// Runs the root task of `block_on` to its end on this thread, with this
+// thread's Blocking: the `block_on` of a driver that performs each request at
+// once. `inline` and `workers` are this, and differ only in `spawning`. The
+// caller's Host is the driver's, set aside while the task runs on its own.
+pub drive_root = function (
+    F: const Machine,
+    args: 0 F.Args,
+    at: Ref(TaskCell(F, args)),
+    spawning: Spawning,
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    fresh: Fresh(at),
+    done: List(Event),
+    host: Host(done),
+) -> Result((root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
+    .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
+    (aside = mine) = set_aside(host = host);
+    .Ok(value = (aside = back, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
+        drive(at = at.frame.ref, out = at.result.ref, spawning, F = F, args = args, state = first, own = tokens, fresh = none, aside = mine, host = child) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (host = again) = take_back(aside = back);
+    .Ok(value = (host = again, ended = .Ended(shell = sh, header = hd, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran)))
 };
 
 // Runs a spawned task to its end: takes the cell's typed tokens out of the
@@ -1782,15 +2026,18 @@ run_task = function (
     slots: NoMask(F.Slots(args)),
     holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
-) -> Result((root: Mask(thread, .Top), may: Blocking, task: Joinable(done_of(at, capturable))), Exited) {
+    spawning: Spawning,
+    spent: List(Event),
+    aside: Aside(spent),
+) -> Result((root: Mask(thread, .Top), may: Blocking, aside: Aside(spent), task: Joinable(done_of(at, capturable))), Exited) {
     cell = memory.retype(at = word, U = TaskCell(F, args));
     e = cell_of(same);
     (inside = packed) = invariant.cancel(handle = fact, stake = stake);
     (held = mine) = atomic.at_elim(saw = saw, kept = packed);
     (held = .Started(shell = sh, header = hd, bits = b, run = word_run, aligned = run_aligned, frame = fr, state = first, own = tokens, fresh = none, host = child)) =
         started_at(at = at, back = cell, is = e, held = mine);
-    .Ok(value = (host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
-        drive(at = cell.frame.ref, out = cell.result.ref, F = F, args = args, state = first, own = tokens, fresh = none, host = child) else {
+    .Ok(value = (aside = lent, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
+        drive(at = cell.frame.ref, out = cell.result.ref, spawning, F = F, args = args, state = first, own = tokens, fresh = none, aside = aside, host = child) else {
         .Error(reason) { .Error(reason) }
     };
     (held = over) = closed_at(
@@ -1808,7 +2055,7 @@ run_task = function (
         level = level_of(F, args),
         fill = function (name = own) { },
     );
-    .Ok(value = (task = (m = m, stake = again, w = w, seen = seen, fact = ended)))
+    .Ok(value = (aside = lent, task = (m = m, stake = again, w = w, seen = seen, fact = ended)))
 };
 
 // The `run` of a spawned task: a lambda made where F is known, whose type
@@ -1827,8 +2074,8 @@ pub make_run = function (
     holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
     capturable: Capturable(F.Args),
 ) -> RunOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, v, done_of(at, capturable)) {
-    function (word, same = here, thread = t, root = mask, may = may, saw = s, stake = whole) {
-        run_task(word, at = at, fact = fact, same = here, may = may, saw = s, stake = whole)
+    function (word, how, same = here, thread = t, root = mask, may = may, saw = s, stake = whole, spent = before, aside = lent) {
+        run_task(word, spawning = how, at = at, fact = fact, same = here, may = may, saw = s, stake = whole, aside = lent)
     }
 };
 

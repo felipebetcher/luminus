@@ -46,12 +46,10 @@ block_on = function (
     done: List(Event),
     host: Host(done),
 ) -> Result((rt: Idle, root: Mask(thread, .Top), may: Blocking, host: Host(append(_, done)), ended: Ended(at)), Exited) {
-    .Fresh(shell = sh, header = hd, frame = fr, state = first, own = tokens, fresh = none, host = child) = fresh;
-    .Ok(value = (host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
-        driver.drive(at = at.frame.ref, out = at.result.ref, F = F, args = args, state = first, own = tokens, fresh = none, host = child) else {
+    .Ok(value = (ended = over)) = driver.drive_root(at, spawning = .Here, F = F, args = args, fresh = fresh) else {
         .Error(reason) { .Error(reason) }
     };
-    .Ok(value = (rt, ended = .Ended(shell = sh, header = hd, frame = fr, state = gone, slots = empty, value = got, result = filled, host = ran)))
+    .Ok(value = (rt, ended = over))
 };
 
 pub inline: Driver = .Driver(open, close, block_on, Loop = function (inst, home) { Idle }, Send = function (S) { Unit });
