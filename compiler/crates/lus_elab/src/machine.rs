@@ -2435,6 +2435,9 @@ impl Lowering<'_, '_, '_, '_> {
         out.push(self.tree.let_stmt(start, None, got, Some(exits)));
         // Each parameter is the argument the task started with.
         for index in 0..params.len() {
+            if !self.param_equated(index) {
+                continue;
+            }
             let eq = format!("f#{}", index + EQS);
             out.push(self.held_refl(&eq));
         }
@@ -5029,6 +5032,9 @@ impl Lowering<'_, '_, '_, '_> {
             let (Some(user), Some(param)) = (field.user, self.params.get(index)) else {
                 continue;
             };
+            if !self.param_equated(index) {
+                continue;
+            }
             let eq = self.tree.sym(&format!("f#{}", out.len() + EQS));
             out.push((field.field, *param, eq));
             let _ = user;
@@ -5072,6 +5078,9 @@ impl Lowering<'_, '_, '_, '_> {
         let start = self.start_pattern(params);
         let mut eqs = Vec::new();
         for (index, param) in params.iter().enumerate() {
+            if !self.param_equated(index) {
+                continue;
+            }
             let ty = self.eq_to_args(*param, *param);
             let field = self.tree.sym(&format!("f#{}", index + EQS));
             eqs.push(self.tree.binder_of(field, ty));
@@ -5402,6 +5411,9 @@ impl Lowering<'_, '_, '_, '_> {
                 name: Some(field),
                 value,
             });
+            if !self.param_equated(index) {
+                continue;
+            }
             let eq = self.tree.sym(&format!("f#{}", index + EQS));
             let refl = self.tree.ctor("Refl");
             eqs.push(Arg {
@@ -5489,6 +5501,29 @@ impl Lowering<'_, '_, '_, '_> {
             .values()
             .find_map(|seen| seen.locals.get(level))
             .is_none_or(|local| matches!(local.held, Held::Once | Held::Many))
+    }
+
+    /// Whether what is held keeps the parameter numbered `index` equal to
+    /// the argument: a value used once or a token is not, since no type of
+    /// the machine reads it. Its equation would be cast along the equations
+    /// of the parameters its type names, and the step could not give that
+    /// cast back: a match on a proof converts to no other proof (`lang.md`
+    /// 3.4).
+    ///
+    /// Cost: one search of what the plain function saw.
+    /// Invariants: [`Self::start_value`], [`Self::held_def`],
+    /// [`Self::start_branch`] and [`Self::param_eqs`] skip the same
+    /// parameters, so the fields of what is held agree.
+    /// Mirrors: [`Self::param_runs`].
+    /// Called by: the four above.
+    fn param_equated(&self, index: usize) -> bool {
+        let Some(level) = self.param_levels.get(index) else {
+            return true;
+        };
+        self.seen
+            .values()
+            .find_map(|seen| seen.locals.get(level))
+            .is_none_or(|local| matches!(local.held, Held::Many | Held::Erased))
     }
 
     /// `name#step`: given the driver's `Block` and `Later`, its `hold`, the
