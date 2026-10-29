@@ -794,6 +794,30 @@ pub(crate) struct Abstraction {
     pub(crate) env: Env,
 }
 
+impl HoleSite {
+    /// Lets go of what the site copied of its scope, once the hole is
+    /// decided: the locals, the definitions, the environment, the
+    /// hypotheses and the uses. What says where the hole is and which
+    /// unknown it is stays.
+    ///
+    /// # Cost
+    ///
+    /// Drops what the site holds; nothing is copied.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::begin_definition`].
+    fn forget_scope(&mut self) {
+        self.locals = Vec::new();
+        self.defs = SavedDefs::default();
+        self.env = Env::empty();
+        self.defs_at = Vec::new();
+        self.hypotheses = Vec::new();
+        self.limits = Vec::new();
+        self.uses = Vec::new();
+    }
+}
+
 /// One change of the locals, kept so that a checkpoint is taken back by
 /// undoing the changes made since it, and not by a copy of every local:
 /// a statement takes a checkpoint, and a copy would cost the whole scope
@@ -5929,6 +5953,16 @@ impl<'s> Ctx<'s> {
     /// `crate::top::item_statement`.
     pub fn begin_definition(&mut self, definition: Definition) {
         self.clear_locals();
+        // A checkpoint is taken for one statement and never outlives it, so
+        // nothing goes back past here: the log of the locals of the
+        // definitions before, which holds every local they had, is dropped.
+        self.locals_log.clear();
+        // The sites of the holes of the definitions before were decided
+        // with them: what each copied of its scope is read no more.
+        for site in &mut self.hole_sites {
+            site.forget_scope();
+        }
+        self.cx.metas_mut().release();
         self.asked_memo.clear();
         self.asked_memo_index.clear();
         self.limit_work();

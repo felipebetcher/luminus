@@ -116,6 +116,9 @@ struct Entry {
     /// Its type as a closed type, when it was written where the meta was
     /// made ([`MetaStore::set_closed`]).
     closed: Option<Value>,
+    /// True once its definition ended and what it held of its scope was let
+    /// go of ([`MetaStore::release`]).
+    released: bool,
     /// Its solution, once something found one.
     solution: Option<Solution>,
 }
@@ -140,6 +143,9 @@ struct Entry {
 #[derive(Default)]
 pub struct MetaStore {
     metas: Vec<Entry>,
+    /// How many metas and how many scope nodes [`MetaStore::release`] let
+    /// go of.
+    released: (u32, u32),
     /// The tree of scopes: one node per binder the elaborator brought into
     /// scope.
     scopes: Vec<ScopeNode>,
@@ -235,6 +241,7 @@ impl MetaStore {
             scope,
             kept: OnceCell::new(),
             closed: None,
+            released: false,
             solution: None,
         });
         id
@@ -670,6 +677,13 @@ impl MetaStore {
             .is_some_and(|entry| entry.scope.defined)
     }
 
+    /// True once the definition of a meta ended and it let go of its scope.
+    pub fn is_released(&self, meta: MetaId) -> bool {
+        self.metas
+            .get(meta.index() as usize)
+            .is_some_and(|entry| entry.released)
+    }
+
     /// The scope a meta was made in.
     pub fn scope(&self, meta: MetaId) -> Option<&MetaScope> {
         Some(&self.metas.get(meta.index() as usize)?.scope)
@@ -765,6 +779,34 @@ impl MetaStore {
     pub fn scope_count(&self) -> u32 {
         count(self.scopes.len())
     }
+
+    /// Lets go of what every meta and every scope node made so far holds
+    /// for reading their scopes: the environments, the closed types, the
+    /// types of the binders. The definitions they were made in are written
+    /// and zonked, and read none of it again; a solution stays, for a term
+    /// of another definition that still names one of its metas. A reading
+    /// of such a meta that would need its scope is `BadId`.
+    ///
+    /// # Cost
+    ///
+    /// One step for each meta and each node made since the last release.
+    ///
+    /// # Called by
+    ///
+    /// `lus_elab::ctx::Ctx::begin_definition`.
+    pub fn release(&mut self) {
+        let (metas, scopes) = self.released;
+        for entry in self.metas.iter_mut().skip(metas as usize) {
+            entry.scope.env = Env::empty();
+            entry.closed = None;
+            entry.released = true;
+        }
+        let blank = Value::Integer(crate::integer::IntegerType::U64, 0);
+        for node in self.scopes.iter_mut().skip(scopes as usize) {
+            node.ty = blank.clone();
+        }
+        self.released = (count(self.metas.len()), count(self.scopes.len()));
+    }
 }
 
 /// The type of a meta as a closed type: the `Pi` over the binders of its
@@ -789,6 +831,9 @@ pub fn closed_type(cx: &mut Cx, meta: MetaId) -> Result<Value, CoreError> {
         .and_then(|entry| entry.closed.clone())
     {
         return Ok(closed);
+    }
+    if cx.metas().is_released(meta) {
+        return Err(CoreError::BadId);
     }
     let ty = cx.metas().ty(meta).cloned().ok_or(CoreError::BadId)?;
     let depth = cx.metas().depth(meta);
