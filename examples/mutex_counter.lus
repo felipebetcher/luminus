@@ -55,7 +55,8 @@ add_one = function (state: Worker, thread: ThreadId, done: List(Event), host: Ho
     -> (host: Host(append(_, done)), root, may, result: Back(state)) {
     (flag, counter, shared = fact) = state;
     // The ticket goes into the mutex, and the access to the counter and the
-    // guard are in scope, with no name.
+    // guard are in scope, with no name. The lock waits on the other thread, so
+    // it takes this thread's Blocking and gives it back.
     mutex.lock(flag);
     old = counter.deref;
     next: u64 = match add_checked(a = old, b = 1) {
