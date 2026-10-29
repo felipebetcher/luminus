@@ -4,15 +4,15 @@ variant Dec { Yes; No; }
 variant niche Option_ptr { None; Some(ptr); }
 variant u64_checked { value(i64); overflow; }
 variant Result_i64 { Ok(i64); Error; }
-variant niche Result_ptr { Ok(ptr); Error; }
 variant ptr_test { equal; differ; }
+variant niche Result_ptr { Ok(ptr); Error; }
 layout Vec = struct { i64, i64, ptr }
 layout tuple = struct { Vec }
 symbol puts(const ptr) -> int
-symbol memmove(ptr, const ptr, i64) -> ptr
 symbol malloc(i64) -> ptr
-symbol realloc(ptr, i64) -> ptr
+symbol memmove(ptr, const ptr, i64) -> ptr
 symbol free(ptr)
+symbol realloc(ptr, i64) -> ptr
 string s0 = "out of memory"
 string s1 = "7 and 9 came back"
 string s2 = "the items are wrong"
@@ -148,39 +148,17 @@ b5(v9: Result_i64):
 b6(v13: i64):
     v14 = const 1
     v15 = int addnuw i64 v13, v14
-    v16 = fieldaddr v0, Vec, 2
-    v17 = load v16 : ptr
-    v18 = call main_dresize_d8(v17, v15)
-    switch v18 { Ok => b8, Error => b9 }
+    v16 = call std_dvec_dresize__to_d8(v0, v15)
+    switch v16 { Yes => b8, No => b9 }
 b7():
-    v34 = make Maybe.No()
-    return v34
-b8(v19: ptr):
-    v20 = fieldaddr v0, Vec, 1
-    store v20, v15
-    v21 = fieldaddr v0, Vec, 2
-    store v21, v19
-    v22 = make Maybe.Yes()
-    return v22
+    v19 = make Maybe.No()
+    return v19
+b8():
+    v17 = make Maybe.Yes()
+    return v17
 b9():
-    v23 = call main_dhand__out__array_d7(v15)
-    switch v23 { None => b10, Some => b11 }
-b10():
-    v25 = make Maybe.No()
-    return v25
-b11(v24: ptr):
-    v26 = const 0
-    v27 = elemaddr inbounds v24, i64, v26
-    v28 = sizeof i64
-    v29 = int mul i64 v28, v4
-    v30 = callsymbol memmove(v27, v17, v29)
-    call main_dtake__back__array_d9(v17)
-    v31 = fieldaddr v0, Vec, 1
-    store v31, v15
-    v32 = fieldaddr v0, Vec, 2
-    store v32, v24
-    v33 = make Maybe.Yes()
-    return v33
+    v18 = make Maybe.No()
+    return v18
 }
 
 function std_dvec_dpush_d3(v0: ptr nonnull, v1: i64) -> () total {
@@ -248,7 +226,51 @@ b6(v11: ptr):
     return v13
 }
 
-function main_dresize_d8(v0: ptr nonnull, v1: i64) -> (Result_ptr) total {
+function std_dvec_dresize__to_d8(v0: ptr nonnull, v1: i64) -> (Maybe) total {
+b0(v0: ptr, v1: i64):
+    v2 = fieldaddr v0, Vec, 0
+    v3 = load v2 : i64
+    v4 = fieldaddr v0, Vec, 1
+    v5 = load v4 : i64
+    v6 = fieldaddr v0, Vec, 2
+    v7 = load v6 : ptr
+    v8 = call main_dresize_d10(v7, v1)
+    switch v8 { Ok => b1, Error => b2 }
+b1(v9: ptr):
+    v10 = fieldaddr v0, Vec, 1
+    store v10, v1
+    v11 = fieldaddr v0, Vec, 2
+    store v11, v9
+    v12 = make Maybe.Yes()
+    return v12
+b2():
+    v13 = call main_dhand__out__array_d7(v1)
+    switch v13 { None => b3, Some => b4 }
+b3():
+    v15 = make Maybe.No()
+    return v15
+b4(v14: ptr):
+    v16 = const 0
+    v17 = elemaddr inbounds v14, i64, v16
+    v18 = sizeof i64
+    v19 = int mul i64 v18, v5
+    v20 = callsymbol memmove(v17, v7, v19)
+    call main_dtake__back__array_d9(v7)
+    v21 = fieldaddr v0, Vec, 1
+    store v21, v1
+    v22 = fieldaddr v0, Vec, 2
+    store v22, v14
+    v23 = make Maybe.Yes()
+    return v23
+}
+
+function main_dtake__back__array_d9(v0: ptr nonnull) -> () total {
+b0(v0: ptr):
+    callsymbol free(v0)
+    return
+}
+
+function main_dresize_d10(v0: ptr nonnull, v1: i64) -> (Result_ptr) total {
 b0(v0: ptr, v1: i64):
     v4 = sizeof i64
     v5 = checked mul i64 v4, v1 : u64_checked
@@ -286,12 +308,6 @@ b8(v18: ptr):
 b9():
     v20 = make Result_ptr.Error()
     return v20
-}
-
-function main_dtake__back__array_d9(v0: ptr nonnull) -> () total {
-b0(v0: ptr):
-    callsymbol free(v0)
-    return
 }
 
 main = main_dmain

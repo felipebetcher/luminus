@@ -3108,8 +3108,9 @@ A token inside a content is used by following the path. `get` of `vec.lus`
 `held` has, so the mend gives `Access(vector, held)`. Only `vec.lus` sees the
 constructor, so only there does it come out.
 
-A record in a cell is changed field by field, with no move of the whole. `grow`
-of `vec.lus` gives a `Vec` a larger block by two writes:
+A record in a cell is changed field by field, with no move of the whole.
+`resize_to` of `vec.lus`, which `grow` and `reserve` call, gives a `Vec` a
+larger block by two writes:
 
 ```
 mut vector.cap = bigger;
@@ -8630,9 +8631,9 @@ place)` one on an instance of another allocator, which is another type by
 its token and by its instance. A function that mentions `A` only in types
 takes it erased, `A: 0 Allocator`, with `inst: A.Instance`, and writes both
 in the type of its vector, `Ref(Vec(T = T, A = A, inst = inst))`: `size`,
-`get`, `set`, `push`, `clear`, `lend`. A function that calls through `A`
-takes it as a key, `A: const Allocator`, and its state: `new`, `grow`,
-`free`. A call through a field of the key, `A.alloc(T = Node)`, takes the
+`get`, `set`, `push`, `clear`, `lend`, `capacity`, `counted`. A function
+that calls through `A` takes it as a key, `A: const Allocator`, and its
+state: `new`, `grow`, `reserve`, `free`. A call through a field of the key, `A.alloc(T = Node)`, takes the
 state and gives it back with a new cell: it is no term, by the type of the
 field (rule 6 of 1.3). `Allocator` is `*`, so `A: Allocator` alone would be
 a record of code addresses passed at every call, and every call through it
@@ -11324,7 +11325,7 @@ the compiler's.
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
 | `io.lus` | async functions over the requests of `driver.lus`: `read_exact` and `write_all`, which return their progress (below) |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
-| `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
+| `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
 | `driver.lus` | the requests a task makes and their replies, `Op`, `Shielded`, `Bound`, `no_bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform` and `drive`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Task`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`; `GroupCell`, `Group`, `open_group`, `spawn_in`, `join_next`, `release`, `cancel_all`, `shutdown`, `close_group`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |

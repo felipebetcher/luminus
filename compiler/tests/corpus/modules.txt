@@ -1902,14 +1902,19 @@ module std.vec
   item pub Vec def after 4
   item pub new def after 5
   item pub size def after 6
-  item pub get def after 7
-  item pub set def after 8
-  item pub grow def after 9
-  item pub push def after 10
-  item pub clear def after 11
-  item pub free def after 12
-  item Rest def after 13
-  item pub lend def after 14
+  item pub capacity def after 7
+  item pub counted def after 8
+  item pub get def after 9
+  item pub set def after 10
+  item resize_to def after 11
+  item pub grow def after 12
+  item pub push def after 13
+  item wanted def after 14
+  item pub reserve def after 15
+  item pub clear def after 16
+  item pub free def after 17
+  item Rest def after 18
+  item pub lend def after 19
 module examples.heap
   path examples/heap.lus
   state ok

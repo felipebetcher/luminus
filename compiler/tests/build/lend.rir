@@ -10,8 +10,8 @@ layout Vec = struct { i64, i64, ptr }
 layout tuple = struct { Vec }
 symbol puts(const ptr) -> int
 symbol malloc(i64) -> ptr
-symbol realloc(ptr, i64) -> ptr
 symbol free(ptr)
+symbol realloc(ptr, i64) -> ptr
 symbol memmove(ptr, const ptr, i64) -> ptr
 string s0 = "out of memory"
 string s1 = "the first element is 7"
@@ -140,82 +140,17 @@ b5(v9: Result_i64):
 b6(v13: i64):
     v14 = const 1
     v15 = int addnuw i64 v13, v14
-    v16 = fieldaddr v0, Vec, 2
-    v17 = load v16 : ptr
-    v20 = sizeof i64
-    v21 = checked mul i64 v20, v15 : u64_checked
-    switch v21 { value => b8, overflow => b13 }
+    v16 = call std_dvec_dresize__to_d7(v0, v15)
+    switch v16 { Yes => b8, No => b9 }
 b7():
-    v58 = make Maybe.No()
-    return v58
-b8(v18: i64):
-    v22 = int mulnuw i64 v20, v15
-    v23 = const 0
-    v24 = compare eq i64 v22, v23 : ptr_test
-    switch v24 { equal => b10, differ => b9 }
+    v19 = make Maybe.No()
+    return v19
+b8():
+    v17 = make Maybe.Yes()
+    return v17
 b9():
-    v29 = callsymbol realloc(v17, v22)
-    v30 = null
-    v31 = equal v29, v30 : ptr_test
-    switch v31 { equal => b13, differ => b12 }
-b10():
-    v25 = callsymbol malloc(v23)
-    v26 = null
-    v27 = equal v25, v26 : ptr_test
-    switch v27 { equal => b13, differ => b11 }
-b11():
-    callsymbol free(v17)
-    v28 = make Result_ptr.Ok(v25)
-    jump b14(v28)
-b12():
-    v32 = make Result_ptr.Ok(v29)
-    jump b14(v32)
-b13():
-    v33 = make Result_ptr.Error()
-    jump b14(v33)
-b14(v19: Result_ptr):
-    switch v19 { Ok => b15, Error => b16 }
-b15(v34: ptr):
-    v35 = fieldaddr v0, Vec, 1
-    store v35, v15
-    v36 = fieldaddr v0, Vec, 2
-    store v36, v34
-    v37 = make Maybe.Yes()
-    return v37
-b16():
-    v40 = sizeof i64
-    v41 = checked mul i64 v40, v15 : u64_checked
-    switch v41 { value => b20, overflow => b17 }
-b17():
-    v46 = make Option_ptr.None()
-    jump b19(v46)
-b18():
-    v47 = make Option_ptr.Some(v43)
-    jump b19(v47)
-b19(v38: Option_ptr):
-    switch v38 { None => b21, Some => b22 }
-b20(v39: i64):
-    v42 = int mulnuw i64 v40, v15
-    v43 = callsymbol malloc(v42)
-    v44 = null
-    v45 = equal v43, v44 : ptr_test
-    switch v45 { equal => b17, differ => b18 }
-b21():
-    v49 = make Maybe.No()
-    return v49
-b22(v48: ptr):
-    v50 = const 0
-    v51 = elemaddr inbounds v48, i64, v50
-    v52 = sizeof i64
-    v53 = int mul i64 v52, v4
-    v54 = callsymbol memmove(v51, v17, v53)
-    callsymbol free(v17)
-    v55 = fieldaddr v0, Vec, 1
-    store v55, v15
-    v56 = fieldaddr v0, Vec, 2
-    store v56, v48
-    v57 = make Maybe.Yes()
-    return v57
+    v18 = make Maybe.No()
+    return v18
 }
 
 function std_dvec_dpush_d3(v0: ptr nonnull, v1: i64) -> () total {
@@ -253,6 +188,87 @@ function std_dvec_dfree_d6(v0: i64, v1: i64, v2: ptr nonnull) -> () total {
 b0(v0: i64, v1: i64, v2: ptr):
     callsymbol free(v2)
     return
+}
+
+function std_dvec_dresize__to_d7(v0: ptr nonnull, v1: i64) -> (Maybe) total {
+b0(v0: ptr, v1: i64):
+    v2 = fieldaddr v0, Vec, 0
+    v3 = load v2 : i64
+    v4 = fieldaddr v0, Vec, 1
+    v5 = load v4 : i64
+    v6 = fieldaddr v0, Vec, 2
+    v7 = load v6 : ptr
+    v10 = sizeof i64
+    v11 = checked mul i64 v10, v1 : u64_checked
+    switch v11 { value => b1, overflow => b6 }
+b1(v8: i64):
+    v12 = int mulnuw i64 v10, v1
+    v13 = const 0
+    v14 = compare eq i64 v12, v13 : ptr_test
+    switch v14 { equal => b3, differ => b2 }
+b2():
+    v19 = callsymbol realloc(v7, v12)
+    v20 = null
+    v21 = equal v19, v20 : ptr_test
+    switch v21 { equal => b6, differ => b5 }
+b3():
+    v15 = callsymbol malloc(v13)
+    v16 = null
+    v17 = equal v15, v16 : ptr_test
+    switch v17 { equal => b6, differ => b4 }
+b4():
+    callsymbol free(v7)
+    v18 = make Result_ptr.Ok(v15)
+    jump b7(v18)
+b5():
+    v22 = make Result_ptr.Ok(v19)
+    jump b7(v22)
+b6():
+    v23 = make Result_ptr.Error()
+    jump b7(v23)
+b7(v9: Result_ptr):
+    switch v9 { Ok => b8, Error => b9 }
+b8(v24: ptr):
+    v25 = fieldaddr v0, Vec, 1
+    store v25, v1
+    v26 = fieldaddr v0, Vec, 2
+    store v26, v24
+    v27 = make Maybe.Yes()
+    return v27
+b9():
+    v30 = sizeof i64
+    v31 = checked mul i64 v30, v1 : u64_checked
+    switch v31 { value => b13, overflow => b10 }
+b10():
+    v36 = make Option_ptr.None()
+    jump b12(v36)
+b11():
+    v37 = make Option_ptr.Some(v33)
+    jump b12(v37)
+b12(v28: Option_ptr):
+    switch v28 { None => b14, Some => b15 }
+b13(v29: i64):
+    v32 = int mulnuw i64 v30, v1
+    v33 = callsymbol malloc(v32)
+    v34 = null
+    v35 = equal v33, v34 : ptr_test
+    switch v35 { equal => b10, differ => b11 }
+b14():
+    v39 = make Maybe.No()
+    return v39
+b15(v38: ptr):
+    v40 = const 0
+    v41 = elemaddr inbounds v38, i64, v40
+    v42 = sizeof i64
+    v43 = int mul i64 v42, v5
+    v44 = callsymbol memmove(v41, v7, v43)
+    callsymbol free(v7)
+    v45 = fieldaddr v0, Vec, 1
+    store v45, v1
+    v46 = fieldaddr v0, Vec, 2
+    store v46, v38
+    v47 = make Maybe.Yes()
+    return v47
 }
 
 main = examples_dlend_dmain
