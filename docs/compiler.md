@@ -250,6 +250,18 @@ the move in front of it, as a call of a `tracked function` of `memory.lus`
 or `device.lus` or as a built-in form, and elaborates the statement again.
 So the core and the kernel check a move as they check any call.
 
+**The token search by an index** (`tokens::scope::Index`). A request does
+not read every local of the body. `Ctx` keeps the places of the locals that
+hold a token not used, by the former of each token, the places a fact of a
+former may stand in, and the uses by local. A local is read into it the
+first time a read meets it, and what was read is kept with the local. A
+place whose tokens are all used leaves it, a truncation cuts it, and an edit
+in place reads the local again. A local whose read stood on an unknown or a
+definition is read at every request. Where the scope goes back (a rewind,
+a scope entered again, a new definition) or a use is taken back, the index
+is made again at the next read. A read for an error still goes over every
+local.
+
 **A request whose address is a `match`** (`cases`, `lang.md` 4.6). The
 request is answered under each constructor of the scrutinee the address is
 stuck on, up to eight scrutinees. A local that nothing defined is split on
@@ -308,6 +320,15 @@ Steps 2 to 7 are `Ctx::end_of_definition`.
 13. The body is set, and a top-level value of class `1` or `tracked` is
     refused.
 
+**What a finished definition keeps.** On the command line's run
+(`top::elaborate_each`, `Ctx::compact_definitions`), each finished
+definition cuts the store back to its mark and writes again what the
+signature reaches of what it made (`TermStore::cut_back`, `Tail`,
+`Signature::relocate`), and its unknowns lose their solutions. The sites of
+its holes keep where they are and which unknown, and the unknowns let go of
+their environments. A run whose reader reads the unknowns or the sites of
+holes after it, as tests do, keeps the store whole.
+
 **Holes.** A hole reads its hypotheses where the `_` is written. It is
 decided at the end of the definition, so that unification fixes its type
 first (`lang.md` 3.1, "When"). A hole whose type is fixed is decided earlier
@@ -324,6 +345,32 @@ The checker asks goals of 3.1 and 3.2 of its own where it stands, with the
 hypotheses in scope there (`Ctx::ask`): the bound of a read, what a move
 or a fact needs. A proof is the term a hole of that goal written there
 would be filled with.
+
+**What a hole reads first** (`holes::Decide::rings`). A goal is decided
+under every hypothesis in scope (`lang.md` 3.1), but it is tried first
+under two smaller scopes: the facts that mention a variable of the goal,
+then every fact the goal reaches through a chain of facts that share a
+variable. A definition in force is an equation between its variable and
+those of its value, and a link of such a chain. A ring is tried only where
+it has more facts than the one before and fewer than the whole scope, and
+a goal that mentions no variable, such as `Empty`, reads every fact at
+once. What fails under the rings is decided under the whole scope, so the
+answer is the one the rule gives: a goal that only a contradiction among
+facts it does not reach proves is still proved.
+
+**What a hole unfolds** (`holes::closing`). A decided hole is a goal closed
+over the locals it reads, with every definition a branch made unfolded. It
+unfolds a definition only where its goal, the proofs it holds or the types
+of the binders it keeps reach it, directly or through the definitions they
+name in turn (`holes::reach`). A name nothing reaches stays a variable, so
+a scope with a name for each statement before it costs a hole what the hole
+reads. Where the definitions it reaches name each other in a ring, every
+definition is unfolded, as before. The site of each hole moves each name in
+scope under the binders of its unknown (`hypotheses::refinements`); a name
+moved under the same binders before it is kept (`Ctx::moved_names`) and
+taken again by the next site, and a checkpoint drops the ones moved after
+it when the context goes back to it, since such a value may name a term the
+rewind takes back.
 
 `holes` picks the procedure by the head of the goal and stores the evidence
 in a `Decided` term: the closed goal, the hypotheses it read, and the
@@ -356,6 +403,57 @@ interpret is an unknown number, and a hypothesis it cannot read is dropped.
 That can lose a proof and never makes one up. Every certificate is run
 through `lus_core::arith::certificate` before it leaves the search, and
 every counterexample is evaluated against the problem.
+
+**Names** (`indices`, `lus_core::eval::Names`, `lang.md` 4.2). Where a
+statement ends, each index of a token made since the last look that is
+built over another, a constructor with a field of its own type (`.Cons`,
+`.Succ`) or a call that gives a value of such a type (`snoc`, `append`), is
+bound to an erased local, a name. A name is the identity of a value, not a
+variable inside values. `Cx` keeps the value of each name by level and by
+identity (`Cx::named`). `quote` with names on (`Cx::with_names`) and the
+renaming of a solution write the name where they meet that very value;
+every other reader reads the value as it is, so no rule changes.
+Conversion holds two values of one identity equal, and the pattern
+unifier reads a named value as the name's variable. The mark of what was
+looked at goes back with the locals, so the tuple a `match` leaves, which
+stands where its branches' locals stood, is looked at too: the trace after
+a `match` is named as one step over the name before it.
+
+The table of names is kept by state: each name given or taken back is one
+node over the state before it, and is never changed, so a state is a
+number, and a saved stack of definitions keeps the number. Going to
+another state takes back the nodes to the state both come from and gives
+the nodes from there, as the rerooting of a persistent array does
+(Baker; Conchon and Filliâtre). Nothing is cut at a rewind: a scope entered
+again may give names in an older state while the newer one is saved.
+
+**The finder of a trace** (`trace`, `lang.md` 4.2). The proof that a
+`Host` is at `append(did, done)` is built from the layers of the trace held,
+innermost first. Each layer's proof and the list in front so far are bound
+in turn (`trace::layers_out`), and the list is a name while the layers
+after it are written, so the proof of a trace of many layers is one binding
+of each and not each list written again at every layer. A request a cast
+answers gives its unknown the term written (`Unifier::solve_written`), not
+the value read back from it, which would walk as a tree what the proof
+shares; the unknown is solved where it was made, under the rule a solution
+by comparison follows, and the waiting equations are tried again.
+
+**Unknowns by reference** (`lus_core::meta`). An unknown refers to its
+scope instead of copying it. The scope is a tree of nodes, one per binder
+the elaborator brings into scope (`Ctx::push`), each with its parent,
+level, name, type, mark, and whether a solution may name it; a jump
+pointer finds the ancestor at a level in logarithmic steps. An unknown
+keeps the node of its innermost binder, its depth, the environment as it
+stood, and its type written in its scope: making one is constant in the
+scope. `Term::Meta(m)` alone is `m` read in its own scope. `Term::MetaIn(m,
+args)` is `m` read elsewhere, with one value for each level a solution may
+name, and `Elim::Scope(args)` is the same on a value, only ever the first
+elimination of a `Flex`. An environment knows which scope it is, so
+evaluation tells in logarithmic steps whether an unknown reads its own
+scope (`MetaStore::reads_own_scope`). A solution is a term at the depth of
+the unknown's scope, and its value is that term evaluated where the unknown
+was made. A reader that wants a function type over the scope, a decided hole
+or `lus_decide::closed`, gets it from the tree (`meta::closed_type`).
 
 **Termination.** A statement is elaborated with no fuel first, and the
 structural check (`lus_core::check::recursion`) runs on what that made. Each
@@ -883,7 +981,7 @@ these ten lines on standard error and ends with status 2; there is no
 |---|---|---|
 | `--root NAME=DIR` | all but `dump tokens`, `dump ast` | A root: `NAME` is the head of every path into `DIR`. `NAME` is an identifier. A root that is no directory, or that has the name or the directory of an earlier one, is LUS1013 and status 2 |
 | `--format text\|json` | `check` | Text is the head line, the source line and the carets. JSON is one object on each line |
-| `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match`, token requests and the candidates compared, goals asked and the ones remembered, scopes read, unfoldings. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
+| `--timings` | `check`, `build` | The time of each phase, on standard error. For `check`, also one count for each kind of work of the checker: statements elaborated, moves, walks of a `match` and the ones kept, token requests and the candidates compared, goals asked and the ones remembered, scopes read, holes decided at the end of a definition, hypotheses read into a problem of 3.1, atoms compared by conversion, goals read under every hypothesis after the rings, unfoldings; and at the end of the run the terms, argument entries and telescope binders of the store and those the signature reaches, the unknowns, the scope nodes and the name nodes. A count is the same on every machine, so a change to the checker is read off the counts, and the time says what they cost |
 | `--target` | `check`, `build`, `dump rir` | The machine to check and build for, which `std.target` names (`lang.md` 6). The default is this one when it is one of the two, else `arm64-apple`; the other dumps take the default |
 | `--no-attributes` | `build` | No fact a proof gave reaches LLVM |
 | `--emit-ir` | `build` | Keeps the LLVM IR as `OUT.ll` |
