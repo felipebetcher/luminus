@@ -2983,10 +2983,10 @@ checker does both, where a field or the whole is asked (section 4.6):
   access at `S` is asked of a cell held empty at `F(p)`, or a mend asks a
   field empty at `S`, it is taken back. A cell whose access was cut is not
   taken, and a full cell only as the next item says: its fields hold values
-  of one type. So a task
-  is started in an empty slot at its first state, its fields stay at that
+  of one type. So a child
+  is started in an empty slot at its arguments, its fields stay at that
   type while it runs, and the slot is taken back at the some-type once they
-  are emptied. After that, a read through an address viewed before finds an
+  are emptied (`emptied` of `driver.lus`, section 4.11). After that, a read through an address viewed before finds an
   empty cell, and a write through it takes the empty cell at the type the
   view states.
 - A full cell of a some-type is a full cell of its full type at the
