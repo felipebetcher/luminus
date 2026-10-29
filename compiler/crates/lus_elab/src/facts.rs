@@ -316,7 +316,9 @@ fn stated_but(
 /// not in scope.
 /// Whether the token at `steps` from `root` stands inside a value held in
 /// the program: the root or a field on its path, before the token, whose
-/// type is of class `1` or `*`.
+/// type is a `type` of class `1` or `*`. A tuple is no such value: what a
+/// call gives as a tuple is taken apart, and a token in it is in scope by
+/// itself (`lang.md` 2.10, 4.6), as the access `alloca` gives is.
 ///
 /// Cost: one [`crate::tokens::at_path`] and one class for each step.
 /// Invariants: none.
@@ -328,7 +330,12 @@ fn inside_a_value(ctx: &mut Ctx, root: Lvl, steps: &[(u32, Name)], origin: Origi
             break;
         };
         let (_, _, ty) = crate::tokens::at_path(ctx, root, prefix, origin)?;
-        if matches!(crate::roles::class_here(ctx, &ty)?, Class4::One | Class4::Many) {
+        if matches!(ctx.force(&ty)?, Value::TypeCon(..))
+            && matches!(
+                crate::roles::class_here(ctx, &ty)?,
+                Class4::One | Class4::Many
+            )
+        {
             return Ok(true);
         }
     }
