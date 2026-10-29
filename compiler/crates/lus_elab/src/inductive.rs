@@ -384,8 +384,12 @@ fn type_body(
     // read through its body, so the body is set before the roles of the
     // constructors are. `top.rs` keeps it for a top-level definition.
     if let Some(global) = global {
-        let depth = ctx.depth();
-        let written = zonk(ctx.cx_mut(), depth, body)?;
+        // The body stands where the `type` does, at `base`, as its type does:
+        // the parameters in scope here are not its own. An unknown in the
+        // type of a parameter reads the levels of the scope it was made in
+        // (`lang.md` 2.3), so a zonk at another depth writes its solution
+        // with variables that point past the binders of the body.
+        let written = zonk(ctx.cx_mut(), base, body)?;
         ctx.cx_mut()
             .signature_mut()
             .set_global_body(global, written)?;
