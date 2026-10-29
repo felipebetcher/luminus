@@ -85,6 +85,9 @@ pub(crate) fn asked_did(ctx: &Ctx, asked: &Value) -> Elab<Option<(Value, Value, 
     Ok(Some((did, item, done)))
 }
 
+/// A stuck value written again with other eliminations, its head kept.
+type Rebuild = fn(Vec<Elim>, &Value) -> Value;
+
 /// `append(front, rest)` as its type of items, `front` and `rest`: the call
 /// as written, or the `match` it unfolds to where `front` is stuck. Neither
 /// where `front` is a constructor: the call computes.
@@ -103,7 +106,7 @@ fn as_append(ctx: &Ctx, value: &Value) -> Elab<Option<(Value, Value, Value)>> {
     // The body of `append` is one `match` on its front, under its three
     // binders: a stuck one is that `match` at the end of a spine.
     let value = &ctx.force(value)?;
-    let (spine, rebuild): (&[Elim], fn(Vec<Elim>, &Value) -> Value) = match value {
+    let (spine, rebuild): (&[Elim], Rebuild) = match value {
         Value::Rigid(_, spine) => (spine.as_slice(), |elims, value| match value {
             Value::Rigid(head, _) => Value::Rigid(head.clone(), elims.into()),
             other => other.clone(),

@@ -3853,8 +3853,7 @@ impl<'s> Ctx<'s> {
     /// `crate::expr::check_form`, `crate::expr::infer`,
     /// `crate::memory::filled_proof`, `crate::memory::full_in_hand`.
     pub fn hole(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
-        let made = self.hole_written(ty, origin);
-        made
+        self.hole_written(ty, origin)
     }
 
     fn hole_written(&mut self, ty: &Value, origin: Origin) -> Elab<(TermId, Value)> {
@@ -4259,8 +4258,7 @@ impl<'s> Ctx<'s> {
     /// `crate::memory::full_in_hand`, `crate::moves::proved`,
     /// `crate::moves::same_cell`.
     pub fn ask_quietly(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
-        let made = self.ask_quietly_written(goal, origin);
-        made
+        self.ask_quietly_written(goal, origin)
     }
 
     fn ask_quietly_written(&mut self, goal: &Value, origin: Origin) -> Elab<Asked> {
@@ -4388,8 +4386,7 @@ impl<'s> Ctx<'s> {
     ///
     /// `crate::cases::scrutinee_term`, `crate::tokens::same_argument`.
     pub fn decide_holes_in(&mut self, value: &Value) -> Elab<bool> {
-        let made = self.decide_holes_in_written(value);
-        made
+        self.decide_holes_in_written(value)
     }
 
     fn decide_holes_in_written(&mut self, value: &Value) -> Elab<bool> {
