@@ -1012,6 +1012,21 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// `(field = name, ...)` with every label written, as a token field is
+    /// bound: a bare name never fills one (`lang.md` 2.13).
+    fn pat_tuple_labelled(&mut self, names: &[Symbol]) -> PatId {
+        let list: Vec<FieldPat> = names
+            .iter()
+            .map(|name| FieldPat {
+                is_pub: false,
+                name: Some(Ident::new(*name, self.span)),
+                pat: self.pat_name(*name),
+            })
+            .collect();
+        let fields = self.out.add_field_pats(&list);
+        self.out.add_pat(Pat::Tuple(fields), self.span)
+    }
+
     /// `(field = pattern, ...)`, or `(pattern, ...)` by position.
     fn pat_tuple(&mut self, fields: &[(Option<Symbol>, PatId)]) -> PatId {
         let list: Vec<FieldPat> = fields
@@ -2431,6 +2446,9 @@ struct Resumed<'r> {
     got: Symbol,
     /// The next `t#i` free.
     next: usize,
+    /// Of the proofs `from#` hands on from turn to turn, the type the loop
+    /// declares: the first turn decides each at it.
+    proofs: BTreeMap<Symbol, ExprId>,
 }
 
 /// The fields of the state of the `await` numbered `at` that its
@@ -2537,6 +2555,11 @@ struct Lowering<'g, 'a, 'c, 's> {
     /// the first `await` on the same callee, whose slot every `await` on it
     /// shares (`lang.md` 4.11).
     slots: BTreeMap<usize, usize>,
+    /// Of each loop written again where a stop resumes, by its label, the
+    /// token states the turn gave away before the stop: `from#` hands them
+    /// on from a `self` to the next turn, as the loop has nothing to start
+    /// them from.
+    moved: BTreeMap<Symbol, Vec<Symbol>>,
 }
 
 /// The first field number of the equations of the parameters in what a
@@ -2664,6 +2687,7 @@ fn build_parts<'s>(
         got: None,
         child_args: None,
         slots,
+        moved: BTreeMap::new(),
     };
     let defs = lowering.parts(&name_text, &data, body, result)?;
     let (tree, cores) = tree.finish(&[]);
@@ -3327,21 +3351,53 @@ impl Lowering<'_, '_, '_, '_> {
             && let Some((looped, within)) = frame.looped
         {
             let _ = looped;
-            let (head, from) = match within {
-                Within::Inside(_, from) => (self.tree.expr(Expr::SelfFn), from),
-                Within::Around(label, from) => (self.tree.expr(Expr::Name(label)), from),
+            let (head, from, label) = match within {
+                Within::Inside(label, from) => (self.tree.expr(Expr::SelfFn), from, label),
+                Within::Around(label, from) => (self.tree.expr(Expr::Name(label)), from, label),
+            };
+            let moved = match from {
+                true => self.moved.get(&label.sym).cloned().unwrap_or_default(),
+                false => Vec::new(),
             };
             let mut list: Vec<Arg> = self.tree.src.args(args).to_vec();
             let mut copied = Vec::with_capacity(list.len() + 1);
+            let mut carried = Vec::new();
             for arg in list.drain(..) {
+                let value = self.copy_expr(arg.value)?;
+                if let Some(name) = arg.name
+                    && moved.contains(&name.sym)
+                {
+                    carried.push(Arg {
+                        name: Some(name),
+                        value,
+                    });
+                    continue;
+                }
                 copied.push(Arg {
                     name: arg.name,
-                    value: self.copy_expr(arg.value)?,
+                    value,
                 });
             }
             if from {
-                let none = self.tree.ctor("None");
-                copied.push(self.tree.arg(Some(FROM), none));
+                // `from#` runs, and a call writes what runs before what is
+                // erased and before a token (`lang.md` 2.3): it goes before
+                // the first state written by name that is either.
+                let at = copied
+                    .iter()
+                    .position(|arg| arg.name.is_some_and(|name| self.not_run(name.sym)))
+                    .unwrap_or(copied.len());
+                let value = match moved.is_empty() {
+                    true => self.tree.ctor("None"),
+                    false => {
+                        // The states the turn gave away, as `self` gives
+                        // them; one it leaves to be found is found here.
+                        let tuple = self.tree.tuple(&carried);
+                        let error = self.tree.ctor("Error");
+                        let arg = self.tree.arg(Some("reason"), tuple);
+                        self.tree.call(error, &[arg])
+                    }
+                };
+                copied.insert(at, self.tree.arg(Some(FROM), value));
             }
             let args = self.tree.out.add_args(&copied);
             return Ok(self.tree.expr(Expr::Call { head, args }));
@@ -3512,6 +3568,21 @@ impl Lowering<'_, '_, '_, '_> {
     /// The frame of the loop a call in tail position starts again, and its
     /// arguments: `self(...)` is the innermost loop's, and the label of a
     /// loop is that loop's (`lang.md` 2.14).
+    /// Whether the local a `self` names by `sym` is erased or a token where
+    /// the `await`s of the body saw it, and never a value that runs.
+    fn not_run(&self, sym: Symbol) -> bool {
+        let mut found = false;
+        for seen in self.seen.values() {
+            for local in seen.locals.values().filter(|local| local.sym == Some(sym)) {
+                if !(local.token || local.zero) {
+                    return false;
+                }
+                found = true;
+            }
+        }
+        found
+    }
+
     fn loop_called(&self, call: ExprId, rest: &[Frame]) -> Option<(usize, Range<Arg>)> {
         let Expr::Call { head, args } = *self.tree.src.expr(call) else {
             return None;
@@ -4055,6 +4126,12 @@ impl Lowering<'_, '_, '_, '_> {
         let tail = match loops.len() {
             0 => self.resumed_turn(at, &stop, &cont, &mut out)?,
             count => {
+                // The loops written again type their states by the
+                // parameters, as the code before the stop did: the kept
+                // ones are the arguments before the loops start.
+                if self.params_kept(&stop) {
+                    out.push(self.held_refl(&format!("f#{EQS}")));
+                }
                 let labels = self.resumed_labels(&cont, &loops)?;
                 let mut resumed = Resumed {
                     stop: &stop,
@@ -4065,6 +4142,7 @@ impl Lowering<'_, '_, '_, '_> {
                     binders,
                     got: self.tree.sym("got#"),
                     next: 0,
+                    proofs: BTreeMap::new(),
                 };
                 self.resumed_in_loop(at, &mut resumed, count - 1)?
             }
@@ -4225,6 +4303,10 @@ impl Lowering<'_, '_, '_, '_> {
         }
         let mut copied = Vec::with_capacity(states.len() + 4);
         let mut equations: Vec<(Symbol, ExprId, ExprId)> = Vec::new();
+        // The token states the turn gave away before the stop, to a request
+        // or a call: nothing holds them where the loop is written again, and
+        // the `self` that ends the turn gives them back (`lang.md` 2.5).
+        let mut moved: Vec<(Symbol, ExprId)> = Vec::new();
         for state in &states {
             let given = is_given(self.tree, state.name.sym);
             if given || restarts.contains(&state.name.sym) {
@@ -4249,12 +4331,27 @@ impl Lowering<'_, '_, '_, '_> {
                 });
                 continue;
             }
-            let Some(field) = resumed
+            let field = resumed
                 .stop
                 .fields
                 .iter()
-                .find(|field| field.user == Some(state.name.sym))
-            else {
+                .find(|field| field.user == Some(state.name.sym));
+            let token = resumed.stop.seen.locals.values().any(|local| {
+                local.sym == Some(state.name.sym) && (local.token || local.held == Held::Token)
+            });
+            if token && !field.is_some_and(|field| matches!(field.how, How::Kept(Held::Token))) {
+                let Some(ty) = state.ty else {
+                    return Err(never(
+                        self.ctx,
+                        looped,
+                        "a token state of a loop around an `await` whose type is not written",
+                    ));
+                };
+                let ty = self.copy_expr(ty)?;
+                moved.push((state.name.sym, ty));
+                continue;
+            }
+            let Some(field) = field else {
                 return Err(never(
                     self.ctx,
                     looped,
@@ -4266,6 +4363,17 @@ impl Lowering<'_, '_, '_, '_> {
                 .get(&field.level)
                 .copied()
                 .ok_or(CoreError::BadId)?;
+            // A proof is handed on as a token is: its type may name the
+            // states before it, which start from fields of their own, and the
+            // first turn binds it from its field (`lang.md` 2.14).
+            if let Some(written) = state.ty
+                && self.zero_field(resumed.stop, field)
+            {
+                let ty = self.copy_expr(written)?;
+                moved.push((state.name.sym, ty));
+                resumed.proofs.insert(state.name.sym, written);
+                continue;
+            }
             copied.push(LoopState {
                 name: state.name,
                 ty: match state.ty {
@@ -4277,8 +4385,11 @@ impl Lowering<'_, '_, '_, '_> {
             resumed.binders.insert(field.level, state.name.sym);
             // A value the program holds many times, or erased, is equal to
             // what it starts from; a token or a value used once has no
-            // equation.
-            if matches!(field.how, How::Kept(Held::Many) | How::Erased) {
+            // equation, nor has a proof, which says no more than its type,
+            // and whose type may name the states before it.
+            if matches!(field.how, How::Kept(Held::Many) | How::Erased)
+                && !self.zero_field(resumed.stop, field)
+            {
                 let label = self.tree.sym(&format!("e#{}", equations.len()));
                 let head = self.tree.name("Eq");
                 let state_name = self.tree.name_of(state.name.sym);
@@ -4325,9 +4436,33 @@ impl Lowering<'_, '_, '_, '_> {
             .map(|(label, ty, _)| self.tree.binder_of(*label, *ty))
             .collect();
         let payload = self.tree.tuple_type(&binders);
-        let option = self.tree.name("Option");
-        let arg = self.tree.arg(None, payload);
-        let ty = self.tree.call(option, &[arg]);
+        let carried = !moved.is_empty();
+        // `from#: Result((...), (moved: T, ...)) = .Ok(value = (...))` where
+        // a token state was given away: the first turn is `.Ok`, and each
+        // `self` gives `.Error` of the moved states.
+        let (first_ctor, other_ctor, first_field, other_field) = match carried {
+            true => ("Ok", "Error", "value", "reason"),
+            false => ("Some", "None", "value", "value"),
+        };
+        let ty = match carried {
+            true => {
+                let carry: Vec<Binder> = moved
+                    .iter()
+                    .map(|(sym, ty)| self.tree.binder_of(*sym, *ty))
+                    .collect();
+                let carry = self.tree.tuple_type(&carry);
+                let result = self.tree.name("Result");
+                let list = [self.tree.arg(None, payload), self.tree.arg(None, carry)];
+                self.tree.call(result, &list)
+            }
+            false => {
+                let option = self.tree.name("Option");
+                let arg = self.tree.arg(None, payload);
+                self.tree.call(option, &[arg])
+            }
+        };
+        self.moved
+            .insert(label.sym, moved.iter().map(|(sym, _)| *sym).collect());
         let values: Vec<Arg> = entries
             .iter()
             .map(|(label, _, value)| Arg {
@@ -4336,11 +4471,11 @@ impl Lowering<'_, '_, '_, '_> {
             })
             .collect();
         let tuple = self.tree.tuple(&values);
-        let some = self.tree.ctor("Some");
-        let arg = self.tree.arg(Some("value"), tuple);
+        let some = self.tree.ctor(first_ctor);
+        let arg = self.tree.arg(Some(first_field), tuple);
         let start = self.tree.call(some, &[arg]);
         // `kids#` reads `from#`, so it comes after it.
-        let mut written = self.written_states(true);
+        let mut written = self.written_states(true, carried);
         let kids = (written.len() > 2).then(|| written.remove(2));
         copied.extend(written);
         copied.push(LoopState {
@@ -4366,9 +4501,22 @@ impl Lowering<'_, '_, '_, '_> {
             names.push(name);
         }
         let tuple = self.tree.pat_tuple(&pats);
-        let value_sym = self.tree.sym("value");
-        let some = self.tree.pat_ctor("Some", &[(value_sym, tuple)]);
+        let value_sym = self.tree.sym(first_field);
+        let some = self.tree.pat_ctor(first_ctor, &[(value_sym, tuple)]);
         let mut first = Vec::new();
+        // A proof the loops hand on is decided at the type the loop declares,
+        // before the equations of the states are matched: from the field
+        // that keeps it and those equations, as facts (`lang.md` 3.1).
+        if level == 0 {
+            let proofs: Vec<(Symbol, ExprId)> =
+                resumed.proofs.iter().map(|(sym, ty)| (*sym, *ty)).collect();
+            for (sym, written) in proofs {
+                let ty = self.copy_expr(written)?;
+                let pat = self.tree.pat_name(sym);
+                let hole = self.tree.expr(Expr::Hole);
+                first.push(self.tree.let_stmt(pat, Some(ty), hole, None));
+            }
+        }
         for name in names.iter().skip(names.len() - eqs) {
             let text = self.text(*name).to_string();
             first.push(self.refl(&text));
@@ -4464,7 +4612,15 @@ impl Lowering<'_, '_, '_, '_> {
         let mut body = Vec::new();
         let value = self.lower(&stmts, tail.map(Val::Source), &Rc::new(frames), &mut body)?;
         let none_body = self.tree.block(&body, Some(value));
-        let none = self.tree.pat_ctor("None", &[]);
+        let none = match carried {
+            true => {
+                let names: Vec<Symbol> = moved.iter().map(|(sym, _)| *sym).collect();
+                let tuple = self.tree.pat_tuple_labelled(&names);
+                let reason = self.tree.sym(other_field);
+                self.tree.pat_ctor(other_ctor, &[(reason, tuple)])
+            }
+            false => self.tree.pat_ctor(other_ctor, &[]),
+        };
         let from = self.tree.name(FROM);
         let dispatch = self
             .tree
@@ -4847,7 +5003,7 @@ impl Lowering<'_, '_, '_, '_> {
                 },
             });
         }
-        copied.extend(self.written_states(false));
+        copied.extend(self.written_states(false, false));
         let depth = after.iter().filter(|frame| frame.looped.is_some()).count();
         let label = match data.label {
             Some(label) => label,
@@ -4909,7 +5065,7 @@ impl Lowering<'_, '_, '_, '_> {
     ///     .None { std.memory.Access(at#.slots.ref, .Uninit) }
     /// },
     /// ```
-    fn written_states(&mut self, resumed: bool) -> Vec<LoopState> {
+    fn written_states(&mut self, resumed: bool, carried: bool) -> Vec<LoopState> {
         let token = |this: &mut Self, field: &str, content: ExprId| -> ExprId {
             let at = this.tree.name("at#");
             let place = this.tree.field(at, field);
@@ -4948,8 +5104,12 @@ impl Lowering<'_, '_, '_, '_> {
                     let held = self.kids_of(&names, "whole#");
                     let held = self.tree.block(&[], Some(held));
                     let empty = self.tree.block(&[], Some(empty));
-                    let some = self.tree.pat_ctor("Some", &[]);
-                    let none = self.tree.pat_ctor("None", &[]);
+                    let (first, other) = match carried {
+                        true => ("Ok", "Error"),
+                        false => ("Some", "None"),
+                    };
+                    let some = self.tree.pat_ctor(first, &[]);
+                    let none = self.tree.pat_ctor(other, &[]);
                     let from = self.tree.name(FROM);
                     let chosen = self.tree.matching(from, &[(some, held), (none, empty)]);
                     self.tree.block(&[], Some(chosen))
