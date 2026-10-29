@@ -80,10 +80,16 @@ cd "$repo/compiler"
 branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null | sed -E 's/-[a-z0-9]{6}$//' | tr '/' '-')
 owner_repo=$(git remote get-url origin 2>/dev/null | sed -E 's#.*github.com[:/]##; s#\.git$##')
 owner_repo=${owner_repo:-enjoylifefully/luminus}
+# The session's GitHub access is a proxy that serves the REST routes of
+# api.github.com, not GraphQL and not writes to releases, so the asset is
+# found by the REST listing and fetched by its id.
 fetched=""
+assets=$(gh api "repos/$owner_repo/releases/tags/build-cache" --jq '.assets[] | "\(.id) \(.name)"' 2>/tmp/gh.err || true)
 for name in "target-${branch}-x86_64-linux.tar.zst" "target-latest-x86_64-linux.tar.zst"; do
     [ -n "$branch" ] || [ "$name" != "target--x86_64-linux.tar.zst" ] || continue
-    if gh release download build-cache -R "$owner_repo" -p "$name" -O /tmp/target.tar.zst --clobber 2>/tmp/gh.err \
+    id=$(printf '%s\n' "$assets" | awk -v n="$name" '$2 == n {print $1; exit}')
+    [ -n "$id" ] || continue
+    if gh api -H "Accept: application/octet-stream" "repos/$owner_repo/releases/assets/$id" > /tmp/target.tar.zst 2>>/tmp/gh.err \
         || wget -qO /tmp/target.tar.zst "https://github.com/$owner_repo/releases/download/build-cache/$name"; then
         fetched=$name
         break
