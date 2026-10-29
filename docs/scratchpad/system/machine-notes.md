@@ -28,17 +28,25 @@ not done, not decided, or found and not fixed.
 
 ## Found, not fixed
 
-- **An access as an argument.** A task's arguments must be objective
-  (`Objective(Args)`, 2.5, 3.8), and an `Access` is not: `(at: Ref(T),
-  access: Access(at, cells))` as parameters is LUS3007, "the content holds
-  `memory.Access(values, items)`, in the field `read`: put it under `At`".
-  `At` asks a view (`std/atomic.lus`), which only the thread drivers give.
-  So a task cannot be lent a buffer on `inline`; it can take its address
-  and its length (`a_task_reads_an_array_with_its_length`).
-- **An array as an argument** is LUS2044 at the first `await`, read before
-  it or after: "a token held in a field of a value with no name lives
-  across this `await`". The array is a place, and the access to that place
-  is not kept.
+- **An array kept by value across an `await`.** The stop no longer keeps
+  the cell a local with an address gets from its binding (2.10): the state
+  keeps the local by value, and the step gives it a cell again where it
+  binds it. What is left:
+  - the step reads its state out of the cell, and 3.1 asks `Filled` of a
+    state that holds an array: "Where the layout is stuck (section 2.10),
+    `Filled` does not compute, and only a fact gives it", and "`.Init(cells)`
+    of an array whose cells are not known is not full". The state is an
+    erased binder, not a value in hand, and `StepOf` carries no `Filled`
+    of it. A fix: the step's cell access carries `Filled(state)` (or the
+    machine `Solid` of its state), which each stop gives, as it writes a
+    value in hand;
+  - an array parameter (`async function (cells: Array(u64, 4))`) also gives
+    LUS9003, "a core term that cannot be";
+  - an array local written before the `await` and read after it gives
+    LUS4019: its cell is not whole at the `}` of its scope in the stop.
+- **A loop as the body's tail after an `await`**, reading through a token,
+  is LUS7001 in the kernel: it reads another problem for a decided hole
+  (with #522). The same loop in a function called there checks.
 - **A token's value is not kept.** The equation of the parameters to the
   arguments leaves tokens out: a token in scope is placed and given back
   under a new name. A type of a kept parameter that names a token
