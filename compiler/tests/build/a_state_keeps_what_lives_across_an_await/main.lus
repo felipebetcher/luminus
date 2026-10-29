@@ -13,7 +13,7 @@
 memory = std.memory;
 driver = std.driver;
 
-short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+short: Duration = 1000000;
 
 keeps = async function (count: u64) -> u64 {
     half = count / 2;

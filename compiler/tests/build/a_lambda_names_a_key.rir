@@ -1,0 +1,73 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "the first lambda called through the key"
+string s1 = "the first lambda lost its key"
+string s2 = "the second lambda passed the key on"
+string s3 = "the second lambda lost its key"
+cell d0: i64 = { 3 }
+
+function main_dmain() -> () {
+b0():
+    v0 = code main_dmain_dlambda_d0
+    v1 = code main_dmain_dlambda_d1
+    v2 = data d0
+    v3 = load v2 : i64
+    v4 = callcode v0(v3) : (i64) -> (i64)
+    v5 = const 2
+    v6 = compare eq i64 v4, v5 : Dec
+    switch v6 { Yes => b1, No => b2 }
+b1():
+    v7 = string s0
+    v8 = callsymbol puts(v7)
+    jump b3()
+b2():
+    v9 = string s1
+    v10 = callsymbol puts(v9)
+    jump b3()
+b3():
+    v11 = data d0
+    v12 = load v11 : i64
+    v13 = const 1
+    v14 = int addnuw i64 v12, v13
+    v15 = callcode v1(v14) : (i64) -> (i64)
+    v16 = const 5
+    v17 = compare eq i64 v15, v16 : Dec
+    switch v17 { Yes => b4, No => b5 }
+b4():
+    v18 = string s2
+    v19 = callsymbol puts(v18)
+    jump b6()
+b5():
+    v20 = string s3
+    v21 = callsymbol puts(v20)
+    jump b6()
+b6():
+    return
+}
+
+function main_dmain_dlambda_d0(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = call main_dflip__low(v0)
+    return v1
+}
+
+function main_dflip__low(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 1
+    v2 = int xor i64 v0, v1
+    return v2
+}
+
+function main_dmain_dlambda_d1(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = call main_dapply_d2(v0)
+    return v1
+}
+
+function main_dapply_d2(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = call main_dflip__low(v0)
+    return v1
+}
+
+main = main_dmain

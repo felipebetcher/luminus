@@ -1,0 +1,20 @@
+// A value used once stored in a cell of static memory, and taken out again
+// before the `}` of `main`: the cell ends empty, and `main` leaves its
+// access (lang.md 4.2).
+
+(Host, puts) = std.effects;
+memory = std.memory;
+
+pub Ticket = 1 type { pub Ticket(number: u64) };
+
+pub slot = memory.static(value = .Ticket(number = 0), T = Ticket);
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    .Ticket = slot.deref;
+    mut slot.deref = .Ticket(number = 7);
+    .Ticket(number) = slot.deref;
+    match number == 7 {
+        .Yes { puts(text = "the ticket came back out"); }
+        .No { puts(text = "another ticket came out"); }
+    };
+};
