@@ -48,7 +48,6 @@ naps = function (
     done: List(Event),
     host: Host(done),
     root: Mask(thread, .Top),
-    may: Blocking,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -56,7 +55,6 @@ naps = function (
         after: 0 Nap,
         cell: CellAfter(naps_ask, function (at, state) { Access(at, .Uninit) }, at, next, after),
         root: Mask(thread, .Top),
-        may: Blocking,
     ),
     Exited,
 ) {
@@ -134,7 +132,6 @@ race = function (
     done: List(Event),
     host: Host(done),
     root: Mask(thread, .Top),
-    may: Blocking,
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -142,7 +139,6 @@ race = function (
         after: 0 Race,
         cell: CellAfter(race_ask, function (at, state) { Access(at, .Uninit) }, at, next, after),
         root: Mask(thread, .Top),
-        may: Blocking,
     ),
     Exited,
 ) {

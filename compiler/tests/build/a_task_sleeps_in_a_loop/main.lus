@@ -8,7 +8,7 @@
 (ThreadId, Mask) = std.invariant;
 (Machine, TaskCell, Instance, Handle, Task) = std.driver;
 (Duration) = std.system;
-(inline, Kept, Block) = std.inline;
+(inline, Kept) = std.inline;
 memory = std.memory;
 driver = std.driver;
 
@@ -61,7 +61,7 @@ rounds = async function () -> u64 {
 
 // ---- The program ------------------------------------------------------------
 // The machine of an async function is a key, so a function over any of them
-// spawns it: the step at the driver's `Block` and `Later`, and the driver's
+// spawns it: the step at the driver's `Later`, and the driver's
 // `hold`, which keeps a `Kept` leaf erased behind a function of `Unit`
 // (lang.md 3.8).
 
@@ -106,7 +106,7 @@ spawn_on_inline = function (
         cell,
         rt,
         on,
-        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, capturable = held, first = first),
+        step = F.step(Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, capturable = held, first = first),
         D = inline,
         Asks = function (state) { F.Asks(args, state, Later = Kept) },
         Kids = function (at, state) { F.Kids(Kept, args, at, state) },

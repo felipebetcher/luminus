@@ -28,7 +28,6 @@ nowhere = memory.static(value = 0, T = u8);
 
 pub Idle = function (inst: Name, home: ThreadId) -> Type { u8 };
 pub Nowhere = function (inst: Name) -> Type { u8 };
-pub Block = function (thread: ThreadId) -> tracked Type { Blocking };
 
 // A task that has ended: its result in its cell, its state gone, no child
 // held, and the Ring of its bell.
@@ -201,7 +200,7 @@ park = function (
     gives: NoMask(T(first)),
     slots: NoMask(C),
     holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
-    step: StepOf(Block, T, first, Asks, Kids),
+    step: StepOf(T, first, Asks, Kids),
 ) -> (right: Right(inst, part), task: Finished(cell, inst, Kids)) {
     match ticket { }
 };

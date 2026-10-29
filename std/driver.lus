@@ -317,13 +317,12 @@ pub CellAfter = function (
 
 // A step: from the state in the cell and what came, to the next state or the
 // end. `Asks` reads off a state the request it is waiting on, `.None` before
-// the first step. `Block` is what the driver gives a step to wait with:
-// Blocking where the task runs on a thread of its own, nothing where it shares
-// a loop. `Later` is what the driver keeps of a race. `C` is the slots of
+// the first step. A step never blocks the thread it runs on, so it takes no
+// `Blocking`: what waits goes through a request (lang.md 4.11). `Later` is
+// what the driver keeps of a race. `C` is the slots of
 // the children the task awaits, and `Kids` what it holds of them in each
 // state.
 pub StepOf = function (
-    Block: function (thread: ThreadId) -> tracked Type,
     Later: function (kept: 0 Leaf) -> Type,
     S: Type,
     T: function (state: 0 S) -> Type,
@@ -344,7 +343,6 @@ pub StepOf = function (
         done: List(Event),
         host: Host(done),
         root: Mask(thread, .Top),
-        may: Block(thread),
     ) -> Result(
         (
             host: Host(append(_, done)),
@@ -352,7 +350,6 @@ pub StepOf = function (
             after: 0 S,
             cell: CellAfter(Asks, Kids, at, next, after),
             root: Mask(thread, .Top),
-            may: Block(thread),
         ),
         Exited,
     )
@@ -393,14 +390,12 @@ pub Machine = * type {
         begin: function (Later: function (kept: 0 Leaf) -> 1 Type, args: Args)
             -> (state: State(Later, args), same: Eq(state, start(Later, args)), filled: Filled(state)),
         step: function (
-            Block: function (thread: ThreadId) -> tracked Type,
             Later: function (kept: 0 Leaf) -> 1 Type,
             hold: function (kept: 0 Leaf, rest: 0 Later(kept)) -> (get: 0 function (u: Unit) -> Later(kept), same: Eq(get(.Unit), rest)),
             args: 0 Args,
             capturable: Capturable(Args),
             first: 0 State(Later, args),
         ) -> StepOf(
-            Block,
             function (state) { Output(args) },
             first,
             function (state) { Asks(args, state, Later = Later) },
@@ -415,7 +410,6 @@ pub Machine = * type {
 // 2.5). The parent runs the child's machine inside its own: nothing is
 // copied, and the child's state stays in its cell.
 pub step_child = function (
-    Block: function (thread: ThreadId) -> tracked Type,
     Later: function (kept: 0 Leaf) -> Type,
     S: Type,
     T: function (state: 0 S) -> Type,
@@ -423,7 +417,7 @@ pub step_child = function (
     Asks: 0 function (state: 0 S) -> Option(Request(Later)),
     C: Type,
     Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
-    step: StepOf(Block, T, first, Asks, Kids, C = C),
+    step: StepOf(T, first, Asks, Kids, C = C),
     at: Ref(TaskCell(T, first, C)),
     state: 0 S,
     cell: Access(at.state.ref, .Init(state)),
@@ -435,7 +429,6 @@ pub step_child = function (
     done: List(Event),
     host: Host(done),
     root: Mask(thread, .Top),
-    may: Block(thread),
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -443,7 +436,6 @@ pub step_child = function (
         after: 0 S,
         cell: CellAfter(Asks, Kids, at, next, after),
         root: Mask(thread, .Top),
-        may: Block(thread),
     ),
     Exited,
 ) {
@@ -463,13 +455,12 @@ pub start_machine = function (
 
 // One step of the machine of an async function, as a child in its parent's
 // slot: the machine is a key, so its step is known where the program is built
-// (lang.md 2.15), and the parent gives it the driver's `Block`, `Later` and
-// `hold` it was given. The step's families capture the arguments, held at 0,
+// (lang.md 2.15), and the parent gives it the driver's `Later` and `hold` it
+// was given. The step's families capture the arguments, held at 0,
 // so the arguments are `Capturable` (lang.md 2.5, 3.8): the caller, which
 // knows `F`, decides it.
 pub step_machine = function (
     F: const Machine,
-    Block: function (thread: ThreadId) -> tracked Type,
     Later: function (kept: 0 Leaf) -> 1 Type,
     hold: function (kept: 0 Leaf, rest: 0 Later(kept)) -> (get: 0 function (u: Unit) -> Later(kept), same: Eq(get(.Unit), rest)),
     args: 0 F.Args,
@@ -486,7 +477,6 @@ pub step_machine = function (
     done: List(Event),
     host: Host(done),
     root: Mask(thread, .Top),
-    may: Block(thread),
 ) -> Result(
     (
         host: Host(append(_, done)),
@@ -494,12 +484,11 @@ pub step_machine = function (
         after: 0 F.State(Later, args),
         cell: CellAfter(function (state) { F.Asks(args, state, Later = Later) }, function (at, state) { F.Kids(Later, args, at, state) }, at, next, after),
         root: Mask(thread, .Top),
-        may: Block(thread),
     ),
     Exited,
 ) {
     step_child(
-        step = F.step(Block = Block, Later = Later, hold = hold, args = args, capturable = capturable, first = first),
+        step = F.step(Later = Later, hold = hold, args = args, capturable = capturable, first = first),
         at,
         got,
         Asks = function (state) { F.Asks(args, state, Later = Later) },
@@ -604,9 +593,9 @@ pub Right = function (inst: Name, part: Part) -> tracked Type { Token(rights, in
 // task it runs, over what the task holds of its slots in each state, `Kids`,
 // since a parked task keeps those tokens; `Ticket` a request it has not
 // answered yet. A function that reaches the instance through a handle takes
-// the handle's right, at any part, and gives it back. `Block` is what a step
-// of it gets to wait with, and what a spawn on it asks, since the first steps
-// run in the spawn. `hold` keeps a value of its `Later` erased behind a
+// the handle's right, at any part, and gives it back. A step it runs takes no
+// `Blocking`: the driver holds the thread's, and waits with it on what its
+// tasks ask (lang.md 4.11). `hold` keeps a value of its `Later` erased behind a
 // function of `Unit`, for a step generic in `Later` (lang.md 4.11). A claim
 // comes after a wait on the task's bell, so it asks `Blocking`.
 //
@@ -637,7 +626,6 @@ pub Driver = * type {
             Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
         ) -> Type,
         Ticket: function (inst: Name, n: Nat, want: Request(Later)) -> Type,
-        Block: function (thread: ThreadId) -> tracked Type,
         Moves: function (S: Type) -> 0 Type,
         open: function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done))
             -> (root, may, heap, host: Host(append(_, done)), made: Option((rt: Loop(inst, thread), at: Ref(Shared(inst))))),
@@ -688,7 +676,7 @@ pub Driver = * type {
             gives: NoMask(T(first)),
             slots: NoMask(C),
             holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
-            step: StepOf(Block, T, first, Asks, Kids),
+            step: StepOf(T, first, Asks, Kids),
         ) -> (right: Right(inst, part), task: Running(inst, cell, Kids)),
         finish: function (
             inst: Name,
@@ -709,14 +697,14 @@ pub Driver = * type {
             thread: ThreadId,
             rt: Loop(inst, thread),
             root: Mask(thread, .Top),
-            may: Block(thread),
+            may: Blocking,
             want: Request(Later),
             done: List(Event),
             host: Host(done),
         ) -> (
             rt: Loop(inst, thread),
             root: Mask(thread, .Top),
-            may: Block(thread),
+            may: Blocking,
             host: Host(append(_, done)),
             made: Result(Reply(want), (n: Nat, ticket: Ticket(inst, n, want))),
         ),
@@ -750,14 +738,14 @@ pub Driver = * type {
             right: Right(inst, part),
             root: Mask(thread, .Top),
             task: Running(inst, cell, Kids),
-            may: Block(thread),
+            may: Blocking,
             done: List(Event),
             host: Host(done),
         ) -> Result(
             (
                 right: Right(inst, part),
                 root: Mask(thread, .Top),
-                may: Block(thread),
+                may: Blocking,
                 host: Host(append(_, done)),
                 left: Result(
                     (
@@ -935,6 +923,8 @@ pub run = function (
 // child holds `Access(cell.children.ref, .Uninit)`. A driver keeps the slots
 // and what the task holds of them with the task, so neither mentions a mask
 // (lang.md 4.8).
+// The thread's `Blocking` is the driver's, which `submit` waits with; the step
+// takes none, and never blocks the thread (lang.md 4.11).
 pub spawn_step = function (
     D: const Driver,
     inst: Name,
@@ -950,7 +940,7 @@ pub spawn_step = function (
     part: Part,
     on: Handle(D, inst, part),
     root: Mask(thread, .Top),
-    may: D.Block(thread),
+    may: Blocking,
     state: Access(cell.state.ref, .Init(first)),
     filled: Filled(first),
     slot: Access(cell.result.ref, .Uninit),
@@ -965,13 +955,13 @@ pub spawn_step = function (
     holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
     done: List(Event),
     host: Host(done),
-    step: StepOf(D.Block, T, first, Asks, Kids),
+    step: StepOf(T, first, Asks, Kids),
 ) -> Result(
     (
         rt: Instance(D, inst, thread),
         on: Handle(D, inst, part),
         root: Mask(thread, .Top),
-        may: D.Block(thread),
+        may: Blocking,
         host: Host(append(_, done)),
         task: Task(D, inst, cell, Kids),
     ),
@@ -1033,7 +1023,8 @@ pub spawn_step = function (
 };
 
 // Claims a task that has ended, or gives it back. The bell's access comes out
-// of its two tokens, so the cell's four accesses are whole.
+// of its two tokens, so the cell's four accesses are whole. A driver that runs
+// a task on a thread of its own joins that thread here, with `may`.
 pub reap = function (
     D: const Driver,
     inst: Name,
@@ -1048,14 +1039,14 @@ pub reap = function (
     on: Handle(D, inst, part),
     root: Mask(thread, .Top),
     task: Task(D, inst, at, Kids),
-    may: D.Block(thread),
+    may: Blocking,
     done: List(Event),
     host: Host(done),
 ) -> Result(
     (
         on: Handle(D, inst, part),
         root: Mask(thread, .Top),
-        may: D.Block(thread),
+        may: Blocking,
         host: Host(append(_, done)),
         left: Result(
             (
@@ -1090,8 +1081,7 @@ pub reap = function (
 // Starts the machine of an async function from its future, in the background
 // on the instance of `on`: the future is taken apart, which ends its
 // `Pending`, the first state and the bell are written to the cell, and the
-// task runs as `spawn_step` runs it, at the driver's `Block`, `Later` and
-// `hold` (lang.md 4.11). The cell comes empty, as `memory.alloc` gives it a
+// task runs as `spawn_step` runs it, at the driver's `Later` and `hold` (lang.md 4.11). The cell comes empty, as `memory.alloc` gives it a
 // cell of `F.Cell`.
 pub spawn = function (
     D: const Driver,
@@ -1106,7 +1096,7 @@ pub spawn = function (
     part: Part,
     on: Handle(D, inst, part),
     root: Mask(thread, .Top),
-    may: D.Block(thread),
+    may: Blocking,
     state: Access(at.state.ref, .Uninit),
     slot: Access(at.result.ref, .Uninit),
     kids: F.Kids(D.Later, first, at.children.ref, F.start(D.Later, first)),
@@ -1125,7 +1115,7 @@ pub spawn = function (
         rt: Instance(D, inst, thread),
         on: Handle(D, inst, part),
         root: Mask(thread, .Top),
-        may: D.Block(thread),
+        may: Blocking,
         host: Host(append(_, done)),
         task: Task(D, inst, at, function (at, state) { F.Kids(D.Later, first, at, state) }),
     ),
@@ -1141,7 +1131,7 @@ pub spawn = function (
         cell = at,
         rt,
         on,
-        step = F.step(Block = D.Block, Later = D.Later, hold = D.hold, args = first, capturable = args_capturable, first = F.start(D.Later, first)),
+        step = F.step(Later = D.Later, hold = D.hold, args = first, capturable = args_capturable, first = F.start(D.Later, first)),
         D = D,
         Asks = function (state) { F.Asks(first, state, Later = D.Later) },
         Kids = function (at, state) { F.Kids(D.Later, first, at, state) },

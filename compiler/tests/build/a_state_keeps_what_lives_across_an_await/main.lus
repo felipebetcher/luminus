@@ -9,7 +9,7 @@
 (ThreadId, Mask) = std.invariant;
 (Machine, TaskCell, Instance, Handle, Task) = std.driver;
 (Duration) = std.system;
-(inline, Kept, Block) = std.inline;
+(inline, Kept) = std.inline;
 memory = std.memory;
 driver = std.driver;
 
@@ -81,7 +81,7 @@ spawn_on_inline = function (
         cell,
         rt,
         on,
-        step = F.step(Block = Block, Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, capturable = held, first = first),
+        step = F.step(Later = Kept, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = args, capturable = held, first = first),
         D = inline,
         Asks = function (state) { F.Asks(args, state, Later = Kept) },
         Kids = function (at, state) { F.Kids(Kept, args, at, state) },
