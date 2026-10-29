@@ -105,6 +105,31 @@ pub size = function (
     (count = vector.len)
 };
 
+// ---- capacity --------------------------------------------------------------
+// The fields are private, so what a caller outside this file proves of the
+// length and the capacity goes through these two, which run nothing. With
+// them, `reserve` makes room for many pushes at once, and a loop pushes with
+// a fact it carries and no `grow` per element:
+//
+//   .Yes = vec.reserve(vector = numbers.ref, extra = n).room else { .No { ... } };
+//   loop (..., room: Le(add(length(items), nat(left)), vec.capacity(held))) {
+//       vec.counted(held);
+//       vec.push(vector = numbers.ref, item = x);
+//       ...
+//   }
+
+// How many items the block holds.
+pub capacity = function (T: 1 Type, A: 0 Allocator, inst: A.Instance, held: 0 Vec(T = T, A = A, inst = inst)) -> Nat {
+    nat(held.cap)
+};
+
+// `len` counts the items: what `push`'s `room` reads of the length, in words
+// a caller can write.
+pub counted = function (T: 1 Type, A: 0 Allocator, inst: A.Instance, held: 0 Vec(T = T, A = A, inst = inst))
+    -> Eq(nat(held.len), length(held.items)) {
+    held.len_ok
+};
+
 // ---- get and set -----------------------------------------------------------
 // Only for copyable T: a read leaves the element in its cell. No bounds check
 // at runtime: it became the erased `in_bounds`, which the caller obtained from
@@ -162,31 +187,13 @@ pub set = function (
     );
 };
 
-// ---- grow and push ---------------------------------------------------------
-// `grow` makes room for one more element, and says so in its result; `push`
-// asks for that room and cannot fail. A caller that knows there is room gives
-// the proof to `push` directly.
-//
-//   match vec.grow(vector = numbers.ref).room {
-//       .Yes { vec.push(vector = numbers.ref, item = 7); }
-//       .No { ... }
-//   }
-//
-// When the block is full, grow asks the allocator to resize it in place to
-// 2 * cap + 1 cells, so a Vec made with cap 0 grows too. When the allocator
-// cannot, it gives the access to the block and its right to free back as they
-// were, and grow allocates a new block, moves the old one into its first cap
-// cells and frees the old one. Every way out before the move leaves the Vec as it was.
-//
-// The items do not change, and the type of `after` says so. `room` is a Maybe
-// and not an Option: an Option of a proof is erased, and the caller tests this
-// one at runtime.
-//
-// Every exit gives `room` and nothing else. The state of the allocator and the
-// access to the Vec are found there, and at each exit the Vec is mended from
-// its fields as that path left them.
-
-pub grow = function (
+// Resizes the block to `bigger` cells, more than it has. It asks the
+// allocator to resize it in place; when the allocator cannot, it gives the
+// access to the block and its right to free back as they were, and this
+// allocates a new block, moves the old one into its first cap cells and frees
+// the old one. `room` says whether it did; every way out before the move
+// leaves the Vec as it was.
+resize_to = function (
     T: 1 Type,
     A: const Allocator,
     inst: A.Instance,
@@ -194,24 +201,17 @@ pub grow = function (
     vector: Ref(Vec(T = T, A = A, inst = inst)),
     held: 0 Vec(T = T, A = A, inst = inst),
     access: Access(vector, held),
+    bigger: usize,
+    more: Lt(nat(held.cap), nat(bigger)),
     fits: A.Fits(T),
 ) -> (
     state,
     after: 0 Vec(held.items, A = A, inst = inst),
     access: Access(vector, after),
-    room: Maybe(Lt(nat(after.len), nat(after.cap))),
+    room: Maybe(Eq(nat(after.cap), nat(bigger))),
 ) {
     len = vector.len;
     cap = vector.cap;
-    .No = len < cap else {
-        .Yes { (state, room = .Yes) }
-    };
-    // The double is checked: nothing bounds cap. The one after it is not: an
-    // even number below 2^64 is at most 2^64 - 2.
-    .Ok(value = (sum = double)) = add_checked(a = cap, b = cap) else {
-        .Error { (state, room = .No) }
-    };
-    bigger = double + 1;
     // What the block holds. The facts below are about lists, which arithmetic
     // does not reach: each is an instance of a prelude lemma, and the checker
     // chains them by equality.
@@ -276,6 +276,60 @@ pub grow = function (
     }
 };
 
+// ---- grow and push ---------------------------------------------------------
+// `grow` makes room for one more element, and says so in its result; `push`
+// asks for that room and cannot fail. A caller that knows there is room gives
+// the proof to `push` directly.
+//
+//   match vec.grow(vector = numbers.ref).room {
+//       .Yes { vec.push(vector = numbers.ref, item = 7); }
+//       .No { ... }
+//   }
+//
+// When the block is full, grow asks the allocator to resize it in place to
+// 2 * cap + 1 cells, so a Vec made with cap 0 grows too. When the allocator
+// cannot, it gives the access to the block and its right to free back as they
+// were, and grow allocates a new block, moves the old one into its first cap
+// cells and frees the old one. Every way out before the move leaves the Vec as it was.
+//
+// The items do not change, and the type of `after` says so. `room` is a Maybe
+// and not an Option: an Option of a proof is erased, and the caller tests this
+// one at runtime.
+//
+// Every exit gives `room` and nothing else. The state of the allocator and the
+// access to the Vec are found there, and at each exit the Vec is mended from
+// its fields as that path left them.
+
+pub grow = function (
+    T: 1 Type,
+    A: const Allocator,
+    inst: A.Instance,
+    state: A.State(inst),
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
+    access: Access(vector, held),
+    fits: A.Fits(T),
+) -> (
+    state,
+    after: 0 Vec(held.items, A = A, inst = inst),
+    access: Access(vector, after),
+    room: Maybe(Lt(nat(after.len), nat(after.cap))),
+) {
+    len = vector.len;
+    cap = vector.cap;
+    .No = len < cap else {
+        .Yes { (state, room = .Yes) }
+    };
+    // The double is checked: nothing bounds cap. The one after it is not: an
+    // even number below 2^64 is at most 2^64 - 2.
+    .Ok(value = (sum = double)) = add_checked(a = cap, b = cap) else {
+        .Error { (state, room = .No) }
+    };
+    (state = resized, room = sized) = resize_to(state, vector, bigger = double + 1, fits = fits);
+    .Yes = sized else { .No { (state = resized, room = .No) } };
+    (state = resized, room = .Yes)
+};
+
 // There is room: a store and an increment, between the loads of `len` and of
 // the address of the block and the store of `len`. The increment has no
 // overflow check: len < cap and cap < 2^64 give len + 1 < 2^64, and the hole of
@@ -293,6 +347,7 @@ pub push = function (
 ) -> (
     after: 0 Vec(snoc(held.items, item), A = A, inst = inst),
     access: Access(vector, after),
+    kept: Eq(capacity(after), capacity(held)),
 ) {
     len = vector.len;
     mut vector.buf[len] = item;
@@ -306,6 +361,50 @@ pub push = function (
         spare = sub(nat(held.cap), nat(len)),
         rest = sub(nat(held.cap), nat(len1)),
     );
+};
+
+// How many cells `reserve` asks for: what is needed, or `2 * cap + 1` where
+// that is more, so that a caller who reserves a few at a time still grows the
+// block by doubling.
+wanted = function (cap: usize, needed: usize, above: Lt(nat(cap), nat(needed)))
+    -> (bigger: usize, more: Lt(nat(cap), nat(bigger)), enough: Le(nat(needed), nat(bigger))) {
+    .Ok(value = (sum = double)) = add_checked(a = cap, b = cap) else { .Error { (bigger = needed) } };
+    match needed < double + 1 {
+        .Yes { (bigger = double + 1) }
+        .No { (bigger = needed) }
+    }
+};
+
+// Room for `extra` more items at once, so that a loop that pushes them
+// carries `room` and calls no `grow`. The items do not change. Where the
+// spare cells are too few, one resize makes the block large enough: to the
+// length and `extra`, or to `2 * cap + 1` where that is more.
+pub reserve = function (
+    T: 1 Type,
+    A: const Allocator,
+    inst: A.Instance,
+    state: A.State(inst),
+    vector: Ref(Vec(T = T, A = A, inst = inst)),
+    held: 0 Vec(T = T, A = A, inst = inst),
+    access: Access(vector, held),
+    extra: usize,
+    fits: A.Fits(T),
+) -> (
+    state,
+    after: 0 Vec(held.items, A = A, inst = inst),
+    access: Access(vector, after),
+    room: Maybe(Le(add(length(held.items), nat(extra)), capacity(after))),
+) {
+    len = vector.len;
+    cap = vector.cap;
+    .Yes = cap - len < extra else { .No { (state, room = .Yes) } };
+    .Ok(value = (sum = needed)) = add_checked(a = len, b = extra) else {
+        .Error { (state, room = .No) }
+    };
+    (bigger) = wanted(cap, needed);
+    (state = resized, room = sized) = resize_to(state, vector, bigger, fits = fits);
+    .Yes = sized else { .No { (state = resized, room = .No) } };
+    (state = resized, room = .Yes)
 };
 
 // ---- clear and free --------------------------------------------------------
@@ -473,6 +572,9 @@ pub lend = function (
 // load of buf and a call to realloc, and when that fails a malloc, a memmove of
 // cap cells and a free; then the stores of cap and buf. slice at 0 is the
 // address it was given.
+// reserve(v, n) is the loads of len and cap, a subtract and a compare, then,
+// where the spare cells are too few, a checked add and the resize of grow.
+// capacity and counted are nothing.
 // clear(v) is one store. free(v) is one call to free. A Vec cannot be forgotten
 // (it is of class `1`) and cannot be freed with elements inside: the type wants
 // .Nil.

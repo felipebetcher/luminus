@@ -297,7 +297,36 @@ error[LUS2002]: cannot infer: cannot infer `access`; write `access = ...`
 
 A fourth, LUS9003 when the step of an async function asks a single slot empty at `Slot(F = F)`, does not reproduce at the merged shape: it came from the step passing the machine as a term it built badly. The step asks the whole record of slots empty, and asking one slot also checks.
 
-## 7. The cell of an `alloca` of one cell is not reached by `x[0].ref`
+## 7. A parameter of an async function named `at` is taken for the machine's own
+
+An async function whose parameter is named `at` is refused, whatever the parameter's type. The parts of the machine bind `at` themselves (`start(args, at, empty)`, `Kids(args, at, state)`), and the parameter is read as theirs. Any other name checks. Found at `54e7be6`, before any change to `machine.rs`.
+
+```lus
+(Event, Host, Exited) = std.effects;
+driver = std.driver;
+
+waits = async function (at: u64) -> u64 {
+    .Yield(result = slept) = driver.yield_now().await;
+    at % 1000
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    .Ok(value = { })
+};
+```
+
+```
+error[LUS2001]: type mismatch: expected `memory.Ref(?3)`, found `u64`
+ --> main.lus:4:9
+  |
+4 | waits = async function (at: u64) -> u64 {
+  |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  = difference: at = the scrutinee, expected = memory.Ref, found = Integer
+```
+
+With `at: Ref(Pair)` it reads `expected second#Kids(at, State(frame = Start(at = args#.at)))`, `found memory.Access(at, Uninit)`. The fix is a name no source can write for the part's own binder, as `args#` is.
+
+## 8. The cell of an `alloca` of one cell is not reached by `x[0].ref`
 
 `alloca(count = 1)` gives the access to an array of one cell, `.Uninit`. A call that asks the access to that cell at the address `x[0].ref` is refused, though `as_cell` of `memory.lus` is a move the checker writes (lang.md 2.10, 4.6). Writing `memory.as_cell(at = x);` first, and the address as `memory.index(at = x, i = 0)`, checks.
 
@@ -323,7 +352,7 @@ error[LUS4018]: there is no access here: no `memory.Access(kids[..].ref.cell, Un
   = request: memory.Access(kids[..].ref.cell, Uninit)
 ```
 
-## 8. A loop with a `Host` state at the end of an async body that holds an array loses the `Host`
+## 9. A loop with a `Host` state at the end of an async body that holds an array loses the `Host`
 
 The loop is the tail of the body, and an array local is in scope. Binding the loop's value first, `got = loop (...) { ... }; got`, checks. The same body with no array local checks as written.
 
@@ -350,7 +379,7 @@ error[LUS4018]: there is no access here: no `effects.Host(append(_, done))` is i
   = went: `host` was used at line 6
 ```
 
-## 9. The core accepted two parts of a machine that the kernel refused
+## 10. The core accepted two parts of a machine that the kernel refused
 
 While the step learned to keep a local's cell in the frame, two parts the checker wrote were accepted by `lus_core` and refused by the kernel with LUS7001: `name#Kids` and then `name#Asks` of an async function that spawns into an `alloca` of one `TaskCell(child, (n))`. In both, a type named the parameter `n` by the state's field in one place and by the argument `args#.n` in another, with no equation between the two in scope. The kernel is right (lang.md 3.4): the two are different variables. The parts are now written with one name for each, so the shipped compiler does not reach it; the core's acceptance of such a term is the defect, and it shows when a part mixes the two names.
 

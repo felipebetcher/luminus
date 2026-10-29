@@ -1601,6 +1601,17 @@ of type `Type`, and that is part of what the declaration assumes:
 `Family: function (F: function (n: Nat) -> 1 Type) -> 1 Type`,
 `Family(function (n) { Self })` is.
 
+In such an argument the parameters of a constructor are not read, at any
+depth. They are the parameters of the type its value has there, which the
+arguments before it and the fields around it fix, and those are read where
+they stand. So `Access(at, .Uninit)` with `at: Ref(Option(Self))` is
+accepted: `.Uninit` is a `Content(Option(Self))`, and `Option(Self)` is the
+argument `T` of `Access`, which is a `Type`. The fields of a constructor
+are read, so `Self` held as a value in such an argument is rejected. A
+token or a fact follows the same rules as any declared former: in
+`Invariant(n, (k: 0 function (x: Self) -> u64), .Atomic, 1)` the content is
+of type `tracked Type`, and `Self` stands to the left of an arrow in it.
+
 ### 2.5 Functions
 
 - `function (binders) -> T { body }` is a function with a declared type.
@@ -3113,8 +3124,9 @@ A token inside a content is used by following the path. `get` of `vec.lus`
 `held` has, so the mend gives `Access(vector, held)`. Only `vec.lus` sees the
 constructor, so only there does it come out.
 
-A record in a cell is changed field by field, with no move of the whole. `grow`
-of `vec.lus` gives a `Vec` a larger block by two writes:
+A record in a cell is changed field by field, with no move of the whole.
+`resize_to` of `vec.lus`, which `grow` and `reserve` call, gives a `Vec` a
+larger block by two writes:
 
 ```
 mut vector.cap = bigger;
@@ -8635,9 +8647,9 @@ place)` one on an instance of another allocator, which is another type by
 its token and by its instance. A function that mentions `A` only in types
 takes it erased, `A: 0 Allocator`, with `inst: A.Instance`, and writes both
 in the type of its vector, `Ref(Vec(T = T, A = A, inst = inst))`: `size`,
-`get`, `set`, `push`, `clear`, `lend`. A function that calls through `A`
-takes it as a key, `A: const Allocator`, and its state: `new`, `grow`,
-`free`. A call through a field of the key, `A.alloc(T = Node)`, takes the
+`get`, `set`, `push`, `clear`, `lend`, `capacity`, `counted`. A function
+that calls through `A` takes it as a key, `A: const Allocator`, and its
+state: `new`, `grow`, `reserve`, `free`. A call through a field of the key, `A.alloc(T = Node)`, takes the
 state and gives it back with a new cell: it is no term, by the type of the
 field (rule 6 of 1.3). `Allocator` is `*`, so `A: Allocator` alone would be
 a record of code addresses passed at every call, and every call through it
@@ -10107,9 +10119,12 @@ The count of `arc.lus` is `.Final` at 0 and `.Open` elsewhere. The subtract
 of `drop` gives `Wrote(id, next, new)`, and where `new` is 0 `wrote_last`
 says that this write is the last and that the state is 0: the handle that
 left the count at 0 knows that no other is left. `clone` adds one by a
-compare and exchange at `.Relaxed` in a loop, with a checked add, and gives
-`.None` where the count is full: nothing bounds the number of handles, so
-nothing proves `fits` of an `rmw` at `.Add`.
+compare and exchange at `.Relaxed` in a loop, with a checked add, from the
+value a load at `.Relaxed` read, and gives `.None` where the count is full.
+A value that a thread holding a handle reads is above zero: where it is 0,
+`wrote_last` makes its write the last and its value the state, which the
+handle keeps above zero. Nothing bounds the number of handles, so nothing
+proves `fits` of an `rmw` at `.Add`.
 
 ```lus
 atomic = std.atomic;
@@ -10704,9 +10719,10 @@ and `ring_bell` are externs, written in C.
 **`inline`.** `inline` of `inline.lus` performs every request at once, on
 the thread that asks, with the blocking call of `system.lus` and the
 thread's `Blocking`: `perform` and the stepping loop `drive` are in
-`driver.lus`, and `inline`'s `block_on` is a call of `drive`. A request on
-a descriptor waits with `wait_until` up to its deadline, and reaching it
-ends the request `.TimedOut`. Its `Loop` is `Idle`, a `* type` of one
+`driver.lus`, and `inline`'s `block_on` is a call of `drive`. A read
+waits with `wait_until` up to its deadline before it runs; a write and an
+accept run first and wait so only where they fail with `.WouldBlock`, then
+run again. Reaching the deadline ends the request `.TimedOut`. Its `Loop` is `Idle`, a `* type` of one
 constructor, which has no bytes and counts as `1`. `.Spawn` runs the child
 to its end inside the perform, through its `run`, so the header is unused
 and `inline` keeps no list; `.Join` and `.JoinNext` are answered at once,
@@ -11349,7 +11365,7 @@ the compiler's.
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
 | `io.lus` | async functions over the requests of `driver.lus`: `read_exact` and `write_all`, which return their progress (below) |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
-| `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
+| `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
 | `driver.lus` | the requests a task makes and their replies, `Op`, `Shielded`, `Bound`, `no_bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform` and `drive`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Task`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`; `GroupCell`, `Group`, `open_group`, `spawn_in`, `join_next`, `release`, `cancel_all`, `shutdown`, `close_group`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
@@ -11368,7 +11384,7 @@ the compiler's.
 | `device.lus` | `Device`, `read`, `write`; the moves of the checker `split_device`, `join_device`, `cut_device`, `mend_device`, `as_cell_device` and `as_array_device`, which are definitions (sections 4.2 and 4.6) |
 | `dlist.lus` | a doubly linked list of `u64`: `DList`, with its allocator and its instance in its type, and `empty`, `free`, `push_front`, `pop_front`, `push_back` and `pop_back`. `prev` and `next` are plain addresses, an `Option(Ref(Node))` each. The access and the token of the allocator of every node are in a list that the header holds `tracked`, so the header is two words and a node three |
 | `mutex.lus` | a mutex over a flag and a cell. The flag is an atomic cell whose rule makes 0 `.Open` and every other value `.Held`. Its `Cell` is in an `.Atomic` invariant, with what the mutex protects, a token of some type `P`, under the view of the write of 0, while the mutex is free, and a ticket while it is taken. `issued(tickets)`, the `Law` of the tickets, a counter at or below `tickets`; `Tickets(book, tickets, count)`, a `Token` of `count` tickets; `rule`, the rule of the flag; `Guarded`, what a state of the flag guards; `Inside`, the content of the invariant; `Guard`, the `Turn` of the flag with the `In` of the write that took the mutex; `make`, which takes the number of tickets and gives them all; `lock`, a compare and exchange at `.Acquire` in a loop, which takes a ticket and the thread's `Blocking` and gives the `P`, the guard and the `Blocking`; `unlock`, which takes the guard and the `P`, gives the ticket back, and is a store at `.Release`; `cancel`, which takes the whole `Stake`, the whole `Seen` and every ticket, and gives the access to the flag back, with `Eq(state, 0)` and the `P` (section 4.10) |
-| `arc.lus` | `Arc`, a shared handle over a block of a count and a value. The count is an atomic cell whose value 0 is `.Final` and whose every other value is `.Open`, in an `.Atomic` invariant with the count of the handles in ghost state. A handle holds a part of the `Stake`, of the `Seen` of the count, of the access to the value and of the `Alloc`, so the value is objective and `new`, `clone` and `drop` owe `Objective(T)` (section 3.8). `new`; `clone`, a compare and exchange at `.Relaxed` in a loop with a checked add, which gives `.None` where the count is full; `get`; `drop`, a subtract at `.Release`, and on the last handle a fence at `.Acquire`, a `cancel`, an `unshare` and a `free` (section 4.10) |
+| `arc.lus` | `Arc`, a shared handle over a block of a count and a value. The count is an atomic cell whose value 0 is `.Final` and whose every other value is `.Open`, in an `.Atomic` invariant with the count of the handles in ghost state. A handle holds a part of the `Stake`, of the `Seen` of the count, of the access to the value and of the `Alloc`, so the value is objective and `new`, `clone` and `drop` owe `Objective(T)` (section 3.8). `new`; `clone`, a load at `.Relaxed`, then a compare and exchange at `.Relaxed` in a loop with a checked add, which gives `.None` where the count is full; `get`; `drop`, a subtract at `.Release`, and on the last handle a fence at `.Acquire`, a `cancel`, an `unshare` and a `free` (section 4.10) |
 
 `hello.lus` in `examples/` is a `main` that prints two lines. `heap.lus`
 opens the heap, and makes and frees a `Vec`. `binary_search.lus` is binary search
@@ -11472,7 +11488,11 @@ program calls one of the two, and the other is no symbol it links.
 uses, `open`, `read`, `write`, `close`, `fstat`, `clock_gettime`,
 `nanosleep`, `getenv`, `socket`, `setsockopt`, `bind`, `listen`, `accept`,
 `connect`, `getsockname`, `send`, `recv` and `poll`, under their C names
-and not `pub`; what it exports is named in full words. Each call takes the
+and not `pub`; what it exports is named in full words. A record that C
+fills whole where it succeeds, the `struct stat` of `fstat`, the `timespec`
+of `clock_gettime` and the `sockaddr_in` of `accept` and `getsockname`,
+goes in as an empty cell from `alloca`, and the extern gives its cells back
+with a fact that they are full where the call succeeded. Each call takes the
 `Host` and gives it back with what it did in front (section 4.2). `read`
 writes its event in its type, `Host(.Cons(.Read(descriptor, fresh), done))`
 with `fresh` the bytes it read, and every other call gives `Host(append(_,

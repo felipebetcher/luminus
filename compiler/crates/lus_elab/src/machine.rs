@@ -2512,6 +2512,11 @@ enum How {
     /// keeps what the cell holds erased, with `Filled` of it, and the access
     /// to the cell is among the tokens of the slots (`lang.md` 2.10, 4.11).
     Frame(usize),
+    /// Erased, a local whose definition computes nothing from what the
+    /// state holds in the program: the step binds it again to its
+    /// definition where it resumes, and the equation the state keeps says
+    /// that it is the value the field names (`lang.md` 2.5).
+    Linked,
 }
 
 /// What a state of the frame keeps, and the request it waits on.
@@ -4218,7 +4223,7 @@ impl Lowering<'_, '_, '_, '_> {
                         value,
                     });
                 }
-                How::Erased | How::Fact | How::Frame(_) => {
+                How::Erased | How::Fact | How::Frame(_) | How::Linked => {
                     let value = self.tree.name_of(user);
                     erased.push(Arg {
                         name: field_name,
@@ -4329,6 +4334,12 @@ impl Lowering<'_, '_, '_, '_> {
                 in_frame.push((user, k));
                 continue;
             }
+            // A linked local is bound erased by its field, and by its name
+            // to its definition below.
+            if field.how == How::Linked {
+                fields.push((field.field, self.tree.pat_name(field.field)));
+                continue;
+            }
             let name = match field.user {
                 Some(user) if !renamed.contains(&user) => user,
                 _ => field.field,
@@ -4372,6 +4383,21 @@ impl Lowering<'_, '_, '_, '_> {
         for eq in &stop.eqs {
             let name = self.text(eq.field).to_string();
             out.push(self.refl(&name));
+        }
+        // Each linked local is its definition again, read off what the state
+        // holds in the program; the equation taken apart above makes it the
+        // value its field names.
+        let reach = self.reach_by(&stop, &binders);
+        for field in stop.fields.iter().filter(|field| field.how == How::Linked) {
+            let (Some(user), Some(eq)) = (
+                field.user,
+                stop.eqs.iter().find(|eq| eq.level == field.level),
+            ) else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            let value = self.core_of(eq.value, eq.level, reach.clone());
+            let pat = self.tree.pat_name(user);
+            out.push(self.tree.let_stmt(pat, None, value, None));
         }
         let tail = match loops.len() {
             0 => self.resumed_turn(at, &stop, &cont, &mut out)?,
@@ -5734,6 +5760,37 @@ impl Lowering<'_, '_, '_, '_> {
                 value,
             });
         }
+        // A kept local whose definition computes nothing from what the state
+        // holds in the program is kept erased: the step binds it again to
+        // its definition, so the state holds one word where it held two
+        // (`lang.md` 2.5). A local a loop around the `await` binds as a
+        // state starts that loop from its field, and is held.
+        let looped: BTreeSet<Symbol> = cont
+            .rest
+            .iter()
+            .filter_map(|frame| frame.looped)
+            .flat_map(|(looped, _)| bound_in(self.tree.src, looped))
+            .collect();
+        let mut held = kept;
+        for eq in &eqs {
+            let Some(field) = fields.iter().find(|field| field.level == eq.level) else {
+                continue;
+            };
+            if field.how != How::Kept(Held::Many)
+                || field.user.is_none_or(|user| looped.contains(&user))
+                || seen.places.contains(&eq.level)
+            {
+                continue;
+            }
+            if self.computes_nothing(&seen, &held, keys, eq.value, eq.level, 0)? {
+                held.insert(eq.level, How::Linked);
+            }
+        }
+        for field in &mut fields {
+            if let Some(how) = held.get(&field.level) {
+                field.how = *how;
+            }
+        }
         Ok(Stop {
             kids_facts,
             frame_addresses,
@@ -6032,6 +6089,63 @@ impl Lowering<'_, '_, '_, '_> {
     fn filled_sym(&self, field: Symbol) -> Symbol {
         let text = format!("f{}", self.text(field));
         self.tree.sym(&text)
+    }
+
+    /// Whether a definition, under `depth` binders, computes nothing from
+    /// what a state holds in the program, so that the step can bind it
+    /// again where it resumes for no instruction but a constant offset: a
+    /// literal, a constant, a function, a constructor with no field, a key,
+    /// a local the state holds in the program or binds so again, a field of
+    /// one of these, or the address of a field of one (`lang.md` 2.5, 5). A
+    /// local with an address is no such local.
+    fn computes_nothing(
+        &self,
+        seen: &Seen,
+        held: &BTreeMap<u32, How>,
+        keys: u32,
+        term: TermId,
+        depth: u32,
+        rec: u32,
+    ) -> Elab<bool> {
+        if rec >= MAX_DEPTH {
+            return Ok(false);
+        }
+        let store = self.ctx.cx().store();
+        let Some(node) = store.term(term) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        Ok(match node {
+            Term::Var(Ix(ix)) => {
+                let Some(level) = depth.checked_sub(ix.saturating_add(1)) else {
+                    return Err(ElabError::Core(CoreError::BadId));
+                };
+                match held.get(&level) {
+                    _ if level < keys => true,
+                    // A local with an address is read through its cell.
+                    _ if seen.places.contains(&level) => false,
+                    Some(How::Kept(Held::Many) | How::Linked) => true,
+                    Some(_) => false,
+                    None => match seen.locals.get(&level).and_then(|local| local.value) {
+                        Some(value) => {
+                            self.computes_nothing(seen, held, keys, value, level, rec + 1)?
+                        }
+                        None => false,
+                    },
+                }
+            }
+            Term::Integer(..) | Term::Str(_) | Term::Global(_) | Term::Ctor(_) => true,
+            Term::Const(..) => true,
+            Term::Proj(base, _, _) => {
+                self.computes_nothing(seen, held, keys, base, depth, rec + 1)?
+            }
+            Term::Form(form) => match store.form(form) {
+                Some(lus_core::term::Form::Field(base, _, _)) => {
+                    self.computes_nothing(seen, held, keys, base, depth, rec + 1)?
+                }
+                _ => false,
+            },
+            _ => false,
+        })
     }
 
     /// Whether a type is of class `0` by its head: a former declared `0`, or
@@ -6591,10 +6705,10 @@ impl Lowering<'_, '_, '_, '_> {
                         }
                         ty
                     }
-                    How::Erased | How::Frame(_) if !self.zero_field(stop, field) => {
+                    How::Erased | How::Frame(_) | How::Linked if !self.zero_field(stop, field) => {
                         self.tree.marked(Mark::Zero, ty)
                     }
-                    How::Erased | How::Fact | How::Frame(_) => ty,
+                    How::Erased | How::Fact | How::Frame(_) | How::Linked => ty,
                 };
                 fields.push(self.tree.binder_of(field.field, ty));
                 // What a cell in the frame holds is filled, as a state

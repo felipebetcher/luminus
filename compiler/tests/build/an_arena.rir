@@ -15,8 +15,8 @@ layout tuple_1 = struct { Vec }
 symbol puts(const ptr) -> int
 symbol exit(int)
 symbol malloc(i64) -> ptr
-symbol memmove(ptr, const ptr, i64) -> ptr
 symbol free(ptr)
+symbol memmove(ptr, const ptr, i64) -> ptr
 string s0 = "out of memory"
 string s1 = "the arena is full"
 string s2 = "7 and 9 came back"
@@ -198,26 +198,27 @@ b0(v0: i64):
     v4 = checked mul i64 v3, v0 : u64_checked
     switch v4 { value => b4, overflow => b1 }
 b1():
-    v8 = make Option_ptr.None()
-    jump b3(v8)
-b2():
-    v9 = make Option_ptr.Some(v5)
+    v9 = make Option_ptr.None()
     jump b3(v9)
+b2():
+    v10 = make Option_ptr.Some(v6)
+    jump b3(v10)
 b3(v1: Option_ptr):
     switch v1 { None => b5, Some => b6 }
 b4(v2: i64):
-    v5 = callsymbol malloc(v2)
-    v6 = null
-    v7 = equal v5, v6 : ptr_test
-    switch v7 { equal => b1, differ => b2 }
+    v5 = int mulnuw i64 v3, v0
+    v6 = callsymbol malloc(v5)
+    v7 = null
+    v8 = equal v6, v7 : ptr_test
+    switch v8 { equal => b1, differ => b2 }
 b5():
-    v11 = make Option_ptr_i64_i64_i64.None()
-    return v11
-b6(v10: ptr):
-    v12 = const 0
+    v12 = make Option_ptr_i64_i64_i64.None()
+    return v12
+b6(v11: ptr):
     v13 = const 0
-    v14 = make Option_ptr_i64_i64_i64.Some(v10, v12, v13, v0)
-    return v14
+    v14 = const 0
+    v15 = make Option_ptr_i64_i64_i64.Some(v11, v13, v14, v0)
+    return v15
 }
 
 function std_dvec_dnew_d2(v0: ptr nonnull deref 32, v1: i64) -> (Option_i64_i64_ptr) total {
@@ -272,115 +273,52 @@ b2():
     v8 = checked add i64 v5, v5 : u64_checked
     switch v8 { value => b3, overflow => b4 }
 b3(v9: i64):
-    v11 = make Result_i64.Ok(v9)
-    jump b5(v11)
-b4():
-    v12 = make Result_i64.Error()
+    v11 = int addnuw i64 v5, v5
+    v12 = make Result_i64.Ok(v11)
     jump b5(v12)
+b4():
+    v13 = make Result_i64.Error()
+    jump b5(v13)
 b5(v10: Result_i64):
     switch v10 { Ok => b6, Error => b7 }
-b6(v13: i64):
-    v14 = const 1
-    v15 = int addnuw i64 v13, v14
-    v16 = fieldaddr v1, Vec, 2
-    v17 = load v16 : ptr
-    v18 = call main_darena__resize_d10(v0, v17, v15)
-    v19 = fieldaddr v0, State, 0
-    v20 = load v19 : ptr
-    v21 = fieldaddr v0, State, 1
-    v22 = load v21 : i64
-    v23 = fieldaddr v0, State, 2
-    v24 = load v23 : i64
-    v25 = fieldaddr v0, State, 3
-    v26 = load v25 : i64
-    switch v18 { Ok => b8, Error => b9 }
+b6(v14: i64):
+    v15 = const 1
+    v16 = int addnuw i64 v14, v15
+    v17 = call std_dvec_dresize__to_d10(v0, v1, v16)
+    v18 = fieldaddr v0, State, 0
+    v19 = load v18 : ptr
+    v20 = fieldaddr v0, State, 1
+    v21 = load v20 : i64
+    v22 = fieldaddr v0, State, 2
+    v23 = load v22 : i64
+    v24 = fieldaddr v0, State, 3
+    v25 = load v24 : i64
+    switch v17 { Yes => b8, No => b9 }
 b7():
-    v80 = make Maybe.No()
-    return v80
-b8(v27: ptr):
-    v28 = fieldaddr v1, Vec, 1
-    store v28, v15
-    v29 = fieldaddr v1, Vec, 2
-    store v29, v27
-    v30 = make Maybe.Yes()
-    v31 = fieldaddr v0, State, 0
-    store v31, v20
-    v32 = fieldaddr v0, State, 1
-    store v32, v22
-    v33 = fieldaddr v0, State, 2
-    store v33, v24
-    v34 = fieldaddr v0, State, 3
-    store v34, v26
-    return v30
+    v36 = make Maybe.No()
+    return v36
+b8():
+    v26 = make Maybe.Yes()
+    v27 = fieldaddr v0, State, 0
+    store v27, v19
+    v28 = fieldaddr v0, State, 1
+    store v28, v21
+    v29 = fieldaddr v0, State, 2
+    store v29, v23
+    v30 = fieldaddr v0, State, 3
+    store v30, v25
+    return v26
 b9():
-    v35 = slot State
-    v36 = fieldaddr v35, State, 0
-    store v36, v20
-    v37 = fieldaddr v35, State, 1
-    store v37, v22
-    v38 = fieldaddr v35, State, 2
-    store v38, v24
-    v39 = fieldaddr v35, State, 3
-    store v39, v26
-    v40 = call main_darena__alloc__array_d9(v35, v15)
-    v41 = fieldaddr v35, State, 0
-    v42 = load v41 : ptr
-    v43 = fieldaddr v35, State, 1
-    v44 = load v43 : i64
-    v45 = fieldaddr v35, State, 2
-    v46 = load v45 : i64
-    v47 = fieldaddr v35, State, 3
-    v48 = load v47 : i64
-    switch v40 { None => b10, Some => b11 }
-b10():
-    v50 = make Maybe.No()
-    v51 = fieldaddr v0, State, 0
-    store v51, v42
-    v52 = fieldaddr v0, State, 1
-    store v52, v44
-    v53 = fieldaddr v0, State, 2
-    store v53, v46
-    v54 = fieldaddr v0, State, 3
-    store v54, v48
-    return v50
-b11(v49: ptr):
-    v55 = const 0
-    v56 = elemaddr inbounds v49, i64, v55
-    v57 = sizeof i64
-    v58 = int mul i64 v57, v5
-    v59 = callsymbol memmove(v56, v17, v58)
-    v60 = slot State
-    v61 = fieldaddr v60, State, 0
-    store v61, v42
-    v62 = fieldaddr v60, State, 1
-    store v62, v44
-    v63 = fieldaddr v60, State, 2
-    store v63, v46
-    v64 = fieldaddr v60, State, 3
-    store v64, v48
-    call main_darena__free__array_d11(v60, v17)
-    v65 = fieldaddr v60, State, 0
-    v66 = load v65 : ptr
-    v67 = fieldaddr v60, State, 1
-    v68 = load v67 : i64
-    v69 = fieldaddr v60, State, 2
-    v70 = load v69 : i64
-    v71 = fieldaddr v60, State, 3
-    v72 = load v71 : i64
-    v73 = fieldaddr v1, Vec, 1
-    store v73, v15
-    v74 = fieldaddr v1, Vec, 2
-    store v74, v49
-    v75 = make Maybe.Yes()
-    v76 = fieldaddr v0, State, 0
-    store v76, v66
-    v77 = fieldaddr v0, State, 1
-    store v77, v68
-    v78 = fieldaddr v0, State, 2
-    store v78, v70
-    v79 = fieldaddr v0, State, 3
-    store v79, v72
-    return v75
+    v31 = make Maybe.No()
+    v32 = fieldaddr v0, State, 0
+    store v32, v19
+    v33 = fieldaddr v0, State, 1
+    store v33, v21
+    v34 = fieldaddr v0, State, 2
+    store v34, v23
+    v35 = fieldaddr v0, State, 3
+    store v35, v25
+    return v31
 }
 
 function std_dvec_dpush_d4(v0: ptr nonnull, v1: i64) -> () total {
@@ -441,15 +379,61 @@ b0(v0: ptr, v1: i64):
     v3 = checked mul i64 v1, v2 : u64_checked
     switch v3 { value => b1, overflow => b2 }
 b1(v4: i64):
-    v6 = make Result_i64.Ok(v4)
-    jump b3(v6)
-b2():
-    v7 = make Result_i64.Error()
+    v6 = int mulnuw i64 v1, v2
+    v7 = make Result_i64.Ok(v6)
     jump b3(v7)
+b2():
+    v8 = make Result_i64.Error()
+    jump b3(v8)
 b3(v5: Result_i64):
     switch v5 { Ok => b4, Error => b5 }
-b4(v8: i64):
-    v9 = call main_dcarve__top_d12(v0, v8)
+b4(v9: i64):
+    v10 = call main_dcarve__top_d12(v0, v9)
+    v11 = fieldaddr v0, State, 0
+    v12 = load v11 : ptr
+    v13 = fieldaddr v0, State, 1
+    v14 = load v13 : i64
+    v15 = fieldaddr v0, State, 2
+    v16 = load v15 : i64
+    v17 = fieldaddr v0, State, 3
+    v18 = load v17 : i64
+    switch v10 { None => b6, Some => b7 }
+b5():
+    v30 = make Option_ptr.None()
+    return v30
+b6():
+    v20 = make Option_ptr.None()
+    v21 = fieldaddr v0, State, 0
+    store v21, v12
+    v22 = fieldaddr v0, State, 1
+    store v22, v14
+    v23 = fieldaddr v0, State, 2
+    store v23, v16
+    v24 = fieldaddr v0, State, 3
+    store v24, v18
+    return v20
+b7(v19: ptr):
+    v25 = make Option_ptr.Some(v19)
+    v26 = fieldaddr v0, State, 0
+    store v26, v12
+    v27 = fieldaddr v0, State, 1
+    store v27, v14
+    v28 = fieldaddr v0, State, 2
+    store v28, v16
+    v29 = fieldaddr v0, State, 3
+    store v29, v18
+    return v25
+}
+
+function std_dvec_dresize__to_d10(v0: ptr nonnull deref 32, v1: ptr nonnull, v2: i64) -> (Maybe) total {
+b0(v0: ptr, v1: ptr, v2: i64):
+    v3 = fieldaddr v1, Vec, 0
+    v4 = load v3 : i64
+    v5 = fieldaddr v1, Vec, 1
+    v6 = load v5 : i64
+    v7 = fieldaddr v1, Vec, 2
+    v8 = load v7 : ptr
+    v9 = call main_darena__resize_d13(v0, v8, v2)
     v10 = fieldaddr v0, State, 0
     v11 = load v10 : ptr
     v12 = fieldaddr v0, State, 1
@@ -458,43 +442,96 @@ b4(v8: i64):
     v15 = load v14 : i64
     v16 = fieldaddr v0, State, 3
     v17 = load v16 : i64
-    switch v9 { None => b6, Some => b7 }
-b5():
-    v29 = make Option_ptr.None()
-    return v29
-b6():
-    v19 = make Option_ptr.None()
-    v20 = fieldaddr v0, State, 0
-    store v20, v11
-    v21 = fieldaddr v0, State, 1
-    store v21, v13
-    v22 = fieldaddr v0, State, 2
-    store v22, v15
-    v23 = fieldaddr v0, State, 3
-    store v23, v17
-    return v19
-b7(v18: ptr):
-    v24 = make Option_ptr.Some(v18)
-    v25 = fieldaddr v0, State, 0
-    store v25, v11
-    v26 = fieldaddr v0, State, 1
-    store v26, v13
-    v27 = fieldaddr v0, State, 2
-    store v27, v15
-    v28 = fieldaddr v0, State, 3
-    store v28, v17
-    return v24
-}
-
-function main_darena__resize_d10(v0: ptr nonnull deref 32, v1: ptr nonnull, v2: i64) -> (Result_ptr) total {
-b0(v0: ptr, v1: ptr, v2: i64):
-    v3 = make Result_ptr.Error()
-    return v3
+    switch v9 { Ok => b1, Error => b2 }
+b1(v18: ptr):
+    v19 = fieldaddr v1, Vec, 1
+    store v19, v2
+    v20 = fieldaddr v1, Vec, 2
+    store v20, v18
+    v21 = make Maybe.Yes()
+    v22 = fieldaddr v0, State, 0
+    store v22, v11
+    v23 = fieldaddr v0, State, 1
+    store v23, v13
+    v24 = fieldaddr v0, State, 2
+    store v24, v15
+    v25 = fieldaddr v0, State, 3
+    store v25, v17
+    return v21
+b2():
+    v26 = slot State
+    v27 = fieldaddr v26, State, 0
+    store v27, v11
+    v28 = fieldaddr v26, State, 1
+    store v28, v13
+    v29 = fieldaddr v26, State, 2
+    store v29, v15
+    v30 = fieldaddr v26, State, 3
+    store v30, v17
+    v31 = call main_darena__alloc__array_d9(v26, v2)
+    v32 = fieldaddr v26, State, 0
+    v33 = load v32 : ptr
+    v34 = fieldaddr v26, State, 1
+    v35 = load v34 : i64
+    v36 = fieldaddr v26, State, 2
+    v37 = load v36 : i64
+    v38 = fieldaddr v26, State, 3
+    v39 = load v38 : i64
+    switch v31 { None => b3, Some => b4 }
+b3():
+    v41 = make Maybe.No()
+    v42 = fieldaddr v0, State, 0
+    store v42, v33
+    v43 = fieldaddr v0, State, 1
+    store v43, v35
+    v44 = fieldaddr v0, State, 2
+    store v44, v37
+    v45 = fieldaddr v0, State, 3
+    store v45, v39
+    return v41
+b4(v40: ptr):
+    v46 = const 0
+    v47 = elemaddr inbounds v40, i64, v46
+    v48 = sizeof i64
+    v49 = int mul i64 v48, v6
+    v50 = callsymbol memmove(v47, v8, v49)
+    v51 = slot State
+    v52 = fieldaddr v51, State, 0
+    store v52, v33
+    v53 = fieldaddr v51, State, 1
+    store v53, v35
+    v54 = fieldaddr v51, State, 2
+    store v54, v37
+    v55 = fieldaddr v51, State, 3
+    store v55, v39
+    call main_darena__free__array_d11(v51, v8)
+    v56 = fieldaddr v51, State, 0
+    v57 = load v56 : ptr
+    v58 = fieldaddr v51, State, 1
+    v59 = load v58 : i64
+    v60 = fieldaddr v51, State, 2
+    v61 = load v60 : i64
+    v62 = fieldaddr v51, State, 3
+    v63 = load v62 : i64
+    v64 = fieldaddr v1, Vec, 1
+    store v64, v2
+    v65 = fieldaddr v1, Vec, 2
+    store v65, v40
+    v66 = make Maybe.Yes()
+    v67 = fieldaddr v0, State, 0
+    store v67, v57
+    v68 = fieldaddr v0, State, 1
+    store v68, v59
+    v69 = fieldaddr v0, State, 2
+    store v69, v61
+    v70 = fieldaddr v0, State, 3
+    store v70, v63
+    return v66
 }
 
 function main_darena__free__array_d11(v0: ptr nonnull deref 32, v1: ptr nonnull) -> () total {
 b0(v0: ptr, v1: ptr):
-    call main_darena__free_d13(v0, v1)
+    call main_darena__free_d14(v0, v1)
     return
 }
 
@@ -525,11 +562,11 @@ b1():
     return v13
 b2():
     v18 = elemaddr inbounds v3, i64, v5
-    v19 = call std_dbytes_dbytes__of_d15(v18)
+    v19 = call std_dbytes_dbytes__of_d16(v18)
     v20 = const 0
     v21 = elemaddr inbounds v19, byte, v20
-    v22 = call std_dprelude_dcast_d17(v21)
-    v23 = call std_dbytes_dvalue__at_d16(v22)
+    v22 = call std_dprelude_dcast_d18(v21)
+    v23 = call std_dbytes_dvalue__at_d17(v22)
     v24 = int addnuw i64 v5, v10
     v25 = const 1
     v26 = int addnuw i64 v7, v25
@@ -545,7 +582,13 @@ b2():
     return v27
 }
 
-function main_darena__free_d13(v0: ptr nonnull deref 32, v1: ptr nonnull) -> () total {
+function main_darena__resize_d13(v0: ptr nonnull deref 32, v1: ptr nonnull, v2: i64) -> (Result_ptr) total {
+b0(v0: ptr, v1: ptr, v2: i64):
+    v3 = make Result_ptr.Error()
+    return v3
+}
+
+function main_darena__free_d14(v0: ptr nonnull deref 32, v1: ptr nonnull) -> () total {
 b0(v0: ptr, v1: ptr):
     v2 = fieldaddr v0, State, 0
     v3 = load v2 : ptr
@@ -586,17 +629,17 @@ b4():
     return v2
 }
 
-function std_dbytes_dbytes__of_d15(v0: ptr nonnull) -> (ptr nonnull) total {
+function std_dbytes_dbytes__of_d16(v0: ptr nonnull) -> (ptr nonnull) total {
 b0(v0: ptr):
     return v0
 }
 
-function std_dbytes_dvalue__at_d16(v0: ptr nonnull) -> (ptr nonnull) total {
+function std_dbytes_dvalue__at_d17(v0: ptr nonnull) -> (ptr nonnull) total {
 b0(v0: ptr):
     return v0
 }
 
-function std_dprelude_dcast_d17(v0: ptr nonnull) -> (ptr nonnull) total {
+function std_dprelude_dcast_d18(v0: ptr nonnull) -> (ptr nonnull) total {
 b0(v0: ptr):
     return v0
 }

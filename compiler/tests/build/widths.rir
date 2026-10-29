@@ -325,22 +325,23 @@ b51():
     v190 = checked add i8 v186, v189 : i8_checked
     switch v190 { value => b52, overflow => b53 }
 b52(v191: i8):
-    v193 = make Result_i8.Ok(v191)
-    jump b54(v193)
-b53():
-    v194 = make Result_i8.Error()
+    v193 = int addnuw i8 v186, v189
+    v194 = make Result_i8.Ok(v193)
     jump b54(v194)
+b53():
+    v195 = make Result_i8.Error()
+    jump b54(v195)
 b54(v192: Result_i8):
     switch v192 { Ok => b55, Error => b56 }
-b55(v195: i8):
-    v196 = string s15
-    v197 = callsymbol puts(v196)
+b55(v196: i8):
+    v197 = string s15
+    v198 = callsymbol puts(v197)
     jump b57()
 b56():
     jump b57()
 b57():
-    v198 = string s16
-    v199 = callsymbol puts(v198)
+    v199 = string s16
+    v200 = callsymbol puts(v199)
     return
 }
 

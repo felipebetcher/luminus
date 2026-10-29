@@ -870,6 +870,7 @@ behaviour is a bug of the checker.
 | Fact | Source | LLVM | Under `--no-attributes` |
 |---|---|---|---|
 | A sum, difference or product fits | the proof an `_exact` operation takes | `nuw` or `nsw` | dropped |
+| The same, in the `.Ok` of `add_checked`, `sub_checked` or `mul_checked`, and the size of `alloc_array` and `resize_array` where it fitted | the overflow test the operation made: the arm computes the result again | `nuw` or `nsw` | dropped |
 | An index is in bounds | the proof an access at an index owes | `getelementptr inbounds` | dropped |
 | A field path through an address | 2.10 | `getelementptr inbounds` | dropped |
 | A constructor a proof ruled out | 2.6 | `unreachable` | `llvm.trap`, then `unreachable` |

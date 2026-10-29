@@ -671,15 +671,26 @@ pub perform = function (
             reblocked(waits = waits, free = free, may = back);
             .Ok(value = (reply = .Read(result, fresh = fresh)))
         }
+        // A write gives its buffer back whether it ran or not, and an accept
+        // holds none, so each runs first and waits only where it would block:
+        // a descriptor that is ready costs no `poll` and no clock read.
         .Write(file, buffer, count, waits = waits, free = free) {
+            (may = clear) = unblocked(waits = waits, free = free);
+            (result = first, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear);
+            reblocked(waits = waits, free = free, may = back);
+            .Error(reason = error) = first else { .Ok(value) { .Ok(value = (reply = .Write(result = .Ok(value)))) } };
+            .WouldBlock = error else { _ { .Ok(value = (reply = .Write(result = .Error(reason = .Failed(error))))) } };
             (result = found) = ready(file, interest = .Writable, until = bound.until, waits = waits);
             .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Write(result = .Error(reason = why)))) } };
-            (may = clear) = unblocked(waits = waits, free = free);
-            (result, may = back) = system.write_bytes(file, buffer, count, waits = waits, may = clear);
-            reblocked(waits = waits, free = free, may = back);
+            (may = again) = unblocked(waits = waits, free = free);
+            (result, may = after) = system.write_bytes(file, buffer, count, waits = waits, may = again);
+            reblocked(waits = waits, free = free, may = after);
             .Ok(value = (reply = .Write(result = failed(got = result))))
         }
         .Accept(file) {
+            (result = first) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);
+            .Error(reason = error) = first else { .Ok(value) { .Ok(value = (reply = .Accept(result = .Ok(value)))) } };
+            .WouldBlock = error else { _ { .Ok(value = (reply = .Accept(result = .Error(reason = .Failed(error))))) } };
             (result = found) = ready(file, interest = .Readable, until = bound.until, waits = .NonBlocking);
             .Ok = found else { .Error(reason = why) { .Ok(value = (reply = .Accept(result = .Error(reason = why)))) } };
             (result) = system.accept_connection(listener = file, waits = .NonBlocking, may = .Unit, mode = .NonBlocking);

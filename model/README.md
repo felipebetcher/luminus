@@ -16,6 +16,7 @@ The logical root is `luminus`. A file `theories/a/b.v` is the module
 | `layout.v` | A byte, `Layout`, and the definitions of `prelude.lus`, `bytes.lus` and `memory.lus` over it: the size, `Rep`, `Filled`, the bytes of a value, `Bounded`, `whole`, `Reads`, `Valid` and `laid_apart`, over `nat`, line against line. |
 | `types.v` | The reading of a type, of a content, of `Access`, `Alloc` and `Heap`. |
 | `variants.v` | The reading of a type of several constructors: with a tag, with none, and in one word. |
+| `recursive.v` | A type that mentions itself through a token: the access to an empty cell reads only the layout of its type, and a reading made from itself is the union of its approximations. Needs a build. |
 | `access.v` | The tracked moves and the tracked facts of an access. |
 | `instructions.v` | The reads and the writes, and the addresses inside an array. |
 | `heap.v` | The allocator, and the part of an `Alloc`. |
@@ -635,11 +636,13 @@ environment and no thread's `errno` cell, and the machine takes no step
 the system takes. What each owes is what its extern says it does to
 memory: `read` and `recv` store the bytes that came into the first cells
 of the buffer and none past them; `write` and `send` load the cells they
-send; `fstat`, `clock_gettime`, `nanosleep`, `accept`, `getsockname` and
-`poll` store some value of the type of the cell they are given and load
-nothing else; `accept4` does what `accept` does; `clock_nanosleep` loads
-the time it is given and stores some value in the other cell, as
-`nanosleep` does; `open`, `getenv`, `connect`, `bind` and `setsockopt` load
+send; `fstat`, `clock_gettime`, `accept` and `getsockname` take an empty
+cell and, where they succeed, have stored a whole value of its type there,
+every byte of it, and load nothing else, and where they fail they may
+store nothing; `nanosleep` and `poll` store some value of the type of the
+cell they are given and load nothing else; `accept4` does what `accept`
+does; `clock_nanosleep` is given `TIMER_ABSTIME` and a null rest, so it
+loads the time it is given and stores nothing; `open`, `getenv`, `connect`, `bind` and `setsockopt` load
 the string or the record they are given; `getenv` gives a string that is
 `str_frozen`, as a literal is; `__error` and `__errno_location` give an
 access to a cell of the thread that holds a value, and `error_cell_done`
@@ -1681,6 +1684,38 @@ well formed. An integer of the model is any `Z`, and the bytes of `256` at
 `u8` are those of `0`: `Reads` gives no `ty_wf`. An array value of the
 wrong length does not lie apart. A value of the library is a value of its
 type, as `bytes_len` reads it.
+
+### A type that mentions itself through a token
+
+`lang.md` 2.4 reads `Self` in the arguments of a declared former, and in an
+argument that is not a `Type` it does not read the parameters of a
+constructor, which repeat the type the value has there. So
+`Node(at: Ref(Option(Self)), a: Access(at, .Uninit))` is a type, and so is a
+request whose field is an invariant over a cell of requests, the mailbox of
+`driver.lus`. `recursive.v` proves what the reading of such a type rests on.
+It has not been built yet.
+
+- `access_uninit_shape`: `access T l Uninit q` reads of `T` its size, its
+  alignment, the marks of an empty cell and the heights of its erased part.
+  The layout of a type is computed before any reading, so the field `a` of
+  `Node` reads the same at every reading of `Node`.
+- `chain_fix_unfold`: for a map `F` on readings that keeps entailment and
+  goes through the union of a rising chain, the union of the
+  approximations, `F` applied `n` times to `False`, is a fixpoint of `F`.
+  The access at `.Init(v)` holds `ty_rep T v` beside its cells, under `∗`
+  and `∃`, so the reading of a type through such accesses is such an `F`.
+  `chain_fix_timeless`: the union is timeless where `F` keeps timeless
+  readings, which `ty_rep_timeless` asks. No later guards the recursion.
+  A wand from the reading of `Self` is no such `F`, and `lang.md` 2.4 still
+  refuses `Self` to the left of an arrow inside a token.
+
+The fact of an invariant holds the code of its content and not its meaning
+(`PInv` of `invariants/props.v`), so an invariant whose content names the
+type that carries the fact reads no meaning twice. What the model does not
+have yet is the code: a code of a type in `tokens.v` is a finite tree, and
+the code of an access to a cell of a request holds the code of a request.
+A code by name, read through the types of the program as the fixpoint
+above, is the step left.
 
 ## The form of a statement
 

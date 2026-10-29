@@ -3637,6 +3637,431 @@
                   (name arc)
                   block)
                 value))))))))
+(def alive
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (mark *
+            (type))))
+      (binder objective
+        (type
+          (call
+            (name Objective)
+            (arg
+              (name T)))))
+      (binder block
+        (type
+          (mark 0
+            (call
+              (name Ref)
+              (arg
+                (call
+                  (name Block)
+                  (arg
+                    (name T))))))))
+      (binder id
+        (type
+          (name Name)))
+      (binder handles
+        (type
+          (name Name)))
+      (binder name
+        (type
+          (name Name)))
+      (binder value
+        (type
+          (mark 0
+            (name T))))
+      (binder mine
+        (type
+          (name Part)))
+      (binder count
+        (type
+          (mark 0
+            (name u64))))
+      (binder last
+        (type
+          (name Write)))
+      (binder held
+        (type
+          (call
+            (name At)
+            (arg
+              (call
+                (name Guards)
+                (arg
+                  (name block))
+                (arg
+                  (name id))
+                (arg
+                  (name handles))
+                (arg
+                  (name name))
+                (arg
+                  (name value))
+                (arg
+                  (name count))))
+            (arg
+              (call
+                (name view)
+                (arg
+                  (name last)))))))
+      (binder handle
+        (type
+          (call
+            (name Handle)
+            (arg
+              (name handles))
+            (arg
+              (name mine)))))
+      (result
+        (tuple_type
+          (given held)
+          (given handle)
+          (binder some
+            (type
+              (call
+                (name Lt)
+                (arg
+                  (number 0))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name count)))))))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat kept
+                (name handle_at)))
+            (call
+              (path
+                (name atomic)
+                at_plain)
+              (arg P
+                (call
+                  (name Handle)
+                  (arg
+                    (name handles))
+                  (arg
+                    (name mine))))))
+          (expr
+            (call
+              (path
+                (name atomic)
+                at_pair)
+              (arg left
+                (name held))
+              (arg right
+                (name handle_at))))
+          (let
+            (tuple
+              (field_pat kept
+                (name told)))
+            (call
+              (path
+                (name atomic)
+                at_step)
+              (arg Q
+                (tuple_type
+                  (binder left
+                    (type
+                      (tuple_type
+                        (binder left
+                          (type
+                            (call
+                              (name Guards)
+                              (arg
+                                (name block))
+                              (arg
+                                (name id))
+                              (arg
+                                (name handles))
+                              (arg
+                                (name name))
+                              (arg
+                                (name value))
+                              (arg
+                                (name count)))))
+                        (binder right
+                          (type
+                            (call
+                              (name Handle)
+                              (arg
+                                (name handles))
+                              (arg
+                                (name mine))))))))
+                  (binder right
+                    (type
+                      (call
+                        (name Lt)
+                        (arg
+                          (number 0))
+                        (arg
+                          (call
+                            (name nat)
+                            (arg
+                              (name count)))))))))
+              (arg step
+                (lambda
+                  (field_pat held
+                    (tuple
+                      (field_pat left
+                        (name guards))))
+                  (body
+                    (block
+                      (tail
+                        (match
+                          (name guards)
+                          (branch
+                            (ctor Over
+                              (fields
+                                (field_pat count
+                                  (name dead))))
+                            (block
+                              (expr
+                                (call
+                                  (name count_some)
+                                  (arg count
+                                    (name dead))))
+                              (tail
+                                (match
+                                  (call
+                                    (name absurd)
+                                    (arg T
+                                      (name Empty)))))))
+                          (branch
+                            (as whole
+                              (ctor Live))
+                            (block
+                              (tail
+                                (tuple
+                                  (arg got
+                                    (tuple
+                                      (arg left
+                                        (tuple
+                                          (arg left
+                                            (name whole))))))))))))))))))
+          (let
+            (tuple
+              (field_pat left
+                (name same))
+              (field_pat right
+                (name fact_at)))
+            (call
+              (path
+                (name atomic)
+                at_unpair)))
+          (let
+            (tuple
+              (field_pat right
+                (name unit_back)))
+            (call
+              (path
+                (name atomic)
+                at_unpair)))
+          (expr
+            (call
+              (path
+                (name atomic)
+                at_objective)
+              (arg kept
+                (name unit_back))))
+          (expr
+            (call
+              (path
+                (name atomic)
+                at_objective)
+              (arg kept
+                (name fact_at)))))))))
+(def found_above
+  (mark tracked
+    (function
+      (binder T
+        (type
+          (mark *
+            (type))))
+      (binder objective
+        (type
+          (call
+            (name Objective)
+            (arg
+              (name T)))))
+      (binder block
+        (type
+          (mark 0
+            (call
+              (name Ref)
+              (arg
+                (call
+                  (name Block)
+                  (arg
+                    (name T))))))))
+      (binder id
+        (type
+          (name Name)))
+      (binder handles
+        (type
+          (name Name)))
+      (binder name
+        (type
+          (name Name)))
+      (binder value
+        (type
+          (mark 0
+            (name T))))
+      (binder mine
+        (type
+          (name Part)))
+      (binder count
+        (type
+          (mark 0
+            (name u64))))
+      (binder last
+        (type
+          (name Write)))
+      (binder r
+        (type
+          (name Write)))
+      (binder found
+        (type
+          (mark 0
+            (name u64))))
+      (binder cell
+        (type
+          (call
+            (name Cell)
+            (arg
+              (address_of
+                (path
+                  (name block)
+                  count)))
+            (arg
+              (name id))
+            (arg
+              (name count_rule))
+            (arg
+              (name count))
+            (arg
+              (name last)))))
+      (binder held
+        (type
+          (call
+            (name At)
+            (arg
+              (call
+                (name Guards)
+                (arg
+                  (name block))
+                (arg
+                  (name id))
+                (arg
+                  (name handles))
+                (arg
+                  (name name))
+                (arg
+                  (name value))
+                (arg
+                  (name count))))
+            (arg
+              (call
+                (name view)
+                (arg
+                  (name last)))))))
+      (binder handle
+        (type
+          (call
+            (name Handle)
+            (arg
+              (name handles))
+            (arg
+              (name mine)))))
+      (binder wrote
+        (type
+          (call
+            (name Wrote)
+            (arg
+              (name id))
+            (arg
+              (name r))
+            (arg
+              (name found)))))
+      (result
+        (tuple_type
+          (given cell)
+          (given held)
+          (given handle)
+          (binder some
+            (type
+              (call
+                (name Lt)
+                (arg
+                  (number 0))
+                (arg
+                  (call
+                    (name nat)
+                    (arg
+                      (name found)))))))))
+      (body
+        (block
+          (let
+            (tuple
+              (field_pat some
+                (name live)))
+            (call
+              (name alive)
+              (arg last
+                (name last))))
+          (let
+            (tuple
+              (field_pat fact
+                (name is_last)))
+            (call
+              (path
+                (name atomic)
+                wrote_last)
+              (arg at
+                (address_of
+                  (path
+                    (name block)
+                    count)))))
+          (let
+            (ctor No)
+            (binary ==
+              (name found)
+              (number 0))
+            (else
+              (branch
+                (ctor Yes)
+                (block
+                  (let
+                    (tuple
+                      (field_pat
+                        (wildcard))
+                      (field_pat
+                        (name zeroed)))
+                    (call
+                      (name is_last)
+                      (arg
+                        (call
+                          (name final_at)
+                          (arg
+                            (call
+                              (name eq)
+                              (arg a
+                                (name found))
+                              (arg b
+                                (number 0))))
+                          (arg
+                            (hole))))))
+                  (tail
+                    (match
+                      (call
+                        (name absurd)
+                        (arg T
+                          (name Empty))))))))))))))
 (def one_more
   (mark tracked
     (function
@@ -3899,7 +4324,18 @@
                               (arg
                                 (name handles))
                               (arg
-                                (name mine))))))))))))))
+                                (name mine)))))
+                        (binder some
+                          (type
+                            (call
+                              (name Lt)
+                              (arg
+                                (number 0))
+                              (arg
+                                (call
+                                  (name nat)
+                                  (arg
+                                    (name found))))))))))))))))
       (body
         (block
           (tail
@@ -4128,12 +4564,33 @@
               (branch
                 (ctor No)
                 (block
+                  (let
+                    (tuple
+                      (field_pat r
+                        (name read))
+                      (field_pat wrote
+                        (name written)))
+                    (name outcome))
+                  (let
+                    (tuple
+                      (field_pat some
+                        (name above)))
+                    (call
+                      (name found_above)
+                      (arg last
+                        (name last))
+                      (arg r
+                        (name read))
+                      (arg found
+                        (name found))
+                      (arg wrote
+                        (name written))))
                   (tail
                     (tuple
                       (arg got
                         (tuple
-                          (arg
-                            (name handle)))))))))))))))
+                          (arg some
+                            (name above)))))))))))))))
 (def (pub) clone
   (function
     (binder T
@@ -4214,7 +4671,10 @@
               (field_pat shared
                 (name fact))))
           (name arc))
-        (expr
+        (let
+          (tuple
+            (field_pat saw
+              (name start)))
           (call
             (path
               (name atomic)
@@ -4226,12 +4686,90 @@
               released_none)
             (arg thread
               (name thread))))
+        (let
+          (tuple
+            (field_pat inside
+              (tuple
+                (field_pat w
+                  (name latest)))))
+          (call
+            (path
+              (name invariant)
+              open)
+            (arg handle
+              (name fact))
+            (arg above
+              (name above))))
+        (let
+          (tuple
+            (field_pat got
+              (name seed))
+            (field_pat r
+              (name read))
+            (field_pat saw
+              (name loaded))
+            (field_pat wrote
+              (name written)))
+          (call
+            (path
+              (name atomic)
+              load)
+            (arg at
+              (address_of
+                (path
+                  (name block)
+                  count)))
+            (arg order
+              (ctor Relaxed))
+            (arg saw
+              (name start))))
+        (let
+          (tuple
+            (field_pat some
+              (name seeded)))
+          (call
+            (name found_above)
+            (arg last
+              (name latest))
+            (arg r
+              (name read))
+            (arg found
+              (name seed))
+            (arg wrote
+              (name written))))
+        (expr
+          (call
+            (path
+              (name invariant)
+              close)
+            (arg handle
+              (name fact))))
+        (expr
+          (call
+            (path
+              (name atomic)
+              at_elim)
+            (arg saw
+              (name loaded))))
         (tail
           (loop
             (loop_state guess
               (type
                 (name u64))
-              (number 1))
+              (name seed))
+            (loop_state some
+              (type
+                (mark 0
+                  (call
+                    (name Lt)
+                    (arg
+                      (number 0))
+                    (arg
+                      (call
+                        (name nat)
+                        (arg
+                          (name guess)))))))
+              (name seeded))
             (loop_state handle
               (type
                 (call
@@ -4243,24 +4781,6 @@
             (unbounded)
             (body
               (block
-                (let
-                  (ctor No)
-                  (binary ==
-                    (name guess)
-                    (number 0))
-                  (else
-                    (branch
-                      (ctor Yes)
-                      (block
-                        (tail
-                          (tuple
-                            (arg first
-                              (call
-                                (ctor Arc)
-                                (arg
-                                  (name block))))
-                            (arg second
-                              (ctor None))))))))
                 (let
                   (ctor Ok
                     (fields
@@ -4337,7 +4857,9 @@
                             (arg b
                               (number 0))))
                         (arg
-                          (hole))))))
+                          (hole))))
+                    (arg saw
+                      (name start))))
                 (let
                   (tuple
                     (field_pat held
@@ -4410,13 +4932,17 @@
                         (let
                           (tuple
                             (field_pat handle
-                              (name back)))
+                              (name back))
+                            (field_pat some
+                              (name above_zero)))
                           (name taken))
                         (tail
                           (call
                             (self_fn)
                             (arg guess
-                              (name found))))))))))))))))
+                              (name found))
+                            (arg some
+                              (name above_zero))))))))))))))))
 (def Mine
   (function
     (binder T
@@ -4488,245 +5014,6 @@
                     (name block))
                   (arg part
                     (name q)))))))))))
-(def alive
-  (mark tracked
-    (function
-      (binder T
-        (type
-          (mark *
-            (type))))
-      (binder objective
-        (type
-          (call
-            (name Objective)
-            (arg
-              (name T)))))
-      (binder block
-        (type
-          (mark 0
-            (call
-              (name Ref)
-              (arg
-                (call
-                  (name Block)
-                  (arg
-                    (name T))))))))
-      (binder id
-        (type
-          (name Name)))
-      (binder handles
-        (type
-          (name Name)))
-      (binder name
-        (type
-          (name Name)))
-      (binder value
-        (type
-          (mark 0
-            (name T))))
-      (binder mine
-        (type
-          (name Part)))
-      (binder count
-        (type
-          (mark 0
-            (name u64))))
-      (binder last
-        (type
-          (name Write)))
-      (binder held
-        (type
-          (call
-            (name At)
-            (arg
-              (call
-                (name Guards)
-                (arg
-                  (name block))
-                (arg
-                  (name id))
-                (arg
-                  (name handles))
-                (arg
-                  (name name))
-                (arg
-                  (name value))
-                (arg
-                  (name count))))
-            (arg
-              (call
-                (name view)
-                (arg
-                  (name last)))))))
-      (binder handle
-        (type
-          (call
-            (name Handle)
-            (arg
-              (name handles))
-            (arg
-              (name mine)))))
-      (result
-        (tuple_type
-          (given held)
-          (given handle)
-          (binder some
-            (type
-              (call
-                (name Lt)
-                (arg
-                  (number 0))
-                (arg
-                  (call
-                    (name nat)
-                    (arg
-                      (name count)))))))))
-      (body
-        (block
-          (let
-            (tuple
-              (field_pat kept
-                (name handle_at)))
-            (call
-              (path
-                (name atomic)
-                at_plain)
-              (arg P
-                (call
-                  (name Handle)
-                  (arg
-                    (name handles))
-                  (arg
-                    (name mine))))))
-          (expr
-            (call
-              (path
-                (name atomic)
-                at_pair)
-              (arg left
-                (name held))
-              (arg right
-                (name handle_at))))
-          (let
-            (tuple
-              (field_pat kept
-                (name told)))
-            (call
-              (path
-                (name atomic)
-                at_step)
-              (arg Q
-                (tuple_type
-                  (binder left
-                    (type
-                      (tuple_type
-                        (binder left
-                          (type
-                            (call
-                              (name Guards)
-                              (arg
-                                (name block))
-                              (arg
-                                (name id))
-                              (arg
-                                (name handles))
-                              (arg
-                                (name name))
-                              (arg
-                                (name value))
-                              (arg
-                                (name count)))))
-                        (binder right
-                          (type
-                            (call
-                              (name Handle)
-                              (arg
-                                (name handles))
-                              (arg
-                                (name mine))))))))
-                  (binder right
-                    (type
-                      (call
-                        (name Lt)
-                        (arg
-                          (number 0))
-                        (arg
-                          (call
-                            (name nat)
-                            (arg
-                              (name count)))))))))
-              (arg step
-                (lambda
-                  (field_pat held
-                    (tuple
-                      (field_pat left
-                        (name guards))))
-                  (body
-                    (block
-                      (tail
-                        (match
-                          (name guards)
-                          (branch
-                            (ctor Over
-                              (fields
-                                (field_pat count
-                                  (name dead))))
-                            (block
-                              (expr
-                                (call
-                                  (name count_some)
-                                  (arg count
-                                    (name dead))))
-                              (tail
-                                (match
-                                  (call
-                                    (name absurd)
-                                    (arg T
-                                      (name Empty)))))))
-                          (branch
-                            (as whole
-                              (ctor Live))
-                            (block
-                              (tail
-                                (tuple
-                                  (arg got
-                                    (tuple
-                                      (arg left
-                                        (tuple
-                                          (arg left
-                                            (name whole))))))))))))))))))
-          (let
-            (tuple
-              (field_pat left
-                (name same))
-              (field_pat right
-                (name fact_at)))
-            (call
-              (path
-                (name atomic)
-                at_unpair)))
-          (let
-            (tuple
-              (field_pat right
-                (name unit_back)))
-            (call
-              (path
-                (name atomic)
-                at_unpair)))
-          (expr
-            (call
-              (path
-                (name atomic)
-                at_objective)
-              (arg kept
-                (name unit_back))))
-          (expr
-            (call
-              (path
-                (name atomic)
-                at_objective)
-              (arg kept
-                (name fact_at)))))))))
 (def Out
   (mark tracked
     (type_def

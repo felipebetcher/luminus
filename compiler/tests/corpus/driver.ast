@@ -4380,6 +4380,94 @@
               (block
                 (let
                   (tuple
+                    (field_pat may
+                      (name clear)))
+                  (call
+                    (name unblocked)
+                    (arg waits
+                      (name waits))
+                    (arg free
+                      (name free))))
+                (let
+                  (tuple
+                    (field_pat result
+                      (name first))
+                    (field_pat may
+                      (name back)))
+                  (call
+                    (path
+                      (name system)
+                      write_bytes)
+                    (arg
+                      (name file))
+                    (arg
+                      (name buffer))
+                    (arg
+                      (name count))
+                    (arg waits
+                      (name waits))
+                    (arg may
+                      (name clear))))
+                (expr
+                  (call
+                    (name reblocked)
+                    (arg waits
+                      (name waits))
+                    (arg free
+                      (name free))
+                    (arg may
+                      (name back))))
+                (let
+                  (ctor Error
+                    (fields
+                      (field_pat reason
+                        (name error))))
+                  (name first)
+                  (else
+                    (branch
+                      (ctor Ok
+                        (fields
+                          (field_pat
+                            (name value))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Ok)
+                            (arg value
+                              (tuple
+                                (arg reply
+                                  (call
+                                    (ctor Write)
+                                    (arg result
+                                      (call
+                                        (ctor Ok)
+                                        (arg
+                                          (name value))))))))))))))
+                (let
+                  (ctor WouldBlock)
+                  (name error)
+                  (else
+                    (branch
+                      (wildcard)
+                      (block
+                        (tail
+                          (call
+                            (ctor Ok)
+                            (arg value
+                              (tuple
+                                (arg reply
+                                  (call
+                                    (ctor Write)
+                                    (arg result
+                                      (call
+                                        (ctor Error)
+                                        (arg reason
+                                          (call
+                                            (ctor Failed)
+                                            (arg
+                                              (name error))))))))))))))))
+                (let
+                  (tuple
                     (field_pat result
                       (name found)))
                   (call
@@ -4420,7 +4508,7 @@
                 (let
                   (tuple
                     (field_pat may
-                      (name clear)))
+                      (name again)))
                   (call
                     (name unblocked)
                     (arg waits
@@ -4432,7 +4520,7 @@
                     (field_pat
                       (name result))
                     (field_pat may
-                      (name back)))
+                      (name after)))
                   (call
                     (path
                       (name system)
@@ -4446,7 +4534,7 @@
                     (arg waits
                       (name waits))
                     (arg may
-                      (name clear))))
+                      (name again))))
                 (expr
                   (call
                     (name reblocked)
@@ -4455,7 +4543,7 @@
                     (arg free
                       (name free))
                     (arg may
-                      (name back))))
+                      (name after))))
                 (tail
                   (call
                     (ctor Ok)
@@ -4475,6 +4563,71 @@
                   (field_pat
                     (name file))))
               (block
+                (let
+                  (tuple
+                    (field_pat result
+                      (name first)))
+                  (call
+                    (path
+                      (name system)
+                      accept_connection)
+                    (arg listener
+                      (name file))
+                    (arg waits
+                      (ctor NonBlocking))
+                    (arg may
+                      (ctor Unit))
+                    (arg mode
+                      (ctor NonBlocking))))
+                (let
+                  (ctor Error
+                    (fields
+                      (field_pat reason
+                        (name error))))
+                  (name first)
+                  (else
+                    (branch
+                      (ctor Ok
+                        (fields
+                          (field_pat
+                            (name value))))
+                      (block
+                        (tail
+                          (call
+                            (ctor Ok)
+                            (arg value
+                              (tuple
+                                (arg reply
+                                  (call
+                                    (ctor Accept)
+                                    (arg result
+                                      (call
+                                        (ctor Ok)
+                                        (arg
+                                          (name value))))))))))))))
+                (let
+                  (ctor WouldBlock)
+                  (name error)
+                  (else
+                    (branch
+                      (wildcard)
+                      (block
+                        (tail
+                          (call
+                            (ctor Ok)
+                            (arg value
+                              (tuple
+                                (arg reply
+                                  (call
+                                    (ctor Accept)
+                                    (arg result
+                                      (call
+                                        (ctor Error)
+                                        (arg reason
+                                          (call
+                                            (ctor Failed)
+                                            (arg
+                                              (name error))))))))))))))))
                 (let
                   (tuple
                     (field_pat result

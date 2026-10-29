@@ -747,7 +747,7 @@
               (arg
                 (ctor Acquire))
               (arg
-                (ctor Relaxed))
+                (ctor Acquire))
               (arg
                 (name thread))
               (arg
@@ -1188,7 +1188,7 @@
                     (arg success
                       (ctor Acquire))
                     (arg failure
-                      (ctor Relaxed))))
+                      (ctor Acquire))))
                 (let
                   (tuple
                     (field_pat held

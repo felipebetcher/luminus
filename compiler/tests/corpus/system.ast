@@ -20,7 +20,9 @@
     (field_pat
       (name Part))
     (field_pat
-      (name Frozen)))
+      (name Frozen))
+    (field_pat
+      (name alloca)))
   (path
     (name std)
     memory))
@@ -2936,115 +2938,6 @@
     (name StatusOn)
     (arg
       (name target))))
-(def blank_status
-  (type
-    (call
-      (name StatusOn)
-      (arg
-        (name target))))
-  (const
-    (match
-      (name target)
-      (branch
-        (ctor Arm64Apple)
-        (block
-          (tail
-            (call
-              (ctor Status)
-              (arg device
-                (number 0))
-              (arg mode
-                (number 0))
-              (arg links
-                (number 0))
-              (arg inode
-                (number 0))
-              (arg user
-                (number 0))
-              (arg group
-                (number 0))
-              (arg special
-                (number 0))
-              (arg padding
-                (number 0))
-              (arg accessed_seconds
-                (number 0))
-              (arg accessed_nanoseconds
-                (number 0))
-              (arg modified_seconds
-                (number 0))
-              (arg modified_nanoseconds
-                (number 0))
-              (arg changed_seconds
-                (number 0))
-              (arg changed_nanoseconds
-                (number 0))
-              (arg born_seconds
-                (number 0))
-              (arg born_nanoseconds
-                (number 0))
-              (arg size
-                (number 0))
-              (arg blocks
-                (number 0))
-              (arg block_size
-                (number 0))
-              (arg flags
-                (number 0))
-              (arg generation
-                (number 0))
-              (arg spare
-                (number 0))
-              (arg more_spare
-                (number 0))
-              (arg last_spare
-                (number 0))))))
-      (branch
-        (ctor X86_64Linux)
-        (block
-          (tail
-            (call
-              (ctor Status)
-              (arg device
-                (number 0))
-              (arg inode
-                (number 0))
-              (arg links
-                (number 0))
-              (arg mode
-                (number 0))
-              (arg user
-                (number 0))
-              (arg group
-                (number 0))
-              (arg padding
-                (number 0))
-              (arg special
-                (number 0))
-              (arg size
-                (number 0))
-              (arg block_size
-                (number 0))
-              (arg blocks
-                (number 0))
-              (arg accessed_seconds
-                (number 0))
-              (arg accessed_nanoseconds
-                (number 0))
-              (arg modified_seconds
-                (number 0))
-              (arg modified_nanoseconds
-                (number 0))
-              (arg changed_seconds
-                (number 0))
-              (arg changed_nanoseconds
-                (number 0))
-              (arg spare
-                (number 0))
-              (arg more_spare
-                (number 0))
-              (arg last_spare
-                (number 0)))))))))
 (extern fstat
   (type
     (function
@@ -3068,11 +2961,12 @@
           (call
             (name Ref)
             (arg
-              (name Status)))))
-      (binder before
-        (type
-          (mark 0
-            (name Status))))
+              (call
+                (name Array)
+                (arg
+                  (name Status))
+                (arg
+                  (number 1)))))))
       (binder access
         (type
           (call
@@ -3080,7 +2974,7 @@
             (arg
               (name at))
             (arg
-              (name before)))))
+              (ctor Uninit)))))
       (result
         (tuple_type
           (binder host
@@ -3094,10 +2988,18 @@
                       (hole))
                     (arg
                       (name done)))))))
+          (binder status
+            (type
+              (name i32)))
           (binder after
             (type
               (mark 0
-                (name Status))))
+                (call
+                  (name Array)
+                  (arg
+                    (name Status))
+                  (arg
+                    (number 1))))))
           (binder access
             (type
               (call
@@ -3106,9 +3008,22 @@
                   (name at))
                 (arg
                   (name after)))))
-          (binder status
+          (binder full
             (type
-              (name i32))))))))
+              (function
+                (binder zero
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (name status))
+                      (arg
+                        (number 0)))))
+                (result
+                  (call
+                    (name Filled)
+                    (arg
+                      (name after))))))))))))
 (def (pub) Kind
   (mark *
     (type_def
@@ -3178,14 +3093,23 @@
     (body
       (block
         (let
-          (name status)
-          (type
-            (name Status))
-          (name blank_status))
+          (tuple
+            (field_pat
+              (name cell))
+            (field_pat
+              (name empty)))
+          (call
+            (name alloca)
+            (arg count
+              (number 1))
+            (arg T
+              (name Status))))
         (let
           (tuple
             (field_pat status
-              (name code)))
+              (name code))
+            (field_pat full
+              (name told)))
           (call
             (name fstat)
             (arg descriptor
@@ -3193,8 +3117,7 @@
                 (name file)
                 number))
             (arg at
-              (address_of
-                (name status)))))
+              (name cell))))
         (tail
           (match
             (binary ==
@@ -3217,8 +3140,22 @@
                         (arg reason
                           (name error))))))))
             (branch
-              (ctor Yes)
+              (ctor Yes
+                (fields
+                  (field_pat proof
+                    (name zero))))
               (block
+                (let
+                  (name filled)
+                  (call
+                    (name told)
+                    (arg
+                      (name zero))))
+                (let
+                  (name status)
+                  (index
+                    (name cell)
+                    (number 0)))
                 (let
                   (name type_bits)
                   (binary &
@@ -3383,11 +3320,12 @@
           (call
             (name Ref)
             (arg
-              (name Time)))))
-      (binder before
-        (type
-          (mark 0
-            (name Time))))
+              (call
+                (name Array)
+                (arg
+                  (name Time))
+                (arg
+                  (number 1)))))))
       (binder access
         (type
           (call
@@ -3395,7 +3333,7 @@
             (arg
               (name at))
             (arg
-              (name before)))))
+              (ctor Uninit)))))
       (result
         (tuple_type
           (binder host
@@ -3409,10 +3347,18 @@
                       (hole))
                     (arg
                       (name done)))))))
+          (binder status
+            (type
+              (name i32)))
           (binder after
             (type
               (mark 0
-                (name Time))))
+                (call
+                  (name Array)
+                  (arg
+                    (name Time))
+                  (arg
+                    (number 1))))))
           (binder access
             (type
               (call
@@ -3421,9 +3367,22 @@
                   (name at))
                 (arg
                   (name after)))))
-          (binder status
+          (binder full
             (type
-              (name i32))))))))
+              (function
+                (binder zero
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (name status))
+                      (arg
+                        (number 0)))))
+                (result
+                  (call
+                    (name Filled)
+                    (arg
+                      (name after))))))))))))
 (def overflow_number
   (type
     (name i32))
@@ -3453,14 +3412,11 @@
     (body
       (block
         (let
-          (ctor Some
-            (fields
-              (field_pat value
-                (tuple
-                  (field_pat to
-                    (name seconds))))))
+          (tuple
+            (field_pat to
+              (name seconds)))
           (call
-            (name convert_checked)
+            (name convert_wrap)
             (arg x
               (path
                 (name time)
@@ -3468,41 +3424,13 @@
             (arg sign
               (ctor Unsigned))
             (arg width
-              (ctor W64)))
-          (else
-            (branch
-              (ctor None)
-              (block
-                (tail
-                  (ctor None))))))
+              (ctor W64))))
         (let
-          (ctor Ok
-            (fields
-              (field_pat value
-                (tuple
-                  (field_pat product
-                    (name whole))))))
+          (tuple
+            (field_pat to
+              (name part)))
           (call
-            (name mul_checked)
-            (arg a
-              (name seconds))
-            (arg b
-              (name billion)))
-          (else
-            (branch
-              (ctor Error)
-              (block
-                (tail
-                  (ctor None))))))
-        (let
-          (ctor Some
-            (fields
-              (field_pat value
-                (tuple
-                  (field_pat to
-                    (name part))))))
-          (call
-            (name convert_checked)
+            (name convert_wrap)
             (arg x
               (path
                 (name time)
@@ -3510,29 +3438,26 @@
             (arg sign
               (ctor Unsigned))
             (arg width
-              (ctor W64)))
+              (ctor W64))))
+        (let
+          (ctor Yes)
+          (binary <
+            (name seconds)
+            (number 18446744073))
           (else
             (branch
-              (ctor None)
+              (ctor No)
               (block
                 (tail
                   (ctor None))))))
         (let
-          (ctor Ok
-            (fields
-              (field_pat value
-                (tuple
-                  (field_pat
-                    (name sum))))))
-          (call
-            (name add_checked)
-            (arg a
-              (name whole))
-            (arg b
-              (name part)))
+          (ctor Yes)
+          (binary <
+            (name part)
+            (name billion))
           (else
             (branch
-              (ctor Error)
+              (ctor No)
               (block
                 (tail
                   (ctor None))))))
@@ -3540,7 +3465,11 @@
           (call
             (ctor Some)
             (arg value
-              (name sum))))))))
+              (binary +
+                (binary *
+                  (name seconds)
+                  (name billion))
+                (name part)))))))))
 (def time_of
   (function
     (binder nanoseconds
@@ -3626,19 +3555,23 @@
     (body
       (block
         (let
-          (name cell)
-          (type
-            (name Time))
+          (tuple
+            (field_pat
+              (name cell))
+            (field_pat
+              (name empty)))
           (call
-            (ctor Time)
-            (arg seconds
-              (number 0))
-            (arg nanoseconds
-              (number 0))))
+            (name alloca)
+            (arg count
+              (number 1))
+            (arg T
+              (name Time))))
         (let
           (tuple
             (field_pat
-              (name status)))
+              (name status))
+            (field_pat full
+              (name told)))
           (call
             (name clock_gettime)
             (arg clock
@@ -3647,10 +3580,12 @@
                 (arg
                   (name clock))))
             (arg at
-              (address_of
-                (name cell)))))
+              (name cell))))
         (let
-          (ctor Yes)
+          (ctor Yes
+            (fields
+              (field_pat proof
+                (name zero))))
           (binary ==
             (name status)
             (number 0))
@@ -3671,12 +3606,20 @@
                         (ctor Error)
                         (arg reason
                           (name error))))))))))
+        (let
+          (name filled)
+          (call
+            (name told)
+            (arg
+              (name zero))))
         (tail
           (match
             (call
               (name nanoseconds_of)
               (arg time
-                (name cell)))
+                (index
+                  (name cell)
+                  (number 0))))
             (branch
               (ctor Some
                 (fields
@@ -3864,6 +3807,10 @@
           (binder status
             (type
               (name i32))))))))
+(def absolute
+  (type
+    (name i32))
+  (number 1))
 (extern clock_nanosleep
   (type
     (function
@@ -3885,6 +3832,14 @@
       (binder flags
         (type
           (name i32)))
+      (binder abstime
+        (type
+          (call
+            (name Eq)
+            (arg
+              (name flags))
+            (arg
+              (name absolute)))))
       (binder asked
         (type
           (call
@@ -3911,21 +3866,12 @@
       (binder left
         (type
           (call
-            (name Ref)
+            (name Option)
             (arg
-              (name Time)))))
-      (binder before
-        (type
-          (mark 0
-            (name Time))))
-      (binder left_access
-        (type
-          (call
-            (name Access)
-            (arg
-              (name left))
-            (arg
-              (name before)))))
+              (call
+                (name Ref)
+                (arg
+                  (name Time)))))))
       (result
         (tuple_type
           (binder host
@@ -3940,25 +3886,9 @@
                     (arg
                       (name done)))))))
           (given asked_read)
-          (binder after
-            (type
-              (mark 0
-                (name Time))))
-          (binder left_access
-            (type
-              (call
-                (name Access)
-                (arg
-                  (name left))
-                (arg
-                  (name after)))))
           (binder status
             (type
               (name i32))))))))
-(def absolute
-  (type
-    (name i32))
-  (number 1))
 (def (pub) Woken
   (type_def
     (ctor_decl (pub) Woken
@@ -4139,16 +4069,6 @@
             (arg nanoseconds
               (name until))))
         (let
-          (name unused)
-          (type
-            (name Time))
-          (call
-            (ctor Time)
-            (arg seconds
-              (number 0))
-            (arg nanoseconds
-              (number 0))))
-        (let
           (tuple
             (field_pat
               (name status)))
@@ -4166,8 +4086,7 @@
               (address_of
                 (name asked)))
             (arg left
-              (address_of
-                (name unused)))))
+              (ctor None))))
         (tail
           (tuple
             (arg
@@ -5008,11 +4927,12 @@
           (call
             (name Ref)
             (arg
-              (name InternetAddress)))))
-      (binder before
-        (type
-          (mark 0
-            (name InternetAddress))))
+              (call
+                (name Array)
+                (arg
+                  (name InternetAddress))
+                (arg
+                  (number 1)))))))
       (binder address_access
         (type
           (call
@@ -5020,7 +4940,7 @@
             (arg
               (name address))
             (arg
-              (name before)))))
+              (ctor Uninit)))))
       (binder length
         (type
           (call
@@ -5052,10 +4972,18 @@
                       (hole))
                     (arg
                       (name done)))))))
+          (binder descriptor
+            (type
+              (name i32)))
           (binder after
             (type
               (mark 0
-                (name InternetAddress))))
+                (call
+                  (name Array)
+                  (arg
+                    (name InternetAddress))
+                  (arg
+                    (number 1))))))
           (binder address_access
             (type
               (call
@@ -5064,6 +4992,25 @@
                   (name address))
                 (arg
                   (name after)))))
+          (binder full
+            (type
+              (function
+                (binder taken
+                  (type
+                    (call
+                      (name Not)
+                      (arg
+                        (call
+                          (name Less)
+                          (arg
+                            (name descriptor))
+                          (arg
+                            (number 0)))))))
+                (result
+                  (call
+                    (name Filled)
+                    (arg
+                      (name after)))))))
           (binder length_after
             (type
               (mark 0
@@ -5075,10 +5022,7 @@
                 (arg
                   (name length))
                 (arg
-                  (name length_after)))))
-          (binder descriptor
-            (type
-              (name i32))))))))
+                  (name length_after))))))))))
 (extern getsockname
   (type
     (function
@@ -5102,11 +5046,12 @@
           (call
             (name Ref)
             (arg
-              (name InternetAddress)))))
-      (binder before
-        (type
-          (mark 0
-            (name InternetAddress))))
+              (call
+                (name Array)
+                (arg
+                  (name InternetAddress))
+                (arg
+                  (number 1)))))))
       (binder address_access
         (type
           (call
@@ -5114,7 +5059,7 @@
             (arg
               (name address))
             (arg
-              (name before)))))
+              (ctor Uninit)))))
       (binder length
         (type
           (call
@@ -5146,10 +5091,18 @@
                       (hole))
                     (arg
                       (name done)))))))
+          (binder status
+            (type
+              (name i32)))
           (binder after
             (type
               (mark 0
-                (name InternetAddress))))
+                (call
+                  (name Array)
+                  (arg
+                    (name InternetAddress))
+                  (arg
+                    (number 1))))))
           (binder address_access
             (type
               (call
@@ -5158,6 +5111,22 @@
                   (name address))
                 (arg
                   (name after)))))
+          (binder full
+            (type
+              (function
+                (binder zero
+                  (type
+                    (call
+                      (name Eq)
+                      (arg
+                        (name status))
+                      (arg
+                        (number 0)))))
+                (result
+                  (call
+                    (name Filled)
+                    (arg
+                      (name after)))))))
           (binder length_after
             (type
               (mark 0
@@ -5169,10 +5138,7 @@
                 (arg
                   (name length))
                 (arg
-                  (name length_after)))))
-          (binder status
-            (type
-              (name i32))))))))
+                  (name length_after))))))))))
 (extern recv
   (type
     (function
@@ -5461,45 +5427,6 @@
                         (name nat)
                         (arg
                           (name count))))))))))))))
-(def blank_address
-  (type
-    (call
-      (name InternetAddressOn)
-      (arg
-        (name target))))
-  (const
-    (match
-      (name target)
-      (branch
-        (ctor Arm64Apple)
-        (block
-          (tail
-            (call
-              (ctor InternetAddress)
-              (arg length
-                (number 0))
-              (arg family
-                (number 0))
-              (arg port
-                (number 0))
-              (arg address
-                (number 0))
-              (arg zero
-                (number 0))))))
-      (branch
-        (ctor X86_64Linux)
-        (block
-          (tail
-            (call
-              (ctor InternetAddress)
-              (arg family
-                (number 0))
-              (arg port
-                (number 0))
-              (arg address
-                (number 0))
-              (arg zero
-                (number 0)))))))))
 (def set_option
   (function
     (binder done
@@ -6479,10 +6406,17 @@
     (body
       (block
         (let
-          (name address)
-          (type
-            (name InternetAddress))
-          (name blank_address))
+          (tuple
+            (field_pat
+              (name address))
+            (field_pat
+              (name empty)))
+          (call
+            (name alloca)
+            (arg count
+              (number 1))
+            (arg T
+              (name InternetAddress))))
         (let
           (name length)
           (type
@@ -6491,16 +6425,17 @@
         (let
           (tuple
             (field_pat
-              (name status)))
+              (name status))
+            (field_pat full
+              (name told)))
           (call
             (name getsockname)
             (arg descriptor
               (path
                 (name socket)
                 number))
-            (arg address
-              (address_of
-                (name address)))
+            (arg
+              (name address))
             (arg length
               (address_of
                 (name length)))))
@@ -6510,8 +6445,17 @@
               (name status)
               (number 0))
             (branch
-              (ctor Yes)
+              (ctor Yes
+                (fields
+                  (field_pat proof
+                    (name zero))))
               (block
+                (let
+                  (name filled)
+                  (call
+                    (name told)
+                    (arg
+                      (name zero))))
                 (tail
                   (tuple
                     (arg result
@@ -6520,8 +6464,10 @@
                         (arg value
                           (call
                             (name endpoint_of)
-                            (arg
-                              (name address))))))))))
+                            (arg address
+                              (index
+                                (name address)
+                                (number 0)))))))))))
             (branch
               (ctor No)
               (block
@@ -6583,11 +6529,12 @@
           (call
             (name Ref)
             (arg
-              (name InternetAddress)))))
-      (binder before
-        (type
-          (mark 0
-            (name InternetAddress))))
+              (call
+                (name Array)
+                (arg
+                  (name InternetAddress))
+                (arg
+                  (number 1)))))))
       (binder address_access
         (type
           (call
@@ -6595,7 +6542,7 @@
             (arg
               (name address))
             (arg
-              (name before)))))
+              (ctor Uninit)))))
       (binder length
         (type
           (call
@@ -6630,10 +6577,18 @@
                       (hole))
                     (arg
                       (name done)))))))
+          (binder descriptor
+            (type
+              (name i32)))
           (binder after
             (type
               (mark 0
-                (name InternetAddress))))
+                (call
+                  (name Array)
+                  (arg
+                    (name InternetAddress))
+                  (arg
+                    (number 1))))))
           (binder address_access
             (type
               (call
@@ -6642,6 +6597,25 @@
                   (name address))
                 (arg
                   (name after)))))
+          (binder full
+            (type
+              (function
+                (binder taken
+                  (type
+                    (call
+                      (name Not)
+                      (arg
+                        (call
+                          (name Less)
+                          (arg
+                            (name descriptor))
+                          (arg
+                            (number 0)))))))
+                (result
+                  (call
+                    (name Filled)
+                    (arg
+                      (name after)))))))
           (binder length_after
             (type
               (mark 0
@@ -6653,10 +6627,7 @@
                 (arg
                   (name length))
                 (arg
-                  (name length_after)))))
-          (binder descriptor
-            (type
-              (name i32))))))))
+                  (name length_after))))))))))
 (def take_connection
   (function
     (binder done
@@ -6683,11 +6654,12 @@
         (call
           (name Ref)
           (arg
-            (name InternetAddress)))))
-    (binder before
-      (type
-        (mark 0
-          (name InternetAddress))))
+            (call
+              (name Array)
+              (arg
+                (name InternetAddress))
+              (arg
+                (number 1)))))))
     (binder address_access
       (type
         (call
@@ -6695,7 +6667,7 @@
           (arg
             (name address))
           (arg
-            (name before)))))
+            (ctor Uninit)))))
     (binder length
       (type
         (call
@@ -6727,10 +6699,18 @@
                     (hole))
                   (arg
                     (name done)))))))
+        (binder descriptor
+          (type
+            (name i32)))
         (binder after
           (type
             (mark 0
-              (name InternetAddress))))
+              (call
+                (name Array)
+                (arg
+                  (name InternetAddress))
+                (arg
+                  (number 1))))))
         (binder address_access
           (type
             (call
@@ -6739,6 +6719,25 @@
                 (name address))
               (arg
                 (name after)))))
+        (binder full
+          (type
+            (function
+              (binder taken
+                (type
+                  (call
+                    (name Not)
+                    (arg
+                      (call
+                        (name Less)
+                        (arg
+                          (name descriptor))
+                        (arg
+                          (number 0)))))))
+              (result
+                (call
+                  (name Filled)
+                  (arg
+                    (name after)))))))
         (binder length_after
           (type
             (mark 0
@@ -6750,10 +6749,7 @@
               (arg
                 (name length))
               (arg
-                (name length_after)))))
-        (binder descriptor
-          (type
-            (name i32)))))
+                (name length_after)))))))
     (body
       (block
         (tail
@@ -6862,10 +6858,17 @@
     (body
       (block
         (let
-          (name address)
-          (type
-            (name InternetAddress))
-          (name blank_address))
+          (tuple
+            (field_pat
+              (name address))
+            (field_pat
+              (name empty)))
+          (call
+            (name alloca)
+            (arg count
+              (number 1))
+            (arg T
+              (name InternetAddress))))
         (let
           (name length)
           (type
@@ -6874,16 +6877,17 @@
         (let
           (tuple
             (field_pat
-              (name descriptor)))
+              (name descriptor))
+            (field_pat full
+              (name told)))
           (call
             (name take_connection)
             (arg listener
               (path
                 (name listener)
                 number))
-            (arg address
-              (address_of
-                (name address)))
+            (arg
+              (name address))
             (arg length
               (address_of
                 (name length)))
@@ -6911,14 +6915,25 @@
                         (arg reason
                           (name error))))))))
             (branch
-              (ctor No)
+              (ctor No
+                (fields
+                  (field_pat refutation
+                    (name taken))))
               (block
+                (let
+                  (name filled)
+                  (call
+                    (name told)
+                    (arg
+                      (name taken))))
                 (let
                   (name from)
                   (call
                     (name endpoint_of)
-                    (arg
-                      (name address))))
+                    (arg address
+                      (index
+                        (name address)
+                        (number 0)))))
                 (tail
                   (match
                     (path
@@ -7941,6 +7956,141 @@
               (ctor W32))))
         (tail
           (name to))))))
+(def wait_ever
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder waits
+      (type
+        (name Waits)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file))
+          (arg
+            (name waits)))))
+    (binder events
+      (type
+        (name i16)))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Readiness))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (tail
+          (loop
+            (loop_state ran
+              (type
+                (call
+                  (name List)
+                  (arg
+                    (name Event))))
+              (ctor Nil))
+            (loop_state host
+              (type
+                (call
+                  (name Host)
+                  (arg
+                    (call
+                      (name append)
+                      (arg
+                        (name ran))
+                      (arg
+                        (name done)))))))
+            (loop_state open
+              (type
+                (call
+                  (name Open)
+                  (arg
+                    (name file))
+                  (arg
+                    (name waits)))))
+            (unbounded)
+            (body
+              (block
+                (let
+                  (tuple
+                    (field_pat result
+                      (name found)))
+                  (call
+                    (name wait_for)
+                    (arg
+                      (name file))
+                    (arg
+                      (name events))
+                    (arg milliseconds
+                      (number -1))))
+                (let
+                  (ctor Ok
+                    (fields
+                      (field_pat value
+                        (name readiness))))
+                  (name found)
+                  (else
+                    (branch
+                      (ctor Error
+                        (fields
+                          (field_pat
+                            (name reason))))
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Error)
+                                (arg
+                                  (name reason))))))))))
+                (let
+                  (ctor TimedOut)
+                  (name readiness)
+                  (else
+                    (branch
+                      (ctor Ready)
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (ctor Ready))))))))))
+                (tail
+                  (call
+                    (self_fn)))))))))))
 (def (pub) wait_until
   (function
     (binder done
@@ -8003,6 +8153,34 @@
                 (name Error)))))))
     (body
       (block
+        (let
+          (ctor No)
+          (binary ==
+            (name until)
+            (name never))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (let
+                  (tuple
+                    (field_pat result
+                      (name found)))
+                  (call
+                    (name wait_ever)
+                    (arg
+                      (name file))
+                    (arg events
+                      (call
+                        (name events_of)
+                        (arg
+                          (name interest))))
+                    (arg waits
+                      (name waits))))
+                (tail
+                  (tuple
+                    (arg result
+                      (name found))))))))
         (tail
           (loop
             (loop_state ran
