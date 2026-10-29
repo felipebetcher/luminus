@@ -933,17 +933,13 @@ fn machine_on_literals<S: Terms>(
 /// value only its type speaks of, which stands for that call under those
 /// values. The same call read again under this very environment is the
 /// same value, and conversion takes one read under values that convert as
-/// the same too ([`crate::conv`]).
+/// the same too ([`crate::conv`]). The core reads such a binding as a
+/// `Head::Bound` under its environment (rule 6 of `lang.md` 1.3).
 ///
 /// # Cost
 ///
 /// One scan of the values kept for calls in this global, then one
 /// [`new_value`] where none is the same.
-///
-/// # Mirrors
-///
-/// `lus_core::value::Head::Bound`, a binding that gives a new value, read
-/// under its environment (rule 6 of `lang.md` 1.3).
 ///
 /// # Called by
 ///
