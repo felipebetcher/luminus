@@ -67,6 +67,19 @@ fn a_tuple_of_values_in_hand_is_read_back_whole() {
     );
 }
 
+/// A hole of `Filled` of a parameter in hand is decided by looking at it
+/// where it stands (`lang.md` 3.1): `held` proves it at the site, where the
+/// parameter is in hand, though over the binders of the goal alone it is not.
+#[test]
+fn a_written_filled_of_a_parameter_in_hand_is_decided() {
+    accepted(
+        "probe = function (T: * Type, x: T) -> T {
+            full: Filled(x) = _;
+            x
+        };",
+    );
+}
+
 #[test]
 fn a_literal_written_is_read_back_whole() {
     accepted(

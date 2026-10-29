@@ -3657,7 +3657,7 @@ fn decided_type<S: Terms>(
 /// The goal of a decided hole that stands applied to nothing, once it is a
 /// closed type. The goal of a hole applied to the locals of its site is
 /// checked there, by `app_type`.
-fn decided_goal<S: Terms>(
+pub(crate) fn decided_goal<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: DecidedId,
     at: Origin,
