@@ -1121,7 +1121,7 @@ b17():
 
 function std_ddriver_dmake__run_d41() -> (code) {
 b0():
-    v0 = code std_ddriver_dmake__run_dlambda_d0
+    v0 = code std_ddriver_drun__task_d48
     return v0
 }
 
@@ -1248,12 +1248,6 @@ b0(v0: i64):
     v5 = int urem i64 v0, v4
     v6 = convert i64 to i64 v5
     return v3, v6
-}
-
-function std_ddriver_dmake__run_dlambda_d0(v0: ptr) -> () {
-b0(v0: ptr):
-    call std_ddriver_drun__task_d48(v0)
-    return
 }
 
 function std_ddriver_drun__task_d48(v0: ptr nonnull) -> () {

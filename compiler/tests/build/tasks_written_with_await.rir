@@ -1124,7 +1124,7 @@ b17():
 
 function std_ddriver_dmake__run_d42() -> (code) {
 b0():
-    v0 = code std_ddriver_dmake__run_dlambda_d0
+    v0 = code std_ddriver_drun__task_d50
     return v0
 }
 
@@ -1258,12 +1258,6 @@ b0(v0: i64):
     v1 = make Op_i32_ptr_i64_i32_ptr_i64_i32_ptr_ptr_code.Sleep()
     v2 = make Shielded.No()
     return v1, v0, v2
-}
-
-function std_ddriver_dmake__run_dlambda_d0(v0: ptr) -> () {
-b0(v0: ptr):
-    call std_ddriver_drun__task_d50(v0)
-    return
 }
 
 function std_ddriver_drun__task_d50(v0: ptr nonnull) -> () {
