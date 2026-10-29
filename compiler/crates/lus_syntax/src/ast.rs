@@ -499,6 +499,7 @@ pub const MACHINE_NAMES: &[&str] = &[
     "slot#",
     "cell#",
     "from#",
+    "written#",
     "objective#",
     "begin",
     "Objective",
