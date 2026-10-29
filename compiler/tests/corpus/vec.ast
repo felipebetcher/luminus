@@ -11,11 +11,9 @@
     (field_pat
       (name Ref))
     (field_pat
-      (name Region))
+      (name Part))
     (field_pat
       (name Access))
-    (field_pat
-      (name Alloc))
     (field_pat
       (name Shell))
     (field_pat
@@ -47,19 +45,25 @@
             (name List)
             (arg
               (name T)))))
-      (binder id
-        (type
-          (name Region)))
       (binder A
         (type
-          (call
-            (name Allocator)
-            (arg
-              (name id))))
+          (name Allocator))
         (default
           (path
             (name memory)
-            malloc))))
+            malloc)))
+      (binder inst
+        (type
+          (path
+            (name A)
+            Instance))
+        (default
+          (call
+            (path
+              (name A)
+              home)
+            (arg
+              (ctor Unit))))))
     (ctor_decl Vec
       (fields
         (binder len
@@ -142,39 +146,60 @@
         (binder alloc
           (type
             (call
-              (name Alloc)
+              (path
+                (name A)
+                Owned)
+              (arg
+                (name inst))
               (arg
                 (name buf))
               (arg
-                (name id)))))))))
+                (number 1)))))))))
 (def (pub) new
   (function
     (binder T
       (type
         (mark 1
           (type))))
-    (binder id
-      (type
-        (name Region)))
     (binder A
       (type
         (const
-          (call
-            (name Allocator)
-            (arg
-              (name id)))))
+          (name Allocator)))
       (default
         (path
           (name memory)
           malloc)))
-    (binder state
+    (binder inst
       (type
         (path
           (name A)
-          State)))
+          Instance))
+      (default
+        (call
+          (path
+            (name A)
+            home)
+          (arg
+            (ctor Unit)))))
+    (binder state
+      (type
+        (call
+          (path
+            (name A)
+            State)
+          (arg
+            (name inst)))))
     (binder cap
       (type
         (name usize)))
+    (binder fits
+      (type
+        (call
+          (path
+            (name A)
+            Fits)
+          (arg
+            (name T)))))
     (result
       (tuple_type
         (given state)
@@ -190,9 +215,31 @@
                   (arg T
                     (name T))
                   (arg A
-                    (name A)))))))))
+                    (name A))
+                  (arg inst
+                    (name inst)))))))))
     (body
       (block
+        (let
+          (tuple
+            (field_pat state
+              (name left))
+            (field_pat made
+              (name got)))
+          (call
+            (path
+              (name A)
+              alloc_array)
+            (arg
+              (name state))
+            (arg count
+              (name cap))
+            (arg T
+              (name T))
+            (arg inst
+              (name inst))
+            (arg fits
+              (name fits))))
         (let
           (ctor Some
             (fields
@@ -200,26 +247,21 @@
                 (tuple
                   (field_pat at
                     (name buf))))))
-          (path
-            (call
-              (path
-                (name A)
-                alloc_array)
-              (arg count
-                (name cap))
-              (arg T
-                (name T)))
-            made)
+          (name got)
           (else
             (branch
               (ctor None)
               (block
                 (tail
                   (tuple
+                    (arg state
+                      (name left))
                     (arg made
                       (ctor None))))))))
         (tail
           (tuple
+            (arg state
+              (name left))
             (arg made
               (call
                 (ctor Some)
@@ -238,16 +280,15 @@
       (type
         (mark 1
           (type))))
-    (binder id
-      (type
-        (name Region)))
     (binder A
       (type
         (mark 0
-          (call
-            (name Allocator)
-            (arg
-              (name id))))))
+          (name Allocator))))
+    (binder inst
+      (type
+        (path
+          (name A)
+          Instance)))
     (binder vector
       (type
         (call
@@ -258,7 +299,9 @@
               (arg T
                 (name T))
               (arg A
-                (name A)))))))
+                (name A))
+              (arg inst
+                (name inst)))))))
     (binder held
       (type
         (mark 0
@@ -267,7 +310,9 @@
             (arg T
               (name T))
             (arg A
-              (name A))))))
+              (name A))
+            (arg inst
+              (name inst))))))
     (binder read
       (type
         (call
@@ -312,16 +357,15 @@
       (type
         (mark *
           (type))))
-    (binder id
-      (type
-        (name Region)))
     (binder A
       (type
         (mark 0
-          (call
-            (name Allocator)
-            (arg
-              (name id))))))
+          (name Allocator))))
+    (binder inst
+      (type
+        (path
+          (name A)
+          Instance)))
     (binder vector
       (type
         (call
@@ -332,7 +376,9 @@
               (arg T
                 (name T))
               (arg A
-                (name A)))))))
+                (name A))
+              (arg inst
+                (name inst)))))))
     (binder held
       (type
         (mark 0
@@ -341,7 +387,9 @@
             (arg T
               (name T))
             (arg A
-              (name A))))))
+              (name A))
+            (arg inst
+              (name inst))))))
     (binder read
       (type
         (call
@@ -436,16 +484,15 @@
       (type
         (mark *
           (type))))
-    (binder id
-      (type
-        (name Region)))
     (binder A
       (type
         (mark 0
-          (call
-            (name Allocator)
-            (arg
-              (name id))))))
+          (name Allocator))))
+    (binder inst
+      (type
+        (path
+          (name A)
+          Instance)))
     (binder vector
       (type
         (call
@@ -456,7 +503,9 @@
               (arg T
                 (name T))
               (arg A
-                (name A)))))))
+                (name A))
+              (arg inst
+                (name inst)))))))
     (binder held
       (type
         (mark 0
@@ -465,7 +514,9 @@
             (arg T
               (name T))
             (arg A
-              (name A))))))
+              (name A))
+            (arg inst
+              (name inst))))))
     (binder access
       (type
         (call
@@ -518,7 +569,9 @@
                     (arg
                       (name value))))
                 (arg A
-                  (name A))))))
+                  (name A))
+                (arg inst
+                  (name inst))))))
         (binder access
           (type
             (call
@@ -593,21 +646,23 @@
       (type
         (mark 1
           (type))))
-    (binder id
-      (type
-        (name Region)))
     (binder A
       (type
         (const
-          (call
-            (name Allocator)
-            (arg
-              (name id))))))
-    (binder state
+          (name Allocator))))
+    (binder inst
       (type
         (path
           (name A)
-          State)))
+          Instance)))
+    (binder state
+      (type
+        (call
+          (path
+            (name A)
+            State)
+          (arg
+            (name inst)))))
     (binder vector
       (type
         (call
@@ -618,7 +673,9 @@
               (arg T
                 (name T))
               (arg A
-                (name A)))))))
+                (name A))
+              (arg inst
+                (name inst)))))))
     (binder held
       (type
         (mark 0
@@ -627,7 +684,9 @@
             (arg T
               (name T))
             (arg A
-              (name A))))))
+              (name A))
+            (arg inst
+              (name inst))))))
     (binder access
       (type
         (call
@@ -636,6 +695,14 @@
             (name vector))
           (arg
             (name held)))))
+    (binder fits
+      (type
+        (call
+          (path
+            (name A)
+            Fits)
+          (arg
+            (name T)))))
     (result
       (tuple_type
         (given state)
@@ -649,7 +716,9 @@
                     (name held)
                     items))
                 (arg A
-                  (name A))))))
+                  (name A))
+                (arg inst
+                  (name inst))))))
         (binder access
           (type
             (call
@@ -702,6 +771,8 @@
               (block
                 (tail
                   (tuple
+                    (arg
+                      (name state))
                     (arg room
                       (ctor Yes))))))))
         (let
@@ -723,6 +794,8 @@
               (block
                 (tail
                   (tuple
+                    (arg
+                      (name state))
                     (arg room
                       (ctor No))))))))
         (let
@@ -869,18 +942,29 @@
           (path
             (name vector)
             buf))
+        (let
+          (tuple
+            (field_pat state
+              (name resized))
+            (field_pat made
+              (name moved)))
+          (call
+            (path
+              (name A)
+              resize)
+            (arg
+              (name state))
+            (arg at
+              (name buf))
+            (arg count
+              (name bigger))
+            (arg inst
+              (name inst))
+            (arg fits
+              (name fits))))
         (tail
           (match
-            (path
-              (call
-                (path
-                  (name A)
-                  resize)
-                (arg at
-                  (name buf))
-                (arg count
-                  (name bigger)))
-              made)
+            (name moved)
             (branch
               (ctor Ok
                 (fields
@@ -901,11 +985,33 @@
                   (name to))
                 (tail
                   (tuple
+                    (arg state
+                      (name resized))
                     (arg room
                       (ctor Yes))))))
             (branch
               (ctor Error)
               (block
+                (let
+                  (tuple
+                    (field_pat state
+                      (name given))
+                    (field_pat made
+                      (name got)))
+                  (call
+                    (path
+                      (name A)
+                      alloc_array)
+                    (arg state
+                      (name resized))
+                    (arg count
+                      (name bigger))
+                    (arg T
+                      (name T))
+                    (arg inst
+                      (name inst))
+                    (arg fits
+                      (name fits))))
                 (let
                   (ctor Some
                     (fields
@@ -913,22 +1019,15 @@
                         (tuple
                           (field_pat at
                             (name fresh))))))
-                  (path
-                    (call
-                      (path
-                        (name A)
-                        alloc_array)
-                      (arg count
-                        (name bigger))
-                      (arg T
-                        (name T)))
-                    made)
+                  (name got)
                   (else
                     (branch
                       (ctor None)
                       (block
                         (tail
                           (tuple
+                            (arg state
+                              (name given))
                             (arg room
                               (ctor No))))))))
                 (let
@@ -1000,13 +1099,20 @@
                       (name buf))
                     (arg target
                       (name front))))
-                (expr
+                (let
+                  (tuple
+                    (field_pat state
+                      (name taken)))
                   (call
                     (path
                       (name A)
                       free_array)
+                    (arg state
+                      (name given))
                     (arg at
-                      (name buf))))
+                      (name buf))
+                    (arg inst
+                      (name inst))))
                 (write
                   (path
                     (name vector)
@@ -1019,6 +1125,8 @@
                   (name fresh))
                 (tail
                   (tuple
+                    (arg state
+                      (name taken))
                     (arg room
                       (ctor Yes))))))))))))
 (def (pub) push
@@ -1027,16 +1135,15 @@
       (type
         (mark 1
           (type))))
-    (binder id
-      (type
-        (name Region)))
     (binder A
       (type
         (mark 0
-          (call
-            (name Allocator)
-            (arg
-              (name id))))))
+          (name Allocator))))
+    (binder inst
+      (type
+        (path
+          (name A)
+          Instance)))
     (binder vector
       (type
         (call
@@ -1047,7 +1154,9 @@
               (arg T
                 (name T))
               (arg A
-                (name A)))))))
+                (name A))
+              (arg inst
+                (name inst)))))))
     (binder held
       (type
         (mark 0
@@ -1056,7 +1165,9 @@
             (arg T
               (name T))
             (arg A
-              (name A))))))
+              (name A))
+            (arg inst
+              (name inst))))))
     (binder access
       (type
         (call
@@ -1103,7 +1214,9 @@
                     (arg
                       (name item))))
                 (arg A
-                  (name A))))))
+                  (name A))
+                (arg inst
+                  (name inst))))))
         (binder access
           (type
             (call
@@ -1199,16 +1312,15 @@
       (type
         (mark *
           (type))))
-    (binder id
-      (type
-        (name Region)))
     (binder A
       (type
         (mark 0
-          (call
-            (name Allocator)
-            (arg
-              (name id))))))
+          (name Allocator))))
+    (binder inst
+      (type
+        (path
+          (name A)
+          Instance)))
     (binder vector
       (type
         (call
@@ -1219,7 +1331,9 @@
               (arg T
                 (name T))
               (arg A
-                (name A)))))))
+                (name A))
+              (arg inst
+                (name inst)))))))
     (binder held
       (type
         (mark 0
@@ -1228,7 +1342,9 @@
             (arg T
               (name T))
             (arg A
-              (name A))))))
+              (name A))
+            (arg inst
+              (name inst))))))
     (binder access
       (type
         (call
@@ -1249,7 +1365,9 @@
                 (arg T
                   (name T))
                 (arg A
-                  (name A))))))
+                  (name A))
+                (arg inst
+                  (name inst))))))
         (binder access
           (type
             (call
@@ -1271,21 +1389,23 @@
       (type
         (mark 1
           (type))))
-    (binder id
-      (type
-        (name Region)))
     (binder A
       (type
         (const
-          (call
-            (name Allocator)
-            (arg
-              (name id))))))
-    (binder state
+          (name Allocator))))
+    (binder inst
       (type
         (path
           (name A)
-          State)))
+          Instance)))
+    (binder state
+      (type
+        (call
+          (path
+            (name A)
+            State)
+          (arg
+            (name inst)))))
     (binder vector
       (type
         (call
@@ -1295,7 +1415,9 @@
           (arg T
             (name T))
           (arg A
-            (name A)))))
+            (name A))
+          (arg inst
+            (name inst)))))
     (result
       (tuple_type
         (given state)))
@@ -1307,28 +1429,31 @@
               (field_pat
                 (name buf))))
           (name vector))
-        (expr
+        (tail
           (call
             (path
               (name A)
               free_array)
+            (arg
+              (name state))
             (arg at
-              (name buf))))))))
+              (name buf))
+            (arg inst
+              (name inst))))))))
 (def Rest
   (function
     (binder T
       (type
         (mark 1
           (type))))
-    (binder id
-      (type
-        (name Region)))
     (binder A
       (type
-        (call
-          (name Allocator)
-          (arg
-            (name id)))))
+        (name Allocator)))
+    (binder inst
+      (type
+        (path
+          (name A)
+          Instance)))
     (binder vector
       (type
         (call
@@ -1339,7 +1464,9 @@
               (arg T
                 (name T))
               (arg A
-                (name A)))))))
+                (name A))
+              (arg inst
+                (name inst)))))))
     (binder held
       (type
         (mark 0
@@ -1348,7 +1475,9 @@
             (arg T
               (name T))
             (arg A
-              (name A))))))
+              (name A))
+            (arg inst
+              (name inst))))))
     (binder index
       (type
         (name Nat)))
@@ -1541,29 +1670,32 @@
             (binder alloc
               (type
                 (call
-                  (name Alloc)
+                  (path
+                    (name A)
+                    Owned)
+                  (arg
+                    (name inst))
                   (arg
                     (path
                       (name held)
                       buf))
                   (arg
-                    (name id)))))))))))
+                    (number 1)))))))))))
 (def (pub) lend
   (function
     (binder T
       (type
         (mark 1
           (type))))
-    (binder id
-      (type
-        (name Region)))
     (binder A
       (type
         (mark 0
-          (call
-            (name Allocator)
-            (arg
-              (name id))))))
+          (name Allocator))))
+    (binder inst
+      (type
+        (path
+          (name A)
+          Instance)))
     (binder vector
       (type
         (call
@@ -1574,7 +1706,9 @@
               (arg T
                 (name T))
               (arg A
-                (name A)))))))
+                (name A))
+              (arg inst
+                (name inst)))))))
     (binder held
       (type
         (mark 0
@@ -1583,7 +1717,9 @@
             (arg T
               (name T))
             (arg A
-              (name A))))))
+              (name A))
+            (arg inst
+              (name inst))))))
     (binder access
       (type
         (call
@@ -1799,6 +1935,71 @@
                   (name index))))
             (arg c
               (name cells))))
+        (let
+          (name owned_plain)
+          (type
+            (function
+              (binder n
+                (type
+                  (name Nat)))
+              (binder at
+                (type
+                  (call
+                    (name Ref)
+                    (arg
+                      (call
+                        (name Array)
+                        (arg
+                          (name T))
+                        (arg
+                          (name n)))))))
+              (binder part
+                (type
+                  (name Part)))
+              (result
+                (call
+                  (name NoMask)
+                  (arg
+                    (call
+                      (path
+                        (name A)
+                        Owned)
+                      (arg
+                        (name inst))
+                      (arg
+                        (name at))
+                      (arg
+                        (name part))))))))
+          (lambda
+            (field_pat
+              (name at))
+            (field_pat
+              (name part))
+            (body
+              (block
+                (tail
+                  (call
+                    (path
+                      (name A)
+                      plain)
+                    (arg
+                      (name inst))
+                    (arg
+                      (name at))
+                    (arg
+                      (name part))
+                    (arg
+                      (hole))))))))
+        (let
+          (name owned_objective)
+          (path
+            (name A)
+            objective))
+        (let
+          (name owned_shallow)
+          (path
+            (name A)
+            shallow))
         (expr
           (call
             (path

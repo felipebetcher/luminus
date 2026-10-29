@@ -499,6 +499,15 @@
       (result
         (mark 0
           (type))))))
+(extern (pub) Capturable
+  (type
+    (function
+      (binder P
+        (type
+          (type)))
+      (result
+        (mark 0
+          (type))))))
 (extern (pub) NoMask
   (type
     (function
@@ -2222,43 +2231,42 @@
                           (call
                             (name cong)
                             (arg
-                              (mark 0
-                                (function
-                                  (binder d
-                                    (type
-                                      (name Nat)))
-                                  (result
-                                    (name Nat))
-                                  (body
-                                    (block
-                                      (tail
-                                        (match
-                                          (name d)
-                                          (branch
-                                            (ctor Zero)
-                                            (block
-                                              (tail
-                                                (call
-                                                  (path
-                                                    (name Nat)
-                                                    Succ)
-                                                  (arg
-                                                    (call
-                                                      (name leading_zeros)
-                                                      (arg
-                                                        (name w))
-                                                      (arg
-                                                        (name n))))))))
-                                          (branch
-                                            (ctor Succ
-                                              (fields
-                                                (field_pat
-                                                  (wildcard))))
-                                            (block
-                                              (tail
+                              (function
+                                (binder d
+                                  (type
+                                    (name Nat)))
+                                (result
+                                  (name Nat))
+                                (body
+                                  (block
+                                    (tail
+                                      (match
+                                        (name d)
+                                        (branch
+                                          (ctor Zero)
+                                          (block
+                                            (tail
+                                              (call
                                                 (path
                                                   (name Nat)
-                                                  Zero)))))))))))
+                                                  Succ)
+                                                (arg
+                                                  (call
+                                                    (name leading_zeros)
+                                                    (arg
+                                                      (name w))
+                                                    (arg
+                                                      (name n))))))))
+                                        (branch
+                                          (ctor Succ
+                                            (fields
+                                              (field_pat
+                                                (wildcard))))
+                                          (block
+                                            (tail
+                                              (path
+                                                (name Nat)
+                                                Zero))))))))))
                             (arg
                               (name quotient))))
                         (tail
@@ -2349,43 +2357,42 @@
                           (call
                             (name cong)
                             (arg
-                              (mark 0
-                                (function
-                                  (binder d
-                                    (type
-                                      (name Nat)))
-                                  (result
-                                    (name Nat))
-                                  (body
-                                    (block
-                                      (tail
-                                        (match
-                                          (name d)
-                                          (branch
-                                            (ctor Zero)
-                                            (block
-                                              (tail
-                                                (call
-                                                  (path
-                                                    (name Nat)
-                                                    Succ)
-                                                  (arg
-                                                    (call
-                                                      (name leading_zeros)
-                                                      (arg
-                                                        (name w))
-                                                      (arg
-                                                        (name n))))))))
-                                          (branch
-                                            (ctor Succ
-                                              (fields
-                                                (field_pat
-                                                  (wildcard))))
-                                            (block
-                                              (tail
+                              (function
+                                (binder d
+                                  (type
+                                    (name Nat)))
+                                (result
+                                  (name Nat))
+                                (body
+                                  (block
+                                    (tail
+                                      (match
+                                        (name d)
+                                        (branch
+                                          (ctor Zero)
+                                          (block
+                                            (tail
+                                              (call
                                                 (path
                                                   (name Nat)
-                                                  Zero)))))))))))
+                                                  Succ)
+                                                (arg
+                                                  (call
+                                                    (name leading_zeros)
+                                                    (arg
+                                                      (name w))
+                                                    (arg
+                                                      (name n))))))))
+                                        (branch
+                                          (ctor Succ
+                                            (fields
+                                              (field_pat
+                                                (wildcard))))
+                                          (block
+                                            (tail
+                                              (path
+                                                (name Nat)
+                                                Zero))))))))))
                             (arg
                               (name quotient))))
                         (tail
@@ -2522,46 +2529,45 @@
                           (call
                             (name cong)
                             (arg
-                              (mark 0
-                                (function
-                                  (binder d
-                                    (type
-                                      (name Nat)))
-                                  (result
-                                    (name Nat))
-                                  (body
-                                    (block
-                                      (tail
-                                        (match
-                                          (name d)
-                                          (branch
-                                            (ctor Zero)
-                                            (block
-                                              (tail
-                                                (call
-                                                  (path
-                                                    (name Nat)
-                                                    Succ)
-                                                  (arg
-                                                    (call
-                                                      (name trailing_zeros)
-                                                      (arg
-                                                        (name w))
-                                                      (arg
-                                                        (call
-                                                          (name half)
-                                                          (arg
-                                                            (name n))))))))))
-                                          (branch
-                                            (ctor Succ
-                                              (fields
-                                                (field_pat
-                                                  (wildcard))))
-                                            (block
-                                              (tail
+                              (function
+                                (binder d
+                                  (type
+                                    (name Nat)))
+                                (result
+                                  (name Nat))
+                                (body
+                                  (block
+                                    (tail
+                                      (match
+                                        (name d)
+                                        (branch
+                                          (ctor Zero)
+                                          (block
+                                            (tail
+                                              (call
                                                 (path
                                                   (name Nat)
-                                                  Zero)))))))))))
+                                                  Succ)
+                                                (arg
+                                                  (call
+                                                    (name trailing_zeros)
+                                                    (arg
+                                                      (name w))
+                                                    (arg
+                                                      (call
+                                                        (name half)
+                                                        (arg
+                                                          (name n))))))))))
+                                        (branch
+                                          (ctor Succ
+                                            (fields
+                                              (field_pat
+                                                (wildcard))))
+                                          (block
+                                            (tail
+                                              (path
+                                                (name Nat)
+                                                Zero))))))))))
                             (arg
                               (name low))))
                         (tail
@@ -2657,46 +2663,45 @@
                           (call
                             (name cong)
                             (arg
-                              (mark 0
-                                (function
-                                  (binder d
-                                    (type
-                                      (name Nat)))
-                                  (result
-                                    (name Nat))
-                                  (body
-                                    (block
-                                      (tail
-                                        (match
-                                          (name d)
-                                          (branch
-                                            (ctor Zero)
-                                            (block
-                                              (tail
-                                                (call
-                                                  (path
-                                                    (name Nat)
-                                                    Succ)
-                                                  (arg
-                                                    (call
-                                                      (name trailing_zeros)
-                                                      (arg
-                                                        (name w))
-                                                      (arg
-                                                        (call
-                                                          (name half)
-                                                          (arg
-                                                            (name n))))))))))
-                                          (branch
-                                            (ctor Succ
-                                              (fields
-                                                (field_pat
-                                                  (wildcard))))
-                                            (block
-                                              (tail
+                              (function
+                                (binder d
+                                  (type
+                                    (name Nat)))
+                                (result
+                                  (name Nat))
+                                (body
+                                  (block
+                                    (tail
+                                      (match
+                                        (name d)
+                                        (branch
+                                          (ctor Zero)
+                                          (block
+                                            (tail
+                                              (call
                                                 (path
                                                   (name Nat)
-                                                  Zero)))))))))))
+                                                  Succ)
+                                                (arg
+                                                  (call
+                                                    (name trailing_zeros)
+                                                    (arg
+                                                      (name w))
+                                                    (arg
+                                                      (call
+                                                        (name half)
+                                                        (arg
+                                                          (name n))))))))))
+                                        (branch
+                                          (ctor Succ
+                                            (fields
+                                              (field_pat
+                                                (wildcard))))
+                                          (block
+                                            (tail
+                                              (path
+                                                (name Nat)
+                                                Zero))))))))))
                             (arg
                               (name low))))
                         (tail
@@ -5209,6 +5214,148 @@
                           (name c))))
                     (arg head
                       (name head))))))))))))
+(def (pub) append_same
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder front
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder a
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder b
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (name a))
+          (arg
+            (name b)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (name append)
+            (arg
+              (name front))
+            (arg
+              (name a))))
+        (arg
+          (call
+            (name append)
+            (arg
+              (name front))
+            (arg
+              (name b))))))
+    (body
+      (block
+        (tail
+          (match
+            (name same)
+            (branch
+              (ctor Refl)
+              (block
+                (tail
+                  (ctor Refl))))))))))
+(def (pub) append_nil_front
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder list
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name list))
+        (arg
+          (call
+            (name append)
+            (arg
+              (path
+                (name List)
+                Nil))
+            (arg
+              (name list))))))
+    (body
+      (block
+        (tail
+          (ctor Refl))))))
+(def (pub) append_cons_front
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder head
+      (type
+        (name T)))
+    (binder front
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (binder rest
+      (type
+        (call
+          (name List)
+          (arg
+            (name T)))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (call
+            (path
+              (name List)
+              Cons)
+            (arg
+              (name head))
+            (arg
+              (call
+                (name append)
+                (arg
+                  (name front))
+                (arg
+                  (name rest))))))
+        (arg
+          (call
+            (name append)
+            (arg
+              (call
+                (path
+                  (name List)
+                  Cons)
+                (arg
+                  (name head))
+                (arg
+                  (name front))))
+            (arg
+              (name rest))))))
+    (body
+      (block
+        (tail
+          (ctor Refl))))))
 (def (pub) length_append
   (function
     (binder T
@@ -6944,6 +7091,49 @@
           (binder value
             (type
               (name T))))))))
+(def (pub) init_same
+  (function
+    (binder T
+      (type
+        (type)))
+    (binder a
+      (type
+        (name T)))
+    (binder b
+      (type
+        (name T)))
+    (binder same
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (path
+                (name Content)
+                Init)
+              (arg
+                (name a))))
+          (arg
+            (call
+              (path
+                (name Content)
+                Init)
+              (arg
+                (name b)))))))
+    (result
+      (call
+        (name Eq)
+        (arg
+          (name a))
+        (arg
+          (name b))))
+    (body
+      (block
+        (let
+          (ctor Refl)
+          (name same))
+        (tail
+          (ctor Refl))))))
 (extern (pub) array_len
   (type
     (function
