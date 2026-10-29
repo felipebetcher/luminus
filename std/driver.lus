@@ -939,6 +939,11 @@ pub RunOf = function (size: Nat, cell: Ref(Array(u8, size)), n: Name, v: View, D
     ) -> Result((root: Mask(thread, .Top), may: Blocking, task: Joinable(Done)), Exited)
 };
 
+// The head of a group's cell: who sleeps on the group, the mask of its
+// members that ended, the mask of its live seats, the seat the next answer
+// looks from, and the number of seats (`GroupCell`, below).
+pub GroupHead = type { pub GroupHead(waiter: u64, ended: u64, live: u64, start: u32, count: u32) };
+
 // One operation, with the tokens it needs.
 pub Op = type {
     pub Read(
@@ -989,6 +994,13 @@ pub Op = type {
     ),
     pub Join(Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
     pub Cancel(Done: function (m: Name, w: View) -> 0 Type, head: 0 Ref(Header), place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
+    // The wait of a group until a member ends: `next` found none ended. The
+    // group's head is where its members set their bits and read `waiter`.
+    pub JoinNext(group: Ref(GroupHead)),
+    // The stop of every live member of a group: `live` is the mask of its
+    // seats, `seats` the address of seat 0 and `stride` the size of a seat,
+    // so a driver finds each member's header by its address, its key.
+    pub CancelAll(group: Ref(GroupHead), live: u64, seats: u64, stride: u64),
 };
 
 // What a task waits on: one operation, with its bound.
@@ -1126,6 +1138,10 @@ pub Reply = type (want: Request) {
         key: u64,
         held: Promised(Done, head),
     ): Self(.Request(op = .Cancel(place, key, Done = Done, head = head, here = here, held = given), bound)),
+    pub JoinNext(group: 0 Ref(GroupHead), bound: 0 Bound, result: Result(Unit, Stopped))
+        : Self(.Request(op = .JoinNext(group), bound)),
+    pub CancelAll(group: 0 Ref(GroupHead), live: 0 u64, seats: 0 u64, stride: 0 u64, bound: 0 Bound)
+        : Self(.Request(op = .CancelAll(group, live, seats, stride), bound)),
 };
 
 // A request a function builds is the function's result, a new value that
@@ -1715,6 +1731,10 @@ pub perform = function (
             .Ok(value = (reply = .Join(key, result = answer, held = back)))
         }
         .Cancel(key, held = held) { .Ok(value = (reply = .Cancel(key, held = held))) }
+        // A member ends inside its spawn here, so there is nothing to wait
+        // for and nothing in flight to stop: the group is looked at again.
+        .JoinNext { .Ok(value = (reply = .JoinNext(result = .Ok(value = .Unit)))) }
+        .CancelAll { .Ok(value = (reply = .CancelAll)) }
     }
 };
 
@@ -2438,6 +2458,19 @@ lmask_empty = function (A: Type, n: Nat) -> Eq(lmask(empty_seats(n, A = A)), 0) 
     }
 };
 
+// Among the seats, a seat is live where it holds a task.
+taken_at_seat = function (A: Type, l: List(Option(A)), s: Nat, inside: Lt(s, length(l))) -> Eq(taken_at(l, s), taken(seat_at(l, s))) {
+    match l {
+        .Nil { absurd() }
+        .Cons(m, r) {
+            match s {
+                .Zero { .Refl }
+                .Succ(t) { self(r, t, _) }
+            }
+        }
+    }
+};
+
 // A live seat is a seat, and holds a task.
 taken_inside = function (A: Type, l: List(Option(A)), s: Nat, one: Eq(taken_at(l, s), 1))
     -> (inside: Lt(s, length(l)), held: Eq(taken(seat_at(l, s)), 1)) {
@@ -2538,14 +2571,13 @@ none_live = function (A: Type, l: List(Option(A)), zero: Eq(lmask(l), 0)) -> All
     }
 };
 
-empty_free = function (A: Type, n: Nat) -> AllFree(empty_seats(n, A = A)) {
+pub empty_free = function (A: Type, n: Nat) -> AllFree(empty_seats(n, A = A)) {
     match n {
         .Zero { .Unit }
         .Succ(m) { (.Refl, self(A, m)) }
     }
 };
 
-pub GroupHead = type { pub GroupHead(waiter: u64, ended: u64, live: u64, start: u32, count: u32) };
 
 pub GroupCell = type (F: Machine, n: Nat) {
     pub GroupCell(head: GroupHead, seats: Array(TaskCell(F = F), n)),
@@ -2750,15 +2782,11 @@ pub GroupWords = function (head: Ref(GroupHead), eid: Name, wid: Name) -> tracke
     (e: 0 u64, ended: SeqCell(head.ended.ref, eid, e), w: 0 u64, waiter: SeqCell(head.waiter.ref, wid, w))
 };
 
-// It is opened around one instruction on either cell.
-pub words_kind = function (head: Ref(GroupHead)) -> Kind {
-    .Sequential(.Cons(head.ended.ref, .Cons(head.waiter.ref, .Nil)))
-};
 
 pub words_level: Nat = 1;
 
 pub WordsFact = function (head: Ref(GroupHead), ids: GroupIds) -> 0 Type {
-    Invariant(ids.g, GroupWords(head, ids.eid, ids.wid), words_kind(head), words_level)
+    Invariant(ids.g, GroupWords(head, ids.eid, ids.wid), .Sequential(.Cons(head.ended.ref, .Cons(head.waiter.ref, .Nil))), words_level)
 };
 
 // A part of the right to the two cells: of the Stake of the invariant and of
@@ -2782,7 +2810,7 @@ pub run_slot = function (h: Ref(Header)) -> Ref(Ref(GroupHead)) {
 // to the group's two cells.
 pub MemberStarted = tracked type (F: Machine, args: 0 F.Args, cell: Ref(TaskCell(F = F)), head: Ref(GroupHead), ids: GroupIds, part: Part) {
     pub MemberStarted(
-        shell: Shell(cell, .Uninit),
+        shell: Shell(cell, .Uninit, T = TaskCell(F, args)),
         header: Shell(cell.header.ref, .Uninit),
         run: Access(run_slot(h = cell.header.ref), .Init(head)),
         frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
@@ -2799,7 +2827,7 @@ pub MemberStarted = tracked type (F: Machine, args: 0 F.Args, cell: Ref(TaskCell
 // which goes back to the group with the cell.
 pub MemberClosed = tracked type (F: Machine, args: 0 F.Args, cell: Ref(TaskCell(F = F)), head: Ref(GroupHead), ids: GroupIds, part: Part) {
     pub MemberClosed(
-        shell: Shell(cell, .Uninit),
+        shell: Shell(cell, .Uninit, T = TaskCell(F, args)),
         header: Shell(cell.header.ref, .Uninit),
         run: Access(run_slot(h = cell.header.ref), .Init(head)),
         frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
@@ -2896,10 +2924,10 @@ pub Without = tracked type (
 // A seat's tokens at an address equal to it.
 seat_moved = tracked function (
     F: Machine,
-    head: Ref(GroupHead),
+    head: 0 Ref(GroupHead),
     ids: GroupIds,
-    from: Ref(TaskCell(F = F)),
-    to: Ref(TaskCell(F = F)),
+    from: 0 Ref(TaskCell(F = F)),
+    to: 0 Ref(TaskCell(F = F)),
     m: Option(Member(F.Args)),
     same: Eq(from, to),
     seat: SeatOf(head, ids, from, m, F = F),
@@ -2929,10 +2957,10 @@ lost = tracked function (T: tracked Type, token: T, never: Empty) {
 // Takes seat `s` out. It moves tokens: no code.
 take_seat = tracked function (
     F: Machine,
-    head: Ref(GroupHead),
+    head: 0 Ref(GroupHead),
     ids: GroupIds,
     n: Nat,
-    base: Ref(Array(TaskCell(F = F), n)),
+    base: 0 Ref(Array(TaskCell(F = F), n)),
     l: List(Option(Member(F.Args))),
     s: Nat,
     inside: Lt(s, length(l)),
@@ -2944,13 +2972,13 @@ take_seat = tracked function (
             match s {
                 .Zero { (seat = here, rest = .Here(rest = more)) }
                 .Succ(t) {
-                    (seat = there, rest = left) = self(F, head, base = memory.at_offset(base, 1, count = sub(n, 1)), ids = ids, n = sub(n, 1), l = r, s = t, seats = more);
+                    (seat = there, rest = left) = self(F, head = head, ids = ids, n = sub(n, 1), base = memory.at_offset(base, 1, count = sub(n, 1)), l = r, s = t, seats = more);
                     (seat = moved) = seat_moved(
                         F,
-                        head,
+                        head = head,
+                        ids = ids,
                         from = memory.at_cell(memory.at_offset(base, 1, count = sub(n, 1)), t),
                         to = memory.at_cell(base, .Succ(t)),
-                        ids = ids,
                         m = seat_at(r, t),
                         same = next_cell(base, t),
                         seat = there,
@@ -2965,10 +2993,10 @@ take_seat = tracked function (
 // Puts a seat back at `s`, holding `x`.
 put_seat = tracked function (
     F: Machine,
-    head: Ref(GroupHead),
+    head: 0 Ref(GroupHead),
     ids: GroupIds,
     n: Nat,
-    base: Ref(Array(TaskCell(F = F), n)),
+    base: 0 Ref(Array(TaskCell(F = F), n)),
     l: List(Option(Member(F.Args))),
     s: Nat,
     x: Option(Member(F.Args)),
@@ -2986,15 +3014,15 @@ put_seat = tracked function (
         .Later(r = r, t = t, seat = here, rest = left) {
             (seat = moved) = seat_moved(
                 F,
-                head,
+                head = head,
+                ids = ids,
                 from = memory.at_cell(base, .Succ(t)),
                 to = memory.at_cell(memory.at_offset(base, 1, count = sub(n, 1)), t),
-                ids = ids,
                 m = x,
                 same = sym(next_cell(base, t)),
                 seat = seat,
             );
-            (seats = more) = self(F, head, base = memory.at_offset(base, 1, count = sub(n, 1)), ids = ids, n = sub(n, 1), l = r, s = t, x = x, rest = left, seat = moved);
+            (seats = more) = self(F, head = head, ids = ids, n = sub(n, 1), base = memory.at_offset(base, 1, count = sub(n, 1)), l = r, s = t, x = x, rest = left, seat = moved);
             (seats = .Seat(seat = here, rest = more))
         }
     }
@@ -3003,10 +3031,10 @@ put_seat = tracked function (
 // The empty cells of `n` seats, one by one, from the access to all of them.
 free_seats = tracked function (
     F: Machine,
-    head: Ref(GroupHead),
+    head: 0 Ref(GroupHead),
     ids: GroupIds,
     n: Nat,
-    base: Ref(Array(TaskCell(F = F), n)),
+    base: 0 Ref(Array(TaskCell(F = F), n)),
     empty: Access(base, .Uninit),
 ) -> (seats: Seats(head, ids, base, empty_seats(n, A = Member(F.Args)), F = F, n = n)) {
     match n {
@@ -3016,15 +3044,15 @@ free_seats = tracked function (
             (access = one) = memory.as_cell(at = memory.at_offset(base, 0, count = 1), content = .Uninit, access = left);
             (seat = first) = seat_moved(
                 F,
-                head,
+                head = head,
+                ids = ids,
                 from = memory.at_cell(memory.at_offset(base, 0, count = 1), 0),
                 to = memory.at_cell(base, 0),
-                ids = ids,
                 m = .None,
                 same = first_cell(base),
                 seat = one,
             );
-            (seats = more) = self(F, head, base = memory.at_offset(base, 1, count = m), ids = ids, n = m);
+            (seats = more) = self(F, head = head, ids = ids, n = m, base = memory.at_offset(base, 1, count = m));
             (seats = .Seat(seat = first, rest = more))
         }
     }
@@ -3033,10 +3061,10 @@ free_seats = tracked function (
 // And back, where every seat is empty.
 gather_seats = tracked function (
     F: Machine,
-    head: Ref(GroupHead),
+    head: 0 Ref(GroupHead),
     ids: GroupIds,
     n: Nat,
-    base: Ref(Array(TaskCell(F = F), n)),
+    base: 0 Ref(Array(TaskCell(F = F), n)),
     l: List(Option(Member(F.Args))),
     long: Eq(length(l), n),
     empty: AllFree(l),
@@ -3050,16 +3078,16 @@ gather_seats = tracked function (
             .Refl = long;
             (seat = one) = seat_moved(
                 F,
-                head,
+                head = head,
+                ids = ids,
                 from = memory.at_cell(base, 0),
                 to = memory.at_cell(memory.at_offset(base, 0, count = 1), 0),
-                ids = ids,
                 m = .None,
                 same = sym(first_cell(base)),
                 seat = first,
             );
             (access = left) = memory.as_array(at = memory.at_offset(base, 0, count = 1), content = .Uninit, access = one);
-            (empty = right) = self(F, head, base = memory.at_offset(base, 1, count = sub(n, 1)), ids = ids, n = sub(n, 1), l = r, empty = others, seats = more);
+            (empty = right) = self(F, head = head, ids = ids, n = sub(n, 1), base = memory.at_offset(base, 1, count = sub(n, 1)), l = r, empty = others, seats = more);
             memory.mend(at = base, k = 1);
         }
     }
@@ -3093,6 +3121,20 @@ pub Group = tracked type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), members:
     ),
 };
 
+// A group at an address equal to its cell's.
+pub group_at = tracked function (
+    F: Machine,
+    n: Nat,
+    a: Ref(GroupCell(F, n)),
+    b: Ref(GroupCell(F, n)),
+    members: List(Option(F.Args)),
+    same: Eq(a, b),
+    group: Group(a, members),
+) -> (group: Group(b, members)) {
+    .Refl = same;
+    (group)
+};
+
 // Makes a group in the empty cell `at` of `count` seats, at most 64: the head
 // written, its two shared words made sequential cells in an invariant, and
 // every seat empty.
@@ -3118,12 +3160,12 @@ pub open_group = function (
         P = function (name) { GroupWords(at.head.ref, eid, wid) },
         Left = function (name) { Stake(name, 1) },
         Kept = (ended: SeqCell(at.head.ended.ref, eid, 0), waiter: SeqCell(at.head.waiter.ref, wid, 0)),
-        kind = words_kind(at.head.ref),
+        kind = .Sequential(.Cons(at.head.ended.ref, .Cons(at.head.waiter.ref, .Nil))),
         level = words_level,
         fill = function () { },
     );
     ids: GroupIds = .GroupIds(g, eid, wid);
-    (seats = empty) = free_seats(F, head = at.head.ref, base = at.seats.ref, ids = ids, n = n);
+    (seats = empty) = free_seats(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref);
     none = empty_seats(n, A = Member(F.Args));
     (
         group = .Group(
@@ -3167,7 +3209,1320 @@ pub close_group = function (
     memory.forget(at = at.head.live.ref);
     memory.forget(at = at.head.start.ref);
     memory.forget(at = at.head.count.ref);
-    gather_seats(F, head = at.head.ref, base = at.seats.ref, ids = ids, n = n, l = slots, empty = free, seats = seats);
+    gather_seats(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, l = slots, empty = free, seats = seats);
+};
+
+// ---- A member's start and end ----------------------------------------------
+// A member is spawned as any task, with two differences. Its cell is a seat,
+// so its tokens are stated over the seat at any arguments. And before its
+// end is promised to the group it does the group's part of the end: it sets
+// its bit of `ended`, reads `waiter`, and puts its part of the right with its
+// ended cell, which the group takes back at the join (lang.md 4.11). Its run
+// word holds the address of the group's head, which is how it finds it.
+
+// A seat's cell back from its bytes.
+seat_of = function (
+    F: Machine,
+    cell: Ref(TaskCell(F = F)),
+    word: Ref(Array(u8, size(TaskCell(F = F)))),
+    same: Eq(word, memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F))))),
+) -> Eq(memory.retype(at = word, U = TaskCell(F = F)), cell) {
+    .Refl = same;
+    twice = memory.retype_retype(Array(u8, size(TaskCell(F = F))), TaskCell(F = F), cell, _, _, _);
+    once = memory.retype_same(_, at = cell);
+    trans(twice, once)
+};
+
+member_started_at = tracked function (
+    F: 0 Machine,
+    args: 0 F.Args,
+    cell: 0 Ref(TaskCell(F = F)),
+    back: 0 Ref(TaskCell(F = F)),
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    is: Eq(back, cell),
+    held: MemberStarted(args, cell, head, ids, part, F = F),
+) -> (held: MemberStarted(args, back, head, ids, part, F = F)) {
+    .Refl = is;
+};
+
+member_closed_at = tracked function (
+    F: 0 Machine,
+    args: 0 F.Args,
+    cell: 0 Ref(TaskCell(F = F)),
+    back: 0 Ref(TaskCell(F = F)),
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    is: Eq(back, cell),
+    held: MemberClosed(args, back, head, ids, part, F = F),
+) -> (held: MemberClosed(args, cell, head, ids, part, F = F)) {
+    .Refl = is;
+};
+
+// A part of the right, and the fact of the invariant, at an address equal
+// to the head's.
+right_at = tracked function (
+    a: 0 Ref(GroupHead),
+    b: 0 Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    same: Eq(a, b),
+    words: WordsFact(a, ids),
+    right: Right(a, ids, part),
+) -> (words: WordsFact(b, ids), right: Right(b, ids, part)) {
+    .Refl = same;
+    (words = words, right = right)
+};
+
+
+// Runs a member to its end: takes its tokens out of the invariant `n`, steps
+// it, sets its bit of the group's `ended`, reads `waiter`, and puts the
+// ended cell and its part of the right in a new invariant.
+run_member = function (
+    F: const Machine,
+    args: 0 F.Args,
+    cell: 0 Ref(TaskCell(F = F)),
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    capturable: Capturable(F.Args),
+    v: View,
+    n: Name,
+    fact: Invariant(n, At(MemberStarted(args, cell, head, ids, part, F = F), v), .Atomic, level_of(F, args)),
+    word: Ref(Array(u8, size(TaskCell(F = F)))),
+    same: Eq(word, memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F))))),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    may: Blocking,
+    saw: In(v),
+    stake: Stake(n, 1),
+    plain: NoMask(F.State(args)),
+    gives: NoMask(F.Output(args)),
+    slots: NoMask(F.Slots(args)),
+    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+) -> Result((root: Mask(thread, .Top), may: Blocking, task: Joinable(member_done(args, cell, head, ids, part, capturable, F = F))), Exited) {
+    seat = memory.retype(at = word, U = TaskCell(F = F));
+    e = seat_of(same);
+    (inside = packed) = invariant.cancel(handle = fact, stake = stake);
+    (held = mine) = atomic.at_elim(saw = saw, kept = packed);
+    (held = .MemberStarted(shell = sh, header = hd, run = slot, frame = fr, state = first, own = tokens, fresh = none, host = child, words = shared, right = (stake = part_stake, ended = ended_seen, waiter = waiter_seen))) =
+        member_started_at(cell = cell, back = seat, is = e, held = mine);
+    .Ok(value = (host = ran, own = (access = gone, value = got, result = filled, slots = empty))) =
+        drive(at = seat.frame.ref, out = seat.result.ref, F = F, args = args, state = first, own = tokens, fresh = none, host = child) else {
+        .Error(reason) { .Error(reason) }
+    };
+    // The group, from the run word, and the seat's bit of `ended`.
+    (got = group, same = was) = memory.read(at = run_slot(h = seat.header.ref));
+    is_head: Eq(head, group) = _;
+    // The seat's bit, from the addresses: the seats follow the head, one
+    // cell each. It is a hint: a joiner that finds the bit takes the member's
+    // end from its end word, so a wrong bit costs a look and nothing else.
+    (n = stride) = memory.size_word(T = TaskCell(F = F));
+    (n = skip) = memory.size_word(T = GroupHead);
+    (diff = from) = sub_wrap(a = memory.address(at = seat), b = memory.address(at = group));
+    (diff = past) = sub_wrap(a = from, b = skip);
+    index: u64 = match div_checked(a = past, b = stride) {
+        .Ok(value = (quotient)) { quotient }
+        .Error { 0 }
+    };
+    low = index % 64;
+    bit = 1 << low;
+    (words = there, right = (stake = moved_stake, ended = moved_ended, waiter = moved_waiter)) = right_at(
+        a = head,
+        b = group,
+        same = is_head,
+        words = shared,
+        right = (stake = part_stake, ended = ended_seen, waiter = waiter_seen),
+    );
+    (inside = (ended = flags)) = invariant.open(handle = there);
+    (seen = lent, saw = here) = atomic.seq_rmw(at = group.ended.ref, by = bit, op = .Or, cell = flags, seen = moved_ended);
+    invariant.close(handle = there);
+    (held = ended_back) = atomic.at_elim(saw = here, kept = lent);
+    (inside = (waiter = word_waiter)) = invariant.open(handle = there);
+    (got = sleeper, seen = lent_w, saw = here_w) = atomic.seq_load(at = group.waiter.ref, cell = word_waiter, seen = moved_waiter, saw = here);
+    invariant.close(handle = there);
+    (held = waiter_back) = atomic.at_elim(saw = here_w, kept = lent_w);
+    (words = shared_back, right = right_back) = right_at(
+        a = group,
+        b = head,
+        same = sym(is_head),
+        words = there,
+        right = (ended = ended_back, waiter = waiter_back),
+    );
+    (held = over) = member_closed_at(
+        cell = cell,
+        back = seat,
+        is = e,
+        held = .MemberClosed(
+            shell = sh,
+            header = hd,
+            frame = fr,
+            state = gone,
+            slots = empty,
+            value = got,
+            result = filled,
+            host = ran,
+            right = right_back,
+        ),
+    );
+    (v = w, saw = seen, kept = back) = atomic.at_intro(P = MemberClosed(args, cell, head, ids, part, F = F), held = over);
+    (name = m, handle = ended, left = again) = invariant.create(
+        P = function (name) { At(MemberClosed(args, cell, head, ids, part, F = F), w) },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (kept: At(MemberClosed(args, cell, head, ids, part, F = F), w)),
+        kind = .Atomic,
+        level = level_of(F, args),
+        fill = function (name = own) { },
+    );
+    .Ok(value = (task = (m = m, stake = again, w = w, seen = seen, fact = ended)))
+};
+
+// The `run` of a member: a lambda made where F is known, whose type names
+// no machine (lang.md 2.5, 2.15), as `make_run` is.
+make_member_run = function (
+    F: const Machine,
+    args: 0 F.Args,
+    cell: 0 Ref(TaskCell(F = F)),
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    capturable: Capturable(F.Args),
+    v: View,
+    n: Name,
+    fact: Invariant(n, At(MemberStarted(args, cell, head, ids, part, F = F), v), .Atomic, level_of(F, args)),
+    plain: NoMask(F.State(args)),
+    gives: NoMask(F.Output(args)),
+    slots: NoMask(F.Slots(args)),
+    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+) -> RunOf(memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))), n, v, member_done(args, cell, head, ids, part, capturable, F = F)) {
+    function (word, same = here, thread = t, root = mask, may = may, saw = s, stake = whole) {
+        run_member(word, cell = cell, head = head, ids = ids, part = part, capturable = capturable, fact = fact, same = here, may = may, saw = s, stake = whole)
+    }
+};
+
+// An empty seat taken at a member's arguments: the checker moves the empty
+// cell of `TaskCell(F = F)` to the full type where it finds it (lang.md
+// 2.10). Nothing runs.
+seat_full = tracked function (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args)), access: Access(at, .Uninit)) -> (access: Access(at, .Uninit)) {
+    (access)
+};
+
+// Prepares a member in an empty seat, as `prepare` prepares a task: the
+// future taken apart, the first state written, the run word laid as the
+// address of the group's head, the promise of its end, and the member's
+// tokens in an invariant at a new name, with its part of the right.
+member_prepare = function (
+    F: const Machine,
+    args: 0 F.Args,
+    fut: Future(F, args),
+    cell: Ref(TaskCell(F = F)),
+    empty: Access(cell, .Uninit),
+    head: Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    words: WordsFact(head, ids),
+    right: Right(head, ids, part),
+    plain: NoMask(F.State(args)),
+    gives: NoMask(F.Output(args)),
+    slots: NoMask(F.Slots(args)),
+    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    capturable: Capturable(F.Args),
+    deep: function (cell: Ref(TaskCell(F = F)), head: Ref(GroupHead), ids: GroupIds, part: Part)
+        -> Lt(depth(MemberStarted(args, cell, head, ids, part, F = F)), level_of(F, args)),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    done: List(Event),
+    host: Host(done),
+) -> (
+    host: Host(.Cons(.Spawned, done)),
+    root: Mask(thread, .Top),
+    v: View,
+    saw: In(v),
+    n: Name,
+    stake: Stake(n, 1),
+    run: RunOf(memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))), n, v, member_done(args, cell, head, ids, part, capturable, F = F)),
+    words: Words(cell.header.ref),
+    ender: Ender(member_done(args, cell, head, ids, part, capturable, F = F), cell.header.waiter.ref),
+    waiter: Waiter(member_done(args, cell, head, ids, part, capturable, F = F), cell.header.waiter.ref),
+) {
+    .Future(args = values, same = e) = fut;
+    seat_full(F, at = cell, args = args);
+    (state = first, filled = full, fresh = none, slots = held) = start_at(values, at = cell.frame.slots.ref, F = F, args = args, same = e);
+    mut cell.frame.state = first;
+    mut cell.header.waiter = 0;
+    // The run word becomes a cell of the head's address.
+    (aligned = word_aligned) = memory.placed(at = cell.header.run.ref);
+    raw_aligned = bytes.aligned_bytes(cell.header.run.ref, word_aligned);
+    (bytes = raw) = bytes.as_bytes(at = cell.header.run.ref);
+    bytes.as_uninit(raw = bytes.bytes_of(at = cell.header.run.ref), T = Ref(GroupHead), whole = .Refl, aligned = raw_aligned, access = raw);
+    slot = run_slot(h = cell.header.ref);
+    mut slot.deref = head;
+    (ender = ends, waiter = waits) = promise(
+        word = cell.header.waiter.ref,
+        Done = member_done(args, cell, head, ids, part, capturable, F = F),
+        reach = function (id, parent, child) { _ },
+        unmasked = function () { _ },
+    );
+    (host = mine, child = theirs) = fork_host();
+    (v = v, saw = saw, kept = kept) = atomic.at_intro(
+        P = MemberStarted(args, cell, head, ids, part, F = F),
+        held = .MemberStarted(state = first, own = (filled = full, slots = held), fresh = none, host = theirs, words = words, right = right),
+    );
+    (name = n, handle = fact, left = stake) = invariant.create(
+        P = function (name) { At(MemberStarted(args, cell, head, ids, part, F = F), v) },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (kept: At(MemberStarted(args, cell, head, ids, part, F = F), v)),
+        kind = .Atomic,
+        level = level_of(F, args),
+        deep = function (name) { at_depth(MemberStarted(args, cell, head, ids, part, F = F), v, level_of(F, args), deep(cell, head, ids, part)) },
+        fill = function (name = own) { },
+    );
+    (run = make_member_run(cell = cell, head = head, ids = ids, part = part, capturable = capturable, fact = fact), host = mine, v = v, saw = saw, n = n, stake = stake, words = .Words, ender = ends, waiter = waits)
+};
+
+// Hands a prepared member to the driver: a `.Spawn` request, as `spawn`.
+pub member_spawn = function (
+    F: const Machine,
+    args: 0 F.Args,
+    cell: Ref(TaskCell(F = F)),
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    capturable: Capturable(F.Args),
+    v: View,
+    saw: In(v),
+    n: Name,
+    stake: Stake(n, 1),
+    run: RunOf(memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))), n, v, member_done(args, cell, head, ids, part, capturable, F = F)),
+    words: Words(cell.header.ref),
+    ender: Ender(member_done(args, cell, head, ids, part, capturable, F = F), cell.header.waiter.ref),
+    waiter: Waiter(member_done(args, cell, head, ids, part, capturable, F = F), cell.header.waiter.ref),
+) -> (
+    want: Request,
+    same: Eq(want, .Request(
+        op = .Spawn(
+            cell = memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
+            run,
+            head = cell.header.ref,
+            size = size(TaskCell(F = F)),
+            n = n,
+            v = v,
+            Done = member_done(args, cell, head, ids, part, capturable, F = F),
+            stake = stake,
+            saw = saw,
+            words = words,
+            ender = ender,
+            waiter = waiter,
+        ),
+        bound = no_bound,
+    )),
+) {
+    (
+        want = .Request(
+            op = .Spawn(
+                cell = memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
+                run,
+                head = cell.header.ref,
+                size = size(TaskCell(F = F)),
+                n = n,
+                v = v,
+                Done = member_done(args, cell, head, ids, part, capturable, F = F),
+                stake = stake,
+                saw = saw,
+                words = words,
+                ender = ender,
+                waiter = waiter,
+            ),
+            bound = no_bound,
+        ),
+        same = .Refl,
+    )
+};
+
+// ---- Spawning into a group -------------------------------------------------
+
+// The members once `spawn_in` answered: the seat it took holds the new
+// member, or nothing changed where every seat was taken.
+pub spawned_into = function (F: Machine, args: 0 F.Args, members: List(Option(F.Args)), seat: 0 Result(u64, Future(F, args)))
+    -> List(Option(F.Args)) {
+    match seat {
+        .Ok(value = s) { reseat(members, nat(s), .Some(value = args)) }
+        .Error { members }
+    }
+};
+
+// A seat that holds nothing holds its empty cell.
+pub seat_empty = tracked function (
+    F: Machine,
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    cell: 0 Ref(TaskCell(F = F)),
+    m: Option(Member(F.Args)),
+    none: Eq(m, .None),
+    seat: SeatOf(head, ids, cell, m, F = F),
+) -> (access: Access(cell, .Uninit)) {
+    .Refl = none;
+    (access = seat)
+};
+
+// The bit of seat `s`, one of 64.
+pub seat_bit = function (s: u64, below: Lt(nat(s), 64)) -> (bit: u64, worth: Eq(nat(bit), pow2(nat(s)))) {
+    small = pow2_lt(nat(s), 64, below);
+    (result = bit, same = shifted) = shl(a = 1, b = s);
+    (bit)
+};
+
+// ---- Spawning into a group -------------------------------------------------
+// `spawn_in` of group.lus is an async function, and its body is the two
+// halves below around one `.Spawn`: `place` takes a free seat and prepares
+// the member there, and `placed` puts the answer of the spawn in the seat.
+
+// What a group holds while a member's spawn is out: the group with seat `s`
+// taken out, and half of what it kept.
+pub Placing = tracked type (
+    F: Machine,
+    n: Nat,
+    at: Ref(GroupCell(F, n)),
+    members: List(Option(F.Args)),
+    args: F.Args,
+    capturable: Capturable(F.Args),
+    s: u64,
+    ids: GroupIds,
+    kept: Part,
+) {
+    Placing(
+        shell: Shell(at, .Uninit),
+        hshell: Shell(at.head.ref, .Uninit),
+        mask: 0 u64,
+        live: Access(at.head.live.ref, .Init(mask)),
+        first: 0 u32,
+        start: Access(at.head.start.ref, .Init(first)),
+        c: 0 u32,
+        count: Access(at.head.count.ref, .Init(c)),
+        counted: Eq(nat(c), n),
+        small: Le(n, 64),
+        words: WordsFact(at.head.ref, ids),
+        right: Right(at.head.ref, ids, part_half(kept)),
+        slots: 0 List(Option(Member(F.Args))),
+        named: Eq(args_of(slots), members),
+        long: Eq(length(slots), n),
+        masked: Eq(nat(mask), lmask(slots)),
+        sum: Eq(total(kept, slots), 1),
+        inside: Lt(nat(s), length(slots)),
+        below: Lt(nat(s), 64),
+        zero: Eq(taken_at(slots, nat(s)), 0),
+        none: Eq(seat_at(slots, nat(s)), .None),
+        rest: Without(at.head.ref, ids, at.seats.ref, slots, nat(s), F = F, n = n),
+    ),
+};
+
+
+// Takes the lowest free seat and prepares the future there, half of what the
+// group keeps going with the member; or gives the future and the group back
+// where every seat holds a task. A free seat is the lowest bit clear in
+// `live` below `count`: a `not`, a `ctz` and a compare.
+pub place = function (
+    F: const Machine,
+    n: Nat,
+    at: Ref(GroupCell(F, n)),
+    members: 0 List(Option(F.Args)),
+    args: 0 F.Args,
+    fut: Future(F, args),
+    group: Group(at, members),
+    plain: NoMask(F.State(args)),
+    gives: NoMask(F.Output(args)),
+    slots: NoMask(F.Slots(args)),
+    holds: function (at: Ref(F.Slots(args)), state: 0 F.State(args)) -> NoMask(F.SlotAccess(args, at, state)),
+    capturable: Capturable(F.Args),
+    deep: function (cell: Ref(TaskCell(F = F)), head: Ref(GroupHead), ids: GroupIds, part: Part)
+        -> Lt(depth(MemberStarted(args, cell, head, ids, part, F = F)), level_of(F, args)),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    done: List(Event),
+    host: Host(done),
+) -> (
+    host: Host(append(_, done)),
+    root: Mask(thread, .Top),
+    placed: Result(
+        (
+            s: u64,
+            cell: Ref(TaskCell(F = F)),
+            at_seat: Eq(cell, memory.at_cell(at.seats.ref, nat(s))),
+            ids: GroupIds,
+            kept: Part,
+            v: View,
+            saw: In(v),
+            nm: Name,
+            stake: Stake(nm, 1),
+            run: RunOf(
+                memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))),
+                nm,
+                v,
+                member_done(args, cell, at.head.ref, ids, part_half(kept), capturable, F = F),
+            ),
+            words: Words(cell.header.ref),
+            ender: Ender(member_done(args, cell, at.head.ref, ids, part_half(kept), capturable, F = F), cell.header.waiter.ref),
+            waiter: Waiter(member_done(args, cell, at.head.ref, ids, part_half(kept), capturable, F = F), cell.header.waiter.ref),
+            placing: Placing(at, members, args, capturable, s, ids, kept, F = F, n = n),
+        ),
+        (fut: Future(F, args), group: Group(at, members)),
+    ),
+) {
+    .Group(
+        mask = word,
+        first = from,
+        c = c,
+        counted = counted,
+        small = small,
+        ids = ids,
+        words = shared,
+        kept = kept,
+        right = (stake = whole, ended = seen_ended, waiter = seen_waiter),
+        slots = l,
+        named = named,
+        long = long,
+        masked = masked,
+        sum = sum,
+        seats = seats,
+    ) = group;
+    current = at.head.live;
+    total_seats = at.head.count;
+    (result = free_bits, same = flipped) = not(a = current);
+    (count = s, same = lowest) = ctz(a = free_bits);
+    (to = wide) = convert(x = total_seats, sign = .Unsigned, width = .W64);
+    match s < wide {
+        .No {
+            (
+                placed = .Error(
+                    reason = (
+                        fut,
+                        group = .Group(
+                            ids = ids,
+                            words = shared,
+                            kept = kept,
+                            right = (stake = whole, ended = seen_ended, waiter = seen_waiter),
+                            slots = l,
+                            named = named,
+                            long = long,
+                            masked = masked,
+                            sum = sum,
+                            seats = seats,
+                        ),
+                    ),
+                ),
+            )
+        }
+        .Yes {
+            // Seat `s` is below the count, so it is a seat, and its bit of
+            // `live` is clear, so it holds nothing.
+            inside: Lt(nat(s), length(l)) = _;
+            below: Lt(nat(s), 64) = _;
+            at_lowest: Eq(nat(s), trailing_zeros(64, nat(free_bits))) = _;
+            one = ctz_bit(64, nat(free_bits), _);
+            moved_one = cong(function (k) { bit_at(nat(free_bits), k) }, at_lowest);
+            flip = not_bit(64, nat(current), nat(s), below, _);
+            complement: Eq(nat(free_bits), sub(sub(pow2(64), 1), nat(current))) = flipped;
+            moved_flip = cong(function (x) { bit_at(x, nat(s)) }, complement);
+            moved_mask = cong(function (x) { bit_at(x, nat(s)) }, masked);
+            zero: Eq(taken_at(l, nat(s)), 0) = trans(sym(lmask_bit(l, nat(s))), _);
+            none = dead_empty(l, nat(s), inside, zero);
+            (seat = here, rest = others) = take_seat(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, l = l, s = nat(s), seats = seats);
+            (access = empty) = seat_empty(F, head = at.head.ref, ids = ids, cell = memory.at_cell(at.seats.ref, nat(s)), m = seat_at(l, nat(s)), none = none, seat = here);
+            (cell, same = at_seat) = memory.index(at = at.seats.ref, i = s);
+            (access = taken) = moved(a = memory.at_cell(at.seats.ref, nat(s)), b = cell, same = sym(at_seat), access = empty);
+            half = part_half(kept);
+            (left = mine, right = theirs) = invariant.split_stake(p = half, q = half, stake = whole);
+            (left = ended_mine, right = ended_theirs) = atomic.split_seen(at = at.head.ended.ref, p = half, q = half, seen = seen_ended);
+            (left = waiter_mine, right = waiter_theirs) = atomic.split_seen(at = at.head.waiter.ref, p = half, q = half, seen = seen_waiter);
+            (run, v = v, saw = seen, n = name, stake = sealed, words = words, ender = ender, waiter = waiter) = member_prepare(
+                fut,
+                cell,
+                head = at.head.ref,
+                F = F,
+                args = args,
+                empty = taken,
+                ids = ids,
+                part = half,
+                words = shared,
+                right = (stake = theirs, ended = ended_theirs, waiter = waiter_theirs),
+                capturable = capturable,
+                deep = deep,
+            );
+            (
+                placed = .Ok(
+                    value = (
+                        s,
+                        cell,
+                        run,
+                        at_seat = at_seat,
+                        ids = ids,
+                        kept = kept,
+                        v = v,
+                        saw = seen,
+                        nm = name,
+                        stake = sealed,
+                        words = words,
+                        ender = ender,
+                        waiter = waiter,
+                        placing = .Placing(
+                            words = shared,
+                            right = (stake = mine, ended = ended_mine, waiter = waiter_mine),
+                            slots = l,
+                            named = named,
+                            long = long,
+                            masked = masked,
+                            sum = sum,
+                            inside = inside,
+                            below = below,
+                            zero = zero,
+                            none = none,
+                            rest = others,
+                        ),
+                    ),
+                ),
+            )
+        }
+    }
+};
+
+// Puts the answer of the spawn in seat `s`: the member's promise, its bit of
+// `live` set, and half of what the group kept as what it keeps now.
+// The `live` word at an address equal to the head's.
+live_at = tracked function (a: 0 Ref(GroupHead), b: 0 Ref(GroupHead), same: Eq(a, b), mask: 0 u64, access: Access(a.live.ref, .Init(mask)))
+    -> (access: Access(b.live.ref, .Init(mask))) {
+    .Refl = same;
+    (access)
+};
+
+// Puts the answer of the spawn in seat `s`: the member's promise, its bit of
+// `live` set, and half of what the group kept as what it keeps now. It runs
+// on the head's address alone, which names no machine, so an async body
+// keeps nothing else across its `.Spawn` (lang.md 2.5).
+pub placed = function (
+    F: Machine,
+    n: Nat,
+    head: Ref(GroupHead),
+    at: 0 Ref(GroupCell(F, n)),
+    is: Eq(head, at.head.ref),
+    members: 0 List(Option(F.Args)),
+    args: 0 F.Args,
+    capturable: Capturable(F.Args),
+    s: u64,
+    cell: 0 Ref(TaskCell(F = F)),
+    at_seat: Eq(cell, memory.at_cell(at.seats.ref, nat(s))),
+    ids: GroupIds,
+    kept: Part,
+    placing: Placing(at, members, args, capturable, s, ids, kept, F = F, n = n),
+    held: Promised(member_done(args, cell, at.head.ref, ids, part_half(kept), capturable, F = F), cell.header.ref),
+) -> (group: Group(at, reseat(members, nat(s), .Some(value = args)))) {
+    .Placing(
+        mask = word,
+        live = mine,
+        first = from,
+        c = c,
+        small = small,
+        words = shared,
+        right = keep,
+        slots = l,
+        named = named,
+        long = long,
+        masked = masked,
+        sum = sum,
+        inside = inside,
+        below = below,
+        zero = zero,
+        none = none,
+        rest = others,
+    ) = placing;
+    half = part_half(kept);
+    joined: Member(F.Args) = .Member(args, half, capturable);
+    (seat = back) = seat_moved(
+        F,
+        head = at.head.ref,
+        ids = ids,
+        from = cell,
+        to = memory.at_cell(at.seats.ref, nat(s)),
+        m = .Some(value = joined),
+        same = at_seat,
+        seat = held,
+    );
+    (seats = filled) = put_seat(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, l = l, s = nat(s), x = .Some(value = joined), inside = inside, rest = others, seat = back);
+    (bit) = seat_bit(s, below = below);
+    grown = lmask_take(l, nat(s), joined, inside, zero);
+    fits = lmask_below(reseat(l, nat(s), .Some(value = joined)));
+    as_long: Eq(pow2(length(reseat(l, nat(s), .Some(value = joined)))), pow2(n)) =
+        cong(function (k) { pow2(k) }, trans(length_reseat(l, nat(s), .Some(value = joined)), long));
+    cap = pow2_le(small);
+    (access = here) = live_at(a = at.head.ref, b = head, same = sym(is), mask = word, access = mine);
+    current = head.live;
+    mut head.live = current + bit;
+    live_at(a = head, b = at.head.ref, same = is);
+    more = total_insert(half, l, nat(s), joined, inside, none);
+    shifted = total_shift(half, half, l);
+    whole_back: Eq(total(part_sum(half, half), l), total(kept, l)) = cong(function (p) { total(p, l) }, halves(k = kept));
+    (
+        group = .Group(
+            ids = ids,
+            words = shared,
+            kept = half,
+            right = keep,
+            slots = reseat(l, nat(s), .Some(value = joined)),
+            named = trans(args_reseat(l, nat(s), .Some(value = joined)), cong(function (k) { reseat(k, nat(s), .Some(value = args)) }, named)),
+            long = trans(length_reseat(l, nat(s), .Some(value = joined)), long),
+            seats = filled,
+        ),
+    )
+};
+
+// ---- Joining the next member -----------------------------------------------
+// `next` answers with the first seat, from the rotating start, whose member
+// ended: its bit of `ended` is set, its bit of `live` is set, and its end
+// word, which the join meets, is 1. It takes the member's ended cell, gives
+// the program the result and `.Joined(did)` in its Host, and keeps the rest
+// of the cell in a `Joining` until `release`. Where no seat is live it says
+// so, with the proof that every seat is empty; where none ended yet it gives
+// the group back, and the program waits with `join_next` (lang.md 4.11).
+
+args_free_back = function (A: Type, l: List(Option(Member(A))), empty: AllFree(l)) -> AllFree(args_of(l)) {
+    match l {
+        .Nil { .Unit }
+        .Cons(m, r) {
+            (head, rest) = empty;
+            .Refl = head;
+            (.Refl, self(r, rest))
+        }
+    }
+};
+
+// What a live seat holds.
+occupant = 0 function (A: Type, m: Option(A), held: Eq(taken(m), 1)) -> (value: A, is: Eq(m, .Some(value))) {
+    match m {
+        .None { absurd() }
+        .Some(value = x) { (value = x, is = .Refl) }
+    }
+};
+
+// A seat's tokens at the member it holds.
+seat_held = tracked function (
+    F: Machine,
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    cell: 0 Ref(TaskCell(F = F)),
+    m: Option(Member(F.Args)),
+    held: Member(F.Args),
+    is: Eq(m, .Some(value = held)),
+    seat: SeatOf(head, ids, cell, m, F = F),
+) -> (seat: Promised(member_done(held.args, cell, head, ids, held.part, held.capturable, F = F), cell.header.ref)) {
+    .Refl = is;
+    (seat)
+};
+
+seat_back = tracked function (
+    F: Machine,
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    cell: 0 Ref(TaskCell(F = F)),
+    m: Option(Member(F.Args)),
+    held: Member(F.Args),
+    is: Eq(m, .Some(value = held)),
+    seat: Promised(member_done(held.args, cell, head, ids, held.part, held.capturable, F = F), cell.header.ref),
+) -> (seat: SeatOf(head, ids, cell, m, F = F)) {
+    .Refl = is;
+    (seat)
+};
+
+// What a group holds from `next` to `release`: the group with seat `s` out,
+// what is left of the member's cell but its result, and the member's part
+// of the right, joined to what the group keeps.
+pub Joining = tracked type (
+    F: Machine,
+    n: Nat,
+    at: Ref(GroupCell(F, n)),
+    members: List(Option(F.Args)),
+    s: u64,
+    cell: Ref(TaskCell(F = F)),
+    args: F.Args,
+) {
+    Joining(
+        shell: Shell(at, .Uninit),
+        hshell: Shell(at.head.ref, .Uninit),
+        mask: 0 u64,
+        live: Access(at.head.live.ref, .Init(mask)),
+        first: 0 u32,
+        start: Access(at.head.start.ref, .Init(first)),
+        c: 0 u32,
+        count: Access(at.head.count.ref, .Init(c)),
+        counted: Eq(nat(c), n),
+        small: Le(n, 64),
+        ids: GroupIds,
+        words: WordsFact(at.head.ref, ids),
+        old: Part,
+        held: 0 Member(F.Args),
+        right: Right(at.head.ref, ids, part_sum(held.part, old)),
+        slots: 0 List(Option(Member(F.Args))),
+        named: Eq(args_of(slots), members),
+        long: Eq(length(slots), n),
+        masked: Eq(nat(mask), lmask(slots)),
+        sum: Eq(total(old, slots), 1),
+        inside: Lt(nat(s), length(slots)),
+        below: Lt(nat(s), 64),
+        is: Eq(seat_at(slots, nat(s)), .Some(value = held)),
+        same_args: Eq(held.args, args),
+        at_seat: Eq(cell, memory.at_cell(at.seats.ref, nat(s))),
+        rest: Without(at.head.ref, ids, at.seats.ref, slots, nat(s), F = F, n = n),
+        cshell: Shell(cell, .Uninit, T = TaskCell(F, args)),
+        header: Access(cell.header.ref, .Uninit),
+        frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
+        state: Access(cell.frame.state.ref, .Uninit, T = F.State(args)),
+        frame_slots: Access(cell.frame.slots.ref, .Uninit, T = F.Slots(args)),
+    ),
+};
+
+// What `next` gives.
+pub Next = type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), members: List(Option(F.Args))) {
+    // Seat `s` ended: its result, at the arguments it held, and the rest of
+    // its cell in the Joining.
+    pub Answered(
+        s: u64,
+        cell: Ref(TaskCell(F = F)),
+        args: 0 F.Args,
+        there: Eq(seat_at(members, nat(s)), .Some(value = args)),
+        value: 0 F.Output(args),
+        result: Access(cell.result.ref, .Init(value), T = F.Output(args)),
+        joining: Joining(at, members, s, cell, args, F = F, n = n),
+    ),
+    // No seat is live.
+    pub Drained(group: Group(at, members), empty: AllFree(members)),
+    // No live member has ended yet.
+    pub NotYet(group: Group(at, members)),
+};
+
+// A one of an `&` of two words is a one of each.
+and_word_one = function (x: u64, a: u64, b: u64, s: Nat, inside: Lt(s, 64), is: Eq(nat(x), bitwise(.And, 64, nat(a), nat(b))), one: Eq(bit_at(nat(x), s), 1))
+    -> (left: Eq(bit_at(nat(a), s), 1), right: Eq(bit_at(nat(b), s), 1)) {
+    moved: Eq(bit_at(bitwise(.And, 64, nat(a), nat(b)), s), 1) = trans(sym(cong(function (y) { bit_at(y, s) }, is)), one);
+    and_one(64, nat(a), nat(b), s, inside, moved)
+};
+
+// A seat given back what it held leaves the list as it was.
+reseat_same = function (A: Type, l: List(Option(A)), s: Nat) -> Eq(reseat(l, s, seat_at(l, s)), l) {
+    match l {
+        .Nil { .Refl }
+        .Cons(m, r) {
+            match s {
+                .Zero { .Refl }
+                .Succ(t) { cons_eq(self(t, l = r), head = m) }
+            }
+        }
+    }
+};
+
+// The seats of a list equal to another.
+seats_at = tracked function (
+    F: Machine,
+    head: 0 Ref(GroupHead),
+    ids: GroupIds,
+    n: Nat,
+    base: 0 Ref(Array(TaskCell(F = F), n)),
+    from: List(Option(Member(F.Args))),
+    to: List(Option(Member(F.Args))),
+    same: Eq(from, to),
+    seats: Seats(head, ids, base, from, F = F, n = n),
+) -> (seats: Seats(head, ids, base, to, F = F, n = n)) {
+    .Refl = same;
+    (seats)
+};
+
+// A cell's access at an address equal to it, whatever it holds.
+moved_any = tracked function (T: Type, a: Ref(T), b: Ref(T), same: Eq(a, b), content: Content(T), access: Access(a, content)) -> (access: Access(b, content)) {
+    .Refl = same;
+    (access)
+};
+
+// A member that did not end goes back to its seat, and the group to the
+// program: on one thread that never happens, since a member ends inside its
+// spawn.
+unjoined = function (
+    F: Machine,
+    n: Nat,
+    at: Ref(GroupCell(F, n)),
+    members: 0 List(Option(F.Args)),
+    word: 0 u64,
+    from: 0 u32,
+    c: 0 u32,
+    shell: Shell(at, .Uninit),
+    hshell: Shell(at.head.ref, .Uninit),
+    live: Access(at.head.live.ref, .Init(word)),
+    start: Access(at.head.start.ref, .Init(from)),
+    count: Access(at.head.count.ref, .Init(c)),
+    counted: Eq(nat(c), n),
+    small: Le(n, 64),
+    ids: GroupIds,
+    words: WordsFact(at.head.ref, ids),
+    kept: Part,
+    right: Right(at.head.ref, ids, kept),
+    l: List(Option(Member(F.Args))),
+    named: Eq(args_of(l), members),
+    long: Eq(length(l), n),
+    masked: Eq(nat(word), lmask(l)),
+    sum: Eq(total(kept, l), 1),
+    s: u64,
+    inside: Lt(nat(s), length(l)),
+    m: Member(F.Args),
+    is: Eq(seat_at(l, nat(s)), .Some(value = m)),
+    cell: 0 Ref(TaskCell(F = F)),
+    at_seat: Eq(cell, memory.at_cell(at.seats.ref, nat(s))),
+    rest: Without(at.head.ref, ids, at.seats.ref, l, nat(s), F = F, n = n),
+    promised: Promised(member_done(m.args, cell, at.head.ref, ids, m.part, m.capturable, F = F), cell.header.ref),
+) -> (next: Next(at, members, F = F, n = n)) {
+    (seat = still) = seat_back(F, head = at.head.ref, ids = ids, cell = cell, m = seat_at(l, nat(s)), held = m, is = is, seat = promised);
+    (seat = home) = seat_moved(F, head = at.head.ref, ids = ids, from = cell, to = memory.at_cell(at.seats.ref, nat(s)), m = seat_at(l, nat(s)), same = at_seat, seat = still);
+    (seats = put) = put_seat(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, l = l, s = nat(s), x = seat_at(l, nat(s)), inside = inside, rest = rest, seat = home);
+    (seats = again) = seats_at(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, from = reseat(l, nat(s), seat_at(l, nat(s))), to = l, same = reseat_same(nat(s), l = l), seats = put);
+    (next = .NotYet(group = .Group(ids = ids, words = words, kept = kept, right = right, slots = l, named = named, long = long, masked = masked, sum = sum, seats = again)))
+};
+
+// Answers with the first ended member from the rotating start, or says that
+// no seat is live, or that none ended yet. It loads `ended` and `live`, takes
+// an `&` and a `ctz`, and meets the member's end word once: constant work
+// for each member answered, and no scan of the seats.
+pub next = function (
+    F: const Machine,
+    n: Nat,
+    at: Ref(GroupCell(F, n)),
+    members: 0 List(Option(F.Args)),
+    group: Group(at, members),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    done: List(Event),
+    host: Host(done),
+) -> (host: Host(append(_, done)), root: Mask(thread, .Top), next: Next(at, members, F = F, n = n)) {
+    .Group(
+        mask = word,
+        first = from,
+        c = c,
+        counted = counted,
+        small = small,
+        ids = ids,
+        words = shared,
+        kept = kept,
+        right = (stake = whole, ended = seen_ended, waiter = seen_waiter),
+        slots = l,
+        named = named,
+        long = long,
+        masked = masked,
+        sum = sum,
+        seats = seats,
+    ) = group;
+    (got = current, same = was) = memory.read(at = at.head.live.ref);
+    cur_is: Eq(word, current) = inited(was);
+    mask_now: Eq(nat(current), lmask(l)) = trans(cong(function (x) { nat(x) }, sym(cur_is)), masked);
+    match current == 0 {
+        .Yes {
+            free = none_live(l, _);
+            .Refl = named;
+            (
+                next = .Drained(
+                    group = .Group(
+                        ids = ids,
+                        words = shared,
+                        kept = kept,
+                        right = (stake = whole, ended = seen_ended, waiter = seen_waiter),
+                        slots = l,
+                        named = .Refl,
+                        long = long,
+                        masked = masked,
+                        sum = sum,
+                        seats = seats,
+                    ),
+                    empty = args_free_back(l, free),
+                ),
+            )
+        }
+        .No {
+            // What ended and is live, from the seat after the last answer.
+            (inside = (ended = flags), stake = whole_seen) = invariant.open(handle = shared, stake = whole);
+            (saw = nothing_seen) = atomic.in_none();
+            (got = ended_now, seen = lent, saw = loaded) = atomic.seq_load(at = at.head.ended.ref, cell = flags, seen = seen_ended, saw = nothing_seen);
+            invariant.close(handle = shared);
+            (held = seen_back) = atomic.at_elim(saw = loaded, kept = lent);
+            (result = ready, same = ready_is) = and(a = ended_now, b = current);
+            (to = wide) = convert(x = at.head.start, sign = .Unsigned, width = .W64);
+            low = wide % 64;
+            (diff = above) = sub_wrap(a = 0, b = 1 << low);
+            (result = later) = and(a = ready, b = above);
+            narrow: u64 = match later == 0 {
+                .Yes { 18446744073709551615 }
+                .No { above }
+            };
+            (result = pick, same = pick_is) = and(a = ready, b = narrow);
+            match pick == 0 {
+                .Yes {
+                    (
+                        next = .NotYet(
+                            group = .Group(
+                                ids = ids,
+                                words = shared,
+                                kept = kept,
+                                right = (stake = whole_seen, ended = seen_back, waiter = seen_waiter),
+                                slots = l,
+                                named = named,
+                                long = long,
+                                masked = masked,
+                                sum = sum,
+                                seats = seats,
+                            ),
+                        ),
+                    )
+                }
+                .No {
+                    (count = s, same = lowest) = ctz(a = pick);
+                    below: Lt(nat(s), 64) = trailing_zeros_below(63, nat(pick), _, _);
+                    at_lowest: Eq(nat(s), trailing_zeros(64, nat(pick))) = _;
+                    one = trans(cong(function (k) { bit_at(nat(pick), k) }, at_lowest), ctz_bit(64, nat(pick), _));
+                    (in_ready, also_narrow) = and_word_one(pick, ready, narrow, nat(s), below, pick_is, one);
+                    (also_ended, in_live) = and_word_one(ready, ended_now, current, nat(s), below, ready_is, in_ready);
+                    live_bit: Eq(taken_at(l, nat(s)), 1) = trans(sym(lmask_bit(l, nat(s))), trans(sym(cong(function (x) { bit_at(x, nat(s)) }, mask_now)), in_live));
+                    (inside, held) = taken_inside(l, nat(s), live_bit);
+                    (value = m, is = is) = occupant(held);
+                    (seat = here, rest = others) = take_seat(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, l = l, s = nat(s), seats = seats);
+                    (cell, same = at_seat) = memory.index(at = at.seats.ref, i = s);
+                    (seat = moved_here) = seat_moved(
+                        F,
+                        head = at.head.ref,
+                        ids = ids,
+                        from = memory.at_cell(at.seats.ref, nat(s)),
+                        to = cell,
+                        m = seat_at(l, nat(s)),
+                        same = sym(at_seat),
+                        seat = here,
+                    );
+                    (seat = promised) = seat_held(F, head = at.head.ref, ids = ids, cell = cell, m = seat_at(l, nat(s)), held = m, is = is, seat = moved_here);
+                    .Promised(lane = old_lane, link = laid, flagged = flags_word, waiter = waits) = promised;
+                    (met, waiter = waits_after) = meet(
+                        word = cell.header.waiter.ref,
+                        expected = 0,
+                        desired = 2,
+                        waiter = waits,
+                        was_open = zero_open(.Refl),
+                        open = two_open(.Refl),
+                    );
+                    // A member that has not ended goes back to its seat: on one
+                    // thread that never happens, since a member ends inside its
+                    // spawn.
+                    .Over(over = ended) = met else {
+                        .Waiting {
+                            (waiter = undone) = meet(
+                                word = cell.header.waiter.ref,
+                                expected = 2,
+                                desired = 0,
+                                waiter = waits_after,
+                                was_open = two_open(.Refl),
+                                open = zero_open(.Refl),
+                            );
+                            (next = waiting) = unjoined(
+                                F,
+                                at,
+                                s,
+                                members = members,
+                                ids = ids,
+                                words = shared,
+                                kept = kept,
+                                right = (stake = whole_seen, ended = seen_back, waiter = seen_waiter),
+                                l = l,
+                                named = named,
+                                long = long,
+                                masked = masked,
+                                sum = sum,
+                                inside = inside,
+                                m = m,
+                                is = is,
+                                cell = cell,
+                                at_seat = at_seat,
+                                rest = others,
+                                promised = .Promised(lane = old_lane, link = laid, flagged = flags_word, waiter = undone),
+                            );
+                            (next = waiting)
+                        }
+                        .Other {
+                            (next = waiting) = unjoined(
+                                F,
+                                at,
+                                s,
+                                members = members,
+                                ids = ids,
+                                words = shared,
+                                kept = kept,
+                                right = (stake = whole_seen, ended = seen_back, waiter = seen_waiter),
+                                l = l,
+                                named = named,
+                                long = long,
+                                masked = masked,
+                                sum = sum,
+                                inside = inside,
+                                m = m,
+                                is = is,
+                                cell = cell,
+                                at_seat = at_seat,
+                                rest = others,
+                                promised = .Promised(lane = old_lane, link = laid, flagged = flags_word, waiter = waits_after),
+                            );
+                            (next = waiting)
+                        }
+                    };
+                    // A member that runs on a thread of its own is the driver's to join.
+                    link_word = cell.header.ref;
+                    lane = bytes.value_at(raw = bytes.bytes_of(at = link_word.link.ref), T = Lane);
+                    (got = handle, same = lane_was) = memory.move_out(at = lane);
+                    .None = handle else {
+                        .Some(value = thread_made) {
+                            mut lane.deref = .Some(value = thread_made);
+                            .Refl = inited(lane_was);
+                            (next = waiting) = unjoined(
+                                F,
+                                at,
+                                s,
+                                members = members,
+                                ids = ids,
+                                words = shared,
+                                kept = kept,
+                                right = (stake = whole_seen, ended = seen_back, waiter = seen_waiter),
+                                l = l,
+                                named = named,
+                                long = long,
+                                masked = masked,
+                                sum = sum,
+                                inside = inside,
+                                m = m,
+                                is = is,
+                                cell = cell,
+                                at_seat = at_seat,
+                                rest = others,
+                                promised = .Promised(lane = old_lane, flagged = flags_word, waiter = waits_after),
+                            );
+                            (next = waiting)
+                        }
+                    };
+                    mut lane.deref = .None;
+                    .Refl = inited(lane_was);
+                    // The member ended: its cell comes back from the promise.
+                            (link = word_link) = unlaid(head = cell.header.ref);
+                            memory.forget(at = cell.header.flags.ref, access = flags_word);
+                            (task = ended_task, access = end_word) = collect(word = cell.header.waiter.ref, waiter = waits_after, over = ended);
+                            memory.forget(at = cell.header.waiter.ref, access = end_word);
+                            (m = cell_name, stake = cell_stake, seen = cell_seen, fact = cell_fact) = ended_task;
+                            (inside = packed) = invariant.cancel(handle = cell_fact, stake = cell_stake);
+                            (
+                                held = .MemberClosed(
+                                    run = slot,
+                                    value = got_value,
+                                    result = got_result,
+                                    did = did,
+                                    host = theirs,
+                                    right = (stake = part_stake, ended = part_ended, waiter = part_waiter),
+                                ),
+                            ) = atomic.at_elim(saw = cell_seen, kept = packed);
+                            join_host(child = theirs);
+                            // The run word is a u64 again, empty.
+                    hdr = cell.header.ref;
+                    run_cell = run_slot(h = hdr);
+                    (aligned = slot_aligned) = memory.placed(at = run_cell);
+                    raw_aligned = bytes.aligned_bytes(run_cell, slot_aligned);
+                    (access = emptied_slot) = memory.forget(at = run_cell);
+                    (bytes = raw_slot) = bytes.as_bytes(at = run_cell, access = emptied_slot);
+                    raw_run: Ref(Array(Byte, size(Ref(GroupHead)))) = bytes.bytes_of(at = hdr.run.ref);
+                    back_raw = bytes.bytes_of_value_at(Ref(GroupHead), raw = raw_run);
+                    word_aligned = cast(
+                        value = raw_aligned,
+                        Family = function (r: Ref(Array(Byte, size(Ref(GroupHead))))) -> 0 Type { memory.Aligned(u64, r) },
+                        eq = back_raw,
+                    );
+                    (access = raw_moved) = moved_any(a = bytes.bytes_of(at = run_cell), b = raw_run, same = back_raw, access = raw_slot);
+                    (access = raw_blank) = memory.forget(at = raw_run, access = raw_moved);
+                    (access = raw_blanks) = memory.spread(at = raw_run, access = raw_blank);
+                    (cell = run_word) = bytes.as_uninit(raw = bytes.bytes_of(at = hdr.run.ref), T = u64, whole = .Refl, aligned = word_aligned, access = raw_blanks);
+                    moved(a = bytes.value_at(raw = bytes.bytes_of(at = hdr.run.ref), T = u64), b = hdr.run.ref, same = bytes.value_at_bytes_of(at = hdr.run.ref), access = run_word);
+                    // Its bit of `ended` is cleared, and the next answer looks
+                            // from the seat after it.
+                            (bit) = seat_bit(s, below = below);
+                            (result = others_bits) = not(a = bit);
+                            (inside = (ended = flags_again), stake = whole_again) = invariant.open(handle = shared, stake = whole_seen);
+                            (seen = lent_again, saw = here_again) = atomic.seq_rmw(at = at.head.ended.ref, by = others_bits, op = .And, cell = flags_again, seen = seen_back, saw = loaded);
+                            invariant.close(handle = shared);
+                            (held = seen_cleared) = atomic.at_elim(saw = here_again, kept = lent_again);
+                            after_seat = s + 1;
+                            (to = next_start) = convert(x = after_seat, sign = .Unsigned, width = .W32);
+                            mut at.head.start = next_start;
+                            // The member's part of the right comes back.
+                            (stake = joined_stake) = invariant.join_stake(left = part_stake, right = whole_again);
+                            (seen = joined_ended) = atomic.join_seen(at = at.head.ended.ref, left = part_ended, right = seen_cleared);
+                            (seen = joined_waiter) = atomic.join_seen(at = at.head.waiter.ref, left = part_waiter, right = seen_waiter);
+                            .Refl = named;
+                            there = trans(args_seat(l, nat(s)), cong(function (x) { opt_args(x) }, is));
+                            (
+                                next = .Answered(
+                                    s,
+                                    cell,
+                                    args = m.args,
+                                    there = there,
+                                    value = got_value,
+                                    result = got_result,
+                                    joining = .Joining(
+                                        counted = counted,
+                                        small = small,
+                                        ids = ids,
+                                        words = shared,
+                                        old = kept,
+                                        held = m,
+                                        right = (stake = joined_stake, ended = joined_ended, waiter = joined_waiter),
+                                        slots = l,
+                                        named = .Refl,
+                                        long = long,
+                                        masked = masked,
+                                        sum = sum,
+                                        inside = inside,
+                                        below = below,
+                                        is = is,
+                                        same_args = .Refl,
+                                        at_seat = at_seat,
+                                        rest = others,
+                                    ),
+                                ),
+                            )
+                }
+            }
+        }
+    }
+};
+
+// Gives seat `s` back, once the program took the value out of its result:
+// the cell is empty again, its bit of `live` clears, and the group keeps the
+// member's part of the right.
+pub release = function (
+    F: const Machine,
+    n: Nat,
+    at: Ref(GroupCell(F, n)),
+    members: 0 List(Option(F.Args)),
+    s: u64,
+    cell: Ref(TaskCell(F = F)),
+    args: 0 F.Args,
+    joining: Joining(at, members, s, cell, args, F = F, n = n),
+    result: Access(cell.result.ref, .Uninit, T = F.Output(args)),
+) -> (group: Group(at, reseat(members, nat(s), .None))) {
+    .Joining(
+        mask = word,
+        first = from,
+        c = c,
+        counted = counted,
+        small = small,
+        ids = ids,
+        words = shared,
+        old = old,
+        held = m,
+        right = joined,
+        slots = l,
+        named = named,
+        long = long,
+        masked = masked,
+        sum = sum,
+        inside = inside,
+        below = below,
+        is = is,
+        same_args = same_args,
+        at_seat = at_seat,
+        rest = others,
+    ) = joining;
+    .Refl = same_args;
+    // The cell, mended empty, is the seat's empty cell again.
+    seat_full(F, at = cell, args = m.args);
+    (seat = home) = seat_moved(
+        F,
+        head = at.head.ref,
+        ids = ids,
+        from = cell,
+        to = memory.at_cell(at.seats.ref, nat(s)),
+        m = .None,
+        same = at_seat,
+    );
+    (seats = freed) = put_seat(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, l = l, s = nat(s), x = .None, inside = inside, rest = others, seat = home);
+    live_one: Eq(taken_at(l, nat(s)), 1) = trans(taken_at_seat(l, nat(s), inside), cong(function (x) { taken(x) }, is));
+    shrunk = lmask_give(l, nat(s), live_one);
+    (bit) = seat_bit(s, below = below);
+    current = at.head.live;
+    mut at.head.live = current - bit;
+    gone = total_remove(old, l, nat(s), is);
+    shifted = total_shift(m.part, old, reseat(l, nat(s), .None));
+    (
+        group = .Group(
+            ids = ids,
+            words = shared,
+            kept = part_sum(m.part, old),
+            right = joined,
+            slots = reseat(l, nat(s), .None),
+            named = trans(args_reseat(l, nat(s), .None), cong(function (k) { reseat(k, nat(s), .None) }, named)),
+            long = trans(length_reseat(l, nat(s), .None), long),
+            seats = freed,
+        ),
+    )
+};
+
+// Waits until a member of the group ends, within `bound`: a `.JoinNext`
+// request, which `next` answered `.NotYet` before. Its reply says nothing of
+// which: `next` looks again. A program that asks with `until` at 0 does not
+// wait, and asks nothing.
+pub join_next = function (head: Ref(GroupHead), bound: Bound)
+    -> (want: Request, same: Eq(want, .Request(op = .JoinNext(group = head), bound))) {
+    (want = .Request(op = .JoinNext(group = head), bound), same = .Refl)
+};
+
+// Stops every live member of the group: a `.CancelAll` request. Each
+// member's request in flight, or its next one, ends `.Cancelled` unless it is
+// shielded, and the members unwind by their own code and end; `next` then
+// answers each (lang.md 4.11).
+pub cancel_all = function (
+    F: const Machine,
+    n: Nat,
+    at: Ref(GroupCell(F, n)),
+    members: 0 List(Option(F.Args)),
+    group: Group(at, members),
+) -> (
+    group: Group(at, members),
+    live: u64,
+    seats: u64,
+    stride: u64,
+    want: Request,
+    same: Eq(want, .Request(op = .CancelAll(group = at.head.ref, live, seats, stride), bound = no_bound)),
+) {
+    .Group(
+        mask = word,
+        first = from,
+        c = c,
+        counted = counted,
+        small = small,
+        ids = ids,
+        words = shared,
+        kept = kept,
+        right = keep,
+        slots = l,
+        named = named,
+        long = long,
+        masked = masked,
+        sum = sum,
+        seats = all,
+    ) = group;
+    current = at.head.live;
+    (n = size_of_seat) = memory.size_word(T = TaskCell(F = F));
+    base = memory.address(at = at.seats.ref);
+    (
+        live = current,
+        seats = base,
+        stride = size_of_seat,
+        want = .Request(op = .CancelAll(group = at.head.ref, live = current, seats = base, stride = size_of_seat), bound = no_bound),
+        group = .Group(ids = ids, words = shared, kept = kept, right = keep, slots = l, named = named, long = long, masked = masked, sum = sum, seats = all),
+        same = .Refl,
+    )
 };
 
 // ---- The record ------------------------------------------------------------
