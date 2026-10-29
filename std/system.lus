@@ -17,7 +17,7 @@
 // network is the number with its bytes swapped.
 
 (Event, Host, Str, Blocking) = std.effects;
-(Ref, Access, Part, Frozen) = std.memory;
+(Ref, Access, Part, Frozen, alloca) = std.memory;
 (Target, target) = std.target;
 
 // ---- Errors ----------------------------------------------------------------
@@ -571,37 +571,23 @@ StatusOn = function (machine: Target) -> Type {
 };
 Status = StatusOn(target);
 
-// A Status to give C, which it writes over. Every cell is a number, so what C
-// leaves there is a Status whether it writes it all or not.
-blank_status: StatusOn(target) = const match target {
-    .Arm64Apple {
-        .Status(
-            device = 0, mode = 0, links = 0, inode = 0, user = 0, group = 0, special = 0,
-            padding = 0, accessed_seconds = 0, accessed_nanoseconds = 0, modified_seconds = 0,
-            modified_nanoseconds = 0, changed_seconds = 0, changed_nanoseconds = 0,
-            born_seconds = 0, born_nanoseconds = 0, size = 0, blocks = 0, block_size = 0,
-            flags = 0, generation = 0, spare = 0, more_spare = 0, last_spare = 0,
-        )
-    }
-    .X86_64Linux {
-        .Status(
-            device = 0, inode = 0, links = 0, mode = 0, user = 0, group = 0, padding = 0,
-            special = 0, size = 0, block_size = 0, blocks = 0, accessed_seconds = 0,
-            accessed_nanoseconds = 0, modified_seconds = 0, modified_nanoseconds = 0,
-            changed_seconds = 0, changed_nanoseconds = 0, spare = 0, more_spare = 0,
-            last_spare = 0,
-        )
-    }
-};
-
+// Where it gives 0, C has written the whole `struct stat`: Linux copies a
+// whole one, zeroed first, to the cell, and so does macOS, which is not
+// tested. Where it fails it may have written nothing. So the cell goes in
+// empty, and comes back with cells that are full where `status` is 0.
 extern fstat: function (
     done: List(Event),
     host: Host(done),
     descriptor: i32,
-    at: Ref(Status),
-    before: 0 Status,
-    access: Access(at, before),
-) -> (host: Host(append(_, done)), after: 0 Status, access: Access(at, after), status: i32);
+    at: Ref(Array(Status, 1)),
+    access: Access(at, .Uninit),
+) -> (
+    host: Host(append(_, done)),
+    status: i32,
+    after: 0 Array(Status, 1),
+    access: Access(at, after),
+    full: function (zero: Eq(status, 0)) -> Filled(after),
+);
 
 // What a file is, by the bits of `S_IFMT` in its mode, alike on both machines.
 pub Kind = * type {
@@ -615,14 +601,16 @@ pub FileStatus = type { pub FileStatus(size: u64, kind: Kind) };
 // The size of a file in bytes, and its kind.
 pub file_status = function (done: List(Event), host: Host(done), file: Descriptor, waits: Waits, open: Open(file, waits))
     -> (host: Host(append(_, done)), open, result: Result(FileStatus, Error)) {
-    status: Status = blank_status;
-    (status = code) = fstat(descriptor = file.number, at = status.ref);
+    (cell, empty) = alloca(count = 1, T = Status);
+    (status = code, full = told) = fstat(descriptor = file.number, at = cell);
     match code == 0 {
         .No {
             (error) = last_os_error();
             (result = .Error(reason = error))
         }
-        .Yes {
+        .Yes(proof = zero) {
+            filled = told(zero);
+            status = cell[0];
             type_bits = status.mode & 61440;
             kind: Kind = match type_bits == 32768 {
                 .Yes { .Regular }
@@ -676,30 +664,38 @@ clock_number = function (clock: Clock) -> i32 {
     }
 };
 
+// Where it gives 0, C has written the whole `timespec`, both fields (POSIX);
+// where it fails, nothing need be written. The cell goes in empty, and its
+// cells are full where `status` is 0.
 extern clock_gettime: function (
     done: List(Event),
     host: Host(done),
     clock: i32,
-    at: Ref(Time),
-    before: 0 Time,
-    access: Access(at, before),
-) -> (host: Host(append(_, done)), after: 0 Time, access: Access(at, after), status: i32);
+    at: Ref(Array(Time, 1)),
+    access: Access(at, .Uninit),
+) -> (
+    host: Host(append(_, done)),
+    status: i32,
+    after: 0 Array(Time, 1),
+    access: Access(at, after),
+    full: function (zero: Eq(status, 0)) -> Filled(after),
+);
 
 // `EOVERFLOW`: a time the clock gives that no Instant holds.
 overflow_number: i32 = const match target { .Arm64Apple { 84 } .X86_64Linux { 75 } };
 
-// A `timespec` in nanoseconds, or `.None` where it is below zero or past
-// `never`: the calendar may be set before 1970.
+// A `timespec` in nanoseconds, or `.None` where it is below zero, in the
+// last second before `never` or past it, or where its nanoseconds are not
+// below a billion: the calendar may be set before 1970. Read as unsigned, a
+// number below zero is past every bound, so one compare tests each field, and
+// below both bounds the product and the sum fit: 18446744072 seconds and a
+// billion nanoseconds are below 2^64.
 nanoseconds_of = function (time: Time) -> Option(u64) {
-    .Some(value = (to = seconds)) = convert_checked(x = time.seconds, sign = .Unsigned, width = .W64) else {
-        .None { .None }
-    };
-    .Ok(value = (product = whole)) = mul_checked(a = seconds, b = billion) else { .Error { .None } };
-    .Some(value = (to = part)) = convert_checked(x = time.nanoseconds, sign = .Unsigned, width = .W64) else {
-        .None { .None }
-    };
-    .Ok(value = (sum)) = add_checked(a = whole, b = part) else { .Error { .None } };
-    .Some(value = sum)
+    (to = seconds) = convert_wrap(x = time.seconds, sign = .Unsigned, width = .W64);
+    (to = part) = convert_wrap(x = time.nanoseconds, sign = .Unsigned, width = .W64);
+    .Yes = seconds < 18446744073 else { .No { .None } };
+    .Yes = part < billion else { .No { .None } };
+    .Some(value = seconds * billion + part)
 };
 
 // The `timespec` of a count of nanoseconds. The seconds are below 2^35 and the
@@ -712,15 +708,16 @@ time_of = function (nanoseconds: u64) -> Time {
 
 // The time on a clock now.
 pub now = function (done: List(Event), host: Host(done), clock: Clock) -> (host: Host(append(_, done)), result: Result(Instant, Error)) {
-    cell: Time = .Time(seconds = 0, nanoseconds = 0);
-    (status) = clock_gettime(clock = clock_number(clock), at = cell.ref);
-    .Yes = status == 0 else {
+    (cell, empty) = alloca(count = 1, T = Time);
+    (status, full = told) = clock_gettime(clock = clock_number(clock), at = cell);
+    .Yes(proof = zero) = status == 0 else {
         .No {
             (error) = last_os_error();
             (result = .Error(reason = error))
         }
     };
-    match nanoseconds_of(time = cell) {
+    filled = told(zero);
+    match nanoseconds_of(time = cell[0]) {
         .Some(value = instant) { (result = .Ok(value = instant)) }
         .None { (result = .Error(reason = .Other(number = overflow_number))) }
     }
@@ -756,23 +753,24 @@ extern nanosleep: function (
     left_access: Access(left, before),
 ) -> (host: Host(append(_, done)), asked_read, after: 0 Time, left_access: Access(left, after), status: i32);
 
-// macOS has no `clock_nanosleep`.
+// `TIMER_ABSTIME`: the time asked is an instant of the clock.
+absolute: i32 = 1;
+
+// macOS has no `clock_nanosleep`. The flags are `TIMER_ABSTIME`, as
+// `abstime` says, and then C reads the time asked and writes no rest: POSIX
+// leaves `rmtp` unused, so it may be null, and `left` is `.None`.
 extern clock_nanosleep: function (
     done: List(Event),
     host: Host(done),
     clock: i32,
     flags: i32,
+    abstime: Eq(flags, absolute),
     asked: Ref(Time),
     asked_value: 0 Time,
     part: Part,
     asked_read: Access(asked, asked_value, part),
-    left: Ref(Time),
-    before: 0 Time,
-    left_access: Access(left, before),
-) -> (host: Host(append(_, done)), asked_read, after: 0 Time, left_access: Access(left, after), status: i32);
-
-// `TIMER_ABSTIME`: the time asked is an instant of the clock.
-absolute: i32 = 1;
+    left: Option(Ref(Time)),
+) -> (host: Host(append(_, done)), asked_read, status: i32);
 
 // What stopped a sleep early: the error, `.Interrupted` for a signal, and the
 // time that was left.
@@ -794,15 +792,15 @@ pub sleep = function (done: List(Event), host: Host(done), duration: Duration) -
 };
 
 // One `clock_nanosleep` to `until` on the monotonic clock. It gives the
-// error number itself, and C writes no rest where the time is absolute.
+// error number itself, and C writes no rest where the time is absolute, so
+// it is given no cell for one.
 sleep_to = function (done: List(Event), host: Host(done), until: Instant) -> (host: Host(append(_, done)), status: i32) {
     asked: Time = time_of(nanoseconds = until);
-    unused: Time = .Time(seconds = 0, nanoseconds = 0);
     (status) = clock_nanosleep(
         clock = const clock_number(clock = .Monotonic),
         flags = absolute,
         asked = asked.ref,
-        left = unused.ref,
+        left = .None,
     );
     (status)
 };
@@ -965,42 +963,47 @@ extern bind: function (
 extern listen: function (done: List(Event), host: Host(done), descriptor: i32, backlog: i32) -> (host: Host(append(_, done)), status: i32);
 
 // `accept` and `getsockname` write the address they give, and its length.
+// Where they succeed, `accept` and `getsockname` have written the whole
+// `sockaddr_in` of the endpoint, all its bytes: every socket of this file is
+// of IPv4, whose address is as long as the cell, so C cuts nothing. Where they
+// fail, nothing need be written. So the cell goes in empty and its cells are
+// full where the call succeeded. macOS is not tested.
 extern accept: function (
     done: List(Event),
     host: Host(done),
     descriptor: i32,
-    address: Ref(InternetAddress),
-    before: 0 InternetAddress,
-    address_access: Access(address, before),
+    address: Ref(Array(InternetAddress, 1)),
+    address_access: Access(address, .Uninit),
     length: Ref(u32),
     length_before: 0 u32,
     length_access: Access(length, length_before),
 ) -> (
     host: Host(append(_, done)),
-    after: 0 InternetAddress,
+    descriptor: i32,
+    after: 0 Array(InternetAddress, 1),
     address_access: Access(address, after),
+    full: function (taken: Not(Less(descriptor, 0))) -> Filled(after),
     length_after: 0 u32,
     length_access: Access(length, length_after),
-    descriptor: i32,
 );
 
 extern getsockname: function (
     done: List(Event),
     host: Host(done),
     descriptor: i32,
-    address: Ref(InternetAddress),
-    before: 0 InternetAddress,
-    address_access: Access(address, before),
+    address: Ref(Array(InternetAddress, 1)),
+    address_access: Access(address, .Uninit),
     length: Ref(u32),
     length_before: 0 u32,
     length_access: Access(length, length_before),
 ) -> (
     host: Host(append(_, done)),
-    after: 0 InternetAddress,
+    status: i32,
+    after: 0 Array(InternetAddress, 1),
     address_access: Access(address, after),
+    full: function (zero: Eq(status, 0)) -> Filled(after),
     length_after: 0 u32,
     length_access: Access(length, length_after),
-    status: i32,
 );
 
 // `recv` and `send` say what `read` and `write` say, with flags.
@@ -1043,12 +1046,6 @@ extern send: function (
     got: i64,
     told: function (taken: u64, same: Eq(int(taken), int(got))) -> Le(nat(taken), nat(count)),
 );
-
-// A `sockaddr_in` to give C, which it writes over.
-blank_address: InternetAddressOn(target) = const match target {
-    .Arm64Apple { .InternetAddress(length = 0, family = 0, port = 0, address = 0, zero = 0) }
-    .X86_64Linux { .InternetAddress(family = 0, port = 0, address = 0, zero = 0) }
-};
 
 // Sets an option of the socket to 1.
 set_option = function (done: List(Event), host: Host(done), descriptor: i32, option: i32) -> (host: Host(append(_, done)), status: i32) {
@@ -1224,11 +1221,14 @@ pub listen_tcp = function (done: List(Event), host: Host(done), at: Endpoint, ba
 // The endpoint a socket is bound to.
 pub local_endpoint = function (done: List(Event), host: Host(done), socket: Descriptor, waits: Waits, open: Open(socket, waits))
     -> (host: Host(append(_, done)), open, result: Result(Endpoint, Error)) {
-    address: InternetAddress = blank_address;
+    (address, empty) = alloca(count = 1, T = InternetAddress);
     length: u32 = address_size;
-    (status) = getsockname(descriptor = socket.number, address = address.ref, length = length.ref);
+    (status, full = told) = getsockname(descriptor = socket.number, address, length = length.ref);
     match status == 0 {
-        .Yes { (result = .Ok(value = endpoint_of(address))) }
+        .Yes(proof = zero) {
+            filled = told(zero);
+            (result = .Ok(value = endpoint_of(address = address[0])))
+        }
         .No {
             (error) = last_os_error();
             (result = .Error(reason = error))
@@ -1243,25 +1243,25 @@ pub Accepted = type (waits: Waits) {
 };
 
 // The one call that takes a connection at the flags of its mode, on Linux.
-// The address it writes is the peer's.
+// The address it writes is the peer's, as `accept` writes it.
 extern accept4: function (
     done: List(Event),
     host: Host(done),
     descriptor: i32,
-    address: Ref(InternetAddress),
-    before: 0 InternetAddress,
-    address_access: Access(address, before),
+    address: Ref(Array(InternetAddress, 1)),
+    address_access: Access(address, .Uninit),
     length: Ref(u32),
     length_before: 0 u32,
     length_access: Access(length, length_before),
     flags: i32,
 ) -> (
     host: Host(append(_, done)),
-    after: 0 InternetAddress,
+    descriptor: i32,
+    after: 0 Array(InternetAddress, 1),
     address_access: Access(address, after),
+    full: function (taken: Not(Less(descriptor, 0))) -> Filled(after),
     length_after: 0 u32,
     length_access: Access(length, length_after),
-    descriptor: i32,
 );
 
 // The descriptor of a connection to `listener`, taken at the flags of `mode`
@@ -1272,19 +1272,19 @@ take_connection = function (
     host: Host(done),
     listener: i32,
     mode: const Waits,
-    address: Ref(InternetAddress),
-    before: 0 InternetAddress,
-    address_access: Access(address, before),
+    address: Ref(Array(InternetAddress, 1)),
+    address_access: Access(address, .Uninit),
     length: Ref(u32),
     length_before: 0 u32,
     length_access: Access(length, length_before),
 ) -> (
     host: Host(append(_, done)),
-    after: 0 InternetAddress,
+    descriptor: i32,
+    after: 0 Array(InternetAddress, 1),
     address_access: Access(address, after),
+    full: function (taken: Not(Less(descriptor, 0))) -> Filled(after),
     length_after: 0 u32,
     length_access: Access(length, length_after),
-    descriptor: i32,
 ) {
     match target {
         .Arm64Apple { accept(descriptor = listener, address, length) }
@@ -1306,16 +1306,17 @@ pub accept_connection = function (
     mode: const Waits,
     peer: OnPeer(mode),
 ) -> (host: Host(append(_, done)), open, may, result: Result(Accepted(mode), Error)) {
-    address: InternetAddress = blank_address;
+    (address, empty) = alloca(count = 1, T = InternetAddress);
     length: u32 = address_size;
-    (descriptor) = take_connection(listener = listener.number, address = address.ref, length = length.ref, mode = mode);
+    (descriptor, full = told) = take_connection(listener = listener.number, address, length = length.ref, mode = mode);
     match descriptor < 0 {
         .Yes {
             (error) = last_os_error();
             (result = .Error(reason = error))
         }
-        .No {
-            from = endpoint_of(address);
+        .No(refutation = taken) {
+            filled = told(taken);
+            from = endpoint_of(address = address[0]);
             match quiet(descriptor, mode = mode, peer = peer, settle = .Yes).result {
                 .Ok(value = .Opened(file)) { (result = .Ok(value = .Accepted(file, peer = from))) }
                 .Error(reason) { (result = .Error(reason)) }
@@ -1505,11 +1506,24 @@ timeout_to = function (start: Instant, until: Instant) -> i32 {
     to
 };
 
+// Waits on `file` with no deadline. `poll` at -1 does not time out, and a
+// turn that finds it did all the same waits again.
+wait_ever = function (done: List(Event), host: Host(done), file: Descriptor, waits: Waits, open: Open(file, waits), events: i16)
+    -> (host: Host(append(_, done)), open, result: Result(Readiness, Error)) {
+    loop (ran: List(Event) = .Nil, host: Host(append(ran, done)), open: Open(file, waits)) unbounded {
+        (result = found) = wait_for(file, events, milliseconds = -1);
+        .Ok(value = readiness) = found else { .Error(reason) { (result = .Error(reason)) } };
+        .TimedOut = readiness else { .Ready { (result = .Ok(value = .Ready)) } };
+        self()
+    }
+};
+
 // Waits until `file` is ready for `interest`, or until the monotonic clock
-// reads `until`; `never` waits for as long as it takes. A wait of more than
-// `longest_wait` milliseconds is several calls of `poll`, each to the clock
-// read before it. It asks `may` whatever `until` is, since a wait with a
-// deadline still waits on the peer until then.
+// reads `until`; `never` waits for as long as it takes, with one `poll` at -1
+// and no clock read. A wait of more than `longest_wait` milliseconds is
+// several calls of `poll`, each to the clock read before it. It asks `may`
+// whatever `until` is, since a wait with a deadline still waits on the peer
+// until then.
 pub wait_until = function (
     done: List(Event),
     host: Host(done),
@@ -1520,6 +1534,12 @@ pub wait_until = function (
     until: Instant,
     may: Blocking,
 ) -> (host: Host(append(_, done)), open, may, result: Result(Readiness, Error)) {
+    .No = until == never else { 
+        .Yes {
+            (result = found) = wait_ever(file, events = events_of(interest), waits = waits);
+            (result = found)
+        }
+    };
     loop (ran: List(Event) = .Nil, host: Host(append(ran, done)), open: Open(file, waits)) unbounded {
         .Ok(value = start) = now(clock = .Monotonic).result else {
             .Error(reason) { (result = .Error(reason)) }

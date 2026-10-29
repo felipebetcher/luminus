@@ -22,39 +22,41 @@ b2():
 b3():
     jump b14(v3)
 b4(v9: i32):
-    v11 = make Result_i32.Ok(v9)
-    jump b6(v11)
-b5():
-    v12 = make Result_i32.Error()
+    v11 = int addnuw i32 v3, v6
+    v12 = make Result_i32.Ok(v11)
     jump b6(v12)
+b5():
+    v13 = make Result_i32.Error()
+    jump b6(v13)
 b6(v10: Result_i32):
     switch v10 { Ok => b7, Error => b8 }
-b7(v13: i32):
-    v14 = checked add i32 v13, v7 : i32_checked
-    switch v14 { value => b9, overflow => b10 }
+b7(v14: i32):
+    v15 = checked add i32 v14, v7 : i32_checked
+    switch v15 { value => b9, overflow => b10 }
 b8():
-    v23 = const 1
-    callsymbol exit(v23)
-    unreachable
-b9(v15: i32):
-    v17 = make Result_i32.Ok(v15)
-    jump b11(v17)
-b10():
-    v18 = make Result_i32.Error()
-    jump b11(v18)
-b11(v16: Result_i32):
-    switch v16 { Ok => b12, Error => b13 }
-b12(v19: i32):
-    v20 = const 1
-    v21 = int addnuw i64 v2, v20
-    jump b1(v21, v19)
-b13():
-    v22 = const 1
-    callsymbol exit(v22)
-    unreachable
-b14(v24: i32):
-    v25 = convert i32 to i64 v24
+    v25 = const 1
     callsymbol exit(v25)
+    unreachable
+b9(v16: i32):
+    v18 = int addnuw i32 v14, v7
+    v19 = make Result_i32.Ok(v18)
+    jump b11(v19)
+b10():
+    v20 = make Result_i32.Error()
+    jump b11(v20)
+b11(v17: Result_i32):
+    switch v17 { Ok => b12, Error => b13 }
+b12(v21: i32):
+    v22 = const 1
+    v23 = int addnuw i64 v2, v22
+    jump b1(v23, v21)
+b13():
+    v24 = const 1
+    callsymbol exit(v24)
+    unreachable
+b14(v26: i32):
+    v27 = convert i32 to i64 v26
+    callsymbol exit(v27)
     unreachable
 }
 

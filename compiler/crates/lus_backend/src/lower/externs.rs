@@ -2883,6 +2883,23 @@ enum Kind {
     },
 }
 
+/// The operation a checked one is where its result fits, with the flag that
+/// says it does not wrap; none for a division or a remainder, whose test is
+/// of the divisor.
+fn exact_of(op: CheckedOp, signed: bool) -> Option<IntOp> {
+    let wrap = if signed {
+        Wrap::NotSigned
+    } else {
+        Wrap::NotUnsigned
+    };
+    match op {
+        CheckedOp::Add => Some(IntOp::Add(wrap)),
+        CheckedOp::Sub => Some(IntOp::Sub(wrap)),
+        CheckedOp::Mul => Some(IntOp::Mul(wrap)),
+        _ => None,
+    }
+}
+
 impl Plan {
     /// Writes the call into the body of a function of `program`, at the end
     /// of the open block `at`, with one list of leaves for each argument
@@ -3031,7 +3048,8 @@ impl Plan {
                     b,
                     option: *checked,
                 })?;
-                out.answer_of(at, found, *ty, *answer)?
+                let exact = exact_of(*op, *signed).map(|op| (op, a, b));
+                out.answer_of(at, found, *ty, *answer, exact)?
             }
             Kind::Convert { from, signed, to } => {
                 let [a] = out.ones()?;
@@ -3057,7 +3075,7 @@ impl Plan {
                     a,
                     option: *checked,
                 })?;
-                out.answer_of(at, found, to.0, *answer)?
+                out.answer_of(at, found, to.0, *answer, None)?
             }
             Kind::Same => {
                 let [from] = out.ones()?;
@@ -3973,23 +3991,33 @@ impl<'a> Emit<'_, 'a> {
     /// switch on the value `found`, whose first constructor holds one leaf
     /// of the type `held`, that makes the program's `Result` or `Option` of
     /// it, and a block where both meet.
+    ///
+    /// With `exact`, the arm where the result fits computes it again as that
+    /// operation, which says it does not wrap: the test the switch made is
+    /// the proof, and the flag lets the optimizer use it past the arm. The
+    /// value the switch passed is then left unused.
     fn answer_of(
         &mut self,
         at: BlockId,
         found: ValueId,
         held: Ty,
         answer: Answer,
+        exact: Option<(IntOp, ValueId, ValueId)>,
     ) -> Result<Lowered, LowerError> {
-        let sum = found;
+        let ty = held;
         let (fits, held) = self.block(&[held])?;
         let (over, _) = self.block(&[])?;
         let (join, result) = self.block(&[Ty::Variant(answer.variant)])?;
         self.at(at)?;
         self.end(End::Switch {
-            on: sum,
+            on: found,
             arms: vec![(0, fits), (1, over)],
         })?;
         self.at(fits)?;
+        let held = match exact {
+            Some((op, a, b)) => vec![self.value(Op::Int { op, ty, a, b })?],
+            None => held,
+        };
         self.make(answer.variant, answer.held, held, join)?;
         self.at(over)?;
         self.make(answer.variant, answer.empty, Vec::new(), join)?;
@@ -4003,7 +4031,8 @@ impl<'a> Emit<'_, 'a> {
 
     /// The size in bytes of `count` cells of `lay`, checked against
     /// overflow: a switch to `fits`, whose parameter is the product, or to
-    /// `over`. The open block ends.
+    /// `over`. The open block ends. It gives the two factors, which
+    /// [`Self::exact_bytes`] multiplies again in `fits`.
     fn checked_bytes(
         &mut self,
         lay: Option<Lay>,
@@ -4011,7 +4040,7 @@ impl<'a> Emit<'_, 'a> {
         checked: VariantId,
         fits: BlockId,
         over: BlockId,
-    ) -> Result<(), LowerError> {
+    ) -> Result<(ValueId, ValueId), LowerError> {
         let size = match lay {
             Some(lay) => self.value(Op::SizeOf(lay))?,
             None => self.value(Op::ConstI64(0))?,
@@ -4027,6 +4056,20 @@ impl<'a> Emit<'_, 'a> {
         self.end(End::Switch {
             on: product,
             arms: vec![(0, fits), (1, over)],
+        })?;
+        Ok((size, count))
+    }
+
+    /// The product of the two factors [`Self::checked_bytes`] tested, in the
+    /// block where it fits: a `mul` that does not wrap, which the test
+    /// proves, so the optimizer knows the size is the exact product and, for
+    /// cells of one byte or more, zero only where the count is.
+    fn exact_bytes(&mut self, (size, count): (ValueId, ValueId)) -> Result<ValueId, LowerError> {
+        self.value(Op::Int {
+            op: IntOp::Mul(Wrap::NotUnsigned),
+            ty: Ty::I64,
+            a: size,
+            b: count,
         })
     }
 
@@ -4050,10 +4093,11 @@ impl<'a> Emit<'_, 'a> {
         let (call, bytes) = match checked {
             Some(checked) => {
                 let [count] = self.ones()?;
-                let (call, bytes) = self.block_of_one(Ty::I64)?;
+                let (call, _) = self.block_of_one(Ty::I64)?;
                 self.at(at)?;
-                self.checked_bytes(lay, count, checked, call, none)?;
-                (call, bytes)
+                let factors = self.checked_bytes(lay, count, checked, call, none)?;
+                self.at(call)?;
+                (call, self.exact_bytes(factors)?)
             }
             None => {
                 let [] = self.ones()?;
@@ -4113,7 +4157,7 @@ impl<'a> Emit<'_, 'a> {
             answer,
         } = plan.clone();
         let [buf, count] = self.ones()?;
-        let (fits, bytes) = self.block_of_one(Ty::I64)?;
+        let (fits, _) = self.block_of_one(Ty::I64)?;
         let (call, _) = self.block(&[])?;
         let (empty, _) = self.block(&[])?;
         let (freed, _) = self.block(&[])?;
@@ -4121,8 +4165,9 @@ impl<'a> Emit<'_, 'a> {
         let (failed, _) = self.block(&[])?;
         let (join, result) = self.block(&[Ty::Variant(answer.variant)])?;
         self.at(at)?;
-        self.checked_bytes(lay, count, checked, fits, failed)?;
+        let factors = self.checked_bytes(lay, count, checked, fits, failed)?;
         self.at(fits)?;
+        let bytes = self.exact_bytes(factors)?;
         let zero = self.value(Op::ConstI64(0))?;
         let nothing = self.value(Op::IntCompare {
             op: Compare::Equal,

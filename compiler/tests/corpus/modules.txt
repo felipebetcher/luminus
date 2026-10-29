@@ -1326,16 +1326,17 @@ module std.arc
   item start def after 51
   item pub new def after 52
   item pub get def after 53
-  item one_more def after 54
-  item pub clone def after 55
-  item Mine def after 56
-  item alive def after 57
-  item Out def after 58
-  item one_less def after 59
-  item claim def after 60
-  item not_last def after 61
-  item finish def after 62
-  item pub drop def after 63
+  item alive def after 54
+  item found_above def after 55
+  item one_more def after 56
+  item pub clone def after 57
+  item Mine def after 58
+  item Out def after 59
+  item one_less def after 60
+  item claim def after 61
+  item not_last def after 62
+  item finish def after 63
+  item pub drop def after 64
 module std.mutex
   path std/mutex.lus
   state ok
@@ -1457,6 +1458,7 @@ module std.system
   bound Access = memory.Access
   bound Part = memory.Part
   bound Frozen = memory.Frozen
+  bound alloca = memory.alloca
   bound Target = target.Target
   bound target = target.target
   item pub Error def after 3
@@ -1497,92 +1499,91 @@ module std.system
   item pub write_bytes def after 38
   item StatusOn def after 39
   item Status def after 40
-  item blank_status def after 41
-  item fstat extern after 42
-  item pub Kind def after 43
-  item pub FileStatus def after 44
-  item pub file_status def after 45
-  item Time def after 46
-  item pub Instant def after 47
-  item pub Duration def after 48
-  item pub never def after 49
-  item billion def after 50
-  item pub Clock def after 51
-  item clock_number def after 52
-  item clock_gettime extern after 53
-  item overflow_number def after 54
-  item nanoseconds_of def after 55
-  item time_of def after 56
-  item pub now def after 57
-  item pub elapsed def after 58
-  item pub after def after 59
-  item nanosleep extern after 60
+  item fstat extern after 41
+  item pub Kind def after 42
+  item pub FileStatus def after 43
+  item pub file_status def after 44
+  item Time def after 45
+  item pub Instant def after 46
+  item pub Duration def after 47
+  item pub never def after 48
+  item billion def after 49
+  item pub Clock def after 50
+  item clock_number def after 51
+  item clock_gettime extern after 52
+  item overflow_number def after 53
+  item nanoseconds_of def after 54
+  item time_of def after 55
+  item pub now def after 56
+  item pub elapsed def after 57
+  item pub after def after 58
+  item nanosleep extern after 59
+  item absolute def after 60
   item clock_nanosleep extern after 61
-  item absolute def after 62
-  item pub Woken def after 63
-  item pub sleep def after 64
-  item sleep_to def after 65
-  item pub sleep_until def after 66
-  item pub Variable def after 67
-  item getenv extern after 68
-  item pub environment_variable def after 69
-  item InternetAddressOn def after 70
-  item InternetAddress def after 71
-  item internet def after 72
-  item stream def after 73
-  item address_size def after 74
-  item socket_level def after 75
-  item reuse_address def after 76
-  item no_signal_option def after 77
-  item send_flags def after 78
-  item pub Endpoint def after 79
-  item pub loopback def after 80
-  item address_of def after 81
-  item endpoint_of def after 82
-  item socket extern after 83
-  item setsockopt extern after 84
-  item connect extern after 85
-  item bind extern after 86
-  item listen extern after 87
-  item accept extern after 88
-  item getsockname extern after 89
-  item recv extern after 90
-  item send extern after 91
-  item blank_address def after 92
-  item set_option def after 93
-  item pub OnPeer def after 94
-  item close_on_exec def after 95
-  item socket_nonblocking def after 96
-  item socket_flags def after 97
-  item quiet def after 98
-  item new_socket def after 99
-  item pub socket_tcp def after 100
-  item fail_closing def after 101
-  item pub connect_tcp def after 102
-  item pub listen_tcp def after 103
-  item pub local_endpoint def after 104
-  item pub Accepted def after 105
-  item accept4 extern after 106
-  item take_connection def after 107
-  item pub accept_connection def after 108
-  item shutdown extern after 109
-  item shut_write def after 110
-  item pub shutdown_write def after 111
-  item pub receive_bytes def after 112
-  item pub send_bytes def after 113
-  item Watched def after 114
-  item WatchedCountOn def after 115
-  item WatchedCount def after 116
-  item poll extern after 117
-  item pub Readiness def after 118
-  item wait_for def after 119
-  item pub Interest def after 120
-  item events_of def after 121
-  item longest_wait def after 122
-  item timeout_to def after 123
-  item pub wait_until def after 124
-  item pub wait_readable def after 125
-  item pub wait_writable def after 126
+  item pub Woken def after 62
+  item pub sleep def after 63
+  item sleep_to def after 64
+  item pub sleep_until def after 65
+  item pub Variable def after 66
+  item getenv extern after 67
+  item pub environment_variable def after 68
+  item InternetAddressOn def after 69
+  item InternetAddress def after 70
+  item internet def after 71
+  item stream def after 72
+  item address_size def after 73
+  item socket_level def after 74
+  item reuse_address def after 75
+  item no_signal_option def after 76
+  item send_flags def after 77
+  item pub Endpoint def after 78
+  item pub loopback def after 79
+  item address_of def after 80
+  item endpoint_of def after 81
+  item socket extern after 82
+  item setsockopt extern after 83
+  item connect extern after 84
+  item bind extern after 85
+  item listen extern after 86
+  item accept extern after 87
+  item getsockname extern after 88
+  item recv extern after 89
+  item send extern after 90
+  item set_option def after 91
+  item pub OnPeer def after 92
+  item close_on_exec def after 93
+  item socket_nonblocking def after 94
+  item socket_flags def after 95
+  item quiet def after 96
+  item new_socket def after 97
+  item pub socket_tcp def after 98
+  item fail_closing def after 99
+  item pub connect_tcp def after 100
+  item pub listen_tcp def after 101
+  item pub local_endpoint def after 102
+  item pub Accepted def after 103
+  item accept4 extern after 104
+  item take_connection def after 105
+  item pub accept_connection def after 106
+  item shutdown extern after 107
+  item shut_write def after 108
+  item pub shutdown_write def after 109
+  item pub receive_bytes def after 110
+  item pub send_bytes def after 111
+  item Watched def after 112
+  item WatchedCountOn def after 113
+  item WatchedCount def after 114
+  item poll extern after 115
+  item pub Readiness def after 116
+  item wait_for def after 117
+  item pub Interest def after 118
+  item events_of def after 119
+  item longest_wait def after 120
+  item timeout_to def after 121
+  item wait_ever def after 122
+  item pub wait_until def after 123
+  item pub wait_readable def after 124
+  item pub wait_writable def after 125
 module std.driver
   path std/driver.lus
   state ok
@@ -1901,14 +1902,19 @@ module std.vec
   item pub Vec def after 4
   item pub new def after 5
   item pub size def after 6
-  item pub get def after 7
-  item pub set def after 8
-  item pub grow def after 9
-  item pub push def after 10
-  item pub clear def after 11
-  item pub free def after 12
-  item Rest def after 13
-  item pub lend def after 14
+  item pub capacity def after 7
+  item pub counted def after 8
+  item pub get def after 9
+  item pub set def after 10
+  item resize_to def after 11
+  item pub grow def after 12
+  item pub push def after 13
+  item wanted def after 14
+  item pub reserve def after 15
+  item pub clear def after 16
+  item pub free def after 17
+  item Rest def after 18
+  item pub lend def after 19
 module examples.heap
   path examples/heap.lus
   state ok

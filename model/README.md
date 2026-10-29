@@ -636,11 +636,13 @@ environment and no thread's `errno` cell, and the machine takes no step
 the system takes. What each owes is what its extern says it does to
 memory: `read` and `recv` store the bytes that came into the first cells
 of the buffer and none past them; `write` and `send` load the cells they
-send; `fstat`, `clock_gettime`, `nanosleep`, `accept`, `getsockname` and
-`poll` store some value of the type of the cell they are given and load
-nothing else; `accept4` does what `accept` does; `clock_nanosleep` loads
-the time it is given and stores some value in the other cell, as
-`nanosleep` does; `open`, `getenv`, `connect`, `bind` and `setsockopt` load
+send; `fstat`, `clock_gettime`, `accept` and `getsockname` take an empty
+cell and, where they succeed, have stored a whole value of its type there,
+every byte of it, and load nothing else, and where they fail they may
+store nothing; `nanosleep` and `poll` store some value of the type of the
+cell they are given and load nothing else; `accept4` does what `accept`
+does; `clock_nanosleep` is given `TIMER_ABSTIME` and a null rest, so it
+loads the time it is given and stores nothing; `open`, `getenv`, `connect`, `bind` and `setsockopt` load
 the string or the record they are given; `getenv` gives a string that is
 `str_frozen`, as a literal is; `__error` and `__errno_location` give an
 access to a cell of the thread that holds a value, and `error_cell_done`
