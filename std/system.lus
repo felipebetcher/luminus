@@ -210,9 +210,11 @@ pub Forever = function (milliseconds: i32) -> tracked Type {
     }
 };
 
-// What a request gives instead of its value: the error of the system, or a
-// cancel, where the request was dropped before it was done.
-pub Stopped = type { pub Failed(error: Error), pub Cancelled };
+// What a request gives instead of its value: the error of the system, a
+// cancel, where the request was stopped before it was done, or the end of its
+// deadline, where it was not done by then. A cancelled or timed out request
+// did nothing.
+pub Stopped = type { pub Failed(error: Error), pub Cancelled, pub TimedOut };
 
 extern close: function (done: List(Event), host: Host(done), descriptor: i32) -> (host: Host(append(_, done)), status: i32);
 

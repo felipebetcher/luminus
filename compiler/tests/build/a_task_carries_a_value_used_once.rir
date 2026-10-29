@@ -4,7 +4,7 @@ variant counts_x23_Frame_i64_i64 { Start; Await1(i64, i64); }
 variant ptr_test { equal; differ; }
 variant Dec { Yes; No; }
 variant Error_i32 { NotPermitted; NotFound; Interrupted; InputOutput; BadDescriptor; WouldBlock; OutOfMemory; PermissionDenied; AlreadyExists; NotADirectory; IsADirectory; InvalidArgument; TooManyFilesInSystem; TooManyOpenFiles; NoSpaceLeft; ReadOnlyFileSystem; BrokenPipe; NameTooLong; SymbolicLinkLoop; InProgress; AddressInUse; AddressNotAvailable; NetworkUnreachable; ConnectionAborted; ConnectionReset; NotConnected; TimedOut; ConnectionRefused; HostUnreachable; Other(i32); }
-variant Stopped_Error_i32 { Failed(Error_i32); Cancelled; }
+variant Stopped_Error_i32 { Failed(Error_i32); Cancelled; TimedOut; }
 variant Result_Stopped_Error_i32 { Ok; Error(Stopped_Error_i32); }
 variant Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr { Read(i32, ptr, i64); Write(i32, ptr, i64); Accept(i32); Sleep(i64); Notify(ptr); Pause; }
 variant Request_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr_Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr { One(Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr); Any(Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr, Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr); Resume(Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr); Cancel(Leaf_i32_ptr_i64_i32_ptr_i64_i32_i64_ptr); }
