@@ -996,6 +996,19 @@ enum Replaced {
     Type(TypeConId, TypeInfo),
 }
 
+/// The scope [`Ctx::put_aside`] put away while a hole is decided.
+struct Aside {
+    locals: Vec<Local>,
+    opened: Vec<(usize, Opened)>,
+    env: Env,
+    depth: Lvl,
+    uses: Vec<TokenUse>,
+    defs: SavedDefs,
+    program: Vec<Lvl>,
+    names: Option<Rc<[Name]>>,
+    types: ScopeTypes,
+}
+
 /// The types of the binders among the first `locals` locals, the outermost
 /// first, as [`Ctx::types_in_scope`] gives them.
 #[derive(Default)]
@@ -2861,6 +2874,54 @@ impl<'s> Ctx<'s> {
         was
     }
 
+    /// Puts the scope away for a decision of a hole, which reads its goal
+    /// under the binders it is closed over, by levels of their own: the
+    /// locals, the opened records, the uses of tokens, the definitions of the
+    /// branches and the variables of the program. [`Ctx::put_back`] puts
+    /// them back as they stood. Nothing in between reads or changes the
+    /// locals, so, unlike [`Ctx::enter_scope`], nothing is copied or logged:
+    /// a decision in a long body does not keep a copy of its scope for the
+    /// rest of the definition.
+    ///
+    /// # Cost
+    ///
+    /// Constant: it moves what it puts away.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::decide_hole_turns`], [`Ctx::ask_at`].
+    fn put_aside(&mut self) -> Aside {
+        Aside {
+            locals: std::mem::take(&mut self.locals),
+            opened: std::mem::take(&mut self.opened),
+            env: std::mem::take(&mut self.env),
+            depth: std::mem::replace(&mut self.depth, Lvl(0)),
+            uses: std::mem::take(&mut self.token_uses),
+            defs: self.cx.swap_defs(SavedDefs::default()),
+            program: self.cx.take_program(),
+            names: self.names.take(),
+            types: self.scope_types.replace(ScopeTypes::default()),
+        }
+    }
+
+    /// Puts back what [`Ctx::put_aside`] put away.
+    ///
+    /// # Cost
+    ///
+    /// Constant, but for the definitions of the branches the decision may
+    /// have given, which it drops.
+    fn put_back(&mut self, aside: Aside) {
+        self.locals = aside.locals;
+        self.opened = aside.opened;
+        self.env = aside.env;
+        self.depth = aside.depth;
+        self.token_uses = aside.uses;
+        self.cx.swap_defs(aside.defs);
+        self.cx.give_program(aside.program);
+        self.names = aside.names;
+        self.scope_types.replace(aside.types);
+    }
+
     /// Drops every local. A definition starts with none.
     ///
     /// # Cost
@@ -4526,16 +4587,7 @@ impl<'s> Ctx<'s> {
             // The hole is read under the binders of its own site, as it is
             // at the end of the definition: what this scope defines is put
             // away meanwhile.
-            let here = self.enter_scope(Scope {
-                locals: Vec::new(),
-                opened: Vec::new(),
-                env: Env::empty(),
-                depth: Lvl(0),
-                defs: SavedDefs::default(),
-                position: self.position,
-                erased_as: self.erased_as,
-                uses: Vec::new(),
-            });
+            let here = self.put_aside();
             let Ctx {
                 cx,
                 levels,
@@ -4561,7 +4613,7 @@ impl<'s> Ctx<'s> {
                 .keeping(hole_reads)
                 .searching(measures);
             let solved = crate::unify::HoleSolver::solve(&mut holes, cx, levels, meta);
-            self.enter_scope(here);
+            self.put_back(here);
             if solved? {
                 return Ok(true);
             }
@@ -4658,16 +4710,7 @@ impl<'s> Ctx<'s> {
         // the end of the definition: the locals of this scope, what its
         // branches define and which of its variables run are named by
         // levels of their own, and are put away meanwhile.
-        let here = self.enter_scope(Scope {
-            locals: Vec::new(),
-            opened: Vec::new(),
-            env: Env::empty(),
-            depth: Lvl(0),
-            defs: SavedDefs::default(),
-            position: self.position,
-            erased_as: self.erased_as,
-            uses: Vec::new(),
-        });
+        let here = self.put_aside();
         let base = self.meta_base;
         let measures = self.searched_measures();
         let Ctx {
@@ -4699,7 +4742,7 @@ impl<'s> Ctx<'s> {
             .searching(measures);
         let answered = holes.ask(cx, levels, closed, site);
         let binders = holes.take_binders();
-        self.enter_scope(here);
+        self.put_back(here);
         Ok((answered?, binders))
     }
 
