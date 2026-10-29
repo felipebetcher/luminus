@@ -2091,10 +2091,12 @@ struct Resumed<'r> {
     next: usize,
 }
 
-/// The fields of a state that its constructor does not take by a bare name:
-/// the tokens it keeps, what it keeps erased, and the equations of its
-/// definitions (`lang.md` 2.3).
-fn erased_fields(stop: &Stop) -> BTreeSet<Symbol> {
+/// The fields of the state of the `await` numbered `at` that its
+/// constructor does not take by a bare name: the tokens it keeps, what it
+/// keeps erased, the equations of its definitions, and, for an `await` on a
+/// future, the child's arguments and state, which come after them in the type
+/// (`lang.md` 2.3).
+fn erased_fields(tree: &Gen, at: usize, stop: &Stop) -> BTreeSet<Symbol> {
     let mut out: BTreeSet<Symbol> = stop
         .fields
         .iter()
@@ -2102,6 +2104,10 @@ fn erased_fields(stop: &Stop) -> BTreeSet<Symbol> {
         .map(|field| field.field)
         .collect();
     out.extend(stop.eqs.iter().map(|eq| eq.field));
+    if stop.child.is_some() {
+        out.insert(tree.sym(&format!("fa#{at}")));
+        out.insert(tree.sym(&format!("fs#{at}")));
+    }
     out
 }
 
@@ -2179,6 +2185,9 @@ struct Lowering<'g, 'a, 'c, 's> {
     /// The name the wake is read by where a stop resumes: `got#`, or the
     /// binder a loop written there handed it on in.
     got: Option<Symbol>,
+    /// The `await` whose child is being stepped, and the name its arguments
+    /// are read by there: `a#k` where it starts, `ra#k` where it resumes.
+    child_args: Option<(usize, String)>,
 }
 
 /// The first field number of the equations of the parameters in what a
@@ -2300,6 +2309,7 @@ fn build_parts<'s>(
             .collect(),
         names: None,
         got: None,
+        child_args: None,
     };
     let defs = lowering.parts(&name_text, &data, body, result)?;
     let (tree, cores) = tree.finish(&[]);
@@ -3179,7 +3189,7 @@ impl Lowering<'_, '_, '_, '_> {
             Some((_, stop, _)) => stop.clone(),
             None => {
                 let stop = self.stop_of(at, node, &cont)?;
-                self.conts.insert(at, (cont, stop.clone(), node));
+                self.conts.insert(at, (cont.clone(), stop.clone(), node));
                 self.waiting.push(at);
                 stop
             }
@@ -3205,11 +3215,9 @@ impl Lowering<'_, '_, '_, '_> {
             let held = self.tree.name(&format!("p#{at}"));
             out.push(self.tree.let_stmt(pending, None, held, None));
             out.push(self.refl(&format!("e#{at}")));
-            let cont = self
-                .conts
-                .get(&at)
-                .map(|(cont, _, _)| cont.clone())
-                .ok_or(ElabError::Core(CoreError::BadId))?;
+            // The code after it is the one this path reaches: in a later turn
+            // of a loop written where a stop resumes, its frames are those of
+            // that loop, not of the path that first reached the `await`.
             let tail = self.step_child(at, machine, true, &cont, out)?;
             self.tree.span = span;
             return Ok(tail);
@@ -3366,7 +3374,8 @@ impl Lowering<'_, '_, '_, '_> {
         }
         first.extend(erased);
         if stop.child.is_some() {
-            let value = self.tree.name(&format!("a#{at}"));
+            let args = self.args_name(at);
+            let value = self.tree.name(&args);
             first.push(self.tree.arg(Some(&format!("fa#{at}")), value));
             let value = self.tree.name(&format!("after#{at}"));
             first.push(self.tree.arg(Some(&format!("fs#{at}")), value));
@@ -3467,17 +3476,22 @@ impl Lowering<'_, '_, '_, '_> {
         for eq in &stop.eqs {
             fields.push((eq.field, self.tree.pat_name(eq.field)));
         }
+        // The child's arguments are bound as `ra#k`: a loop around the
+        // `await` starts the child again in a later turn, and binds `a#k`
+        // there.
         if stop.child.is_some() {
             let field = self.tree.sym(&format!("fa#{at}"));
-            let args = self.tree.sym(&format!("a#{at}"));
+            let args = self.tree.sym(&format!("ra#{at}"));
             fields.push((field, self.tree.pat_name(args)));
             let field = self.tree.sym(&format!("fs#{at}"));
             let state = self.tree.sym(&format!("s#{at}"));
             fields.push((field, self.tree.pat_name(state)));
         }
-        let pat =
-            self.tree
-                .pat_ctor_with(&format!("Await{}", at + 1), &fields, &erased_fields(&stop));
+        let pat = self.tree.pat_ctor_with(
+            &format!("Await{}", at + 1),
+            &fields,
+            &erased_fields(self.tree, at, &stop),
+        );
         let mut out = Vec::new();
         self.opened(&mut out);
         // Each kept local bound to a value is that value again.
@@ -3772,12 +3786,16 @@ impl Lowering<'_, '_, '_, '_> {
         let some = self.tree.ctor("Some");
         let arg = self.tree.arg(Some("value"), tuple);
         let start = self.tree.call(some, &[arg]);
-        copied.extend(self.written_states());
+        // `kids#` reads `from#`, so it comes after it.
+        let mut written = self.written_states(true);
+        let kids = (written.len() > 2).then(|| written.remove(2));
+        copied.extend(written);
         copied.push(LoopState {
             name: self.tree.ident(FROM),
             ty: Some(ty),
             start: Some(start),
         });
+        copied.extend(kids);
         // `.Some(value = (label = t#i, ...)) { .Refl = t#i; ... }`.
         let mut pats = Vec::with_capacity(entries.len());
         let mut names = Vec::with_capacity(entries.len());
@@ -4047,9 +4065,31 @@ impl Lowering<'_, '_, '_, '_> {
         cont: &Cont,
         out: &mut Vec<StmtId>,
     ) -> Elab<ExprId> {
+        // Where it resumes, the arguments are the ones the state read holds.
+        let args = match starts {
+            true => format!("a#{at}"),
+            false => format!("ra#{at}"),
+        };
+        let was = self.child_args.replace((at, args.clone()));
+        let made = self.child_stepped(at, machine, starts, cont, out, &args);
+        self.child_args = was;
+        made
+    }
+
+    /// [`Lowering::step_child`], with the arguments of the child by the name
+    /// `args`.
+    fn child_stepped(
+        &mut self,
+        at: usize,
+        machine: (TermId, u32),
+        starts: bool,
+        cont: &Cont,
+        out: &mut Vec<StmtId>,
+        args: &str,
+    ) -> Elab<ExprId> {
         let reach = Rc::new(BTreeMap::new());
         let child = format!("child#{at}");
-        let args = format!("a#{at}");
+        let args = args.to_string();
         // `child#k: Ref(std.driver.Slot(F, Later#, a#k, first)) = at#.children.c#k.ref;`
         let slot_ty = {
             let f = self.core_of(machine.0, machine.1, reach.clone());
@@ -4258,7 +4298,7 @@ impl Lowering<'_, '_, '_, '_> {
                 },
             });
         }
-        copied.extend(self.written_states());
+        copied.extend(self.written_states(false));
         let depth = after.iter().filter(|frame| frame.looped.is_some()).count();
         let label = match data.label {
             Some(label) => label,
@@ -4304,12 +4344,23 @@ impl Lowering<'_, '_, '_, '_> {
     /// there; a loop inside it starts from the variables of the loop around,
     /// which no turn used.
     ///
+    /// No child runs where a turn starts but the turn a stop resumes: a child
+    /// started in a turn ends before the code after its `await` runs, or the
+    /// step stops there and leaves the loop. So the slots are empty at each
+    /// turn of a loop written where the code enters it, and at each turn after
+    /// the first of one written where a stop resumes, whose type reads
+    /// `from#` (`resumed`): the first turn holds what the state read holds.
+    ///
     /// ```text
     /// cell#: std.memory.Access(at#.state.ref, .Uninit),
     /// slot#: std.memory.Access(at#.result.ref, .Uninit),
-    /// kids#: name#Kids(at#.children.ref, whole#, Later# = Later#, args# = args#),
+    /// kids#: std.memory.Access(at#.children.ref, .Uninit),
+    /// kids#: match from# {
+    ///     .Some { name#Kids(at#.children.ref, whole#, Later# = Later#, args# = args#) }
+    ///     .None { std.memory.Access(at#.children.ref, .Uninit) }
+    /// },
     /// ```
-    fn written_states(&mut self) -> Vec<LoopState> {
+    fn written_states(&mut self, resumed: bool) -> Vec<LoopState> {
         let token = |this: &mut Self, field: &str, content: ExprId| -> ExprId {
             let at = this.tree.name("at#");
             let place = this.tree.field(at, field);
@@ -4335,20 +4386,34 @@ impl Lowering<'_, '_, '_, '_> {
             start: None,
         });
         if let Some(names) = self.names.filter(|_| !self.futures.is_empty()) {
-            let head = self.tree.name_of(names.kids);
-            let at = self.tree.name("at#");
-            let children = self.tree.field(at, "children");
-            let address = self.tree.expr(Expr::AddressOf(children));
-            let whole = self.tree.name("whole#");
-            let later = self.tree.name(LATER);
-            let args = self.tree.name("args#");
-            let list = [
-                self.tree.arg(None, address),
-                self.tree.arg(None, whole),
-                self.tree.arg(Some(LATER), later),
-                self.tree.arg(Some("args#"), args),
-            ];
-            let ty = self.tree.call(head, &list);
+            let uninit = self.tree.ctor("Uninit");
+            let empty = token(self, "children", uninit);
+            let ty = match resumed {
+                false => empty,
+                true => {
+                    let head = self.tree.name_of(names.kids);
+                    let at = self.tree.name("at#");
+                    let children = self.tree.field(at, "children");
+                    let address = self.tree.expr(Expr::AddressOf(children));
+                    let whole = self.tree.name("whole#");
+                    let later = self.tree.name(LATER);
+                    let args = self.tree.name("args#");
+                    let list = [
+                        self.tree.arg(None, address),
+                        self.tree.arg(None, whole),
+                        self.tree.arg(Some(LATER), later),
+                        self.tree.arg(Some("args#"), args),
+                    ];
+                    let held = self.tree.call(head, &list);
+                    let held = self.tree.block(&[], Some(held));
+                    let empty = self.tree.block(&[], Some(empty));
+                    let some = self.tree.pat_ctor("Some", &[]);
+                    let none = self.tree.pat_ctor("None", &[]);
+                    let from = self.tree.name(FROM);
+                    let chosen = self.tree.matching(from, &[(some, held), (none, empty)]);
+                    self.tree.block(&[], Some(chosen))
+                }
+            };
             states.push(LoopState {
                 name: self.tree.ident("kids#"),
                 ty: Some(ty),
@@ -5499,7 +5564,7 @@ impl Lowering<'_, '_, '_, '_> {
             }
             let pat = self
                 .tree
-                .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
+                .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
             let reach = self.field_reach(&stop, false, None)?;
             let mut held = Vec::new();
 
@@ -5684,9 +5749,9 @@ impl Lowering<'_, '_, '_, '_> {
                 let field = self.tree.sym(&format!("fs#{at}"));
                 let state = self.tree.sym(&format!("s#{at}"));
                 fields.push((field, self.tree.pat_name(state)));
-                let pat = self
-                    .tree
-                    .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
+                let pat =
+                    self.tree
+                        .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
                 let reach = self.field_reach(&stop, true, Some(held_sym))?;
                 let asks = self.child_asks(machine, &reach, at);
                 branches.push((pat, self.tree.block(&[], Some(asks))));
@@ -5694,7 +5759,7 @@ impl Lowering<'_, '_, '_, '_> {
             }
             let pat = self
                 .tree
-                .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
+                .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
             let reach = self.field_reach(&stop, true, Some(held_sym))?;
             let want = self.core_of(stop.want, stop.want_level, reach);
             let some = self.tree.ctor("Some");
@@ -6042,6 +6107,16 @@ impl Lowering<'_, '_, '_, '_> {
         self.tree.call(asks, &list)
     }
 
+    /// The name the arguments of the child of the `await` numbered `at` are
+    /// read by where it is stepped (see [`Lowering::step_child`]), `a#k`
+    /// elsewhere.
+    fn args_name(&self, at: usize) -> String {
+        match &self.child_args {
+            Some((stepped, name)) if *stepped == at => name.clone(),
+            _ => format!("a#{at}"),
+        }
+    }
+
     /// `F.start(Later#, a#k)`: the first state of the child
     /// awaited at the `await` numbered `at`.
     fn child_first(
@@ -6052,7 +6127,8 @@ impl Lowering<'_, '_, '_, '_> {
     ) -> ExprId {
         let f = self.core_of(machine.0, machine.1, reach.clone());
         let start = self.tree.field(f, "start");
-        let args = self.tree.name(&format!("a#{at}"));
+        let args = self.args_name(at);
+        let args = self.tree.name(&args);
         let later = self.tree.name(LATER);
         // `start` is an erased function: its arguments are by position.
         let list = [self.tree.arg(None, later), self.tree.arg(None, args)];
@@ -6167,9 +6243,9 @@ impl Lowering<'_, '_, '_, '_> {
                 .map(|field| (field.field, self.tree.pat_name(field.field)))
                 .collect();
             let Some(machine) = stop.child else {
-                let pat = self
-                    .tree
-                    .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
+                let pat =
+                    self.tree
+                        .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
                 let empty = self.empty_kids();
                 branches.push((pat, empty));
                 continue;
@@ -6182,7 +6258,7 @@ impl Lowering<'_, '_, '_, '_> {
             fields.push((field, self.tree.pat_name(state)));
             let pat = self
                 .tree
-                .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
+                .pat_ctor_with(&ctor, &fields, &erased_fields(self.tree, at, &stop));
             let reach = self.field_reach(&stop, true, Some(held_sym))?;
             let held = self.slot_tokens(machine, &reach, at, &slots);
             branches.push((pat, self.tree.block(&[], Some(held))));

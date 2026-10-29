@@ -588,6 +588,18 @@ fn loop_pass(
     // The `Fix` stands under the variables the start values make, and is
     // entered with them, in order (`lang.md` 2.14).
     let levels = push_starts(ctx, &starts);
+    // The first values are moved into the states (`lang.md` 2.14): a token
+    // the variable of a start value holds is the state's in the body, and
+    // no request there takes it again. One whose value is a path is none
+    // already, since the path is; this is one built of several.
+    for level in &levels {
+        if ctx.local_at(*level).is_some_and(|local| local.tracked)
+            && let Some(ix) = level.to_index(ctx.depth())
+        {
+            let var = ctx.add(Term::Var(ix), origin);
+            crate::tokens::used(ctx, var, loc);
+        }
+    }
     let at_fix = ctx.env().clone();
     let mark = ctx.changes_mark();
     // The tokens around the loop, and how many uses were noted, where the
