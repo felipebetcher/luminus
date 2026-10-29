@@ -1,3 +1,3 @@
-g : function (k: u64, small: Lt(nat(W64, k), 10), cells: 0 Array(u64, nat(W64, add_exact(Unsigned, W64, k, 1, _, Unit).sum))) -> Unit
+g : function (k: u64, small: Lt(nat(W64, k), 10), cells: 0 Array(u64, nat(W64, { _: (sum: Integer(Unsigned, W64), same: Is(Unsigned, W64, Add, sum, k, 1)) = add_exact(Unsigned, W64, k, 1, _, Unit); _.sum; }))) -> Unit
 roles g(k positional, small positional, cells positional)
 g = function (k: u64, small: Lt(nat(W64, k), 10), cells: 0 Array(u64, nat(W64, { _: (sum: Integer(Unsigned, W64), same: Is(Unsigned, W64, Add, sum, k, 1)) = add_exact(Unsigned, W64, k, 1, _, Unit); _.sum; }))) { Unit; }

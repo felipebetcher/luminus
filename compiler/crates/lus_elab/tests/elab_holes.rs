@@ -972,9 +972,18 @@ pub use_it = function (a: Nat, b: Nat, known: Le(b, a)) -> u64 {{
 "
     ));
     assert_eq!(out.holes.len(), 2, "{:?}", out.goals());
-    assert!(!out.holes[0].is_decided(), "{:?}", out.goals());
-    assert!(out.holes[1].is_decided(), "{:?}", out.goals());
-    assert_eq!(out.hypotheses(1), vec!["known: Le(b, a)".to_string()]);
+    // The holes are found by their goals: the order they are listed in is
+    // not the order they stand in.
+    let at = |goal: &str| {
+        out.goals()
+            .iter()
+            .position(|found| found == goal)
+            .unwrap_or_else(|| panic!("no hole of `{goal}` in {:?}", out.goals()))
+    };
+    let (failed, second) = (at("Le(a, b)"), at("Le(b, add(b, a))"));
+    assert!(!out.holes[failed].is_decided(), "{:?}", out.goals());
+    assert!(out.holes[second].is_decided(), "{:?}", out.goals());
+    assert_eq!(out.hypotheses(second), vec!["known: Le(b, a)".to_string()]);
     // One error for the definition, and it is the hole that failed.
     assert_eq!(out.only().code.to_string(), "LUS3001");
 }

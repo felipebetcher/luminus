@@ -47,6 +47,8 @@ extern Splits : function (T: Type) -> 0 Type
 roles Splits(T positional)
 extern Objective : function (P: Type) -> 0 Type
 roles Objective(P positional)
+extern Capturable : function (P: Type) -> 0 Type
+roles Capturable(P positional)
 extern NoMask : function (S: Type) -> 0 Type
 roles NoMask(S positional)
 Nat erased : Type
@@ -336,6 +338,9 @@ roles Array(T positional, n positional)
 Content erased : function (T: Type) -> Type
 roles Content(T positional)
 Content = function (T: Type) { Content(T); }
+init_same erased : function (T: Type, a: T, b: T, same: Eq(Content(T), Init(T, a), Init(T, b))) -> Eq(T, a, b)
+roles init_same(T implicit, a implicit, b implicit, same positional)
+init_same = function (T: Type, a: T, b: T, same: Eq(Content(T), Init(T, a), Init(T, b))) { match same as _ return Eq(T, a, b) { Refl with (_: 0 Eq(Eq(Content(T), Init(T, a), Init(T, b)), same, Refl(Content(T), Init(T, a)))) => Refl(T, a), }; }
 extern array_len : function (T: 1 Type, n: Nat, a: 0 Array(T, n)) -> Eq(Nat, length(Content(T), a), n)
 roles array_len(T implicit, n implicit, a positional)
 ScalarRep erased : function (kind: Scalar) -> Type

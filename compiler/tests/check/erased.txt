@@ -17,6 +17,7 @@ std/prelude.lus
   Bool: erased
   Splits: not erased
   Objective: not erased
+  Capturable: not erased
   NoMask: not erased
   Nat: erased
   add: erased
@@ -117,6 +118,7 @@ std/prelude.lus
   NoSize: erased
   Array: not erased
   Content: erased
+  init_same: erased
   array_len: not erased
   ScalarRep: erased
   Rep: erased
