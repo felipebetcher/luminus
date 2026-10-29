@@ -3,7 +3,7 @@ error[LUS2002]: cannot infer: cannot infer `split`; write `split = ...`
     |
 104 | none: Allocator = .Allocator(   //~ ERROR LUS2002
     |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-    = type: (left: Whole(inst, at, p), right: Whole(inst, at, q))
+    = type: tracked function (inst: ghost.Name, T: Type, at: memory.Ref(T), p: memory.Part, q: memory.Part, alloc: Whole(inst, at, memory.part_sum(p, q))) -> (left: Whole(inst, at, p), right: Whole(inst, at, q))
     = unknown: ?9
     = binder: split
     = write: split = ...

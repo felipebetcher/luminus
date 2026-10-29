@@ -1,4 +1,5 @@
 variant Dec { Yes; No; }
+layout Pair = struct { i64, i8 }
 symbol puts(const ptr) -> int
 string s0 = "a Pair is 16 bytes"
 string s1 = "the size is wrong"
