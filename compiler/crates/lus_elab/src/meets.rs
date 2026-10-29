@@ -798,12 +798,26 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
             lus_syntax::ast::Pat::Name(_) | lus_syntax::ast::Pat::Wildcard
         )
     });
+    let before = found.trace.clone();
     for token in found.leaving.iter_mut() {
         let written = token
             .open
             .iter()
             .all(|open| !open.mixed && open.left.iter().all(|(_, content)| content.is_some()));
-        if token.open.is_empty() || !written {
+        if token.open.is_empty() {
+            continue;
+        }
+        if !written {
+            // A trace a branch left that names what only the branch has is
+            // no content of the type after the `match`: it stays a field,
+            // what the branch did, behind the trace the `match` started
+            // with (`lang.md` 2.6, 4.2).
+            let ty = token.ty.clone();
+            for open in token.open.iter_mut() {
+                if open.trace.is_none() {
+                    open.trace = trace_field(ctx, &ty, open, before.as_ref())?;
+                }
+            }
             continue;
         }
         let Value::Rigid(_, spine) = &token.ty else {
@@ -819,6 +833,20 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
             let Some(first) = args.get(open.arg) else {
                 break;
             };
+            // The trace of a `Host` is a field whatever the scrutinee, what
+            // each branch did, found with its proof: a `match` of the
+            // scrutinee over the traces would hold only where a branch's
+            // trace and the `match` convert under what the branch refines,
+            // which the kernel may not reduce (`lang.md` 2.6, 4.2).
+            let trace = trace_field(ctx, &token.ty, open, before.as_ref())?;
+            if trace.is_some() {
+                contents.push(None);
+                fields.push(Open {
+                    trace,
+                    ..open.clone()
+                });
+                continue;
+            }
             let checkpoint = ctx.checkpoint();
             let init = init_of_each(ctx, open, first)?;
             let made = match (&init, refines) {
@@ -846,7 +874,6 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
                 }
                 (None, false) => Ok(None),
             };
-            let trace = trace_field(ctx, &token.ty, open, found.trace.as_ref())?;
             match made {
                 Ok(Some(content)) => {
                     contents.push(Some(content));
@@ -862,10 +889,7 @@ pub fn contents_by_branch(ctx: &mut Ctx, block: ExprId, found: &mut Found) -> El
                             init: Some((ctor, elem)),
                             ..open.clone()
                         },
-                        None => Open {
-                            trace,
-                            ..open.clone()
-                        },
+                        None => open.clone(),
                     };
                     contents.push(None);
                     fields.push(field);

@@ -1,8 +1,7 @@
-// Branches that write different things leave one Host. Where the scrutinee
-// is a variable, its trace after the `match` is the `match` of the variable
-// over what each branch left, and the end of the body proves the trace
-// `append(did, done)` by the same `match`. Where it is no variable, what
-// each branch did is a field of the branch's value (lang.md 2.6, 4.2).
+// Branches that write different things leave one Host. What each branch
+// did is a field of the branch's value, whatever the scrutinee, and the
+// trace after the `match` is that field behind the trace the `match`
+// started with (lang.md 2.6, 4.2).
 
 (Event, Host, puts) = std.effects;
 
