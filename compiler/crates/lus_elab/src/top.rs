@@ -1067,6 +1067,7 @@ fn failed(run: &mut Elaboration, item: ItemRef, error: &ElabError, loc: lus_diag
         return;
     }
     if let Some(diagnostic) = run.ctx.diagnostic(error, loc) {
+        let diagnostic = crate::machine::explained(&run.ctx, item, diagnostic);
         run.diagnostics.push(diagnostic);
     }
 }

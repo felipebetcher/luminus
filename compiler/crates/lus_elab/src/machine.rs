@@ -321,6 +321,14 @@ fn build_part<'s>(
             plain_of(ctx, key)
         }
         _ => {
+            // A part that failed and left no type is the cause of what the
+            // parts after it, which read it, would say: they are not
+            // checked because of it (`lang.md` section 8).
+            if let Some(failed) = failed_before(ctx, function, part) {
+                return Err(ElabError::NotChecked(
+                    crate::error::NotCheckedBecause::Item(failed),
+                ));
+            }
             // One cause is reported once: the parts after the first that
             // failed are not checked because of it (`lang.md` section 8).
             if ctx.machines().get(&key).is_some_and(|known| known.failed) {
@@ -2777,6 +2785,84 @@ fn plain_item(ctx: &Ctx, function: ExprId) -> Option<crate::items::ItemRef> {
     Some(crate::items::ItemRef {
         module,
         index: u32::try_from(index).ok()?,
+    })
+}
+
+/// An error of a part said as what the source wrote: a result of a class
+/// above `1` is LUS2019 at the result type of the async function, with why
+/// (`lang.md` 2.5, 4.11).
+///
+/// # Called by
+///
+/// `crate::top::failed`.
+pub fn explained(ctx: &Ctx, item: crate::items::ItemRef, diagnostic: Diagnostic) -> Diagnostic {
+    let session = ctx.session();
+    let is_output = session
+        .items(item.module)
+        .get(item.index as usize)
+        .is_some_and(|found| {
+            session
+                .interner
+                .get(found.name.sym)
+                .ends_with(MachinePart::Output.suffix())
+        });
+    if !is_output || diagnostic.code != codes::CLASS_ARGUMENT_DOES_NOT_FIT {
+        return diagnostic;
+    }
+    let class = diagnostic
+        .data
+        .iter()
+        .find(|(key, _)| *key == "class")
+        .map(|(_, class)| class.clone());
+    let mut said = Diagnostic::new(
+        diagnostic.code,
+        diagnostic.loc,
+        "the result of an async function is a value its frame holds, and this type holds no value of the program".to_string(),
+    );
+    if let Some(class) = class {
+        said = said.with_data("class", class);
+    }
+    said.with_data(
+        "why",
+        Data::str("a task's result waits in the result cell of its frame until it is read, and a cell holds a value of class `1` or `*`; a token alone has no bytes to hold"),
+    )
+    .with_data(
+        "fix",
+        Data::str("give the token back beside a value, `-> (value: T, token: P)`, or keep it outside the task and give the task what it needs"),
+    )
+}
+
+/// The first part before `part`, the plain function left out, that failed:
+/// it left no type, or a type with no body. The parts stand in the order of
+/// [`MachinePart::ALL`], and are checked in it.
+fn failed_before(ctx: &Ctx, function: ExprId, part: Part) -> Option<crate::items::ItemRef> {
+    let name = item_name(ctx, function);
+    let before: Vec<String> = match part {
+        Part::Of(part) => MachinePart::ALL
+            .iter()
+            .take_while(|other| **other != part)
+            .map(|other| format!("{name}{}", other.suffix()))
+            .collect(),
+        Part::Record => MachinePart::ALL
+            .iter()
+            .map(|other| format!("{name}{}", other.suffix()))
+            .collect(),
+    };
+    let module = ctx.module();
+    let items = ctx.session().items(module);
+    before.iter().skip(1).find_map(|wanted| {
+        let index = items
+            .iter()
+            .position(|item| ctx.session().interner.get(item.name.sym) == wanted)?;
+        let item = crate::items::ItemRef {
+            module,
+            index: u32::try_from(index).ok()?,
+        };
+        let no_body = ctx
+            .global_of_item(item)
+            .and_then(|global| ctx.cx().signature().global(global))
+            .is_some_and(|decl| decl.body.is_none());
+        (ctx.is_absent(item) || no_body).then_some(item)
     })
 }
 
@@ -6126,7 +6212,10 @@ impl Lowering<'_, '_, '_, '_> {
     /// parameter it names read off them.
     fn output_def(&mut self, names: &PartNames, result: ExprId) -> Elab<ExprId> {
         let args = self.args_binder(names, true);
+        // The result is a value the frame holds, so its type is of class
+        // `1` at most, as `Machine.Output` says (`lang.md` 4.11).
         let sort = self.tree.expr(Expr::Type);
+        let sort = self.tree.marked(Mark::One, sort);
         let mut stmts = Vec::new();
         for param in self.params.clone() {
             let pat = self.tree.pat_name(param);
