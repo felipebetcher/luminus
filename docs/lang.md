@@ -3405,14 +3405,19 @@ name:
   of each of its fields, held at `0` or not, has a former at its head, a
   `type`, a declared type, an array, a function type, a tuple type or a
   sort, whose constructors no variable changes, or names no variable but the
-  fields before it. A field whose type is a type variable, an application of
-  one, or a call stuck on a variable leaves the type stuck: a value of the
-  variable may be a type of no constructor.
+  fields before it. A frame mark type is not among them. A field whose type
+  is a type variable, an application of one, or a call stuck on a variable
+  leaves the type stuck: a value of the variable may be a type of no
+  constructor.
 
 In the first and the third question a value names a variable in every part
 of it, the indices of a `type` among them: a value of the variable may make
 two indices equal, and the unification go on past them. A function, a
 function type and a tuple type name what they were made under.
+
+Each pair of constructors and each field is asked. One whose answer waits
+on a variable leaves the type stuck, even where another pair already needs
+a tag.
 
 `Option(Ref(T))` is one word for every `T`, and `Result(Ref(T), E)` of an
 `E` that is laid out is laid out for every `T`: the result types of their
@@ -10309,7 +10314,10 @@ definition and every tracked function. After that:
 - a type of several constructors of which every one but one has a field of
   a type of no constructor is laid out as that one alone, a record with no
   tag: no value holds a field of a type of no constructor, so the others are
-  never built. `Result(T, Exited)` has the layout of `T` (section 4.2),
+  never built. Only the declared constructors of the head of the field's
+  type are read, never its indices: a type whose indices leave no
+  constructor at an instance is not a type of no constructor here.
+  `Result(T, Exited)` has the layout of `T` (section 4.2),
   `Result(u64, Exited)` is one `u64`, and `Result((host: Host(_)), Exited)` has
   no byte. A value of another constructor is unreachable code, and so is
   the branch of a `match` that takes it;
@@ -11183,7 +11191,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4002 | an erased definition is used at runtime | The definition, and the first thing in it that only works erased. An erased or a tracked function used as a value in a position that runs: it has no address. `x = .Uninit;`: a value of an erased type in a position that runs. |
 | LUS4003 | a runtime match on an erased value | The value, its type and the class it is held at, and the constructors that fit its type. In a function that runs, a value that is erased or held `tracked` is taken apart only where at most one constructor fits (rule 5 of 1.3). |
 | LUS4004 | a lambda or a local function captures a runtime variable | The variable, held at `*`, `1` or `tracked`, and where the lambda mentions it. What a lambda needs of the program goes in as explicit state (section 4.5). It is for a lambda that runs: a lambda where an erased value is expected only mentions the variables of the enclosing scope (section 2.5). |
-| LUS4005 | a read of a cell that is not full | The path, and where it was emptied: "`x` is uninit since line 12, where it was moved". When the content is stuck, what it is stuck on. When the value it holds may have an empty cell in it, the part that is not written out, or the cell that is `.Uninit`, and the type that may hold an array (section 3.1). A record asked whole one of whose fields is `.Uninit`: that field. A step inside a cell that is not known to be full: the content of the cell (section 4.6). |
+| LUS4005 | a read of a cell that is not full | The path, and where it was emptied: "`x` is uninit since line 12, where it was moved". When the content is stuck, what it is stuck on. When the value it holds may have an empty cell in it, the part that is not written out, or the cell that is `.Uninit`, and the type that may hold an array (section 3.1). Where the type holds no array but its layout is stuck, that the layout is not known: `Filled` of it does not compute, and only a fact in scope gives it (sections 2.10, 3.1). A record asked whole one of whose fields is `.Uninit`: that field. A step inside a cell that is not known to be full: the content of the cell (section 4.6). |
 | LUS4006 | a cell that cannot die | The cell and what it holds, at `}`, at `free` or at a write: "`x` holds a `Vec`: it cannot be dropped", "cannot be freed". A write over a full content of class `1` would drop it the same way. |
 | LUS4007 | retired | Was "a write that breaks a later field". A field may be written while the others stand: the whole is checked where it is asked (section 2.10). |
 | LUS4008 | two addresses neither the same nor apart | Where no candidate is proved at the address that is asked: that address, the address of a candidate that is not proved apart from it, and the counterexample of 3.1: "I do not know that `p` is `q`: `p = 16`, `q = 24`". For a content split on two indices, the side that fails, with its counterexample (section 3.1). |
