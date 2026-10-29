@@ -1834,6 +1834,9 @@ struct Heaps {
 }
 
 fn heaps(fx: &mut Fx) -> Heaps {
+    // The instance and the fact the allocator asks are words here: the
+    // checker's memory reads neither.
+    let word = fx.word();
     let b = &mut fx.b;
     let tracked = b.sort_of(SortClass::Tracked);
     let heap_id = b.declare("Heap", tracked);
@@ -1849,11 +1852,13 @@ fn heaps(fx: &mut Fx) -> Heaps {
     // extern checker_heap: function () -> Heap;
     let ty = b.pi(&[], heap);
     let checker_heap = b.declare("checker_heap", ty);
-    // extern alloc: function (T: Type, state: Heap)
+    // extern alloc: function (T: Type, inst: u64, state: Heap, fits: u64)
     //     -> (state: Heap, made: Option((at: Heap, access: Heap, alloc: Heap)));
     let sort = b.sort();
     let t = b.erased("T", sort);
+    let inst = b.erased("inst", word);
     let state = b.tracked("state", heap);
+    let fits = b.binder(Mark::Many, "fits", word);
     let parts = ["at", "access", "alloc"].map(|name| b.tracked(name, heap));
     let made_ty = b.tuple_ty(&parts);
     let option_head = b.type_con(option);
@@ -1861,16 +1866,17 @@ fn heaps(fx: &mut Fx) -> Heaps {
     let given_state = b.tracked("state", heap);
     let made = b.binder(Mark::Many, "made", made_ty);
     let result = b.tuple_ty(&[given_state, made]);
-    let ty = b.pi(&[t, state], result);
+    let ty = b.pi(&[t, inst, state, fits], result);
     let alloc = b.declare("alloc", ty);
-    // extern free: function (T: Type, state: Heap, at: Heap, access: Heap,
-    //     alloc: Heap) -> (state: Heap);
+    // extern free: function (T: Type, inst: u64, state: Heap, at: Heap,
+    //     access: Heap, alloc: Heap) -> (state: Heap);
     let sort = b.sort();
     let t = b.erased("T", sort);
+    let inst = b.erased("inst", word);
     let binders = ["state", "at", "access", "alloc"].map(|name| b.tracked(name, heap));
     let given_state = b.tracked("state", heap);
     let result = b.tuple_ty(&[given_state]);
-    let all = [t, binders[0], binders[1], binders[2], binders[3]];
+    let all = [t, inst, binders[0], binders[1], binders[2], binders[3]];
     let ty = b.pi(&all, result);
     let free = b.declare("free", ty);
     b.signature
@@ -1893,8 +1899,8 @@ fn heaps(fx: &mut Fx) -> Heaps {
     }
 }
 
-/// `{ h = checker_heap(); r = alloc(u64, h); match r.made { none { 0 }
-/// some(value) { free(u64, r.state, value.at, value.access, value.alloc);
+/// `{ h = checker_heap(); r = alloc(u64, 0, h, 0); match r.made { none { 0 }
+/// some(value) { free(u64, 0, r.state, value.at, value.access, value.alloc);
 /// 7 } } }`, with `free` called `frees` times.
 fn allocating(fx: &mut Fx, heaps: &Heaps, frees: usize) -> TermId {
     let word = fx.word();
@@ -1916,7 +1922,7 @@ fn allocating(fx: &mut Fx, heaps: &Heaps, frees: usize) -> TermId {
         let value = b.var(above);
         let alloc_token = b.proj(value, 2, "alloc");
         let head = b.global(heaps.free);
-        let call = b.app(head, &[word, state, at, access, alloc_token]);
+        let call = b.app(head, &[word, zero, state, at, access, alloc_token]);
         let given_state = b.tracked("state", heaps.heap);
         let given = b.tuple_ty(&[given_state]);
         body = b.let_in("freed", given, call, body);
@@ -1932,7 +1938,7 @@ fn allocating(fx: &mut Fx, heaps: &Heaps, frees: usize) -> TermId {
     );
     let h = b.var(0);
     let head = b.global(heaps.alloc);
-    let alloc_call = b.app(head, &[word, h]);
+    let alloc_call = b.app(head, &[word, zero, h, zero]);
     let alloc_ty = b
         .signature
         .global(heaps.alloc)

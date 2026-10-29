@@ -14,6 +14,7 @@ use lus_testkit::memory_files::{self, MemoryFiles};
 const PRELUDE: &str = include_str!("../../../../std/prelude.lus");
 const MACHINE: &str = include_str!("../../../../std/machine.lus");
 const MEMORY: &str = include_str!("../../../../std/memory.lus");
+const GHOST: &str = include_str!("../../../../std/ghost.lus");
 const BYTES: &str = include_str!("../../../../std/bytes.lus");
 
 /// The files of a run, held in memory.
@@ -62,6 +63,7 @@ fn kernel_says(text: &str) -> Vec<(String, Why)> {
         ("lib/prelude.lus", PRELUDE),
         ("lib/machine.lus", MACHINE),
         ("lib/memory.lus", MEMORY),
+        ("lib/ghost.lus", GHOST),
         ("lib/bytes.lus", BYTES),
         ("main.lus", text),
     ]);

@@ -257,7 +257,8 @@ fn the_device_mentioned_outside_the_start_of_main_is_refused() {
 
 /// The `Device` is bound at the start of `main` and of no other function:
 /// a second function of the type of `main` that starts as `main` does
-/// would hold a second `Device` of each register.
+/// would hold a second `Device` of each register. It would hold a second
+/// `Blocking` too, which `main` binds first, and that is what is refused.
 #[test]
 fn the_device_bound_by_a_second_function_of_the_type_of_main_is_refused() {
     let refused = kernel_says(&|store, signature, find| {
@@ -270,7 +271,7 @@ fn the_device_bound_by_a_second_function_of_the_type_of_main_is_refused() {
         };
         rewrite(store, signature, find("second"), body);
     });
-    assert_eq!(refused, vec![("second".to_string(), Why::Device)]);
+    assert_eq!(refused, vec![("second".to_string(), Why::Blocking)]);
 }
 
 /// A `Device` is at the declared value it is the `Device` of: one whose

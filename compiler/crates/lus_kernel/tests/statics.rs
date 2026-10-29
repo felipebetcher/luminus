@@ -20,6 +20,7 @@ use lus_testkit::memory_files::{self, MemoryFiles};
 const PRELUDE: &str = include_str!("../../../../std/prelude.lus");
 const MACHINE: &str = include_str!("../../../../std/machine.lus");
 const MEMORY: &str = include_str!("../../../../std/memory.lus");
+const GHOST: &str = include_str!("../../../../std/ghost.lus");
 const EFFECTS: &str = include_str!("../../../../std/effects.lus");
 
 /// A cell, a function that takes its access and gives it back, three
@@ -111,6 +112,7 @@ fn kernel_says_of(text: &str, said: &[&str], change: Change) -> Vec<(String, Why
         ("lib/prelude.lus", PRELUDE),
         ("lib/machine.lus", MACHINE),
         ("lib/memory.lus", MEMORY),
+        ("lib/ghost.lus", GHOST),
         ("lib/effects.lus", EFFECTS),
         ("main.lus", text),
     ]);
@@ -307,7 +309,8 @@ fn a_call_of_static_in_a_body_is_refused() {
 
 /// The access is bound at the start of `main` and of no other function: a
 /// second function of the type of `main` that starts as `main` does would
-/// hold a second access to the one cell.
+/// hold a second access to the one cell. It would hold a second `Blocking`
+/// too, which `main` binds first, and that is what is refused.
 #[test]
 fn the_access_bound_by_a_second_function_of_the_type_of_main_is_refused() {
     let refused = kernel_says(&|store, signature, find| {
@@ -320,7 +323,7 @@ fn the_access_bound_by_a_second_function_of_the_type_of_main_is_refused() {
         };
         rewrite(store, signature, find("second"), body);
     });
-    assert_eq!(refused, vec![("second".to_string(), Why::Static)]);
+    assert_eq!(refused, vec![("second".to_string(), Why::Blocking)]);
 }
 
 /// A record in a cell, a table that is a constant, and the address of an

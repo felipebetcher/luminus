@@ -125,12 +125,14 @@ impl Op {
             Op::Read => 6,
             Op::MoveOut => 5,
             Op::Write => 4,
-            Op::ReadAt | Op::WriteAt | Op::ResizeArray | Op::MoveArray => 9,
+            Op::ReadAt | Op::WriteAt | Op::MoveArray => 9,
+            Op::ResizeArray => 11,
             Op::MoveOutAt => 8,
-            Op::Index | Op::Free => 5,
-            Op::Slice | Op::FreeArray => 6,
-            Op::Alloc => 2,
-            Op::AllocArray => 3,
+            Op::Index => 5,
+            Op::Slice | Op::Free => 6,
+            Op::FreeArray => 7,
+            Op::Alloc => 4,
+            Op::AllocArray => 5,
         }
     }
 
@@ -1201,8 +1203,8 @@ impl Run<'_, '_> {
             Op::Alloc => self.alloc(id, &args)?,
             Op::AllocArray => self.alloc_array(id, &args)?,
             Op::ResizeArray => self.resize_array(id, &args)?,
-            Op::Free => self.free_cell(id, &args, 2)?,
-            Op::FreeArray => self.free_cell(id, &args, 3)?,
+            Op::Free => self.free_cell(id, &args, 3)?,
+            Op::FreeArray => self.free_cell(id, &args, 4)?,
             Op::MoveArray => self.move_array(id, &args)?,
             _ => return Err(Stop::Core(CoreError::Malformed)),
         };
@@ -1425,7 +1427,7 @@ impl Run<'_, '_> {
     /// `alloc_array(T, count)`.
     fn alloc_array(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
         let elem = self.argument(args, 0)?;
-        let count = self.count_of(id, Self::ready(args, 2)?)?;
+        let count = self.count_of(id, Self::ready(args, 3)?)?;
         self.step()?;
         let at = self.new_array(elem, count)?;
         let state = self.symbol()?.1;
@@ -1454,8 +1456,8 @@ impl Run<'_, '_> {
     /// never fails to: past its bound the run is cut short.
     fn resize_array(&mut self, id: GlobalId, args: &[Slot]) -> Result<Vec<Value>, Stop> {
         let elem = self.argument(args, 0)?;
-        let old = self.allocation(id, &Self::ready(args, 3)?)?;
-        let count = self.count_of(id, Self::ready(args, 5)?)?;
+        let old = self.allocation(id, &Self::ready(args, 4)?)?;
+        let count = self.count_of(id, Self::ready(args, 6)?)?;
         self.step()?;
         // The block was allocated element by element, or written whole.
         let mut items = match self.node(old, &[])?.clone() {

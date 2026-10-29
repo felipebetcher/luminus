@@ -10,16 +10,20 @@ mod elab_lib;
 use lus_diag::text::render_text;
 use lus_elab::{passes, top};
 
-/// The prelude: the numbers, a type with one value and `NoMask`.
+/// The prelude: the numbers, a type with one value, the lists and `NoMask`.
 const PRELUDE: &str = "pub Nat = type { pub Zero, pub Succ(pred: Self) };\n\
      pub Unit = 0 type { pub Unit };\n\
+     pub List = 0 type (T: Type) { pub Nil, pub Cons(head: T, tail: Self(T)) };\n\
      pub extern NoMask: function (S: Type) -> 0 Type;\n";
 
 /// The machine: `u64`.
 const MACHINE: &str = crate::machine!();
 
-/// The `Host`, which `main` takes and gives back.
-const EFFECTS: &str = "pub extern Host: tracked Type;\n";
+/// The `Host`, over what the program did, which `main` takes with nothing
+/// done and gives back.
+const EFFECTS: &str = "(List) = std.prelude;\n\
+     pub Event = 0 type { pub Event };\n\
+     pub extern Host: function (done: List(Event)) -> tracked Type;\n";
 
 /// The threads, the masks and `create`, as the library declares them, and
 /// `lower`, which does to a `Mask` what `open` does. The content of `create`
@@ -272,7 +276,7 @@ const WORK: &str = "work = tracked function (bound: Bound, mask: Mask(first, bou
 fn main_passes_its_mask_on_and_leaves_it() {
     accepted(&format!(
         "{WORK}\
-         main = function (host: Host) -> (host) {{\n\
+         main = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   work();\n\
          }};\n"
     ));
@@ -280,14 +284,14 @@ fn main_passes_its_mask_on_and_leaves_it() {
 
 #[test]
 fn main_leaves_its_mask() {
-    accepted("main = function (host: Host) -> (host) {\n};\n");
+    accepted("main = function (host: Host(.Nil)) -> (host: Host(_)) {\n};\n");
 }
 
 #[test]
 fn main_does_not_leave_a_mask_below_the_top() {
     // An invariant is open where the `Mask` is below `.Top`: it is closed
     // before `main` ends.
-    let (codes, shown) = run("main = function (host: Host) -> (host) {\n\
+    let (codes, shown) = run("main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   lower();\n\
          };\n");
     assert_eq!(codes, vec!["LUS4001".to_string()], "{shown}");
@@ -296,7 +300,7 @@ fn main_does_not_leave_a_mask_below_the_top() {
 #[test]
 fn main_lowers_its_mask_once() {
     // A thread holds one `Mask`: once lowered, no `Mask` at `.Top` is left.
-    let (codes, shown) = run("main = function (host: Host) -> (host) {\n\
+    let (codes, shown) = run("main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   lower();\n\
          \x20   lower();\n\
          };\n");
@@ -308,7 +312,7 @@ fn main_lowers_its_mask_once() {
 fn a_function_that_is_not_main_has_no_mask() {
     let (codes, shown) = run(&format!(
         "{WORK}\
-         other = function (host: Host) -> (host) {{\n\
+         other = function (host: Host(.Nil)) -> (host: Host(_)) {{\n\
          \x20   work();\n\
          }};\n"
     ));
@@ -320,7 +324,7 @@ fn a_function_that_is_not_main_has_no_mask() {
 fn a_function_that_is_not_main_does_not_leave_a_mask() {
     refused(
         "LUS4001",
-        "other = function (host: Host, root: Mask(first, .Top)) -> (host) {\n};\n",
+        "other = function (host: Host(.Nil), root: Mask(first, .Top)) -> (host: Host(_)) {\n};\n",
     );
 }
 
@@ -328,7 +332,7 @@ fn a_function_that_is_not_main_does_not_leave_a_mask() {
 fn a_lambda_of_main_does_not_leave_a_mask() {
     refused(
         "LUS4001",
-        "main = function (host: Host) -> (host) {\n\
+        "main = function (host: Host(.Nil)) -> (host: Host(_)) {\n\
          \x20   drop = tracked function (root: Mask(first, .Top)) {\n\
          \x20   };\n\
          };\n",

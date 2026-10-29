@@ -9,6 +9,7 @@
 use lus_core::class::Class4;
 use lus_core::error::CoreError;
 use lus_core::ids::{GlobalId, LevelId, Mark, Name, Origin, TelescopeId, TermId};
+use lus_core::library::Known;
 use lus_core::signature::{GlobalDecl, GlobalKind};
 use lus_core::term::{Binder, LetData, PiClass, Role, SortClass, Term, Unfold, Written};
 use lus_core::value::{Env, Value};
@@ -222,7 +223,10 @@ pub fn infer_function_of_class(
     // A parameter whose address the body takes is a cell from the start of
     // the body (`lang.md` 2.10).
     let nodes = [lus_syntax::ast::NodeId::Expr(body)];
-    let is_main = self_as == SelfAs::Definition && signature.runs && defines_main(ctx);
+    let is_main = self_as == SelfAs::Definition
+        && signature.runs
+        && defines_main(ctx)
+        && takes_host_at_start(ctx, &signature.locals)?;
     let (root, blocking) = match is_main {
         true => {
             let builtins = ctx.cx().signature().builtins();
@@ -272,6 +276,43 @@ pub fn infer_function_of_class(
 fn defines_main(ctx: &Ctx) -> bool {
     ctx.definition()
         .is_some_and(|definition| ctx.text(definition.sym) == "main")
+}
+
+/// Whether the binders of a function are the one `Host(.Nil)` that `main`
+/// takes (`lang.md` 4.2). A function named `main` of another type holds no
+/// token from its first statement.
+///
+/// # Cost
+///
+/// One force of the type of the one binder and of its index.
+///
+/// # Mirrors
+///
+/// `lus_kernel::held::start_of_main`, which reads the tokens at the start of
+/// `main` only where it takes `Host(.Nil)` and nothing else.
+///
+/// # Called by
+///
+/// [`infer_function_of_class`].
+fn takes_host_at_start(ctx: &Ctx, locals: &[SignatureLocal]) -> Elab<bool> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(host), Some(nil)) = (
+        builtins.global(Known::EffectsHost),
+        builtins.ctor(Known::PreludeListCtorNil),
+    ) else {
+        return Ok(false);
+    };
+    let [only] = locals else {
+        return Ok(false);
+    };
+    let ty = ctx.force(&only.ty)?;
+    let Some((global, [done])) = ty.call() else {
+        return Ok(false);
+    };
+    if global != host {
+        return Ok(false);
+    }
+    Ok(matches!(ctx.force(done)?, Value::Ctor(ctor, _) if ctor == nil))
 }
 
 /// The body of `main`, with a token of the first thread in scope from its

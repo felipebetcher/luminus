@@ -336,6 +336,7 @@ fn the_cell_of_a_local_is_refused_while_an_atomic_invariant_is_open() {
 /// size.
 const THREADS: &str = "\
 (Thread, join) = std.threads;
+(Blocking) = std.effects;
 (size) = std.memory;
 
 Pair = 1 type { pub Pair(thread: Thread(u64), count: u64) };
@@ -345,14 +346,14 @@ hold = function (thread: Thread(u64), count: u64) -> Pair {
     .Pair(thread = kept, count)
 };
 
-parked = function (thread: Thread(u64)) -> u64 {
+parked = function (thread: Thread(u64), may: Blocking) -> (may, result: u64) {
     slot: Thread(u64) = thread;
     spot = slot.ref;
-    got = join(thread = slot);
-    got
+    (result = got) = join(thread = slot);
+    (result = got)
 };
 
-ends = function (pair: Pair) -> u64 {
+ends = function (pair: Pair, may: Blocking) -> (may, result: u64) {
     .Pair(thread = made, count = n) = pair;
     join(thread = made)
 };
