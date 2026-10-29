@@ -235,6 +235,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **Two lambdas are the same when their binders are, and then their bodies.** The binders are the type. What changes what runs is compared; names, defaults and roles are how a call is written. Rejected: bodies only, which equates two functions of different types.
 
+**Two `match`es that do not reduce are the same when they wait on the same value and read the same of their scope.** A call stuck on an unknown is one value by computation whatever it was given that no branch reads: a branch that reads `state.book` cannot tell a `state` built anew around the same `book` from the old one. A proof of an action that rebuilds a record around one field needs that equation, and it holds in a model where every such call is computed. Rejected: comparing every captured value whole, which refused it; comparing only the variables the branches name, but whole, which refused it for the field the branches never read; and comparing the branches under fresh variables, which does not end, since a recursive branch unfolds the same stuck call again (`vec.lus`).
+
 **A token given by name is checked in its place, and cast as a found one is.** The search casts a token along a proof that two addresses are the same, and "the search writes what the program could write", so the token the program names has to take the same cast. Checked first, the token would fix the address from its own type, and an address the call writes after it would be refused as another one, though proved the same. Rejected: a rule of its own in the unifier for addresses, a second way to say what 3.4 says.
 
 ### 2.4 Inductive types

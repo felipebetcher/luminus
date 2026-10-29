@@ -1257,6 +1257,15 @@ the type. Names, defaults and whether an entry is named or positional are
 not compared. A lambda and a value that is not one are compared applied to
 the same fresh variables.
 
+Two `match`es of one term that do not reduce are the same when they wait on
+the same value and what their motive and branches read of their scope is
+the same. A variable they read whole is compared whole; one they read only
+through fields is compared at those fields; one they do not name is not
+compared. With `held_of(state: Pieces)` a `match` on `state.book`,
+`held_of(rest)` and `held_of(.Pieces(variable_join(.Free, rest.book), n))`
+are the same while `rest.book` is unknown: the branches read `state.book`
+only, and it is `rest.book` in both.
+
 **Constructors.** A constructor is written `.name` and takes its type from
 where it stands: the expected type in an expression, the matched type in a
 pattern. The type is the former exactly, with no look-through: `.None`

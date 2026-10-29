@@ -1,0 +1,4 @@
+hole compiler/tests/holes/ok/a_stuck_match_reads_only_the_field_its_branches_take/main.lus:27:5
+  goal Eq(length(held_of(rest)), length(held_of(Pieces(ghost.variable_join(Free, rest.book), n))))
+  hypothesis held: Eq(held_of(rest), held_of(Pieces(ghost.variable_join(Free, rest.book), n)))
+  decided
