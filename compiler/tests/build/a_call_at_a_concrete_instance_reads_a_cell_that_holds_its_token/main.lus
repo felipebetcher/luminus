@@ -1,0 +1,41 @@
+// A field of a type is the token of a record at the instance the type is
+// given, `gate: K.Gate(nat(n))`. A function over the cell at the concrete
+// instance `kit`, and a generic one called with `K = kit` written, both read
+// the cell of a local of that type and give its access back (lang.md 1.3,
+// rule 2; section 5).
+
+(Host, puts) = std.effects;
+(Ref, Access) = std.memory;
+
+Kit = * type { Kit(Gate: function (n: Nat) -> tracked Type) };
+
+Open = tracked type (n: Nat) { Open };
+
+kit: Kit = .Kit(Gate = Open);
+
+Held = type (items: Nat, K: Kit = kit) { Held(n: u64, m: u64, gate: K.Gate(nat(n))) };
+
+at_kit = function (at: Ref(Held(K = kit)), held: 0 Held(K = kit), read: Access(at, held))
+    -> (m: u64, read) {
+    (m = at.m)
+};
+
+generic = function (K: 0 Kit, at: Ref(Held(K = K)), held: 0 Held(K = K), read: Access(at, held))
+    -> (n: u64, read) {
+    (n = at.n)
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    box: Held(3) = .Held(n = 3, m = 9, gate = .Open);
+    (m) = at_kit(at = box.ref);
+    (n) = generic(at = box.ref, K = kit);
+    .Held(gate = .Open) = box;
+    match m == 9 {
+        .Yes { puts(text = "read 9"); }
+        .No { puts(text = "wrong"); }
+    };
+    match n == 3 {
+        .Yes { puts(text = "read 3"); }
+        .No { puts(text = "wrong"); }
+    };
+};

@@ -1,0 +1,28 @@
+layout Held = struct { i64, i64 }
+layout tuple = struct { Held }
+symbol puts(const ptr) -> int
+string s0 = "viewed"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 3
+    v1 = const 9
+    v2 = slot tuple
+    v3 = fieldaddr v2, tuple, 0
+    v4 = fieldaddr v3, Held, 0
+    store v4, v0
+    v5 = fieldaddr v2, tuple, 0
+    v6 = fieldaddr v5, Held, 1
+    store v6, v1
+    v7 = fieldaddr v2, tuple, 0
+    v8 = fieldaddr v7, Held, 0
+    v9 = load v8 : i64
+    v10 = fieldaddr v2, tuple, 0
+    v11 = fieldaddr v10, Held, 1
+    v12 = load v11 : i64
+    v13 = string s0
+    v14 = callsymbol puts(v13)
+    return
+}
+
+main = main_dmain

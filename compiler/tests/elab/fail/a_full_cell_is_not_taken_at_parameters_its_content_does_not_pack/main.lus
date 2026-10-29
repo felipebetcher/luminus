@@ -1,0 +1,30 @@
+// The cell of `box` leaves `K` out and its content packs `kit`. A full cell
+// is taken at its full type only at the parameters its content packs
+// (lang.md 2.10), so it is not given where `Held(other)` is asked.
+
+(Host, puts) = std.effects;
+(Ref, Access) = std.memory;
+
+Kit = * type { Kit(Gate: tracked Type) };
+
+Open = tracked type { Open };
+
+Shut = tracked type { Shut };
+
+kit: Kit = .Kit(Gate = Open);
+
+other: Kit = .Kit(Gate = Shut);
+
+Held = type (K: Kit) { Held(n: u64, m: u64, gate: K.Gate) };
+
+at_other = function (at: Ref(Held(other)), held: 0 Held(other), read: Access(at, held))
+    -> (m: u64, read) {
+    (m = at.m)
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    box: Held(kit) = .Held(n = 3, m = 9, gate = .Open);
+    (m) = at_other(at = box.ref);   //~ ERROR LUS2001
+    .Held(gate = .Open) = box;
+    puts(text = "wrong");
+};

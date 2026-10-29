@@ -1,0 +1,22 @@
+// The cell of `box` leaves `K` out, since the layout of `Held` does not read
+// it (lang.md 2.10), and its address is viewed at `Held(kit)`, the
+// parameters its content packs. Both read the layout of the cell, which a
+// field `gate: K.Gate` of a `tracked Type` does not change (section 5).
+
+(Host, puts) = std.effects;
+(Ref) = std.memory;
+
+Kit = * type { Kit(Gate: tracked Type) };
+
+Open = tracked type { Open };
+
+kit: Kit = .Kit(Gate = Open);
+
+Held = type (K: Kit) { Held(n: u64, m: u64, gate: K.Gate) };
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    box: Held(kit) = .Held(n = 3, m = 9, gate = .Open);
+    at: Ref(Held(kit)) = box.ref;
+    .Held(gate = .Open) = box;
+    puts(text = "viewed");
+};

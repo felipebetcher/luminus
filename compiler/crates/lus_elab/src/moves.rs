@@ -99,9 +99,9 @@ pub const THAW: &str = "thaw";
 /// `freeze` of `memory.lus`.
 pub const FREEZE: &str = "freeze";
 
-/// What a message calls the move that takes an empty cell of a some-type
-/// at its full type, or back.
-pub const EMPTY: &str = "the empty cell at another type";
+/// What a message calls the move that takes a cell of a some-type at its
+/// full type, or back.
+pub const EMPTY: &str = "the cell at another type";
 
 /// A token in scope, by its path.
 #[derive(Clone)]
@@ -265,10 +265,11 @@ pub enum Kind {
         /// The access to the cell.
         token: Token,
     },
-    /// An empty cell of a some-type is taken as an empty cell of its full
-    /// type at `params`, or back (`lang.md` 2.10).
+    /// A cell of a some-type is taken as a cell of its full type at
+    /// `params`, or back: an empty one at any values, a full one at the
+    /// values its content packs (`lang.md` 2.10).
     Empty {
-        /// The access to the cell, whose content is `.Uninit`.
+        /// The access to the cell.
         token: Token,
         /// The some-type.
         some: Value,
@@ -449,7 +450,13 @@ impl Move {
     /// whose terms the undo of the statement keeps: a scrutinee that is no
     /// local, which a split by case binds (`lang.md` 4.6).
     fn stands_on_terms(&self) -> bool {
-        matches!(&self.kind, Kind::Case { plan } if plan.stands_on_terms())
+        match &self.kind {
+            Kind::Case { plan } => plan.stands_on_terms(),
+            // The some-type may be read off the request, which stands in
+            // the statement undone.
+            Kind::Empty { .. } => true,
+            _ => false,
+        }
     }
 
     /// The tokens the move names.
@@ -1367,12 +1374,13 @@ fn piece(
         return Ok(Part::Found(path, path));
     };
     let held = crate::ctx::Ctx::force(ctx, has)?;
-    // An empty cell held at the other of its two types is taken at the one
-    // the mend asks first (`lang.md` 2.10).
+    // A cell held at the other of its two types is taken at the one the
+    // mend asks first: an empty one at any values, a full one at the values
+    // its content packs (`lang.md` 2.10).
     if let Some(held_cell) = args.first()
-        && is_uninit(ctx, &held)?
         && !crate::call::converts_as_is(ctx, held_cell, cell)?
-        && let Some((some, params)) = crate::memory::empty_between(ctx, held_cell, cell, origin)?
+        && let Some((some, params)) =
+            crate::memory::taken_between(ctx, held_cell, &held, cell, origin)?
     {
         return Ok(Part::Before(First::Empty(Token::of(&token), some, params)));
     }
@@ -5674,8 +5682,8 @@ fn array_cells_below_whole(ctx: &mut Ctx, made: &Move, place: &str, part: &Value
 /// first that the address of the cell is aligned for its type, and
 /// `aligned_bytes` states the same of the address of its bytes, so the
 /// way back finds its `Aligned` (`lang.md` 4.6).
-/// `Empty(access, some, params)` in front of `body`: the empty cell taken
-/// at the other of its two types (`lang.md` 2.10). The new access is bound
+/// `Empty(access, some, params)` in front of `body`: the cell taken at the
+/// other of its two types (`lang.md` 2.10). The new access is bound
 /// under the name of the one it takes.
 fn empty(
     ctx: &mut Ctx,

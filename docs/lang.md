@@ -2949,13 +2949,29 @@ checker does both, where a field or the whole is asked (section 4.6):
   asked of the address of an empty cell of `S`, the cell is taken at `F(p)`
   first and the address is viewed at it, by the access at `F(p)`; where an
   access at `S` is asked of a cell held empty at `F(p)`, or a mend asks a
-  field empty at `S`, it is taken back. A cell that is not empty, or whose
-  access was cut, is not taken: its fields hold values of one type. So a task
+  field empty at `S`, it is taken back. A cell whose access was cut is not
+  taken, and a full cell only as the next item says: its fields hold values
+  of one type. So a task
   is started in an empty slot at its first state, its fields stay at that
   type while it runs, and the slot is taken back at the some-type once they
   are emptied. After that, a read through an address viewed before finds an
   empty cell, and a write through it takes the empty cell at the type the
   view states.
+- A full cell of a some-type is a full cell of its full type at the
+  parameters its content packs, and back: `Access(S, at, .Init(packed))`,
+  where `packed` holds `p` and then `value`, is taken as `Access(F(p), at,
+  .Init(value))`, at the same part, and the second as the first with
+  `packed` the tuple of `p` and `value`. It is a move of the checker, built
+  in, and nothing runs: `value` has the type `F(p)` already, and the layout
+  is the same at every `p`. Where an access at `F(p)` is asked of a full
+  cell of `S` whose content packs `p`, the cell is taken at `F(p)`; where an
+  access at `S` is asked of a cell held full at `F(p)`, it is taken back. A
+  full cell is not taken at other parameters than the ones its content
+  packs. So with `Held = type (K: Kit) { Held(n: u64, gate: K.Gate) }` and
+  `Gate: tracked Type`, whose layout does not read `K`, the cell of a local
+  `box: Held(kit)` is of `Held` (above); `box` is given with its access to
+  a function over `Ref(Held(kit))`, and the access is taken back at `Held`
+  where `box` is read or its cell ends.
 - In a type, where it stands erased, the address of a cell of a some-type,
   and of a field of it whose type names its erased fields, is an address of
   the full type at any values that the type it stands in names: the type of
@@ -5167,7 +5183,11 @@ what it reads and nothing else of the scope.
   `Splits(F(k))` for every `k`. It is read at the instance that matching its
   result against the part of the type that is asked finds, with its
   parameters as the unknowns, and it holds there when that instance
-  converts to the part.
+  converts to the part. Every part of the type is asked, the type itself
+  first: a fact that holds at a part decides that part before the rules
+  look at it. So `kept: Objective(Vec(T = u64))` decides
+  `Objective(Vec(T = u64))`, and that type where it stands inside another,
+  without reading the fields of `Vec`.
 - **The evidence** is a certificate of 3.1, one of the readings of a type
   named above, or a term: a proof written with the lemmas of the library
   over the goal's own terms, and computation where the data is closed.
@@ -6782,11 +6802,11 @@ class `*`, and its `.Yes` holds a fact of one thread.
 - on a type variable of any sort, `T: * Type` included, on an application of
   a variable or of a projection, `algebra.Valid(value)`, and on a call of a
   definition that does not reduce, `Objective(P)` is not decided by looking.
-  A hole of that type then reads the facts `Objective` in scope, the erased
-  variables and fields of that type: each says it of one type, and the hole asks them for
-  what it does not decide, at any depth of `P`. So a generic declaration takes
-  the fact as a parameter, `objective: Objective(P)`, and a call decides it at
-  its `P`.
+  A hole of that type reads the facts `Objective` in scope, the erased
+  variables and fields of that type: each says it of one type, and the hole
+  asks them at every part of `P`, `P` itself included, before it looks at
+  that part (section 3). So a generic declaration takes the fact as a
+  parameter, `objective: Objective(P)`, and a call decides it at its `P`.
 
 A type that is not objective is made so under a stamp: `At(Q, v)` is `Q` as a
 thread that has seen `v` holds it (section 4.10). When the hole fails, the

@@ -280,10 +280,11 @@ impl<'f> Walk<'f> {
     /// parameter is apart, by [`crate::conv::conv`]: at
     /// most `MAX_OPEN` (64) open at once, else [`Why::Limit`]. A walk reads at
     /// most `MAX_READS` (65 536) types in all, else [`Why::Limit`], so a former
-    /// that grows its parameters at each step costs up to that many reads. A
-    /// part that the rules do not decide asks each fact in `known`, and each
-    /// fact that is a function type is opened and matched against the part by
-    /// `says`, with a [`crate::conv::conv`] for each fit. Every judgment but
+    /// that grows its parameters at each step costs up to that many reads.
+    /// Under `Objective`, `NoMask` and `Splits` each part asks each fact in
+    /// `known` before the rules, and each fact that is a function type is
+    /// opened and matched against the part by `says`, with a
+    /// [`crate::conv::conv`] for each fit. Every judgment but
     /// `Depth` stops at the first part that is not clear.
     ///
     /// # Mirrors
@@ -328,6 +329,11 @@ impl<'f> Walk<'f> {
                 Class4::Zero | Class4::Tracked | Class4::Absent
             )
         {
+            return Ok(true);
+        }
+        // A fact in scope decides any part it holds at, the whole type
+        // included, before the rules look at it (`lang.md` 3).
+        if self.said_here(kernel, cx, ty, &normal)? {
             return Ok(true);
         }
         // A `match` that does not reduce is clear when each of its branches
@@ -776,11 +782,12 @@ impl<'f> Walk<'f> {
         }
     }
 
-    /// What the rules do not decide: a variable, an application of one, a
-    /// call that does not reduce. `ty` is the type as it stands and
-    /// `normal` its weak head normal form.
-    fn open<S: Terms>(
-        &mut self,
+    /// True when a fact in scope says the judgment of `ty`, whose weak head
+    /// normal form is `normal`: `J(ty)`, or a function type that ends in `J`
+    /// at an instance that is `ty`. Only `Objective`, `NoMask` and `Splits`
+    /// read facts so.
+    fn said_here<S: Terms>(
+        &self,
         kernel: &mut Kernel<'_, S>,
         cx: &Context,
         ty: &Value,
@@ -791,27 +798,47 @@ impl<'f> Walk<'f> {
             // Held at `0`, a fact `Capturable` says it too (2.5).
             Judgment::Objective(known, Held::AtZero) => (known, objective::captured_of),
             Judgment::NoMask(known) => (known, no_mask_of),
+            Judgment::Splits(known) => (known, forms::splits_of),
+            _ => return Ok(false),
+        };
+        for fact in known {
+            if says(kernel, cx, fact, said, &[ty, normal])? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    /// What the rules do not decide: a variable, an application of one, a
+    /// call that does not reduce. `ty` is the type as it stands and
+    /// `normal` its weak head normal form. The facts in scope were asked
+    /// of it already, by [`Walk::said_here`].
+    fn open<S: Terms>(
+        &mut self,
+        kernel: &mut Kernel<'_, S>,
+        cx: &Context,
+        ty: &Value,
+        normal: &Value,
+    ) -> Result<bool, Refusal> {
+        match self.judgment {
+            Judgment::Objective(..) | Judgment::NoMask(_) => Ok(false),
             // What the walk does not read is not read for a field: a type
             // variable there is checked where the type is applied (4.8).
-            Judgment::Stored => return Ok(true),
+            Judgment::Stored => Ok(true),
             // A type variable `T: * Type` or `T: 0 Type` holds no token. The
             // token of an allocator has a part, as an `Alloc` has (3.7, 4.7).
-            Judgment::Splits(known) => {
+            Judgment::Splits(_) => {
                 if forms::allocator_token(kernel, cx, normal)?.is_some() {
                     return Ok(true);
                 }
-                if matches!(normal.kind(), ValueKind::Var(..))
+                Ok(matches!(normal.kind(), ValueKind::Var(..))
                     && matches!(
                         class::class_of(kernel, cx, normal)?,
                         Class4::Many | Class4::Zero
-                    )
-                {
-                    return Ok(true);
-                }
-                (known, forms::splits_of)
+                    ))
             }
             // A type variable holds no code address.
-            Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => return Ok(true),
+            Judgment::NoCode | Judgment::NoAction | Judgment::NoChoice => Ok(true),
             // Nothing computes it. A fact that bounds its depth by
             // `depth(Q)` makes it the walk of `Q` here. With no such fact
             // its depth is an atom of 3.1, and so it is where the bound of
@@ -826,17 +853,9 @@ impl<'f> Walk<'f> {
                     }
                 }
                 self.atom(kernel, cx, normal);
-                return Ok(true);
-            }
-        };
-        // A fact in scope says it of that very type, or of a family of
-        // types at the instance that is this one.
-        for fact in known {
-            if says(kernel, cx, fact, said, &[ty, normal])? {
-                return Ok(true);
+                Ok(true)
             }
         }
-        Ok(false)
     }
 }
 
