@@ -477,7 +477,11 @@ position that runs or is tracked is reported at the mention (LUS4002).
    The name of a definition given as a field of a constructor or a tuple is
    held there and runs nothing, as in an instance of a trait (below). A
    call under `const` is not in the body: the checker runs it, and the body
-   holds its value form (section 2.15). A
+   holds its value form (section 2.15). Nor is the body of a function the
+   checker runs: such a function is an action by its type only, and a call
+   of it stands for the value form it gives. In a type it is a term, and
+   computes there as any term does: the machine of an async function at its
+   keys, `Future(ident(T = T), (x))`, is one (section 2.5). A
    binder or a result of a type that is not known to be used once makes no
    action: `absurd` and `cast` of the prelude, which give a bare `T` and a
    `Family(to)`, stand in a type. The checker works this out, as it works
@@ -4770,6 +4774,14 @@ index is a number the checker knows, inside the array, as `index` owes
 (section 2.10). The address is then `at_cell(table.ref, 3)`
 itself: no call of `index` is made, nothing is bound and nothing runs. Two
 mentions of one such address are one address by computation.
+
+A lambda is code. Two lambdas made from one lambda of the source are one
+value when what they captured is one; their bodies are not run to compare
+them, since a call in a body that is no term gives a new value at each run
+(section 1.3). So a call of a function the checker runs, at value forms,
+whose value holds a lambda whose body runs an action, is its own value
+form: it stands for what it computes, and is read as that. The machine of
+an async function at its keys, `ident(T = u64)`, is one (section 2.5).
 
 A term is **closed** when it mentions no variable of the program: a parameter,
 a loop state, or a name bound by a binding or a pattern, held at `1` or `*`. A

@@ -1,0 +1,35 @@
+// The class of a type is computed after substitution (rule 2 of lang.md 1.3).
+// A field whose type is a parameter applied, `D.Running(at)`, has the class of
+// what the parameter gives at each instance, not the class its declaration
+// allows: `Box(cop, 0)` holds a `u64` and fits `1 Type`, and `Box(lin, 0)`
+// holds a token and does not.
+
+(Event, Host, Exited, exit) = std.effects;
+(Heap) = std.memory;
+memory = std.memory;
+
+Mark = tracked type (at: u64) { Mark };
+Drv = * type { Drv(Running: function (at: u64) -> Type) };
+Box = type (D: Drv, at: u64) { Box(r: D.Running(at)) };
+
+Word = function (at: u64) -> * Type { u64 };
+cop: Drv = .Drv(Running = Word);
+lin: Drv = .Drv(Running = Mark);
+
+a_value = function (heap: Heap, done: List(Event), host: Host(done))
+    -> Result((heap: Heap, host: Host(append(_, done))), Exited) {
+    .Some(value = (at = cell)) = memory.alloc(T = Box(cop, 0)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    memory.free(at = cell);
+    .Ok(value = { })
+};
+
+a_token = function (heap: Heap, done: List(Event), host: Host(done))
+    -> Result((heap: Heap, host: Host(append(_, done))), Exited) {
+    .Some(value = (at = cell)) = memory.alloc(T = Box(lin, 0)).made else {   //~ ERROR LUS2019
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    memory.free(at = cell);
+    .Ok(value = { })
+};

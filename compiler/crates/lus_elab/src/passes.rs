@@ -529,6 +529,22 @@ fn reported(run: &mut Elaboration, found: Vec<Found>) -> Vec<Diagnostic> {
             }
         }
     }
+    // The parts of an async function are made from its plain function, so
+    // an error of the plain function is the cause of the same error in a
+    // part: the cause is said once (`lang.md` section 8).
+    let plains: Vec<ItemRef> = kept
+        .iter()
+        .filter_map(|one| one.item)
+        .filter(|item| crate::machine::is_plain(run.ctx(), *item))
+        .collect();
+    kept.retain(|one| {
+        !one.item.is_some_and(|item| {
+            !plains.contains(&item)
+                && plains
+                    .iter()
+                    .any(|plain| crate::machine::same_machine(run.ctx(), item, *plain))
+        })
+    });
     let mut diags: Vec<Diagnostic> = kept
         .into_iter()
         .map(|one| match one.what {
@@ -617,7 +633,13 @@ fn furthest(ctx: &Ctx, term: TermId, at: Loc) -> u32 {
 fn diagnostic(ctx: &mut Ctx, error: &CheckError, loc: Loc) -> Diagnostic {
     let mut made = Diagnostic::new(code_of(error.code), loc, message(ctx, error));
     let names = names_around(ctx, error);
+    // A future used no time is a call of an async function that ran
+    // nothing: the error says what to do with it (`lang.md` 2.5).
+    let future = error.data.iter().any(|(key, _)| *key == "future");
     for (key, datum) in &error.data {
+        if *key == "future" {
+            continue;
+        }
         let text = match (key, datum) {
             (&"call" | &"occurrence", Datum::Term(term)) => {
                 as_written(ctx, *term).unwrap_or_else(|| shown(ctx, datum, &names))
@@ -636,6 +658,16 @@ fn diagnostic(ctx: &mut Ctx, error: &CheckError, loc: Loc) -> Diagnostic {
     }
     for note in &error.notes {
         made = made.with_note(loc, (*note).to_string());
+    }
+    if future {
+        made = made
+            .with_data(
+                "why",
+                Data::str(
+                    "calling an async function runs nothing; the work starts where the future is awaited or given to a driver",
+                ),
+            )
+            .with_data("fix", Data::str("`x = fut.await;`, or `driver.spawn(fut, ...)`"));
     }
     made
 }
@@ -810,6 +842,9 @@ fn message(ctx: &Ctx, error: &CheckError) -> String {
         .data
         .iter()
         .any(|(key, datum)| *key == "mark" && matches!(datum, Datum::Mark(Mark::Tracked)));
+    if error.data.iter().any(|(key, _)| *key == "future") {
+        return format!("`{path}` is a future that was never awaited or spawned");
+    }
     match (value("count"), value("mark")) {
         (Some(count), Some(_)) if nameless => format!(
             "`{path}` is a token that has no name, and it is used {count}: a token is used once, by a call that finds it or in the result of the function"

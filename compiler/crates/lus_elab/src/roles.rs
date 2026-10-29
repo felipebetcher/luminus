@@ -499,6 +499,10 @@ fn formula_at(
                 formula_at(ctx, inner, args, types, next)?
             }
         }
+        // A field whose type waits on a parameter is read at the arguments.
+        ClassFormula::Field { ctor, place } => {
+            lus_core::class::field_class(ctx.cx(), Locals::Types(types), *ctor, *place, args)?
+        }
     })
 }
 

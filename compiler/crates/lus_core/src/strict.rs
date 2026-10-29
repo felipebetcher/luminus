@@ -236,6 +236,49 @@ pub fn write_back(cx: &mut Cx, depth: Lvl, value: &Value) -> Result<TermId, Stop
     Ok(quote(cx, depth, value, QuoteMode::Folded)?)
 }
 
+/// Whether a value form holds a lambda whose body runs an action, itself
+/// or in a field of a constructor or a tuple. Such a body is code that is
+/// not run to write it back: run again, a binding of a call that is no term
+/// is read through, and two runs of one such call are two values (`lang.md`
+/// 1.3, 2.15).
+///
+/// # Cost
+///
+/// One walk of the parts of the value, and one
+/// [`crate::check::action::runs_an_action`] of the body of each lambda.
+///
+/// # Called by
+///
+/// `lus_elab::constant::form_of`.
+pub fn holds_acting_lambda(cx: &Cx, value: &Value, rec: u32) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    let next = rec.saturating_add(1);
+    match value {
+        Value::Lam(closure) => {
+            let count = cx.store().telescope_len(closure.telescope);
+            let level = closure.env.level();
+            let fresh = (0..count).map(|step| Value::var(Lvl(level.0.saturating_add(step))));
+            let env = closure.env.extend(fresh);
+            let acts = |id: GlobalId| cx.signature().is_action(id);
+            Ok(
+                crate::check::action::runs_an_action(cx, &env, &acts, closure.body, next)?
+                    .is_some(),
+            )
+        }
+        Value::Ctor(_, parts) | Value::Tuple(_, parts) => {
+            for part in parts.iter() {
+                if holds_acting_lambda(cx, part, next)? {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        _ => Ok(false),
+    }
+}
+
 /// Runs `term` strictly in the scope and writes its value form back as a
 /// term under the binders of the scope (`lang.md` 2.15).
 ///

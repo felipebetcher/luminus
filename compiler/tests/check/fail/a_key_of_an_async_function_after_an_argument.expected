@@ -1,0 +1,8 @@
+error[LUS2018]: a prefix that does not fit, says nothing, or stands inside a larger type: the key `T` of an async function stands after a parameter that is not one
+  --> compiler/tests/check/fail/a_key_of_an_async_function_after_an_argument/main.lus:13:35
+   |
+13 | late = async function (x: u64, T: * Type) -> u64 {   //~ ERROR LUS2018
+   |                                   ^^^^^^
+   = why: the keys of an async function are parameters of its machine, and the other parameters are its arguments, read at those keys
+   = fix: move `T` before the parameters that are not keys
+1 error

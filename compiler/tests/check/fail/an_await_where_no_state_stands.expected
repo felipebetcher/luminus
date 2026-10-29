@@ -1,26 +1,32 @@
-error[LUS2043]: an `await` where no async body stops: an `await` stands in the body of an async function: here no machine stops
-  --> compiler/tests/check/fail/an_await_where_no_state_stands/main.lus:11:30
+error[LUS2043]: an `await` where no async body stops: `await` outside an async function: `outside` is not `async`
+  --> compiler/tests/check/fail/an_await_where_no_state_stands/main.lus:13:30
    |
-11 |     .Sleep(result = slept) = driver.sleep_until(until).await;   //~ ERROR LUS2043
+13 |     .Sleep(result = slept) = driver.sleep_until(until).await;   //~ ERROR LUS2043
    |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = place: an `await` stands in the body of an async function: here no machine stops
+   = why: an `await` stops the task, and only an async function has a state to stop in
+   = fix: write `outside = async function (...) -> T { ... }`, or await in an async function that calls it
 
-error[LUS2043]: an `await` where no async body stops: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
-  --> compiler/tests/check/fail/an_await_where_no_state_stands/main.lus:16:19
+error[LUS2043]: an `await` where no async body stops: `await` in the start value of a loop's state: the loop has not begun, so no turn of it can stop
+  --> compiler/tests/check/fail/an_await_where_no_state_stands/main.lus:18:19
    |
-16 |     loop (asked = driver.sleep_until(until).await) {   //~ ERROR LUS2043
+18 |     loop (asked = driver.sleep_until(until).await) {   //~ ERROR LUS2043
    |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = place: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
-not checked: case.main.in_a_start_value#Args (mentions in_a_start_value#plain)
-not checked: case.main.in_a_start_value#Frame (mentions in_a_start_value#plain)
-not checked: case.main.in_a_start_value#Held (mentions in_a_start_value#plain)
-not checked: case.main.in_a_start_value#State (mentions in_a_start_value#plain)
-not checked: case.main.in_a_start_value#Output (mentions in_a_start_value#plain)
-not checked: case.main.in_a_start_value#Children (mentions in_a_start_value#plain)
-not checked: case.main.in_a_start_value#Kids (mentions in_a_start_value#plain)
-not checked: case.main.in_a_start_value#Asks (mentions in_a_start_value#plain)
-not checked: case.main.in_a_start_value#start (mentions in_a_start_value#plain)
-not checked: case.main.in_a_start_value#step (mentions in_a_start_value#plain)
-not checked: case.main.in_a_start_value (mentions in_a_start_value#plain)
-not checked: case.main.in_a_start_value#future (mentions in_a_start_value#plain)
-2 errors
+   = why: a stop inside a loop resumes a turn, and the start values come before the first
+   = fix: bind it before the loop: `first = e.await; loop (x: T = first) { ... }`
+
+error[LUS2043]: an `await` where no async body stops: `await` inside an expression: the task stops here, and what is evaluated before it would be kept with no name
+  --> compiler/tests/check/fail/an_await_where_no_state_stands/main.lus:29:11
+   |
+29 |     match leaf().await == 4 {   //~ ERROR LUS2043
+   |           ^^^^^^^^^^^^
+   = why: an `await` stands where its value is bound at once: a binding, a statement, the end of a block, the scrutinee of a `match`, the base of a field
+   = fix: bind it first: `x = e.await;` in front of the statement, and read `x` where the `await` stood
+
+error[LUS2043]: an `await` where no async body stops: `await` inside a lambda: a lambda is a code address with no state of its own, so it cannot stop
+  --> compiler/tests/check/fail/an_await_where_no_state_stands/main.lus:36:41
+   |
+36 |     later = function (u: Unit) -> u64 { leaf().await };   //~ ERROR LUS2043
+   |                                         ^^^^^^^^^^^^
+   = why: only the body of an async function has a state to stop in
+   = fix: await before the lambda and pass the value in: `x = e.await;`, then `function (...) { ... x ... }`
+4 errors
