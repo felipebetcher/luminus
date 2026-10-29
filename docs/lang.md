@@ -9712,7 +9712,8 @@ definition and every tracked function. After that:
   like `Array(u64, pow2(61))`: no cell of it ends below `2^64` (section
   2.10), so a `Ref` to it has no value. Such a type is refused wherever the
   build lays it out, behind a `Ref` too: a field step into it needs the
-  offsets of its layout. A declared type of class `*` or `1` has the layout
+  offsets of its layout, and `size_word` and `align_word` of it the
+  numbers of its layout. A declared type of class `*` or `1` has the layout
   the backend's table gives it (section 2.2): `Integer`, `Float`, `Byte`, `Ref`,
   `Array`, `Unaligned` and `Thread` are in it, and `Str` is in it with no
   size of its own. No other declared type is in it. This is also what lets

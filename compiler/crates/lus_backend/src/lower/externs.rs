@@ -2249,9 +2249,13 @@ impl Ask<'_, '_> {
     /// `size(T)` or `align(T)` of `memory.lus`, by `known`, at the type
     /// argument of the call, as the checker computes it from the table of
     /// layouts (`lang.md` 5): the number `size_word` and `align_word` owe by
-    /// their equation. The type is closed at an instance, so it computes.
+    /// their equation. The type is closed at an instance, so it computes
+    /// where it has a layout. One that has none at the instance, as
+    /// `Array(u64, nat(count))` with `count` a value that runs, is LUS6002
+    /// at the call, as it is wherever the build lays a type out.
     fn layout_number(&mut self, known: Known) -> Result<u64, LowerError> {
         let element = self.element()?;
+        self.sized_lay(self.call.depth, &element)?;
         let origin = self.call.origin;
         let fail = |error| core_error(origin, error);
         let Some(id) = self.cx.signature().builtins().global(known) else {
