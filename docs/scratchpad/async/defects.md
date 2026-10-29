@@ -297,6 +297,95 @@ error[LUS2002]: cannot infer: cannot infer `access`; write `access = ...`
 
 A fourth, LUS9003 when the step of an async function asks a single slot empty at `Slot(F = F)`, does not reproduce at the merged shape: it came from the step passing the machine as a term it built badly. The step asks the whole record of slots empty, and asking one slot also checks.
 
+# Two kernel refusals found by the groups
+
+Each program is checked with the library of the repository:
+
+```
+compiler/target/debug/lus check --root std=std DIR/main.lus
+```
+
+## 7. A match on `rem(a, 2)` whose branches are holes is refused by the kernel
+
+The checker accepts `and_bit`, and the kernel refuses it (LUS7001, "the type of this term is not the type its place asks for"). The `.Zero` case of `s` matches on `rem(a, 2)` and closes each branch with a hole; with the match replaced by one hole, `.Zero { _ }`, both accept it. The match refines the goal and not the hypothesis `unfold`, so the two sides may read the branch's goal at different types.
+
+```lus
+// Bit `s` of `x`.
+bit_at = function (x: Nat, s: Nat) -> Nat {
+    match s {
+        .Zero { rem(x, 2) }
+        .Succ(t) { self(half(x), t) }
+    }
+};
+
+both = function (x: Nat, y: Nat) -> Nat {
+    match x {
+        .Zero { 0 }
+        .Succ(_) { y }
+    }
+};
+
+// One step of `bitwise(.And)`.
+and_step = function (w1: Nat, a: Nat, b: Nat) -> Eq(
+    bitwise(.And, .Succ(w1), a, b),
+    add(both(rem(a, 2), rem(b, 2)), add(bitwise(.And, w1, half(a), half(b)), bitwise(.And, w1, half(a), half(b)))),
+) {
+    .Refl
+};
+
+and_bit = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: Lt(s, w))
+    -> Eq(bit_at(bitwise(.And, w, a, b), s), both(bit_at(a, s), bit_at(b, s))) {
+    match w {
+        .Zero { absurd() }
+        .Succ(w1) {
+            unfold = and_step(w1, a, b);
+            small: Lt(both(rem(a, 2), rem(b, 2)), 2) = match rem(a, 2) {
+                .Zero { _ }
+                .Succ(_) { _ }
+            };
+            match s {
+                .Zero {
+                    match rem(a, 2) {
+                        .Zero { _ }
+                        .Succ(_) { _ }
+                    }
+                }
+                .Succ(t) {
+                    down: Eq(half(bitwise(.And, w, a, b)), bitwise(.And, w1, half(a), half(b))) = _;
+                    trans(cong(function (x) { bit_at(x, t) }, down), self(w1, half(a), half(b), t, _))
+                }
+            }
+        }
+    }
+};
+
+main = function () -> u8 { 0 };```
+
+```
+error[LUS7001]: the kernel refuses a definition the checker accepted: the type of this term is not the type its place asks for
+  --> main.lus:24:1
+   |
+24 | and_bit = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: Lt(s, w))
+```
+
+## 8. `bitwise` at a closed width: the checker reduces it in a hole's goal, the kernel reads an atom
+
+The prelude says `bitwise` is an atom to a hole. In the goal of a hole, the checker reads `bitwise(.And, 0, a, b)` as `0` and the kernel as an atom, so the certificate does not match (LUS7001). Writing the proof as a term, `le_zero(n = a)`, passes both.
+
+```lus
+and_le_zero = function (a: Nat, b: Nat) -> Le(bitwise(.And, 0, a, b), a) {
+    _
+};
+
+main = function () -> u8 { 0 };
+```
+
+```
+error[LUS7001]: the kernel refuses a definition the checker accepted: the kernel reads another problem for a decided hole than its certificate was found for
+ --> main.lus:1:1
+  = first difference: fact 0, read from the goal; the checker read 1 unknowns and the kernel 2
+```
+
 ## Left on the driver
 
 - `inline` performs `Notify` with no deadline: `wait_bell` waits until the bell rings, whatever the request's bound.
