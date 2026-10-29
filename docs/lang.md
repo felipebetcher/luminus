@@ -6921,6 +6921,11 @@ pub extern puts: function (
     read: Access(text, bytes, part),
 ) -> (host: Host(.Cons(.Put(bytes), done)), read);
 
+pub extern fork_host: tracked function (done: List(Event), host: Host(done))
+    -> (host: Host(.Cons(.Spawned, done)), child: Host(.Nil));
+pub extern join_host: tracked function (done: List(Event), did: List(Event), host: Host(done), child: Host(did))
+    -> (host: Host(.Cons(.Joined(did), done)));
+
 pub Exited = tracked type { };
 pub extern exit: function (done: List(Event), host: Host(done), status: u64) -> Exited;
 
@@ -6933,14 +6938,27 @@ pub close_heap = tracked function (done: List(Event), host: Host(done), heap: He
 ```
 
 `Put` is a line `puts` wrote, `Read` and `Wrote` the bytes a call moved
-through a descriptor, `Spawned` a call of `spawn`, and `Joined` the `join`
-of a thread, with what the thread did.
+through a descriptor, `Spawned` the start of a thread or a task, and
+`Joined` its join, with what it did.
 A call names `text` or `status` and nothing else: `puts(text = "hello");`.
 The `Host` is found, `done` is found from it, and the `Host` comes back with
 no name (section 2.7). `puts` writes its event in its type. `exit`,
 `open_heap` and `close_heap` add none. `puts` reads the string through an
 access of any part, which it gives back. For a string literal the `Frozen`
 of the literal answers (section 4.6).
+
+**A `Host` for each thread and each task.** `fork_host` gives a `Host` of
+its own to a thread or a task that starts, at `.Nil`, and writes `.Spawned`
+on the `Host` of the one that starts it. `join_host` takes the child's
+`Host` back at what the child did, `did`, and writes `.Joined(did)`. Every
+event of `did` happened between the `.Spawned` and the `.Joined(did)` that
+bracket it, and two `Host`s between those points are not ordered: on one
+thread this says less than what happened, never something false. A child
+`Host` is a token, so it is joined: the trace of a child is never lost.
+`threads.spawn` and `threads.join` write the same two events (below), and
+so do the drivers of `driver.lus` for a task (section 4.11). The two say
+what `.Spawned` and `.Joined` mean, and are `pub`, so a runtime written in
+the language uses them too.
 
 **The trace of a function.** A function with effects takes `done:
 List(Event), host: Host(done)` and gives `host: Host(append(_, done))`:
@@ -7383,13 +7401,12 @@ waits on nobody. What waits on another asks it and gives it back:
 
 - `join` and `finish` of `threads.lus`, which wait for a thread to end;
 - `lock` of `mutex.lus`, which waits on the thread that holds the mutex;
-- `wait_event` and `join` of `driver.lus`, which wait on the bell of a task,
-  and the driver's `open`, `turn` and `run`, which wait for what the tasks it
-  runs asked (section 4.11):
+- `wait_bell` of `driver.lus`, which waits on whoever rings a bell, and
+  `block_on`, which waits for what the tasks it runs asked (section 4.11):
 
   ```
-  pub wait_event = function (done: List(Event), host: Host(done), may: Blocking, ev: Ref(Bell), listen: Listen(ev))
-      -> (host: Host(append(_, done)), may, listen, result: Result(Fired(ev), Stopped));
+  pub extern wait_bell: function (done: List(Event), host: Host(done), may: Blocking, ev: Ref(Bell), listen: Listen(ev))
+      -> (host: Host(append(_, done)), may, listen, rung: Rung(ev));
   ```
 
 - a call of `system.lus` that may wait on a peer: `connect_tcp` and
@@ -7412,7 +7429,10 @@ thread.
 **What `main` may leave.** At the `}` of `main` any token at an address inside
 a cell of static memory, the `Device`s, the `Mask` of the first thread at
 `.Top` and its `Blocking` may be left in scope: the access to the cell, an access to a field or
-to a range of it, and its `Shell`. Those cells do not end, and the mask and the `Blocking` end with the thread. Everything else that
+to a range of it, and its `Shell`. Those cells do not end, and the mask and the `Blocking` end with the thread. A cell of static memory
+holds there `.Uninit` or a content of class `*`, as a local's cell does at
+its `}` (LUS4006): a value of class `1` or a token left in one, a `Thread`,
+a `Task`, an `Open`, would outlive the program unused. Everything else that
 `main` took or made is given back or used. The `Host` is given back, and any
 other token left there is the usage error of 1.1 (LUS4001).
 
@@ -7452,7 +7472,8 @@ pub extern join: function (R: Type, thread: Thread(R), done: List(Event), host: 
 - The result type is a family over the state, `R(state)`. So a token that
   comes back speaks of the address that went in: an access in the result is
   `Access(state.values, ...)`.
-- `spawn` and `join` are effects (above). `spawn` gives the `Host` back with
+- `spawn` and `join` are effects (above), and write their events as
+  `fork_host` and `join_host` do. `spawn` gives the `Host` back with
   `.Spawned` in front, whether a thread was made or not, and `made` says
   which. `join` gives it back with `.Joined(did)` in front, where `did` is
   what the thread did: the handle does not say it, so it is a field of the
@@ -7473,7 +7494,7 @@ pub extern join: function (R: Type, thread: Thread(R), done: List(Event), host: 
   `flag.lus` and `arc_shared.lus` go on there.
 - The thread has a `Host` and a `Mask` at `.Top` of its own (section 4.8),
   which `run` takes and gives back, but on a path that stops the program
-  (above). Its `Host` starts at a trace `run` does not know, and comes back
+  (above). Its `Host` is the child `Host` of `fork_host`. It starts at a trace `run` does not know, and comes back
   with what the thread did in front of it. It has a `Blocking` of its own
   too, the right of `effects.lus` to wait on another thread, and `join`,
   which waits, asks the one of the thread that joins and gives it back. They end with the thread. A thread that
@@ -11091,7 +11112,7 @@ the compiler's.
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`, and `address_offset`, the law of their numbers; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Alloc`; the trait `Allocator` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, with `HeapState`, `HeapAlloc` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
-| `effects.lus` | `Str`, `Event`, `Host`, whose index is the trace, `puts`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
+| `effects.lus` | `Str`, `Event`, `Host`, whose index is the trace, `puts`, `fork_host`, `join_host`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
 | `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `Clock`, `now`, `elapsed`, `Woken`, `sleep`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`; `Readiness`, `wait_readable`, `wait_writable` (below) |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
@@ -11446,7 +11467,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS4003 | a runtime match on an erased value | The value, its type and the class it is held at, and the constructors that fit its type. In a function that runs, a value that is erased or held `tracked` is taken apart only where at most one constructor fits (rule 5 of 1.3). |
 | LUS4004 | a lambda or a local function captures a runtime variable | The variable, held at `*`, `1` or `tracked`, and where the lambda mentions it. What a lambda needs of the program goes in as explicit state (section 4.5). It is for a lambda that runs: a lambda where an erased value is expected only mentions the variables of the enclosing scope (section 2.5). |
 | LUS4005 | a read of a cell that is not full | The path, and where it was emptied: "`x` is uninit since line 12, where it was moved". When the content is stuck, what it is stuck on. When the value it holds may have an empty cell in it, the part that is not written out, or the cell that is `.Uninit`, and the type that may hold an array (section 3.1). Where the type holds no array but its layout is stuck, that the layout is not known: `Filled` of it does not compute, and only a fact in scope gives it (sections 2.10, 3.1). A record asked whole one of whose fields is `.Uninit`: that field. A step inside a cell that is not known to be full: the content of the cell (section 4.6). |
-| LUS4006 | a cell that cannot die | The cell and what it holds, at `}`, at `free` or at a write: "`x` holds a `Vec`: it cannot be dropped", "cannot be freed". A write over a full content of class `1` would drop it the same way. |
+| LUS4006 | a cell that cannot die | The cell and what it holds, at `}`, at `free` or at a write: "`x` holds a `Vec`: it cannot be dropped", "cannot be freed". A cell of static memory at the `}` of `main` that holds a content of class `1` or a token (section 4.2). A write over a full content of class `1` would drop it the same way. |
 | LUS4007 | retired | Was "a write that breaks a later field". A field may be written while the others stand: the whole is checked where it is asked (section 2.10). |
 | LUS4008 | two addresses neither the same nor apart | Where no candidate is proved at the address that is asked: that address, the address of a candidate that is not proved apart from it, and the counterexample of 3.1: "I do not know that `p` is `q`: `p = 16`, `q = 24`". For a content split on two indices, the side that fails, with its counterexample (section 3.1). |
 | LUS4009 | retired | Was "a lend at a call does not match the parameter". There are no lends: a call takes an address, and the access to its cell is a token (section 2.10). |
