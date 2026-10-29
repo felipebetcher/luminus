@@ -2143,7 +2143,8 @@ impl<'a> Walk<'a> {
             let tree = delta.get_mut(at).ok_or(CoreError::BadId)?;
             let leaves = self.leaves_of(tree, (level, slot.class), &ty, rec)?;
             let leaves = keep_of(leaves, flow);
-            self.report_leaves(&slot, &leaves, branch.body);
+            let future = self.is_future(&ty, rec)?;
+            self.report_leaves(&slot, &leaves, branch.body, future);
             let used = leaves
                 .iter()
                 .find(|leaf| leaf.held != Class::Zero && !leaf.uses.count.is_none());
@@ -2178,7 +2179,8 @@ impl<'a> Walk<'a> {
         let ty = self.locals.ty(level).cloned().ok_or(CoreError::BadId)?;
         let leaves = self.leaves_of(&slot.tree, (level, class), &ty, rec)?;
         let leaves = keep_of(leaves, flow);
-        self.report_leaves(&slot, &leaves, scope);
+        let future = self.is_future(&ty, rec)?;
+        self.report_leaves(&slot, &leaves, scope, future);
         Ok(())
     }
 
@@ -2266,6 +2268,16 @@ impl<'a> Walk<'a> {
         }
     }
 
+    /// Whether a type is a `Future` of `driver.lus`: a value of it used no
+    /// time is a future that never ran, which the error says (`lang.md`
+    /// 2.5).
+    fn is_future(&self, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        let Some(future) = self.cx.signature().builtins().type_con(Known::DriverFuture) else {
+            return Ok(false);
+        };
+        Ok(matches!(force_at(self.cx, ty.clone(), rec)?, Value::TypeCon(id, _) if id == future))
+    }
+
     /// The cell of static memory of a token of type `ty` that `main` may
     /// leave, when what it leaves there may not stay: an access to an
     /// address inside the cell, or the `Shell` of a record there, whose
@@ -2344,8 +2356,9 @@ impl<'a> Walk<'a> {
 
     /// Reports every leaf that does not fit the class its path is held at.
     ///
-    /// `scope` is the term the binder is in scope over.
-    fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf], scope: TermId) {
+    /// `scope` is the term the binder is in scope over; `future` says that
+    /// the binder is a `Future`.
+    fn report_leaves(&mut self, slot: &Slot, leaves: &[Leaf], scope: TermId, future: bool) {
         for leaf in leaves {
             let want = leaf.held;
             // The `Mask` of the first thread and the access to a cell of
@@ -2398,6 +2411,9 @@ impl<'a> Walk<'a> {
             // use the scope holds (`lang.md` section 8).
             if leaf.uses.count == Count::Zero {
                 error = error.met_after(scope);
+                if future && leaf.names.is_empty() {
+                    error = error.with("future", Datum::Text("yes"));
+                }
             }
             self.push_error(UsageError {
                 error,

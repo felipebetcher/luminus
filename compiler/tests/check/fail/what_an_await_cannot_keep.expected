@@ -1,0 +1,25 @@
+error[LUS4001]: usage of `name` does not match its type: `held` is used 0 times, and its binder says `1`
+  --> compiler/tests/check/fail/what_an_await_cannot_keep/main.lus:14:51
+   |
+14 | in_a_field = async function (ev: Ref(Bell), held: Held(ev)) -> u64 {   //~ ERROR LUS4001
+   |                                                   ^^^^^^^^
+   = path: held
+   = mark: 1
+   = count: 0 times
+
+error[LUS2044]: what lives across an `await` cannot be kept: `held` cannot live across this `await`: its field `held.listen` is a token that nothing after it names
+  --> compiler/tests/check/fail/what_an_await_cannot_keep/main.lus:15:30
+   |
+15 |     .Sleep(result = slept) = driver.sleep_until(until = 0).await;   //~ ERROR LUS2044
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = why: a state keeps a token that nothing used yet by its own name, and one in a field of a record has none
+   = fix: name `held` after the `await`, which keeps it whole, or take it apart before it: `.C(field = name, ...) = held;`, or `(field = name, ...) = held;` for a tuple
+
+error[LUS2044]: what lives across an `await` cannot be kept: `same` cannot live across this `await`: its type names `done`, which the driver gives again at each step
+  --> compiler/tests/check/fail/what_an_await_cannot_keep/main.lus:21:30
+   |
+21 |     .Sleep(result = slept) = driver.sleep_until(until = 0).await;   //~ ERROR LUS2044
+   |                              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = why: a step starts with the `Host`, the `Mask` and the thread the driver holds, at the trace it holds, so a state keeps none of them
+   = fix: use `same` before the `await`, or make it again after it from what the driver gives there
+3 errors

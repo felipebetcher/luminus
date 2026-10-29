@@ -398,6 +398,34 @@ pub fn global_named(ctx: &Ctx, expr: ExprId) -> Option<GlobalId> {
     }
 }
 
+/// The inductive type that a name, or a path from a module, names, read as
+/// [`global_named`] reads a global.
+pub fn type_named(ctx: &Ctx, expr: ExprId) -> Option<lus_core::ids::TypeConId> {
+    let item = match ctx.expr(expr) {
+        Expr::Name(name) => {
+            if ctx.lookup_local(name.sym).is_some() {
+                return None;
+            }
+            match ctx
+                .session()
+                .lookup(ctx.module(), ctx.statement(), name.sym)
+            {
+                Some(Head::Item(item)) => item,
+                _ => return None,
+            }
+        }
+        Expr::Path { base, field } => {
+            let target = module_named(ctx, base)?;
+            match ctx.session().member(target, field.sym) {
+                Ok(Head::Item(item)) => item,
+                _ => return None,
+            }
+        }
+        _ => return None,
+    };
+    ctx.type_of_item(item)
+}
+
 /// LUS1010: a module where a type is asked. A module has no type that can be
 /// written, so it stands only where no type is asked: the right side of a
 /// definition, the head of a path, the right side of a pattern (`lang.md`
