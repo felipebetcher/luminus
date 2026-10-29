@@ -9962,12 +9962,17 @@ pub extern compare_exchange: function (
                                  thread, released, now, ok),
       mask);
 
-pub Rmw = 0 type { pub Add, pub Sub };
+pub Rmw = 0 type { pub Add, pub Sub, pub Or, pub And };
 pub rmw_value = function (op: Rmw, value: Nat, by: Nat) -> Nat {
-    match op { .Add { add(value, by) } .Sub { sub(value, by) } }
+    match op {
+        .Add { add(value, by) }
+        .Sub { sub(value, by) }
+        .Or { bitwise(.Or, 64, value, by) }
+        .And { bitwise(.And, 64, value, by) }
+    }
 };
 pub RmwFits = function (op: Rmw, value: Nat, by: Nat) -> 0 Type {
-    match op { .Add { Lt(add(value, by), pow2(64)) } .Sub { Le(by, value) } }
+    match op { .Add { Lt(add(value, by), pow2(64)) } .Sub { Le(by, value) } .Or { Unit } .And { Unit } }
 };
 pub extern rmw: function (
     at: Ref(u64), by: u64, op: const Rmw, order: const Order,
@@ -10008,15 +10013,15 @@ pub extern rmw: function (
   `Exchanged` in its signature. `found` and `expected` are implicit in
   `Exchanged`: the type of `ok` fixes them (section 2.3).
 - `rmw` is an update in place: an add at `op = .Add`, a subtract at
-  `op = .Sub`. `op` is a key, as the order is (section 2.15): it is closed
+  `op = .Sub`, a bitwise or at `.Or` and a bitwise and at `.And`. `op` is a key, as the order is (section 2.15): it is closed
   at every call, and it chooses the instruction. `rmw` is on a cell whose
   state is `.Open`, `open`, and whose rule has no `.Held` value,
   `never_held`. It gives the value that was there, which is the state, and
   what a compare and exchange that succeeds gives. The cell then holds
-  `rmw_value(op, nat(value), nat(by))`, the sum or the difference:
+  `rmw_value(op, nat(value), nat(by))`, the sum, the difference, the or or the and:
   `updated`. It owes `fits`, a `RmwFits(op, nat(value), nat(by))`: at
   `.Add` that the sum fits, as `+` does (section 2.12), and at `.Sub` that
-  the state is at least `by`, as `-` does. `rmw_value` and `RmwFits` are
+  the state is at least `by`, as `-` does; an or and an and always fit. `rmw_value` and `RmwFits` are
   each a `match` on `op`, so at a call each is its branch.
 - `never_held` is a fact of the rule, and it is erased. The checker does not
   refute an equation between phases (section 3.2), so a call gives it by
@@ -10724,42 +10729,70 @@ where a driver made one, `.None` where it made none, as a union of section
 their end on its thread or each on a thread of its own, since `run` is
 made where the task is prepared, which names no driver.
 
-**Groups.** A group of `n` tasks of one machine is a cell the program
-gives, `GroupCell(F, n)`: a waiter word, two masks of `n` bits, `ended`
-and `live`, a word for where the next answer starts, and `n` seats, each a
-`TaskCell(F, args)` at any arguments. A group of 64 seats or fewer adds 32
-bytes to them. `Group(F, n, at, members)` is a token that says what each
-seat holds and keeps the accesses of the free ones.
+**Groups.** A group of at most 64 tasks of one machine lives in a cell
+the program gives, `GroupCell(F, n)`: a head, then `n` seats, each a
+`TaskCell(F = F)` at any arguments. Its bytes are 32 and `n` times the
+size of the seat.
 
-- `driver.open_group(at)` takes the empty cell and gives the `Group`;
-  `driver.close_group(group)` asks that no seat is live and gives the cell
-  back empty.
-- `driver.spawn_in(fut, group).await` takes the lowest free seat, the
-  lowest bit clear in `live`, and spawns the task there: it gives `.Ok` with
-  the seat, or `.Error` with the future back when every seat is live. The
-  program proves nothing of the seat.
-- A member that ends sets its bit in `ended`, and the driver wakes the
-  waiter if one sleeps.
-- `driver.join_next(group, bound).await` is a `.JoinNext` request: the
-  driver answers with the first ended seat from the one after the seat it
-  answered last, in the order of the seats, so a member that ended is
-  answered within `n` answers. The answer is the seat, the access to its
-  result at `.Init(value)` and the `Host` at `.Joined(did)` in front; or
-  `.None` where no seat is live. With `until` at `0` it waits for nothing.
-- `driver.release(group, seat)` takes the seat's result back at `.Uninit`,
-  once the caller has moved the value out, and frees the seat.
-- `driver.cancel_all(group).await` sets the stop bit of each live seat
-  with `halt`, then sends a `.CancelAll` request, for a driver that wakes
-  the requests its members have parked. `driver.shutdown(group).await` stops them, then joins
-  and releases each, and asks that `F.Output` is of class `*`.
+```
+pub GroupHead = type { pub GroupHead(waiter: u64, ended: u64, live: u64, start: u32, count: u32) };
+```
+
+`live` has a bit for each seat that holds a member, and is the truth: a
+ghost list of the seats, `members`, says what each holds and keeps the
+accesses of the free ones, and agrees with it. `ended` is a hint: a member
+sets its bit at its end with one `fetch_or` (section 4.10), but the answer
+comes from the seat's own end word, so a wrong bit costs one look. `start`
+is the seat the next look begins from, so answers go round the seats, and a
+member that ended is answered within `n` answers. `count` is the number of
+seats in use at run time, at most `n`. `waiter` is who sleeps on the
+group. `Group(F, n, at, members)` is a token; `n` is a key wherever a
+group is named, since the cell's layout reads it.
+
+A group lives in plain functions and request builders, and the program
+writes each `await`: a function of the library generic in `F` cannot be an
+async function, since its state would hold a `Future(F, args)`, which has
+no layout there.
+
+- `open_group(at)` takes the empty cell and gives the `Group`.
+  `close_group(group)` asks `AllFree(members)`, no seat holding a member,
+  and gives the cell back empty: a group closed with a live seat is
+  refused.
+- `place(fut, group)` takes the lowest free seat, from `live` with `not`,
+  `ctz` and a compare with `count`, and prepares the member there; it gives
+  `.Error` with the future back where every seat is live. The program
+  awaits `member_spawn(...)`, the `.Spawn` request, and `placed` puts the
+  promise in the seat. The program proves nothing of the seat.
+- The program awaits `join_next(head, bound)`, the `.JoinNext` request,
+  which waits until a member may have ended and names no seat. Then
+  `next(group)` looks, clears the bit it answers with one `fetch_and`, and
+  gives one of four: `.Answered`, with the seat, its cell, the access to its
+  result at `.Init(value)` and the `Host` at `.Joined(did)` in front;
+  `.NotYet`, no member ended; `.Drained`, no seat is live, with
+  `AllFree`; `.Threaded`, a member that ran on a thread of its own, which
+  the program joins with `driver.join(task, forever)` and gives back with
+  `rejoined`.
+- `release(group, seat)` takes the seat back at `.Uninit`, once the caller
+  has moved the result out, and frees the seat.
+- `stop_all(group)` sets the stop bit of the end word of every live seat,
+  through the side of the word the group holds. The program then awaits
+  `cancel_all(head)`, the `.CancelAll` request, so a driver wakes what the
+  members have parked.
+
+A member holds a half of the group's remaining right, the `Stake` and the
+`Seen` of `ended` and `waiter`, and gives it back through its end. A group
+keeps no driver's key for a seat: `.Threaded` joins with key `0`. A member's
+machine stands in the type of the group's cell, and a machine whose step
+may not end stands in no type (LUS5003, section 2.8), so a member's loops
+end by a measure; the program's own loop of joins may be `unbounded`.
 
 The trace of a group is what the program did in its order: one `.Spawned`
-for each `spawn_in`, one `.Joined(did_i)` for each `join_next`, with
-`did_i` the trace of the task of seat `i`. Tasks of two machines are two
-groups, or one group of an async function that dispatches to either. What
-a group does when a member fails is the program's: "the first failure stops
-the others" is a `cancel_all` where a result is `.Error`, then
-`join_next` until `.None`.
+for each member, one `.Joined(did_i)` for each answer, with `did_i` the
+trace of the task of seat `i`. Tasks of two machines are two groups, or
+one group of an async function that dispatches to either. What a group
+does when a member fails is the program's: "the first failure stops the
+others" is a `stop_all` where a result is `.Error`, then `next` until
+`.Drained`.
 
 **Bells.** A bell is a word that one side waits on and another rings,
 across tasks, threads and drivers. A program allocates it as any cell and
@@ -11465,7 +11498,7 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupCell`, `Group`, `open_group`, `spawn_in`, `join_next`, `release`, `cancel_all`, `shutdown`, `close_group`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request, `sleep_until`, `yield_now`, `notify`, `accept`, `connect`, `ready`; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform`, `drive`, `drive_root` and `tick`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Child`, `Task`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupHead`, `GroupCell`, `Group`, `AllFree`, `open_group`, `close_group`, `place`, `member_spawn`, `placed`, `join_next`, `next`, `rejoined`, `release`, `stop_all`, `cancel_all`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
 | `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
 | `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |
 | `evented.lus` | the driver `evented`, which runs the tasks of one thread over epoll or kqueue, through `poller.lus` (section 4.11) |
