@@ -36,9 +36,8 @@ two sent while the work ran: the meet defect of `machine-notes.md`, and
   - The prelude (and the steps of its ladder) wrote that `0` on four
     lambdas given to `cong`, because `function (d: Nat) -> Nat` did not fit
     `0 function (x: A) -> B`. lang.md 2.5: two function types are one when
-    they are of one kind. A lambda with its signature, met where a `0
-    function` is asked, now takes that mark when its own type erases it
-    (`expr::of_the_kind_asked`), and the four marks are gone.
+    they are of one kind. Conversion now reads it so (`09b5ecdc`, below), and
+    the four marks are gone.
   - Fixture `elab/fail/a_zero_function_written_inside_a_definition`.
 - **The meet defect of `machine-notes.md`** — `7965e842`, the checker was
   wrong, lang.md 2.6 and 2.7.
@@ -126,6 +125,43 @@ two sent while the work ran: the meet defect of `machine-notes.md`, and
     `std/driver.lus:615` still writes `holds = le_succ_both(le_zero())`; it
     checks without it now, and was left as it is.
 
+- **D1. A function of a record that takes only a counts-as token** —
+  `974583d0`, both checkers and lang.md 1.3 (rules 2 and 6), decided so.
+  - A type that counts as `tracked`, `P` with `P: tracked Type` or `O.Right`
+    of sort `tracked Type`, is now read as one known to be used once
+    wherever a binder or a result makes an action or a kind of function:
+    the core's `erased::used_once_under`, the kernel's `class::acts`
+    (`Class4::Absent`). lang.md states it under rule 2; the rationale entry
+    on what makes an action says why.
+  - `lus check` of `std/` and `examples/` gave no error: no change in the
+    library, and no pattern became unwritable.
+  - Fixture `build/a_call_through_a_function_of_a_record_on_a_tracked_type`.
+- **D4. A function whose result is a variant of no size** — `09ff9747`, the
+  checker and lang.md 3.3.
+  - 3.3 defines no size by the layout, and section 5 lays out a type whose
+    every constructor but one is never built as that one, with no tag. The
+    bullet for a `type` asked for no tag by its result types alone, and the
+    checker's `NoSize` followed it (`nosize::formed`); the kernel, which
+    answers by its layout, and the backend's layout read none. The checker
+    now asks `layout::built_alone` first, and the bullet says so.
+  - The backend needed no change: once `NoSize` answers, its walk lowers
+    the value as nothing on the path it had.
+  - `std/workers.lus` drops the byte `ended` of its worker's result; the
+    RIR of `build/tasks_on_the_threads_driver` loses it. Fixture
+    `build/a_thread_gives_back_a_result_of_no_size`.
+- **Two function types of one kind** — `09b5ecdc`, both checkers, lang.md
+  2.5.
+  - Where one is written `0` and the other's class is computed, conversion
+    reads the kind of the computed one, with no type for the variables in
+    scope (`Conversion::one_kind`, `lus_kernel::conv::one_kind` under a
+    context of locals whose types say nothing): a type variable leaves it
+    running, so one kind holds whatever the variables stand for.
+  - The elaborator's rule for a lambda written with its signature
+    (`expr::of_the_kind_asked`, from `c2c0532d`) is gone: conversion covers
+    it. Fixture `build/a_function_value_of_one_kind_with_a_zero_function`.
+- **Formatting** — `a9fe3e96`, `style: cargo fmt` of the eight files the
+  base left unformatted.
+
 ## Obsolete on this base
 
 - **7. A fact on a whole type.** Both checkers accept the repro as written,
@@ -157,21 +193,6 @@ two sent while the work ran: the meet defect of `machine-notes.md`, and
 
 ## Open
 
-- **D1. A function of a record that takes only a counts-as token.** Needs
-  a rule decision. The repro of `driver-notes.md` checks and builds to
-  LUS9003 at `through`: by rule 6 of 1.3 `pass: function (right: Right) ->
-  (right)` with `Right: tracked Type` takes no value known to be used once,
-  so the call is a term, and at `ops` it takes a real token. The sound
-  reading I see is that a binder of a type that counts as `tracked` makes
-  the function act: the call is then ordered where it might not have to
-  be, never the reverse. It changes every unmarked binder over `P: tracked
-  Type` in `std/`, so it was not made here.
-- **D4. A function whose result is a variant of no size.** LUS6002 at
-  `work`'s result. Section 5 does not list "no size" among the shapes with
-  no layout, so the program is valid. `held_raw` raises the no-size error
-  from `held_leaves`; with that one fixed the error moves to the value of
-  the result (`.Ok(value = (gate = .Gate))`). Every place that lays out a
-  value of the program has to lower a value of no size as nothing.
 - **13. A stuck `match` compared by the environment it captured.** Both
   checkers refuse `Eq(held_of(rest), held_of(.Pieces(variable_join(.Free,
   rest.book), n)))` with `held_of(state) = match state.book {…}`: the
@@ -187,14 +208,6 @@ two sent while the work ran: the meet defect of `machine-notes.md`, and
   it for the checker: "the value read is the content read, by conversion",
   and `eq` reduces on two literals. The fix is in the kernel of that
   branch, where it reads `eq(…, 5, 5)` stuck.
-- **One kind, beyond lambdas.** Conversion in both checkers still tells
-  `0 function (x: Nat) -> Nat` from `function (x: Nat) -> Nat` by the
-  written mark (`lus_core::conv` `shapes`, `lus_kernel::conv` on `Pi`),
-  though lang.md 2.5 makes them one type. A lambda is handled at
-  elaboration; a variable of the second type given where the first is
-  asked is a mismatch in both. The kernel's conversion has a depth and no
-  context, so it cannot read the kind of a function type with free
-  variables as it stands.
 - **A some-type at an explicit instance (found narrowing 8).** `Held =
   type (K: Kit) { … }`, `box: Held(kit) = .Held(…)`, then `last(at =
   box.ref)` with `at: Ref(Held(kit))`: LUS2001, "expected
@@ -208,12 +221,14 @@ two sent while the work ran: the meet defect of `machine-notes.md`, and
   out under the empty context with an argument that names an outer
   variable could meet a field at that level; conversion's layout reads
   such a variable as not known and stops. No program found that breaks.
+- **Costs for later.** The kernel's re-run of the CRC `const`
+  (`strict::agrees`) takes 4.2 s at 256 entries and grows as the cube, its
+  time in `whnf` unfolding globals. The loop over a closed array of 4096
+  cells takes 11.5 s in the checker: the read of the scope copies its path
+  at each level.
 - **The arena's time.** On a machine at load 17 the arena takes 12 to 15 s
   in the kernel with this branch and with the base binary alike; no
   difference shows at that noise.
-- **Formatting.** The base is not `cargo fmt`-clean in eight files not
-  touched here (`lus_core` `check/{closed,ends,usage}.rs`, `signature.rs`;
-  `lus_kernel` `{action,ending,held,typing}.rs`).
 
 ## Pending, from `research/machine` (`machine-notes.md`)
 
@@ -225,7 +240,19 @@ Not reproducible here until that branch merges:
 - `memory.move_out` of a whole some-type cell giving LUS7001 or LUS9003;
 - a field marked `0` that makes the kernel refuse four types.
 
-## Tests run
+## Tests run, second part
+
+After `09b5ecdc`, once, one filter per command:
+
+- kernel agreement: 202 passed.
+- `--test kernel_library`: 45 passed.
+- `cargo test -p lus_testkit --test sections`: 7 passed.
+- `lus check` of `std/` and `examples/`: exit 0, after each of D1, D4 and
+  the conversion by kind.
+- Each new fixture with its own filter; the one of one kind seen failing
+  with the base binary (LUS2001).
+
+## Tests run, first part
 
 Once at the end, one filter per command, after `2cab9051`:
 
