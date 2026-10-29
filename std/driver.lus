@@ -12,14 +12,14 @@
 // Nothing here needs the compiler: a step is a function of the type of
 // `Machine.step`, written by hand.
 
-(Ref, Access, Shell, Heap, size) = std.memory;
+(Ref, Access, Shell, Heap, size, Part, part_sum, part_half) = std.memory;
 memory = std.memory;
 (Event, Host, Blocking, Exited, exit, fork_host, join_host) = std.effects;
-(ThreadId, Mask, Invariant, Stake, Permanent) = std.invariant;
+(ThreadId, Mask, Invariant, Stake, Permanent, Kind) = std.invariant;
 invariant = std.invariant;
 (Name, Algebra) = std.ghost;
 ghost = std.ghost;
-(View, In, At, Phase, Write, Cell, Seen, view) = std.atomic;
+(View, In, At, Phase, Write, Cell, Seen, SeqCell, view) = std.atomic;
 atomic = std.atomic;
 (Tickets) = std.mutex;
 mutex = std.mutex;
@@ -2069,6 +2069,1105 @@ pub ended = function (
     moved(a = bytes.value_at(raw = bytes.bytes_of(at = at.header.run.ref), T = u64), b = at.header.run.ref, same = bytes.value_at_bytes_of(at = at.header.run.ref), access = word);
     join_host(child = theirs);
     (value = got)
+};
+
+// ---- The bits of a mask ----------------------------------------------------
+// A group finds a seat by the bits of a word: `ctz` of a mask, an `&` of two,
+// an add or a subtract of one bit. What each operator gives is an equation
+// over `trailing_zeros`, `bitwise` and `pow2`, which a hole reads as atoms
+// (lang.md 3.1); the lemmas below read them one bit at a time, by `half` and
+// `rem` by 2, which a hole decides.
+
+// Bit `s` of `x`.
+bit_at = function (x: Nat, s: Nat) -> Nat {
+    match s {
+        .Zero { rem(x, 2) }
+        .Succ(t) { self(half(x), t) }
+    }
+};
+
+bit_zero = function (s: Nat) -> Eq(bit_at(0, s), 0) {
+    match s {
+        .Zero { .Refl }
+        .Succ(t) { self(t) }
+    }
+};
+
+bit_below = function (x: Nat, s: Nat) -> Lt(bit_at(x, s), 2) {
+    match s {
+        .Zero { _ }
+        .Succ(t) { self(half(x), t) }
+    }
+};
+
+// One step of `trailing_zeros` at a number that is not zero, by its lowest
+// bit `r`.
+tz_step = function (w1: Nat, n: Nat, r: Nat) -> Nat {
+    match r {
+        .Zero { .Succ(trailing_zeros(w1, half(n))) }
+        .Succ(_) { 0 }
+    }
+};
+
+// The lowest one of the low `w` bits, where there is one, is a one.
+ctz_bit = function (w: Nat, n: Nat, below: Lt(trailing_zeros(w, n), w)) -> Eq(bit_at(n, trailing_zeros(w, n)), 1) {
+    match n {
+        .Zero { absurd() }
+        .Succ(_) {
+            match w {
+                .Zero { absurd() }
+                .Succ(w1) {
+                    unfold: Eq(trailing_zeros(w, n), tz_step(w1, n, rem(n, 2))) = .Refl;
+                    match rem(n, 2) {
+                        .Zero {
+                            low: Eq(rem(n, 2), 0) = _;
+                            step: Eq(trailing_zeros(w, n), .Succ(trailing_zeros(w1, half(n)))) =
+                                trans(unfold, cong(function (r) { tz_step(w1, n, r) }, low));
+                            trans(cong(function (k) { bit_at(n, k) }, step), self(w1, half(n), _))
+                        }
+                        .Succ(_) {
+                            low: Eq(rem(n, 2), 1) = _;
+                            step: Eq(trailing_zeros(w, n), 0) =
+                                trans(unfold, cong(function (r) { tz_step(w1, n, r) }, low));
+                            trans(cong(function (k) { bit_at(n, k) }, step), low)
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+// The and of two bits.
+both = function (x: Nat, y: Nat) -> Nat {
+    match x {
+        .Zero { 0 }
+        .Succ(_) { y }
+    }
+};
+
+and_step = function (w1: Nat, a: Nat, b: Nat) -> Eq(
+    bitwise(.And, .Succ(w1), a, b),
+    add(both(rem(a, 2), rem(b, 2)), add(bitwise(.And, w1, half(a), half(b)), bitwise(.And, w1, half(a), half(b)))),
+) {
+    .Refl
+};
+
+// A bit of an and is the and of the two bits.
+and_bit = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: Lt(s, w))
+    -> Eq(bit_at(bitwise(.And, w, a, b), s), both(bit_at(a, s), bit_at(b, s))) {
+    match w {
+        .Zero { absurd() }
+        .Succ(w1) {
+            unfold = and_step(w1, a, b);
+            small: Lt(both(rem(a, 2), rem(b, 2)), 2) = match rem(a, 2) {
+                .Zero { _ }
+                .Succ(_) { _ }
+            };
+            match s {
+                .Zero { _ }
+                .Succ(t) {
+                    down: Eq(half(bitwise(.And, w, a, b)), bitwise(.And, w1, half(a), half(b))) = _;
+                    trans(cong(function (x) { bit_at(x, t) }, down), self(w1, half(a), half(b), t, _))
+                }
+            }
+        }
+    }
+};
+
+// A one in an and is a one in each side.
+and_one = function (w: Nat, a: Nat, b: Nat, s: Nat, inside: Lt(s, w), one: Eq(bit_at(bitwise(.And, w, a, b), s), 1))
+    -> (left: Eq(bit_at(a, s), 1), right: Eq(bit_at(b, s), 1)) {
+    split = and_bit(w, a, b, s, inside);
+    bit_below(a, s);
+    bit_below(b, s);
+    match bit_at(a, s) {
+        .Zero {
+            zero: Eq(bit_at(a, s), 0) = _;
+            none: Eq(both(bit_at(a, s), bit_at(b, s)), 0) = cong(function (x) { both(x, bit_at(b, s)) }, zero);
+            absurd()
+        }
+        .Succ(_) {
+            single: Eq(bit_at(a, s), 1) = _;
+            other: Eq(both(bit_at(a, s), bit_at(b, s)), bit_at(b, s)) = cong(function (x) { both(x, bit_at(b, s)) }, single);
+            (single, _)
+        }
+    }
+};
+
+pow2_pos = function (s: Nat) -> Lt(0, pow2(s)) {
+    match s {
+        .Zero { _ }
+        .Succ(t) {
+            self(t);
+            _
+        }
+    }
+};
+
+// pow2 grows.
+pow2_lt = function (s: Nat, n: Nat, less: Lt(s, n)) -> Lt(pow2(s), pow2(n)) {
+    match n {
+        .Zero { absurd() }
+        .Succ(m) {
+            match s {
+                .Zero {
+                    pow2_pos(m);
+                    _
+                }
+                .Succ(t) {
+                    self(t, m, _);
+                    _
+                }
+            }
+        }
+    }
+};
+
+pow2_le = function (s: Nat, n: Nat, less: Le(s, n)) -> Le(pow2(s), pow2(n)) {
+    match n {
+        .Zero {
+            match s {
+                .Zero { _ }
+                .Succ(_) { absurd() }
+            }
+        }
+        .Succ(m) {
+            match s {
+                .Zero {
+                    pow2_pos(m);
+                    _
+                }
+                .Succ(t) {
+                    step: Le(t, m) = _;
+                    self(step);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// A bit of the complement of `a`, below pow2(w), is the other bit.
+not_bit = function (w: Nat, a: Nat, s: Nat, inside: Lt(s, w), fits: Lt(a, pow2(w)))
+    -> Eq(bit_at(sub(sub(pow2(w), 1), a), s), sub(1, bit_at(a, s))) {
+    match w {
+        .Zero { absurd() }
+        .Succ(w1) {
+            unit = pow2_pos(w1);
+            bit = bit_below(a, s);
+            match s {
+                .Zero { _ }
+                .Succ(t) {
+                    down: Eq(half(sub(sub(pow2(w), 1), a)), sub(sub(pow2(w1), 1), half(a))) = _;
+                    trans(cong(function (x) { bit_at(x, t) }, down), self(w1, half(a), t, _, _))
+                }
+            }
+        }
+    }
+};
+
+// ---- What each seat holds --------------------------------------------------
+// A group says, for each seat, whether a task is there and at which
+// arguments, as a list. These are the laws of that list and of the mask of
+// its live seats.
+
+// What seat `s` holds: nothing past the end.
+pub seat_at = 0 function (A: Type, l: List(Option(A)), s: Nat) -> Option(A) {
+    match l {
+        .Nil { .None }
+        .Cons(m, r) {
+            match s {
+                .Zero { m }
+                .Succ(t) { self(r, t) }
+            }
+        }
+    }
+};
+
+// The list with seat `s` holding `x`.
+pub reseat = function (A: Type, l: List(Option(A)), s: Nat, x: Option(A)) -> List(Option(A)) {
+    match l {
+        .Nil { .Nil }
+        .Cons(m, r) {
+            match s {
+                .Zero { .Cons(x, r) }
+                .Succ(t) { .Cons(m, self(r, t, x)) }
+            }
+        }
+    }
+};
+
+// `n` empty seats.
+pub empty_seats = function (A: Type, n: Nat) -> List(Option(A)) {
+    match n {
+        .Zero { .Nil }
+        .Succ(m) { .Cons(.None, self(m)) }
+    }
+};
+
+// The seat that was updated holds what it was given.
+pub seat_at_reseat = function (A: Type, l: List(Option(A)), s: Nat, x: Option(A), inside: Lt(s, length(l)))
+    -> Eq(seat_at(reseat(l, s, x), s), x) {
+    match l {
+        .Nil { absurd() }
+        .Cons(m, r) {
+            match s {
+                .Zero { .Refl }
+                .Succ(t) { self(r, t, _, x = x) }
+            }
+        }
+    }
+};
+
+// Every other seat holds what it held.
+pub seat_at_other = function (A: Type, l: List(Option(A)), s: Nat, i: Nat, x: Option(A), apart: Not(Eq(i, s)))
+    -> Eq(seat_at(reseat(l, s, x), i), seat_at(l, i)) {
+    match l {
+        .Nil { .Refl }
+        .Cons(m, r) {
+            match s {
+                .Zero {
+                    match i {
+                        .Zero { match apart(.Refl) { } }
+                        .Succ(j) { .Refl }
+                    }
+                }
+                .Succ(t) {
+                    match i {
+                        .Zero { .Refl }
+                        .Succ(j) { self(r, t, j, x, function (same) { apart(cong(function (k) { Nat.Succ(k) }, same)) }) }
+                    }
+                }
+            }
+        }
+    }
+};
+
+length_reseat = function (A: Type, l: List(Option(A)), s: Nat, x: Option(A)) -> Eq(length(reseat(l, s, x)), length(l)) {
+    match l {
+        .Nil { .Refl }
+        .Cons(m, r) {
+            match s {
+                .Zero { .Refl }
+                .Succ(t) { cong(function (k) { Nat.Succ(k) }, self(r, t, x)) }
+            }
+        }
+    }
+};
+
+length_empty = function (A: Type, n: Nat) -> Eq(length(empty_seats(n, A = A)), n) {
+    match n {
+        .Zero { .Refl }
+        .Succ(m) { cong(function (k) { Nat.Succ(k) }, self(A, n = m)) }
+    }
+};
+
+// 1 where a seat holds a task.
+taken = function (A: Type, m: Option(A)) -> Nat {
+    match m {
+        .None { 0 }
+        .Some { 1 }
+    }
+};
+
+// The mask of the live seats: bit `i` is 1 where seat `i` holds a task.
+pub lmask = function (A: Type, l: List(Option(A))) -> Nat {
+    match l {
+        .Nil { 0 }
+        .Cons(m, r) { add(taken(m), add(self(r), self(r))) }
+    }
+};
+
+taken_at = function (A: Type, l: List(Option(A)), s: Nat) -> Nat {
+    match l {
+        .Nil { 0 }
+        .Cons(m, r) {
+            match s {
+                .Zero { taken(m) }
+                .Succ(t) { self(r, t) }
+            }
+        }
+    }
+};
+
+lmask_bit = function (A: Type, l: List(Option(A)), s: Nat) -> Eq(bit_at(lmask(l), s), taken_at(l, s)) {
+    match l {
+        .Nil { bit_zero(s) }
+        .Cons(m, r) {
+            match s {
+                .Zero {
+                    match m {
+                        .None { _ }
+                        .Some { _ }
+                    }
+                }
+                .Succ(t) {
+                    down: Eq(half(add(taken(m), add(lmask(r), lmask(r)))), lmask(r)) = match m {
+                        .None { _ }
+                        .Some { _ }
+                    };
+                    trans(cong(function (x) { bit_at(x, t) }, down), self(r, t))
+                }
+            }
+        }
+    }
+};
+
+lmask_below = function (A: Type, l: List(Option(A))) -> Lt(lmask(l), pow2(length(l))) {
+    match l {
+        .Nil { _ }
+        .Cons(m, r) {
+            rest = self(r);
+            small: Le(taken(m), 1) = match m {
+                .None { _ }
+                .Some { _ }
+            };
+            _
+        }
+    }
+};
+
+lmask_empty = function (A: Type, n: Nat) -> Eq(lmask(empty_seats(n, A = A)), 0) {
+    match n {
+        .Zero { .Refl }
+        .Succ(m) {
+            rest = self(A, m);
+            _
+        }
+    }
+};
+
+// A live seat is a seat, and holds a task.
+taken_inside = function (A: Type, l: List(Option(A)), s: Nat, one: Eq(taken_at(l, s), 1))
+    -> (inside: Lt(s, length(l)), held: Eq(taken(seat_at(l, s)), 1)) {
+    match l {
+        .Nil { absurd() }
+        .Cons(m, r) {
+            match s {
+                .Zero { (_, one) }
+                .Succ(t) {
+                    (less, held) = self(r, t, one);
+                    (_, held)
+                }
+            }
+        }
+    }
+};
+
+// A seat that is not live, among the seats, is empty.
+dead_empty = function (A: Type, l: List(Option(A)), s: Nat, inside: Lt(s, length(l)), zero: Eq(taken_at(l, s), 0))
+    -> Eq(seat_at(l, s), .None) {
+    match l {
+        .Nil { absurd() }
+        .Cons(m, r) {
+            match s {
+                .Zero {
+                    match m {
+                        .None { .Refl }
+                        .Some { absurd() }
+                    }
+                }
+                .Succ(t) { self(r, t, _, zero) }
+            }
+        }
+    }
+};
+
+// A task in an empty seat sets its bit.
+lmask_take = function (A: Type, l: List(Option(A)), s: Nat, x: A, inside: Lt(s, length(l)), zero: Eq(taken_at(l, s), 0))
+    -> Eq(lmask(reseat(l, s, .Some(value = x))), add(lmask(l), pow2(s))) {
+    match l {
+        .Nil { absurd() }
+        .Cons(m, r) {
+            match s {
+                .Zero {
+                    match m {
+                        .None { _ }
+                        .Some { absurd() }
+                    }
+                }
+                .Succ(t) {
+                    rest = self(r, t, x, _, zero);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// A seat freed clears its bit.
+lmask_give = function (A: Type, l: List(Option(A)), s: Nat, one: Eq(taken_at(l, s), 1))
+    -> Eq(add(lmask(reseat(l, s, .None)), pow2(s)), lmask(l)) {
+    match l {
+        .Nil { absurd() }
+        .Cons(m, r) {
+            match s {
+                .Zero {
+                    match m {
+                        .None { absurd() }
+                        .Some { _ }
+                    }
+                }
+                .Succ(t) {
+                    rest = self(r, t, one);
+                    _
+                }
+            }
+        }
+    }
+};
+
+// Every seat is empty.
+pub AllFree = function (A: Type, l: List(Option(A))) -> 0 Type {
+    match l {
+        .Nil { Unit }
+        .Cons(m, r) { (head: Eq(m, .None), rest: self(r)) }
+    }
+};
+
+none_live = function (A: Type, l: List(Option(A)), zero: Eq(lmask(l), 0)) -> AllFree(l) {
+    match l {
+        .Nil { .Unit }
+        .Cons(m, r) {
+            match m {
+                .None { (.Refl, self(r, _)) }
+                .Some { absurd() }
+            }
+        }
+    }
+};
+
+empty_free = function (A: Type, n: Nat) -> AllFree(empty_seats(n, A = A)) {
+    match n {
+        .Zero { .Unit }
+        .Succ(m) { (.Refl, self(A, m)) }
+    }
+};
+
+pub GroupHead = type { pub GroupHead(waiter: u64, ended: u64, live: u64, start: u32, count: u32) };
+
+pub GroupCell = type (F: Machine, n: Nat) {
+    pub GroupCell(head: GroupHead, seats: Array(TaskCell(F = F), n)),
+};
+
+// The names of a group's invariant and of its two cells.
+pub GroupIds = 0 type { GroupIds(g: Name, eid: Name, wid: Name) };
+
+// ---- The parts of the members ----------------------------------------------
+// Each member holds a part of the right to the group's words, half of what
+// the group kept when it spawned it, and gives it back with its cell. So the
+// parts of the members and what the group keeps sum to 1, and at the close,
+// with every seat empty, the group holds the whole right again.
+
+// What a seat holds, as the group keeps it: the member's arguments and its
+// part.
+pub Member = 0 type (A: Type) { pub Member(args: A, part: Part, capturable: Capturable(A)) };
+
+// A list whose tail is equal is equal.
+cons_eq = function (A: Type, head: A, a: List(A), b: List(A), same: Eq(a, b)) -> Eq(.Cons(head, a), .Cons(head, b), T = List(A)) {
+    .Refl = same;
+    .Refl
+};
+
+opt_args = 0 function (A: Type, m: Option(Member(A))) -> Option(A) {
+    match m {
+        .None { .None }
+        .Some(value = held) { .Some(value = held.args) }
+    }
+};
+
+// The arguments of each seat.
+pub args_of = function (A: Type, l: List(Option(Member(A)))) -> List(Option(A)) {
+    match l {
+        .Nil { .Nil }
+        .Cons(first, r) { .Cons(opt_args(first), self(r)) }
+    }
+};
+
+args_reseat = function (A: Type, l: List(Option(Member(A))), s: Nat, x: Option(Member(A)))
+    -> Eq(args_of(reseat(l, s, x)), reseat(args_of(l), s, opt_args(x))) {
+    match l {
+        .Nil { .Refl }
+        .Cons(m, r) {
+            match s {
+                .Zero { .Refl }
+                .Succ(t) { cons_eq(self(r, t, x), head = opt_args(m)) }
+            }
+        }
+    }
+};
+
+args_seat = function (A: Type, l: List(Option(Member(A))), s: Nat) -> Eq(seat_at(args_of(l), s), opt_args(seat_at(l, s))) {
+    match l {
+        .Nil { .Refl }
+        .Cons(m, r) {
+            match s {
+                .Zero { .Refl }
+                .Succ(t) { self(r, t) }
+            }
+        }
+    }
+};
+
+args_empty = function (A: Type, n: Nat) -> Eq(args_of(empty_seats(n, A = Member(A))), empty_seats(n, A = A)) {
+    match n {
+        .Zero { .Refl }
+        .Succ(m) { cons_eq(self(A, m), head = .None) }
+    }
+};
+
+args_free = function (A: Type, l: List(Option(Member(A))), empty: AllFree(args_of(l))) -> AllFree(l) {
+    match l {
+        .Nil { .Unit }
+        .Cons(m, r) {
+            (head, rest) = empty;
+            match m {
+                .None { (.Refl, self(r, rest)) }
+                .Some { absurd() }
+            }
+        }
+    }
+};
+
+// The parts of the members and what the group keeps.
+total = function (A: Type, kept: Part, l: List(Option(Member(A)))) -> Part {
+    match l {
+        .Nil { kept }
+        .Cons(m, r) {
+            match m {
+                .None { self(kept, r) }
+                .Some(value = held) { part_sum(held.part, self(kept, r)) }
+            }
+        }
+    }
+};
+
+swap_parts = function (a: Part, b: Part, c: Part) -> Eq(part_sum(a, part_sum(b, c)), part_sum(b, part_sum(a, c))) {
+    _
+};
+
+halves = function (k: Part) -> Eq(part_sum(part_half(k), part_half(k)), k) {
+    _
+};
+
+total_shift = function (A: Type, p: Part, k: Part, l: List(Option(Member(A))))
+    -> Eq(total(part_sum(p, k), l), part_sum(p, total(k, l))) {
+    match l {
+        .Nil { .Refl }
+        .Cons(m, r) {
+            rest = self(p, k, r);
+            match m {
+                .None { rest }
+                .Some(value = held) { trans(cong(function (x) { part_sum(held.part, x) }, rest), swap_parts(held.part, p, total(k, r))) }
+            }
+        }
+    }
+};
+
+total_insert = function (A: Type, k: Part, l: List(Option(Member(A))), s: Nat, held: Member(A), inside: Lt(s, length(l)), empty: Eq(seat_at(l, s), .None))
+    -> Eq(total(k, reseat(l, s, .Some(value = held))), part_sum(held.part, total(k, l))) {
+    match l {
+        .Nil { absurd() }
+        .Cons(m, r) {
+            match s {
+                .Zero {
+                    .Refl = empty;
+                    .Refl
+                }
+                .Succ(t) {
+                    rest = self(k, r, t, held, _, empty);
+                    match m {
+                        .None { rest }
+                        .Some(value = other) {
+                            trans(cong(function (x) { part_sum(other.part, x) }, rest), swap_parts(other.part, held.part, total(k, r)))
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+total_remove = function (A: Type, k: Part, l: List(Option(Member(A))), s: Nat, held: Member(A), there: Eq(seat_at(l, s), .Some(value = held)))
+    -> Eq(total(k, l), part_sum(held.part, total(k, reseat(l, s, .None)))) {
+    match l {
+        .Nil { absurd() }
+        .Cons(m, r) {
+            match s {
+                .Zero {
+                    .Refl = there;
+                    .Refl
+                }
+                .Succ(t) {
+                    rest = self(k, r, t, there);
+                    match m {
+                        .None { rest }
+                        .Some(value = other) {
+                            trans(
+                                cong(function (x) { part_sum(other.part, x) }, rest),
+                                swap_parts(other.part, held.part, total(k, reseat(r, t, .None))),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+};
+
+total_free = function (A: Type, k: Part, l: List(Option(Member(A))), empty: AllFree(l)) -> Eq(total(k, l), k) {
+    match l {
+        .Nil { .Refl }
+        .Cons(m, r) {
+            (head, rest) = empty;
+            .Refl = head;
+            self(r, rest)
+        }
+    }
+};
+
+// ---- Groups ----------------------------------------------------------------
+// A group of `n` tasks of one machine is a cell the program gives: a head of
+// four words and `n` seats, each a TaskCell at any arguments (lang.md 4.11).
+// `ended` has bit `i` set where the task of seat `i` ended and was not
+// answered yet; `live` has bit `i` set where seat `i` holds a task; `waiter`
+// says who sleeps on the group; `start` is the seat the next answer looks
+// from, and `count` the number of seats, which the program gives at the open.
+// A member sets its bit of `ended` as it ends, with one instruction, so the
+// next of `n` costs a load and a `ctz`, never a scan of the seats.
+//
+// `ended` and `waiter` are written by the members, on any thread, and are
+// sequential cells in an invariant; `live`, `start` and `count` are the
+// group's own. Each member holds a part of the right to the two cells,
+// half of what the group kept, and gives it back with its cell.
+
+
+
+
+// The content of the invariant: the two cells, at any state.
+pub GroupWords = function (head: Ref(GroupHead), eid: Name, wid: Name) -> tracked Type {
+    (e: 0 u64, ended: SeqCell(head.ended.ref, eid, e), w: 0 u64, waiter: SeqCell(head.waiter.ref, wid, w))
+};
+
+// It is opened around one instruction on either cell.
+pub words_kind = function (head: Ref(GroupHead)) -> Kind {
+    .Sequential(.Cons(head.ended.ref, .Cons(head.waiter.ref, .Nil)))
+};
+
+pub words_level: Nat = 1;
+
+pub WordsFact = function (head: Ref(GroupHead), ids: GroupIds) -> 0 Type {
+    Invariant(ids.g, GroupWords(head, ids.eid, ids.wid), words_kind(head), words_level)
+};
+
+// A part of the right to the two cells: of the Stake of the invariant and of
+// the Seen of each cell.
+pub Right = function (head: Ref(GroupHead), ids: GroupIds, part: Part) -> tracked Type {
+    (stake: Stake(ids.g, part), ended: Seen(head.ended.ref, ids.eid, part), waiter: Seen(head.waiter.ref, ids.wid, part))
+};
+
+// The run word of a member's header, as a cell of the address of its group's
+// head: a member reads it at its end, to set its bit (lang.md 2.10).
+pub run_slot = function (h: Ref(Header)) -> Ref(Ref(GroupHead)) {
+    bytes.value_at(raw = bytes.bytes_of(at = h.run.ref), T = Ref(GroupHead))
+};
+
+// A member's cell is a seat, a cell of `TaskCell(F = F)` at any arguments, so
+// each token over it names the type of its field at the member's arguments
+// (lang.md 2.10).
+
+// What a member holds before its first step: what `Started` holds, with the
+// run word holding the address of the group's head, and its part of the right
+// to the group's two cells.
+pub MemberStarted = tracked type (F: Machine, args: 0 F.Args, cell: Ref(TaskCell(F = F)), head: Ref(GroupHead), ids: GroupIds, part: Part) {
+    pub MemberStarted(
+        shell: Shell(cell, .Uninit),
+        header: Shell(cell.header.ref, .Uninit),
+        run: Access(run_slot(h = cell.header.ref), .Init(head)),
+        frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
+        state: 0 F.State(args),
+        own: Own(F, args, cell.frame.ref, cell.result.ref, state),
+        fresh: Eq(F.Awaiting(args, state), .None),
+        host: Host(.Nil),
+        words: WordsFact(head, ids),
+        right: Right(head, ids, part),
+    ),
+};
+
+// What it holds at its end: what `Closed` holds, and its part of the right,
+// which goes back to the group with the cell.
+pub MemberClosed = tracked type (F: Machine, args: 0 F.Args, cell: Ref(TaskCell(F = F)), head: Ref(GroupHead), ids: GroupIds, part: Part) {
+    pub MemberClosed(
+        shell: Shell(cell, .Uninit),
+        header: Shell(cell.header.ref, .Uninit),
+        run: Access(run_slot(h = cell.header.ref), .Init(head)),
+        frame: Shell(cell.frame.ref, .Uninit, T = Frame(F.State(args), F.Slots(args))),
+        state: Access(cell.frame.state.ref, .Uninit, T = F.State(args)),
+        slots: Access(cell.frame.slots.ref, .Uninit, T = F.Slots(args)),
+        value: 0 F.Output(args),
+        result: Access(cell.result.ref, .Init(value), T = F.Output(args)),
+        did: List(Event),
+        host: Host(did),
+        right: Right(head, ids, part),
+    ),
+};
+
+// The family of the fact of the invariant that holds a member's ended cell.
+pub member_done = function (
+    F: Machine,
+    args: 0 F.Args,
+    cell: Ref(TaskCell(F = F)),
+    head: Ref(GroupHead),
+    ids: GroupIds,
+    part: Part,
+    capturable: Capturable(F.Args),
+) -> { function (m: Name, w: View) -> 0 Type } {
+    function (m, w) { Invariant(m, At(MemberClosed(args, cell, head, ids, part, F = F), w), .Atomic, level_of(F, args)) }
+};
+
+// What a seat holds: its empty cell, or what the group holds of its member,
+// the promise of its end.
+pub SeatOf = function (
+    F: Machine,
+    head: Ref(GroupHead),
+    ids: GroupIds,
+    cell: Ref(TaskCell(F = F)),
+    m: Option(Member(F.Args)),
+) -> tracked Type {
+    match m {
+        .None { Access(cell, .Uninit) }
+        .Some(value = held) { Promised(member_done(held.args, cell, head, ids, held.part, held.capturable, F = F), cell.header.ref) }
+    }
+};
+
+// The seats from `base` on, one for each item of the list, and the cells past
+// the list. A family indexed by the list, so the checker unfolds it only where
+// a seat is taken.
+pub Seats = tracked type (
+    F: Machine,
+    head: Ref(GroupHead),
+    ids: GroupIds,
+    n: Nat,
+    base: Ref(Array(TaskCell(F = F), n)),
+    l: List(Option(Member(F.Args))),
+) {
+    pub NoSeat(k: Nat, at: 0 Ref(Array(TaskCell(F = F), k)), rest: Access(at, .Uninit)): Self(head, ids, at, .Nil, F = F, n = k),
+    pub Seat(
+        k: Nat,
+        at: 0 Ref(Array(TaskCell(F = F), k)),
+        m: 0 Option(Member(F.Args)),
+        r: 0 List(Option(Member(F.Args))),
+        seat: SeatOf(head, ids, memory.at_cell(at, 0), m, F = F),
+        rest: Self(head, ids, memory.at_offset(at, 1, count = sub(k, 1)), r, F = F, n = sub(k, 1)),
+    ): Self(head, ids, at, .Cons(m, r), F = F, n = k),
+};
+
+// The same with seat `s` taken out.
+pub Without = tracked type (
+    F: Machine,
+    head: Ref(GroupHead),
+    ids: GroupIds,
+    n: Nat,
+    base: Ref(Array(TaskCell(F = F), n)),
+    l: List(Option(Member(F.Args))),
+    s: Nat,
+) {
+    pub Past(k: Nat, at: 0 Ref(Array(TaskCell(F = F), k)), i: Nat, rest: Access(at, .Uninit)): Self(head, ids, at, .Nil, i, F = F, n = k),
+    pub Here(
+        k: Nat,
+        at: 0 Ref(Array(TaskCell(F = F), k)),
+        m: 0 Option(Member(F.Args)),
+        r: 0 List(Option(Member(F.Args))),
+        rest: Seats(head, ids, memory.at_offset(at, 1, count = sub(k, 1)), r, F = F, n = sub(k, 1)),
+    ): Self(head, ids, at, .Cons(m, r), 0, F = F, n = k),
+    pub Later(
+        k: Nat,
+        at: 0 Ref(Array(TaskCell(F = F), k)),
+        m: 0 Option(Member(F.Args)),
+        r: 0 List(Option(Member(F.Args))),
+        t: Nat,
+        seat: SeatOf(head, ids, memory.at_cell(at, 0), m, F = F),
+        rest: Self(head, ids, memory.at_offset(at, 1, count = sub(k, 1)), r, t, F = F, n = sub(k, 1)),
+    ): Self(head, ids, at, .Cons(m, r), .Succ(t), F = F, n = k),
+};
+
+
+// A seat's tokens at an address equal to it.
+seat_moved = tracked function (
+    F: Machine,
+    head: Ref(GroupHead),
+    ids: GroupIds,
+    from: Ref(TaskCell(F = F)),
+    to: Ref(TaskCell(F = F)),
+    m: Option(Member(F.Args)),
+    same: Eq(from, to),
+    seat: SeatOf(head, ids, from, m, F = F),
+) -> (seat: SeatOf(head, ids, to, m, F = F)) {
+    .Refl = same;
+    (seat)
+};
+
+// Cell `t` of the seats after the first is cell `t + 1` of the seats.
+next_cell = function (F: Machine, n: Nat, base: Ref(Array(TaskCell(F = F), n)), t: Nat)
+    -> Eq(memory.at_cell(memory.at_offset(base, 1, count = sub(n, 1)), t), memory.at_cell(base, .Succ(t))) {
+    step = memory.cell_of_offset(base, 1, sub(n, 1), t);
+    one: Eq(add(1, t), Nat.Succ(t)) = _;
+    trans(step, cong(function (k) { memory.at_cell(base, k) }, one))
+};
+
+first_cell = function (F: Machine, n: Nat, base: Ref(Array(TaskCell(F = F), n)))
+    -> Eq(memory.at_cell(memory.at_offset(base, 0, count = 1), 0), memory.at_cell(base, 0)) {
+    memory.cell_of_offset(base, 0, 1, 0)
+};
+
+// A token on a path that never runs.
+lost = tracked function (T: tracked Type, token: T, never: Empty) {
+    match never { }
+};
+
+// Takes seat `s` out. It moves tokens: no code.
+take_seat = tracked function (
+    F: Machine,
+    head: Ref(GroupHead),
+    ids: GroupIds,
+    n: Nat,
+    base: Ref(Array(TaskCell(F = F), n)),
+    l: List(Option(Member(F.Args))),
+    s: Nat,
+    inside: Lt(s, length(l)),
+    seats: Seats(head, ids, base, l, F = F, n = n),
+) -> (seat: SeatOf(head, ids, memory.at_cell(base, s), seat_at(l, s), F = F), rest: Without(head, ids, base, l, s, F = F, n = n)) {
+    match seats {
+        .NoSeat(rest = cells) { (seat = absurd(), rest = .Past(rest = cells)) }
+        .Seat(m = m, r = r, seat = here, rest = more) {
+            match s {
+                .Zero { (seat = here, rest = .Here(rest = more)) }
+                .Succ(t) {
+                    (seat = there, rest = left) = self(F, head, base = memory.at_offset(base, 1, count = sub(n, 1)), ids = ids, n = sub(n, 1), l = r, s = t, seats = more);
+                    (seat = moved) = seat_moved(
+                        F,
+                        head,
+                        from = memory.at_cell(memory.at_offset(base, 1, count = sub(n, 1)), t),
+                        to = memory.at_cell(base, .Succ(t)),
+                        ids = ids,
+                        m = seat_at(r, t),
+                        same = next_cell(base, t),
+                        seat = there,
+                    );
+                    (seat = moved, rest = .Later(seat = here, rest = left))
+                }
+            }
+        }
+    }
+};
+
+// Puts a seat back at `s`, holding `x`.
+put_seat = tracked function (
+    F: Machine,
+    head: Ref(GroupHead),
+    ids: GroupIds,
+    n: Nat,
+    base: Ref(Array(TaskCell(F = F), n)),
+    l: List(Option(Member(F.Args))),
+    s: Nat,
+    x: Option(Member(F.Args)),
+    inside: Lt(s, length(l)),
+    rest: Without(head, ids, base, l, s, F = F, n = n),
+    seat: SeatOf(head, ids, memory.at_cell(base, s), x, F = F),
+) -> (seats: Seats(head, ids, base, reseat(l, s, x), F = F, n = n)) {
+    match rest {
+        .Past(rest = cells) {
+            never: Empty = absurd();
+            lost(token = seat, never = never);
+            (seats = .NoSeat(rest = cells))
+        }
+        .Here(rest = more) { (seats = .Seat(seat = seat, rest = more)) }
+        .Later(r = r, t = t, seat = here, rest = left) {
+            (seat = moved) = seat_moved(
+                F,
+                head,
+                from = memory.at_cell(base, .Succ(t)),
+                to = memory.at_cell(memory.at_offset(base, 1, count = sub(n, 1)), t),
+                ids = ids,
+                m = x,
+                same = sym(next_cell(base, t)),
+                seat = seat,
+            );
+            (seats = more) = self(F, head, base = memory.at_offset(base, 1, count = sub(n, 1)), ids = ids, n = sub(n, 1), l = r, s = t, x = x, rest = left, seat = moved);
+            (seats = .Seat(seat = here, rest = more))
+        }
+    }
+};
+
+// The empty cells of `n` seats, one by one, from the access to all of them.
+free_seats = tracked function (
+    F: Machine,
+    head: Ref(GroupHead),
+    ids: GroupIds,
+    n: Nat,
+    base: Ref(Array(TaskCell(F = F), n)),
+    empty: Access(base, .Uninit),
+) -> (seats: Seats(head, ids, base, empty_seats(n, A = Member(F.Args)), F = F, n = n)) {
+    match n {
+        .Zero { (seats = .NoSeat(rest = empty)) }
+        .Succ(m) {
+            (left = left, right = right) = memory.cut(at = base, k = 1);
+            (access = one) = memory.as_cell(at = memory.at_offset(base, 0, count = 1), content = .Uninit, access = left);
+            (seat = first) = seat_moved(
+                F,
+                head,
+                from = memory.at_cell(memory.at_offset(base, 0, count = 1), 0),
+                to = memory.at_cell(base, 0),
+                ids = ids,
+                m = .None,
+                same = first_cell(base),
+                seat = one,
+            );
+            (seats = more) = self(F, head, base = memory.at_offset(base, 1, count = m), ids = ids, n = m);
+            (seats = .Seat(seat = first, rest = more))
+        }
+    }
+};
+
+// And back, where every seat is empty.
+gather_seats = tracked function (
+    F: Machine,
+    head: Ref(GroupHead),
+    ids: GroupIds,
+    n: Nat,
+    base: Ref(Array(TaskCell(F = F), n)),
+    l: List(Option(Member(F.Args))),
+    long: Eq(length(l), n),
+    empty: AllFree(l),
+    seats: Seats(head, ids, base, l, F = F, n = n),
+) -> (empty: Access(base, .Uninit)) {
+    match seats {
+        .NoSeat(rest = cells) { (empty = cells) }
+        .Seat(r = r, seat = first, rest = more) {
+            (none, others) = empty;
+            .Refl = none;
+            .Refl = long;
+            (seat = one) = seat_moved(
+                F,
+                head,
+                from = memory.at_cell(base, 0),
+                to = memory.at_cell(memory.at_offset(base, 0, count = 1), 0),
+                ids = ids,
+                m = .None,
+                same = sym(first_cell(base)),
+                seat = first,
+            );
+            (access = left) = memory.as_array(at = memory.at_offset(base, 0, count = 1), content = .Uninit, access = one);
+            (empty = right) = self(F, head, base = memory.at_offset(base, 1, count = sub(n, 1)), ids = ids, n = sub(n, 1), l = r, empty = others, seats = more);
+            memory.mend(at = base, k = 1);
+        }
+    }
+};
+
+// A group: what each seat holds, as `members` says, and the right to every
+// word of its head and to its free seats. It is used once, so a group ends at
+// `close_group`, and each member is joined before it (lang.md 4.11).
+pub Group = tracked type (F: Machine, n: Nat, at: Ref(GroupCell(F, n)), members: List(Option(F.Args))) {
+    Group(
+        shell: Shell(at, .Uninit),
+        hshell: Shell(at.head.ref, .Uninit),
+        mask: 0 u64,
+        live: Access(at.head.live.ref, .Init(mask)),
+        first: 0 u32,
+        start: Access(at.head.start.ref, .Init(first)),
+        c: 0 u32,
+        count: Access(at.head.count.ref, .Init(c)),
+        counted: Eq(nat(c), n),
+        small: Le(n, 64),
+        ids: GroupIds,
+        words: WordsFact(at.head.ref, ids),
+        kept: Part,
+        right: Right(at.head.ref, ids, kept),
+        slots: 0 List(Option(Member(F.Args))),
+        named: Eq(args_of(slots), members),
+        long: Eq(length(slots), n),
+        masked: Eq(nat(mask), lmask(slots)),
+        sum: Eq(total(kept, slots), 1),
+        seats: Seats(at.head.ref, ids, at.seats.ref, slots, F = F, n = n),
+    ),
+};
+
+// Makes a group in the empty cell `at` of `count` seats, at most 64: the head
+// written, its two shared words made sequential cells in an invariant, and
+// every seat empty.
+pub open_group = function (
+    F: const Machine,
+    n: Nat,
+    at: Ref(GroupCell(F, n)),
+    cell: Access(at, .Uninit),
+    count: u32,
+    counted: Eq(nat(count), n),
+    small: Le(n, 64),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (root: Mask(thread, .Top), group: Group(at, empty_seats(n, A = F.Args))) {
+    mut at.head.waiter = 0;
+    mut at.head.ended = 0;
+    mut at.head.live = 0;
+    mut at.head.start = 0;
+    mut at.head.count = count;
+    (id = eid) = atomic.seq_share(at = at.head.ended.ref);
+    (id = wid) = atomic.seq_share(at = at.head.waiter.ref);
+    (name = g, handle = shared, left = whole) = invariant.create(
+        P = function (name) { GroupWords(at.head.ref, eid, wid) },
+        Left = function (name) { Stake(name, 1) },
+        Kept = (ended: SeqCell(at.head.ended.ref, eid, 0), waiter: SeqCell(at.head.waiter.ref, wid, 0)),
+        kind = words_kind(at.head.ref),
+        level = words_level,
+        fill = function () { },
+    );
+    ids: GroupIds = .GroupIds(g, eid, wid);
+    (seats = empty) = free_seats(F, head = at.head.ref, base = at.seats.ref, ids = ids, n = n);
+    none = empty_seats(n, A = Member(F.Args));
+    (
+        group = .Group(
+            ids = ids,
+            words = shared,
+            kept = 1,
+            right = (stake = whole),
+            slots = none,
+            named = args_empty(F.Args, n),
+            long = length_empty(Member(F.Args), n = n),
+            masked = sym(lmask_empty(Member(F.Args), n)),
+            sum = total_free(none, empty_free(Member(F.Args), n), k = 1),
+            seats = empty,
+        ),
+    )
+};
+
+// Ends a group whose every seat is empty: the parts of the members are back,
+// so the right is whole, the invariant ends, and the two cells are plain
+// again. It gives the cell back empty.
+pub close_group = function (
+    F: const Machine,
+    n: Nat,
+    at: Ref(GroupCell(F, n)),
+    members: 0 List(Option(F.Args)),
+    group: Group(at, members),
+    empty: AllFree(members),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+) -> (root: Mask(thread, .Top), cell: Access(at, .Uninit)) {
+    .Group(ids = ids, words = shared, kept = kept, right = (stake = whole), slots = slots, named = named, long = long, sum = sum, seats = seats) = group;
+    .Refl = named;
+    free = args_free(slots, empty);
+    back: Eq(kept, 1) = trans(sym(total_free(slots, free, k = kept)), sum);
+    .Refl = back;
+    invariant.cancel(handle = shared, stake = whole);
+    atomic.seq_unshare(at = at.head.ended.ref);
+    atomic.seq_unshare(at = at.head.waiter.ref);
+    memory.forget(at = at.head.waiter.ref);
+    memory.forget(at = at.head.ended.ref);
+    memory.forget(at = at.head.live.ref);
+    memory.forget(at = at.head.start.ref);
+    memory.forget(at = at.head.count.ref);
+    gather_seats(F, head = at.head.ref, base = at.seats.ref, ids = ids, n = n, l = slots, empty = free, seats = seats);
 };
 
 // ---- The record ------------------------------------------------------------
