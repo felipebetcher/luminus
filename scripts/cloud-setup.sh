@@ -33,7 +33,7 @@ echo "setup: machine $(uname -m), repository ${repo}"
 # ---- clang 21 ----------------------------------------------------------------
 if ! clang-21 --version >/dev/null 2>&1; then
     apt-get update
-    apt-get install -y --no-install-recommends wget gnupg ca-certificates time
+    apt-get install -y --no-install-recommends wget gnupg ca-certificates time zstd
     wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | gpg --dearmor -o /usr/share/keyrings/llvm.gpg
     echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" \
         > /etc/apt/sources.list.d/llvm21.list
@@ -66,14 +66,37 @@ if ! command -v cargo-nextest >/dev/null 2>&1; then
     fi
 fi
 
-# ---- the crates, and a warm build --------------------------------------------
-# The cache keeps what is on disk when this script ends. A full build takes
-# longer than the cache allows, so this builds the `lus` binary first and then
-# the tests of `lus_cli`, for as long as the budget leaves, and stops; cargo
-# continues from there in the session.
+# ---- the build directory -------------------------------------------------------
+# The build cache workflow (.github/workflows/build-cache.yml) publishes the
+# build directory of each branch as an asset of the release `build-cache`.
+# This downloads the one of the branch the clone is on, else the latest, into
+# /opt/luminus/target, with the commit it was built at in
+# /opt/luminus/target/commit; `scripts/session-start.sh` then tells cargo what
+# that commit and the session's differ in. Where no asset can be downloaded,
+# the crates are fetched and built for as long as the cache's budget leaves.
 mkdir -p /opt/luminus/target
 export CARGO_TARGET_DIR=/opt/luminus/target
 cd "$repo/compiler"
-cargo fetch
-timeout 200 sh -c 'cargo build --profile checked -p lus_cli --bin lus && cargo build --profile checked -p lus_cli --tests' || true
+branch=$(git rev-parse --abbrev-ref HEAD 2>/dev/null | sed -E 's/-[a-z0-9]{6}$//' | tr '/' '-')
+owner_repo=$(git remote get-url origin 2>/dev/null | sed -E 's#.*github.com[:/]##; s#\.git$##')
+owner_repo=${owner_repo:-enjoylifefully/luminus}
+fetched=""
+for name in "target-${branch}-x86_64-linux.tar.zst" "target-latest-x86_64-linux.tar.zst"; do
+    [ -n "$branch" ] || [ "$name" != "target--x86_64-linux.tar.zst" ] || continue
+    if gh release download build-cache -R "$owner_repo" -p "$name" -O /tmp/target.tar.zst --clobber 2>/tmp/gh.err \
+        || wget -qO /tmp/target.tar.zst "https://github.com/$owner_repo/releases/download/build-cache/$name"; then
+        fetched=$name
+        break
+    fi
+done
+if [ -n "$fetched" ]; then
+    rm -rf /opt/luminus/target
+    tar -C /opt/luminus -xf /tmp/target.tar.zst --zstd || tar -C /opt/luminus -x --use-compress-program=unzstd -f /tmp/target.tar.zst
+    rm -f /tmp/target.tar.zst
+    echo "setup: build directory from $fetched, built at $(head -1 /opt/luminus/target/commit)"
+else
+    echo "setup: no build cache asset reachable ($(cat /tmp/gh.err 2>/dev/null | head -1)); building"
+    cargo fetch
+    timeout 200 sh -c 'cargo build --profile checked -p lus_cli --bin lus && cargo build --profile checked -p lus_cli --tests' || true
+fi
 echo "setup: done"

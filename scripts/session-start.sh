@@ -17,10 +17,26 @@ if ! clang-21 --version >/dev/null 2>&1 || ! command -v cargo >/dev/null 2>&1; t
     bash scripts/cloud-setup.sh >/tmp/luminus-setup.log 2>&1 || echo "session: setup failed, see /tmp/luminus-setup.log"
 fi
 
-# The build directory the setup script warmed, kept across sessions by the
-# environment's cache, stands as `compiler/target`.
+# The build directory the setup script downloaded or warmed, kept across
+# sessions by the environment's cache, stands as `compiler/target`.
 if [ -d /opt/luminus/target ] && [ ! -e compiler/target ]; then
     ln -s /opt/luminus/target compiler/target
+fi
+
+# cargo takes a source as changed when it is newer than what was built from
+# it, and a fresh clone is newer than everything. So every tracked file is
+# dated before the cached build, and only the files that differ from the
+# commit the cache was built at are dated now: cargo then recompiles what the
+# session's branch changed and nothing else.
+if [ -f /opt/luminus/target/commit ]; then
+    built=$(head -1 /opt/luminus/target/commit)
+    git cat-file -e "$built" 2>/dev/null || git fetch -q origin "$built" 2>/dev/null || true
+    if git cat-file -e "$built" 2>/dev/null; then
+        git ls-files -z | xargs -0 touch -d '2001-01-01T00:00:00Z'
+        git diff --name-only -z "$built" HEAD | xargs -0 -r touch
+        git ls-files -z --others --exclude-standard | xargs -0 -r touch
+        echo "session: build cache built at ${built:0:9}; $(git diff --name-only "$built" HEAD | wc -l | tr -d ' ') files changed since"
+    fi
 fi
 
 # The build runs in the background in three steps, so that what a session

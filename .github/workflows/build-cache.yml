@@ -1,0 +1,73 @@
+# Builds the compiler and its tests on the machine a cloud session runs on,
+# Ubuntu x86_64 at /workspace/luminus, and publishes the build directory as an
+# asset of the release `build-cache`, one per branch and one `latest`.
+# `scripts/cloud-setup.sh` downloads it, so a cloud session starts with the
+# crates compiled and recompiles only what its branch changed.
+#
+# The asset holds the libraries, the fingerprints and the `lus` binary, not
+# the test executables: those are relinked by cargo when a session needs
+# them, in seconds each, and they are twenty times the size of the rest.
+name: build cache
+on:
+  push:
+    branches: [main, externs, 'research/**']
+  workflow_dispatch:
+concurrency:
+  group: build-cache-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      CARGO_TARGET_DIR: /opt/luminus/target
+      CARGO_INCREMENTAL: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Put the repository where a cloud session has it
+        run: |
+          sudo mkdir -p /workspace /opt/luminus
+          sudo chown "$USER" /workspace /opt/luminus
+          cp -a "$GITHUB_WORKSPACE" /workspace/luminus
+      - name: clang 21
+        run: |
+          wget -qO- https://apt.llvm.org/llvm-snapshot.gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/llvm.gpg
+          echo "deb [signed-by=/usr/share/keyrings/llvm.gpg] http://apt.llvm.org/noble/ llvm-toolchain-noble-21 main" | sudo tee /etc/apt/sources.list.d/llvm21.list
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-21 lld-21 zstd
+          sudo update-alternatives --install /usr/bin/clang clang /usr/bin/clang-21 210
+      - name: The toolchain of rust-toolchain.toml
+        run: cd /workspace/luminus/compiler && rustup toolchain install
+      - name: Build
+        run: |
+          cd /workspace/luminus/compiler
+          cargo build --profile checked --workspace --tests
+          cargo build --release -p lus_cli
+      - name: Pack
+        run: |
+          cd /opt/luminus
+          git -C /workspace/luminus rev-parse HEAD > target/commit
+          rustc -V >> target/commit
+          # Every executable in deps is a test binary or a stale one; `lus`
+          # itself sits in checked/ and release/ and stays.
+          find target/checked/deps target/release/deps -maxdepth 1 -type f ! -name '*.*' -perm -u+x -delete
+          rm -rf target/checked/incremental target/release/incremental
+          tar -cf - target | zstd -T0 -6 -o target.tar.zst
+          ls -la target.tar.zst
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          branch=$(echo "${GITHUB_REF_NAME}" | tr '/' '-')
+          cd /opt/luminus
+          cp target.tar.zst "target-${branch}-x86_64-linux.tar.zst"
+          cp target.tar.zst "target-latest-x86_64-linux.tar.zst"
+          cp target/commit "commit-${branch}.txt"
+          cp target/commit "commit-latest.txt"
+          gh release view build-cache -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create build-cache -R "$GITHUB_REPOSITORY" --title "build cache" \
+                 --notes "The build directory of the compiler, for a cloud session to download. Written by the build cache workflow; not a release of anything."
+          gh release upload build-cache -R "$GITHUB_REPOSITORY" --clobber \
+            "target-${branch}-x86_64-linux.tar.zst" "target-latest-x86_64-linux.tar.zst" \
+            "commit-${branch}.txt" "commit-latest.txt"
