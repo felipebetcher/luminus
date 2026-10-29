@@ -1,0 +1,112 @@
+// A program whose async functions name no driver: only `main` does, where
+// it opens a loop and runs the root (lang.md 4.11). Its twin in this folder
+// is the same text but for the driver's name, and prints the same.
+// A parent spawns two tasks that each sleep and add a range of numbers, joins
+// both, and adds what they left in their cells.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+(Instant, Duration, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 1000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// The sum of `from` up to `to`, below it, after a sleep.
+adds = async function (from: u64, to: u64) -> u64 {
+    (until) = wake_at(duration = short);
+    .Sleep = driver.sleep_until(until).await;
+    loop (i: u64 = from, sum: u64 = 0) {
+        .Yes = i < to else { .No { sum } };
+        (sum = more) = add_wrap(a = sum, b = i);
+        self(i = i + 1, sum = more)
+    }
+};
+
+parent = async function () -> u64 {
+    (heap = mine) = open_heap();
+    (made = low_made, state = after_low) = memory.alloc(T = TaskCell(adds, (from = 0, to = 50)), state = mine);
+    .Some(value = (at = low, access = low_cell, alloc = low_owned)) = low_made else {
+        .None {
+            close_heap();
+            0
+        }
+    };
+    (made = high_made, state = after_high) = memory.alloc(T = TaskCell(adds, (from = 50, to = 100)), state = after_low);
+    .Some(value = (at = high, access = high_cell, alloc = high_owned)) = high_made else {
+        .None {
+            memory.free(at = low);
+            close_heap();
+            0
+        }
+    };
+
+    (run = low_run, v = low_v, saw = low_saw, n = low_n, stake = low_stake, fact = low_fact, words = low_words, ender = low_ender, waiter = low_waiter) =
+        driver.prepare(fut = adds(from = 0, to = 50), at = low, F = adds, args = (from = 0, to = 50), cell = low_cell);
+    .Spawn(key = low_key, held = low_promised) = driver.spawn(
+        at = low,
+        run = low_run,
+        v = low_v,
+        saw = low_saw,
+        n = low_n,
+        stake = low_stake,
+        words = low_words,
+        ender = low_ender,
+        waiter = low_waiter,
+    ).await;
+    (task = lower) = driver.spawned(at = low, key = low_key, held = low_promised);
+
+    (run = high_run, v = high_v, saw = high_saw, n = high_n, stake = high_stake, fact = high_fact, words = high_words, ender = high_ender, waiter = high_waiter) =
+        driver.prepare(fut = adds(from = 50, to = 100), at = high, F = adds, args = (from = 50, to = 100), cell = high_cell);
+    .Spawn(key = high_key, held = high_promised) = driver.spawn(
+        at = high,
+        run = high_run,
+        v = high_v,
+        saw = high_saw,
+        n = high_n,
+        stake = high_stake,
+        words = high_words,
+        ender = high_ender,
+        waiter = high_waiter,
+    ).await;
+    (task = higher) = driver.spawned(at = high, key = high_key, held = high_promised);
+
+    .Join(result = low_joined, held = low_back) = driver.join(task = lower, bound = driver.forever).await;
+    driver.ended(at = low, held = low_back, joined = driver.surely(low_joined));
+    (got = first) = memory.move_out(at = low.result.ref);
+    (state = after_free) = memory.free(at = low, state = after_high);
+    .Join(result = high_joined, held = high_back) = driver.join(task = higher, bound = driver.forever).await;
+    driver.ended(at = high, held = high_back, joined = driver.surely(high_joined));
+    (got = second) = memory.move_out(at = high.result.ref);
+    memory.free(at = high, state = after_free);
+    close_heap();
+    (sum = both) = add_wrap(a = first, b = second);
+    both
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, .Args)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = parent(), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 4950 {
+        .Yes { puts(text = "the two tasks added 0 to 99"); }
+        .No { puts(text = "the tasks gave another sum"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};
