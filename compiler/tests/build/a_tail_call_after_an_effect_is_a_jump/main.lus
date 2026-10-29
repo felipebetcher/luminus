@@ -1,0 +1,27 @@
+// `count` calls itself in tail position after `tick`, with no binding, and
+// the checker gives the call back with what `tick` did in front of its
+// trace (lang.md 4.2). That call is still a jump (lang.md 5): each frame
+// holds an array of 40,000 bytes, so 100,000 calls that each kept a frame
+// would need 4 GB of stack.
+
+(Event, Host, puts) = std.effects;
+
+extern tick: function (done: List(Event), host: Host(done)) -> (host: Host(append(_, done))) = "getpid";
+
+count: function (done: List(Event), host: Host(done), values: Array(u64, 5000), n: u64, fuel: Acc(Lt, nat(n)))
+    -> (host: Host(append(_, done)));
+
+count = function (done: List(Event), host: Host(done), values: Array(u64, 5000), n: u64, fuel: Acc(Lt, nat(n)))
+    -> (host: Host(append(_, done))) {
+    match n == 0 {
+        .Yes { puts(text = "done"); }
+        .No {
+            tick();
+            count(values, n = n - 1, fuel = fuel.below(_))
+        }
+    }
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    count(values = [7; 5000], n = 100000, fuel = wf_nat());
+};

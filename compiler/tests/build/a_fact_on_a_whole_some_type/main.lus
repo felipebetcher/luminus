@@ -1,0 +1,26 @@
+// A fact on a whole type decides that type before the rules read its fields
+// (lang.md 3, "The `decided` term"; 3.8). `keep` captures a `Tagged(T = T)`,
+// whose field is of the type variable `T`; the fact on the whole some-type
+// says the capture is objective, and no fact on `T` is needed.
+
+(Event, Host, puts) = std.effects;
+
+Tagged = type (T: * Type, tag: Nat) {
+    Tagged(value: T),
+};
+
+keep = function (
+    T: * Type,
+    held: 0 Tagged(T = T),
+    kept: Objective(Tagged(T = T)),
+    done: List(Event),
+    host: Host(done),
+) -> (host: Host(append(_, done))) {
+    again: 0 function (u: Unit) -> Tagged(T = T) = function (u) { held };
+    puts(text = "the whole type is objective");
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    held: 0 Tagged(u64, 4) = .Tagged(value = 7);
+    keep(T = u64, held = held);
+};

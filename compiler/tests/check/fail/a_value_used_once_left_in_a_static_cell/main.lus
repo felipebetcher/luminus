@@ -1,0 +1,17 @@
+// A cell of static memory does not end, so what it holds at the `}` of
+// `main` stays there. A value used once left in it would never be used: the
+// cell ends `main` empty, or holding a value of class `*`, as the cell of a
+// local ends at its `}` (lang.md 4.2).
+
+(Host, puts) = std.effects;
+memory = std.memory;
+
+pub Ticket = 1 type { pub Ticket(number: u64) };
+
+pub slot = memory.static(value = .Ticket(number = 0), T = Ticket);
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    .Ticket = slot.deref;
+    mut slot.deref = .Ticket(number = 7);   //~ ERROR LUS4006
+    puts(text = "stored");
+};

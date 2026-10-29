@@ -12,16 +12,12 @@
 //! The test that runs with the others makes each mutation that must be
 //! refused once in each definition where it applies, one test for each run
 //! of the corpus. The whole table, every mutant of every mutation, takes
-//! hours, so it is a tool run by hand and not a test. This file is also the
-//! example `mutants`, whose `main` prints the table and exits with status 1
-//! when a mutant that breaks a rule passes:
+//! hours, so it is the test `the_whole_table`, ignored unless asked for. It
+//! prints the table and fails when a mutant that breaks a rule passes:
 //!
 //! ```text
-//! cargo run --release -p lus_kernel --example mutants
+//! cargo test --release -p lus_kernel --test mutants -- --ignored the_whole_table --nocapture
 //! ```
-//!
-//! What only the tests read is unused in the example.
-#![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -3070,13 +3066,10 @@ fn every_mutation_that_breaks_a_rule_is_made_in_the_corpus() {
 /// Every mutant of the corpus, those that may be another well-typed program
 /// too, counted for a reader. The table is printed, then each mutant that
 /// breaks a rule and passes, and the status is 1 when there is one.
-fn whole_table() {
+fn the_whole_table() {
     let judged = judge_corpus(|_| true, false);
     println!("{}", table(&judged));
-    if !judged.1.is_empty() {
-        eprintln!("{}", judged.1.join("\n"));
-        std::process::exit(1);
-    }
+    assert!(judged.1.is_empty(), "{}", judged.1.join("\n"));
 }
 
 /// The mutants of the hypotheses of the branches of `global`, the one
@@ -3339,9 +3332,9 @@ fn plain(name: &str, check: fn()) -> Trial {
 
 /// The tests: one for each run of the corpus, named
 /// `every_mutant_that_breaks_a_rule_is_refused::<run>`, the check that the
-/// corpus makes each mutation it has a place for, and the tests of their
-/// own.
-fn tests() {
+/// corpus makes each mutation it has a place for, the tests of their own,
+/// and the whole table, ignored.
+fn main() {
     let arguments = Arguments::from_args();
     let mut trials = vec![
         plain(
@@ -3376,6 +3369,7 @@ fn tests() {
             "the_frame_mark_of_one_cell_given_to_the_end_of_another_is_refused",
             the_frame_mark_of_one_cell_given_to_the_end_of_another_is_refused,
         ),
+        plain("the_whole_table", the_whole_table).with_ignored_flag(true),
     ];
     for (at, run) in corpus().into_iter().enumerate() {
         let name = format!("every_mutant_that_breaks_a_rule_is_refused::{}", run.name);
@@ -3385,14 +3379,4 @@ fn tests() {
         }));
     }
     libtest_mimic::run(&arguments, trials).exit();
-}
-
-/// The integration test runs the tests; the example `mutants` prints the
-/// whole table. Cargo gives a temporary folder to an integration test and
-/// never to an example.
-fn main() {
-    match option_env!("CARGO_TARGET_TMPDIR") {
-        Some(_) => tests(),
-        None => whole_table(),
-    }
 }

@@ -1,0 +1,23 @@
+// `gate: K.Gate` waits on `K`, and `Gate` is declared `tracked Type`, so the
+// field has no byte at any `K` (lang.md section 5). `Held` leaves `K` out,
+// and its size is the size of `n` and `m` at every `K`.
+
+(size) = std.memory;
+
+Kit = * type { Kit(Gate: tracked Type) };
+
+Open = tracked type { Open };
+
+kit: Kit = .Kit(Gate = Open);
+
+Held = type (K: Kit) { Held(n: u64, m: u64, gate: K.Gate) };
+
+at_kit = function (k: u64) -> u64 {
+    fact: Eq(size(Held(kit)), 16) = _;
+    k
+};
+
+left_out = function (k: u64) -> u64 {
+    fact: Eq(size(Held), 16) = _;
+    k
+};

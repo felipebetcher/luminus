@@ -85,7 +85,7 @@ hear = function (done: List(Event), host: Host(done), may: Blocking, file: Descr
 // (lang.md 4.2).
 run = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Host(append(_, done)), may) {
     at: system.Endpoint = .Endpoint(address = system.loopback, port = 0);
-    .Ok(value = .Opened(file = listener)) = system.listen_tcp(at, backlog = 1).result else {
+    .Ok(value = .Opened(file = listener)) = system.listen_tcp(at, backlog = 1, mode = .Blocking).result else {
         .Error { puts(text = "cannot listen"); }
     };
     puts(text = "listening");
@@ -102,7 +102,7 @@ run = function (done: List(Event), host: Host(done), may: Blocking) -> (host: Ho
         }
     };
     puts(text = "connected");
-    .Ok(value = .Accepted(file = server, peer)) = system.accept_connection(listener).result else {
+    .Ok(value = .Accepted(file = server, peer)) = system.accept_connection(listener, mode = .Blocking).result else {
         .Error {
             puts(text = "cannot accept");
             system.close_descriptor(file = client);

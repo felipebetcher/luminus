@@ -1,0 +1,17 @@
+symbol puts(const ptr) -> int
+string s0 = "the whole type is objective"
+
+function main_dmain() -> () total {
+b0():
+    call main_dkeep_d1()
+    return
+}
+
+function main_dkeep_d1() -> () total {
+b0():
+    v0 = string s0
+    v1 = callsymbol puts(v0)
+    return
+}
+
+main = main_dmain

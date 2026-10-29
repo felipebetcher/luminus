@@ -1,0 +1,15 @@
+listening without blocking
+it would block
+the deadline came first
+ready
+accepted a non-blocking connection
+it would block
+sent four bytes
+four bytes came
+the client is done sending
+the stream ended
+sent four bytes
+four bytes came
+it would block
+made a non-blocking socket
+exit 0

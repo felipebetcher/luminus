@@ -1,31 +1,62 @@
-// The monotonic clock read twice around a sleep of a millisecond, and a sleep
-// the system refuses: a whole second of nanoseconds (lang.md 6).
+// The monotonic clock read around a sleep of a millisecond and a sleep to a
+// deadline, a deadline that has passed, a deadline past what a u64 holds, and
+// the calendar. An Instant and a Duration are u64 nanoseconds (lang.md 6).
 
 (Event, Host, puts) = std.effects;
 system = std.system;
 (Instant) = std.system;
 
+millisecond: u64 = 1000000;
+
 // Says whether a millisecond went by from `earlier` to `later`.
 measure = function (done: List(Event), host: Host(done), earlier: Instant, later: Instant) -> (host: Host(append(_, done))) {
     match system.elapsed(earlier, later) {
-        .Some(value = .Duration(seconds, nanoseconds)) {
-            match 0 < seconds {
-                .Yes { puts(text = "a millisecond went by"); }
-                .No {
-                    match nanoseconds < 1000000 {
-                        .Yes { puts(text = "less than a millisecond went by"); }
-                        .No { puts(text = "a millisecond went by"); }
-                    };
-                }
+        .Some(value = gone) {
+            match gone < millisecond {
+                .Yes { puts(text = "less than a millisecond went by"); }
+                .No { puts(text = "a millisecond went by"); }
             };
         }
-        .None { puts(text = "the time does not fit"); }
+        .None { puts(text = "the clock went back"); }
+    };
+};
+
+// Sleeps to a millisecond from `start`, and says whether the clock is past it
+// after.
+reach = function (done: List(Event), host: Host(done), start: Instant) -> (host: Host(append(_, done))) {
+    deadline = system.after(now = start, duration = millisecond);
+    match system.sleep_until(until = deadline).result {
+        .Ok { puts(text = "slept to the deadline"); }
+        .Error { puts(text = "woken early"); }
+    };
+    match system.now(clock = .Monotonic).result {
+        .Ok(value = later) {
+            match later < deadline {
+                .Yes { puts(text = "the deadline is still ahead"); }
+                .No { puts(text = "the deadline has passed"); }
+            };
+        }
+        .Error { puts(text = "no time"); }
+    };
+    // A deadline that has passed returns at once.
+    match system.sleep_until(until = start).result {
+        .Ok { puts(text = "a passed deadline returns"); }
+        .Error { puts(text = "a passed deadline fails"); }
+    };
+    match system.elapsed(earlier = deadline, later = start) {
+        .Some { puts(text = "the deadline came first"); }
+        .None { puts(text = "the start came first"); }
+    };
+    // A deadline past what a u64 holds is none.
+    match system.after(now = start, duration = system.never) == system.never {
+        .Yes { puts(text = "past the end is never"); }
+        .No { puts(text = "past the end wraps"); }
     };
 };
 
 main = function (host: Host(.Nil)) -> (host: Host(_)) {
     (result = first) = system.now(clock = .Monotonic);
-    (result = slept) = system.sleep(duration = .Duration(seconds = 0, nanoseconds = 1000000));
+    (result = slept) = system.sleep(duration = millisecond);
     match slept {
         .Ok { puts(text = "slept"); }
         .Error { puts(text = "woken early"); }
@@ -34,29 +65,23 @@ main = function (host: Host(.Nil)) -> (host: Host(_)) {
     match first {
         .Ok(value = earlier) {
             match second {
-                .Ok(value = later) { measure(earlier, later); }
+                .Ok(value = later) {
+                    measure(earlier, later);
+                    reach(start = later);
+                }
                 .Error { puts(text = "no time"); }
             };
         }
         .Error { puts(text = "no time"); }
     };
     match system.now(clock = .Calendar).result {
-        .Ok(value = .Instant(seconds)) {
-            // 2020-01-01, in seconds from 1970.
-            match 1577836800 < seconds {
+        .Ok(value = instant) {
+            // 2020-01-01, in nanoseconds from 1970.
+            match 1577836800000000000 < instant {
                 .Yes { puts(text = "the calendar is past 2020"); }
                 .No { puts(text = "the calendar is before 2020"); }
             };
         }
         .Error { puts(text = "no calendar"); }
-    };
-    match system.sleep(duration = .Duration(seconds = 0, nanoseconds = 1000000000)).result {
-        .Ok { puts(text = "slept a whole second"); }
-        .Error(reason = .Woken(error)) {
-            match error {
-                .InvalidArgument { puts(text = "a second of nanoseconds is refused"); }
-                _ { puts(text = "another error"); }
-            };
-        }
     };
 };
