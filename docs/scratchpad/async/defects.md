@@ -386,6 +386,65 @@ error[LUS7001]: the kernel refuses a definition the checker accepted: the kernel
   = first difference: fact 0, read from the goal; the checker read 1 unknowns and the kernel 2
 ```
 
+# Four more found by the groups
+
+## 18. An indexed family whose `Self` leaves an implicit parameter out is refused by the kernel
+
+The checker accepts `Cells`; the kernel refuses it (LUS7001, "the type of this term is not the type its place asks for"). `n` is implicit in `Self(at, .Nil)`, found from the type of `at`. Written out, `Self(at, .Nil, n = k)` and the same in the two other `Self`, both accept it.
+
+```lus
+(Ref, Access) = std.memory;
+memory = std.memory;
+
+// The cells from `base` on, one access for each item of the list.
+Cells = tracked type (n: Nat, base: Ref(Array(u64, n)), l: List(u64)) {
+    Empty(k: Nat, at: 0 Ref(Array(u64, k)), rest: Access(at, .Uninit)): Self(at, .Nil),
+    More(
+        k: Nat,
+        at: 0 Ref(Array(u64, k)),
+        x: u64,
+        r: List(u64),
+        cell: Access(memory.at_cell(at, 0), .Uninit),
+        rest: Self(memory.at_offset(at, 1, count = sub(k, 1)), r),
+    ): Self(at, .Cons(x, r)),
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 19. A call that gives back what a `const` key names is refused by the kernel where its result is not used
+
+The checker accepts `first`; the kernel refuses it (LUS7001, "a call that is no term stands where no code is"). `seat` takes `F: const Machine` and its result names `F`; a call of `memory.index` in its place passes both.
+
+```lus
+(Ref) = std.memory;
+(Machine, TaskCell) = std.driver;
+memory = std.memory;
+
+Seats = type (F: Machine, n: Nat) { Seats(word: u64, seats: Array(TaskCell(F = F), n)) };
+
+// The address of seat `s`.
+seat = function (F: const Machine, n: Nat, at: Ref(Seats(F, n)), s: u64, inside: Lt(nat(s), n))
+    -> (cell: Ref(TaskCell(F = F)), same: Eq(cell, memory.at_cell(at.seats.ref, nat(s)))) {
+    memory.index(at = at.seats.ref, i = s)
+};
+
+first = function (F: const Machine, n: Nat, at: Ref(Seats(F, n)), s: u64, inside: Lt(nat(s), n)) -> u64 {
+    (cell, same = e) = seat(at, s, F = F, n = n);
+    s
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 20. A `Capturable` parameter of an indexed tracked family, passed into a lambda family in a field, is refused by the kernel's positivity
+
+In `std/driver.lus`, `Seats` had a parameter `capturable: Capturable(F.Args)` and its field `seat: SeatOf(...)` built `Promised(member_done(..., capturable), ...)`, where `member_done` is a lambda family. The checker accepts it; the kernel refuses (LUS7001, "a type is mentioned where it is not strictly positive", field 4). With the same proof carried in each list item instead of a parameter, both accept it.
+
+## 21. A parameter named `at` of an async function meets the step's own `at`
+
+An async function with a parameter `at: Ref(GroupCell(F, n))` fails with LUS2001, "expected `spawn_in#Kids(at, State(...))`, found `memory.Access(at, Uninit)`": the step's binder `at`, the address of the slots, and the parameter share the name. Renamed `gc`, it passes.
+
 ## Left on the driver
 
 - `inline` performs `Notify` with no deadline: `wait_bell` waits until the bell rings, whatever the request's bound.
