@@ -937,9 +937,8 @@ impl Read<'_> {
         if let Some(proof) = self.assumed(ty, value)? {
             return Ok(Ok(proof));
         }
-        if holds.is_none() {
-            return Ok(self.stops(Why::Layout(ty.clone())));
-        }
+        // A value in hand is filled whatever the layout of its type, which
+        // the proof `held` does not read (`lang.md` 2.10, 3.1).
         let in_hand = in_hand(
             self.cx,
             self.outer,
@@ -950,6 +949,9 @@ impl Read<'_> {
         if in_hand {
             let held = Steps::call(self.steps.held, vec![ty.clone(), value.clone()]);
             return Ok(Ok(held));
+        }
+        if holds.is_none() {
+            return Ok(self.stops(Why::Layout(ty.clone())));
         }
         let builtins = *self.cx.signature().builtins();
         // An element of a list at an index that is not known: every value

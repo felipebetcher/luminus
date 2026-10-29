@@ -314,6 +314,27 @@ fn stated_but(
 /// The first access in scope that a fact is not stated of: one that nothing
 /// used, that the source cannot name by a path, and of which the fact is
 /// not in scope.
+/// Whether the token at `steps` from `root` stands inside a value held in
+/// the program: the root or a field on its path, before the token, whose
+/// type is of class `1` or `*`.
+///
+/// Cost: one [`crate::tokens::at_path`] and one class for each step.
+/// Invariants: none.
+/// Mirrors: none.
+/// Called by: [`pending`].
+fn inside_a_value(ctx: &mut Ctx, root: Lvl, steps: &[(u32, Name)], origin: Origin) -> Elab<bool> {
+    for end in 0..steps.len() {
+        let Some(prefix) = steps.get(..end) else {
+            break;
+        };
+        let (_, _, ty) = crate::tokens::at_path(ctx, root, prefix, origin)?;
+        if matches!(crate::roles::class_here(ctx, &ty)?, Class4::One | Class4::Many) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Option<Pending>> {
     let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
         return Ok(None);
@@ -372,6 +393,15 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
         if local.sym.is_some() && !token.steps.is_empty() {
             continue;
         }
+        // A token inside a value held in the program, as the value a read of
+        // a cell gave, goes where that value goes: the call would take it
+        // from under the value, which is then used whole (`lang.md` 2.10).
+        if inside_a_value(ctx, token.root, &token.steps, origin)? {
+            continue;
+        }
+        let Some(local) = ctx.local_at(token.root) else {
+            continue;
+        };
         let pushed = local.pushed();
         let builtins = ctx.cx().signature().builtins();
         let declared = (
