@@ -1232,65 +1232,27 @@ b2():
 
 function std_dsystem_dnanoseconds__of(v0: i64, v1: i64) -> (Option_i64) total {
 b0(v0: i64, v1: i64):
-    v2 = convert checked signed i64 to i64 v0 : u64_checked
-    switch v2 { value => b1, overflow => b2 }
-b1(v3: i64):
-    v5 = make Option_i64.Some(v3)
-    jump b3(v5)
+    v2 = convert signed i64 to i64 v0
+    v3 = convert signed i64 to i64 v1
+    v4 = const 18446744073
+    v5 = compare ult i64 v2, v4 : Dec
+    switch v5 { Yes => b1, No => b2 }
+b1():
+    v6 = const 1000000000
+    v7 = compare ult i64 v3, v6 : Dec
+    switch v7 { Yes => b3, No => b4 }
 b2():
-    v6 = make Option_i64.None()
-    jump b3(v6)
-b3(v4: Option_i64):
-    switch v4 { None => b4, Some => b5 }
+    v13 = make Option_i64.None()
+    return v13
+b3():
+    v8 = const 1000000000
+    v9 = int mulnuw i64 v2, v8
+    v10 = int addnuw i64 v9, v3
+    v11 = make Option_i64.Some(v10)
+    return v11
 b4():
-    v8 = make Option_i64.None()
-    return v8
-b5(v7: i64):
-    v9 = const 1000000000
-    v10 = checked mul i64 v7, v9 : u64_checked
-    switch v10 { value => b6, overflow => b7 }
-b6(v11: i64):
-    v13 = make Result_i64.Ok(v11)
-    jump b8(v13)
-b7():
-    v14 = make Result_i64.Error()
-    jump b8(v14)
-b8(v12: Result_i64):
-    switch v12 { Ok => b9, Error => b10 }
-b9(v15: i64):
-    v16 = convert checked signed i64 to i64 v1 : u64_checked
-    switch v16 { value => b11, overflow => b12 }
-b10():
-    v31 = make Option_i64.None()
-    return v31
-b11(v17: i64):
-    v19 = make Option_i64.Some(v17)
-    jump b13(v19)
-b12():
-    v20 = make Option_i64.None()
-    jump b13(v20)
-b13(v18: Option_i64):
-    switch v18 { None => b14, Some => b15 }
-b14():
-    v22 = make Option_i64.None()
-    return v22
-b15(v21: i64):
-    v23 = checked add i64 v15, v21 : u64_checked
-    switch v23 { value => b16, overflow => b17 }
-b16(v24: i64):
-    v26 = make Result_i64.Ok(v24)
-    jump b18(v26)
-b17():
-    v27 = make Result_i64.Error()
-    jump b18(v27)
-b18(v25: Result_i64):
-    switch v25 { Ok => b19, Error => b20 }
-b19(v28: i64):
-    v29 = make Option_i64.Some(v28)
-    return v29
-b20():
-    v30 = make Option_i64.None()
-    return v30
+    v12 = make Option_i64.None()
+    return v12
 }
 
 function std_dsystem_dtime__of(v0: i64) -> (i64, i64) total {

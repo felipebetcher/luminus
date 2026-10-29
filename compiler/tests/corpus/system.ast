@@ -3412,14 +3412,11 @@
     (body
       (block
         (let
-          (ctor Some
-            (fields
-              (field_pat value
-                (tuple
-                  (field_pat to
-                    (name seconds))))))
+          (tuple
+            (field_pat to
+              (name seconds)))
           (call
-            (name convert_checked)
+            (name convert_wrap)
             (arg x
               (path
                 (name time)
@@ -3427,41 +3424,13 @@
             (arg sign
               (ctor Unsigned))
             (arg width
-              (ctor W64)))
-          (else
-            (branch
-              (ctor None)
-              (block
-                (tail
-                  (ctor None))))))
+              (ctor W64))))
         (let
-          (ctor Ok
-            (fields
-              (field_pat value
-                (tuple
-                  (field_pat product
-                    (name whole))))))
+          (tuple
+            (field_pat to
+              (name part)))
           (call
-            (name mul_checked)
-            (arg a
-              (name seconds))
-            (arg b
-              (name billion)))
-          (else
-            (branch
-              (ctor Error)
-              (block
-                (tail
-                  (ctor None))))))
-        (let
-          (ctor Some
-            (fields
-              (field_pat value
-                (tuple
-                  (field_pat to
-                    (name part))))))
-          (call
-            (name convert_checked)
+            (name convert_wrap)
             (arg x
               (path
                 (name time)
@@ -3469,29 +3438,26 @@
             (arg sign
               (ctor Unsigned))
             (arg width
-              (ctor W64)))
+              (ctor W64))))
+        (let
+          (ctor Yes)
+          (binary <
+            (name seconds)
+            (number 18446744073))
           (else
             (branch
-              (ctor None)
+              (ctor No)
               (block
                 (tail
                   (ctor None))))))
         (let
-          (ctor Ok
-            (fields
-              (field_pat value
-                (tuple
-                  (field_pat
-                    (name sum))))))
-          (call
-            (name add_checked)
-            (arg a
-              (name whole))
-            (arg b
-              (name part)))
+          (ctor Yes)
+          (binary <
+            (name part)
+            (name billion))
           (else
             (branch
-              (ctor Error)
+              (ctor No)
               (block
                 (tail
                   (ctor None))))))
@@ -3499,7 +3465,11 @@
           (call
             (ctor Some)
             (arg value
-              (name sum))))))))
+              (binary +
+                (binary *
+                  (name seconds)
+                  (name billion))
+                (name part)))))))))
 (def time_of
   (function
     (binder nanoseconds

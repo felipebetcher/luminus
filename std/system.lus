@@ -684,18 +684,18 @@ extern clock_gettime: function (
 // `EOVERFLOW`: a time the clock gives that no Instant holds.
 overflow_number: i32 = const match target { .Arm64Apple { 84 } .X86_64Linux { 75 } };
 
-// A `timespec` in nanoseconds, or `.None` where it is below zero or past
-// `never`: the calendar may be set before 1970.
+// A `timespec` in nanoseconds, or `.None` where it is below zero, in the
+// last second before `never` or past it, or where its nanoseconds are not
+// below a billion: the calendar may be set before 1970. Read as unsigned, a
+// number below zero is past every bound, so one compare tests each field, and
+// below both bounds the product and the sum fit: 18446744072 seconds and a
+// billion nanoseconds are below 2^64.
 nanoseconds_of = function (time: Time) -> Option(u64) {
-    .Some(value = (to = seconds)) = convert_checked(x = time.seconds, sign = .Unsigned, width = .W64) else {
-        .None { .None }
-    };
-    .Ok(value = (product = whole)) = mul_checked(a = seconds, b = billion) else { .Error { .None } };
-    .Some(value = (to = part)) = convert_checked(x = time.nanoseconds, sign = .Unsigned, width = .W64) else {
-        .None { .None }
-    };
-    .Ok(value = (sum)) = add_checked(a = whole, b = part) else { .Error { .None } };
-    .Some(value = sum)
+    (to = seconds) = convert_wrap(x = time.seconds, sign = .Unsigned, width = .W64);
+    (to = part) = convert_wrap(x = time.nanoseconds, sign = .Unsigned, width = .W64);
+    .Yes = seconds < 18446744073 else { .No { .None } };
+    .Yes = part < billion else { .No { .None } };
+    .Some(value = seconds * billion + part)
 };
 
 // The `timespec` of a count of nanoseconds. The seconds are below 2^35 and the
