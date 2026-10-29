@@ -181,6 +181,17 @@ struct Opened {
     name: Option<Name>,
 }
 
+/// One `type` whose fields the walk is reading.
+struct Open {
+    id: TypeConId,
+    /// Its parameters, as they were given.
+    given: Vec<Value>,
+    /// The parameters [`Walk::is_self`] compares, each forced to its head,
+    /// made the first time a former of the same `type` is met inside this
+    /// one and kept while it is open.
+    forced: Option<Vec<Option<Value>>>,
+}
+
 /// One walk over a type. The variables below `outer.depth()` are the
 /// caller's; the ones above are what the walk opened.
 ///
@@ -208,7 +219,7 @@ pub(crate) struct Walk<'a, R> {
     /// The name of each field the walk is inside of, the outermost first.
     path: Vec<Name>,
     /// The formers whose fields the walk is reading, each at its parameters.
-    formers: Vec<(TypeConId, Vec<Value>)>,
+    formers: Vec<Open>,
     /// The `match`es whose branches the walk is reading, each as the stuck
     /// value it is, its scrutinee and the terms its branches close over, with
     /// the level the walk stood at when it opened them.
@@ -396,7 +407,7 @@ impl<'a, R: Rules> Walk<'a, R> {
     /// function type at each binder and its result, a stuck `match` branch by
     /// branch. A `type` met again at the same parameters ends there, and the
     /// test is [`Walk::is_self`], against each `type` of that former the walk
-    /// stands inside: one [`Walk::apart`] per parameter, and one
+    /// stands inside: one [`apart`] per parameter, each forced once, and one
     /// [`Walk::same`] per parameter where none is apart. All the applications of
     /// `type`s read in one walk are at most [`MAX_FORMERS_READ`], and at most
     /// [`MAX_FORMERS`] are open at once; one more is `TooDeep`. A walk of a
@@ -654,14 +665,19 @@ impl<'a, R: Rules> Walk<'a, R> {
             return R::leaf(self, whole, rec);
         };
         let given = given.to_vec();
-        if self.is_self(id, &given, rec)? {
-            return Ok(R::neutral());
-        }
+        let forced = match self.is_self(id, &given, rec)? {
+            Again::Yes => return Ok(R::neutral()),
+            Again::No(forced) => forced,
+        };
         if self.formers.len() >= MAX_FORMERS || self.read >= MAX_FORMERS_READ {
             return Err(CoreError::TooDeep);
         }
         self.read = self.read.saturating_add(1);
-        self.formers.push((id, given.clone()));
+        self.formers.push(Open {
+            id,
+            given: given.clone(),
+            forced,
+        });
         for ctor in ctors {
             let fields = self
                 .cx
@@ -683,10 +699,24 @@ impl<'a, R: Rules> Walk<'a, R> {
     }
 
     /// Whether a former at these parameters is one the walk is reading:
-    /// `Self`, compared on the parameters the judgment names.
-    fn is_self(&mut self, id: TypeConId, given: &[Value], rec: u32) -> Result<bool, CoreError> {
-        if !self.formers.iter().any(|(former, _)| *former == id) {
-            return Ok(false);
+    /// `Self`, compared on the parameters the judgment names. Where it is
+    /// not, the parameters it forced to compare come back, for the entry the
+    /// walk opens for it.
+    ///
+    /// # Cost
+    ///
+    /// Nothing where no former of `id` is open. Otherwise one forcing of each
+    /// compared parameter of `given`, and of each open former of `id` the
+    /// first time it is compared, and then per open former of `id` one
+    /// comparison of heads per parameter and, where none is apart, one
+    /// [`Walk::same`] per parameter. A walk that opens `d` formers of one
+    /// `type` forces `d` times and compares heads `d * d / 2` times: a
+    /// parameter is never forced again for each former it is compared with,
+    /// which made a chain of calls `add(add(lo, k), j)` cost the cube of its
+    /// length.
+    fn is_self(&mut self, id: TypeConId, given: &[Value], rec: u32) -> Result<Again, CoreError> {
+        if !self.formers.iter().any(|open| open.id == id) {
+            return Ok(Again::No(None));
         }
         let compared: Vec<bool> = match R::SELF_AT {
             SelfAt::All => vec![true; given.len()],
@@ -700,74 +730,69 @@ impl<'a, R: Rules> Walk<'a, R> {
                     .collect()
             }
         };
+        let mine = self.forced(given, &compared, rec)?;
         for at in 0..self.formers.len() {
-            let Some((former, held)) = self.formers.get(at).cloned() else {
+            let Some(open) = self.formers.get(at) else {
                 break;
             };
-            if former != id || held.len() != given.len() {
+            if open.id != id || open.given.len() != given.len() {
                 continue;
             }
-            let pairs: Vec<(&Value, &Value)> = held
-                .iter()
-                .zip(given)
-                .enumerate()
-                .filter(|(place, _)| compared.get(*place).copied().unwrap_or(true))
-                .map(|(_, pair)| pair)
-                .collect();
-            let mut same = true;
-            for (one, other) in &pairs {
-                if self.apart(one, other, rec)? {
-                    same = false;
-                    break;
+            let held = open.given.clone();
+            let theirs = match open.forced.clone() {
+                Some(forced) => forced,
+                None => {
+                    let forced = self.forced(&held, &compared, rec)?;
+                    if let Some(open) = self.formers.get_mut(at) {
+                        open.forced = Some(forced.clone());
+                    }
+                    forced
                 }
+            };
+            let apart = theirs
+                .iter()
+                .zip(&mine)
+                .any(|pair| matches!(pair, (Some(one), Some(other)) if apart(one, other)));
+            if apart {
+                continue;
             }
-            for (one, other) in pairs.iter().take_while(|_| same) {
-                if !self.same(one, other, rec)? {
+            let mut same = true;
+            for (place, (one, other)) in held.iter().zip(given).enumerate() {
+                if compared.get(place).copied().unwrap_or(true) && !self.same(one, other, rec)? {
                     same = false;
                     break;
                 }
             }
             if same {
-                return Ok(true);
+                return Ok(Again::Yes);
             }
         }
-        Ok(false)
+        Ok(Again::No(Some(mine)))
     }
 
-    /// Whether two values, each forced to its head, are stuck terms that
-    /// conversion tells apart at once: another variable at the head, or
-    /// another number of eliminations after the same one. Conversion of two
-    /// calls first compares their arguments, and each argument the same way
-    /// down to where the two differ, so a chain of calls such as
-    /// `add(add(lo, k), j)` met again one step longer costs it a time that
-    /// grows with the cube of the chain. The forced forms answer at once,
-    /// and every value [`Walk::is_self`] compares is forced once and kept.
+    /// Each parameter that `compared` names, forced to its head with every
+    /// global unfolded, for [`apart`].
     ///
     /// # Cost
     ///
-    /// Two [`force_at_with`], each the cost of the first forcing of its
-    /// value and constant after it, since a glued call keeps what it unfolds
-    /// to. Then a comparison of two heads and two lengths.
-    ///
-    /// # Invariants
-    ///
-    /// Answers yes only where [`Walk::same`] answers no: two forced stuck
-    /// terms are compared by their heads and then their spines, element by
-    /// element, and spines of two lengths are different.
-    ///
-    /// # Called by
-    ///
-    /// [`Walk::is_self`].
-    fn apart(&mut self, one: &Value, other: &Value, rec: u32) -> Result<bool, CoreError> {
-        let one = force_at_with(self.cx, one.clone(), rec, Unfolding::All)?;
-        let other = force_at_with(self.cx, other.clone(), rec, Unfolding::All)?;
-        Ok(match (&one, &other) {
-            (
-                Value::Rigid(Head::Var(left), left_spine),
-                Value::Rigid(Head::Var(right), right_spine),
-            ) => left != right || left_spine.len() != right_spine.len(),
-            _ => false,
-        })
+    /// One [`force_at_with`] per compared parameter: the cost of its first
+    /// forcing, since a glued call keeps what it unfolds to.
+    fn forced(
+        &mut self,
+        given: &[Value],
+        compared: &[bool],
+        rec: u32,
+    ) -> Result<Vec<Option<Value>>, CoreError> {
+        given
+            .iter()
+            .enumerate()
+            .map(
+                |(place, value)| match compared.get(place).copied().unwrap_or(true) {
+                    true => force_at_with(self.cx, value.clone(), rec, Unfolding::All).map(Some),
+                    false => Ok(None),
+                },
+            )
+            .collect()
     }
 
     /// A run of fields, each opened for the ones after it. `Some` is the
@@ -951,4 +976,40 @@ fn gives_a_type(cx: &Cx, ty: TermId) -> bool {
         }
     }
     false
+}
+
+/// What [`Walk::is_self`] found of a former at its parameters.
+enum Again {
+    /// It is `Self`.
+    Yes,
+    /// It is another type: the parameters forced to compare it, where a
+    /// former of the same `type` was open.
+    No(Option<Vec<Option<Value>>>),
+}
+
+/// Whether two values, each forced to its head, are stuck terms that
+/// conversion tells apart at once: another variable at the head, or another
+/// number of eliminations after the same one. Conversion of two calls first
+/// compares their arguments, and each argument the same way down to where
+/// the two differ, so a chain of calls such as `add(add(lo, k), j)` met again
+/// one step longer costs it a time that grows with the cube of the chain.
+/// The forced forms answer at once.
+///
+/// # Cost
+///
+/// Constant: a comparison of two heads and two lengths.
+///
+/// # Invariants
+///
+/// Answers yes only where [`Walk::same`] answers no: two forced stuck terms
+/// are compared by their heads and then their spines, element by element,
+/// and spines of two lengths are different.
+fn apart(one: &Value, other: &Value) -> bool {
+    match (one, other) {
+        (
+            Value::Rigid(Head::Var(left), left_spine),
+            Value::Rigid(Head::Var(right), right_spine),
+        ) => left != right || left_spine.len() != right_spine.len(),
+        _ => false,
+    }
 }
