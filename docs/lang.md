@@ -5167,7 +5167,11 @@ what it reads and nothing else of the scope.
   `Splits(F(k))` for every `k`. It is read at the instance that matching its
   result against the part of the type that is asked finds, with its
   parameters as the unknowns, and it holds there when that instance
-  converts to the part.
+  converts to the part. Every part of the type is asked, the type itself
+  first: a fact that holds at a part decides that part before the rules
+  look at it. So `kept: Objective(Vec(T = u64))` decides
+  `Objective(Vec(T = u64))`, and that type where it stands inside another,
+  without reading the fields of `Vec`.
 - **The evidence** is a certificate of 3.1, one of the readings of a type
   named above, or a term: a proof written with the lemmas of the library
   over the goal's own terms, and computation where the data is closed.
@@ -6782,11 +6786,11 @@ class `*`, and its `.Yes` holds a fact of one thread.
 - on a type variable of any sort, `T: * Type` included, on an application of
   a variable or of a projection, `algebra.Valid(value)`, and on a call of a
   definition that does not reduce, `Objective(P)` is not decided by looking.
-  A hole of that type then reads the facts `Objective` in scope, the erased
-  variables and fields of that type: each says it of one type, and the hole asks them for
-  what it does not decide, at any depth of `P`. So a generic declaration takes
-  the fact as a parameter, `objective: Objective(P)`, and a call decides it at
-  its `P`.
+  A hole of that type reads the facts `Objective` in scope, the erased
+  variables and fields of that type: each says it of one type, and the hole
+  asks them at every part of `P`, `P` itself included, before it looks at
+  that part (section 3). So a generic declaration takes the fact as a
+  parameter, `objective: Objective(P)`, and a call decides it at its `P`.
 
 A type that is not objective is made so under a stamp: `At(Q, v)` is `Q` as a
 thread that has seen `v` holds it (section 4.10). When the hole fails, the
