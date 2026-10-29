@@ -67,12 +67,13 @@ if ! command -v cargo-nextest >/dev/null 2>&1; then
 fi
 
 # ---- the crates, and a warm build --------------------------------------------
-# The cache keeps what is on disk when this script ends. A full build of the
-# tests takes longer than the cache allows, so this builds for as long as the
-# budget leaves and stops; cargo continues from there in the session.
+# The cache keeps what is on disk when this script ends. A full build takes
+# longer than the cache allows, so this builds the `lus` binary first and then
+# the tests of `lus_cli`, for as long as the budget leaves, and stops; cargo
+# continues from there in the session.
 mkdir -p /opt/luminus/target
 export CARGO_TARGET_DIR=/opt/luminus/target
 cd "$repo/compiler"
 cargo fetch
-timeout 150 cargo build --profile checked --workspace --tests || true
+timeout 200 sh -c 'cargo build --profile checked -p lus_cli --bin lus && cargo build --profile checked -p lus_cli --tests' || true
 echo "setup: done"

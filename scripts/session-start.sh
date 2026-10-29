@@ -23,10 +23,21 @@ if [ -d /opt/luminus/target ] && [ ! -e compiler/target ]; then
     ln -s /opt/luminus/target compiler/target
 fi
 
-# The tests build in the background; a session that needs them reads the log.
-( cd compiler && nohup cargo build --profile checked --workspace --tests >/tmp/luminus-build.log 2>&1 & ) || true
+# The build runs in the background in three steps, so that what a session
+# needs first is ready first: the `lus` binary, the tests of `lus_cli` (the
+# fixtures under `compiler/tests`), then every other test binary. From a cold
+# cache on four cores the steps take minutes each; a warm cache makes them
+# seconds. The log says which step is running and when each ended.
+(
+    cd compiler && nohup sh -c '
+        for step in "-p lus_cli --bin lus" "-p lus_cli --tests" "--workspace --tests"; do
+            echo "== cargo build --profile checked $step, $(date +%T)"
+            cargo build --profile checked $step
+            echo "== done, $(date +%T)"
+        done' >/tmp/luminus-build.log 2>&1 &
+) || true
 
 echo "cloud session on $(uname -m) Linux: $(clang --version | head -1); $(cargo --version 2>/dev/null); \
-the tests are building in the background, log at /tmp/luminus-build.log; \
+the lus binary, then the lus_cli tests, then every test are building in the background, log at /tmp/luminus-build.log; \
 measure with GNU time, '/usr/bin/time -v', not '/usr/bin/time -l'."
 exit 0
