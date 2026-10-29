@@ -3,10 +3,10 @@
 //! and no other, with one of three answers, and with the proof a hole of the
 //! same goal is filled with at the end of the definition.
 //!
-//! Nothing of the language asks a goal at a point yet, so each test turns on
-//! the switch of the context that asks the goal of every hole where the hole
-//! is made, as well as at the end. A `_` in a body is then a goal asked at
-//! that statement.
+//! A hole whose goal holds no unknown where it is made is decided there; any
+//! other waits for the end. Most tests turn on the switch of the context that
+//! asks the goal of every hole where the hole is made, whatever it holds, so
+//! that a `_` in a body is a goal asked at that statement.
 //!
 //! Every test runs against the real `std/`.
 
@@ -149,6 +149,8 @@ struct Out {
     diagnostics: Vec<Diagnostic>,
     asked: Vec<(u32, Answer)>,
     filled: Vec<(u32, Proof)>,
+    /// The lines of the holes decided where they were made.
+    in_place: Vec<u32>,
 }
 
 impl Out {
@@ -337,10 +339,17 @@ fn run_with(text: &str, in_place: bool, budget: Option<u64>) -> Out {
             };
             filled.push((line, proof_of(ctx, term)));
         }
+        let in_place = ctx
+            .decided_in_place()
+            .to_vec()
+            .into_iter()
+            .filter_map(|origin| line_of(ctx, origin))
+            .collect();
         Out {
             diagnostics,
             asked,
             filled,
+            in_place,
         }
     })
 }
@@ -431,6 +440,55 @@ fn the_same_goal_one_statement_earlier_is_refuted_with_its_counterexample() {
         "{:#?}",
         out.errors()
     );
+}
+
+// ---- when a hole of the program is decided ------------------------------------
+
+#[test]
+fn a_hole_whose_goal_holds_no_unknown_is_decided_where_it_stands() {
+    // With no switch on: the goal of line 4 names `i` and `j`, which are in
+    // scope, and nothing else.
+    let out = run_with(
+        "\
+pub extern use_it: function (i: u64) -> u64;
+pub probe = function (i: u64, j: u64) -> u64 {
+    .Yes = i < j else { .No { i } };
+    below: Less(i, j) = _;
+    use_it(i)
+};
+",
+        false,
+        None,
+    );
+    assert_eq!(out.errors(), Vec::<String>::new());
+    assert_eq!(out.in_place, vec![4]);
+    let filled = out.filled_at(4).decided.as_deref().expect("a decided term");
+    assert!(filled.contains("hypotheses: #"), "{filled}");
+}
+
+#[test]
+fn a_hole_whose_goal_holds_an_unknown_is_decided_at_the_end() {
+    // The second number of the goal of line 6 is an unknown where the hole is
+    // made, which the next statement fixes: the hole waits for the end.
+    let out = run_with(
+        "\
+pub extern use_it: function (i: u64) -> u64;
+pub probe = function (i: u64) -> u64 {
+    fact: Le(
+        1,
+        _,
+    ) = _;
+    same: Le(1, 3) = fact;
+    use_it(i)
+};
+",
+        false,
+        None,
+    );
+    assert_eq!(out.errors(), Vec::<String>::new());
+    assert_eq!(out.in_place, Vec::<u32>::new());
+    let filled = out.filled_at(6).decided.as_deref().expect("a decided term");
+    assert!(filled.contains("goal: Le(1, 3)"), "{filled}");
 }
 
 // ---- a goal of 3.2 at a point ------------------------------------------------

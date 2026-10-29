@@ -1,0 +1,45 @@
+error[LUS2002]: cannot infer: cannot infer `full`; write `full = ...`
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:27:21
+   |
+27 |     (got = again) = memory.read(at = child.state.ref);   //~ ERROR LUS2002
+   |                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = type: Full(Uninit)
+   = unknown: ?43
+   = binder: full
+   = write: full = ...
+   = waiting: `cast(value = Full(_))` = `?43`
+note: waits on `cast(value = Full(_))` = `?43`
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:27:21
+
+error[LUS2002]: cannot infer: cannot infer `full`; write `full = ...`
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:45:20
+   |
+45 |     (got = gone) = memory.read(at = child.state.ref);   //~ ERROR LUS2002
+   |                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = type: Full(Uninit)
+   = unknown: ?68
+   = binder: full
+   = write: full = ...
+   = waiting: `cast(value = Full(_))` = `?68`
+note: waits on `cast(value = Full(_))` = `?68`
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:45:20
+
+error[LUS4018]: there is no access here: no `memory.Access(at.slot.ref, _, _)` is in scope for `access`: `whole` is at that address with a cell of `driver.TaskCell(Out, S = u64, C = driver.NoChildren)`, and the request asks a cell of `driver.TaskCell(Out, value.first)`
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:53:19
+   |
+53 |     (got = all) = memory.read(at = child);   //~ ERROR LUS4018
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^
+   = binder: access
+   = request: memory.Access(at.slot.ref, _, _)
+
+error[LUS2001]: type mismatch: expected `memory.Ref(driver.TaskCell(Out, first))`, found `memory.Ref(driver.TaskCell(Out, S = u64, C = driver.NoChildren))`
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:58:40
+   |
+58 |     child: Ref(TaskCell(Out, first)) = at.slot.ref;   //~ ERROR LUS2001
+   |                                        ^^^^^^^^^^^
+   = expected: memory.Ref(driver.TaskCell(Out, first))
+   = found: memory.Ref(driver.TaskCell(Out, S = u64, C = driver.NoChildren))
+   = difference: at = argument 0, expected = driver.TaskCell(Out, first), found = driver.TaskCell(Out, S = u64, C = driver.NoChildren)
+note: the argument that differs is a `Type`, and section 3.4 takes no cast there
+  --> compiler/tests/check/fail/a_view_of_a_cell_whose_content_is_gone/main.lus:58:40
+4 errors

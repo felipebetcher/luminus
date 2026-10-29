@@ -1,0 +1,186 @@
+// The two tasks of `tasks_on_the_inline_driver`, written as async functions:
+// the checker makes each step from the body, with the state it keeps across
+// each `await` and what it waits on there (lang.md 2.5). They run on the
+// driver that performs every request at once on the thread that asks, and
+// print what the steps written by hand print.
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Heap) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(Instance, Handle) = std.driver;
+(Duration) = std.system;
+(inline, Kept) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+long: Duration = .Duration(seconds = 0, nanoseconds = 2000000);
+
+// ---- Sleeping twice ---------------------------------------------------------
+
+naps = async function () -> u64 {
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
+    match slept {
+        .Ok { puts(text = "slept once"); }
+        .Error { puts(text = "the first sleep failed"); }
+    };
+    .One(answer = .Sleep(result = again)) = driver.sleep(duration = short).await;
+    match again {
+        .Ok { puts(text = "slept twice"); }
+        .Error { puts(text = "the second sleep failed"); }
+    };
+    2
+};
+
+// ---- A race of two sleeps ---------------------------------------------------
+// The race gives the reply of the sleep that came and keeps the other, which
+// the task asks again: the state after that `await` holds what the driver
+// kept, erased, so that what it waits on is known (lang.md 2.5).
+
+// Which sleep came first: 1 for the short one, 2 for the long one.
+race = async function () -> u64 {
+    .Any(raced) = .Any(first = .Sleep(duration = short), second = .Sleep(duration = long)).await;
+    match raced {
+        .First(reply = .Sleep(result = came), rest) {
+            match came {
+                .Ok { puts(text = "the short sleep came first"); }
+                .Error { puts(text = "the short sleep failed first"); }
+            };
+            .Resume(answer = .Sleep(result = slept)) = .Resume(rest).await;
+            match slept {
+                .Ok { puts(text = "the long sleep came too"); }
+                .Error { puts(text = "the long sleep failed"); }
+            };
+            1
+        }
+        .Second(reply = .Sleep(result = came), rest) {
+            match came {
+                .Ok { puts(text = "the long sleep came first"); }
+                .Error { puts(text = "the long sleep failed first"); }
+            };
+            .Resume(answer = .Sleep(result = slept)) = .Resume(rest).await;
+            match slept {
+                .Ok { puts(text = "the short sleep came too"); }
+                .Error { puts(text = "the short sleep failed"); }
+            };
+            2
+        }
+    }
+};
+
+// ---- A child ----------------------------------------------------------------
+// A task that awaits naps runs naps' machine inside its own: what naps waits
+// on, it waits on, and what naps keeps across a stop, it keeps (lang.md 2.5).
+
+parent = async function () -> u64 {
+    count = naps().await;
+    puts(text = "the parent saw naps end");
+    count
+};
+
+// ---- The program ------------------------------------------------------------
+// Each task is spawned by its future, `naps()`, which runs nothing: `spawn`
+// starts it in an empty cell, and `join` waits for its end and gives the cell
+// back, with the result in it (lang.md 4.11).
+
+sleep_twice = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+    .Some(value = (at = sleeper)) = memory.alloc(T = naps.Cell(Kept, .Args, naps.start(Kept, .Args))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = spawned, on = handed, task = napped)) = driver.spawn(fut = naps(), at = sleeper, rt, on) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = reaped)) = driver.join(at = sleeper, on = handed, task = napped) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match sleeper.result == 2 {
+        .Yes { puts(text = "the sleeper ended"); }
+        .No { puts(text = "the sleeper gave another result"); }
+    };
+    memory.free(at = sleeper);
+    .Ok(value = (rt = spawned, on = reaped))
+};
+
+naps_in_a_parent = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+    .Some(value = (at = cell)) = memory.alloc(T = parent.Cell(Kept, .Args, parent.start(Kept, .Args))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = spawned, on = handed, task = child)) = driver.spawn(fut = parent(), at = cell, rt, on) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = reaped)) = driver.join(at = cell, on = handed, task = child) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match cell.result == 2 {
+        .Yes { puts(text = "the parent ended with what naps gave"); }
+        .No { puts(text = "the parent gave another result"); }
+    };
+    memory.free(at = cell);
+    .Ok(value = (rt = spawned, on = reaped))
+};
+
+race_two = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+    .Some(value = (at = racer)) = memory.alloc(T = race.Cell(Kept, .Args, race.start(Kept, .Args))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = spawned, on = handed, task = raced)) = driver.spawn(fut = race(), at = racer, rt, on) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = reaped)) = driver.join(at = racer, on = handed, task = raced) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match racer.result == 1 {
+        .Yes { puts(text = "the racer saw the short sleep first"); }
+        .No { puts(text = "the racer saw the long sleep first"); }
+    };
+    memory.free(at = racer);
+    .Ok(value = (rt = spawned, on = reaped))
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = once, on = first)) = sleep_twice(rt = here, on = handle) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = (rt = twice, on = second)) = race_two(rt = once, on = first) else { .Error(reason) { .Error(reason) } };
+    .Ok(value = (rt = thrice, on = third)) = naps_in_a_parent(rt = twice, on = second) else { .Error(reason) { .Error(reason) } };
+    // A second handle cuts the right in halves; the two merge back to the
+    // whole, which `close` asks.
+    (on = one, more = other) = driver.share(on = third);
+    (on = whole) = driver.merge(on = one, more = other);
+    driver.close(rt = thrice, on = whole);
+    close_heap();
+    .Ok(value = { })
+};

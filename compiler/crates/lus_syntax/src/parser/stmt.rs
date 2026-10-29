@@ -3,7 +3,7 @@
 
 use lus_diag::span::Span;
 
-use crate::ast::{Expr, ExprId, Ident, Pat, Range, Stmt, StmtId};
+use crate::ast::{Expr, ExprId, Ident, MachinePart, Pat, Range, Stmt, StmtId};
 use crate::parser::cursor::Shape;
 use crate::parser::pat::PatPlace;
 use crate::parser::{
@@ -18,7 +18,10 @@ impl Parser<'_> {
         let mut stmts = Vec::new();
         while !self.at_kind(TokenKind::Eof) {
             let before = self.mark();
-            stmts.push(self.top_statement());
+            let stmt = self.top_statement();
+            self.machine_parts(stmt, MachinePart::ALL.as_slice(), &mut stmts);
+            stmts.push(stmt);
+            self.machine_parts(stmt, MachinePart::AFTER.as_slice(), &mut stmts);
             // Nothing below can leave the parser where it was, but a statement
             // that took no token would loop for ever, so the cursor moves.
             if self.mark() == before {
@@ -26,6 +29,42 @@ impl Parser<'_> {
             }
         }
         self.builder.add_stmt_list(&stmts)
+    }
+
+    /// The definitions of `parts` of the machine of an async function, each
+    /// bound to its part: `name#plain`, `name#Frame` and the rest of
+    /// [`MachinePart::ALL`] before its own, which is the record of them and
+    /// has them in scope; [`MachinePart::AFTER`] after it, public where the
+    /// record is, since a call of the function in another module is a call
+    /// of `name#future`.
+    fn machine_parts(&mut self, stmt: StmtId, parts: &[MachinePart], stmts: &mut Vec<StmtId>) {
+        let Stmt::Def {
+            is_pub,
+            name,
+            value: Some(function),
+            ..
+        } = *self.builder.stmt(stmt)
+        else {
+            return;
+        };
+        if !matches!(self.builder.expr(function), Expr::Async(_)) {
+            return;
+        }
+        let span = self.builder.stmt_span(stmt);
+        let text = self.interner.get(name.sym).to_string();
+        for &part in parts {
+            let sym = self.interner.intern(&format!("{text}{}", part.suffix()));
+            let value = self
+                .builder
+                .add_expr(Expr::Machine { function, part }, name.span);
+            let def = Stmt::Def {
+                is_pub: is_pub && MachinePart::AFTER.contains(&part),
+                name: Ident::new(sym, name.span),
+                ty: None,
+                value: Some(value),
+            };
+            stmts.push(self.builder.add_stmt(def, span));
+        }
     }
 
     /// One statement of the top level, with its recovery.
@@ -443,6 +482,8 @@ fn starts_an_expression(kind: TokenKind) -> bool {
             | TokenKind::KwSelfType
             | TokenKind::KwConst
             | TokenKind::KwTracked
+            | TokenKind::KwAsync
+            | TokenKind::KwAwait
             | TokenKind::Name
             | TokenKind::Underscore
             | TokenKind::Number

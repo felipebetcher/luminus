@@ -1,0 +1,6 @@
+slept once
+slept twice
+the state kept the parameter and the binding
+slept before the echo
+the echo gave its argument back
+exit 0

@@ -14,7 +14,7 @@
 // written by hand.
 
 (Ref, Access, Heap, Alloc, Part, part_sum, part_half, PartLe) = std.memory;
-(Event, Host, Blocking, Exited) = std.effects;
+(Event, Host, Blocking, Exited, exit) = std.effects;
 (ThreadId, Mask) = std.invariant;
 (Name, Law, Token) = std.ghost;
 ghost = std.ghost;
@@ -226,6 +226,20 @@ pub Reply = type (Later: function (kept: 0 Leaf) -> Type, want: Request(Later)) 
     pub Cancel(kept: 0 Leaf, rest: 0 Later(kept), answer: Answer(kept)): Self(cancel(kept, rest, Later = Later)),
 };
 
+// A request a function builds is the function's result, a new value that
+// only its type speaks of (lang.md 1.3, rule 6): each of these gives the
+// request and the equation to the request it is, which `await` reads, so
+// that the reply names what was asked (lang.md 2.6).
+pub sleep = function (Later: function (kept: 0 Leaf) -> 1 Type, duration: Duration)
+    -> (want: Request(Later), same: Eq(want, .One(leaf = .Sleep(duration)))) {
+    (want = .One(leaf = .Sleep(duration)), same = .Refl)
+};
+
+pub pause = function (Later: function (kept: 0 Leaf) -> 1 Type)
+    -> (want: Request(Later), same: Eq(want, .One(leaf = .Pause))) {
+    (want = .One(leaf = .Pause), same = .Refl)
+};
+
 // The reply of a leaf that was not performed: `.Cancelled`, and its tokens as
 // they came. A read leaves the buffer as it was, and no byte came.
 pub cancelled = function (leaf: Leaf) -> (reply: Answer(leaf)) {
@@ -254,22 +268,29 @@ pub Wake = type (Later: function (kept: 0 Leaf) -> Type, asked: Option(Request(L
     pub Replied(want: 0 Request(Later), reply: Reply(want), same: Eq(asked, .Some(value = want))),
 };
 
-// The cell of a task: its state, a slot for its result, and the bell that
-// rings at its end. The result's type depends on the state it started with,
-// `first`, which no field holds after the first step.
-pub TaskCell = type (S: Type, T: function (state: S) -> Type, first: 0 S) {
-    pub TaskCell(state: S, result: T(first), ended: Bell),
+// The slots of a task that awaits no child: none.
+pub NoChildren = * type { pub NoChildren };
+
+// The cell of a task: its state, a slot for its result, the bell that rings
+// at its end, and the slots of the children it awaits. The result's type
+// depends on the state it started with, `first`, which no field holds after
+// the first step.
+pub TaskCell = type (S: Type, T: function (state: 0 S) -> Type, first: 0 S, C: Type = NoChildren) {
+    pub TaskCell(state: S, result: T(first), ended: Bell, children: C),
 };
 
-// What a step leaves in the cell: the next state, and that it asked what it
-// handed up; or the result, and the state gone.
+// What a step leaves in the cell: the next state, that it asked what it
+// handed up, and what it holds of its slots there; or the result, the state
+// gone, and no child held.
 pub CellAfter = function (
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
     Later: function (kept: 0 Leaf) -> Type,
-    Asks: 0 function (state: S) -> Option(Request(Later)),
-    at: Ref(TaskCell(T, first)),
+    Asks: 0 function (state: 0 S) -> Option(Request(Later)),
+    C: Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
+    at: Ref(TaskCell(T, first, C)),
     next: Step(Later),
     after: S,
 ) -> tracked Type {
@@ -277,11 +298,20 @@ pub CellAfter = function (
         .Wait(want) {
             (
                 state: Access(at.state.ref, .Init(after)),
+                filled: Filled(after),
                 slot: Access(at.result.ref, .Uninit),
                 asks: Eq(Asks(after), .Some(value = want)),
+                kids: Kids(at.children.ref, after),
             )
         }
-        .Done { (state: Access(at.state.ref, .Uninit), value: 0 T(first), result: Access(at.result.ref, .Init(value))) }
+        .Done {
+            (
+                state: Access(at.state.ref, .Uninit),
+                value: 0 T(first),
+                result: Access(at.result.ref, .Init(value)),
+                kids: Access(at.children.ref, .Uninit),
+            )
+        }
     }
 };
 
@@ -289,20 +319,26 @@ pub CellAfter = function (
 // end. `Asks` reads off a state the request it is waiting on, `.None` before
 // the first step. `Block` is what the driver gives a step to wait with:
 // Blocking where the task runs on a thread of its own, nothing where it shares
-// a loop. `Later` is what the driver keeps of a race.
+// a loop. `Later` is what the driver keeps of a race. `C` is the slots of
+// the children the task awaits, and `Kids` what it holds of them in each
+// state.
 pub StepOf = function (
     Block: function (thread: ThreadId) -> tracked Type,
     Later: function (kept: 0 Leaf) -> Type,
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
-    Asks: 0 function (state: S) -> Option(Request(Later)),
+    Asks: 0 function (state: 0 S) -> Option(Request(Later)),
+    C: Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
 ) -> Type {
     function (
-        at: Ref(TaskCell(T, first)),
+        at: Ref(TaskCell(T, first, C)),
         state: 0 S,
         cell: Access(at.state.ref, .Init(state)),
+        filled: Filled(state),
         slot: Access(at.result.ref, .Uninit),
+        kids: Kids(at.children.ref, state),
         got: Wake(Asks(state)),
         thread: ThreadId,
         done: List(Event),
@@ -314,12 +350,184 @@ pub StepOf = function (
             host: Host(append(_, done)),
             next: Step(Later),
             after: 0 S,
-            cell: CellAfter(Asks, at, next, after),
+            cell: CellAfter(Asks, Kids, at, next, after),
             root: Mask(thread, .Top),
             may: Block(thread),
         ),
         Exited,
     )
+};
+
+// ---- Machines --------------------------------------------------------------
+// What the checker makes of an async function, the value of its name
+// (lang.md 2.5): its parameters as a tuple, what a future holds; its states,
+// over the driver's `Later` and the arguments it started with; what it asks of
+// the driver beside what every step gets (nothing yet); the type of its result
+// at those arguments, the same at every state; the cell it runs in; the slots
+// of the children it awaits, and what it holds of them in each state; what it
+// waits on in each state; the state it starts in, erased, which types name;
+// the function that builds that state from the arguments where the task
+// starts; and its step. A state is a value the cell owns, which may be used
+// once: the step takes it out and writes the next one back, and a function
+// that names a state in a type takes it erased. The body never names
+// `Later`: a state holds a value of it only erased, behind `hold`, which the
+// driver gives where its `Later` is known. A `Machine` is a key or nothing,
+// as an `Allocator` is.
+
+pub Machine = * type {
+    pub Machine(
+        Args: Type,
+        State: function (Later: function (kept: 0 Leaf) -> 1 Type, args: 0 Args) -> Type,
+        Needs: tracked Type,
+        Output: function (args: 0 Args) -> Type,
+        Cell: function (Later: function (kept: 0 Leaf) -> 1 Type, args: 0 Args, first: 0 State(Later, args)) -> Type,
+        Children: function (Later: function (kept: 0 Leaf) -> 1 Type, args: 0 Args) -> Type,
+        Kids: function (
+            Later: function (kept: 0 Leaf) -> 1 Type,
+            args: 0 Args,
+            at: Ref(Children(Later, args)),
+            state: 0 State(Later, args),
+        ) -> tracked Type,
+        Asks: 0 function (Later: function (kept: 0 Leaf) -> 1 Type, args: 0 Args, state: 0 State(Later, args)) -> Option(Request(Later)),
+        start: 0 function (Later: function (kept: 0 Leaf) -> 1 Type, args: 0 Args) -> State(Later, args),
+        begin: function (Later: function (kept: 0 Leaf) -> 1 Type, args: Args)
+            -> (state: State(Later, args), same: Eq(state, start(Later, args)), filled: Filled(state)),
+        step: function (
+            Block: function (thread: ThreadId) -> tracked Type,
+            Later: function (kept: 0 Leaf) -> 1 Type,
+            hold: function (kept: 0 Leaf, rest: 0 Later(kept)) -> (get: 0 function (u: Unit) -> Later(kept), same: Eq(get(.Unit), rest)),
+            args: 0 Args,
+            capturable: Capturable(Args),
+            first: 0 State(Later, args),
+        ) -> StepOf(
+            Block,
+            function (state) { Output(args) },
+            first,
+            function (state) { Asks(args, state, Later = Later) },
+            function (at, state) { Kids(Later, args, at, state) },
+            C = Children(Later, args),
+        ),
+    ),
+};
+
+// One step of a child task in its parent's slot: the step called as a driver
+// calls it, with what woke the parent, which is what woke the child (lang.md
+// 2.5). The parent runs the child's machine inside its own: nothing is
+// copied, and the child's state stays in its cell.
+pub step_child = function (
+    Block: function (thread: ThreadId) -> tracked Type,
+    Later: function (kept: 0 Leaf) -> Type,
+    S: Type,
+    T: function (state: 0 S) -> Type,
+    first: 0 S,
+    Asks: 0 function (state: 0 S) -> Option(Request(Later)),
+    C: Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
+    step: StepOf(Block, T, first, Asks, Kids, C = C),
+    at: Ref(TaskCell(T, first, C)),
+    state: 0 S,
+    cell: Access(at.state.ref, .Init(state)),
+    filled: Filled(state),
+    slot: Access(at.result.ref, .Uninit),
+    kids: Kids(at.children.ref, state),
+    got: Wake(Asks(state)),
+    thread: ThreadId,
+    done: List(Event),
+    host: Host(done),
+    root: Mask(thread, .Top),
+    may: Block(thread),
+) -> Result(
+    (
+        host: Host(append(_, done)),
+        next: Step(Later),
+        after: 0 S,
+        cell: CellAfter(Asks, Kids, at, next, after),
+        root: Mask(thread, .Top),
+        may: Block(thread),
+    ),
+    Exited,
+) {
+    step(at, got, state = state, filled = filled)
+};
+
+// The first state of the machine of an async function at those arguments,
+// where a parent starts it as a child, and that it is that state: the machine
+// is a key, so its start is known where the program is built (lang.md 2.15).
+pub start_machine = function (
+    F: const Machine,
+    Later: function (kept: 0 Leaf) -> 1 Type,
+    args: F.Args,
+) -> (state: F.State(Later, args), same: Eq(state, F.start(Later, args)), filled: Filled(state)) {
+    F.begin(args, Later = Later)
+};
+
+// One step of the machine of an async function, as a child in its parent's
+// slot: the machine is a key, so its step is known where the program is built
+// (lang.md 2.15), and the parent gives it the driver's `Block`, `Later` and
+// `hold` it was given. The step's families capture the arguments, held at 0,
+// so the arguments are `Capturable` (lang.md 2.5, 3.8): the caller, which
+// knows `F`, decides it.
+pub step_machine = function (
+    F: const Machine,
+    Block: function (thread: ThreadId) -> tracked Type,
+    Later: function (kept: 0 Leaf) -> 1 Type,
+    hold: function (kept: 0 Leaf, rest: 0 Later(kept)) -> (get: 0 function (u: Unit) -> Later(kept), same: Eq(get(.Unit), rest)),
+    args: 0 F.Args,
+    capturable: Capturable(F.Args),
+    first: 0 F.State(Later, args),
+    at: Ref(TaskCell(function (state) { F.Output(args) }, first, F.Children(Later, args))),
+    state: 0 F.State(Later, args),
+    cell: Access(at.state.ref, .Init(state)),
+    filled: Filled(state),
+    slot: Access(at.result.ref, .Uninit),
+    kids: F.Kids(Later, args, at.children.ref, state),
+    got: Wake(F.Asks(args, state, Later = Later)),
+    thread: ThreadId,
+    done: List(Event),
+    host: Host(done),
+    root: Mask(thread, .Top),
+    may: Block(thread),
+) -> Result(
+    (
+        host: Host(append(_, done)),
+        next: Step(Later),
+        after: 0 F.State(Later, args),
+        cell: CellAfter(function (state) { F.Asks(args, state, Later = Later) }, function (at, state) { F.Kids(Later, args, at, state) }, at, next, after),
+        root: Mask(thread, .Top),
+        may: Block(thread),
+    ),
+    Exited,
+) {
+    step_child(
+        step = F.step(Block = Block, Later = Later, hold = hold, args = args, capturable = capturable, first = first),
+        at,
+        got,
+        Asks = function (state) { F.Asks(args, state, Later = Later) },
+        Kids = function (at, state) { F.Kids(Later, args, at, state) },
+        state = state,
+        filled = filled,
+    )
+};
+
+// The slot of a child task in its parent's cell: the child's cell at the
+// arguments it started with and its first state, both erased. A cell of
+// `Slot(F = F, Later = Later)` holds a child at any arguments, and an empty
+// one is taken at the arguments and first state of the child started in it
+// (lang.md 2.3, 2.10).
+pub Slot = type (F: Machine, Later: function (kept: 0 Leaf) -> 1 Type, args: 0 F.Args, first: 0 F.State(Later, args)) {
+    pub Slot(cell: F.Cell(Later, args, first)),
+};
+
+// A call of an async function builds its future and runs nothing: the
+// arguments, and the token that says nothing ran (lang.md 2.5). `first` is the
+// arguments the future holds, and `same` says so. `Pending` has no bytes and
+// is a token, so a future left on the floor is the usage error of a token
+// (LUS4001): await it or give it to a driver. On an error path it is taken
+// apart as any record is, `.Future(state = s, pending = p) = fut; .Pending =
+// p;`, which ends the future and leaves the tokens of `s` to be used.
+pub Pending = tracked type (F: Machine) { pub Pending };
+pub Future = type (F: Machine, first: 0 F.Args) {
+    pub Future(state: F.Args, pending: Pending(F), same: Eq(state, first)),
 };
 
 // ---- Rights ----------------------------------------------------------------
@@ -393,32 +601,44 @@ pub Right = function (inst: Name, part: Part) -> tracked Type { Token(rights, in
 // A driver is these functions over formers it chooses (lang.md 4.7). `Loop`
 // is the state of its loop on one thread; `Shared` is what a handle points
 // at; `Later` what it keeps of a race the task runs on from; `Running` is a
-// task it runs; `Ticket` a request it has not answered yet. A function that reaches the instance through a handle takes the
-// handle's right, at any part, and gives it back. `Block` is what a step of it gets to wait with, and what a
-// spawn on it asks, since the first steps run in the spawn.
+// task it runs, over what the task holds of its slots in each state, `Kids`,
+// since a parked task keeps those tokens; `Ticket` a request it has not
+// answered yet. A function that reaches the instance through a handle takes
+// the handle's right, at any part, and gives it back. `Block` is what a step
+// of it gets to wait with, and what a spawn on it asks, since the first steps
+// run in the spawn. `hold` keeps a value of its `Later` erased behind a
+// function of `Unit`, for a step generic in `Later` (lang.md 4.11). A claim
+// comes after a wait on the task's bell, so it asks `Blocking`.
 //
 // No function of the record runs a task to its end: one that may not end
 // would make the instance one that may not end, which a key never reduces to
-// (lang.md 2.8, 2.15). The steps run in `spawn` below, which asks the driver
+// (lang.md 2.8, 2.15). The steps run in `spawn_step` below, which asks the driver
 // for each request: a reply goes back down to the step, and a ticket parks
 // the task with the driver, which runs it on from its loop. `finish` takes a
 // task that ended before it was parked. A task that ran on another thread
 // may have stopped the program, which a reap or a claim then passes up.
+//
+// `Moves` is what the driver asks of a task's state: a driver that runs a
+// step on another thread asks it to be objective, and one that runs every
+// step on the thread that spawned the task asks nothing (lang.md 4.11).
 
 pub Driver = * type {
     pub Driver(
         Loop: function (inst: Name, home: ThreadId) -> Type,
         Shared: function (inst: Name) -> Type,
-        Later: function (kept: 0 Leaf) -> Type,
+        Later: function (kept: 0 Leaf) -> 1 Type,
         Running: function (
             inst: Name,
             S: Type,
-            T: function (state: S) -> Type,
+            T: function (state: 0 S) -> Type,
             first: 0 S,
-            at: Ref(TaskCell(T, first)),
+            C: Type,
+            at: Ref(TaskCell(T, first, C)),
+            Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
         ) -> Type,
         Ticket: function (inst: Name, n: Nat, want: Request(Later)) -> Type,
         Block: function (thread: ThreadId) -> tracked Type,
+        Moves: function (S: Type) -> 0 Type,
         open: function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Blocking, heap: Heap, done: List(Event), host: Host(done))
             -> (root, may, heap, host: Host(append(_, done)), made: Option((rt: Loop(inst, thread), at: Ref(Shared(inst))))),
         close: function (
@@ -444,37 +664,46 @@ pub Driver = * type {
         park: function (
             inst: Name,
             S: Type,
-            T: function (state: S) -> Type,
+            T: function (state: 0 S) -> Type,
             first: 0 S,
-            Asks: 0 function (state: S) -> Option(Request(Later)),
+            Asks: 0 function (state: 0 S) -> Option(Request(Later)),
+            C: Type,
+            Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
             part: Part,
             at: Ref(Shared(inst)),
             right: Right(inst, part),
-            cell: Ref(TaskCell(T, first)),
+            cell: Ref(TaskCell(T, first, C)),
             current: 0 S,
             state: Access(cell.state.ref, .Init(current)),
+            filled: Filled(current),
             slot: Access(cell.result.ref, .Uninit),
+            kids: Kids(cell.children.ref, current),
             ring: Ring(cell.ended.ref),
             n: Nat,
             want: 0 Request(Later),
             ticket: Ticket(inst, n, want),
             asks: Eq(Asks(current), .Some(value = want)),
             plain: NoMask(S),
-            objective: Objective(S),
+            moves: Moves(S),
             gives: NoMask(T(first)),
-            step: StepOf(Block, T, first, Asks),
-        ) -> (right: Right(inst, part), task: Running(inst, cell)),
+            slots: NoMask(C),
+            holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
+            step: StepOf(Block, T, first, Asks, Kids),
+        ) -> (right: Right(inst, part), task: Running(inst, cell, Kids)),
         finish: function (
             inst: Name,
             S: Type,
-            T: function (state: S) -> Type,
+            T: function (state: 0 S) -> Type,
             first: 0 S,
-            cell: Ref(TaskCell(T, first)),
+            C: Type,
+            Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
+            cell: Ref(TaskCell(T, first, C)),
             value: 0 T(first),
             result: Access(cell.result.ref, .Init(value)),
             state: Access(cell.state.ref, .Uninit),
+            kids: Access(cell.children.ref, .Uninit),
             ring: Ring(cell.ended.ref),
-        ) -> (task: Running(inst, cell)),
+        ) -> (task: Running(inst, cell, Kids)),
         submit: function (
             inst: Name,
             thread: ThreadId,
@@ -510,15 +739,17 @@ pub Driver = * type {
         reap: function (
             inst: Name,
             S: Type,
-            T: function (state: S) -> Type,
+            T: function (state: 0 S) -> Type,
             first: 0 S,
-            cell: Ref(TaskCell(T, first)),
+            C: Type,
+            Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
+            cell: Ref(TaskCell(T, first, C)),
             thread: ThreadId,
             part: Part,
             at: Ref(Shared(inst)),
             right: Right(inst, part),
             root: Mask(thread, .Top),
-            task: Running(inst, cell),
+            task: Running(inst, cell, Kids),
             may: Block(thread),
             done: List(Event),
             host: Host(done),
@@ -533,9 +764,10 @@ pub Driver = * type {
                         value: 0 T(first),
                         result: Access(cell.result.ref, .Init(value)),
                         state: Access(cell.state.ref, .Uninit),
+                        kids: Access(cell.children.ref, .Uninit),
                         ring: Ring(cell.ended.ref),
                     ),
-                    Running(inst, cell),
+                    Running(inst, cell, Kids),
                 ),
             ),
             Exited,
@@ -543,28 +775,31 @@ pub Driver = * type {
         claim: function (
             inst: Name,
             S: Type,
-            T: function (state: S) -> Type,
+            T: function (state: 0 S) -> Type,
             first: 0 S,
-            cell: Ref(TaskCell(T, first)),
+            C: Type,
+            Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
+            cell: Ref(TaskCell(T, first, C)),
             thread: ThreadId,
             part: Part,
             at: Ref(Shared(inst)),
             right: Right(inst, part),
             root: Mask(thread, .Top),
-            task: Running(inst, cell),
+            task: Running(inst, cell, Kids),
             fired: Fired(cell.ended.ref),
-            may: Block(thread),
+            may: Blocking,
             done: List(Event),
             host: Host(done),
         ) -> Result(
             (
                 right: Right(inst, part),
                 root: Mask(thread, .Top),
-                may: Block(thread),
+                may: Blocking,
                 host: Host(append(_, done)),
                 value: 0 T(first),
                 result: Access(cell.result.ref, .Init(value)),
                 state: Access(cell.state.ref, .Uninit),
+                kids: Access(cell.children.ref, .Uninit),
                 ring: Ring(cell.ended.ref),
             ),
             Exited,
@@ -587,6 +822,7 @@ pub Driver = * type {
             alloc: Alloc(ev),
             heap: Heap,
         ) -> (right: Right(inst, part), heap: Heap),
+        hold: function (kept: 0 Leaf, rest: 0 Later(kept)) -> (get: 0 function (u: Unit) -> Later(kept), same: Eq(get(.Unit), rest)),
     ),
 };
 
@@ -598,8 +834,17 @@ pub Driver = * type {
 
 pub Instance = type (D: Driver, inst: Name, thread: ThreadId) { pub Instance(inner: D.Loop(inst, thread)) };
 pub Handle = type (D: Driver, inst: Name, part: Part) { pub Handle(at: Ref(D.Shared(inst)), right: Right(inst, part)) };
-pub Task = type (D: Driver, inst: Name, S: Type, T: function (state: S) -> Type, first: 0 S, at: Ref(TaskCell(T, first))) {
-    pub Task(inner: D.Running(inst, at), listen: Listen(at.ended.ref)),
+pub Task = type (
+    D: Driver,
+    inst: Name,
+    S: Type,
+    T: function (state: 0 S) -> Type,
+    first: 0 S,
+    C: Type,
+    at: Ref(TaskCell(T, first, C)),
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type = function (at: Ref(C), state: 0 S) -> tracked Type { Access(at, .Uninit) },
+) {
+    pub Task(inner: D.Running(inst, at, Kids), listen: Listen(at.ended.ref)),
 };
 
 // The name of the instance is that of the ghost state of its rights, made
@@ -683,15 +928,23 @@ pub run = function (
 // The steps run here, on the thread that spawns, with what the driver gives a
 // step to wait with, until the task ends or asks for what the driver cannot
 // answer at once; then the driver keeps it, with its ticket. A driver may run
-// it on from another thread, so the state is objective (lang.md 3.8).
-pub spawn = function (
+// it on from another thread, so the state is what the driver's `Moves` asks
+// (lang.md 4.11); the loop captures it at 0, so it is `Capturable` (lang.md
+// 2.5). `kids`
+// is what the task holds of its slots at the start; a task that awaits no
+// child holds `Access(cell.children.ref, .Uninit)`. A driver keeps the slots
+// and what the task holds of them with the task, so neither mentions a mask
+// (lang.md 4.8).
+pub spawn_step = function (
     D: const Driver,
     inst: Name,
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
-    Asks: 0 function (state: S) -> Option(Request(D.Later)),
-    cell: Ref(TaskCell(T, first)),
+    Asks: 0 function (state: 0 S) -> Option(Request(D.Later)),
+    C: Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
+    cell: Ref(TaskCell(T, first, C)),
     thread: ThreadId,
     rt: Instance(D, inst, thread),
     part: Part,
@@ -699,15 +952,20 @@ pub spawn = function (
     root: Mask(thread, .Top),
     may: D.Block(thread),
     state: Access(cell.state.ref, .Init(first)),
+    filled: Filled(first),
     slot: Access(cell.result.ref, .Uninit),
+    kids: Kids(cell.children.ref, first),
     word: Access(cell.ended.ref, .Bell(count = 0, waiter = 0)),
     fresh: Eq(Asks(first), .None),
     plain: NoMask(S),
-    objective: Objective(S),
+    moves: D.Moves(S),
+    capturable: Capturable(S),
     gives: NoMask(T(first)),
+    slots: NoMask(C),
+    holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
     done: List(Event),
     host: Host(done),
-    step: StepOf(D.Block, T, first, Asks),
+    step: StepOf(D.Block, T, first, Asks, Kids),
 ) -> Result(
     (
         rt: Instance(D, inst, thread),
@@ -715,7 +973,7 @@ pub spawn = function (
         root: Mask(thread, .Top),
         may: D.Block(thread),
         host: Host(append(_, done)),
-        task: Task(D, inst, cell),
+        task: Task(D, inst, cell, Kids),
     ),
     Exited,
 ) {
@@ -725,22 +983,27 @@ pub spawn = function (
     loop (
         current: 0 S = first,
         state: Access(cell.state.ref, .Init(current)),
+        filled: Filled(current) = filled,
         slot: Access(cell.result.ref, .Uninit),
+        kids: Kids(cell.children.ref, current),
         got: Wake(Asks(current)) = .Start(none = fresh),
         here: D.Loop(inst, thread),
         bell: Ring(cell.ended.ref),
         r: Right(inst, part),
         ran: List(Event) = .Nil,
         host: Host(append(ran, done)),
+        // A binder of the loop, so that no lambda captures it: what a
+        // driver's `Moves` gives is not known to be objective (lang.md 2.5).
+        moves: D.Moves(S) = moves,
     ) unbounded {
-        .Ok(value = (next, after = after, cell = left)) = step(at = cell, got, state = current) else {
+        .Ok(value = (next, after = after, cell = left)) = step(at = cell, got, state = current, filled = filled) else {
             .Error(reason) { .Error(reason) }
         };
         match next {
             .Done {
                 (value = v) = left;
                 (ring = rung) = wake_event(ev = cell.ended.ref, ring = bell);
-                (task = running) = D.finish(cell, value = v, ring = rung);
+                (task = running) = D.finish(cell, Kids = Kids, value = v, ring = rung);
                 .Ok(value = (
                     rt = .Instance(inner = here),
                     on = .Handle(at = shared, right = r),
@@ -748,15 +1011,15 @@ pub spawn = function (
                 ))
             }
             .Wait(want) {
-                (asks = told) = left;
+                (filled = full, asks = told) = left;
                 (rt = there, made) = D.submit(rt = here, want);
                 match made {
                     .Ok(value = answer) {
-                        self(got = .Replied(reply = answer, want = want, same = told), here = there, current = after)
+                        self(got = .Replied(reply = answer, want = want, same = told), here = there, current = after, filled = full, moves = moves)
                     }
                     .Error(reason = (ticket)) {
                         (task = running, right = back) =
-                            D.park(at = shared, cell, ticket, step, Asks = Asks, right = r, current = after, ring = bell, asks = told);
+                            D.park(at = shared, cell, ticket, step, Asks = Asks, Kids = Kids, right = r, current = after, filled = full, ring = bell, asks = told, moves = moves);
                         .Ok(value = (
                             rt = .Instance(inner = there),
                             on = .Handle(at = shared, right = back),
@@ -770,19 +1033,21 @@ pub spawn = function (
 };
 
 // Claims a task that has ended, or gives it back. The bell's access comes out
-// of its two tokens, so the cell's three accesses are whole.
+// of its two tokens, so the cell's four accesses are whole.
 pub reap = function (
     D: const Driver,
     inst: Name,
     S: Type,
-    T: function (state: S) -> Type,
+    T: function (state: 0 S) -> Type,
     first: 0 S,
-    at: Ref(TaskCell(T, first)),
+    C: Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
+    at: Ref(TaskCell(T, first, C)),
     thread: ThreadId,
     part: Part,
     on: Handle(D, inst, part),
     root: Mask(thread, .Top),
-    task: Task(D, inst, at),
+    task: Task(D, inst, at, Kids),
     may: D.Block(thread),
     done: List(Event),
     host: Host(done),
@@ -797,10 +1062,11 @@ pub reap = function (
                 value: 0 T(first),
                 result: Access(at.result.ref, .Init(value)),
                 state: Access(at.state.ref, .Uninit),
+                kids: Access(at.children.ref, .Uninit),
                 bell: 0 Bell,
                 word: Access(at.ended.ref, bell),
             ),
-            Task(D, inst, at),
+            Task(D, inst, at, Kids),
         ),
     ),
     Exited,
@@ -819,6 +1085,124 @@ pub reap = function (
             .Ok(value = (on = .Handle(at = shared, right = back), left = .Error(reason = .Task(inner = still, listen = ear))))
         }
     }
+};
+
+// Starts the machine of an async function from its future, in the background
+// on the instance of `on`: the future is taken apart, which ends its
+// `Pending`, the first state and the bell are written to the cell, and the
+// task runs as `spawn_step` runs it, at the driver's `Block`, `Later` and
+// `hold` (lang.md 4.11). The cell comes empty, as `memory.alloc` gives it a
+// cell of `F.Cell`.
+pub spawn = function (
+    D: const Driver,
+    inst: Name,
+    F: const Machine,
+    first: 0 F.Args,
+    args_capturable: Capturable(F.Args),
+    fut: Future(F, first),
+    at: Ref(TaskCell(function (state) { F.Output(first) }, F.start(D.Later, first), F.Children(D.Later, first))),
+    thread: ThreadId,
+    rt: Instance(D, inst, thread),
+    part: Part,
+    on: Handle(D, inst, part),
+    root: Mask(thread, .Top),
+    may: D.Block(thread),
+    state: Access(at.state.ref, .Uninit),
+    slot: Access(at.result.ref, .Uninit),
+    kids: F.Kids(D.Later, first, at.children.ref, F.start(D.Later, first)),
+    word: Access(at.ended.ref, .Uninit),
+    fresh: Eq(F.Asks(first, F.start(D.Later, first), Later = D.Later), .None),
+    plain: NoMask(F.State(D.Later, first)),
+    moves: D.Moves(F.State(D.Later, first)),
+    capturable: Capturable(F.State(D.Later, first)),
+    gives: NoMask(F.Output(first)),
+    slots: NoMask(F.Children(D.Later, first)),
+    holds: function (at: Ref(F.Children(D.Later, first)), state: 0 F.State(D.Later, first)) -> NoMask(F.Kids(D.Later, first, at, state)),
+    done: List(Event),
+    host: Host(done),
+) -> Result(
+    (
+        rt: Instance(D, inst, thread),
+        on: Handle(D, inst, part),
+        root: Mask(thread, .Top),
+        may: D.Block(thread),
+        host: Host(append(_, done)),
+        task: Task(D, inst, at, function (at, state) { F.Kids(D.Later, first, at, state) }),
+    ),
+    Exited,
+) {
+    .Future(state = args, pending = p, same = e) = fut;
+    .Pending = p;
+    .Refl = e;
+    (state = s, same = began, filled = full) = F.begin(args, Later = D.Later);
+    mut at.state = s;
+    mut at.ended = .Bell(count = 0, waiter = 0);
+    spawn_step(
+        cell = at,
+        rt,
+        on,
+        step = F.step(Block = D.Block, Later = D.Later, hold = D.hold, args = first, capturable = args_capturable, first = F.start(D.Later, first)),
+        D = D,
+        Asks = function (state) { F.Asks(first, state, Later = D.Later) },
+        Kids = function (at, state) { F.Kids(D.Later, first, at, state) },
+        filled = full,
+        fresh = fresh,
+        plain = plain,
+        moves = moves,
+        capturable = capturable,
+        gives = gives,
+        slots = slots,
+        holds = holds,
+    )
+};
+
+// Waits for a task to end and gives the cell's accesses back: the result in
+// the cell, the state and the slots of its children empty, and the bell
+// (lang.md 4.11). The result stays in the cell, where its type is known to
+// the caller: a generic `T` says nothing of its layout. It waits on the
+// task's bell, which the task rings where it ends, so it asks `Blocking`;
+// then the driver gives the task up.
+pub join = function (
+    D: const Driver,
+    inst: Name,
+    S: Type,
+    T: function (state: 0 S) -> Type,
+    first: 0 S,
+    C: Type,
+    Kids: function (at: Ref(C), state: 0 S) -> tracked Type,
+    at: Ref(TaskCell(T, first, C)),
+    thread: ThreadId,
+    part: Part,
+    on: Handle(D, inst, part),
+    root: Mask(thread, .Top),
+    task: Task(D, inst, at, Kids),
+    may: Blocking,
+    done: List(Event),
+    host: Host(done),
+) -> Result(
+    (
+        on: Handle(D, inst, part),
+        root: Mask(thread, .Top),
+        may: Blocking,
+        host: Host(append(_, done)),
+        value: 0 T(first),
+        result: Access(at.result.ref, .Init(value)),
+        state: Access(at.state.ref, .Uninit),
+        kids: Access(at.children.ref, .Uninit),
+        bell: 0 Bell,
+        word: Access(at.ended.ref, bell),
+    ),
+    Exited,
+) {
+    .Handle(at = shared, right = r) = on;
+    .Task(inner = running, listen = ear) = task;
+    (result = woke, listen = heard) = wait_event(ev = at.ended.ref, listen = ear);
+    .Ok(value = fired) = woke else { .Error { .Error(reason = exit(status = 1)) } };
+    .Ok(value = (right = back, value = v, ring = rung)) = D.claim(cell = at, at = shared, task = running, right = r, fired = fired) else {
+        .Error(reason) { .Error(reason) }
+    };
+    (state = b, access = w) = end_event(ev = at.ended.ref, listen = heard, ring = rung);
+    .Ok(value = (on = .Handle(at = shared, right = back), value = v, bell = b, word = w))
 };
 
 pub event = function (

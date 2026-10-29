@@ -845,8 +845,9 @@ pub(crate) fn is_action_call<S: Terms>(
 ///
 /// # Cost
 ///
-/// One look at the head. For a global, [`class::kind_of_global`]; for any
-/// other head, one [`typing::type_of`], one [`whnf`] and one
+/// One look at the head. For a global, [`class::kind_of_global`]; for a
+/// decided hole, one evaluation of its goal; for any other head, one
+/// [`typing::type_of`]. Then one [`whnf`] and one
 /// [`class::kind_of_function`].
 ///
 /// # Mirrors
@@ -868,6 +869,14 @@ pub(crate) fn calls_tracked<S: Terms>(
     };
     let kind = match kernel.store.term(fun) {
         Some(Term::Global(id)) => class::kind_of_global(kernel, id, Origin::CHECKER)?,
+        // A hole that stands applied is checked where it stands, at its
+        // arguments (`lang.md` 3.1): its kind is the one of its goal, and
+        // its evidence is not read here, over its own binders alone.
+        Some(Term::Decided(id)) => {
+            let goal = typing::decided_goal(kernel, id, Origin::CHECKER)?;
+            let goal = whnf(kernel, &goal)?;
+            class::kind_of_function(kernel, cx, &goal)?
+        }
         _ => {
             let fun_ty = typing::type_of(kernel, cx, fun)?;
             let fun_ty = whnf(kernel, &fun_ty)?;

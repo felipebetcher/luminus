@@ -1,0 +1,189 @@
+// A task written by hand that awaits an async function through a slot of its
+// cell: the child's machine runs inside the parent's, and its state stays in
+// the slot (lang.md 2.5, 2.10). The slot is empty at the start, so it is taken
+// at the child's first state; while the child waits, the parent holds what the
+// cut of the slot leaves at that state, and waits on what the child waits on;
+// when the child ends, its result is the parent's, and the slot is emptied
+// and taken back at the some-type.
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Shell, Heap) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(Machine, TaskCell, Slot, Instance, Handle, Task, Step, Wake, CellAfter, StepOf, NoChildren, Bell) = std.driver;
+(Duration) = std.system;
+(inline, Kept, Block) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+
+naps = async function () -> u64 {
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
+    match slept {
+        .Ok { puts(text = "slept once"); }
+        .Error { puts(text = "the first sleep failed"); }
+    };
+    .One(answer = .Sleep(result = again)) = driver.sleep(duration = short).await;
+    match again {
+        .Ok { puts(text = "slept twice"); }
+        .Error { puts(text = "the second sleep failed"); }
+    };
+    2
+};
+
+// The parent's slots: one, for naps.
+Kids0 = type { Kids0(c0: Slot(F = naps, Later = Kept)) };
+
+PState = * type { PStart, PAwait(s: 0 naps.State(Kept, .Args)) };
+
+// What the parent waits on: what naps waits on in the state it keeps.
+PAsks = 0 function (state: 0 PState) -> Option(driver.Request(Kept)) {
+    match state {
+        .PStart { .None }
+        .PAwait(s = s) { naps.Asks(.Args, s, Later = Kept) }
+    }
+};
+
+// What the parent holds of its slots: nothing in it at the start; while naps
+// runs, what the cut of the slot leaves, at naps' first state.
+PKids = function (at: Ref(Kids0), state: 0 PState) -> tracked Type {
+    match state {
+        .PStart { Access(at, .Uninit) }
+        .PAwait(s = s) {
+            (
+                record: Shell(at, .Uninit),
+                slot: Shell(at.c0.ref, .Uninit, T = Slot(naps, Kept, .Args, naps.start(Kept, .Args))),
+                cell: Shell(at.c0.cell.ref, .Uninit, T = naps.Cell(Kept, .Args, naps.start(Kept, .Args))),
+                state: Access(at.c0.cell.state.ref, .Init(s), T = naps.State(Kept, .Args)),
+                result: Access(at.c0.cell.result.ref, .Uninit, T = naps.Output(.Args)),
+                ended: Access(at.c0.cell.ended.ref, .Bell(count = 0, waiter = 0)),
+                kids: naps.Kids(Kept, .Args, at.c0.cell.children.ref, s),
+            )
+        }
+    }
+};
+
+PCount = function (state: 0 PState) -> Type { u64 };
+
+pstep = function (
+    at: Ref(TaskCell(PCount, .PStart, Kids0)),
+    state: 0 PState,
+    cell: Access(at.state.ref, .Init(state)),
+    filled: Filled(state),
+    slot: Access(at.result.ref, .Uninit),
+    kids: PKids(at.children.ref, state),
+    got: Wake(PAsks(state)),
+    thread: ThreadId,
+    done: List(Event),
+    host: Host(done),
+    root: Mask(thread, .Top),
+    may: Blocking,
+) -> Result(
+    (
+        host: Host(append(_, done)),
+        next: Step(Kept),
+        after: 0 PState,
+        cell: CellAfter(PAsks, PKids, at, next, after),
+        root: Mask(thread, .Top),
+        may: Blocking,
+    ),
+    Exited,
+) {
+    (got = phase, same = read) = memory.read(at = at.state.ref);
+    match phase {
+        .PStart {
+            .Refl = read;
+            .Start = got else { .Replied(same = same) { match same { } } };
+            child: Ref(Slot(naps, Kept, .Args, naps.start(Kept, .Args))) = at.children.c0.ref;
+            (state = begun) = const driver.start_machine(args = .Args, F = naps, Later = Kept);
+            mut child.cell.state = begun;
+            mut child.cell.ended = .Bell(count = 0, waiter = 0);
+            .Ok(value = (next = n, after = a, cell = back)) = driver.step_machine(at = child.cell.ref, got = .Start(none = .Refl), F = naps, Block = Block, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = .Args, first = naps.start(Kept, .Args), state = naps.start(Kept, .Args)) else {
+                .Error(reason) { .Error(reason) }
+            };
+            match n {
+                .Wait(want) {
+                    (state = cstate, slot = cslot, asks = told, kids = ckids) = back;
+                    mut at.state = .PAwait(s = a);
+                    .Ok(value = (next = .Wait(want), after = .PAwait(s = a)))
+                }
+                .Done {
+                    (got = r) = memory.move_out(at = child.cell.result.ref);
+                    memory.move_out(at = child.cell.ended.ref);
+                    memory.move_out(at = at.state.ref);
+                    mut at.result = r;
+                    .Ok(value = (next = .Done, after = .PStart))
+                }
+            }
+        }
+        .PAwait(s = s) {
+            // The state read is the state of the cell: what the parent holds
+            // and what woke it are at the state naps is in.
+            is: Eq(.PAwait(s = s), state) = init_same(read);
+            held: PKids(at.children.ref, .PAwait(s = s)) = kids;
+            woke: Wake(PAsks(.PAwait(s = s))) = cast(value = got, Family = function (x: PState) -> Type { Wake(PAsks(x)) }, eq = sym(is));
+            child: Ref(Slot(naps, Kept, .Args, naps.start(Kept, .Args))) = at.children.c0.ref;
+            .Ok(value = (next = n, after = a, cell = back)) = driver.step_machine(at = child.cell.ref, got = woke, F = naps, Block = Block, hold = function (kept, rest = rest) { (function (u) { rest }, .Refl) }, args = .Args, first = naps.start(Kept, .Args), state = s) else {
+                .Error(reason) { .Error(reason) }
+            };
+            match n {
+                .Wait(want) {
+                    (state = cstate, slot = cslot, asks = told, kids = ckids) = back;
+                    mut at.state = .PAwait(s = a);
+                    .Ok(value = (next = .Wait(want), after = .PAwait(s = a)))
+                }
+                .Done {
+                    (got = r) = memory.move_out(at = child.cell.result.ref);
+                    memory.move_out(at = child.cell.ended.ref);
+                    memory.move_out(at = at.state.ref);
+                    mut at.result = r;
+                    .Ok(value = (next = .Done, after = .PStart))
+                }
+            }
+        }
+    }
+};
+
+run_parent = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(PCount, .PStart, Kids0)).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    mut cell.state = .PStart;
+    mut cell.ended = .Bell(count = 0, waiter = 0);
+    .Ok(value = (rt = spawned, on = handed, task = running)) =
+        driver.spawn_step(cell, rt, on, step = pstep, D = inline, Asks = PAsks, Kids = PKids, fresh = .Refl) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = reaped, left = ended)) = driver.reap(at = cell, on = handed, task = running) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok = ended else { .Error { .Error(reason = exit(status = 1)) } };
+    match cell.result == 2 {
+        .Yes { puts(text = "the parent ended with what naps gave"); }
+        .No { puts(text = "the parent gave another result"); }
+    };
+    memory.free(at = cell);
+    .Ok(value = (rt = spawned, on = reaped))
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after, on = back)) = run_parent(rt = here, on = handle) else { .Error(reason) { .Error(reason) } };
+    driver.close(rt = after, on = back);
+    close_heap();
+    .Ok(value = { })
+};

@@ -111,6 +111,10 @@ pub enum TokenKind {
     KwMut,
     /// `deref`, the step to the cell an address points to.
     KwDeref,
+    /// `async`, the mark of a function whose body stops and is resumed.
+    KwAsync,
+    /// `await`, where an async body stops.
+    KwAwait,
     /// A name that is no reserved word.
     Name,
     /// `_`, the hole.
@@ -126,7 +130,7 @@ pub enum TokenKind {
 }
 
 /// The reserved words of `lang.md` 2.1, each with the token it makes.
-const RESERVED: [(&str, TokenKind); 17] = [
+const RESERVED: [(&str, TokenKind); 19] = [
     ("Type", TokenKind::KwType),
     ("type", TokenKind::KwTypeDef),
     ("function", TokenKind::KwFunction),
@@ -144,13 +148,15 @@ const RESERVED: [(&str, TokenKind); 17] = [
     ("ref", TokenKind::KwRef),
     ("mut", TokenKind::KwMut),
     ("deref", TokenKind::KwDeref),
+    ("async", TokenKind::KwAsync),
+    ("await", TokenKind::KwAwait),
 ];
 
 impl TokenKind {
     /// Every kind, in the order they are declared. The tests that must
     /// cover every token (the lexer's, the robustness test's texts) read
     /// this one table, so that a kind added here reaches all of them.
-    pub const ALL: [TokenKind; 49] = [
+    pub const ALL: [TokenKind; 51] = [
         TokenKind::LParen,
         TokenKind::RParen,
         TokenKind::LBrace,
@@ -194,6 +200,8 @@ impl TokenKind {
         TokenKind::KwRef,
         TokenKind::KwMut,
         TokenKind::KwDeref,
+        TokenKind::KwAsync,
+        TokenKind::KwAwait,
         TokenKind::Name,
         TokenKind::Underscore,
         TokenKind::Number,
@@ -312,6 +320,8 @@ impl TokenKind {
             TokenKind::KwRef => "`ref`",
             TokenKind::KwMut => "`mut`",
             TokenKind::KwDeref => "`deref`",
+            TokenKind::KwAsync => "`async`",
+            TokenKind::KwAwait => "`await`",
             TokenKind::Name
             | TokenKind::Number
             | TokenKind::Str

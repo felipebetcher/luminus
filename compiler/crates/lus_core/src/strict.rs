@@ -2430,11 +2430,12 @@ fn path_of(cx: &Cx, term: TermId) -> Result<Option<(u32, Vec<Step>)>, CoreError>
 }
 
 /// For a decided hole applied to the locals its goal is closed over, the
-/// paths of each local that its goal and the hypotheses it holds name, the
-/// empty one for the whole local, and `None` for a local they do not name.
-/// The type of a local is not read, as [`decided_reads`] does not read it.
-/// `None` for any other term, and for the holes [`decided_reads`] reads no
-/// local of. Each hole is read once, and `holes` keeps it.
+/// paths of each local that its goal and the hypotheses it holds name, and
+/// the ones that the type of a local named names, and so on (`lang.md`
+/// 3.1): the empty one for the whole local, and `None` for a local none of
+/// them names. `None` for any other term, and for the holes
+/// [`decided_reads`] reads no local of. Each hole is read once, and `holes`
+/// keeps it.
 fn decided_paths(
     cx: &Cx,
     term: TermId,
@@ -2477,15 +2478,38 @@ fn paths_of_hole(
     {
         return Ok(None);
     }
+    let types: Vec<TermId> = store
+        .telescope(telescope)
+        .ok_or(CoreError::BadId)?
+        .iter()
+        .map(|binder| binder.ty)
+        .collect();
     let mut roots = vec![(result, 0)];
     roots.extend(store.terms(data.hypotheses).iter().map(|&proof| (proof, 0)));
+    // A term under the first `under` binders of the goal names the binder
+    // `under - 1 - ix` by the index `ix`.
+    let locals = |found: BTreeMap<(u32, Vec<Step>), crate::ids::Origin>, under: usize| {
+        found
+            .into_keys()
+            .filter_map(move |(ix, path)| {
+                Some((under.checked_sub((ix as usize).saturating_add(1))?, path))
+            })
+            .collect::<Vec<(usize, Vec<Step>)>>()
+    };
+    let mut waiting = locals(paths_named(cx, roots, rec.saturating_add(1), holes)?, count);
     let mut held: Vec<HeldPaths> = vec![None; count];
-    // A term under the binders of the goal names the binder `count - 1 - ix`
-    // by the index `ix`.
-    for (ix, path) in paths_named(cx, roots, rec.saturating_add(1), holes)?.into_keys() {
-        let at = count.checked_sub((ix as usize).saturating_add(1));
-        if let Some(slot) = at.and_then(|at| held.get_mut(at)) {
+    let mut typed = BTreeSet::new();
+    while let Some((at, path)) = waiting.pop() {
+        if let Some(slot) = held.get_mut(at) {
             slot.get_or_insert_with(BTreeSet::new).insert(path);
+        }
+        // The goal is closed over the locals the type of a local it names
+        // names in turn, and the hole stands applied to them.
+        if typed.insert(at)
+            && let Some(&ty) = types.get(at)
+        {
+            let found = paths_named(cx, vec![(ty, 0)], rec.saturating_add(1), holes)?;
+            waiting.extend(locals(found, at));
         }
     }
     Ok(Some(Rc::from(held)))

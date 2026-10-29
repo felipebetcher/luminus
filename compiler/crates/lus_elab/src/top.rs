@@ -23,7 +23,7 @@ use lus_core::zonk::{has_unsolved_meta, zonk, zonk_type_con};
 use lus_diag::codes;
 use lus_diag::diagnostic::{Data, Diagnostic, sort};
 use lus_diag::span::Loc;
-use lus_syntax::ast::{Expr, ExprId, Mark, Stmt, StmtId};
+use lus_syntax::ast::{Expr, ExprId, MachinePart, Mark, Stmt, StmtId};
 use lus_syntax::intern::Symbol;
 
 use crate::ctx::{Ctx, Definition, Position, SourceExpr};
@@ -454,6 +454,30 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         global,
     });
     let first_new_type = run.ctx.cx().signature().type_con_count();
+    // A part of an async function, or the record of them, is elaborated from
+    // the tree the checker builds for it (`lang.md` 2.5).
+    let lowered = match made {
+        Made::Defined(_, value) => machine_part(&run.ctx, value),
+        Made::Declared(..) => None,
+    };
+    // The parts of an async function read the terms the ones before made,
+    // the plain function's where its `await`s stand first, so those stay in
+    // the store.
+    let read_later = lowered.is_some();
+    let made = match lowered {
+        Some((function, part)) => match crate::machine::prepare(&mut run.ctx, function, part) {
+            Ok((tree, number, ty, value)) => {
+                run.ctx.set_lowered(Some((tree, number, value)));
+                Made::Defined(ty, value)
+            }
+            Err(error) => {
+                failed(run, item, &error, loc);
+                run.ctx.end_definition();
+                return;
+            }
+        },
+        None => made,
+    };
     let attempt = Attempt {
         item,
         name: text,
@@ -464,10 +488,19 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
     let mark = run.ctx.cx().store().mark();
     let first_meta = run.ctx.cx().metas().count();
     let outcome = until_it_ends(run, &attempt);
+    run.ctx.set_lowered(None);
+    // What the `await`s of a plain function saw is written out while its
+    // unknowns still read their scopes.
+    let outcome = match (outcome, lowered) {
+        (Ok(()), Some((function, crate::machine::Part::Of(MachinePart::Plain)))) => {
+            crate::machine::settle_seen(&mut run.ctx, function)
+        }
+        (outcome, _) => outcome,
+    };
     // What the definition made that the signature does not reach is read no
     // more: the store is cut back to where it began.
     let outcome = match outcome {
-        Ok(()) if run.ctx.compacts() => run.ctx.compact_definition(mark, first_meta),
+        Ok(()) if run.ctx.compacts() && !read_later => run.ctx.compact_definition(mark, first_meta),
         other => other,
     };
     if let Err(error) = outcome {
@@ -507,6 +540,17 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         });
     }
     run.ctx.end_definition();
+}
+
+/// The async function and the part a definition's value stands for: a part
+/// the parser wrote a definition of, or the program's own definition, which
+/// is the record of the parts (`lang.md` 2.5).
+fn machine_part(ctx: &Ctx, value: ExprId) -> Option<(ExprId, crate::machine::Part)> {
+    match ctx.expr(value) {
+        Expr::Machine { function, part } => Some((function, crate::machine::Part::Of(part))),
+        Expr::Async(_) => Some((value, crate::machine::Part::Record)),
+        _ => None,
+    }
 }
 
 /// A definition that follows its forward declaration and turned out an
@@ -1794,11 +1838,29 @@ fn item_of(session: &Session, module: ModuleId, stmt: StmtId) -> Option<ItemRef>
 }
 
 /// LUS2006: the universe levels of the run go around a cycle (`lang.md` 1.4).
+/// The types the checker wrote in the bodies join the graph first: they are
+/// types of the program as much as the ones the source wrote.
 fn universe_cycle(run: &mut Elaboration) {
+    let count = run.ctx.cx().signature().global_count();
+    let globals: Vec<GlobalId> = (0..count).map(GlobalId::new).collect();
+    let (cx, levels) = run.ctx.core_mut();
+    // A body the checker cannot read here is one a pass over the core
+    // reports.
+    let _ = lus_core::check::written::check_group(cx, levels, &globals);
     let Err(cycle) = run.ctx.levels().check() else {
         return;
     };
-    let Some(first) = cycle.edges().first().copied() else {
+    // The cycle is shown where it closes: at the definition checked last,
+    // the program's own where the cycle goes through it, as the library is
+    // checked first.
+    let Some(first) = cycle
+        .edges()
+        .iter()
+        .filter(|edge| !edge.origin.is_checker())
+        .max_by_key(|edge| edge.origin.0)
+        .or(cycle.edges().first())
+        .copied()
+    else {
         return;
     };
     let mut names: Vec<String> = Vec::new();

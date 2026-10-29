@@ -861,7 +861,13 @@ pub fn with_cells(
             continue;
         }
         let is_ref = pointee(ctx, &local.ty)?.is_some();
-        if address_taken(ctx, sym, is_ref, nodes) || holds_array(ctx, &local.ty, 0)? {
+        // A local the checker writes, a name with `#` that no source can
+        // write, as the state an async function's step takes apart, is
+        // taken apart and never indexed; so is a parameter of the future of
+        // an async function, which only gathers them in a tuple. Either has
+        // a cell only where its address is taken (`lang.md` 2.5, 2.10).
+        let written = ctx.session().interner.get(sym).contains('#') || in_a_future(ctx);
+        if address_taken(ctx, sym, is_ref, nodes) || !written && holds_array(ctx, &local.ty, 0)? {
             found.push((local.name, local.level, local.ty.clone()));
         }
     }
@@ -870,6 +876,19 @@ pub fn with_cells(
     }
     let leaves = scope_leaves(ctx, scope);
     cells(ctx, &found, &leaves, origin, body)
+}
+
+/// Whether the definition being elaborated is the future of an async
+/// function, `name#future`, which the checker writes (`lang.md` 2.5).
+///
+/// Cost: one lookup of the definition's name.
+/// Invariants: none.
+/// Mirrors: none.
+/// Called by: [`with_cells`].
+fn in_a_future(ctx: &Ctx) -> bool {
+    let suffix = lus_syntax::ast::MachinePart::Future.suffix();
+    ctx.definition()
+        .is_some_and(|definition| ctx.session().interner.get(definition.sym).ends_with(suffix))
 }
 
 /// What the target of a write runs before its cell is reached, in order:
@@ -1442,6 +1461,27 @@ fn with_place(
             }
             with_base(ctx, base, front, &mut |ctx, place| {
                 materialized(ctx, place, origin, front, &mut |ctx, place| {
+                    // Where a token states the content of a cell of a
+                    // some-type, its fields are at the parameters it states,
+                    // as the cut gives them (`lang.md` 2.10).
+                    let viewed = match is_some_type(ctx, &place.cell)? {
+                        true => stated_view(ctx, place.at, origin, &mut |_, _| Ok(true))?,
+                        false => None,
+                    };
+                    let place = match viewed {
+                        Some((at, at_ty)) => {
+                            let cell = pointee(ctx, &at_ty)?
+                                .ok_or(ElabError::Core(CoreError::Malformed))?;
+                            Place {
+                                at,
+                                at_ty,
+                                cell,
+                                of_field: false,
+                                ..place
+                            }
+                        }
+                        None => place,
+                    };
                     let stand_in = Value::var(Lvl(u32::MAX));
                     // The cell of a some-type is the cell of its value: its
                     // fields are those of the value, and the core numbers
@@ -5259,6 +5299,31 @@ pub fn pieces(
             tokens.push((found.cell, ctx.force(&found.at)?, token));
         }
     }
+    // An empty cell held at the some-type where the full type is asked, or
+    // at the full type where the some-type is, is taken at the other
+    // (`lang.md` 2.10).
+    if record.content.is_some() {
+        for (cell, address, token) in &tokens {
+            if !crate::call::converts_as_is(ctx, address, &at)? {
+                continue;
+            }
+            let held = crate::moves::at_record(ctx, &token.ty)?.and_then(|held| held.content);
+            let empty = match held {
+                Some(content) => is_uninit(ctx, &content)?,
+                None => false,
+            };
+            if !empty {
+                continue;
+            }
+            if let Some((some, params)) = empty_between(ctx, cell, &record.cell, request.origin)? {
+                return stop(crate::moves::Kind::Empty {
+                    token: crate::moves::Token::of(token),
+                    some,
+                    params,
+                });
+            }
+        }
+    }
     match &record.content {
         // A request at the address of a record whose shell is in scope
         // mends the record from its shell and its fields.
@@ -5629,4 +5694,344 @@ pub(crate) fn field_base(at: &Value) -> Option<Value> {
         (FormValue::Field(base, ..), true) => Some(base.clone()),
         _ => None,
     }
+}
+
+/// A `Ref` of a cell of a some-type where a `Ref` of the full type is asked
+/// (`lang.md` 2.10, 3.4): the view of that address at the parameters an
+/// access to it states, `View(address, access)`. The access is a token in
+/// scope whose content is `.Init(value)`; it is only mentioned, and stays
+/// where it is. `None` where the two types are no such pair, where no access
+/// to the address states its content, or where the view is not of the type
+/// asked: the mismatch is then reported as it would be.
+///
+/// # Cost
+///
+/// One force of each type, then a read of the locals in scope from the
+/// innermost: for each token, one force of its type and, where it is an
+/// access with a content `.Init`, one unification of its address with this
+/// one, under a checkpoint. The first that fits is typed by
+/// `lus_core::check::tokens::form_type` and unified with the type asked.
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::view_type`, the type of a view (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// [`crate::expr::check_against`].
+pub fn view(
+    ctx: &mut Ctx,
+    term: TermId,
+    found: &Value,
+    expected: &Value,
+    origin: Origin,
+) -> Elab<Option<TermId>> {
+    let Some(pointed) = lus_core::check::tokens::pointee(ctx.cx(), found, 0)? else {
+        return Ok(None);
+    };
+    let Some(wanted) = lus_core::check::tokens::pointee(ctx.cx(), expected, 0)? else {
+        return Ok(None);
+    };
+    // Only where the full type is asked: an unknown pointee takes the
+    // some-type as it is.
+    if !is_some_type(ctx, &pointed)?
+        || is_some_type(ctx, &wanted)?
+        || matches!(ctx.force(&wanted)?, Value::Flex(..))
+    {
+        return Ok(None);
+    }
+    let fits = &mut |ctx: &mut Ctx, ty: &Value| Ok(ctx.unify(origin, ty, expected).is_ok());
+    if let Some((viewed, _)) = stated_view(ctx, term, origin, fits)? {
+        return Ok(Some(viewed));
+    }
+    // Where it stands erased, in a type, the address is at the full type the
+    // type names: a token says which values the cell has, and the address is
+    // one number at each (`lang.md` 2.10).
+    if ctx.position() == crate::ctx::Position::Erased && full_fits(ctx, &pointed, &wanted, origin)? {
+        return Ok(Some(term));
+    }
+    // An empty cell is taken at the full type asked first, and the address
+    // is viewed at it then (`lang.md` 2.10).
+    let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
+        return Ok(None);
+    };
+    let address = ctx.eval(term)?;
+    for token in crate::tokens::unspent_of(ctx, access)? {
+        let Some(args) = arguments_of(ctx, &token.ty, access, 4)? else {
+            continue;
+        };
+        let [cell, at, content, _] = args.as_slice() else {
+            continue;
+        };
+        if !is_uninit(ctx, content)?
+            || !is_some_type(ctx, cell)?
+            || !crate::call::converts_as_is(ctx, at, &address)?
+        {
+            continue;
+        }
+        let Some(params) = full_params(ctx, cell, &wanted, origin)? else {
+            continue;
+        };
+        let loc = ctx.loc(origin);
+        let names = ctx.names();
+        let (asked, held) = (ctx.show(&wanted, &names), ctx.show(cell, &names));
+        let otherwise = Diagnostic::new(
+            codes::TYPE_MISMATCH,
+            loc,
+            format!(
+                "type mismatch: `{asked}` is asked of the address of an empty cell of `{held}`, and no statement stands here to take the cell at it"
+            ),
+        );
+        return Err(ElabError::Move(Box::new(crate::moves::Move {
+            kind: crate::moves::Kind::Empty {
+                token: crate::moves::Token {
+                    root: token.root,
+                    steps: token.steps.clone(),
+                },
+                some: cell.clone(),
+                params,
+            },
+            at: origin,
+            binder: "the address".to_string(),
+            otherwise,
+        })));
+    }
+    // No empty access at the address: where one is inside a token in scope,
+    // as the cell of a field in the access to its record, the moves that
+    // bring it out are written first, and the view is tried again under
+    // them (`lang.md` 4.6).
+    let (Some(uninit), Ok(part)) = (
+        ctx.cx()
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeContentCtorUninit),
+        lus_core::check::tokens::whole(ctx.cx()),
+    ) else {
+        return Ok(None);
+    };
+    let content = Value::Ctor(uninit, std::rc::Rc::from(vec![pointed.clone()]));
+    let asked = applied(ctx, access, vec![pointed.clone(), address, content, part])?;
+    let checkpoint = ctx.checkpoint();
+    let request = crate::tokens::request_here(ctx, "the address", &asked, &[], origin)?;
+    let held = crate::tokens::unused(ctx)?;
+    let loc = ctx.loc(origin);
+    let otherwise = Diagnostic::new(codes::TYPE_MISMATCH, loc, "type mismatch".to_string());
+    let moved = pieces(ctx, &request, &asked, &held, &otherwise);
+    ctx.rewind(checkpoint);
+    // Only a move that takes the empty cell out of a token around it: a
+    // view brings no content to `.Uninit`, so nothing is forgotten or
+    // mended for it.
+    match moved {
+        Err(ElabError::Move(made))
+            if matches!(
+                made.kind,
+                crate::moves::Kind::Cut { .. }
+                    | crate::moves::Kind::Open { .. }
+                    | crate::moves::Kind::CutRange { .. }
+                    | crate::moves::Kind::CutCell { .. }
+            ) =>
+        {
+            Err(ElabError::Move(made))
+        }
+        Err(ElabError::Move(_)) | Ok(()) => Ok(None),
+        Err(other) => Err(other),
+    }
+}
+
+/// The view of an address of a cell of a some-type at the parameters an
+/// access or a shell in scope states (`lang.md` 2.10): `View(address,
+/// token)` and its type, the first whose type `fits` takes. The token's
+/// content is `.Init(value)`; the token is only mentioned, and stays where
+/// it is. `None` where no token states the content of the cell.
+///
+/// # Cost
+///
+/// A read of the tokens in scope from the innermost, fields of records of
+/// tokens among them: for each, one force of its type and, where it is an
+/// access or a shell with a content `.Init`, one unification of its address
+/// with this one under a checkpoint, one typing of the view by
+/// `lus_core::check::tokens::form_type`, and `fits`.
+///
+/// # Mirrors
+///
+/// `lus_kernel::forms::view_type`, the type of a view.
+///
+/// # Called by
+///
+/// [`view`], and the path of a field of a cell of a some-type in
+/// [`with_place`].
+fn stated_view(
+    ctx: &mut Ctx,
+    term: TermId,
+    origin: Origin,
+    fits: &mut dyn FnMut(&mut Ctx, &Value) -> Elab<bool>,
+) -> Elab<Option<(TermId, Value)>> {
+    let builtins = *ctx.cx().signature().builtins();
+    let (Some(access), Some(shell), Some(init)) = (
+        builtins.global(Known::MemoryAccess),
+        builtins.global(Known::MemoryShell),
+        builtins.ctor(Known::PreludeContentCtorInit),
+    ) else {
+        return Ok(None);
+    };
+    let address = ctx.eval(term)?;
+    // Every token in scope, a field of a record of tokens among them, as the
+    // search of `lang.md` 4.6 reads the scope: the access to the cell, or the
+    // shell its cut left, which keeps the erased fields (2.10).
+    let tokens = crate::tokens::unused(ctx)?;
+    for token in tokens {
+        let forced = ctx.force(&token.ty)?;
+        let args = match &forced {
+            Value::Rigid(Head::Global(id), spine)
+            | Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _)
+                if *id == access || *id == shell =>
+            {
+                match spine.as_slice() {
+                    [Elim::App(args)] if args.len() == 4 => args.clone(),
+                    _ => continue,
+                }
+            }
+            _ => continue,
+        };
+        // A token that states the content, or a token at the full type,
+        // which an empty cell was taken to: its access, or the shell its cut
+        // left.
+        let full = matches!(ctx.force(&args[2])?, Value::Ctor(id, _) if id == init);
+        if !full && is_some_type(ctx, &args[0])? {
+            continue;
+        }
+        let checkpoint = ctx.checkpoint();
+        if ctx.unify(origin, &args[1], &address).is_err() {
+            ctx.rewind(checkpoint);
+            continue;
+        }
+        let (held, _, _) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+        let form = ctx.cx_mut().store_mut().add_form(Form::View(term, held));
+        let viewed = ctx.add(Term::Form(form), origin);
+        let Ok(ty) = form_judged(ctx, Form::View(term, held))? else {
+            ctx.rewind(checkpoint);
+            continue;
+        };
+        if !fits(ctx, &ty)? {
+            ctx.rewind(checkpoint);
+            continue;
+        }
+        return Ok(Some((viewed, ty)));
+    }
+    Ok(None)
+}
+
+/// The some-type and the values of what it leaves out where one of two
+/// cell types is a some-type and the other is its full type at those
+/// values (`lang.md` 2.10); `None` otherwise.
+pub(crate) fn empty_between(
+    ctx: &mut Ctx,
+    held: &Value,
+    asked: &Value,
+    origin: Origin,
+) -> Elab<Option<(Value, Vec<Value>)>> {
+    let (some, full) = match (is_some_type(ctx, held)?, is_some_type(ctx, asked)?) {
+        (true, false) => (held, asked),
+        (false, true) => (asked, held),
+        _ => return Ok(None),
+    };
+    Ok(full_params(ctx, some, full, origin)?.map(|params| (some.clone(), params)))
+}
+
+/// The values of the parameters a some-type leaves out at which its value
+/// has the type `full`, found by unification under fresh unknowns and read
+/// back where each is known; `None` where `full` is no type of its value.
+/// Nothing the unification solved stays.
+fn full_params(
+    ctx: &mut Ctx,
+    some: &Value,
+    full: &Value,
+    origin: Origin,
+) -> Elab<Option<Vec<Value>>> {
+    let Value::TupleTy(closure, None) = ctx.force(some)? else {
+        return Ok(None);
+    };
+    let Some(binders) = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .map(<[_]>::to_vec)
+    else {
+        return Ok(None);
+    };
+    let Some((last, left)) = binders.split_last() else {
+        return Ok(None);
+    };
+    let checkpoint = ctx.checkpoint();
+    let mut env = closure.env.clone();
+    let mut metas = Vec::with_capacity(left.len());
+    for binder in left {
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        let (_, value) = ctx.fresh_meta(&ty, origin)?;
+        env = env.push(value.clone());
+        metas.push(value);
+    }
+    let value_ty = ctx.eval_in(&env, last.ty)?;
+    if ctx.unify(origin, &value_ty, full).is_err() {
+        ctx.rewind(checkpoint);
+        return Ok(None);
+    }
+    let mut params = Vec::with_capacity(metas.len());
+    for meta in &metas {
+        let value = ctx.force(meta)?;
+        let term = ctx.quote(&value)?;
+        let value = ctx.eval(term)?;
+        if !crate::equal_types::is_known(ctx, &value)? {
+            ctx.rewind(checkpoint);
+            return Ok(None);
+        }
+        params.push(value);
+    }
+    ctx.rewind(checkpoint);
+    Ok(Some(params))
+}
+
+/// Whether the value of a some-type has the type `full` at some values of
+/// what it leaves out: unification under fresh unknowns succeeds, whether or
+/// not it fixes them. Nothing it solved stays.
+fn full_fits(ctx: &mut Ctx, some: &Value, full: &Value, origin: Origin) -> Elab<bool> {
+    let Value::TupleTy(closure, None) = ctx.force(some)? else {
+        return Ok(false);
+    };
+    let Some(binders) = ctx.cx().store().telescope(closure.telescope).map(<[_]>::to_vec) else {
+        return Ok(false);
+    };
+    let Some((last, left)) = binders.split_last() else {
+        return Ok(false);
+    };
+    let checkpoint = ctx.checkpoint();
+    let mut env = closure.env.clone();
+    for binder in left {
+        let ty = ctx.eval_in(&env, binder.ty)?;
+        let (_, value) = ctx.fresh_meta(&ty, origin)?;
+        env = env.push(value);
+    }
+    let value_ty = ctx.eval_in(&env, last.ty)?;
+    let fits = ctx.unify(origin, &value_ty, full).is_ok();
+    ctx.rewind(checkpoint);
+    Ok(fits)
+}
+
+/// Whether a type is a some-type: a tuple type whose last field is the
+/// value, named by the word of the language, every other field erased
+/// (`lang.md` 2.3).
+fn is_some_type(ctx: &Ctx, ty: &Value) -> Elab<bool> {
+    let Value::TupleTy(closure, None) = ctx.force(ty)? else {
+        return Ok(false);
+    };
+    let Some(binders) = ctx.cx().store().telescope(closure.telescope) else {
+        return Ok(false);
+    };
+    let Some((last, left)) = binders.split_last() else {
+        return Ok(false);
+    };
+    Ok(ctx.text_of(last.name) == lus_core::term::SOME_VALUE
+        && left
+            .iter()
+            .all(|binder| binder.written == lus_core::term::Written::Ghost))
 }

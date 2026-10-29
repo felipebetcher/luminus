@@ -1,0 +1,40 @@
+// A slot for a task whose first state is not known when the record is made:
+// a cell of the some-type `TaskCell(T = Out)`. Empty, it is an empty cell of
+// the full type at any first state (lang.md 2.10): the task is started in it
+// at its first state, a function over that exact state runs it, and once its
+// fields are emptied the cell is taken back at the some-type and freed.
+
+(Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access) = std.memory;
+(TaskCell, Bell) = std.driver;
+memory = std.memory;
+
+Out = function (state: 0 u64) -> Type { u64 };
+
+Parent = type { Parent(count: u64, slot: TaskCell(T = Out)) };
+
+// The shape of a step: the cell at the exact first state, its state full,
+// its result empty and the slots of its children empty, as `StepOf` takes
+// them.
+step = function (first: 0 u64, at: Ref(TaskCell(Out, first)),
+    cell: Access(at.state.ref, .Init(first)), slot: Access(at.result.ref, .Uninit),
+    kids: Access(at.children.ref, .Uninit))
+    -> (cell, slot, kids) { };
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (at = parent)) = memory.alloc(T = Parent).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    mut parent.count = 1;
+    child: Ref(TaskCell(Out, 7)) = parent.slot.ref;
+    mut child.state = 7;
+    mut child.ended = .Bell(count = 0, waiter = 0);
+    step(at = child, first = 7);
+    memory.move_out(at = child.state.ref);
+    memory.move_out(at = child.ended.ref);
+    puts(text = "the child ran in the slot at its first state");
+    memory.free(at = parent);
+    close_heap();
+    .Ok(value = { })
+};

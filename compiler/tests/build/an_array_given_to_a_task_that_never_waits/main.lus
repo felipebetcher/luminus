@@ -1,0 +1,60 @@
+// An async function with no `await` is a task of one step. The array it is
+// given is a value its state holds; the step takes the state apart and reads
+// a cell of it (lang.md 2.5, 2.10).
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Heap) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(Instance, Handle) = std.driver;
+(inline, Kept) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+second = async function (cells: Array(u64, 4)) -> u64 {
+    cells[1]
+};
+
+run = function (
+    inst: Name,
+    thread: ThreadId,
+    rt: Instance(inline, inst, thread),
+    on: Handle(inline, inst, 1),
+    root: Mask(thread, .Top),
+    may: Blocking,
+    heap: Heap,
+    done: List(Event),
+    host: Host(done),
+) -> Result((rt: Instance(inline, inst, thread), on: Handle(inline, inst, 1), root: Mask(thread, .Top), may: Blocking, heap: Heap, host: Host(append(_, done))), Exited) {
+    .Some(value = (at = cell)) = memory.alloc(
+        T = second.Cell(Kept, (cells = [4, 8, 15, 16]), second.start(Kept, (cells = [4, 8, 15, 16]))),
+    ).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = spawned, on = handed, task = running)) = driver.spawn(fut = second(cells = [4, 8, 15, 16]), at = cell, rt, on) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = joined)) = driver.join(at = cell, on = handed, task = running) else {
+        .Error(reason) { .Error(reason) }
+    };
+    got = cell.result;
+    match got == 8 {
+        .Yes { puts(text = "the task read the cell of the array it was given"); }
+        .No { puts(text = "the task read another cell"); }
+    };
+    memory.free(at = cell);
+    .Ok(value = (rt = spawned, on = joined))
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after, on = back)) = run(rt = here, on = handle) else {
+        .Error(reason) { .Error(reason) }
+    };
+    driver.close(rt = after, on = back);
+    close_heap();
+    .Ok(value = { })
+};

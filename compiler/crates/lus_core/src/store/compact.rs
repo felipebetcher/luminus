@@ -437,10 +437,12 @@ impl Tail {
             return Ok(id);
         }
         let form = past(&self.forms, self.mark.forms, id.index())?;
-        // The parts of a mend past the mark are a list of the tail; the
-        // others are terms.
+        // The parts of a mend or of an empty cell past the mark are a list of
+        // the tail; the others are terms.
         let parts: Vec<TermId> = match form {
-            Form::Mend(content, rest) if (rest.start as usize) >= self.mark.term_lists => {
+            Form::Mend(content, rest) | Form::Empty(content, rest)
+                if (rest.start as usize) >= self.mark.term_lists =>
+            {
                 let mut parts = vec![content];
                 for at in rest.start..rest.start.saturating_add(rest.len) {
                     parts.push(past(&self.term_lists, self.mark.term_lists, at)?);

@@ -1,0 +1,22 @@
+// A family in the type of a field of a record mentions `args`, a binder of
+// the function type that holds it: the lambda captures it, as a lambda in
+// any type does (lang.md 2.5). `Args` is a type the record chooses, so the
+// capture asks `Objective(Args)` in scope, which `Fixed` has as a binder.
+
+Fam = type (G: function (u: Unit) -> Type) { Fam };
+
+Rec = * type {
+    Rec(
+        Args: Type,
+        Out: function (args: 0 Args) -> Type,
+        step: function (args: 0 Args, k: Fam(function (u) { Out(args) })) -> u64,   //~ ERROR LUS4028
+    ),
+};
+
+Fixed = * type {
+    Fixed(
+        Args: Type,
+        Out: function (args: 0 Args) -> Type,
+        step: function (args: 0 Args, objective: Objective(Args), k: Fam(function (u) { Out(args) })) -> u64,
+    ),
+};

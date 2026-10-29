@@ -916,6 +916,11 @@ fn definition_item(ctx: &Ctx, expr: ExprId) -> Option<ItemRef> {
     if item.module != ctx.module() {
         return None;
     }
+    // A part of an async function is elaborated from a tree of the checker,
+    // where the statement of the item does not stand (`lang.md` 2.5).
+    if let Some(value) = ctx.lowered_value() {
+        return (value == expr).then_some(item);
+    }
     let found = ctx.session().items(item.module).get(item.index as usize)?;
     match ctx.stmt(found.definition) {
         Stmt::Def {

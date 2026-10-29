@@ -1163,6 +1163,10 @@ pub fn eval_at(cx: &Cx, env: &Env, term: TermId, depth: u32) -> Result<Value, Co
         }
         Term::Form(id) => {
             let form = cx.store.form(id).ok_or(CoreError::BadId)?;
+            // A view is the address it views (`lang.md` 2.10).
+            if let Form::View(at, _) = form {
+                return eval_at(cx, env, at, next);
+            }
             Ok(form_value(form_parts(cx, env, form, next)?))
         }
     }
@@ -1179,9 +1183,15 @@ fn form_parts(cx: &Cx, env: &Env, form: Form, depth: u32) -> Result<FormValue, C
             eval_at(cx, env, access, depth)?,
         ),
         Form::Field(at, field, name) => FormValue::Field(eval_at(cx, env, at, depth)?, field, name),
+        // Read by `eval_at`, which gives the address itself.
+        Form::View(..) => return Err(CoreError::Malformed),
         Form::Cut(access) => FormValue::Cut(eval_at(cx, env, access, depth)?),
         Form::Mend(content, parts) => FormValue::Mend(
             eval_at(cx, env, content, depth)?,
+            eval_list(cx, env, cx.store.terms(parts), depth)?,
+        ),
+        Form::Empty(access, parts) => FormValue::Empty(
+            eval_at(cx, env, access, depth)?,
             eval_list(cx, env, cx.store.terms(parts), depth)?,
         ),
         Form::Bytes(id) => FormValue::Bytes(id),

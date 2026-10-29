@@ -99,6 +99,10 @@ pub const THAW: &str = "thaw";
 /// `freeze` of `memory.lus`.
 pub const FREEZE: &str = "freeze";
 
+/// What a message calls the move that takes an empty cell of a some-type
+/// at its full type, or back.
+pub const EMPTY: &str = "the empty cell at another type";
+
 /// A token in scope, by its path.
 #[derive(Clone)]
 pub struct Token {
@@ -260,6 +264,16 @@ pub enum Kind {
     AsBytes {
         /// The access to the cell.
         token: Token,
+    },
+    /// An empty cell of a some-type is taken as an empty cell of its full
+    /// type at `params`, or back (`lang.md` 2.10).
+    Empty {
+        /// The access to the cell, whose content is `.Uninit`.
+        token: Token,
+        /// The some-type.
+        some: Value,
+        /// The values of the parameters it leaves out, in order.
+        params: Vec<Value>,
     },
     /// The access to bytes is taken as the access to a cell over them.
     AsValue {
@@ -452,6 +466,7 @@ impl Move {
             | Kind::CutRange { token, .. }
             | Kind::CutCell { token, .. }
             | Kind::AsBytes { token }
+            | Kind::Empty { token, .. }
             | Kind::AsValue { token, .. } => {
                 vec![token]
             }
@@ -744,6 +759,11 @@ fn write_move(ctx: &mut Ctx, made: &Move, expected: &Value, body: Rest<'_>) -> E
         Kind::MendArray { taken, at } => restore(ctx, made, *taken, at, 0, expected, body),
         Kind::Thaw { frozen } => thaw(ctx, made, frozen, expected, body),
         Kind::AsBytes { token } => as_bytes(ctx, made, token, expected, body),
+        Kind::Empty {
+            token,
+            some,
+            params,
+        } => empty(ctx, made, token, (some, params), body),
         Kind::AsValue {
             token,
             cell,
@@ -1012,6 +1032,15 @@ fn content_variable(ctx: &mut Ctx, content: &Value) -> Elab<Option<(Lvl, Value, 
     if !spine.is_empty() || ctx.cx().def(level).is_some() {
         return Ok(None);
     }
+    // The value a local with an address was bound to moved into its cell,
+    // and only names what the cell holds: taken apart it would be used
+    // again (`lang.md` 2.10). The cut names its fields by projection.
+    if crate::memory::cell_levels(ctx)
+        .iter()
+        .any(|(bound, _)| *bound == level)
+    {
+        return Ok(None);
+    }
     let Some(ty) = ctx.local_at(level).map(|local| local.ty.clone()) else {
         return Ok(None);
     };
@@ -1117,7 +1146,7 @@ fn cut(
         labels.push(format!("the shell of {place}"));
     }
     match (
-        pieces_of(ctx, made, parts, record.content.as_ref())?,
+        pieces_of(ctx, made, parts, record.content.as_ref(), None)?,
         &record.content,
     ) {
         (Ok(pieces), _) => labels.extend(
@@ -1204,12 +1233,15 @@ fn holds_no_part(
 /// why it is not cut: of an access holding `content`, or of a `Device`
 /// where `content` is `None`. A `Device` gives the `Device` of the cell of
 /// each field in the program and nothing else, and a record with none is
-/// not cut: `made` fails.
+/// not cut: `made` fails. `stated` is the content of the shell of a mend,
+/// which states the erased entries the cells are typed at (`lang.md` 2.10);
+/// `None` reads them off `content`.
 fn pieces_of(
     ctx: &mut Ctx,
     made: &Move,
     (cell, at, part): (&Value, &Value, &Value),
     content: Option<&Value>,
+    stated: Option<&Value>,
 ) -> Elab<Result<Vec<CutPiece>, Refused>> {
     let taken = match content {
         Some(_) => Taken::Access,
@@ -1229,6 +1261,7 @@ fn pieces_of(
             levels,
             &mut locals,
             &whole,
+            stated,
             0,
         )?);
     }
@@ -1334,6 +1367,15 @@ fn piece(
         return Ok(Part::Found(path, path));
     };
     let held = crate::ctx::Ctx::force(ctx, has)?;
+    // An empty cell held at the other of its two types is taken at the one
+    // the mend asks first (`lang.md` 2.10).
+    if let Some(held_cell) = args.first()
+        && is_uninit(ctx, &held)?
+        && !crate::call::converts_as_is(ctx, held_cell, cell)?
+        && let Some((some, params)) = crate::memory::empty_between(ctx, held_cell, cell, origin)?
+    {
+        return Ok(Part::Before(First::Empty(Token::of(&token), some, params)));
+    }
     if empty
         && held_value(ctx, &held)?.is_some()
         && crate::roles::class_here(ctx, cell)? == Class4::Many
@@ -1527,7 +1569,10 @@ fn mend(
         }
         target = Some(content);
     }
-    let pieces = match pieces_of(ctx, made, record, target.as_ref())? {
+    // The shell states the erased entries the cells are typed at (`lang.md`
+    // 2.10), whatever the content mended to.
+    let stated = shell.as_ref().map(|(_, held)| held.clone());
+    let pieces = match pieces_of(ctx, made, record, target.as_ref(), stated.as_ref())? {
         Ok(pieces) => pieces,
         Err(_) => return Err(made.error()),
     };
@@ -1636,7 +1681,7 @@ fn mended_content(
         return Err(another_content(ctx, made, place, part));
     }
     let as_cut = !others
-        && match pieces_of(ctx, made, record, Some(held))? {
+        && match pieces_of(ctx, made, record, Some(held), Some(held))? {
             Ok(pieces) => holds_every_piece(ctx, made, &pieces, place)?,
             Err(_) => false,
         };
@@ -1651,7 +1696,7 @@ fn mended_content(
         .ctor(Known::PreludeContentCtorUninit)
         .map(|uninit| Value::Ctor(uninit, std::rc::Rc::from(vec![cell.clone()])))
         .ok_or(ElabError::Core(CoreError::BadId))?;
-    let cells = match pieces_of(ctx, made, record, Some(&empty))? {
+    let cells = match pieces_of(ctx, made, record, Some(&empty), Some(held))? {
         Ok(cells) => cells,
         Err(_) => return Err(made.error()),
     };
@@ -1817,6 +1862,9 @@ enum First {
     Cells(Taken, Value),
     /// The content of the cell of a field is forgotten.
     Forget(Unused),
+    /// The empty cell of a field is taken at the other of its two types:
+    /// the access, the some-type and the values of what it leaves out.
+    Empty(Token, Value, Vec<Value>),
 }
 
 /// A mend after another move: the record or the array a field holds is
@@ -1837,6 +1885,7 @@ fn before(
         First::Mend(inner) => mend(ctx, made, &inner, next, expected, &mut again),
         First::Cells(taken, at) => restore(ctx, made, taken, &at, 0, expected, &mut again),
         First::Forget(token) => crate::memory::forget(ctx, made, &Token::of(&token), &mut again),
+        First::Empty(token, some, params) => empty(ctx, made, &token, (&some, &params), &mut again),
     }
 }
 
@@ -5625,6 +5674,42 @@ fn array_cells_below_whole(ctx: &mut Ctx, made: &Move, place: &str, part: &Value
 /// first that the address of the cell is aligned for its type, and
 /// `aligned_bytes` states the same of the address of its bytes, so the
 /// way back finds its `Aligned` (`lang.md` 4.6).
+/// `Empty(access, some, params)` in front of `body`: the empty cell taken
+/// at the other of its two types (`lang.md` 2.10). The new access is bound
+/// under the name of the one it takes.
+fn empty(
+    ctx: &mut Ctx,
+    made: &Move,
+    token: &Token,
+    (some, params): (&Value, &[Value]),
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let origin = made.at;
+    let loc = ctx.loc(origin);
+    let (path, _, _) = crate::tokens::at_path(ctx, token.root, &token.steps, origin)?;
+    let mut parts = Vec::with_capacity(params.len().saturating_add(1));
+    parts.push(ctx.quote(some)?);
+    for param in params {
+        parts.push(ctx.quote(param)?);
+    }
+    let range = ctx.cx_mut().store_mut().add_terms(&parts);
+    let form = Form::Empty(path, range);
+    let Ok(made_ty) = form_judged(ctx, form)? else {
+        return Err(made.error());
+    };
+    crate::tokens::used_by(ctx, path, loc, EMPTY);
+    let form = ctx.cx_mut().store_mut().add_form(form);
+    let value = ctx.add(Term::Form(form), origin);
+    let here = ctx.locals_len();
+    let place = crate::tokens::path_text(ctx, token.root, &token.steps);
+    let name = ctx.made_name(&place);
+    let ty = ctx.quote(&made_ty)?;
+    ctx.push_bound(None, name, made_ty, None);
+    let rest = body(ctx);
+    ctx.truncate_locals(here);
+    Ok(binding(ctx, name, ty, Written::None, value, rest?, origin))
+}
+
 fn as_bytes(
     ctx: &mut Ctx,
     made: &Move,

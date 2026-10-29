@@ -43,6 +43,12 @@ impl Interner {
         self.texts.get(index).map_or("", |text| &**text)
     }
 
+    /// The symbol of `text` when it was interned, without interning it: a
+    /// reader that holds the interner shared asks this.
+    pub fn find(&self, text: &str) -> Option<Symbol> {
+        self.symbols.get(text).copied()
+    }
+
     /// How many symbols the interner holds.
     #[cfg(test)]
     fn len(&self) -> usize {

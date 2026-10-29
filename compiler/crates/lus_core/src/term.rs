@@ -199,6 +199,13 @@ pub enum Form {
     /// The address of a field of the record at that address, by its number.
     /// The name rides along, as on `Proj`.
     Field(TermId, u32, Name),
+    /// The address of a cell of a some-type, viewed at the parameters the
+    /// access to it states: the address, then that access, which says the
+    /// cell holds `.Init(value)`. Its type is a `Ref` of the full type at
+    /// the parameters `value` packs (`lang.md` 2.10, 3.4). It is the address
+    /// itself: the parameters are erased, and the layout is the same at every
+    /// one (section 5). The access stands erased and is not used.
+    View(TermId, TermId),
     /// The cut by field of that access to a record. It gives the shell of
     /// the record, then, for each field that is not erased, in order, the
     /// access to its cell or the token it is. Of the `Device` of a record
@@ -211,6 +218,12 @@ pub enum Form {
     /// is the address of the record, and the `Device` of each field in the
     /// program, in order.
     Mend(TermId, Range<TermId>),
+    /// An empty cell of a some-type taken as an empty cell of its full type
+    /// at some values of the parameters it leaves out, or back: the access,
+    /// whose content is `.Uninit`, then the some-type and those values, in
+    /// order. It gives the access at the other type, at the same address,
+    /// content and part (`lang.md` 2.10). Nothing runs.
+    Empty(TermId, Range<TermId>),
     /// The bytes of a string literal, a `Str`: what the literal is in an
     /// erased position (`lang.md` 2.11).
     Bytes(StrId),
@@ -267,7 +280,7 @@ impl Form {
     pub fn acts(self) -> bool {
         matches!(
             self,
-            Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..)
+            Form::Cell(_) | Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..)
         )
     }
 }

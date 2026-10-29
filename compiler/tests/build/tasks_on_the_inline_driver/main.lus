@@ -24,7 +24,7 @@ long: Duration = .Duration(seconds = 0, nanoseconds = 2000000);
 
 Nap = * type { Fresh, Once, Twice };
 
-naps_ask = 0 function (state: Nap) -> Option(Request(Kept)) {
+naps_ask = 0 function (state: 0 Nap) -> Option(Request(Kept)) {
     match state {
         .Fresh { .None }
         .Once { .Some(value = .One(leaf = .Sleep(duration = short))) }
@@ -32,13 +32,15 @@ naps_ask = 0 function (state: Nap) -> Option(Request(Kept)) {
     }
 };
 
-Count = function (state: Nap) -> Type { u64 };
+Count = function (state: 0 Nap) -> Type { u64 };
 
 naps = function (
     at: Ref(TaskCell(Count, .Fresh)),
     state: 0 Nap,
     cell: Access(at.state.ref, .Init(state)),
+    filled: Filled(state),
     slot: Access(at.result.ref, .Uninit),
+    kids: Access(at.children.ref, .Uninit),
     got: Wake(naps_ask(state)),
     thread: ThreadId,
     done: List(Event),
@@ -50,7 +52,7 @@ naps = function (
         host: Host(append(_, done)),
         next: Step(Kept),
         after: 0 Nap,
-        cell: CellAfter(naps_ask, at, next, after),
+        cell: CellAfter(naps_ask, function (at, state) { Access(at, .Uninit) }, at, next, after),
         root: Mask(thread, .Top),
         may: Blocking,
     ),
@@ -106,7 +108,7 @@ Race = * type {
     AfterLong(rest: 0 function (u: Unit) -> Kept(.Sleep(duration = short))),
 };
 
-race_ask = 0 function (state: Race) -> Option(Request(Kept)) {
+race_ask = 0 function (state: 0 Race) -> Option(Request(Kept)) {
     match state {
         .Fresh { .None }
         .Racing { .Some(value = .Any(first = .Sleep(duration = short), second = .Sleep(duration = long))) }
@@ -116,13 +118,15 @@ race_ask = 0 function (state: Race) -> Option(Request(Kept)) {
 };
 
 // Which sleep came first: 1 for the short one, 2 for the long one.
-First = function (state: Race) -> Type { u64 };
+First = function (state: 0 Race) -> Type { u64 };
 
 race = function (
     at: Ref(TaskCell(First, .Fresh)),
     state: 0 Race,
     cell: Access(at.state.ref, .Init(state)),
+    filled: Filled(state),
     slot: Access(at.result.ref, .Uninit),
+    kids: Access(at.children.ref, .Uninit),
     got: Wake(race_ask(state)),
     thread: ThreadId,
     done: List(Event),
@@ -134,7 +138,7 @@ race = function (
         host: Host(append(_, done)),
         next: Step(Kept),
         after: 0 Race,
-        cell: CellAfter(race_ask, at, next, after),
+        cell: CellAfter(race_ask, function (at, state) { Access(at, .Uninit) }, at, next, after),
         root: Mask(thread, .Top),
         may: Blocking,
     ),
@@ -202,9 +206,10 @@ race = function (
 
 // ---- The program ------------------------------------------------------------
 // Each task's cell is allocated `.Uninit` and written field by field: the
-// access to the cell is cut, and the state, the slot and the bell go to the
-// spawn (lang.md 2.10). The reap gives the three back, the result in the slot,
-// and the free mends them with the shell.
+// access to the cell is cut, and the state, the slot, the bell and the slots
+// of its children go to the spawn (lang.md 2.10). These tasks await no child,
+// so they hold those slots empty from step to step. The reap gives the four
+// back, the result in the slot, and the free mends them with the shell.
 
 sleep_twice = function (
     inst: Name,
@@ -223,7 +228,7 @@ sleep_twice = function (
     mut sleeper.state = .Fresh;
     mut sleeper.ended = .Bell(count = 0, waiter = 0);
     .Ok(value = (rt = spawned, on = handed, task = napped)) =
-        driver.spawn(cell = sleeper, rt, on, step = naps, D = inline, Asks = naps_ask, fresh = .Refl) else {
+        driver.spawn_step(cell = sleeper, rt, on, step = naps, D = inline, Asks = naps_ask, Kids = function (at, state) { Access(at, .Uninit) }, fresh = .Refl) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (on = reaped, left = woke)) = driver.reap(at = sleeper, on = handed, task = napped) else {
@@ -255,7 +260,7 @@ race_two = function (
     mut racer.state = .Fresh;
     mut racer.ended = .Bell(count = 0, waiter = 0);
     .Ok(value = (rt = spawned, on = handed, task = raced)) =
-        driver.spawn(cell = racer, rt, on, step = race, D = inline, Asks = race_ask, fresh = .Refl) else {
+        driver.spawn_step(cell = racer, rt, on, step = race, D = inline, Asks = race_ask, Kids = function (at, state) { Access(at, .Uninit) }, fresh = .Refl) else {
         .Error(reason) { .Error(reason) }
     };
     .Ok(value = (on = reaped, left = ended)) = driver.reap(at = racer, on = handed, task = raced) else {

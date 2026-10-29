@@ -1316,6 +1316,7 @@ impl Conversion<'_> {
             | (FormValue::End(..), FormValue::End(..))
             | (FormValue::Cut(_), FormValue::Cut(_))
             | (FormValue::Mend(..), FormValue::Mend(..))
+            | (FormValue::Empty(..), FormValue::Empty(..))
             // The address of a closed value is one address for one value
             // (`lang.md` 2.15).
             | (FormValue::ValueRef(..), FormValue::ValueRef(..))

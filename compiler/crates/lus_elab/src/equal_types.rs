@@ -275,7 +275,7 @@ pub fn try_cast(
     ) else {
         return Ok(Cast::Nothing);
     };
-    let (Some(left), Some(right)) = (applied(ctx, found)?, applied(ctx, expected)?) else {
+    let (Some(left), Some(right)) = applied_pair(ctx, found, expected)? else {
         return Ok(Cast::Nothing);
     };
     if left.former != right.former || left.args.len() != right.args.len() {
@@ -570,7 +570,7 @@ fn steps_under(
             // Two types that are one former again differ in its arguments,
             // and the steps are at those. Any other differing argument of
             // type `Type` takes no cast (`lang.md` 3.4).
-            let inside = match (applied(ctx, &from)?, applied(ctx, &to)?) {
+            let inside = match applied_pair(ctx, &from, &to)? {
                 (Some(one), Some(two))
                     if one.former == two.former
                         && one.args.len() == two.args.len()
@@ -691,7 +691,7 @@ fn the_family_is_no_type(ctx: &Ctx, binders: &[Binder], place: usize) -> String 
 ///
 /// [`crate::expr::check_against`], [`crate::expr::check_result`].
 pub fn same_former(ctx: &mut Ctx, found: &Value, expected: &Value) -> Elab<bool> {
-    let (Some(left), Some(right)) = (applied(ctx, found)?, applied(ctx, expected)?) else {
+    let (Some(left), Some(right)) = applied_pair(ctx, found, expected)? else {
         return Ok(false);
     };
     Ok(left.former == right.former && left.args.len() == right.args.len())
@@ -722,6 +722,57 @@ pub fn is_known(ctx: &mut Ctx, ty: &Value) -> Elab<bool> {
 /// neither a `type`, a declared former, nor a stuck call of one. A tuple type
 /// and a function type are compared as they are (`lang.md` 3.4).
 fn applied(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
+    let found = applied_forced(ctx, ty)?;
+    if found.is_some() {
+        return Ok(found);
+    }
+    // A call of a defined former whose body is stuck, on a `match` of an
+    // argument: the call is the former at its arguments (`lang.md` 3.4).
+    if let Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) = ty
+        && ends_in_a_type(ctx, *id)
+        && let [Elim::App(args)] = spine.as_slice()
+    {
+        return Ok(Some(Applied {
+            former: Former::Declared(*id),
+            args: args.to_vec(),
+        }));
+    }
+    Ok(None)
+}
+
+/// Two types read as formers at their arguments, to be compared: where both
+/// are calls of one defined former, as they are, so that a call whose body
+/// is stuck on one side and computes on the other is still that former at
+/// its arguments (`lang.md` 3.4); otherwise each as [`applied`] reads it.
+fn applied_pair(
+    ctx: &mut Ctx,
+    one: &Value,
+    other: &Value,
+) -> Elab<(Option<Applied>, Option<Applied>)> {
+    let glued = |ty: &Value| match ty {
+        Value::Unfold(lus_core::value::UnfoldHead::Global(id), spine, _) => {
+            match spine.as_slice() {
+                [Elim::App(args)] => Some((*id, args.to_vec())),
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    if let (Some((a, left)), Some((b, right))) = (glued(one), glued(other))
+        && a == b
+        && ends_in_a_type(ctx, a)
+    {
+        let former = Former::Declared(a);
+        return Ok((
+            Some(Applied { former, args: left }),
+            Some(Applied { former, args: right }),
+        ));
+    }
+    Ok((applied(ctx, one)?, applied(ctx, other)?))
+}
+
+/// [`applied`] of the type forced.
+fn applied_forced(ctx: &mut Ctx, ty: &Value) -> Elab<Option<Applied>> {
     Ok(match ctx.force(ty)? {
         Value::TypeCon(id, args) => Some(Applied {
             former: Former::Inductive(id),

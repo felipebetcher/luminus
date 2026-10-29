@@ -410,6 +410,11 @@ pub struct Local {
     /// True for a local bound in an erased position: one a write there may
     /// change (`lang.md` 2.7). It is read where the local is pushed.
     pub bound_erased: bool,
+    /// True for a token the checker took and gave back under the name the
+    /// source wrote for it (`lang.md` 4.6): the name reaches it, and no write
+    /// of the program made it, so a block does not carry it out as a local
+    /// it changed (2.7).
+    pub given_back: bool,
 }
 
 impl Local {
@@ -926,7 +931,9 @@ pub struct Checkpoint {
 }
 
 /// An expression of the source, by its module and its place in the tree,
-/// which stays the same when a rewind hands the origins out again.
+/// which stays the same when a rewind hands the origins out again. A tree
+/// the checker wrote in the module's place is a tree of its own, as the key
+/// of an origin says (`Ctx::tree_key`).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct SourceExpr {
     module: u32,
@@ -1001,6 +1008,9 @@ pub struct Ctx<'s> {
     /// it began and what its signature reaches written again there
     /// ([`Ctx::compact_definition`]).
     compacts: bool,
+    /// The holes decided where they were made, by their origin, in the order
+    /// they were made (`lang.md` 3.1, "When").
+    decided_in_place: Vec<Origin>,
     /// The work the search of one goal of 3.1 may do, where a test lowers
     /// it: a goal that passes it is LUS9003 (`lang.md` 3.1).
     hole_budget: Option<u64>,
@@ -1258,6 +1268,13 @@ pub struct Ctx<'s> {
     replaced: Vec<Replaced>,
     texts: Vec<String>,
     by_text: BTreeMap<String, Name>,
+    /// The tree the checker built for a part of an async function, read in
+    /// place of the module's while that part is elaborated, with its number
+    /// among such trees, which keeps its origins apart from the module's.
+    lowered: Option<(&'s Ast, u32, ExprId)>,
+    /// What the checker learned of each async function of the run, by its
+    /// module and its `async` node (`lang.md` 2.5).
+    machines: BTreeMap<(ModuleId, ExprId), crate::machine::Machine<'s>>,
 }
 
 impl<'s> Ctx<'s> {
@@ -1294,6 +1311,7 @@ impl<'s> Ctx<'s> {
             asks_holes_in_place: false,
             asked_in_place: Vec::new(),
             compacts: false,
+            decided_in_place: Vec::new(),
             hole_budget: None,
             reports_holes: false,
             hole_reads: crate::reads::Reads::default(),
@@ -1377,6 +1395,8 @@ impl<'s> Ctx<'s> {
             // The name zero is what a binding the checker made is written as.
             texts: vec!["_".to_string()],
             by_text: BTreeMap::new(),
+            lowered: None,
+            machines: BTreeMap::new(),
         };
         // The core tells a some-type by the name of its value
         // (`lang.md` 2.13).
@@ -1404,7 +1424,46 @@ impl<'s> Ctx<'s> {
     ///
     /// Constant: one lookup of the module in the session.
     pub fn ast(&self) -> Option<&'s Ast> {
+        if let Some((tree, _, _)) = self.lowered {
+            return Some(tree);
+        }
         self.session.module(self.module).map(|module| &module.ast)
+    }
+
+    /// Reads `tree` in place of the module's tree, and the module's tree
+    /// again with `None`: the tree of a part of an async function, its
+    /// number, and the value of the definition there, while that part is
+    /// elaborated (`lang.md` 2.5).
+    pub fn set_lowered(&mut self, tree: Option<(&'s Ast, u32, ExprId)>) {
+        self.lowered = tree;
+    }
+
+    /// The tree read in place of the module's, when one is, with its number.
+    pub fn lowered(&self) -> Option<(&'s Ast, u32)> {
+        self.lowered.map(|(tree, number, _)| (tree, number))
+    }
+
+    /// The value of the definition being elaborated from a tree read in
+    /// place of the module's.
+    pub fn lowered_value(&self) -> Option<ExprId> {
+        self.lowered.map(|(_, _, value)| value)
+    }
+
+    /// The module's own tree, whatever tree is read in its place.
+    pub fn module_ast(&self) -> Option<&'s Ast> {
+        self.session.module(self.module).map(|module| &module.ast)
+    }
+
+    /// What the checker learned of each async function of the run.
+    pub fn machines_mut(
+        &mut self,
+    ) -> &mut BTreeMap<(ModuleId, ExprId), crate::machine::Machine<'s>> {
+        &mut self.machines
+    }
+
+    /// The same, to read.
+    pub fn machines(&self) -> &BTreeMap<(ModuleId, ExprId), crate::machine::Machine<'s>> {
+        &self.machines
     }
 
     /// Goes on with another module, with no local in scope.
@@ -1782,7 +1841,7 @@ impl<'s> Ctx<'s> {
     /// makes one origin.
     pub fn origin_of_expr(&mut self, expr: ExprId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr));
-        let key = (self.module.index(), 0, index_of(expr.index()));
+        let key = (self.tree_key(), 0, index_of(expr.index()));
         self.origin(key, span)
     }
 
@@ -1795,7 +1854,7 @@ impl<'s> Ctx<'s> {
     /// makes one origin.
     pub fn origin_of_pat(&mut self, pat: PatId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.pat_span(pat));
-        let key = (self.module.index(), 1, index_of(pat.index()));
+        let key = (self.tree_key(), 1, index_of(pat.index()));
         self.origin(key, span)
     }
 
@@ -1808,7 +1867,7 @@ impl<'s> Ctx<'s> {
     /// makes one origin.
     pub fn origin_of_stmt(&mut self, stmt: StmtId) -> Origin {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.stmt_span(stmt));
-        let key = (self.module.index(), 2, index_of(stmt.index()));
+        let key = (self.tree_key(), 2, index_of(stmt.index()));
         self.origin(key, span)
     }
 
@@ -1888,6 +1947,14 @@ impl<'s> Ctx<'s> {
     pub fn expr_loc(&self, expr: ExprId) -> Loc {
         let span = self.ast().map_or(Span::empty(0), |ast| ast.expr_span(expr));
         self.loc_of_span(span)
+    }
+
+    /// The first part of the key of an origin: the module, and above it the
+    /// number of the tree read in its place, so that a node of that tree and
+    /// a node of the module's with the same index are two places.
+    fn tree_key(&self) -> u32 {
+        let tree = self.lowered.map_or(0, |(_, number, _)| number);
+        self.module.index() | (tree << 16)
     }
 
     fn origin(&mut self, key: (u32, u8, u32), span: Span) -> Origin {
@@ -2047,6 +2114,7 @@ impl<'s> Ctx<'s> {
         } = self.holding(&ty, mark);
         self.push(Local {
             bound_erased: false,
+            given_back: false,
             sym,
             name,
             level,
@@ -2182,6 +2250,7 @@ impl<'s> Ctx<'s> {
         let Holding { tracked, once, .. } = self.holding(&ty, None);
         self.push(Local {
             bound_erased: false,
+            given_back: false,
             sym,
             name,
             level,
@@ -2225,6 +2294,7 @@ impl<'s> Ctx<'s> {
         let level = self.depth;
         self.push(Local {
             bound_erased: false,
+            given_back: false,
             sym,
             name,
             level,
@@ -2269,6 +2339,7 @@ impl<'s> Ctx<'s> {
         let level = self.depth;
         self.push(Local {
             bound_erased: false,
+            given_back: false,
             sym,
             name,
             level,
@@ -2306,6 +2377,7 @@ impl<'s> Ctx<'s> {
         let level = self.depth;
         self.push(Local {
             bound_erased: false,
+            given_back: false,
             sym: Some(sym),
             name,
             level,
@@ -2342,7 +2414,8 @@ impl<'s> Ctx<'s> {
 
     /// Gives the local at a level the name the source wrote for the token it
     /// now holds: the source reaches it by that name from here on
-    /// (`lang.md` 4.6).
+    /// (`lang.md` 4.6). The local is marked given back, which no block reads
+    /// as a write of that name.
     ///
     /// # Cost
     ///
@@ -2357,6 +2430,7 @@ impl<'s> Ctx<'s> {
             .find(|local| local.kind.binds() && local.level == level)
         {
             local.sym = Some(sym);
+            local.given_back = true;
         }
     }
 
@@ -3830,11 +3904,49 @@ impl<'s> Ctx<'s> {
         self.set_position(was);
         let (term, value) = made?;
         self.note_hole_site(&value, Some(ty), origin, asked_by, decides);
-        if decides && self.asks_holes_in_place {
+        if decides {
+            self.decide_in_place(&value, ty, origin)?;
+        }
+        Ok((term, value))
+    }
+
+    /// A hole whose goal holds no unknown, decided where its statement
+    /// stands, under the hypotheses in scope there (`lang.md` 3.1, "When"):
+    /// its proof is the one deciding it last gives, and a token whose type
+    /// names it is known where the search needs it. A goal that holds an
+    /// unknown, or that is not proved with every hypothesis read, is left to
+    /// the end of the definition, which reports it.
+    ///
+    /// # Cost
+    ///
+    /// One walk of the goal for an unknown, and one [`Ctx::decide_hole_here`]
+    /// for a goal that holds none; with [`Ctx::ask_holes_in_place`] on,
+    /// one [`Ctx::ask`] before it, whose answer is kept.
+    ///
+    /// # Called by
+    ///
+    /// [`Ctx::hole_asked_by`], [`Ctx::hole_for_left_out`].
+    fn decide_in_place(&mut self, value: &Value, ty: &Value, origin: Origin) -> Elab<()> {
+        if self.asks_holes_in_place {
             let asked = self.ask(ty, origin)?;
             self.asked_in_place.push((origin, asked));
         }
-        Ok((term, value))
+        let Value::Flex(meta, _) = self.force(value)? else {
+            return Ok(());
+        };
+        let depth = self.depth;
+        if !lus_core::quote::unsolved_metas(&mut self.cx, depth, ty)?.is_empty() {
+            return Ok(());
+        }
+        match self.decide_hole_here(meta) {
+            Ok(true) => self.decided_in_place.push(origin),
+            Ok(false) => {}
+            // Not proved here: the end of the definition decides it again and
+            // reports it there, after what fails before it.
+            Err(ElabError::Hole(at)) => self.found_holes.truncate(at as usize),
+            Err(other) => return Err(other),
+        }
+        Ok(())
     }
 
     /// Makes an unknown a call made for a binder it left out a hole of the
@@ -3858,7 +3970,7 @@ impl<'s> Ctx<'s> {
             return self.unify(origin, value, &made);
         }
         self.note_hole_site(value, Some(ty), origin, None, true);
-        Ok(())
+        self.decide_in_place(value, ty, origin)
     }
 
     /// A hole whose type is a function type to a proposition, and no goal
@@ -4257,7 +4369,7 @@ impl<'s> Ctx<'s> {
     ///
     /// # Called by
     ///
-    /// [`Ctx::ask_as`], [`Ctx::decide_holes_in`].
+    /// [`Ctx::ask_as`], [`Ctx::decide_holes_in`], [`Ctx::decide_in_place`].
     pub(crate) fn decide_hole_here(&mut self, meta: MetaId) -> Elab<bool> {
         self.decide_hole_within(meta, 0)
     }
@@ -4544,6 +4656,13 @@ impl<'s> Ctx<'s> {
     /// made, when [`Ctx::ask_holes_in_place`] was called.
     pub fn asked_in_place(&self) -> &[(Origin, Asked)] {
         &self.asked_in_place
+    }
+
+    /// The holes decided where they were made, by their origin, in the order
+    /// they were made: those whose goal held no unknown there (`lang.md`
+    /// 3.1, "When").
+    pub fn decided_in_place(&self) -> &[Origin] {
+        &self.decided_in_place
     }
 
     /// Whether a type is one of the propositions the checker decides
@@ -5103,18 +5222,14 @@ impl<'s> Ctx<'s> {
         self.fuelled = fuelled.iter().map(|site| (*site, ())).collect();
     }
 
-    /// Whether the `loop` or the function this expression of the module being
+    /// Whether the `loop` or the function this expression of the tree being
     /// elaborated writes takes a fuel the checker makes.
     ///
     /// # Cost
     ///
     /// One lookup in a map: logarithmic in the sites.
     pub fn is_fuelled(&self, expr: ExprId) -> bool {
-        let site = SourceExpr {
-            module: self.module.index(),
-            expr: index_of(expr.index()),
-        };
-        self.fuelled.contains_key(&site)
+        self.fuelled.contains_key(&self.written(expr))
     }
 
     /// The expression an origin was made for, when it was made for one. It is
@@ -5139,15 +5254,15 @@ impl<'s> Ctx<'s> {
             })
     }
 
-    /// The expression of the module being elaborated, as [`Ctx::written_at`]
-    /// names it.
+    /// The expression of the tree being elaborated, the module's or one the
+    /// checker wrote in its place, as [`Ctx::written_at`] names it.
     ///
     /// # Cost
     ///
     /// Constant.
     pub fn written(&self, expr: ExprId) -> SourceExpr {
         SourceExpr {
-            module: self.module.index(),
+            module: self.tree_key(),
             expr: index_of(expr.index()),
         }
     }

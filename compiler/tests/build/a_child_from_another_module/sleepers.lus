@@ -1,0 +1,22 @@
+// An async function of a module of its own, which another module awaits.
+
+(puts) = std.effects;
+(Duration) = std.system;
+driver = std.driver;
+
+short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+
+pub naps = async function () -> u64 {
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
+    match slept {
+        .Ok { puts(text = "slept once"); }
+        .Error { puts(text = "the first sleep failed"); }
+    };
+    .One(answer = .Sleep(result = again)) = driver.sleep(duration = short).await;
+    match again {
+        .Ok { puts(text = "slept twice"); }
+        .Error { puts(text = "the second sleep failed"); }
+    };
+    2
+};
+

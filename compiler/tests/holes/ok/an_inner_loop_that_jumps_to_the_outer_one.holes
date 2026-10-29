@@ -7,6 +7,13 @@ hole compiler/tests/holes/ok/an_inner_loop_that_jumps_to_the_outer_one/main.lus:
   hypothesis the `refutation` that `.No` leaves out at line 23: Not(Eq(cell(i, j), 0))
   hypothesis the hypothesis of the branch `.No` at line 23: Eq(eq(a = cell(i, j), b = 0), No)
   decided
+hole compiler/tests/holes/ok/an_inner_loop_that_jumps_to_the_outer_one/main.lus:20:67
+  goal Fits(Add, i, 1)
+  hypothesis more_rows: Less(i, n)
+  hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 18: Eq(lt(a = i, b = n), Yes)
+  hypothesis the `refutation` that `.No` leaves out at line 20: Not(Less(j, m))
+  hypothesis the hypothesis of the branch `.No` at line 20: Eq(lt(a = j, b = m), No)
+  decided
 hole compiler/tests/holes/ok/an_inner_loop_that_jumps_to_the_outer_one/main.lus:23:23
   goal Lt(sub(nat(m), nat(sum)), sub(nat(m), nat(j)))
   hypothesis more_rows: Less(i, n)
@@ -16,13 +23,6 @@ hole compiler/tests/holes/ok/an_inner_loop_that_jumps_to_the_outer_one/main.lus:
   hypothesis the `refutation` that `.No` leaves out at line 23: Not(Eq(cell(i, j), 0))
   hypothesis the hypothesis of the branch `.No` at line 23: Eq(eq(a = cell(i, j), b = 0), No)
   hypothesis the `same` of `j + 1` at line 23: Is(Add, sum, j, 1)
-  decided
-hole compiler/tests/holes/ok/an_inner_loop_that_jumps_to_the_outer_one/main.lus:20:67
-  goal Fits(Add, i, 1)
-  hypothesis more_rows: Less(i, n)
-  hypothesis the hypothesis of the branch `.Yes(proof = more_rows)` at line 18: Eq(lt(a = i, b = n), Yes)
-  hypothesis the `refutation` that `.No` leaves out at line 20: Not(Less(j, m))
-  hypothesis the hypothesis of the branch `.No` at line 20: Eq(lt(a = j, b = m), No)
   decided
 hole compiler/tests/holes/ok/an_inner_loop_that_jumps_to_the_outer_one/main.lus:20:58
   goal Lt(sub(nat(n), nat(sum)), sub(nat(n), nat(i)))

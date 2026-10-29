@@ -209,7 +209,8 @@ impl NoMask {
 /// decided. For each type it meets, it asks every fact in `known` through
 /// [`Walk::said`]: a [`crate::check::nosize::covers_with`] per fact, so a type
 /// read costs the number of facts in scope times a conversion. Clones `ty`
-/// once.
+/// once. A `match` whose reach does not end mentions none and the walk goes
+/// on; any other reach that does not end is `TooDeep`.
 ///
 /// # Mirrors
 ///
@@ -447,6 +448,8 @@ impl Rules for Mentions<'_> {
     type Answer = NoMask;
 
     const SELF_AT: SelfAt = SelfAt::All;
+
+    const ENDLESS_MATCH_ADDS_NOTHING: bool = true;
 
     fn neutral() -> NoMask {
         NoMask::Yes

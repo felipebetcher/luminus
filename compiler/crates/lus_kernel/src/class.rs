@@ -1673,9 +1673,13 @@ impl<S: Terms> Walk<'_, '_, S> {
 
     /// The body of each branch of the `match` `id` that waits under `env`,
     /// the catch-all last, each with the context it stands in: `cx` with the
-    /// fields of its constructor and its hypotheses as variables. `None`
-    /// where `scrutinee`, the type of what is taken apart, is not the type
-    /// the `match` names.
+    /// fields of its constructor and its hypotheses as variables. Where
+    /// `scrutinee`, the type of what is taken apart, does not reduce to a
+    /// `type`, as `Rep(layout(T))` does not, the parameters of the `type`
+    /// the `match` names stand as variables before the fields: a `match`
+    /// that does not reduce reaches what each of its branches reaches,
+    /// whatever it takes apart (`lang.md` 3.6). `None` where `scrutinee` is
+    /// another type than the one the `match` names.
     fn branch_bodies(
         &mut self,
         cx: &Context,
@@ -1687,35 +1691,51 @@ impl<S: Terms> Walk<'_, '_, S> {
         let Some(data) = store.match_data(id) else {
             return Err(self.refuse(Why::Malformed));
         };
-        let Some(scrutinee) = scrutinee else {
-            return Ok(None);
+        let scrutinee = match scrutinee {
+            Some(scrutinee) => Some(whnf(self.kernel, &scrutinee)?),
+            None => None,
         };
-        let scrutinee = whnf(self.kernel, &scrutinee)?;
+        let read = scrutinee.as_ref().map(|scrutinee| scrutinee.kind());
+        // The parameters of the `type`, and the context they stand in.
+        let params = match (data.type_con, read) {
+            (Some(type_con), Some(ValueKind::TypeCon(found, args))) if *found == type_con => {
+                let Some(former) = self.kernel.signature.type_con(type_con) else {
+                    return Err(self.refuse(Why::Malformed));
+                };
+                let count = store.telescope_len(former.params) as usize;
+                let Some(params) = args.get(..count) else {
+                    return Err(self.refuse(Why::Malformed));
+                };
+                Some((cx.clone(), params.to_vec()))
+            }
+            (Some(_), Some(ValueKind::TypeCon(..) | ValueKind::TupleTy(..))) => {
+                return Ok(None);
+            }
+            (Some(type_con), _) => {
+                let Some(former) = self.kernel.signature.type_con(type_con) else {
+                    return Err(self.refuse(Why::Malformed));
+                };
+                let telescope = Telescope::of_term(Env::new(), former.params);
+                Some(open_binders(self.kernel, cx, &telescope)?)
+            }
+            (None, _) => None,
+        };
         let mut bodies = Vec::new();
         for branch in store.branches(data.branches) {
-            let (inner, branch_env) = match (branch.ctor, data.type_con, scrutinee.kind()) {
-                (Some(ctor), Some(type_con), ValueKind::TypeCon(found, args))
-                    if *found == type_con =>
-                {
-                    let signature = self.kernel.signature;
-                    let (Some(former), Some(decl)) =
-                        (signature.type_con(type_con), signature.ctor(ctor))
-                    else {
-                        return Err(self.refuse(Why::Malformed));
-                    };
-                    let count = store.telescope_len(former.params) as usize;
-                    let Some(params) = args.get(..count) else {
+            let (inner, branch_env) = match (branch.ctor, &params, read) {
+                (Some(ctor), Some((outer, params)), _) => {
+                    let Some(decl) = self.kernel.signature.ctor(ctor) else {
                         return Err(self.refuse(Why::Malformed));
                     };
                     if store.telescope(decl.fields).is_none() {
                         return Err(self.refuse(Why::Malformed));
                     }
                     let fields = Telescope::of_term(Env::new().extend(params), decl.fields);
-                    let (inner, vars) = open_binders(self.kernel, cx, &fields)?;
+                    let (inner, vars) = open_binders(self.kernel, outer, &fields)?;
                     let branch_env = env.extend(&vars);
                     (inner, branch_env)
                 }
-                (None, None, ValueKind::TupleTy(fields, _)) => {
+                (None, None, Some(ValueKind::TupleTy(fields, _))) => {
                     let (inner, vars) = open_binders(self.kernel, cx, fields)?;
                     (inner, env.extend(&vars))
                 }

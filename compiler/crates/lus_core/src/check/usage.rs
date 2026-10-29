@@ -78,7 +78,7 @@ use crate::count;
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, OpenBinder, close_body, eval_at, force_at, open_telescope, project_at};
 use crate::ids::{Class, FixId, FormId, GlobalId, LetId, Lvl, Mark, MatchId, Name, Origin};
-use crate::ids::{TelescopeId, TermId};
+use crate::ids::{TelescopeId, TermId, TypeConId};
 use crate::level::LevelGraph;
 use crate::library::Known;
 use crate::objective::{Objective, objective_captured};
@@ -346,7 +346,12 @@ pub fn captures_in_erased(
     };
     let before = cx.set_here(cx.signature().module(id));
     let mut walk = Walk::new(cx, levels, info);
-    let walked = walk.facts_in(body, 0);
+    let walked = match walk.cx.store().term(body) {
+        // A `type` holds its lambdas in the types of its parameters and of
+        // the fields of its constructors, which are no term of the body.
+        Some(Term::TypeCon(former)) => walk.facts_of_former(former),
+        _ => walk.facts_in(body, 0),
+    };
     let errors = walk.errors;
     cx.leave_program(Lvl(0));
     cx.set_here(before);
@@ -865,6 +870,17 @@ impl<'a> Walk<'a> {
                     self.count(at, scale, rec)?;
                 }
             },
+            // A view is the address it views; the access that states what
+            // the cell holds is only mentioned (`lang.md` 2.10).
+            Form::View(at, access) => {
+                self.erased_position(access, rec)?;
+                match self.tracked {
+                    true => self.erased_position(at, rec)?,
+                    false => {
+                        self.count(at, scale, rec)?;
+                    }
+                }
+            }
             Form::End(frame, access) => {
                 self.see_cell(term, origin, Class::One, atomic::FRAME);
                 self.no_code_here(origin);
@@ -876,6 +892,13 @@ impl<'a> Walk<'a> {
             }
             Form::Cut(access) => {
                 self.count(access, token, rec)?;
+            }
+            // The some-type and the values of its parameters are erased.
+            Form::Empty(access, parts) => {
+                self.count(access, token, rec)?;
+                for part in self.cx.store().terms(parts).to_vec() {
+                    self.erased_position(part, rec)?;
+                }
             }
             Form::Mend(content, parts) => {
                 self.erased_position(content, rec)?;
@@ -2582,6 +2605,52 @@ impl<'a> Walk<'a> {
         walked
     }
 
+    /// LUS4028 for each lambda in the types of a `type`: its parameters, its
+    /// indices, and the fields of each constructor, each read under the ones
+    /// before it (`lang.md` 2.5). A family in the type of a field of a record
+    /// that mentions a parameter of a function type there captures it, as a
+    /// lambda in any type does. The scope is left as it was found.
+    ///
+    /// # Cost
+    ///
+    /// One [`Walk::facts_in`] of each binder type of the parameters, the
+    /// indices and every constructor's fields, with one evaluation of each to
+    /// bring it into scope. The kernel reads the same lambdas where it types
+    /// the telescopes of the `type`.
+    ///
+    /// # Called by
+    ///
+    /// [`captures_in_erased`].
+    fn facts_of_former(&mut self, former: TypeConId) -> Result<(), CoreError> {
+        let decl = self
+            .cx
+            .signature()
+            .type_con(former)
+            .ok_or(CoreError::BadId)?;
+        let (params, indices, ctors) = (decl.params, decl.indices, decl.ctors.clone());
+        let here = self.locals.len();
+        let origin = Origin::CHECKER;
+        let walked = (|| {
+            self.open_types(params, origin, 0)?;
+            let opened = self.locals.len();
+            self.open_types(indices, origin, 0)?;
+            self.shrink(opened);
+            for ctor in ctors {
+                let fields = self
+                    .cx
+                    .signature()
+                    .ctor(ctor)
+                    .ok_or(CoreError::BadId)?
+                    .fields;
+                self.open_types(fields, origin, 0)?;
+                self.shrink(opened);
+            }
+            Ok(())
+        })();
+        self.shrink(here);
+        walked
+    }
+
     /// The walk of [`Walk::facts_in`], which may leave binders in scope.
     fn facts_under(&mut self, term: TermId, rec: u32) -> Result<(), CoreError> {
         let node = self.cx.store().term(term).ok_or(CoreError::BadId)?;
@@ -2618,6 +2687,15 @@ impl<'a> Walk<'a> {
                 self.open_types(telescope, origin, rec)?;
                 self.facts_in(body, rec)
             }
+            // A function type and a tuple type capture nothing, but a lambda
+            // in the type of a binder or a field, or in the result, mentions
+            // the binders before it as variables of its enclosing scope
+            // (`lang.md` 2.5): they are opened with their types.
+            Term::Pi(telescope, result, _) => {
+                self.open_types(telescope, origin, rec)?;
+                self.facts_in(result, rec)
+            }
+            Term::TupleTy(telescope, _) => self.open_types(telescope, origin, rec),
             Term::Fix(id) => {
                 let data = self.cx.store().fix_data(id).ok_or(CoreError::BadId)?;
                 let here = self.locals.len();
@@ -2786,7 +2864,7 @@ impl<'a> Walk<'a> {
         Ok(facts)
     }
 
-    /// The facts `Objective` that the value `base` of type `ty` is or holds
+    /// The facts `Objective` or `Capturable` that the value `base` of type `ty` is or holds
     /// in a field, `fields` fields deep already.
     fn objective_facts_of(
         &mut self,
@@ -2796,14 +2874,14 @@ impl<'a> Walk<'a> {
         known: &mut Vec<Value>,
         rec: u32,
     ) -> Result<(), CoreError> {
-        let former = self
-            .cx
-            .signature()
-            .builtins()
-            .global(Known::PreludeObjective);
-        if super::nosize::is_fact_of(self.cx, former, ty, rec)? {
-            known.push(ty.clone());
-            return Ok(());
+        let builtins = *self.cx.signature().builtins();
+        // A capture is held at `0`, so a fact `Capturable` answers for it
+        // as one `Objective` does (`lang.md` 2.5).
+        for former in [Known::PreludeObjective, Known::PreludeCapturable] {
+            if super::nosize::is_fact_of(self.cx, builtins.global(former), ty, rec)? {
+                known.push(ty.clone());
+                return Ok(());
+            }
         }
         if fields >= FACT_FIELDS {
             return Ok(());

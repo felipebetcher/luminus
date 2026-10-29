@@ -1,0 +1,24 @@
+// A record that holds an array is a local with an address, so a read of it
+// whole moves it out of its cell (lang.md 2.10). The access it holds goes
+// where the record goes: no fact of where that access is placed is stated
+// from under the record, which is then given whole, so the access is used
+// once.
+
+(Ref, Access) = std.memory;
+
+Box = 1 type { Box(c: Array(u64, 2), at: Ref(u64), read: Access(at, .Init(5))) };
+
+make = function (at: Ref(u64), read: Access(at, .Init(5))) -> Box {
+    .Box(c = [1, 2], at, read = read)
+};
+
+take = function (b: Box) -> (b: Box) { (b) };
+
+// A number below the length of the array, whose bound the checker decides.
+below = function (k: u64, small: Lt(nat(k), 2)) -> u64 { k };
+
+use = function (at: Ref(u64), read: Access(at, .Init(5)), k: u64, small: Lt(nat(k), 1)) -> (b: Box, k: u64) {
+    boxed = make(at, read = read);
+    kept = below(k);
+    (b = take(b = boxed).b, k = kept)
+};

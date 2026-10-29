@@ -1,0 +1,60 @@
+// A value used once lives across an `await` as any value does: the state of
+// the task is a value the cell owns, which the step takes out at entry and
+// writes back at each stop (lang.md 4.11). Here a ticket is a state of a loop
+// whose turns each sleep, then take it apart and give the next one.
+
+(Event, Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Heap) = std.memory;
+(Name) = std.ghost;
+(ThreadId, Mask) = std.invariant;
+(Instance, Handle) = std.driver;
+(Duration) = std.system;
+(inline, Kept) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+
+Ticket = 1 type { Ticket(n: u64) };
+
+counts = async function () -> u64 {
+    loop (left: u64 = 3, ticket: Ticket = .Ticket(n = 0), ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;
+        .Ticket(n = k) = ticket;
+        .Yes = 0 < left else {
+            .No { k }
+        };
+        .Yes = k < 100 else {
+            .No { k }
+        };
+        match slept {
+            .Ok { puts(text = "a turn took the ticket"); }
+            .Error { puts(text = "a sleep failed"); }
+        };
+        self(left = left - 1, ticket = .Ticket(n = k + 1))
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here, on = handle)) = driver.open(D = inline).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Some(value = (at = cell)) = memory.alloc(T = counts.Cell(Kept, .Args, counts.start(Kept, .Args))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = spawned, on = handed, task = running)) = driver.spawn(fut = counts(), at = cell, rt = here, on = handle) else {
+        .Error(reason) { .Error(reason) }
+    };
+    .Ok(value = (on = joined)) = driver.join(at = cell, on = handed, task = running) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match cell.result == 3 {
+        .Yes { puts(text = "the ticket went round three times"); }
+        .No { puts(text = "the ticket went round another number of times"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = spawned, on = joined);
+    close_heap();
+    .Ok(value = { })
+};

@@ -29,8 +29,9 @@
 //! elaborator wrote applies it to the locals, so the type at the hole is the
 //! result of the `Pi` at those arguments.
 //!
-//! **When.** A hole of the program is decided at the end of its definition,
-//! once unification has fixed its type. A goal the checker asks of itself
+//! **When.** A hole of the program whose type holds no unknown where it
+//! stands is decided there, and any other at the end of its definition, once
+//! unification has fixed its type. A goal the checker asks of itself
 //! while it elaborates a body is decided where its statement stands, with
 //! the hypotheses in scope there (`lang.md` 3.1, "When"): [`Decide::ask`]
 //! answers a proof, why the goal does not hold, or the unknown it waits for.
@@ -68,7 +69,9 @@ use lus_core::integer::{Integer, Sign, Width, integer_at, nat_keys};
 use lus_core::level::LevelGraph;
 use lus_core::library::Known;
 use lus_core::nat::BigUint;
-use lus_core::objective::{Objective, Part, objective, objective_of};
+use lus_core::objective::{
+    Objective, Part, capturable_of, objective, objective_captured, objective_of,
+};
 use lus_core::print::{Hooks, PrintOptions, PrintScope, print_open_term_in};
 use lus_core::quote::{QuoteMode, quote};
 use lus_core::signature::Builtins;
@@ -1698,7 +1701,12 @@ impl Decide<'_> {
             Some(Shape::NoSize(ty)) => self.no_size_hole(cx, levels, scope, &ty, closed)?,
             Some(Shape::Splits(ty)) => self.splits_hole(cx, levels, scope, &ty, closed)?,
             Some(Shape::Lex(args)) => self.lex_hole(cx, levels, scope, &args)?,
-            Some(Shape::Objective(ty)) => self.objective_hole(cx, levels, scope, &ty, closed)?,
+            Some(Shape::Objective(ty)) => {
+                self.objective_hole(cx, levels, scope, &ty, closed, false)?
+            }
+            Some(Shape::Capturable(ty)) => {
+                self.objective_hole(cx, levels, scope, &ty, closed, true)?
+            }
             Some(Shape::NoMask(ty)) => self.no_mask_hole(cx, levels, scope, &ty, closed)?,
             Some(Shape::Depth { of, level }) => {
                 self.depth_hole(cx, levels, scope, (&of, &level), closed)?
@@ -3854,7 +3862,10 @@ impl Decide<'_> {
 
     /// A goal `Objective(P)` (`lang.md` 3.8), decided by looking at `P`. A
     /// fact `Objective` in scope answers for the part the rules do not
-    /// decide, so every one of them is stored with the decision.
+    /// decide, so every one of them is stored with the decision. With
+    /// `at_zero`, a goal `Capturable(P)`: `P` is read held at `0`, where a
+    /// token counts as objective, and a fact `Capturable` answers too
+    /// (`lang.md` 2.5).
     fn objective_hole(
         &self,
         cx: &mut Cx,
@@ -3862,18 +3873,30 @@ impl Decide<'_> {
         scope: &Scope,
         ty: &Value,
         closed: TermId,
+        at_zero: bool,
     ) -> Result<Result<Value, Box<HoleError>>, CoreError> {
         let mut facts = Vec::new();
         let mut known = Vec::new();
-        let former = cx.signature().builtins().global(Known::PreludeObjective);
+        let builtins = *cx.signature().builtins();
+        let mut formers = vec![builtins.global(Known::PreludeObjective)];
+        if at_zero {
+            formers.push(builtins.global(Known::PreludeCapturable));
+        }
         for fact in &scope.facts {
-            if is_fact_of(cx, former, &fact.ty, 0)? {
-                facts.push(fact.term);
-                known.push(fact.ty.clone());
+            for former in &formers {
+                if is_fact_of(cx, *former, &fact.ty, 0)? {
+                    facts.push(fact.term);
+                    known.push(fact.ty.clone());
+                    break;
+                }
             }
         }
         let locals = lus_core::class::Locals::Types(&scope.types);
-        let (decided, part) = match objective(cx, levels, locals, ty, &known)? {
+        let judged = match at_zero {
+            true => objective_captured(cx, levels, locals, ty, &known)?,
+            false => objective(cx, levels, locals, ty, &known)?,
+        };
+        let (decided, part) = match judged {
             Objective::Yes => {
                 return Ok(Ok(decided_meta(
                     cx,
@@ -3888,10 +3911,11 @@ impl Decide<'_> {
         };
         let shown = self.show(cx, scope, ty)?;
         let (held, stands) = self.shown_part(cx, scope, &part)?;
+        let fact = if at_zero { "Capturable" } else { "Objective" };
         let message = match decided {
             true => format!("the content holds `{held}`{stands}: put it under `At`"),
             false => format!(
-                "nothing says that `{held}`{stands} is objective: a fact `Objective({held})` \
+                "nothing says that `{held}`{stands} is objective: a fact `{fact}({held})` \
                  in scope decides it"
             ),
         };
@@ -8192,7 +8216,8 @@ pub(crate) fn goal_kind(cx: &Cx, ty: &Value, rec: u32) -> Option<GoalKind> {
         Value::TypeCon(id, _) => type_con_kind(&builtins, id),
         // `Objective` is declared, and stays stuck as well (`lang.md` 3.8).
         Value::Rigid(Head::Global(id), _)
-            if builtins.global(Known::PreludeObjective) == Some(id) =>
+            if builtins.global(Known::PreludeObjective) == Some(id)
+                || builtins.global(Known::PreludeCapturable) == Some(id) =>
         {
             Some(GoalKind::Objective)
         }
@@ -8314,6 +8339,8 @@ enum Shape {
     Lex(Box<[Value; 6]>),
     /// `Objective(P)`.
     Objective(Value),
+    /// `Capturable(P)`.
+    Capturable(Value),
     /// `NoMask(S)`.
     NoMask(Value),
     /// `Lt(depth(P), level)`.
@@ -8447,6 +8474,11 @@ fn shape_of(cx: &mut Cx, ty: &Value, rec: u32) -> Result<Option<Shape>, CoreErro
             Ok(objective_of(cx, forced, 0)?.map(Shape::Objective))
         }
         ref forced @ Value::Rigid(Head::Global(id), _)
+            if builtins.global(Known::PreludeCapturable) == Some(id) =>
+        {
+            Ok(capturable_of(cx, forced, 0)?.map(Shape::Capturable))
+        }
+        ref forced @ Value::Rigid(Head::Global(id), _)
             if builtins.global(Known::PreludeNoMask) == Some(id) =>
         {
             Ok(no_mask_of(cx, forced, 0)?.map(Shape::NoMask))
@@ -8461,7 +8493,7 @@ fn kind_of(shape: &Shape) -> GoalKind {
         Shape::Arithmetic | Shape::Lex(_) => GoalKind::Arithmetic,
         Shape::Equality { .. } | Shape::NotEquality => GoalKind::Equality,
         Shape::NoSize(_) => GoalKind::Layout,
-        Shape::Objective(_) => GoalKind::Objective,
+        Shape::Objective(_) | Shape::Capturable(_) => GoalKind::Objective,
         Shape::Depth { .. } => GoalKind::Depth,
         Shape::Splits(_) => GoalKind::Parts,
         Shape::NoMask(_) => GoalKind::Masks,

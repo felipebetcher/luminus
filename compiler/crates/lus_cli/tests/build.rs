@@ -10,7 +10,9 @@
 //! What it prints and the status it ends with are its `NAME.expected`. What
 //! `lus dump rir` prints of it is its `NAME.rir`. A case with a `NAME.c`
 //! beside it declares symbols that file defines, and the command links the
-//! file with the program.
+//! file with the program. A case of more than one file is given its own
+//! directory as the root `case` too, so `main.lus` reaches `NAME/other.lus`
+//! as `case.other`.
 //!
 //! `clang` is never skipped. A machine with no `clang` fails these tests with
 //! the driver's message, which says where to put one.
@@ -78,6 +80,19 @@ fn cases() -> Vec<String> {
 }
 
 /// The file of a program, as the command is given it.
+/// `case=DIR`, the root a case of more than one file names its other files
+/// by: `case.other` is `DIR/other.lus`. A case of one file gets none, so its
+/// `main` keeps the name it has.
+fn case_root(name: &str) -> Option<String> {
+    let dir = cases_dir().join(name);
+    let files = std::fs::read_dir(&dir).ok()?;
+    let sources = files
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "lus"))
+        .count();
+    (sources > 1).then(|| format!("case={}", dir.to_string_lossy()))
+}
+
 fn main_of(name: &str) -> String {
     example_of(name)
         .unwrap_or_else(|| cases_dir().join(name).join("main.lus"))
@@ -180,6 +195,10 @@ fn build_and_run(dir: &Path, name: &str, attributes: bool) -> Result<String, Str
     ];
     if !attributes {
         args.push("--no-attributes");
+    }
+    let case = case_root(name);
+    if let Some(case) = &case {
+        args.extend(["--root", case.as_str()]);
     }
     args.push(file.as_str());
     let c_file = cases_dir().join(format!("{name}.c"));
@@ -398,7 +417,13 @@ fn dump_rir_is_its_snapshot(name: String) {
     let std = std_arg();
     let examples = examples_arg();
     let file = main_of(&name);
-    let (status, out, err) = call(&["dump", "rir", "--root", &std, "--root", &examples, &file]);
+    let mut args = vec!["dump", "rir", "--root", &std, "--root", &examples];
+    let case = case_root(&name);
+    if let Some(case) = &case {
+        args.extend(["--root", case.as_str()]);
+    }
+    args.push(&file);
+    let (status, out, err) = call(&args);
     assert_eq!(status, 0, "{name}: status {status}\n{err}");
     assert!(err.is_empty(), "{name}: {err}");
     // A program with no snapshot fails, as one whose snapshot differs does.

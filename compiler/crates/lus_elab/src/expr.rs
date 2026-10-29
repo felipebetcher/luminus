@@ -527,6 +527,11 @@ pub fn check_against(
         Some((term, found)) => (*term, found),
         None => (term, found),
     };
+    // An address of a cell of a some-type where the full type is asked is
+    // viewed at the parameters an access to it states (`lang.md` 2.10, 3.4).
+    if let Some(viewed) = crate::memory::view(ctx, term, found, expected, origin)? {
+        return Ok(viewed);
+    }
     let failed = match ctx.unify(origin, found, expected) {
         // The equation holds, or it waits on an unknown. One that waits may
         // still turn out to be a cast, so it is put off with the equation it
@@ -865,6 +870,23 @@ pub fn infer(ctx: &mut Ctx, expr: ExprId) -> Elab<(TermId, Value)> {
         Expr::Str(_) => operator::string(ctx, expr, None),
         Expr::Loop(id) => {
             block::nested(ctx, expr, None, &mut |ctx| loops::infer_loop(ctx, expr, id))
+        }
+        // An async function is the value of a definition of the top level,
+        // which the parser wrote the parts of (`lang.md` 2.5).
+        Expr::Async(_) | Expr::Machine { .. } => {
+            Err(ElabError::of(lus_diag::diagnostic::Diagnostic::new(
+                lus_diag::codes::STATEMENT_NOT_ALLOWED,
+                ctx.expr_loc(expr),
+                "an async function stands as the value of a definition of the top level"
+                    .to_string(),
+            )))
+        }
+        Expr::Await(request) => crate::machine::await_here(ctx, expr, request),
+        Expr::Core(number) => {
+            let term = crate::machine::core_here(ctx, expr, number)?;
+            let value = ctx.eval(term)?;
+            let ty = crate::machine::type_of_core(ctx, term, &value)?;
+            Ok((term, ty))
         }
         // A file the parser could not read is not checked, so nothing reaches
         // this; it is here so that no input can make the checker panic.

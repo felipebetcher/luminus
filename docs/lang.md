@@ -573,7 +573,7 @@ expr    ::= prefix* operand | expr op expr
 prefix  ::= mark | const                              in this order, each at most once
 mark    ::= 0 | 1 | tracked | *
 operand ::= primary postfix*                          no postfix after a primary that ends in }
-postfix ::= ( arg, ... ) | step | . ref
+postfix ::= ( arg, ... ) | step | . ref | . await
 step    ::= . name | . deref | [ expr ]
 primary ::= Type | self | Self | name | number | string | _ | . Ctor
           | ( binder, ... )                           a tuple type
@@ -582,6 +582,7 @@ primary ::= Type | self | Self | name | number | string | _ | . Ctor
           | block
           | [mark] type [name] [ ( binder, ... ) ] { ctor, ... }
           | [mark] function [name] ( binder, ... ) [ -> result ] [ block ]
+          | async function ( binder, ... ) -> expr block    a definition only
           | function ( field, ... ) block             a lambda
           | match expr { branch* }
           | loop [name] ( state, ... ) [unbounded] block
@@ -733,9 +734,9 @@ it is ASCII. White space only separates tokens.
   a name is not a type by its first letter. `_` by itself is the hole.
 - The reserved words are `Type`, `type`, `function`, `match`, `as`, `else`,
   `loop`, `unbounded`, `pub`, `extern`, `self`, `Self`, `const`, `tracked`,
-  `ref`, `mut` and `deref`. None of them can be a name, a field included.
-  `ref` and `deref` stand after a dot only, and `mut` at the head of a write
-  only. `tuple`, `return`, `decreases`, `import` and `axiom` are names, and
+  `ref`, `mut`, `deref`, `async` and `await`. None of them can be a name, a
+  field included. `ref`, `deref` and `await` stand after a dot only, `async`
+  before `function` only, and `mut` at the head of a write only. `tuple`, `return`, `decreases`, `import` and `axiom` are names, and
   `Ref` is a name of the library.
 - A number is decimal digits: no separator, no other base. `-` right before
   the digits, with no white space between them, where an operand starts, is
@@ -1230,14 +1231,18 @@ Region = heap) { ... }`, `Pool` is `Pool(heap)`.
   buf)` where a `Vec(T = T)` is expected builds the `Vec` and packs it.
 - The cut of an access to a cell of a some-type goes through to the fields
   of its value: the parameters left out are erased and are no cell (section
-  2.10).
+  2.10). Where the access states the content, a field whose type names them
+  is cut at the parameters it states.
 - A parameter left out is reached by its name: `held.items`. So a `type`
   whose parameter and field share a name is an error at its declaration,
   and an index is a parameter there (LUS2037, section 2.4).
 
 A `Ref` is written over a some-type, `Ref(Vec(T = u64))`: the parameters
 left out are erased and are no part of what the address points to (section
-2.10).
+2.10). Where an access to the cell, or the shell of its cut, states that it
+holds `.Init(value)`, the address is also a `Ref` of the full type at the
+parameters `value` packs, and is given where that type is asked: the address
+of the value at those parameters (section 2.10).
 
 **Lambdas.** A lambda's parameter list is positional (section 2.5). It lists
 the binders a call writes, the named ones of a counted callee or the
@@ -1690,15 +1695,16 @@ and a part whose type is a declared type of class `tracked`, a token, held
 at `0` is no resource and gives no fact, so it counts as objective. A lambda
 that runs and captures a token is refused already (LUS4004), and a lambda
 for a tracked function type uses no token from outside. So `held: 0 Vec(T = T)` is captured where
-`Objective(T)` is in scope, though the `Access` it holds is not objective,
+`Capturable(T)` is in scope, though the `Access` it holds is not objective,
 and `(access: Access(at, value), seen: In(v))` is not: its `In` is a fact.
 A type built of fields is read through them whatever its class, and a type
 variable of sort `tracked Type` is read as below. Where that judgment does not decide a part, a type variable of any
 sort, `T: 1 Type` and `T: * Type` included, an application of a variable or
-a call that does not reduce, the capture needs the fact `Objective(P)` of
-that part in scope, as a variable or as a field of one. With `T: * Type`,
-`item: T` may be `(n: u64, seen: In(v))` at a call, so a lambda that
-mentions `item` needs `Objective(T)`. A call with a known `T` decides that
+a call that does not reduce, the capture needs the fact `Capturable(P)` of
+that part in scope, as a variable or as a field of one: the judgment of this
+paragraph, named (section 3.8). A fact `Objective(P)` says more, and answers
+too. With `T: * Type`, `item: T` may be `(n: u64, seen: In(v))` at a call,
+so a lambda that mentions `item` needs `Capturable(T)`. A call with a known `T` decides that
 fact as a hole, so only a generic definition that captures a value of a type
 variable writes it, and its callers write nothing. A mention of such a variable of the
 enclosing scope inside a lambda, in its body, in the type of a binder or in
@@ -1710,7 +1716,7 @@ binders of the function do. The lambda takes the fact
 as a binder, and its caller gives it. Where `Objective` is not decided for
 the type of the variable, a type variable of any sort, an application of a
 variable or a call that does not reduce (section 3.8), the capture needs the
-fact `Objective(P)` in scope. So what
+fact `Capturable(P)` in scope. So what
 stands behind a function value is true at every view, and a function value
 is objective: it goes to another thread in a field, in the state of `spawn`
 or in a content, as it is.
@@ -1745,6 +1751,52 @@ on itself is written with a declared type.
 forward declaration, has to end: structurally on a parameter or a written
 `fuel`, or by a measure the checker finds (sections 2.8 and 2.14). A tracked
 function ends, whatever it calls (section 2.8).
+
+**Async functions.** `name = async function (binders) -> T { body }` is a
+definition of the top level, and nothing else is: `async` stands before the
+`function` of such a definition only (LUS0005). Its value is a `Machine` of
+`driver.lus` (section 4.11), a key: the checker makes the states of the body,
+what it waits on in each, the cell it runs in, and its step. `T` may name
+the parameters: it is read at the arguments the task started with.
+
+- **A call.** `name(args)` runs nothing. It evaluates the arguments, finds
+  the tokens as any call does, and gives a `Future(name, args)`, which holds
+  the arguments and a `Pending(name)`. `Pending` is a token with no bytes, so
+  a future left on the floor is LUS4001: `.await` it or give it to a driver.
+  Taken apart, `.Pending = p;` ends it.
+- **`e.await`.** On a request, `e` of type `Request(Later)` of `driver.lus`,
+  it is the reply, of type `Reply(e)`: the body stops there until the driver
+  answers. A request a call builds is read through the equation the call
+  gives with it, `(want, same: Eq(want, ...))`, so the reply names what was
+  asked (section 2.6). On a future, `e` is a call of an async function
+  written there, `child(args).await`, and it is the child's result: the
+  child runs in a slot of this task's cell, and this task waits on what the
+  child waits on.
+- **Where it stands.** An `await` stands in the body of an async function,
+  as the value of a statement, at the end of a block, or in a branch of a
+  `match` or the body of a `loop` that is one. In a lambda, in the start
+  value of a loop's state, inside an expression, or outside an async body,
+  it is LUS2043: no state of the machine stands there.
+- **What a stop keeps.** The state after an `await` keeps what the code
+  after it reads by name, the tokens nothing used yet, and what the request
+  names. It keeps, erased, every fact the checker holds of what it keeps:
+  each hypothesis whose type is a fact of numbers (section 3.1) that names
+  only kept values, and the definition of each kept local bound to a value,
+  as an equation. A stop decides each fact again where it stands (section
+  3.1, "When"), and the code after it reads them as hypotheses. What the
+  driver gives a step, its `Host`, its `Mask`, its `Block` and the thread,
+  is found again after the stop and never kept.
+- **What a stop cannot keep.** A value of the driver's `Later` in the
+  program: its layout is the driver's, so a state holds one only erased,
+  behind the driver's `hold` (section 4.11). A token in a field of a record:
+  take the record apart before the `await`. A type that names what the
+  driver gives. Each is LUS2044.
+- **A loop.** A `loop` whose body holds an `await` is a loop of the step
+  where the code enters it. Where a stop inside it resumes, the step writes
+  it again before anything else, with the resumed turn as its first turn:
+  its states start from what the state kept, and that turn's `self` owes
+  the loop's measure as any turn does, proved from the kept facts (section
+  2.14).
 
 ### 2.6 `match`
 
@@ -2439,6 +2491,7 @@ end, and the end is below `2^64`.
 | `slice` | It owes `Le(add(nat(from), nat(count)), n)`, so the range lies inside the array. A range of no cell at the end of the array has the number of that end, which is below `2^64` and above zero |
 | `retype`, and `bytes_of` and `value_at`, which are it | The same number, and `retype` owes `Le(size(U), size(T))`: the cell at the new type is no larger |
 | a cast between equal types (section 3.4) | The same number, and equal types have one size: a cast goes between `Ref(A)` and `Ref(B)` only with a proof that `A` is `B` |
+| the view of the address of a cell of a some-type at the parameters an access states (below) | The same number: the parameters left out are no cell, and the layout is the same at every value of them (section 5) |
 | a read of a cell that holds a `Ref(T)` | The word is a `Ref(T)` that was made before |
 | `from_exposed` | It gives back `at: Ref(T)`, the address of an access it takes, and `placed` holds of that address at `T` |
 | `from_bytes`, and a read of a cell whose access came from an access to bytes by `as_value`: a `Ref` in a union, in a buffer, in a record copied by its bytes | `Valid` at `Ref(T)` owes the bound: the pieces are those of a `Ref(U)`, the address is not null, and a cell of `T` there ends below `2^64` (section 3.5) |
@@ -2642,7 +2695,10 @@ written `0` or `tracked`, is a **local with an address**:
   So the rules of a cell hold of it: a read of a value of class `1` moves it
   out and leaves `.Uninit`, and a write asks the whole access.
 - `x.ref` has the type `Ref` of the type of `x`, with every positional value
-  parameter of a `type` left out (section 2.3).
+  parameter of a `type` left out (section 2.3), but one its layout reads
+  (section 5). That one stays as the type of `x` has it, so the cell has a
+  size where it is made: a local of `Future(F, first)` has a cell of
+  `Future(F)` at its `F`, of some `first`.
 - In an erased position `x` is the content of its cell: the content of the
   access in scope there (rule 1 of 1.3). A step on it there is a projection of
   that content.
@@ -2764,6 +2820,50 @@ checker does both, where a field or the whole is asked (section 4.6):
   cell. A tuple type with no field `self` is a record like any other: a cell
   of `(k: 0 u64, v: Point)` is cut into the cell of `v` and a shell that
   holds `k`.
+- A field whose type mentions erased fields only, parameters left out of the
+  type of the record or fields of class `0`, is at the values that the
+  access to the record states, where it states them. With the access
+  `Access(at, .Init(v))`, or the shell its cut left, `Shell(at, .Init(v))`,
+  the address of the field and its cell have the type of the field at the
+  values `v` has there, and no some-type: the shell keeps those fields at
+  those values until the mend, and the mend takes the cells at those types
+  whatever content it gives. The value of a some-type is such a field, and
+  its address is the address of the cell, since the parameters left out are
+  no cell: with `Access(at.slot.ref, .Init(value))` and `value:
+  TaskCell(Out, first)`, `at.slot.ref` is a `Ref(TaskCell(Out, first))`
+  where that type is asked, and `at.slot.result.ref` is a `Ref(Out(first))`.
+  A function written over the exact parameters takes the cell with no copy.
+  Without an access or a shell that states the content, the fields are left
+  out, as above.
+- The view is good only while an access says so. Each use of the address
+  asks an access at the type the view states. When the cells are emptied and
+  mended into the access to the whole cell, its content `.Uninit`, that
+  access is at the some-type: no access at the full type is left, and a use
+  of the address viewed is refused (LUS4018). A view costs nothing: an erased
+  field has no cell, and the layout of a type is the same at every value of
+  its erased parameters (section 5), so the two addresses are one number.
+- An empty cell of a some-type is an empty cell of its full type at any
+  values of the parameters it leaves out, and back: `Access(S, at, .Uninit)`
+  is taken as `Access(F(p), at, .Uninit)`, at the same part, and the second
+  as the first. It is a move of the checker (section 4.6), built in, and
+  nothing runs: an empty cell holds no value its parameters must agree with,
+  and the layout is the same at every `p` (section 5). Where `Ref(F(p))` is
+  asked of the address of an empty cell of `S`, the cell is taken at `F(p)`
+  first and the address is viewed at it, by the access at `F(p)`; where an
+  access at `S` is asked of a cell held empty at `F(p)`, or a mend asks a
+  field empty at `S`, it is taken back. A cell that is not empty, or whose
+  access was cut, is not taken: its fields hold values of one type. So a task
+  is started in an empty slot at its first state, its fields stay at that
+  type while it runs, and the slot is taken back at the some-type once they
+  are emptied. After that, a read through an address viewed before finds an
+  empty cell, and a write through it takes the empty cell at the type the
+  view states.
+- In a type, where it stands erased, the address of a cell of a some-type,
+  and of a field of it whose type names its erased fields, is an address of
+  the full type at any values that the type it stands in names: the type of
+  a token at that cell, `Access(at.slot.cell.state.ref, .Init(s), T =
+  F.State(Later, args))`, names it so. An address grants nothing; the token
+  says which type the cell has, and only a move or a view makes one.
 - `Shell(at, content, part)` is what is left of the access to the record at
   `at` when its fields are taken: its erased fields and its padding. `content`
   is the content the record had where it was cut. It is a token of
@@ -2922,7 +3022,10 @@ a value in hand, and `counted.items[i]` reads a full cell. `id(cells)`, with
 `cells: 0 Array(T, n)`, is no value in hand, and neither is a call of a local
 function, of a function value or of a field of a key, a call stuck on a
 variable, nor `absurd` or `cast`, whose results are declared of a class not
-known (rule 6 of 1.3). A binding is its value, so a name
+known (rule 6 of 1.3). A tuple or a constructor is in hand where each of
+its fields in the program is a value in hand, of an integer type, or a
+function: a record built of names in hand is in hand, whether a call wrote
+it or computing the call did. A binding is its value, so a name
 bound to a value in hand is in hand too. A key is held in the program though
 it is closed (section 2.15): in each copy it is a value form, and it is in
 hand. A name held at `0` is not, whatever
@@ -5216,9 +5319,11 @@ sort, stands for a rational, and a `Part` is one that is above zero.
   zero is a strict fact of the problem, stated for every `Part` atom and for
   every product of two parts that is one unknown, and it has a number as any
   fact has (below).
-- **When.** A hole of the program is decided last, after unification has fixed
-  the expected type, so a hole can stand for a field or an argument whose type
-  depends on its neighbours. A goal the search for a token asks is decided
+- **When.** A hole of the program whose expected type holds no unknown where
+  it stands is decided there, under the hypotheses in scope there. Any other
+  is decided last, after unification has fixed the expected type, so a hole
+  can stand for a field or an argument whose type depends on its neighbours.
+  A goal the search for a token asks is decided
   where its statement stands, with the hypotheses in scope there (section 4.6).
   Such a goal may need a fact whose proof holds a hole of the program, the
   `_` of a lemma bound one line before. That hole is decided then, where the
@@ -6018,6 +6123,13 @@ type is written nowhere.
 How the type of a token in scope is compared with the type a request asks is
 section 4.6: there the address is compared, and the rest is found.
 
+`Ref(S)` of a some-type `S` against `Ref(F(p))` of its full type is no cast:
+`F(p)` is no argument of `Ref(S)`, and no equation stands between them. Where
+an access to the cell or the shell of its cut states `.Init(value)` and `p`
+are the parameters `value` packs, the address is viewed at `F(p)` instead
+(section 2.10). Where no token states the content, it is the ordinary
+mismatch.
+
 ### 3.5 `Valid`
 
 `Valid(T, bytes)` of `bytes.lus` says that `bytes`, a list of `size(T)`
@@ -6524,6 +6636,27 @@ A type that is not objective is made so under a stamp: `At(Q, v)` is `Q` as a
 thread that has seen `v` holds it (section 4.10). When the hole fails, the
 error names the token that is not objective, and where it stands in `P`: "the
 content holds an `Access`: put it under `At`".
+
+**`Capturable`.** `Capturable(P)` of the prelude says that `P` is objective
+held at `0`, as what a lambda captures is (section 2.5):
+
+```
+pub extern Capturable: function (P: Type) -> 0 Type;
+```
+
+It is decided as `Objective(P)` is, with one difference: a declared type of
+class `tracked` counts as objective, since held at `0` a token is no resource
+and gives no fact. A fact of class `0` that is of one thread, an `In`, is
+still not: held at `0` it is still a fact. So `(n: u64, access: Access(at,
+v))` is `Capturable` and not `Objective`, and `(n: u64, seen: In(v))` is
+neither. A hole of that type is decided by looking at `P`; for a part it does
+not decide, a fact `Capturable` in scope answers, and so does a fact
+`Objective`, which says more. It is the fact a capture asks of a part it does
+not decide (section 2.5), so a generic declaration whose lambdas capture a
+value of a type it does not know takes it: `step` of a `Machine`,
+`step_machine` and `spawn` take `Capturable(Args)`, and `spawn_step`
+`Capturable(S)` (section 4.11). What crosses to another thread asks
+`Objective`.
 
 ## 4. Resources
 
@@ -7756,8 +7889,9 @@ six of a `Device` (section 4.2). So the kernel
 counts it as any call, and what the library assumes of memory is in the
 types of those declarations (section 0); the six of a `Device` are
 definitions, and assume nothing. The cell of a local, the
-address of a field and the cut of a record by field, with its mend, are
-built in, and are no declaration.
+address of a field, the cut of a record by field, with its mend, and an
+empty cell of a some-type taken at its full type, and back (section 2.10),
+are built in, and are no declaration.
 
 | Declared | What the checker does with it |
 |---|---|
@@ -8290,10 +8424,13 @@ binders and results of functions, and nothing else: a result gives one back.
 A type mentions one when the walk of section 3.6 meets one in it, but for
 two things it does not read: a function type, whose binders and result are
 where the two stand, and the `Give` and the `Get` of a `Trade`, which are
-the binder and the result of its step. A field whose type is a family that calls
-itself on other terms for ever, a definition by cases on a variable as
-`Filled` is, mentions none the walk meets: the walk stops at the limit of
-3.6, and what is stored is asked again at each instance where it is given.
+the binder and the result of its step. A family that calls itself on other
+terms for ever, a definition by cases on a variable as `Filled` is, mentions
+none the walk meets: the walk stops at the limit of 3.6 inside the first
+`match` of it that does not reduce, and goes on with the rest of the type,
+so a field after it is read. What is stored there is asked again at each
+instance where it is given. A `match` that does not reduce is read branch by
+branch whatever the type of what it takes apart, `Rep(layout(T))` as well.
 
 What is stored may be of a type variable, which the walk does not read. So
 the rule is a judgment too: `NoMask(S)` of the prelude says that `S`
@@ -9616,6 +9753,105 @@ it writes.
 A read whose order does not acquire never passes a later store: section 5
 says what the compiler puts after it.
 
+### 4.11 Async functions and drivers
+
+`driver.lus` declares what the checker makes of an async function (section
+2.5) and what a driver runs.
+
+**`Machine`.** The value of an async function is a record of `Machine`:
+
+- `Args`, its parameters as one type, what a future holds;
+- `State(Later, args)`, its states, over the driver's `Later` and the
+  arguments it started with;
+- `Needs`, what it asks of the driver beside what every step gets;
+- `Output(args)`, the type of its result, the same at every state;
+- `Cell(Later, args, first)`, the `TaskCell` it runs in;
+- `Children(Later, args)`, the record of the slots of the children it
+  awaits, one `Slot` for each `.await` on a future, and `Kids(Later, args,
+  at, state)`, the tokens it holds of them in each state;
+- `Asks(Later, args, state)`, what it waits on in each state;
+- `start(Later, args)`, its first state, an erased function: its call is a
+  term, which the type of the cell names;
+- `begin(args)`, the same state built where the task starts, with the
+  equation that it is `start`'s;
+- `step`, a function of the type `StepOf` over the driver's `Block` and
+  `Later`, `hold`, the arguments, the fact `Capturable(Args)`, and the first
+  state.
+
+Every family over the state or the arguments, `State`, `Output`, `Cell`,
+`Children`, `Kids`, `Asks` and the `T` and `Kids` of `StepOf`, takes them
+erased: it reads them only in types. The step's families capture the
+arguments at `0`, so it takes `Capturable(Args)`, which whoever steps it
+decides, where the machine is known (sections 2.5, 3.8): a token among the
+arguments counts as objective there.
+
+`Later` ranges over `function (kept: 0 Leaf) -> 1 Type`, in a `Machine` and
+in a `Driver`: what a driver keeps of a request is in the program, never a
+fact. A `Machine` holds types,
+so it is a key or nothing (section 2.15): a program generic in the machine
+takes `F: const Machine`, and `driver.step_machine` steps one in a slot.
+
+**The state of a task.** A task's state is a value its cell owns, and may
+hold what is used once: a token among the arguments, or a value of class
+`1` kept across an `await`. The step moves the state out of the cell where
+it starts, `move_out`, and writes the next state back at each stop, so the
+cell is `.Uninit` while the step runs and at the end. A stop that keeps a
+token or a value used once binds the state once: the write takes what it
+holds, and the state after names the same value.
+
+The state's access comes with the fact that the state is full,
+`filled: Filled(state)`: `StepOf` takes it, `CellAfter` gives it with the
+next state at each `.Wait`, `begin` gives it with the first, and a driver
+keeps it with the task. The step writes the state whole, a value in hand,
+so the checker decides it there (section 3.1), and a read of an array in a
+state after an `await` reads cells known full. A local with an address
+lives across an `await` by value: the state keeps what its cell holds, and
+the step gives it a cell again where it binds it (section 2.10).
+
+**`hold`.** A step generic in `Later` cannot capture a value of it (section
+3.8). The driver gives it `hold`, a field of its record, a function that keeps a value of its
+`Later` erased behind a function of `Unit`, with the equation that it gives
+the value back. `inline`'s is `function (kept, rest = rest) { (function (u)
+{ rest }, .Refl) }`.
+
+**`Future` and `Pending`.** `Pending(F)` is a token with no bytes. `Future(F,
+first)` holds the arguments, the `Pending`, and the equation that the
+arguments are `first`. A call of an async function builds one (section 2.5).
+
+**Slots.** `TaskCell(T, first, C)` has a field `children` of type `C`, which
+is `NoChildren` where the task awaits no future. A `Slot(F, Later, args,
+first)` holds a child's cell at the arguments and first state it started
+with, both erased, so one cell of `Slot(F = F, Later = Later)` holds a child
+at any arguments. Where the parent first reaches an `.await` on a future, it
+takes the empty slot at the child's first state, writes the state and the
+bell, and steps the child at once. On `.Wait` it waits on the child's request;
+on `.Done` it moves the result out, empties the slot, and goes on. The
+child's state stays in its slot.
+
+**Spawning and joining.** `driver.spawn(fut, at = cell, on)` starts an async
+function from its future in the background, on the instance of the handle
+`on`. The cell is one of `F.Cell` as `memory.alloc` gives it, empty: `spawn`
+takes the future apart, which ends its `Pending`, writes the first state and
+the bell, and runs the task as `spawn_step` runs a step written by hand,
+at the driver's `Block`, `Later` and `hold`. It gives a `Task`. `driver.join(at
+= cell, on, task)` waits for the task to end, on its bell, so it asks
+`Blocking`, and gives the cell's accesses back: the result in the cell, the
+state and the slots of its children empty, and the bell. `reap` claims a task
+that has ended without waiting, or gives it back.
+
+**What a driver asks of a state.** A `Driver` has a field `Moves: function
+(S: Type) -> 0 Type`, the fact it asks of the state of each task it runs.
+`spawn_step` takes `moves: D.Moves(S)` and gives it to the driver's `park`,
+and `spawn` takes it of `F.State(D.Later, first)`. A driver that runs a step
+on another thread asks the state to be objective: `threads` sets `Moves` to
+`function (S) { Objective(S) }`. A driver that runs every step on the thread
+that spawned the task moves no state, and asks a fact that holds of every
+type: `inline` sets it to `function (S) { Unit }`. So a task on `inline` may
+hold an `Access` among its arguments and in its state, a buffer it borrows.
+The loop of `spawn_step` captures the state at `0`, so `spawn_step` takes
+`Capturable(S)` as well, and `spawn` `Capturable(Args)` for the step's
+families.
+
 ## 5. Compilation
 
 What is left in the program is what is of class `*` or `1` at the instance.
@@ -10181,7 +10417,7 @@ the compiler's.
 
 | File | Contents |
 |---|---|
-| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
+| `prelude.lus` | `Unit`, `Empty`, `Not`, `absurd`; `Eq`, `sym`, `trans`, `cong`, `cast`, and the forms of the two that the checker writes, `cong_with` and `cast_with` (section 3.4); `Option`, `Result`, `Dec`, `Maybe`, `Bool`; `NoSize`, `Splits`, `Objective`, `Capturable`, `NoMask`, `depth`; `Nat`, `add`, `sub`, `half`, `pow2`, `mul`, `div`, `rem`, `Bitwise`, `bitwise`, `lesser`, `greater`, `ones`, `leading_zeros`, `trailing_zeros`, `reverse_digits`, `rotation`, `Le`, `Lt`, `eq_nat`, and the lemmas of the order, `le_zero`, `le_succ_both`, `le_trans`, `le_of_succ_le`, `le_pred_both`, `lt_pred`, `succ_lt_of_lt_lt`, `le_of_lt` and `sub_succ`, and of the counts of bits, `ones_below`, `leading_zeros_below` and `trailing_zeros_below`; `Int`, `int_diff`, `int_neg`, `magnitude` and its law `magnitude_same`, `int_add`, `int_sub`, `int_mul`, `int_div`, `int_rem`, `int_floor`, `int_mod`, `int_lesser`, `int_greater`, `IntLe`, `IntLt`; `Acc`, `acc_below`, `wf_nat`, `Lex`, `lex_acc`, `wf_lex`; `List`, `length`, `append`, `replicate`, `take`, `drop`, `snoc`, `set_nth`, `nth`, `nth_same`, and the lemmas of lists, `cons_same`, `append_nil`, `append_assoc`, `length_append`, `length_append_one`, `length_replicate`, `length_take`, `length_take_any`, `length_drop`, `length_set_nth`, `replicate_split`, `take_append`, `drop_append`, `append_take_drop`, `take_replicate`, `drop_replicate`, `take_past` and `drop_past`; `Byte`, `Scalar`, `Layout`, `layout`, `size_of`, `align_of`, `Rep`, `ScalarRep`, `rep`, `rep_cells` (section 2.10); `Array`, `Content`, `init_same`, `array_len`, `AllFull`, `OnSide`, `OnSome`, `FilledRep`, `Full`, `full_parts` (section 4.6), `Filled`, `Solid`, `contents`, `content_at`, `update`, and the lemmas of contents, `content_at_update_same`, `content_at_update_other`, `content_at_append_left`, `content_at_append_right`, `content_at_replicate`, `content_at_contents`, `content_at_take`, `content_at_drop`, `length_update`, `length_contents`, `set_nth_append`, `update_snoc` and `snoc_spare`; the thirteen lemmas of the content of a piece of an array (section 2.10), `take_take`, `drop_take`, `drop_drop`, `drop_one`, `drop_at`, `take_one`, `mend_range`, `mend_cell`, `mend_update`, `mend_update_after`, `update_same`, `update_update` and `array_eq`; the steps of `Filled` (section 3.1), `either`, `neither`, `has_array`, `filled_rep_no_array`, `filled_no_array`, `solid_no_array`, `held`, `FilledCells`, `filled_cons`, `filled_append`, `filled_contents`, `filled_replicate`, `filled_take`, `filled_drop`, `filled_update` and `filled_at`. Every lemma has its proof. `std.prelude`, always in scope |
 | `machine.lus` | `Sign`, `Width`, `bits`, and `Integer`, the one former of the integer types, with its eight definitions `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` and `i64`, and `usize`, a name of `u64`; `nat` and `int`, with `int_nat`, `int_low`, `int_high`, `range_low`, `range_high`, the bounds `int_range_low` and `int_range_high`, and `int_inj`; `nat_bound`, `nat_inj` and `nonneg_inj`, proved; `pattern`; `Arith`, `nat_op`, `int_op`, and the formers of what an operation owes and gives, `Is`, `Fits`, `Under`, `Misses`, `Less`, `NotZero`, `Divides`, `DivisionMisses`, `Counts`, `Shifts`, `ShiftMisses`, `shift`, `ShiftedRight`, `Complement`, `Min` and `Max`; the externs that the operators stand for, `add_exact`, `sub_exact`, `mul_exact`, `div_exact`, `rem_exact`, `and`, `or`, `xor`, `shl`, `shr`, `lt` and `eq`; the wrapping forms `add_wrap`, `sub_wrap` and `mul_wrap`; the checked forms `add_checked`, `sub_checked`, `mul_checked`, `div_checked`, `rem_checked`, `shl_checked` and `shr_checked`; the conversions `convert`, `convert_checked` and `convert_wrap`; the operations called by name, `not`, `popcount`, `clz`, `ctz`, `bswap`, `bitreverse`, `min`, `max`, `rotate_left`, `rotate_right`, `mul_wide`, `add_carry` and `sub_borrow` (section 2.11). `std.machine`, always in scope |
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `Heap`, `Alloc`; the trait `Allocator(id)` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
@@ -10191,6 +10427,7 @@ the compiler's.
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and whose constructor each function writes; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
+| `driver.lus` | the requests a task makes and their replies, `Leaf`, `Answer`, `Request`, `Reply`, `Wake`, `Step`; the cell of a task, `TaskCell`, `NoChildren`, `CellAfter`, `StepOf`; `Machine`, `Future`, `Pending`, `Slot`, `step_child`, `start_machine`, `step_machine` (section 4.11); `Driver`, with `Instance`, `Handle`, `Task`, `open`, `close`, `share`, `merge`, `run`, `spawn`, `spawn_step`, `join`, `reap` (section 4.11) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
@@ -10479,13 +10716,15 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2040 | a write to a top-level definition | The name: "`limit` is a top-level definition, and nothing writes it: bind a local, `limit_now = limit;`" (section 2.7). |
 | LUS2041 | a mention of `main` | Where `main` is named: a call of it, `self` inside it, or its name as a value or in a type. Nothing names `main` but its definition (section 4.2). |
 | LUS2042 | a `match` on an `Exited` | The scrutinee: "an `Exited` is never taken apart: give it back, in the result of the function, up to `main`" (section 4.2). |
+| LUS2043 | an `await` where no async body stops | Where the `await` stands: "an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one" (section 2.5). |
+| LUS2044 | what lives across an `await` cannot be kept | What it is and why: a value of the driver's `Later`, a token in a field of a record, a type that names what the driver gives (section 2.5). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lex` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
 | LUS3004 | retired | Was "cannot infer the measure". A recursion that no rule proves to end is LUS5005. |
 | LUS3005 | `Valid` or `Kept` fails | The type, and the byte that no rule reads: a byte that is `.Uninit` at an integer, a byte not known to be a number at an integer, a number at a `Ref`, a tag of no constructor, or the field that keeps the type from being whole (section 3.5). Of `Kept`, the byte that is not the value's: a piece at an integer, and below part 1 a full byte at padding. Where the length is what fails, what LUS3001 shows of `Eq(length(bytes), size(T))`. Where the bound of an address is, the address and the type it is read at. Where a field of the proof is not proved, its type. |
 | LUS3006 | the depth of a type is not below a level | The type, the level, and the `Mask` that the type reaches, with the field it stands in, and what LUS3001 shows of the `Lt(bound, level)` that failed. Where a part of the type is not computed, a type variable or an application of a variable, that part: the fact `Lt(depth(P), level)` of it in scope decides it. A level of `0` is above no depth (section 3.6). |
-| LUS3007 | `Objective` fails | The type, the token or the fact in it that is not objective, and the field it stands in: "the content holds an `Access`: put it under `At`". Where a part of the type is not decided, a type variable or an application of a variable, that part, and the fact `Objective(P)` that would decide it (section 3.8). |
+| LUS3007 | `Objective` fails | The type, the token or the fact in it that is not objective, and the field it stands in: "the content holds an `Access`: put it under `At`". Where a part of the type is not decided, a type variable or an application of a variable, that part, and the fact `Objective(P)` or, for a capture, `Capturable(P)` that would decide it (section 3.8). |
 | LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Stake` was neither cancelled nor made permanent, an `Exited` was not given back (section 4.2). `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
 | LUS4002 | an erased definition is used at runtime | The definition, and the first thing in it that only works erased. An erased or a tracked function used as a value in a position that runs: it has no address. `x = .Uninit;`: a value of an erased type in a position that runs. |
 | LUS4003 | a runtime match on an erased value | The value, its type and the class it is held at, and the constructors that fit its type. In a function that runs, a value that is erased or held `tracked` is taken apart only where at most one constructor fits (rule 5 of 1.3). |

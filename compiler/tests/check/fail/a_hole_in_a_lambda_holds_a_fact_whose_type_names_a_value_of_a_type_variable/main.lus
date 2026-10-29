@@ -1,0 +1,10 @@
+// The hole in the lambda is decided by `gives`, and its goal is closed over
+// what the type of `gives` names, `first` (lang.md 3.1). So the lambda
+// captures `first`, of the type variable `S`, and nothing says `S` is
+// objective (lang.md 2.5).
+
+use_it = function (S: Type, T: function (state: 0 S) -> Type, first: 0 S, all: function (state: 0 S) -> NoMask(T(first))) -> Unit { .Unit };
+
+probe = function (S: Type, T: function (state: 0 S) -> Type, first: 0 S, gives: NoMask(T(first))) -> Unit {
+    use_it(T, first, function (state) { _ }, S = S)   //~ ERROR LUS4028
+};

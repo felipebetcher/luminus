@@ -476,7 +476,7 @@ impl Context {
         }
         // A local that stands for a value is in hand where that value is.
         match definition {
-            Some(definition) => crate::cells::in_hand(kernel, self, &definition),
+            Some(definition) => crate::cells::in_hand_typed(kernel, self, &definition, &ty),
             None => Ok(false),
         }
     }
@@ -2510,7 +2510,19 @@ fn app_type<S: Terms>(
                     return Err(kernel.refuse_at(arg, Why::Mismatch));
                 }
             }
-            None => check(kernel, &arg_cx, arg, &expected)?,
+            None => {
+                let checked = check(kernel, &arg_cx, arg, &expected);
+                // Where it stands erased, in the type of a token or of a
+                // fact stated of one, the address of a cell of a some-type
+                // stands at the full type a move or a view took it to
+                // (`lang.md` 2.10).
+                if checked.is_err()
+                    && !(arg_cx.position() == Position::Erased
+                        && forms::full_address(kernel, &arg_cx, arg, &expected)?)
+                {
+                    checked?;
+                }
+            }
         }
         // What a key is given in code that runs is closed, and computed as
         // `const` is: a value form, or a `const` that carries one
@@ -2570,7 +2582,7 @@ fn app_type<S: Terms>(
         .contains(&Some(id))
     {
         let in_hand = match values.as_slice() {
-            [_, value] => crate::cells::in_hand(kernel, cx, value)?,
+            [ty, value] => crate::cells::in_hand_typed(kernel, cx, value, ty)?,
             _ => false,
         };
         if !in_hand {
@@ -3645,7 +3657,17 @@ fn decided_type<S: Terms>(
 /// The goal of a decided hole that stands applied to nothing, once it is a
 /// closed type. The goal of a hole applied to the locals of its site is
 /// checked there, by `app_type`.
-fn decided_goal<S: Terms>(
+///
+/// # Cost
+///
+/// One lookup of the hole, one [`goal_is_type`] of its goal and one
+/// [`eval`] of it.
+///
+/// # Called by
+///
+/// [`decided_type`], `crate::typing::app_type`,
+/// `crate::action::calls_tracked`.
+pub(crate) fn decided_goal<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     id: DecidedId,
     at: Origin,

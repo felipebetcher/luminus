@@ -314,6 +314,34 @@ fn stated_but(
 /// The first access in scope that a fact is not stated of: one that nothing
 /// used, that the source cannot name by a path, and of which the fact is
 /// not in scope.
+/// Whether the token at `steps` from `root` stands inside a value held in
+/// the program: the root or a field on its path, before the token, whose
+/// type is a `type` of class `1` or `*`. A tuple is no such value: what a
+/// call gives as a tuple is taken apart, and a token in it is in scope by
+/// itself (`lang.md` 2.10, 4.6), as the access `alloca` gives is.
+///
+/// Cost: one [`crate::tokens::at_path`] and one class for each step.
+/// Invariants: none.
+/// Mirrors: none.
+/// Called by: [`pending`].
+fn inside_a_value(ctx: &mut Ctx, root: Lvl, steps: &[(u32, Name)], origin: Origin) -> Elab<bool> {
+    for end in 0..steps.len() {
+        let Some(prefix) = steps.get(..end) else {
+            break;
+        };
+        let (_, _, ty) = crate::tokens::at_path(ctx, root, prefix, origin)?;
+        if matches!(ctx.force(&ty)?, Value::TypeCon(..))
+            && matches!(
+                crate::roles::class_here(ctx, &ty)?,
+                Class4::One | Class4::Many
+            )
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Option<Pending>> {
     let Some(access) = ctx.cx().signature().builtins().global(Known::MemoryAccess) else {
         return Ok(None);
@@ -372,6 +400,15 @@ fn pending(ctx: &mut Ctx, origin: Origin, left: &[(Lvl, Vec<u32>)]) -> Elab<Opti
         if local.sym.is_some() && !token.steps.is_empty() {
             continue;
         }
+        // A token inside a value held in the program, as the value a read of
+        // a cell gave, goes where that value goes: the call would take it
+        // from under the value, which is then used whole (`lang.md` 2.10).
+        if inside_a_value(ctx, token.root, &token.steps, origin)? {
+            continue;
+        }
+        let Some(local) = ctx.local_at(token.root) else {
+            continue;
+        };
         let pushed = local.pushed();
         let builtins = ctx.cx().signature().builtins();
         let declared = (
@@ -843,6 +880,12 @@ pub fn pairs_read(
     candidate: Option<&Value>,
 ) -> Elab<()> {
     let of_a_request = candidate.is_some();
+    // Only a problem of 3.1 or 3.2 reads a pair (`lang.md` 4.6). A judgment
+    // read off a type, `Objective` or `NoMask` among them, reads no fact of
+    // two tokens, whatever its goal names.
+    if !of_a_request && !reads_pairs(ctx, goal) {
+        return Ok(());
+    }
     let builtins = ctx.cx().signature().builtins();
     if builtins.global(Known::MemoryApart).is_none()
         && builtins.global(Known::MemoryAgree).is_none()
@@ -919,6 +962,25 @@ pub fn pairs_read(
         }
     }
     Ok(())
+}
+
+/// Whether a hole of this goal is a problem of 3.1 or 3.2 (`lang.md` 4.6):
+/// arithmetic, with `Full` and the bounds of a depth, or an equality. The
+/// judgments read off a type, of 3.3, 3.5, 3.7, 3.8 and 4.8, read none.
+///
+/// # Cost
+///
+/// One [`crate::holes::decides_a_hole`]: two forces of the head of the goal.
+///
+/// # Called by
+///
+/// [`pairs_read`].
+fn reads_pairs(ctx: &Ctx, goal: &Value) -> bool {
+    use crate::holes::GoalKind;
+    matches!(
+        crate::holes::decides_a_hole(ctx.cx(), goal, 0),
+        Some(GoalKind::Arithmetic | GoalKind::Equality | GoalKind::Cells | GoalKind::Depth)
+    )
 }
 
 /// Whether a goal that mentions no variable holds by its own terms: 3.1

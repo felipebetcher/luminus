@@ -234,6 +234,9 @@ pub enum FormValue {
     /// The mend of an access to a record: its content, then the shell and
     /// what stands for each field.
     Mend(Value, Rc<[Value]>),
+    /// An empty cell at the other type: the access, then the some-type and
+    /// the values of the parameters it leaves out.
+    Empty(Value, Rc<[Value]>),
     /// The bytes of a string literal.
     Bytes(StrId),
     /// The fact `Frozen` of a string literal.
@@ -281,7 +284,7 @@ impl FormValue {
             | FormValue::Cut(part) => vec![part.clone()],
             FormValue::End(frame, access) => vec![frame.clone(), access.clone()],
             FormValue::Sized(list, proof) => vec![list.clone(), proof.clone()],
-            FormValue::Mend(content, parts) => {
+            FormValue::Mend(content, parts) | FormValue::Empty(content, parts) => {
                 let mut found = vec![content.clone()];
                 found.extend(parts.iter().cloned());
                 found

@@ -1,0 +1,6606 @@
+//! Async functions (`lang.md` 2.5): what the checker makes of
+//! `name = async function (params) -> R { ... e.await ... }`.
+//!
+//! The parser puts eleven definitions before the program's: `name#plain`,
+//! `name#Args`, `name#Frame`, `name#Held`, `name#State`, `name#Output`,
+//! `name#Children`, `name#Kids`, `name#Asks`, `name#start` and `name#step`,
+//! each bound to the [`Expr::Machine`] of its part, and `name#future` after
+//! it. The program's own definition is the record `std.driver.Machine` of
+//! them. Each part is elaborated from a tree this module builds, read in
+//! place of the module's ([`Ctx::set_lowered`]), and is checked as any
+//! definition is: by the passes over the core and by the kernel. Nothing here
+//! is trusted: a wrong tree is refused where it is checked.
+//!
+//! - `name#plain` is the body as the program wrote it, in a plain function
+//!   given the driver's `Later`, a function that answers a request and one
+//!   that awaits a future: each `e.await` on a request is `want#k = e` and a
+//!   call of `perform#`, each on a future a call of `child#`. It is the body
+//!   checked as any body. Where each `await` stands, the checker notes what
+//!   is in scope ([`Seen`]).
+//! - From what was noted, each `await` is a constructor of `name#Frame`,
+//!   which keeps in the program what the code after it reads, and a case of
+//!   `name#Held`, which keeps erased the values of what the driver keeps of
+//!   a race that the request names. An `await` on a future keeps erased the
+//!   child's arguments and state in its constructor. `name#State` is the
+//!   frame and what is held. The state names `Later` in erased fields only,
+//!   so its layout is the frame's, whatever the driver (`lang.md` section 5).
+//! - `name#Asks` gives, of each state, the request it waits on, rebuilt from
+//!   what the state holds, or the child's; `name#Output` the type of the
+//!   result.
+//! - `name#Children` is the record of the slots of the children: one
+//!   `std.driver.Slot` for each `await` on a future. `name#Kids` is what the
+//!   task holds of them in each state: the cut of the slot of the child it
+//!   awaits, at the child's full type, or the empty access (`lang.md` 2.10).
+//! - `name#step` is the body cut at each `await`, a function of the type
+//!   `StepOf` of `std.driver`: from the state in the cell it runs to the next
+//!   `await`, writes the state and hands the request up, or to the end and
+//!   writes the result. At an `await` on a future the child is started in its
+//!   slot and stepped there by `std.driver.step_machine`, its state never
+//!   copied into the task's: the task waits on what the child waits on, and
+//!   goes on with the child's result where the child ends. The statements
+//!   after a `match` that holds an `await` are written again in each branch,
+//!   and after each exit of a binding, so that each `await` ends its block.
+//!   A `loop` that holds an `await` is written again where the step enters
+//!   it: at its start, and after a stop for each `self` the code after the
+//!   stop reaches. Its body runs to the next stop, an exit of it to the code
+//!   after the loop; the cell and the slot the stop or the end writes are
+//!   states of it (`lang.md` 2.14).
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+
+use lus_core::children::{Child, children, map_children};
+use lus_core::error::{CoreError, MAX_DEPTH};
+use lus_core::eval::Cx;
+use lus_core::ids::{GlobalId, Ix, Lvl, Name, TermId};
+use lus_core::quote::{QuoteMode, quote};
+use lus_core::term::Term;
+use lus_core::value::Value;
+use lus_core::zonk::zonk;
+use lus_diag::codes;
+use lus_diag::diagnostic::{Data, Diagnostic};
+use lus_diag::span::Span;
+use lus_syntax::ast::{
+    Arg, Ast, AstBuilder, Binder, Branch, CtorDecl, Expr, ExprId, FieldPat, FunctionData, Ident,
+    LoopData, LoopState, MACHINE_LIMIT, MachinePart, Mark, Pat, PatId, Range, Stmt, StmtId,
+    TypeDefData,
+};
+use lus_syntax::intern::Symbol;
+
+use crate::ctx::{Ctx, LocalKind};
+use crate::error::{Elab, ElabError};
+use crate::session::ModuleId;
+
+/// Which definition of an async function is elaborated: one of its parts, or
+/// the record of them, the program's own definition.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+pub enum Part {
+    /// One of the parts the parser wrote a definition for.
+    Of(MachinePart),
+    /// The definition the program wrote: the record of the parts.
+    Record,
+}
+
+/// What the checker learned of one async function, kept from the definition
+/// of one part to the next.
+#[derive(Default)]
+pub struct Machine<'s> {
+    /// The tree of `name#plain`, once built.
+    plain: Option<Built<'s>>,
+    /// The tree of the other parts, built once from what the plain function
+    /// showed.
+    parts: Option<Built<'s>>,
+    /// What the checker saw at each `await` of the plain function, by its
+    /// number in the order of the source.
+    seen: BTreeMap<usize, Seen>,
+}
+
+/// Writes out what each `await` of the plain function of `function` saw,
+/// with every unknown it names replaced by its solution: once the definition
+/// ends, its unknowns let go of their scopes, and the other parts read what
+/// was seen after that.
+///
+/// # Cost
+///
+/// One [`zonk_seen`] for each `await` of the function: a zonk of the type
+/// and the value of each local in scope there.
+///
+/// # Called by
+///
+/// `crate::top::item_statement`, where the plain function is checked.
+pub(crate) fn settle_seen(ctx: &mut Ctx, function: ExprId) -> Elab<()> {
+    let key = (ctx.module(), function);
+    let Some(machine) = ctx.machines_mut().get_mut(&key) else {
+        return Ok(());
+    };
+    let seen = std::mem::take(&mut machine.seen);
+    let mut settled = BTreeMap::new();
+    for (at, one) in seen {
+        settled.insert(at, zonk_seen(ctx, one)?);
+    }
+    if let Some(machine) = ctx.machines_mut().get_mut(&key) {
+        machine.seen = settled;
+    }
+    Ok(())
+}
+
+/// A tree built for some parts of an async function.
+struct Built<'s> {
+    tree: &'s Ast,
+    /// Its number among the trees of the run, which keeps its origins apart.
+    number: u32,
+    /// The declared type and the value of each part it holds.
+    defs: BTreeMap<Part, (Option<ExprId>, ExprId)>,
+    /// What each `Expr::Core` of the tree stands for, by its number.
+    cores: Vec<Core>,
+    /// In the tree of the plain function: the number of the `await` each
+    /// marker stands for.
+    marks: BTreeMap<ExprId, usize>,
+}
+
+/// A term of the plain function, and how each local it names is reached
+/// where an `Expr::Core` stands for it.
+#[derive(Clone)]
+struct Core {
+    /// The term, with every unknown replaced.
+    term: TermId,
+    /// How many binders of the plain function it stands under.
+    depth: u32,
+    /// How each local of the plain function is reached, by its level.
+    reach: Rc<BTreeMap<u32, Reach>>,
+}
+
+/// How a local of the plain function is reached in another part.
+#[derive(Clone)]
+enum Reach {
+    /// By a name in scope there.
+    Name(Symbol),
+    /// By a name in scope there, bound to a function of `Unit` that gives it.
+    Thunk(Symbol),
+    /// By a field of the tuple a name holds, a function of `Unit` that gives
+    /// it: what is held of a race.
+    Held(Symbol, u32, Name),
+    /// By its value, a term under as many binders as its level.
+    Value(TermId),
+}
+
+/// What is in scope where an `await` of the plain function stands, written
+/// as terms of the plain function, before its unknowns are replaced.
+#[derive(Clone)]
+struct Seen {
+    /// The locals that bind, by their level.
+    locals: BTreeMap<u32, SeenLocal>,
+    /// The tokens nothing used yet, each as its local and how many fields
+    /// into it, but the ones the driver gives a step: a `Host`, the `Mask`
+    /// of the thread, and what `Block` gives.
+    unused: Vec<(u32, usize)>,
+    /// The request, as the call that answers it in the plain function takes
+    /// it, with how many binders it stands under there.
+    want: Option<(TermId, u32)>,
+    /// For an `await` on a future: the machine, as the call of `child#` in
+    /// the plain function names it, with how many binders it stands under.
+    child: Option<(TermId, u32)>,
+    /// The levels of what the cells of the locals with an address gave. A
+    /// cell is of the frame of the function that runs (`lang.md` 2.10): the
+    /// state keeps the local by value, and the step gives it a cell of its
+    /// own where it binds it again.
+    cells: BTreeSet<u32>,
+    /// The levels of the locals with an address: a read of one uses the
+    /// access of its cell.
+    places: BTreeSet<u32>,
+}
+
+/// One local where an `await` stands.
+#[derive(Clone)]
+struct SeenLocal {
+    sym: Option<Symbol>,
+    /// Its type, under as many binders as its level.
+    ty: TermId,
+    /// Its value, for a transparent binding, under as many binders as its
+    /// level.
+    value: Option<TermId>,
+    held: Held,
+    /// Whether its type is of class `0`, so that a field holds it erased
+    /// with no mark (`lang.md` 1.2).
+    zero: bool,
+    /// Whether its type is of class `tracked`: a token, held erased or not.
+    token: bool,
+}
+
+/// How a local is held.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Held {
+    /// Erased.
+    Erased,
+    /// In the program, used once.
+    Once,
+    /// In the program, as many times as it likes.
+    Many,
+    /// A token.
+    Token,
+}
+
+/// The names the checker gives the binders it adds, which no source can
+/// write, so no name of the program is hidden by one.
+const LATER: &str = "Later#";
+const BLOCK: &str = "Block#";
+const HOLD: &str = "hold#";
+const PERFORM: &str = "perform#";
+const CHILD: &str = "child#";
+
+/// The names of what the driver gives a step and takes back at each exit:
+/// none of them is kept in a state (`lang.md` 4.2, 4.8). `done` is the
+/// trace the `Host` is given at.
+const GIVEN: [&str; 5] = ["thread", "done", "host", "root", "may"];
+
+// ---- the entry points --------------------------------------------------------
+
+/// The tree, its number, the declared type and the value of one part of the
+/// async function whose `async` node is `function`, for the definition of
+/// that part to be elaborated from. The plain function's tree is built
+/// first; the others once the plain function is elaborated, from what it
+/// showed at each `await`.
+///
+/// # Cost
+///
+/// The plain tree copies the body once. The other parts copy each piece of
+/// the body once for each path that reaches it after a `match` that holds an
+/// `await`, and read the scope noted at each `await`: linear in the locals
+/// there, with one zonk of each type kept. Both are built once per function
+/// and run, and each later part is a lookup.
+///
+/// # Called by
+///
+/// `crate::top::item_statement`.
+pub fn prepare<'s>(
+    ctx: &mut Ctx<'s>,
+    function: ExprId,
+    part: Part,
+) -> Elab<(&'s Ast, u32, Option<ExprId>, ExprId)> {
+    let key = (ctx.module(), function);
+    let index = ctx.machines().keys().position(|known| *known == key);
+    let index = index.unwrap_or(ctx.machines().len());
+    if !ctx.machines().contains_key(&key) {
+        ctx.machines_mut().insert(key, Machine::default());
+    }
+    let number = u32::try_from(index)
+        .unwrap_or(u32::MAX / 4)
+        .saturating_mul(3);
+    let Some(src) = ctx.module_ast() else {
+        return Err(never(ctx, function, "an async function in no module"));
+    };
+    let root = function;
+    let built = build_part(ctx, key, function, (src, root), part, number);
+    let Some((tree, number, defs)) = built? else {
+        return Err(never(
+            ctx,
+            function,
+            "a tree of an async function that was not built",
+        ));
+    };
+    match defs.get(&part) {
+        Some((ty, value)) => Ok((tree, number, *ty, *value)),
+        None => Err(never(
+            ctx,
+            function,
+            "a part of an async function with no definition",
+        )),
+    }
+}
+
+/// The tree of a part, built when it is first asked for: the plain
+/// function's, or the other parts' once the plain function is checked.
+#[allow(clippy::type_complexity)]
+fn build_part<'s>(
+    ctx: &mut Ctx<'s>,
+    key: (ModuleId, ExprId),
+    function: ExprId,
+    (src, root): (&'s Ast, ExprId),
+    part: Part,
+    number: u32,
+) -> Elab<Option<(&'s Ast, u32, BTreeMap<Part, (Option<ExprId>, ExprId)>)>> {
+    Ok(match part {
+        Part::Of(MachinePart::Plain) => {
+            if ctx
+                .machines()
+                .get(&key)
+                .is_none_or(|known| known.plain.is_none())
+            {
+                let made = build_plain(ctx, function, (src, root), number.saturating_add(2))?;
+                if let Some(known) = ctx.machines_mut().get_mut(&key) {
+                    known.plain = Some(made);
+                }
+            }
+            plain_of(ctx, key)
+        }
+        _ => {
+            if ctx
+                .machines()
+                .get(&key)
+                .is_none_or(|known| known.parts.is_none())
+            {
+                let made = build_parts(ctx, key, function, (src, root), number.saturating_add(3))?;
+                if let Some(known) = ctx.machines_mut().get_mut(&key) {
+                    known.parts = Some(made);
+                }
+            }
+            parts_of(ctx, key)
+        }
+    })
+}
+
+/// The tree of the plain function of a machine, with its number and its
+/// definitions.
+#[allow(clippy::type_complexity)]
+fn plain_of<'s>(
+    ctx: &Ctx<'s>,
+    key: (ModuleId, ExprId),
+) -> Option<(&'s Ast, u32, BTreeMap<Part, (Option<ExprId>, ExprId)>)> {
+    let built = ctx.machines().get(&key)?.plain.as_ref()?;
+    Some((built.tree, built.number, built.defs.clone()))
+}
+
+/// The tree of the other parts of a machine, with its number and its
+/// definitions.
+#[allow(clippy::type_complexity)]
+fn parts_of<'s>(
+    ctx: &Ctx<'s>,
+    key: (ModuleId, ExprId),
+) -> Option<(&'s Ast, u32, BTreeMap<Part, (Option<ExprId>, ExprId)>)> {
+    let built = ctx.machines().get(&key)?.parts.as_ref()?;
+    Some((built.tree, built.number, built.defs.clone()))
+}
+
+/// `await` where it is elaborated (`lang.md` 2.5). In the plain function of
+/// an async body it is the marker the tree writes before the call that
+/// answers the request: the checker notes what is in scope there, and the
+/// marker is `Unit`. Anywhere else it is LUS0005: no async body stops there.
+///
+/// # Cost
+///
+/// One quote of the type of each local in scope, and of the value of each
+/// transparent binding, and one [`crate::tokens::unused`], which reads the
+/// scope once. Once per `await` of each attempt at the plain function.
+///
+/// # Called by
+///
+/// `crate::expr::infer`.
+pub fn await_here(ctx: &mut Ctx, expr: ExprId, request: ExprId) -> Elab<(TermId, Value)> {
+    let found = ctx.lowered().and_then(|(tree, _)| {
+        ctx.machines().iter().find_map(|(key, machine)| {
+            let plain = machine.plain.as_ref()?;
+            if !std::ptr::eq(plain.tree, tree) {
+                return None;
+            }
+            plain.marks.get(&expr).map(|at| (*key, *at))
+        })
+    });
+    let Some((key, at)) = found else {
+        return Err(no_stop(
+            ctx,
+            ctx.expr_loc(expr),
+            "an `await` stands in the body of an async function: here no machine stops",
+        ));
+    };
+    let _ = request;
+    let seen = see(ctx)?;
+    if let Some(machine) = ctx.machines_mut().get_mut(&key) {
+        machine.seen.insert(at, seen);
+    }
+    let loc = ctx.expr_loc(expr);
+    let (unit, ctor) = crate::block::unit_of(ctx, loc)?;
+    let origin = ctx.origin_of_expr(expr);
+    let term = ctx.add(Term::Ctor(ctor), origin);
+    let ty = ctx.add(Term::TypeCon(unit), origin);
+    let ty = ctx.eval(ty)?;
+    Ok((term, ty))
+}
+
+/// `Expr::Core` where it is elaborated: the term it stands for, with each
+/// local of the plain function reached as its entry says, and its type.
+///
+/// # Cost
+///
+/// One walk of the term as a tree, a node shared in the store once per place
+/// it is read from, and one lookup of a local by name for each variable; a
+/// transparent binding is walked again where it is reached. Then one
+/// evaluation and one inference of the result's type through
+/// [`crate::expr::infer_core`].
+///
+/// # Called by
+///
+/// `crate::expr::infer`.
+pub fn core_here(ctx: &mut Ctx, expr: ExprId, number: u32) -> Elab<TermId> {
+    let found = ctx.lowered().and_then(|(tree, _)| {
+        ctx.machines().values().find_map(|machine| {
+            let parts = machine.parts.as_ref()?;
+            if !std::ptr::eq(parts.tree, tree) {
+                return None;
+            }
+            parts.cores.get(number as usize).cloned()
+        })
+    });
+    let Some(core) = found else {
+        return Err(never(
+            ctx,
+            expr,
+            "a term of an async function that was not kept",
+        ));
+    };
+    let origin = ctx.origin_of_expr(expr);
+    let mut walk = Reaching {
+        ctx,
+        reach: &core.reach,
+        origin,
+    };
+    walk.term(core.term, core.depth, 0, 0)
+}
+
+/// Rebuilds a term of the plain function where an `Expr::Core` stands.
+struct Reaching<'c, 's> {
+    ctx: &'c mut Ctx<'s>,
+    reach: &'c BTreeMap<u32, Reach>,
+    origin: lus_core::ids::Origin,
+}
+
+impl Reaching<'_, '_> {
+    /// `term`, written under `depth` binders of the plain function and
+    /// `inside` of its own, as it reads where the elaboration stands, under
+    /// `inside` binders.
+    fn term(&mut self, term: TermId, depth: u32, inside: u32, rec: u32) -> Elab<TermId> {
+        if rec >= MAX_DEPTH {
+            return Err(ElabError::Core(CoreError::TooDeep));
+        }
+        let node = self
+            .ctx
+            .cx()
+            .store()
+            .term(term)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        if let Term::Var(Ix(ix)) = node {
+            if ix < inside {
+                return Ok(term);
+            }
+            let outer = ix - inside;
+            let Some(level) = depth.checked_sub(outer.saturating_add(1)) else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            let here = self.local(level, rec)?;
+            let at = self.ctx.depth();
+            return Ok(lus_core::weaken::weaken(
+                self.ctx.cx_mut(),
+                here,
+                at,
+                inside,
+            )?);
+        }
+        // The children are rebuilt first, since the walk needs the context
+        // that `map_children` holds while it runs; it then takes them in the
+        // order `children` gave them.
+        let list: Vec<Child> = children(self.ctx.cx().store(), self.ctx.cx().signature(), node)?
+            .into_iter()
+            .collect();
+        let mut rebuilt = Vec::with_capacity(list.len());
+        for child in &list {
+            let under = inside.saturating_add(child.binders);
+            rebuilt.push(self.term(child.term, depth, under, rec + 1)?);
+        }
+        let mut at = 0usize;
+        let mut give = |_: &mut Cx, _: Child| -> Result<TermId, CoreError> {
+            let done = rebuilt.get(at).copied().ok_or(CoreError::BadId)?;
+            at += 1;
+            Ok(done)
+        };
+        match map_children(self.ctx.cx_mut(), node, &mut give)? {
+            Some(moved) => Ok(self.ctx.add(moved, self.origin)),
+            None => Ok(term),
+        }
+    }
+
+    /// The term a local of the plain function at `level` is here, under no
+    /// binder of the term.
+    fn local(&mut self, level: u32, rec: u32) -> Elab<TermId> {
+        let Some(how) = self.reach.get(&level).cloned() else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        match how {
+            Reach::Name(sym) => self.named(sym),
+            Reach::Thunk(sym) => {
+                let thunk = self.named(sym)?;
+                self.applied_to_unit(thunk)
+            }
+            Reach::Held(sym, field, name) => {
+                let tuple = self.named(sym)?;
+                let thunk = self.ctx.add(Term::Proj(tuple, field, name), self.origin);
+                self.applied_to_unit(thunk)
+            }
+            Reach::Value(value) => self.term(value, level, 0, rec + 1),
+        }
+    }
+
+    /// The variable of the innermost local of that name in scope.
+    fn named(&mut self, sym: Symbol) -> Elab<TermId> {
+        let Some(at) = self.ctx.lookup_local(sym) else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let level = self
+            .ctx
+            .local(at)
+            .map(|local| local.level.0)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let depth = self.ctx.depth().0;
+        let ix = depth
+            .checked_sub(level.saturating_add(1))
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        Ok(self.ctx.add(Term::Var(Ix(ix)), self.origin))
+    }
+
+    /// `thunk(.Unit)`.
+    fn applied_to_unit(&mut self, thunk: TermId) -> Elab<TermId> {
+        let loc = self.ctx.definition_loc();
+        let (_, ctor) = crate::block::unit_of(self.ctx, loc)?;
+        let unit = self.ctx.add(Term::Ctor(ctor), self.origin);
+        let args = self.ctx.cx_mut().store_mut().add_terms(&[unit]);
+        Ok(self.ctx.add(Term::App(thunk, args), self.origin))
+    }
+}
+
+/// What is in scope where the elaboration stands, as [`Seen`] keeps it. The
+/// request is read later, off the call that answers it.
+fn see(ctx: &mut Ctx) -> Elab<Seen> {
+    let locals: Vec<_> = ctx
+        .locals()
+        .iter()
+        .filter(|local| local.kind.binds())
+        .cloned()
+        .collect();
+    let mut kept = BTreeMap::new();
+    for local in locals {
+        let level = local.level;
+        let ty = quote(ctx.cx_mut(), level, &local.ty, QuoteMode::Folded)?;
+        let value = match &local.kind {
+            LocalKind::Defined(value) => {
+                Some(quote(ctx.cx_mut(), level, value, QuoteMode::Folded)?)
+            }
+            _ => None,
+        };
+        let held = if local.tracked {
+            Held::Token
+        } else if local.in_program && local.once {
+            Held::Once
+        } else if local.in_program {
+            Held::Many
+        } else {
+            Held::Erased
+        };
+        let class = crate::roles::class_here(ctx, &local.ty)?;
+        let zero = class == lus_core::class::Class4::Zero;
+        let token = class == lus_core::class::Class4::Tracked;
+        kept.insert(
+            level.0,
+            SeenLocal {
+                sym: local.sym,
+                ty,
+                value,
+                held,
+                zero,
+                token,
+            },
+        );
+    }
+    let block = ctx
+        .locals()
+        .iter()
+        .rev()
+        .find(|local| {
+            local
+                .sym
+                .is_some_and(|sym| ctx.session().interner.get(sym) == BLOCK)
+        })
+        .map(|local| local.level);
+    let mut unused = Vec::new();
+    for token in crate::tokens::unused(ctx)? {
+        if !given(ctx, &token.ty, block)? {
+            unused.push((token.root.0, token.steps.len()));
+        }
+    }
+    let levels = crate::memory::cell_levels(ctx);
+    let places = levels.iter().map(|(value, _)| value.0).collect();
+    let cells = levels.into_iter().map(|(_, cell)| cell.0).collect();
+    Ok(Seen {
+        locals: kept,
+        unused,
+        want: None,
+        child: None,
+        cells,
+        places,
+    })
+}
+
+/// Whether a token is one the driver gives a step and takes back at each
+/// exit: a `Host`, a `Mask`, or a value of `Block#` (`lang.md` 4.2, 4.8). It
+/// is found again after the stop and never kept in a state.
+fn given(ctx: &Ctx, ty: &Value, block: Option<Lvl>) -> Elab<bool> {
+    use lus_core::library::Known;
+    use lus_core::value::Head;
+    let builtins = ctx.cx().signature().builtins();
+    let host = builtins.global(Known::EffectsHost);
+    let mask = builtins.global(Known::InvariantMask);
+    Ok(match ctx.force(ty)? {
+        Value::Rigid(Head::Global(id), _)
+        | Value::Unfold(lus_core::value::UnfoldHead::Global(id), _, _) => {
+            Some(id) == host || Some(id) == mask
+        }
+        Value::Rigid(Head::Var(level), _) => Some(level) == block,
+        _ => false,
+    })
+}
+
+// ---- errors ------------------------------------------------------------------
+
+/// LUS0005 for an `async` that stands before no definition of the top
+/// level, or a limit of the machine.
+fn not_here(ctx: &Ctx, loc: lus_diag::span::Loc, why: &str) -> ElabError {
+    let _ = ctx;
+    ElabError::of(
+        Diagnostic::new(codes::STATEMENT_NOT_ALLOWED, loc, why.to_string())
+            .with_data("place", Data::str(why)),
+    )
+}
+
+/// LUS2043 for an `await` where no machine stops (`lang.md` 2.5).
+fn no_stop(ctx: &Ctx, loc: lus_diag::span::Loc, why: &str) -> ElabError {
+    let _ = ctx;
+    ElabError::of(
+        Diagnostic::new(codes::AWAIT_WHERE_NO_STATE_STANDS, loc, why.to_string())
+            .with_data("place", Data::str(why)),
+    )
+}
+
+/// LUS2044 for what lives across an `await` and cannot be kept in a state
+/// (`lang.md` 2.5).
+fn not_kept(ctx: &Ctx, at: ExprId, why: String) -> ElabError {
+    ElabError::of(
+        Diagnostic::new(
+            codes::NOT_KEPT_ACROSS_AN_AWAIT,
+            ctx.expr_loc(at),
+            why.clone(),
+        )
+        .with_data("reason", Data::str(&why)),
+    )
+}
+
+/// A place no program reaches.
+fn never(ctx: &Ctx, at: ExprId, what: &str) -> ElabError {
+    ElabError::never_reached(ctx.expr_loc(at), what)
+}
+
+// ---- building trees ----------------------------------------------------------
+
+/// A tree being built for parts of an async function, with the module's tree
+/// to copy the program's nodes from. Every node the checker writes stands
+/// where the async function is written.
+struct Gen<'a> {
+    out: AstBuilder,
+    src: &'a Ast,
+    interner: &'a lus_syntax::intern::Interner,
+    span: Span,
+    /// The plain tree only: each `await` of the program by its node, with
+    /// its number, and each marker written with the number it stands for.
+    plain: Option<(BTreeMap<ExprId, usize>, BTreeMap<ExprId, usize>)>,
+    /// The `Expr::Core` terms written so far.
+    cores: Vec<Core>,
+    /// The name of the async function, which stands for a name that was not
+    /// interned.
+    fallback: Symbol,
+    /// The `await`s of the source on a future, by their nodes: the call of an
+    /// async function, or a local bound to one (`lang.md` 2.5).
+    futures: BTreeSet<ExprId>,
+}
+
+/// Where a copy found an `await` it cannot write in that tree.
+struct Misplaced(ExprId);
+
+impl<'a> Gen<'a> {
+    fn new(
+        src: &'a Ast,
+        interner: &'a lus_syntax::intern::Interner,
+        span: Span,
+        fallback: Symbol,
+    ) -> Self {
+        Gen {
+            out: AstBuilder::new(src.file),
+            src,
+            interner,
+            span,
+            plain: None,
+            cores: Vec::new(),
+            fallback,
+            futures: BTreeSet::new(),
+        }
+    }
+
+    /// The symbol of a name the parser interned for the checker. The parser
+    /// interned every name of `MACHINE_NAMES` and of `MachinePart::numbered`
+    /// where `async` stands, and the names of the definitions; a missing one
+    /// is a fault of the compiler, and the name of the function stands in,
+    /// which the checker then refuses where it is read.
+    fn sym(&self, text: &str) -> Symbol {
+        self.interner.find(text).unwrap_or(self.fallback)
+    }
+
+    fn ident(&self, text: &str) -> Ident {
+        Ident::new(self.sym(text), self.span)
+    }
+
+    fn expr(&mut self, expr: Expr) -> ExprId {
+        self.out.add_expr(expr, self.span)
+    }
+
+    fn name(&mut self, text: &str) -> ExprId {
+        let ident = self.ident(text);
+        self.expr(Expr::Name(ident))
+    }
+
+    fn name_of(&mut self, sym: Symbol) -> ExprId {
+        self.expr(Expr::Name(Ident::new(sym, self.span)))
+    }
+
+    /// `a.b.c`.
+    fn path(&mut self, parts: &[&str]) -> ExprId {
+        let mut at = self.name(parts.first().copied().unwrap_or("std"));
+        for part in parts.iter().skip(1) {
+            let field = self.ident(part);
+            at = self.expr(Expr::Path { base: at, field });
+        }
+        at
+    }
+
+    fn field(&mut self, base: ExprId, text: &str) -> ExprId {
+        let field = self.ident(text);
+        self.expr(Expr::Path { base, field })
+    }
+
+    fn ctor(&mut self, text: &str) -> ExprId {
+        let ident = self.ident(text);
+        self.expr(Expr::Ctor(ident))
+    }
+
+    fn arg(&self, name: Option<&str>, value: ExprId) -> Arg {
+        Arg {
+            name: name.map(|text| self.ident(text)),
+            value,
+        }
+    }
+
+    fn call(&mut self, head: ExprId, args: &[Arg]) -> ExprId {
+        let args = self.out.add_args(args);
+        self.expr(Expr::Call { head, args })
+    }
+
+    fn tuple(&mut self, args: &[Arg]) -> ExprId {
+        let args = self.out.add_args(args);
+        self.expr(Expr::Tuple(args))
+    }
+
+    /// A tuple of erased entries, as what a state holds: by position where
+    /// there are two or more, since such a tuple takes no entry by name,
+    /// and by name where there is one, which a bare value would not make a
+    /// tuple (`lang.md` 2.13). The entries are in the order of the type.
+    fn held_tuple(&mut self, args: &[Arg]) -> ExprId {
+        if args.len() < 2 {
+            return self.tuple(args);
+        }
+        let list: Vec<Arg> = args.iter().map(|arg| Arg { name: None, ..*arg }).collect();
+        self.tuple(&list)
+    }
+
+    fn block(&mut self, stmts: &[StmtId], tail: Option<ExprId>) -> ExprId {
+        let stmts = self.out.add_stmt_list(stmts);
+        self.expr(Expr::Block { stmts, tail })
+    }
+
+    fn marked(&mut self, mark: Mark, inner: ExprId) -> ExprId {
+        self.expr(Expr::Marked { mark, inner })
+    }
+
+    fn core(&mut self, core: Core) -> ExprId {
+        let number = u32::try_from(self.cores.len()).unwrap_or(u32::MAX);
+        self.cores.push(core);
+        self.expr(Expr::Core(number))
+    }
+
+    fn binder(&self, text: &str, ty: ExprId) -> Binder {
+        Binder {
+            name: self.ident(text),
+            ty,
+            default: None,
+        }
+    }
+
+    fn binder_of(&self, sym: Symbol, ty: ExprId) -> Binder {
+        Binder {
+            name: Ident::new(sym, self.span),
+            ty,
+            default: None,
+        }
+    }
+
+    fn tuple_type(&mut self, binders: &[Binder]) -> ExprId {
+        let binders = self.out.add_binders(binders);
+        self.expr(Expr::TupleType(binders))
+    }
+
+    /// A function type, or a function with a body.
+    fn function(
+        &mut self,
+        params: &[Binder],
+        result: Option<ExprId>,
+        body: Option<ExprId>,
+    ) -> ExprId {
+        let params = self.out.add_binders(params);
+        let id = self.out.add_function(FunctionData {
+            label: None,
+            params,
+            variadic: None,
+            result,
+            body,
+        });
+        self.expr(Expr::Function(id))
+    }
+
+    /// A lambda over patterns, each by name or by position.
+    fn lambda(&mut self, params: &[(Option<&str>, PatId)], body: ExprId) -> ExprId {
+        let fields: Vec<FieldPat> = params
+            .iter()
+            .map(|(name, pat)| FieldPat {
+                is_pub: false,
+                name: name.map(|text| self.ident(text)),
+                pat: *pat,
+            })
+            .collect();
+        let params = self.out.add_field_pats(&fields);
+        self.expr(Expr::Lambda { params, body })
+    }
+
+    fn type_def(
+        &mut self,
+        mark: Option<Mark>,
+        params: &[Binder],
+        ctors: &[(Symbol, Vec<Binder>)],
+    ) -> ExprId {
+        let params = self.out.add_binders(params);
+        let decls: Vec<CtorDecl> = ctors
+            .iter()
+            .map(|(name, fields)| {
+                let fields = self.out.add_binders(fields);
+                CtorDecl {
+                    is_pub: false,
+                    name: Ident::new(*name, self.span),
+                    fields,
+                    ty: None,
+                    span: self.span,
+                }
+            })
+            .collect();
+        let ctors = self.out.add_ctors(&decls);
+        let id = self.out.add_type_def(TypeDefData {
+            label: None,
+            params,
+            ctors,
+        });
+        let def = self.expr(Expr::TypeDef(id));
+        match mark {
+            Some(mark) => self.marked(mark, def),
+            None => def,
+        }
+    }
+
+    fn matching(&mut self, scrutinee: ExprId, branches: &[(PatId, ExprId)]) -> ExprId {
+        let list: Vec<Branch> = branches
+            .iter()
+            .map(|(pat, body)| Branch {
+                pat: *pat,
+                body: *body,
+            })
+            .collect();
+        let branches = self.out.add_branches(&list);
+        self.expr(Expr::Match {
+            scrutinee,
+            branches,
+        })
+    }
+
+    fn pat_name(&mut self, sym: Symbol) -> PatId {
+        self.out
+            .add_pat(Pat::Name(Ident::new(sym, self.span)), self.span)
+    }
+
+    fn pat_named(&mut self, text: &str) -> PatId {
+        let sym = self.sym(text);
+        self.pat_name(sym)
+    }
+
+    /// `.Name(field = pattern, ...)`, or `.Name` with no field.
+    fn pat_ctor(&mut self, text: &str, fields: &[(Symbol, PatId)]) -> PatId {
+        self.pat_ctor_with(text, fields, &BTreeSet::new())
+    }
+
+    /// The same, with each field of `erased` written `name = pattern`, after
+    /// the others: an implicit field is never bound by its bare name, and
+    /// is written after the fields that run (`lang.md` 2.6).
+    fn pat_ctor_with(
+        &mut self,
+        text: &str,
+        fields: &[(Symbol, PatId)],
+        erased: &BTreeSet<Symbol>,
+    ) -> PatId {
+        let mut fields = fields.to_vec();
+        fields.sort_by_key(|(name, _)| erased.contains(name));
+        let list: Vec<FieldPat> = fields
+            .iter()
+            .map(|(name, pat)| FieldPat {
+                is_pub: false,
+                name: match erased.contains(name) {
+                    true => Some(Ident::new(*name, self.span)),
+                    false => self.field_label(*name, *pat),
+                },
+                pat: *pat,
+            })
+            .collect();
+        let parens = !list.is_empty();
+        let fields = self.out.add_field_pats(&list);
+        let name = self.ident(text);
+        self.out.add_pat(
+            Pat::Ctor {
+                name,
+                fields,
+                parens,
+            },
+            self.span,
+        )
+    }
+
+    /// The label of a field of a pattern: none where the pattern is the bare
+    /// name of the field, which binds it by that name (`lang.md` 2.6).
+    fn field_label(&self, name: Symbol, pat: PatId) -> Option<Ident> {
+        match *self.out.pat(pat) {
+            Pat::Name(bound) if bound.sym == name => None,
+            _ => Some(Ident::new(name, self.span)),
+        }
+    }
+
+    /// `(field = pattern, ...)`, or `(pattern, ...)` by position.
+    fn pat_tuple(&mut self, fields: &[(Option<Symbol>, PatId)]) -> PatId {
+        let list: Vec<FieldPat> = fields
+            .iter()
+            .map(|(name, pat)| FieldPat {
+                is_pub: false,
+                name: name.and_then(|sym| self.field_label(sym, *pat)),
+                pat: *pat,
+            })
+            .collect();
+        let fields = self.out.add_field_pats(&list);
+        self.out.add_pat(Pat::Tuple(fields), self.span)
+    }
+
+    fn let_stmt(
+        &mut self,
+        pat: PatId,
+        ty: Option<ExprId>,
+        value: ExprId,
+        exits: Option<Range<Branch>>,
+    ) -> StmtId {
+        self.out.add_stmt(
+            Stmt::Let {
+                pat,
+                ty,
+                value,
+                exits,
+            },
+            self.span,
+        )
+    }
+
+    fn expr_stmt(&mut self, value: ExprId) -> StmtId {
+        self.out.add_stmt(Stmt::Expr(value), self.span)
+    }
+
+    fn write(&mut self, target: ExprId, value: ExprId) -> StmtId {
+        self.out.add_stmt(Stmt::Write { target, value }, self.span)
+    }
+
+    // ---- copies of the program's nodes ---------------------------------------
+
+    /// A copy of an expression of the module's tree. In the plain tree each
+    /// `await` that stands as a statement or a tail is written as the request
+    /// bound to `want#k`, the marker, and the call that answers it; any other
+    /// `await` is misplaced.
+    fn copy_expr(&mut self, id: ExprId) -> Result<ExprId, Misplaced> {
+        let span = self.src.expr_span(id);
+        let expr = match *self.src.expr(id) {
+            leaf @ (Expr::Error
+            | Expr::Type
+            | Expr::SelfFn
+            | Expr::SelfType
+            | Expr::Name(_)
+            | Expr::Number(_)
+            | Expr::Negative(_)
+            | Expr::Str(_)
+            | Expr::Hole
+            | Expr::Given
+            | Expr::Ctor(_)
+            | Expr::Core(_)
+            | Expr::Machine { .. }) => leaf,
+            Expr::Marked { mark, inner } => Expr::Marked {
+                mark,
+                inner: self.copy_expr(inner)?,
+            },
+            Expr::Const(inner) => Expr::Const(self.copy_expr(inner)?),
+            Expr::Deref(inner) => Expr::Deref(self.copy_expr(inner)?),
+            Expr::AddressOf(inner) => Expr::AddressOf(self.copy_expr(inner)?),
+            Expr::Async(_) | Expr::Await(_) => return Err(Misplaced(id)),
+            Expr::Path { base, field } => Expr::Path {
+                base: self.copy_expr(base)?,
+                field,
+            },
+            Expr::Index { base, index } => Expr::Index {
+                base: self.copy_expr(base)?,
+                index: self.copy_expr(index)?,
+            },
+            Expr::Call { head, args } => Expr::Call {
+                head: self.copy_expr(head)?,
+                args: self.copy_args(args)?,
+            },
+            Expr::Binary { op, lhs, rhs } => Expr::Binary {
+                op,
+                lhs: self.copy_expr(lhs)?,
+                rhs: self.copy_expr(rhs)?,
+            },
+            Expr::TupleType(binders) => Expr::TupleType(self.copy_binders(binders)?),
+            Expr::Tuple(args) => Expr::Tuple(self.copy_args(args)?),
+            Expr::List(elems) => {
+                let list: Vec<ExprId> = self.src.expr_list(elems).to_vec();
+                let mut copied = Vec::with_capacity(list.len());
+                for elem in list {
+                    copied.push(self.copy_expr(elem)?);
+                }
+                Expr::List(self.out.add_expr_list(&copied))
+            }
+            Expr::Repeat { value, count } => Expr::Repeat {
+                value: self.copy_expr(value)?,
+                count: self.copy_expr(count)?,
+            },
+            Expr::Block { stmts, tail } => return self.copy_block(id, stmts, tail),
+            Expr::TypeDef(data) => {
+                let Some(data) = self.src.type_def(data).copied() else {
+                    return Ok(self.out.add_expr(Expr::Error, span));
+                };
+                let params = self.copy_binders(data.params)?;
+                let decls: Vec<CtorDecl> = self.src.ctors(data.ctors).to_vec();
+                let mut ctors = Vec::with_capacity(decls.len());
+                for decl in decls {
+                    ctors.push(CtorDecl {
+                        fields: self.copy_binders(decl.fields)?,
+                        ty: self.copy_opt(decl.ty)?,
+                        ..decl
+                    });
+                }
+                let ctors = self.out.add_ctors(&ctors);
+                Expr::TypeDef(self.out.add_type_def(TypeDefData {
+                    params,
+                    ctors,
+                    ..data
+                }))
+            }
+            Expr::Function(data) => {
+                let Some(data) = self.src.function(data).copied() else {
+                    return Ok(self.out.add_expr(Expr::Error, span));
+                };
+                let params = self.copy_binders(data.params)?;
+                let result = self.copy_opt(data.result)?;
+                let body = self.copy_opt(data.body)?;
+                Expr::Function(self.out.add_function(FunctionData {
+                    params,
+                    result,
+                    body,
+                    ..data
+                }))
+            }
+            Expr::Lambda { params, body } => Expr::Lambda {
+                params: self.copy_field_pats(params)?,
+                body: self.copy_expr(body)?,
+            },
+            Expr::Match {
+                scrutinee,
+                branches,
+            } => Expr::Match {
+                scrutinee: self.copy_expr(scrutinee)?,
+                branches: self.copy_branches(branches)?,
+            },
+            Expr::Loop(data) => {
+                let Some(data) = self.src.loop_data(data).copied() else {
+                    return Ok(self.out.add_expr(Expr::Error, span));
+                };
+                let states: Vec<LoopState> = self.src.loop_states(data.states).to_vec();
+                let mut copied = Vec::with_capacity(states.len());
+                for state in states {
+                    copied.push(LoopState {
+                        name: state.name,
+                        ty: self.copy_opt(state.ty)?,
+                        start: self.copy_opt(state.start)?,
+                    });
+                }
+                let states = self.out.add_loop_states(&copied);
+                let body = self.copy_expr(data.body)?;
+                Expr::Loop(self.out.add_loop(LoopData {
+                    states,
+                    body,
+                    ..data
+                }))
+            }
+        };
+        Ok(self.out.add_expr(expr, span))
+    }
+
+    fn copy_opt(&mut self, id: Option<ExprId>) -> Result<Option<ExprId>, Misplaced> {
+        id.map(|id| self.copy_expr(id)).transpose()
+    }
+
+    /// A block. In the plain tree, an `await` that is the value of one of its
+    /// statements or its tail is written as [`Gen::await_parts`] says.
+    fn copy_block(
+        &mut self,
+        id: ExprId,
+        stmts: Range<StmtId>,
+        tail: Option<ExprId>,
+    ) -> Result<ExprId, Misplaced> {
+        let span = self.src.expr_span(id);
+        let list: Vec<StmtId> = self.src.stmt_list(stmts).to_vec();
+        let mut out = Vec::with_capacity(list.len());
+        for stmt in list {
+            if self.plain.is_some() {
+                match *self.src.stmt(stmt) {
+                    Stmt::Let {
+                        pat,
+                        ty,
+                        value,
+                        exits,
+                    } if matches!(self.src.expr(value), Expr::Await(_)) => {
+                        let call = self.await_parts(value, &mut out)?;
+                        let call = self.bound_reply(value, call, &mut out);
+                        let pat = self.copy_pat(pat)?;
+                        let ty = self.copy_opt(ty)?;
+                        let exits = exits.map(|exits| self.copy_branches(exits)).transpose()?;
+                        let span = self.src.stmt_span(stmt);
+                        out.push(self.out.add_stmt(
+                            Stmt::Let {
+                                pat,
+                                ty,
+                                value: call,
+                                exits,
+                            },
+                            span,
+                        ));
+                        continue;
+                    }
+                    Stmt::Expr(value) if matches!(self.src.expr(value), Expr::Await(_)) => {
+                        let call = self.await_parts(value, &mut out)?;
+                        let span = self.src.stmt_span(stmt);
+                        out.push(self.out.add_stmt(Stmt::Expr(call), span));
+                        continue;
+                    }
+                    _ => {}
+                }
+            }
+            out.push(self.copy_stmt(stmt)?);
+        }
+        let tail = match tail {
+            Some(tail) if self.plain.is_some() && matches!(self.src.expr(tail), Expr::Await(_)) => {
+                Some(self.await_parts(tail, &mut out)?)
+            }
+            Some(tail) => Some(self.copy_expr(tail)?),
+            None => None,
+        };
+        let stmts = self.out.add_stmt_list(&out);
+        Ok(self.out.add_expr(Expr::Block { stmts, tail }, span))
+    }
+
+    /// In the plain tree, the statement in front of an `e.await` and the call
+    /// that stands for it: the marker, where the checker notes the scope, and
+    /// `perform#(want = e).reply`. The reply's type names the request as
+    /// written, so a `match` on it sees its constructors, as the step's does
+    /// (`lang.md` 2.6).
+    fn await_parts(&mut self, node: ExprId, out: &mut Vec<StmtId>) -> Result<ExprId, Misplaced> {
+        let Expr::Await(request) = *self.src.expr(node) else {
+            return Err(Misplaced(node));
+        };
+        let Some(at) = self
+            .plain
+            .as_ref()
+            .and_then(|(numbers, _)| numbers.get(&node).copied())
+        else {
+            return Err(Misplaced(node));
+        };
+        let span = self.span;
+        self.span = self.src.expr_span(node);
+        // The marker holds nothing the checker reads: the request is read
+        // where the call that answers it stands.
+        let child = self.futures.contains(&node);
+        let value = match child {
+            true => self.copy_expr(request)?,
+            false => self.request_value(at, request, out)?,
+        };
+        let nothing = self.expr(Expr::Type);
+        let marker = self.expr(Expr::Await(nothing));
+        if let Some((_, marks)) = self.plain.as_mut() {
+            marks.insert(marker, at);
+        }
+        out.push(self.expr_stmt(marker));
+        // A future is awaited by `child#(fut = e).value`, a request by
+        // `perform#(want = e).reply`.
+        let (callee, entry, field) = match child {
+            true => (CHILD, "fut", "value"),
+            false => (PERFORM, "want", "reply"),
+        };
+        let callee = self.name(callee);
+        let arg = self.arg(Some(entry), value);
+        let call = self.call(callee, &[arg]);
+        let reply = self.field(call, field);
+        self.span = span;
+        Ok(reply)
+    }
+
+    /// In the plain tree, the reply bound to `reply#k` first, so that the
+    /// program's pattern is matched on a variable, as the step matches it:
+    /// the leaves of a race are then known by the request (`lang.md` 2.6).
+    fn bound_reply(&mut self, node: ExprId, call: ExprId, out: &mut Vec<StmtId>) -> ExprId {
+        let at = self
+            .plain
+            .as_ref()
+            .and_then(|(numbers, _)| numbers.get(&node).copied())
+            .unwrap_or(0);
+        let reply = self.sym(&format!("reply#{at}"));
+        let pat = self.pat_name(reply);
+        let field = match self.futures.contains(&node) {
+            true => self.sym("value"),
+            false => self.sym("reply"),
+        };
+        let pat = self.pat_tuple(&[(Some(field), pat)]);
+        // The call itself, without `.reply`: the tuple pattern takes the
+        // reply apart from the tokens, which are found again.
+        let call = match *self.out.tree().expr(call) {
+            Expr::Path { base, .. } => base,
+            _ => call,
+        };
+        out.push(self.let_stmt(pat, None, call, None));
+        self.name_of(reply)
+    }
+
+    /// The request of the `await` numbered `at`, as the call that answers it
+    /// takes it. A constructor written out is the request itself. A call
+    /// that builds one is an action, whose result is a new value only its
+    /// type speaks of (rule 6 of `lang.md` 1.3): it gives the request and an
+    /// equation to the request it built, and the equation is taken apart
+    /// here, so that the reply names what was asked (`lang.md` 2.6):
+    ///
+    /// ```text
+    /// asked#k: (want: std.driver.Request(Later#), same: Eq(want, _)) = e;
+    /// (want = want#k, same = same#k) = asked#k;
+    /// .Refl = same#k;
+    /// ```
+    fn request_value(
+        &mut self,
+        at: usize,
+        request: ExprId,
+        out: &mut Vec<StmtId>,
+    ) -> Result<ExprId, Misplaced> {
+        let built_by_a_call = match *self.src.expr(request) {
+            Expr::Call { head, .. } => !matches!(self.src.expr(head), Expr::Ctor(_)),
+            _ => false,
+        };
+        let value = self.copy_expr(request)?;
+        if !built_by_a_call {
+            return Ok(value);
+        }
+        let asked = self.sym(&format!("asked#{at}"));
+        let want = self.sym(&format!("want#{at}"));
+        let same = self.sym(&format!("same#{at}"));
+        let request_type = self.request_type();
+        let want_binder = self.binder("want", request_type);
+        let eq = self.name("Eq");
+        let want_name = self.name("want");
+        let hole = self.expr(Expr::Hole);
+        let args = [self.arg(None, want_name), self.arg(None, hole)];
+        let eq = self.call(eq, &args);
+        let same_binder = self.binder("same", eq);
+        let ty = self.tuple_type(&[want_binder, same_binder]);
+        let pat = self.pat_name(asked);
+        out.push(self.let_stmt(pat, Some(ty), value, None));
+        let want_pat = self.pat_name(want);
+        let same_pat = self.pat_name(same);
+        let want_label = self.sym("want");
+        let same_label = self.sym("same");
+        let pat = self.pat_tuple(&[(Some(want_label), want_pat), (Some(same_label), same_pat)]);
+        let asked_name = self.name_of(asked);
+        out.push(self.let_stmt(pat, None, asked_name, None));
+        let refl = self.pat_ctor("Refl", &[]);
+        let same_name = self.name_of(same);
+        out.push(self.let_stmt(refl, None, same_name, None));
+        Ok(self.name_of(want))
+    }
+
+    /// `std.driver.Request(Later#)`.
+    fn request_type(&mut self) -> ExprId {
+        let request = self.path(&["std", "driver", "Request"]);
+        let later = self.name(LATER);
+        let arg = self.arg(None, later);
+        self.call(request, &[arg])
+    }
+
+    fn copy_stmt(&mut self, id: StmtId) -> Result<StmtId, Misplaced> {
+        let span = self.src.stmt_span(id);
+        let stmt = match *self.src.stmt(id) {
+            Stmt::Error => Stmt::Error,
+            Stmt::Def {
+                is_pub,
+                name,
+                ty,
+                value,
+            } => Stmt::Def {
+                is_pub,
+                name,
+                ty: self.copy_opt(ty)?,
+                value: self.copy_opt(value)?,
+            },
+            Stmt::Extern {
+                is_pub,
+                name,
+                ty,
+                symbol,
+            } => Stmt::Extern {
+                is_pub,
+                name,
+                ty: self.copy_expr(ty)?,
+                symbol,
+            },
+            Stmt::Let {
+                pat,
+                ty,
+                value,
+                exits,
+            } => Stmt::Let {
+                pat: self.copy_pat(pat)?,
+                ty: self.copy_opt(ty)?,
+                value: self.copy_expr(value)?,
+                exits: exits.map(|exits| self.copy_branches(exits)).transpose()?,
+            },
+            Stmt::Write { target, value } => Stmt::Write {
+                target: self.copy_expr(target)?,
+                value: self.copy_expr(value)?,
+            },
+            Stmt::Expr(value) => Stmt::Expr(self.copy_expr(value)?),
+        };
+        Ok(self.out.add_stmt(stmt, span))
+    }
+
+    fn copy_pat(&mut self, id: PatId) -> Result<PatId, Misplaced> {
+        let span = self.src.pat_span(id);
+        let pat = match *self.src.pat(id) {
+            leaf @ (Pat::Error | Pat::Wildcard | Pat::Name(_)) => leaf,
+            Pat::Ctor {
+                name,
+                fields,
+                parens,
+            } => Pat::Ctor {
+                name,
+                fields: self.copy_field_pats(fields)?,
+                parens,
+            },
+            Pat::Tuple(fields) => Pat::Tuple(self.copy_field_pats(fields)?),
+            Pat::As { pat, name } => Pat::As {
+                pat: self.copy_pat(pat)?,
+                name,
+            },
+        };
+        Ok(self.out.add_pat(pat, span))
+    }
+
+    fn copy_args(&mut self, range: Range<Arg>) -> Result<Range<Arg>, Misplaced> {
+        let list: Vec<Arg> = self.src.args(range).to_vec();
+        let mut copied = Vec::with_capacity(list.len());
+        for arg in list {
+            copied.push(Arg {
+                name: arg.name,
+                value: self.copy_expr(arg.value)?,
+            });
+        }
+        Ok(self.out.add_args(&copied))
+    }
+
+    fn copy_binders(&mut self, range: Range<Binder>) -> Result<Range<Binder>, Misplaced> {
+        let list: Vec<Binder> = self.src.binders(range).to_vec();
+        let mut copied = Vec::with_capacity(list.len());
+        for binder in list {
+            copied.push(Binder {
+                name: binder.name,
+                ty: self.copy_expr(binder.ty)?,
+                default: self.copy_opt(binder.default)?,
+            });
+        }
+        Ok(self.out.add_binders(&copied))
+    }
+
+    fn copy_branches(&mut self, range: Range<Branch>) -> Result<Range<Branch>, Misplaced> {
+        let list: Vec<Branch> = self.src.branches(range).to_vec();
+        let mut copied = Vec::with_capacity(list.len());
+        for branch in list {
+            copied.push(Branch {
+                pat: self.copy_pat(branch.pat)?,
+                body: self.copy_expr(branch.body)?,
+            });
+        }
+        Ok(self.out.add_branches(&copied))
+    }
+
+    fn copy_field_pats(&mut self, range: Range<FieldPat>) -> Result<Range<FieldPat>, Misplaced> {
+        let list: Vec<FieldPat> = self.src.field_pats(range).to_vec();
+        let mut copied = Vec::with_capacity(list.len());
+        for field in list {
+            copied.push(FieldPat {
+                pat: self.copy_pat(field.pat)?,
+                ..field
+            });
+        }
+        Ok(self.out.add_field_pats(&copied))
+    }
+
+    /// The tree, closed on the definitions given, kept for the run.
+    fn finish<'s>(self, top: &[StmtId]) -> (&'s Ast, Vec<Core>) {
+        let mut out = self.out;
+        let top = out.add_stmt_list(top);
+        // A tree the checker built lives as long as the run reads the core
+        // made from it, whose origins point into it; the run ends with the
+        // process, so it is never freed.
+        let tree: &'s Ast = Box::leak(Box::new(out.finish(top)));
+        (tree, self.cores)
+    }
+}
+
+// ---- the plain function ------------------------------------------------------
+
+/// The parts of the function an `async` node holds.
+fn function_of(ctx: &Ctx, src: &Ast, function: ExprId) -> Elab<(FunctionData, ExprId, ExprId)> {
+    let inner = match *src.expr(function) {
+        Expr::Async(inner) => inner,
+        _ => return Err(never(ctx, function, "a part of no async function")),
+    };
+    let data = match *src.expr(inner) {
+        Expr::Function(id) => src.function(id).copied(),
+        _ => None,
+    };
+    let Some(data) = data else {
+        return Err(not_here(
+            ctx,
+            ctx.expr_loc(function),
+            "`async` stands before `function`",
+        ));
+    };
+    let (Some(body), Some(result)) = (data.body, data.result) else {
+        return Err(not_here(
+            ctx,
+            ctx.expr_loc(function),
+            "an async function has a body and a result type",
+        ));
+    };
+    Ok((data, body, result))
+}
+
+/// The `await`s of a body on a future (`lang.md` 2.5): of a call of an
+/// async function of this module or of another, or of a local the body binds
+/// to such a call. The checker tells them apart from the `await`s of a
+/// request here, by what the source writes; a future that comes as a
+/// parameter is not told apart, and is read as a request.
+///
+/// # Cost
+///
+/// One walk of the body, and for each call it meets a lookup among the items
+/// of the module the callee is in.
+///
+/// # Called by
+///
+/// [`build_plain`], [`build_parts`].
+fn future_awaits(ctx: &mut Ctx, src: &Ast, body: ExprId) -> BTreeSet<ExprId> {
+    use lus_syntax::ast::NodeId;
+    let mut bound = BTreeSet::new();
+    let mut todo = vec![NodeId::Expr(body)];
+    while let Some(node) = todo.pop() {
+        if let NodeId::Stmt(id) = node
+            && let Stmt::Let { pat, value, .. } = *src.stmt(id)
+            && let Pat::Name(name) = *src.pat(pat)
+            && calls_an_async_function(ctx, src, value)
+        {
+            bound.insert(name.sym);
+        }
+        todo.extend(src.children(node));
+    }
+    awaits_of(src, body)
+        .into_iter()
+        .filter(|node| match *src.expr(*node) {
+            Expr::Await(inner) => {
+                calls_an_async_function(ctx, src, inner)
+                    || matches!(*src.expr(inner), Expr::Name(name) if bound.contains(&name.sym))
+            }
+            _ => false,
+        })
+        .collect()
+}
+
+/// Whether an expression is a call of an async function: its callee names a
+/// definition that has a `#future` beside it.
+fn calls_an_async_function(ctx: &mut Ctx, src: &Ast, expr: ExprId) -> bool {
+    let Expr::Call { head, .. } = *src.expr(expr) else {
+        return false;
+    };
+    // A name in scope, of this module or taken from another, or a path to
+    // another module's.
+    if let Some(global) = crate::names::global_named(ctx, head)
+        && future_of(ctx, global).is_some()
+    {
+        return true;
+    }
+    let (module, name) = match *src.expr(head) {
+        Expr::Name(name) => (ctx.module(), name.sym),
+        Expr::Path { base, field } => match crate::names::module_of(ctx, base) {
+            Ok(Some(module)) => (module, field.sym),
+            _ => return false,
+        },
+        _ => return false,
+    };
+    let interner = &ctx.session().interner;
+    let wanted = format!("{}{}", interner.get(name), MachinePart::Future.suffix());
+    ctx.session()
+        .items(module)
+        .iter()
+        .any(|item| interner.get(item.name.sym) == wanted)
+}
+
+/// The `await`s of a body, in the order of the source.
+fn awaits_of(src: &Ast, body: ExprId) -> Vec<ExprId> {
+    let mut found = Vec::new();
+    let mut todo = vec![lus_syntax::ast::NodeId::Expr(body)];
+    // The children are handed out in the order they were written, so a walk
+    // that takes the first child first meets the `await`s in that order.
+    while let Some(node) = todo.pop() {
+        if let lus_syntax::ast::NodeId::Expr(id) = node
+            && matches!(src.expr(id), Expr::Await(_))
+        {
+            found.push(id);
+        }
+        let mut kids: Vec<_> = src.children(node).collect();
+        kids.reverse();
+        todo.extend(kids);
+    }
+    found
+}
+
+/// `function (kept: 0 std.driver.Leaf) -> 1 Type`: what a driver keeps of a
+/// race, a value in the program (`lang.md` 1.4).
+fn later_type(tree: &mut Gen) -> ExprId {
+    let leaf = tree.path(&["std", "driver", "Leaf"]);
+    let leaf = tree.marked(Mark::Zero, leaf);
+    let kept = tree.binder("kept", leaf);
+    let sort = tree.expr(Expr::Type);
+    let sort = tree.marked(Mark::One, sort);
+    tree.function(&[kept], Some(sort), None)
+}
+
+/// `function (thread: std.invariant.ThreadId) -> tracked Type`.
+fn block_type(tree: &mut Gen) -> ExprId {
+    let thread = tree.path(&["std", "invariant", "ThreadId"]);
+    let thread = tree.binder("thread", thread);
+    let sort = tree.expr(Expr::Type);
+    let sort = tree.marked(Mark::Tracked, sort);
+    tree.function(&[thread], Some(sort), None)
+}
+
+/// The binders the driver gives a step: `thread`, `done`, `host`, `root`
+/// and `may`, with the types `StepOf` gives them. The `Host` is at the trace
+/// `done` (`lang.md` 4.2).
+fn given_binders(tree: &mut Gen) -> Vec<Binder> {
+    let thread = tree.path(&["std", "invariant", "ThreadId"]);
+    let list = tree.name("List");
+    let event = tree.path(&["std", "effects", "Event"]);
+    let arg = tree.arg(None, event);
+    let done_ty = tree.call(list, &[arg]);
+    let host = tree.path(&["std", "effects", "Host"]);
+    let done = tree.name("done");
+    let arg = tree.arg(None, done);
+    let host = tree.call(host, &[arg]);
+    let root = mask_type(tree);
+    let may = may_type(tree);
+    vec![
+        tree.binder("thread", thread),
+        tree.binder("done", done_ty),
+        tree.binder("host", host),
+        tree.binder("root", root),
+        tree.binder("may", may),
+    ]
+}
+
+/// The fields the driver takes back from a step: `host`, `root` and `may`.
+/// The `Host` is at what the step did in front of `done`, which a body
+/// finds (`lang.md` 4.2).
+fn given_fields(tree: &mut Gen) -> Vec<Binder> {
+    let host = tree.path(&["std", "effects", "Host"]);
+    let append = tree.name("append");
+    let did = tree.expr(Expr::Hole);
+    let done = tree.name("done");
+    let args = [tree.arg(None, did), tree.arg(None, done)];
+    let trace = tree.call(append, &args);
+    let arg = tree.arg(None, trace);
+    let host = tree.call(host, &[arg]);
+    let root = mask_type(tree);
+    let may = may_type(tree);
+    vec![
+        tree.binder("host", host),
+        tree.binder("root", root),
+        tree.binder("may", may),
+    ]
+}
+
+/// `std.invariant.Mask(thread, .Top)`.
+fn mask_type(tree: &mut Gen) -> ExprId {
+    let mask = tree.path(&["std", "invariant", "Mask"]);
+    let thread = tree.name("thread");
+    let top = tree.ctor("Top");
+    let args = [tree.arg(None, thread), tree.arg(None, top)];
+    tree.call(mask, &args)
+}
+
+/// `Block#(thread)`.
+fn may_type(tree: &mut Gen) -> ExprId {
+    let block = tree.name(BLOCK);
+    let thread = tree.name("thread");
+    let arg = tree.arg(None, thread);
+    tree.call(block, &[arg])
+}
+
+/// The plain function: the body as the program wrote it, given the driver's
+/// `Later` and `Block`, the parameters, a function that answers a request,
+/// and what the driver gives a step. Its result is what it gives back to the
+/// driver and the result of the body.
+fn build_plain<'s>(
+    ctx: &mut Ctx<'s>,
+    function: ExprId,
+    (src, root): (&'s Ast, ExprId),
+    number: u32,
+) -> Elab<Built<'s>> {
+    let (data, body, result) = function_of(ctx, src, root)?;
+    let awaits = awaits_of(src, body);
+    if awaits.len() > MACHINE_LIMIT {
+        return Err(not_here(
+            ctx,
+            ctx.expr_loc(root),
+            "an async function stops at 256 `await`s at most",
+        ));
+    }
+    // Every `await` stands where a state can: checked once, here.
+    if let Some(at) = misplaced_await(src, body) {
+        return Err(misplaced(ctx, at));
+    }
+    let fallback = item_sym(ctx, function)
+        .ok_or_else(|| never(ctx, function, "an async function with no name"))?;
+    let futures = future_awaits(ctx, src, body);
+    let interner = &ctx.session().interner;
+    let mut tree = Gen::new(src, interner, src.expr_span(root), fallback);
+    tree.futures = futures;
+    let numbers = awaits
+        .iter()
+        .enumerate()
+        .map(|(at, node)| (*node, at))
+        .collect();
+    tree.plain = Some((numbers, BTreeMap::new()));
+    let made = plain_function(&mut tree, &data, body, result);
+    let value = match made {
+        Ok(value) => value,
+        Err(Misplaced(at)) => return Err(misplaced(ctx, at)),
+    };
+    let marks = tree
+        .plain
+        .take()
+        .map(|(_, marks)| marks)
+        .unwrap_or_default();
+    let (tree, cores) = tree.finish(&[]);
+    let mut defs = BTreeMap::new();
+    defs.insert(Part::Of(MachinePart::Plain), (None, value));
+    Ok(Built {
+        tree,
+        number,
+        defs,
+        cores,
+        marks,
+    })
+}
+
+/// The value of the plain function.
+fn plain_function(
+    tree: &mut Gen,
+    data: &FunctionData,
+    body: ExprId,
+    result: ExprId,
+) -> Result<ExprId, Misplaced> {
+    let later = later_type(tree);
+    let block = block_type(tree);
+    let mut params = vec![tree.binder(LATER, later), tree.binder(BLOCK, block)];
+    params.extend(copy_params(tree, data)?);
+    let perform = perform_type(tree);
+    params.push(tree.binder(PERFORM, perform));
+    let child = child_type(tree);
+    params.push(tree.binder(CHILD, child));
+    params.extend(given_binders(tree));
+    let mut fields = given_fields(tree);
+    let result_ty = result;
+    let value = tree.copy_expr(result)?;
+    fields.push(tree.binder("result", value));
+    let result = tree.tuple_type(&fields);
+    // The body becomes the value of a binding, where a block of a tail
+    // alone is that tail, as the parser reads one: a loop there gives its
+    // tokens back to the binding.
+    let body = match *tree.src.expr(body) {
+        Expr::Block {
+            stmts,
+            tail: Some(tail),
+        } if tree.src.stmt_list(stmts).is_empty() => tail,
+        _ => body,
+    };
+    let body = tree.copy_expr(body)?;
+    let kept = tree.sym("result#");
+    let pat = tree.pat_name(kept);
+    let ty = tree.copy_expr(result_ty)?;
+    let bound = tree.let_stmt(pat, Some(ty), body, None);
+    let named = tree.name_of(kept);
+    let arg = tree.arg(Some("result"), named);
+    let tail = tree.tuple(&[arg]);
+    let body = tree.block(&[bound], Some(tail));
+    Ok(tree.function(&params, Some(result), Some(body)))
+}
+
+/// The parameters of the program's function, copied.
+fn copy_params(tree: &mut Gen, data: &FunctionData) -> Result<Vec<Binder>, Misplaced> {
+    let list: Vec<Binder> = tree.src.binders(data.params).to_vec();
+    let mut out = Vec::with_capacity(list.len());
+    for binder in list {
+        out.push(Binder {
+            name: binder.name,
+            ty: tree.copy_expr(binder.ty)?,
+            default: tree.copy_opt(binder.default)?,
+        });
+    }
+    Ok(out)
+}
+
+/// The type of the function that answers a request in the plain function:
+/// what `submit` of a driver does, seen from the task (`std.driver`).
+/// The type of `child#`, which the plain function is given to await a
+/// future: the machine, the arguments and the future, and what the driver
+/// gives a step; it gives back the driver's, and the result at those
+/// arguments (`lang.md` 2.5). The machine is erased: the plain function is
+/// checked, and its call only says which machine and which arguments.
+///
+/// ```text
+/// function (F: 0 std.driver.Machine, args: 0 F.Args,
+///     fut: std.driver.Future(F, args), thread, done, host, root, may)
+///     -> (host, root, may, value: F.Output(args))
+/// ```
+fn child_type(tree: &mut Gen) -> ExprId {
+    let mut params = given_binders(tree);
+    let machine = tree.path(&["std", "driver", "Machine"]);
+    let machine = tree.marked(Mark::Zero, machine);
+    let f = tree.name("F");
+    let args_ty = tree.field(f, "Args");
+    let args_ty = tree.marked(Mark::Zero, args_ty);
+    let future = tree.path(&["std", "driver", "Future"]);
+    let f = tree.name("F");
+    let args = tree.name("args");
+    let list = [tree.arg(None, f), tree.arg(None, args)];
+    let future = tree.call(future, &list);
+    params.insert(0, tree.binder("fut", future));
+    params.insert(0, tree.binder("args", args_ty));
+    params.insert(0, tree.binder("F", machine));
+    let mut fields = given_fields(tree);
+    let f = tree.name("F");
+    let output = tree.field(f, "Output");
+    let args = tree.name("args");
+    let arg = tree.arg(None, args);
+    let value = tree.call(output, &[arg]);
+    fields.push(tree.binder("value", value));
+    let result = tree.tuple_type(&fields);
+    tree.function(&params, Some(result), None)
+}
+
+fn perform_type(tree: &mut Gen) -> ExprId {
+    let mut params = given_binders(tree);
+    let want = tree.request_type();
+    params.insert(1, tree.binder("want", want));
+    let mut fields = given_fields(tree);
+    let reply = tree.path(&["std", "driver", "Reply"]);
+    let want = tree.name("want");
+    let arg = tree.arg(None, want);
+    let reply = tree.call(reply, &[arg]);
+    fields.push(tree.binder("reply", reply));
+    let result = tree.tuple_type(&fields);
+    tree.function(&params, Some(result), None)
+}
+
+/// LUS2043 for an `await` where no state of the machine can stand.
+fn misplaced(ctx: &Ctx, at: ExprId) -> ElabError {
+    no_stop(
+        ctx,
+        ctx.expr_loc(at),
+        "an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand",
+    )
+}
+
+// ---- the other parts -----------------------------------------------------------
+
+/// How the value of an `await` is taken.
+#[derive(Clone, Copy)]
+enum Binding {
+    /// `pat [: ty] = e.await [else { ... }];`
+    Let(PatId, Option<ExprId>, Option<Range<Branch>>),
+    /// `e.await;`
+    Expr,
+    /// `e.await` at the end of a block: its value is the block's.
+    Tail,
+}
+
+/// Where the value of a block goes once it is made: the statements after a
+/// `match` that holds an `await`, with the binding of the `match`'s value.
+#[derive(Clone)]
+struct Frame {
+    /// The pattern of the binding the `match` is the value of, or none for a
+    /// `match` that is a statement of its own.
+    bind: Option<(PatId, Option<ExprId>)>,
+    stmts: Vec<StmtId>,
+    tail: Option<ExprId>,
+    /// For the body of a `loop` that holds an `await`: the loop, and where
+    /// the code being written stands from the loop the step writes. A value
+    /// that reaches it leaves the loop; a `self(...)` that reaches it is the
+    /// loop again, from those values.
+    looped: Option<(ExprId, Within)>,
+}
+
+/// Where the code being written stands from a loop the step writes, with
+/// the label the loop is written with, and whether it is written where a
+/// stop resumes, with the state `from#` that every `self` gives `.None`.
+#[derive(Clone, Copy)]
+enum Within {
+    /// In its body, and in no loop written inside it: a `self(...)` there
+    /// is the loop's own.
+    Inside(Ident, bool),
+    /// In a loop written inside its body, whose exit ran into code after
+    /// it: the loop is reached by its label (`lang.md` 2.14).
+    Around(Ident, bool),
+}
+
+impl Within {
+    /// The same loop, seen from a loop written inside its body.
+    fn around(self) -> Within {
+        match self {
+            Within::Inside(label, from) | Within::Around(label, from) => {
+                Within::Around(label, from)
+            }
+        }
+    }
+}
+
+/// What runs after an `await`: its binding, the rest of its block, and the
+/// frames outside.
+#[derive(Clone)]
+struct Cont {
+    binding: Binding,
+    stmts: Vec<StmtId>,
+    tail: Option<ExprId>,
+    rest: Rc<Vec<Frame>>,
+}
+
+/// A value at the end of a block: one of the program, or one the checker
+/// wrote.
+#[derive(Clone, Copy)]
+enum Val {
+    Source(ExprId),
+    Made(ExprId),
+}
+
+/// How a statement holds an `await`.
+enum Shape {
+    /// It holds none.
+    Plain,
+    /// It is an `await` bound or dropped.
+    Await(ExprId, Binding),
+    /// It is a `match` with an `await` in a branch.
+    Match(Option<(PatId, Option<ExprId>)>, ExprId, Range<Branch>),
+    /// It is a block with an `await` in it.
+    Block(Option<(PatId, Option<ExprId>)>, ExprId),
+    /// It is a `loop` with an `await` in its body, bound or dropped.
+    Loop(Option<(PatId, Option<ExprId>)>, ExprId),
+    /// It holds one where no state can stand.
+    Misplaced(ExprId),
+}
+
+/// One field of a state of the frame.
+#[derive(Clone)]
+struct Field {
+    level: u32,
+    /// The name of the field: `f#i`.
+    field: Symbol,
+    /// The name the program reads it by, where it reads it by one.
+    user: Option<Symbol>,
+    how: How,
+    /// Its type, under as many binders as its level.
+    ty: TermId,
+}
+
+/// The definition of a kept local bound to a value, kept erased beside it:
+/// `field: 0 Eq(of, value)` (`lang.md` 2.5).
+#[derive(Clone, Copy)]
+struct Equation {
+    /// The level of the local.
+    level: u32,
+    /// The field that keeps the local.
+    of: Symbol,
+    /// The field of the equation: `f#i` from `MACHINE_LIMIT / 2`.
+    field: Symbol,
+    /// Its value, under as many binders as its level.
+    value: TermId,
+}
+
+/// How a field is held in the frame.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum How {
+    /// As the local is held, in the program or a token.
+    Kept(Held),
+    /// Erased.
+    Erased,
+    /// A fact of numbers, of a type of class `0`, erased by its class.
+    Fact,
+    /// Erased, behind a function of `Unit`: a value the request names, which
+    /// the request took, and whose type holds what no state may hold
+    /// (`lang.md` 3.8).
+    Thunk,
+}
+
+/// What a state holds of what the driver keeps: a value of `Later(kept)` the
+/// request names, behind a function of `Unit` the driver's `hold` gives.
+#[derive(Clone)]
+struct Kept {
+    level: u32,
+    field: Symbol,
+    user: Symbol,
+    /// The leaf it keeps, under `leaf_depth` binders.
+    leaf: TermId,
+    leaf_depth: u32,
+}
+
+/// What a state of the frame keeps, and the request it waits on.
+#[derive(Clone)]
+struct Stop {
+    seen: Rc<Seen>,
+    fields: Vec<Field>,
+    /// The definition of each kept local bound to a value, as an equation
+    /// the state keeps erased.
+    eqs: Vec<Equation>,
+    kept: Vec<Kept>,
+    /// The request, a term under `want_level` binders; the machine, for an
+    /// `await` on a future.
+    want: TermId,
+    want_level: u32,
+    /// For an `await` on a future: the machine awaited, a term under as
+    /// many binders as it says.
+    child: Option<(TermId, u32)>,
+}
+
+/// What the loops written around a resumed turn share (see
+/// `Lowering::resumed_in_loop`).
+struct Resumed<'r> {
+    stop: &'r Stop,
+    cont: &'r Cont,
+    /// The places of the loop frames in `cont.rest`, innermost first.
+    loops: &'r [usize],
+    /// The label of each, in the same order.
+    labels: &'r [Ident],
+    /// The names the outermost loop binds, which the branch reads by the
+    /// fields that keep them.
+    renamed: &'r BTreeSet<Symbol>,
+    /// The binder each kept local is read by, by its level.
+    binders: BTreeMap<u32, Symbol>,
+    /// The binder of the wake.
+    got: Symbol,
+    /// The next `t#i` free.
+    next: usize,
+}
+
+/// The fields of a state that its constructor does not take by a bare name:
+/// the tokens it keeps, what it keeps erased, and the equations of its
+/// definitions (`lang.md` 2.3).
+fn erased_fields(stop: &Stop) -> BTreeSet<Symbol> {
+    let mut out: BTreeSet<Symbol> = stop
+        .fields
+        .iter()
+        .filter(|field| !matches!(field.how, How::Kept(Held::Once | Held::Many)))
+        .map(|field| field.field)
+        .collect();
+    out.extend(stop.eqs.iter().map(|eq| eq.field));
+    out
+}
+
+/// The state a stop writes, bound once where it holds what is used once.
+const WRITTEN: &str = "written#";
+
+/// The state of a loop written where a stop resumes that says its first
+/// turn is the resumed one.
+const FROM: &str = "from#";
+
+/// The names a loop binds: in its patterns, its states and the states of
+/// the loops in it, and the parameters of its functions.
+fn bound_in(src: &Ast, looped: ExprId) -> BTreeSet<Symbol> {
+    use lus_syntax::ast::NodeId;
+    let mut out = BTreeSet::new();
+    let mut todo = vec![NodeId::Expr(looped)];
+    while let Some(node) = todo.pop() {
+        match node {
+            NodeId::Pat(pat) => match *src.pat(pat) {
+                Pat::Name(name) | Pat::As { name, .. } => {
+                    out.insert(name.sym);
+                }
+                _ => {}
+            },
+            NodeId::Expr(expr) => {
+                if let Expr::Loop(id) = *src.expr(expr)
+                    && let Some(data) = src.loop_data(id)
+                {
+                    for state in src.loop_states(data.states) {
+                        out.insert(state.name.sym);
+                    }
+                }
+            }
+            NodeId::Binder(binder) => {
+                if let Some(binder) = src.binder(binder) {
+                    out.insert(binder.name.sym);
+                }
+            }
+            _ => {}
+        }
+        todo.extend(src.children(node));
+    }
+    out
+}
+
+/// The building of the parts other than the plain function.
+struct Lowering<'g, 'a, 'c, 's> {
+    tree: &'g mut Gen<'a>,
+    ctx: &'c mut Ctx<'s>,
+    /// The number of each `await` of the program, by its node.
+    numbers: BTreeMap<ExprId, usize>,
+    /// What the plain function showed at each `await`, zonked.
+    seen: BTreeMap<usize, Rc<Seen>>,
+    /// What runs after each `await` reached so far, what its state keeps, and
+    /// its node.
+    conts: BTreeMap<usize, (Cont, Stop, ExprId)>,
+    /// The `await`s reached whose resumption is not written yet.
+    waiting: Vec<usize>,
+    /// The level of `Later#` in the plain function.
+    later: Option<u32>,
+    /// The parameters of the function, and their levels in the plain
+    /// function, where they follow `Later#` and `Block#`.
+    params: Vec<Symbol>,
+    param_levels: Vec<u32>,
+    /// The type of each parameter, as the plain function declares it, under
+    /// the binders before it: what is known of one where no `await` saw it.
+    param_types: Vec<Option<TermId>>,
+    /// Whether a field of the frame is used once, which the state is then.
+    frame_runs_once: bool,
+    /// The numbers of the `await`s on a future: the machine has a slot for
+    /// each, and its step reads the state through the equation of its read.
+    futures: BTreeSet<usize>,
+    /// The names of the parts, once the parts are written.
+    names: Option<PartNames>,
+    /// The name the wake is read by where a stop resumes: `got#`, or the
+    /// binder a loop written there handed it on in.
+    got: Option<Symbol>,
+}
+
+/// The first field number of the equations of the parameters in what a
+/// state holds: `f#224` and after.
+const EQS: usize = MACHINE_LIMIT - MACHINE_LIMIT / 8;
+
+/// The parts other than the plain function, from what it showed at each
+/// `await`.
+fn build_parts<'s>(
+    ctx: &mut Ctx<'s>,
+    key: (ModuleId, ExprId),
+    function: ExprId,
+    (src, root): (&'s Ast, ExprId),
+    number: u32,
+) -> Elab<Built<'s>> {
+    let (data, body, result) = function_of(ctx, src, root)?;
+    let awaits = awaits_of(src, body);
+    let seen: BTreeMap<usize, Seen> = ctx
+        .machines()
+        .get(&key)
+        .map(|machine| machine.seen.clone())
+        .unwrap_or_default();
+    // A plain function that failed had its error: each part is listed as not
+    // checked because of it (`lang.md` section 8).
+    let plain = plain_item(ctx, function);
+    let checked = plain
+        .and_then(|item| ctx.global_of_item(item))
+        .and_then(|global| ctx.cx().signature().global(global))
+        .is_some_and(|decl| decl.body.is_some());
+    if seen.len() < awaits.len() || !checked {
+        return Err(match plain {
+            Some(item) => ElabError::NotChecked(crate::error::NotCheckedBecause::Item(item)),
+            None => never(ctx, function, "an async function with no plain function"),
+        });
+    }
+    // The types of the parameters, read off the plain function's type: they
+    // come after the two binders the lowering gives it.
+    let param_types: Vec<Option<TermId>> = {
+        let cx = ctx.cx();
+        let binders = plain
+            .and_then(|item| ctx.global_of_item(item))
+            .and_then(|global| cx.signature().global(global))
+            .and_then(|decl| match cx.store().term(decl.ty) {
+                Some(Term::Pi(telescope, _, _)) => cx.store().telescope(telescope),
+                _ => None,
+            })
+            .map(<[_]>::to_vec)
+            .unwrap_or_default();
+        (0..data.params.len as usize)
+            .map(|at| binders.get(at + 2).map(|binder| binder.ty))
+            .collect()
+    };
+    let mut zonked = BTreeMap::new();
+    for (at, one) in seen {
+        zonked.insert(at, zonk_seen(ctx, one)?);
+    }
+    // Each request as the plain function hands it to the function that
+    // answers it, where the checker settled every argument the program left
+    // out: a leaf the request keeps is the one the race named.
+    // The machine of each future, as the plain function hands it to
+    // `child#`.
+    let calls = performed(ctx, function, data.params.len.saturating_add(2), 1)?;
+    let machines = performed(ctx, function, data.params.len.saturating_add(3), 0)?;
+    let futures = future_awaits(ctx, src, body);
+    if calls.len().saturating_add(machines.len()) == zonked.len() {
+        let mut calls = calls.into_iter();
+        let mut machines = machines.into_iter();
+        for (at, one) in zonked.iter_mut() {
+            let node = awaits.get(*at).copied();
+            match node.is_some_and(|node| futures.contains(&node)) {
+                true => one.child = machines.next(),
+                false => one.want = calls.next(),
+            }
+        }
+    }
+    let zonked: BTreeMap<usize, Rc<Seen>> = zonked
+        .into_iter()
+        .map(|(at, one)| (at, Rc::new(one)))
+        .collect();
+    let later = zonked.values().next().and_then(|one| {
+        one.locals
+            .iter()
+            .find(|(_, local)| {
+                local
+                    .sym
+                    .is_some_and(|sym| ctx.session().interner.get(sym) == LATER)
+            })
+            .map(|(level, _)| *level)
+    });
+    let interner = &ctx.session().interner;
+    let fallback = item_sym(ctx, function)
+        .ok_or_else(|| never(ctx, function, "an async function with no name"))?;
+    let mut tree = Gen::new(src, interner, src.expr_span(root), fallback);
+    let name_text = item_name(ctx, function);
+    let data_params: Vec<Binder> = src.binders(data.params).to_vec();
+    let mut lowering = Lowering {
+        tree: &mut tree,
+        ctx,
+        numbers: awaits
+            .iter()
+            .enumerate()
+            .map(|(at, node)| (*node, at))
+            .collect(),
+        seen: zonked,
+        conts: BTreeMap::new(),
+        waiting: Vec::new(),
+        later,
+        params: data_params.iter().map(|binder| binder.name.sym).collect(),
+        param_levels: (0..data_params.len())
+            .map(|at| u32::try_from(at + 2).unwrap_or(u32::MAX))
+            .collect(),
+        param_types,
+        frame_runs_once: false,
+        futures: awaits
+            .iter()
+            .enumerate()
+            .filter(|(_, node)| futures.contains(node))
+            .map(|(at, _)| at)
+            .collect(),
+        names: None,
+        got: None,
+    };
+    let defs = lowering.parts(&name_text, &data, body, result)?;
+    let (tree, cores) = tree.finish(&[]);
+    Ok(Built {
+        tree,
+        number,
+        defs,
+        cores,
+        marks: BTreeMap::new(),
+    })
+}
+
+/// The argument numbered `argument` of each call of the binder at `level`
+/// in the body of the plain function, in the order of the source, with how
+/// many binders it stands under: the request each call of `perform#` hands
+/// up, or the machine each call of `child#` awaits. The plain function is
+/// the definition the parser wrote just before the parts; its binders are
+/// `Later#`, `Block#`, the parameters, then `perform#` and `child#`.
+fn performed(ctx: &Ctx, function: ExprId, level: u32, argument: usize) -> Elab<Vec<(TermId, u32)>> {
+    let body = plain_item(ctx, function)
+        .and_then(|item| ctx.global_of_item(item))
+        .and_then(|global| ctx.cx().signature().global(global))
+        .and_then(|decl| decl.body);
+    let Some(body) = body else {
+        return Ok(Vec::new());
+    };
+    let perform = level;
+    let mut found = Vec::new();
+    let mut todo = vec![(body, 0u32)];
+    let cx = ctx.cx();
+    while let Some((term, depth)) = todo.pop() {
+        let node = cx
+            .store()
+            .term(term)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        if let Term::App(head, args) = node
+            && let Some(Term::Var(Ix(ix))) = cx.store().term(head)
+            && depth.checked_sub(ix.saturating_add(1)) == Some(perform)
+            && let Some(want) = cx.store().terms(args).get(argument)
+        {
+            found.push((*want, depth));
+        }
+        let mut kids: Vec<Child> = children(cx.store(), cx.signature(), node)?
+            .into_iter()
+            .collect();
+        kids.reverse();
+        for child in kids {
+            todo.push((child.term, depth.saturating_add(child.binders)));
+        }
+    }
+    Ok(found)
+}
+
+/// The name of the definition an `async` node is the value of.
+fn item_sym(ctx: &Ctx, function: ExprId) -> Option<Symbol> {
+    let src = ctx.module_ast()?;
+    src.stmt_list(src.top)
+        .iter()
+        .find_map(|stmt| match *src.stmt(*stmt) {
+            Stmt::Def {
+                name,
+                value: Some(value),
+                ..
+            } if value == function => Some(name.sym),
+            _ => None,
+        })
+}
+
+/// The same, as text.
+fn item_name(ctx: &Ctx, function: ExprId) -> String {
+    item_sym(ctx, function).map_or(String::new(), |sym| {
+        ctx.session().interner.get(sym).to_string()
+    })
+}
+
+/// The item of the plain function of an async function.
+fn plain_item(ctx: &Ctx, function: ExprId) -> Option<crate::items::ItemRef> {
+    let plain = format!(
+        "{}{}",
+        item_name(ctx, function),
+        MachinePart::Plain.suffix()
+    );
+    let module = ctx.module();
+    let index = ctx
+        .session()
+        .items(module)
+        .iter()
+        .position(|item| ctx.session().interner.get(item.name.sym) == plain)?;
+    Some(crate::items::ItemRef {
+        module,
+        index: u32::try_from(index).ok()?,
+    })
+}
+
+/// The global of `name#future` where `global` is `name`, the record of an
+/// async function: a call of the function is a call of it (`lang.md` 2.5).
+/// The parser writes that definition right after the record.
+///
+/// # Cost
+///
+/// Two lookups among the items of the module of `global`, and one comparison
+/// of names.
+///
+/// # Called by
+///
+/// `crate::call::call`.
+pub fn future_of(ctx: &Ctx, global: GlobalId) -> Option<GlobalId> {
+    let item = ctx.item_of_global(global)?;
+    let items = ctx.session().items(item.module);
+    let at = usize::try_from(item.index).ok()?;
+    let (record, next) = (items.get(at)?, items.get(at.checked_add(1)?)?);
+    let interner = &ctx.session().interner;
+    let wanted = format!(
+        "{}{}",
+        interner.get(record.name.sym),
+        MachinePart::Future.suffix()
+    );
+    if interner.get(next.name.sym) != wanted {
+        return None;
+    }
+    ctx.global_of_item(crate::items::ItemRef {
+        module: item.module,
+        index: item.index.checked_add(1)?,
+    })
+}
+
+/// What was seen, with every unknown replaced.
+fn zonk_seen(ctx: &mut Ctx, seen: Seen) -> Elab<Seen> {
+    let mut locals = BTreeMap::new();
+    for (level, local) in seen.locals {
+        let ty = zonk(ctx.cx_mut(), Lvl(level), local.ty)?;
+        let value = match local.value {
+            Some(value) => Some(zonk(ctx.cx_mut(), Lvl(level), value)?),
+            None => None,
+        };
+        locals.insert(level, SeenLocal { ty, value, ..local });
+    }
+    Ok(Seen { locals, ..seen })
+}
+
+/// The levels of the plain function a term names, under `depth` binders.
+fn free_levels(cx: &Cx, term: TermId, depth: u32) -> Result<BTreeSet<u32>, CoreError> {
+    let mut found = BTreeSet::new();
+    let mut todo = vec![(term, 0u32)];
+    while let Some((term, inside)) = todo.pop() {
+        let node = cx.store().term(term).ok_or(CoreError::BadId)?;
+        if let Term::Var(Ix(ix)) = node {
+            if ix >= inside
+                && let Some(level) = depth.checked_sub((ix - inside).saturating_add(1))
+            {
+                found.insert(level);
+            }
+            continue;
+        }
+        for child in children(cx.store(), cx.signature(), node)? {
+            todo.push((child.term, inside.saturating_add(child.binders)));
+        }
+    }
+    Ok(found)
+}
+
+impl Lowering<'_, '_, '_, '_> {
+    fn text(&self, sym: Symbol) -> &str {
+        self.tree.interner.get(sym)
+    }
+
+    /// Every part other than the plain function, and the record.
+    fn parts(
+        &mut self,
+        name: &str,
+        data: &FunctionData,
+        body: ExprId,
+        result: ExprId,
+    ) -> Elab<BTreeMap<Part, (Option<ExprId>, ExprId)>> {
+        let src = self.tree.src;
+        let params: Vec<Binder> = src.binders(data.params).to_vec();
+        let param_syms: Vec<Symbol> = params.iter().map(|binder| binder.name.sym).collect();
+        let names = PartNames::new(self.tree, name);
+        self.names = Some(names);
+
+        // The step: the start, then each state reached, as they are reached.
+        let start = self.start_branch(body, &param_syms)?;
+        let mut branches = vec![start];
+        let mut done = BTreeSet::new();
+        while let Some(at) = self.waiting.pop() {
+            if !done.insert(at) {
+                continue;
+            }
+            branches.push(self.resume(at)?);
+        }
+        // In the order of the frame's constructors.
+        let start_branch = branches.remove(0);
+        let mut ordered: Vec<(usize, (PatId, ExprId))> = Vec::new();
+        for branch in branches {
+            ordered.push(branch_number(self, branch));
+        }
+        ordered.sort_by_key(|(at, _)| *at);
+        let mut step_branches = vec![start_branch];
+        step_branches.extend(ordered.into_iter().map(|(_, branch)| branch));
+
+        let stops: Vec<(usize, Stop)> = self
+            .conts
+            .iter()
+            .map(|(at, (_, stop, _))| (*at, stop.clone()))
+            .collect();
+        let mut defs = BTreeMap::new();
+        let args = self.args_def(&params)?;
+        defs.insert(Part::Of(MachinePart::Args), (None, args));
+        let frame = self.frame_def(&params, &stops)?;
+        defs.insert(Part::Of(MachinePart::Frame), (None, frame));
+        let held = self.held_def(&names, &params, &stops)?;
+        defs.insert(Part::Of(MachinePart::Held), (None, held));
+        let state = self.state_def(&names, &stops)?;
+        defs.insert(Part::Of(MachinePart::State), (None, state));
+        let output = self.output_def(&names, result)?;
+        defs.insert(Part::Of(MachinePart::Output), (None, output));
+        let children = self.children_def(&names, &stops)?;
+        defs.insert(Part::Of(MachinePart::Children), (None, children));
+        let kids = self.kids_def(&names, &param_syms, &stops)?;
+        defs.insert(Part::Of(MachinePart::Kids), (None, kids));
+        let asks = self.asks_def(&names, &param_syms, &stops)?;
+        defs.insert(Part::Of(MachinePart::Asks), (None, asks));
+        let start = self.start_def(&names);
+        defs.insert(Part::Of(MachinePart::Start), (None, start));
+        let begin = self.begin_def(&names);
+        defs.insert(Part::Of(MachinePart::Begin), (None, begin));
+        let step = self.step_def(&names, step_branches);
+        defs.insert(Part::Of(MachinePart::Step), (None, step));
+        let (ty, record) = self.record(&names);
+        defs.insert(Part::Record, (Some(ty), record));
+        let future = self.future_def(name, &params)?;
+        defs.insert(Part::Of(MachinePart::Future), (None, future));
+        Ok(defs)
+    }
+
+    /// `name#future`, what a call of the function is: its parameters as the
+    /// program wrote them, and the future of the arguments, which runs
+    /// nothing (`lang.md` 2.5).
+    ///
+    /// ```text
+    /// function (params) -> std.driver.Future(name, (params)) {
+    ///     .Future(state = (params), pending = .Pending, same = .Refl)
+    /// }
+    /// ```
+    fn future_def(&mut self, name: &str, params: &[Binder]) -> Elab<ExprId> {
+        let mut binders = Vec::with_capacity(params.len());
+        for binder in params {
+            binders.push(Binder {
+                name: binder.name,
+                ty: self.copy_expr(binder.ty)?,
+                default: None,
+            });
+        }
+        let record = self.tree.sym(name);
+        let record = self.tree.name_of(record);
+        let held = self.args_value(params);
+        let former = self.tree.path(&["std", "driver", "Future"]);
+        let list = [self.tree.arg(None, record), self.tree.arg(None, held)];
+        let ty = self.tree.call(former, &list);
+        let state = self.args_value(params);
+        let pending = self.tree.ctor("Pending");
+        let refl = self.tree.ctor("Refl");
+        let fields = [
+            self.tree.arg(Some("state"), state),
+            self.tree.arg(Some("pending"), pending),
+            self.tree.arg(Some("same"), refl),
+        ];
+        let made = self.tree.ctor("Future");
+        let value = self.tree.call(made, &fields);
+        // The body is the value, with no block: a block states the facts of
+        // the accesses in scope in front of what it makes (`lang.md` 4.6),
+        // which gives an access back under a new name, and the state would
+        // then not be the arguments the type names. An array held in the
+        // program is a local with an address, whose cell a block gives
+        // (`lang.md` 2.10), so with one the body is a block.
+        Ok(self.tree.function(&binders, Some(ty), Some(value)))
+    }
+
+    /// The arguments as a value of `name#Args`: the tuple of the parameters,
+    /// each a bare name, which is the field of its name, or `.Args` where
+    /// there are none.
+    fn args_value(&mut self, params: &[Binder]) -> ExprId {
+        if params.is_empty() {
+            return self.tree.ctor("Args");
+        }
+        // A token or an erased parameter is given `name = name`, after the
+        // ones held in the program (`lang.md` 2.3).
+        let fields: Vec<(usize, Arg)> = params
+            .iter()
+            .enumerate()
+            .map(|(index, binder)| {
+                let arg = Arg {
+                    name: (!self.param_runs(index)).then_some(binder.name),
+                    value: self.tree.name_of(binder.name.sym),
+                };
+                (index, arg)
+            })
+            .collect();
+        let fields = self.runs_first(fields);
+        self.tree.tuple(&fields)
+    }
+
+    // ---- the cut ---------------------------------------------------------------
+
+    /// The branch of the start: the parameters bound, the wake checked, and
+    /// the body to its first `await` on each path.
+    fn start_branch(&mut self, body: ExprId, params: &[Symbol]) -> Elab<(PatId, ExprId)> {
+        let pat = self.start_pattern(params);
+        let mut out = Vec::new();
+        self.opened(&mut out);
+        // `.Start = got# else { .Replied(same = same#) { match same# { } } };`
+        let start = self.tree.pat_ctor("Start", &[]);
+        let same = self.tree.pat_named("same#");
+        let same_sym = self.tree.sym("same");
+        let replied = self.tree.pat_ctor("Replied", &[(same_sym, same)]);
+        let refuted = self.refuted("same#");
+        let exits = self.tree.out.add_branches(&[Branch {
+            pat: replied,
+            body: refuted,
+        }]);
+        let got = self.tree.name("got#");
+        out.push(self.tree.let_stmt(start, None, got, Some(exits)));
+        // The parameters are the arguments the task started with.
+        if self.any_equated() {
+            out.push(self.held_refl(&format!("f#{EQS}")));
+        }
+        let (stmts, tail) = block_parts(self.tree.src, body);
+        let tail = self.lower(
+            &stmts,
+            tail.map(Val::Source),
+            &Rc::new(Vec::new()),
+            &mut out,
+        )?;
+        let body = self.tree.block(&out, Some(tail));
+        Ok((pat, body))
+    }
+
+    /// `.Refl = held#.field;`: an equation of what is held, matched.
+    fn held_refl(&mut self, field: &str) -> StmtId {
+        let refl = self.tree.pat_ctor("Refl", &[]);
+        let held = self.tree.name("held#");
+        let value = self.tree.field(held, field);
+        self.tree.let_stmt(refl, None, value, None)
+    }
+
+    /// `.Refl = name;`.
+    fn refl(&mut self, name: &str) -> StmtId {
+        let refl = self.tree.pat_ctor("Refl", &[]);
+        let value = self.tree.name(name);
+        self.tree.let_stmt(refl, None, value, None)
+    }
+
+    /// `{ match name { } }`: a branch that the equation it binds refutes.
+    fn refuted(&mut self, name: &str) -> ExprId {
+        let scrutinee = self.tree.name(name);
+        let none = self.tree.matching(scrutinee, &[]);
+        self.tree.block(&[], Some(none))
+    }
+
+    /// The statements of a block and its tail, written to `out`, cut at each
+    /// `await`; the value is the tail of what was written. `rest` is where the
+    /// value of the block goes.
+    fn lower(
+        &mut self,
+        stmts: &[StmtId],
+        tail: Option<Val>,
+        rest: &Rc<Vec<Frame>>,
+        out: &mut Vec<StmtId>,
+    ) -> Elab<ExprId> {
+        for (at, stmt) in stmts.iter().enumerate() {
+            let after: Vec<StmtId> = stmts.get(at + 1..).unwrap_or_default().to_vec();
+            let source_tail = match tail {
+                Some(Val::Source(id)) => Some(id),
+                _ => None,
+            };
+            match shape(self.tree.src, *stmt) {
+                Shape::Plain => {
+                    let copied = self.plain_stmt(*stmt, rest)?;
+                    out.push(copied);
+                }
+                Shape::Await(node, binding) => {
+                    let cont = Cont {
+                        binding,
+                        stmts: after,
+                        tail: source_tail,
+                        rest: rest.clone(),
+                    };
+                    return self.suspend(node, cont, out);
+                }
+                Shape::Match(bind, scrutinee, branches) => {
+                    let mut frames = vec![Frame {
+                        bind,
+                        stmts: after,
+                        tail: source_tail,
+                        looped: None,
+                    }];
+                    frames.extend(rest.iter().cloned());
+                    return self.cut_match(scrutinee, branches, &Rc::new(frames));
+                }
+                Shape::Block(bind, block) => {
+                    let mut frames = vec![Frame {
+                        bind,
+                        stmts: after,
+                        tail: source_tail,
+                        looped: None,
+                    }];
+                    frames.extend(rest.iter().cloned());
+                    let (inner, inner_tail) = block_parts(self.tree.src, block);
+                    return self.lower(&inner, inner_tail.map(Val::Source), &Rc::new(frames), out);
+                }
+                Shape::Loop(bind, looped) => {
+                    let mut frames = vec![Frame {
+                        bind,
+                        stmts: after,
+                        tail: source_tail,
+                        looped: None,
+                    }];
+                    frames.extend(rest.iter().cloned());
+                    return self.write_loop(looped, &Rc::new(frames));
+                }
+                Shape::Misplaced(node) => return Err(misplaced(self.ctx, node)),
+            }
+        }
+        // `self(...)` where the body of a loop that holds an `await` ends,
+        // or a call of the label of one around it.
+        if let Some(Val::Source(id)) = tail
+            && let Some((at, args)) = self.loop_called(id, rest)
+            && let Some(frame) = rest.get(at)
+            && let Some((looped, within)) = frame.looped
+        {
+            let _ = looped;
+            let (head, from) = match within {
+                Within::Inside(_, from) => (self.tree.expr(Expr::SelfFn), from),
+                Within::Around(label, from) => (self.tree.expr(Expr::Name(label)), from),
+            };
+            let mut list: Vec<Arg> = self.tree.src.args(args).to_vec();
+            let mut copied = Vec::with_capacity(list.len() + 1);
+            for arg in list.drain(..) {
+                copied.push(Arg {
+                    name: arg.name,
+                    value: self.copy_expr(arg.value)?,
+                });
+            }
+            if from {
+                let none = self.tree.ctor("None");
+                copied.push(self.tree.arg(Some(FROM), none));
+            }
+            let args = self.tree.out.add_args(&copied);
+            return Ok(self.tree.expr(Expr::Call { head, args }));
+        }
+        match tail {
+            Some(Val::Source(id))
+                if matches!(self.tree.src.expr(id), Expr::Loop(data) if loop_starts_clear(self.tree.src, *data))
+                    && first_await(self.tree.src, lus_syntax::ast::NodeId::Expr(id)).is_some() =>
+            {
+                self.write_loop(id, rest)
+            }
+            Some(Val::Source(id)) if matches!(self.tree.src.expr(id), Expr::Await(_)) => {
+                let cont = Cont {
+                    binding: Binding::Tail,
+                    stmts: Vec::new(),
+                    tail: None,
+                    rest: rest.clone(),
+                };
+                self.suspend(id, cont, out)
+            }
+            Some(Val::Source(id))
+                if first_await(self.tree.src, lus_syntax::ast::NodeId::Expr(id)).is_some() =>
+            {
+                match *self.tree.src.expr(id) {
+                    Expr::Match {
+                        scrutinee,
+                        branches,
+                    } if first_await(self.tree.src, lus_syntax::ast::NodeId::Expr(scrutinee))
+                        .is_none() =>
+                    {
+                        self.cut_match(scrutinee, branches, rest)
+                    }
+                    Expr::Block { .. } => {
+                        let (inner, inner_tail) = block_parts(self.tree.src, id);
+                        self.lower(&inner, inner_tail.map(Val::Source), rest, out)
+                    }
+                    _ => Err(misplaced(
+                        self.ctx,
+                        first_await(self.tree.src, lus_syntax::ast::NodeId::Expr(id)).unwrap_or(id),
+                    )),
+                }
+            }
+            _ => self.flow(tail, rest, out),
+        }
+    }
+
+    /// The value of a block given to the frames outside: bound as the first
+    /// one binds it, and its statements after; or, with no frame left, the
+    /// result.
+    fn flow(
+        &mut self,
+        tail: Option<Val>,
+        rest: &Rc<Vec<Frame>>,
+        out: &mut Vec<StmtId>,
+    ) -> Elab<ExprId> {
+        let Some((frame, outer)) = rest.split_first() else {
+            return self.done(tail, out);
+        };
+        // A value at the end of the body of a loop leaves it: what follows
+        // the loop runs with it, inside the loop the step writes.
+        if frame.looped.is_some() {
+            return self.flow(tail, &Rc::new(outer.to_vec()), out);
+        }
+        let value = match tail {
+            Some(Val::Source(id)) => Some(self.copy_expr(id)?),
+            Some(Val::Made(id)) => Some(id),
+            None => None,
+        };
+        match (frame.bind, value) {
+            (Some((pat, ty)), Some(value)) => {
+                let pat = self.copy_pat(pat)?;
+                let ty = match ty {
+                    Some(ty) => Some(self.copy_expr(ty)?),
+                    None => None,
+                };
+                out.push(self.tree.let_stmt(pat, ty, value, None));
+            }
+            (Some((pat, _)), None) => {
+                // A block with no value bound to a pattern: what the checker
+                // says of it, it says of the program's text.
+                let pat = self.copy_pat(pat)?;
+                let unit = self.tree.block(&[], None);
+                out.push(self.tree.let_stmt(pat, None, unit, None));
+            }
+            (None, Some(value)) => out.push(self.tree.expr_stmt(value)),
+            (None, None) => {}
+        }
+        let outer = Rc::new(outer.to_vec());
+        let tail = frame.tail.map(Val::Source);
+        let stmts = frame.stmts.clone();
+        self.lower(&stmts, tail, &outer, out)
+    }
+
+    /// The end of the body: the result bound, written to its slot, and
+    /// `.Done`. The result is bound first, as the plain function binds it: a
+    /// write names the value it writes in the type of the access it gives
+    /// back, and a value that runs an action, as a loop that carries a token
+    /// does, is no term there (rule 6 of `lang.md` 1.3).
+    fn done(&mut self, tail: Option<Val>, out: &mut Vec<StmtId>) -> Elab<ExprId> {
+        let value = match tail {
+            Some(Val::Source(id)) => self.copy_expr(id)?,
+            Some(Val::Made(id)) => id,
+            None => self.tree.block(&[], None),
+        };
+        // `result#: name#Output(args#) = ...;`: a tuple takes its type from
+        // where it stands.
+        let ty = match self.names {
+            Some(names) => {
+                let output = self.tree.name_of(names.output);
+                let args = self.tree.name("args#");
+                let arg = self.tree.arg(None, args);
+                Some(self.tree.call(output, &[arg]))
+            }
+            None => None,
+        };
+        let pat = self.tree.pat_named("result#");
+        out.push(self.tree.let_stmt(pat, ty, value, None));
+        let value = self.tree.name("result#");
+        let at = self.tree.name("at#");
+        let slot = self.tree.field(at, "result");
+        out.push(self.tree.write(slot, value));
+        let done = self.tree.ctor("Done");
+        let whole = self.tree.name("whole#");
+        Ok(self.ok_step(done, whole))
+    }
+
+    /// `.Ok(value = (next = next, after = after))`: the tokens and the cell
+    /// are found (`lang.md` 2.5).
+    fn ok_step(&mut self, next: ExprId, after: ExprId) -> ExprId {
+        let fields = [
+            self.tree.arg(Some("next"), next),
+            self.tree.arg(Some("after"), after),
+        ];
+        let tuple = self.tree.tuple(&fields);
+        let ok = self.tree.ctor("Ok");
+        let arg = self.tree.arg(Some("value"), tuple);
+        self.tree.call(ok, &[arg])
+    }
+
+    /// A `match` with an `await` in a branch: each branch cut, with the
+    /// frames outside written after it.
+    fn cut_match(
+        &mut self,
+        scrutinee: ExprId,
+        branches: Range<Branch>,
+        rest: &Rc<Vec<Frame>>,
+    ) -> Elab<ExprId> {
+        let scrutinee = self.copy_expr(scrutinee)?;
+        let list: Vec<Branch> = self.tree.src.branches(branches).to_vec();
+        let mut cut = Vec::with_capacity(list.len());
+        for branch in list {
+            let pat = self.copy_pat(branch.pat)?;
+            let (stmts, tail) = block_parts(self.tree.src, branch.body);
+            let mut out = Vec::new();
+            let tail = self.lower(&stmts, tail.map(Val::Source), rest, &mut out)?;
+            let body = self.tree.block(&out, Some(tail));
+            cut.push((pat, body));
+        }
+        Ok(self.tree.matching(scrutinee, &cut))
+    }
+
+    /// The frame of the loop a call in tail position starts again, and its
+    /// arguments: `self(...)` is the innermost loop's, and the label of a
+    /// loop is that loop's (`lang.md` 2.14).
+    fn loop_called(&self, call: ExprId, rest: &[Frame]) -> Option<(usize, Range<Arg>)> {
+        let Expr::Call { head, args } = *self.tree.src.expr(call) else {
+            return None;
+        };
+        let label = match *self.tree.src.expr(head) {
+            Expr::SelfFn => None,
+            Expr::Name(name) => Some(name.sym),
+            _ => return None,
+        };
+        let at = rest.iter().position(|frame| {
+            frame.looped.is_some_and(|(looped, _)| match label {
+                None => true,
+                Some(label) => match *self.tree.src.expr(looped) {
+                    Expr::Loop(id) => self
+                        .tree
+                        .src
+                        .loop_data(id)
+                        .and_then(|data| data.label)
+                        .is_some_and(|written| written.sym == label),
+                    _ => false,
+                },
+            })
+        })?;
+        Some((at, args))
+    }
+
+    /// A statement with no `await`. The branches after `else` of a binding
+    /// with exits end the block (`lang.md` 2.7), so their values go to the
+    /// frames outside, as the block's own would.
+    fn plain_stmt(&mut self, stmt: StmtId, rest: &Rc<Vec<Frame>>) -> Elab<StmtId> {
+        let Stmt::Let {
+            pat,
+            ty,
+            value,
+            exits: Some(exits),
+        } = *self.tree.src.stmt(stmt)
+        else {
+            return self.copy_stmt(stmt);
+        };
+        let pat = self.copy_pat(pat)?;
+        let ty = match ty {
+            Some(ty) => Some(self.copy_expr(ty)?),
+            None => None,
+        };
+        let value = self.copy_expr(value)?;
+        let exits = self.exit_branches(exits, rest)?;
+        Ok(self.tree.let_stmt(pat, ty, value, Some(exits)))
+    }
+
+    /// The branches after `else` of a binding, each with its value given to
+    /// the frames outside.
+    fn exit_branches(
+        &mut self,
+        exits: Range<Branch>,
+        rest: &Rc<Vec<Frame>>,
+    ) -> Elab<Range<Branch>> {
+        let list: Vec<Branch> = self.tree.src.branches(exits).to_vec();
+        let mut cut = Vec::with_capacity(list.len());
+        for branch in list {
+            let pat = self.copy_pat(branch.pat)?;
+            let (stmts, tail) = block_parts(self.tree.src, branch.body);
+            let mut out = Vec::new();
+            let tail = self.lower(&stmts, tail.map(Val::Source), rest, &mut out)?;
+            let body = self.tree.block(&out, Some(tail));
+            cut.push(Branch { pat, body });
+        }
+        Ok(self.tree.out.add_branches(&cut))
+    }
+
+    fn copy_stmt(&mut self, stmt: StmtId) -> Elab<StmtId> {
+        self.tree
+            .copy_stmt(stmt)
+            .map_err(|Misplaced(at)| misplaced(self.ctx, at))
+    }
+
+    fn copy_expr(&mut self, expr: ExprId) -> Elab<ExprId> {
+        self.tree
+            .copy_expr(expr)
+            .map_err(|Misplaced(at)| misplaced(self.ctx, at))
+    }
+
+    fn copy_pat(&mut self, pat: PatId) -> Elab<PatId> {
+        self.tree
+            .copy_pat(pat)
+            .map_err(|Misplaced(at)| misplaced(self.ctx, at))
+    }
+}
+
+/// The number of the state a branch of the step resumes, read off its
+/// pattern: `.Await3` is the third.
+fn branch_number(lowering: &Lowering, branch: (PatId, ExprId)) -> (usize, (PatId, ExprId)) {
+    let at = match *lowering.tree.out.pat(branch.0) {
+        Pat::Ctor { name, .. } => lowering
+            .text(name.sym)
+            .strip_prefix("Await")
+            .and_then(|digits| digits.parse::<usize>().ok())
+            .unwrap_or(0),
+        _ => 0,
+    };
+    (at, branch)
+}
+
+/// The statements and the tail of a block.
+fn block_parts(src: &Ast, block: ExprId) -> (Vec<StmtId>, Option<ExprId>) {
+    match *src.expr(block) {
+        Expr::Block { stmts, tail } => (src.stmt_list(stmts).to_vec(), tail),
+        _ => (Vec::new(), Some(block)),
+    }
+}
+
+/// The first `await` of a block that stands where no state can, as the cut
+/// of the step reads the block: as the value of a statement or the tail, or
+/// in a branch of a `match` that is one.
+fn misplaced_await(src: &Ast, block: ExprId) -> Option<ExprId> {
+    use lus_syntax::ast::NodeId;
+    let (stmts, tail) = block_parts(src, block);
+    for stmt in stmts {
+        match shape(src, stmt) {
+            Shape::Plain | Shape::Await(..) => {}
+            Shape::Match(_, _, branches) => {
+                for branch in src.branches(branches) {
+                    if let Some(at) = misplaced_await(src, branch.body) {
+                        return Some(at);
+                    }
+                }
+            }
+            Shape::Block(_, block) => {
+                if let Some(at) = misplaced_await(src, block) {
+                    return Some(at);
+                }
+            }
+            Shape::Loop(_, looped) => {
+                if let Some(at) = misplaced_in_loop(src, looped) {
+                    return Some(at);
+                }
+            }
+            Shape::Misplaced(at) => return Some(at),
+        }
+    }
+    let tail = tail?;
+    match *src.expr(tail) {
+        Expr::Await(request) => first_await(src, NodeId::Expr(request)),
+        Expr::Match {
+            scrutinee,
+            branches,
+        } if first_await(src, NodeId::Expr(scrutinee)).is_none() => src
+            .branches(branches)
+            .iter()
+            .find_map(|branch| misplaced_await(src, branch.body)),
+        Expr::Block { .. } => misplaced_await(src, tail),
+        Expr::Loop(data) if loop_starts_clear(src, data) => misplaced_in_loop(src, tail),
+        _ => first_await(src, NodeId::Expr(tail)),
+    }
+}
+
+/// The first `await` of a loop's body that stands where no state can.
+fn misplaced_in_loop(src: &Ast, looped: ExprId) -> Option<ExprId> {
+    let Expr::Loop(data) = *src.expr(looped) else {
+        return None;
+    };
+    let body = src.loop_data(data)?.body;
+    misplaced_await(src, body)
+}
+
+/// The first `await` under a node, in the order of the source.
+fn first_await(src: &Ast, node: lus_syntax::ast::NodeId) -> Option<ExprId> {
+    let mut todo = vec![node];
+    while let Some(node) = todo.pop() {
+        if let lus_syntax::ast::NodeId::Expr(id) = node
+            && matches!(src.expr(id), Expr::Await(_))
+        {
+            return Some(id);
+        }
+        let mut kids: Vec<_> = src.children(node).collect();
+        kids.reverse();
+        todo.extend(kids);
+    }
+    None
+}
+
+/// How a statement holds an `await`.
+fn shape(src: &Ast, stmt: StmtId) -> Shape {
+    use lus_syntax::ast::NodeId;
+    let Some(first) = first_await(src, NodeId::Stmt(stmt)) else {
+        return Shape::Plain;
+    };
+    let exits_clear = |exits: Option<Range<Branch>>| {
+        exits.is_none_or(|exits| {
+            src.branches(exits)
+                .iter()
+                .all(|branch| first_await(src, NodeId::Expr(branch.body)).is_none())
+        })
+    };
+    match *src.stmt(stmt) {
+        Stmt::Let {
+            pat,
+            ty,
+            value,
+            exits,
+        } => match *src.expr(value) {
+            Expr::Await(request)
+                if first_await(src, NodeId::Expr(request)).is_none() && exits_clear(exits) =>
+            {
+                Shape::Await(value, Binding::Let(pat, ty, exits))
+            }
+            Expr::Match {
+                scrutinee,
+                branches,
+            } if exits.is_none() && first_await(src, NodeId::Expr(scrutinee)).is_none() => {
+                Shape::Match(Some((pat, ty)), scrutinee, branches)
+            }
+            Expr::Block { .. } if exits.is_none() => Shape::Block(Some((pat, ty)), value),
+            Expr::Loop(data) if exits.is_none() && loop_starts_clear(src, data) => {
+                Shape::Loop(Some((pat, ty)), value)
+            }
+            _ => Shape::Misplaced(first),
+        },
+        Stmt::Expr(value) => match *src.expr(value) {
+            Expr::Await(request) if first_await(src, NodeId::Expr(request)).is_none() => {
+                Shape::Await(value, Binding::Expr)
+            }
+            Expr::Match {
+                scrutinee,
+                branches,
+            } if first_await(src, NodeId::Expr(scrutinee)).is_none() => {
+                Shape::Match(None, scrutinee, branches)
+            }
+            Expr::Block { .. } => Shape::Block(None, value),
+            Expr::Loop(data) if loop_starts_clear(src, data) => Shape::Loop(None, value),
+            _ => Shape::Misplaced(first),
+        },
+        _ => Shape::Misplaced(first),
+    }
+}
+
+/// Whether the first values of a loop's states hold no `await`: only its
+/// body may stop.
+fn loop_starts_clear(src: &Ast, data: lus_syntax::ast::LoopId) -> bool {
+    let Some(data) = src.loop_data(data) else {
+        return false;
+    };
+    src.loop_states(data.states).iter().all(|state| {
+        state
+            .start
+            .is_none_or(|start| first_await(src, lus_syntax::ast::NodeId::Expr(start)).is_none())
+    })
+}
+
+impl Lowering<'_, '_, '_, '_> {
+    /// The number of an `await` of the program.
+    fn number(&self, node: ExprId) -> Elab<usize> {
+        self.numbers
+            .get(&node)
+            .copied()
+            .ok_or_else(|| never(self.ctx, node, "an `await` with no number"))
+    }
+
+    /// An `await` reached: its state planned when it is reached first, and
+    /// the stop written: the request bound, what the state holds of a race
+    /// held, the state written to the cell, and the request handed up.
+    fn suspend(&mut self, node: ExprId, cont: Cont, out: &mut Vec<StmtId>) -> Elab<ExprId> {
+        let at = self.number(node)?;
+        let Expr::Await(request) = *self.tree.src.expr(node) else {
+            return Err(never(self.ctx, node, "an `await` that is no `await`"));
+        };
+        let stop = match self.conts.get(&at) {
+            Some((_, stop, _)) => stop.clone(),
+            None => {
+                let stop = self.stop_of(at, node, &cont)?;
+                self.conts.insert(at, (cont, stop.clone(), node));
+                self.waiting.push(at);
+                stop
+            }
+        };
+        let span = self.tree.span;
+        self.tree.span = self.tree.src.expr_span(node);
+        if let Some(machine) = stop.child {
+            // `.Future(state = a#k, pending = p#k, same = e#k) = fut;
+            // .Pending = p#k; .Refl = e#k;`: the future taken apart, its
+            // arguments the ones its type names (`lang.md` 2.5).
+            let future = self
+                .tree
+                .copy_expr(request)
+                .map_err(|Misplaced(at)| misplaced(self.ctx, at))?;
+            let parts = ["state", "pending", "same"]
+                .iter()
+                .zip([format!("a#{at}"), format!("p#{at}"), format!("e#{at}")])
+                .map(|(field, name)| (self.tree.sym(field), self.tree.pat_named(&name)))
+                .collect::<Vec<_>>();
+            let pat = self.tree.pat_ctor("Future", &parts);
+            out.push(self.tree.let_stmt(pat, None, future, None));
+            let pending = self.tree.pat_ctor("Pending", &[]);
+            let held = self.tree.name(&format!("p#{at}"));
+            out.push(self.tree.let_stmt(pending, None, held, None));
+            out.push(self.refl(&format!("e#{at}")));
+            let cont = self
+                .conts
+                .get(&at)
+                .map(|(cont, _, _)| cont.clone())
+                .ok_or(ElabError::Core(CoreError::BadId))?;
+            let tail = self.step_child(at, machine, true, &cont, out)?;
+            self.tree.span = span;
+            return Ok(tail);
+        }
+        let value = self
+            .tree
+            .request_value(at, request, out)
+            .map_err(|Misplaced(at)| misplaced(self.ctx, at))?;
+        // What the request names of what the driver keeps: each held behind
+        // the function the driver's `hold` gives, with its equation in scope.
+        let mut held = Vec::new();
+        for (index, kept) in stop.kept.iter().enumerate() {
+            let get = self.tree.sym(&format!("f#{}", index + MACHINE_LIMIT / 2));
+            let reach = self.user_reach(&stop, at)?;
+            let leaf = self.tree.core(Core {
+                term: kept.leaf,
+                depth: kept.leaf_depth,
+                reach,
+            });
+            let hold = self.tree.name(HOLD);
+            let rest = self.tree.name_of(kept.user);
+            let args = [self.tree.arg(None, leaf), self.tree.arg(Some("rest"), rest)];
+            let call = self.tree.call(hold, &args);
+            let get_pat = self.tree.pat_name(get);
+            let same = self.tree.sym(&format!(
+                "f#{}",
+                index + MACHINE_LIMIT / 2 + MACHINE_LIMIT / 8
+            ));
+            let same = self.tree.pat_name(same);
+            let pat = self.tree.pat_tuple(&[(None, get_pat), (None, same)]);
+            out.push(self.tree.let_stmt(pat, None, call, None));
+            held.push((kept.field, get));
+        }
+        let after = self.write_state(at, &stop, &held, out)?;
+        let arg = self.tree.arg(Some("want"), value);
+        let wait = self.tree.ctor("Wait");
+        let next = self.tree.call(wait, &[arg]);
+        let tail = self.ok_step(next, after);
+        self.tree.span = span;
+        Ok(tail)
+    }
+
+    /// The state a stop leaves, written to the cell, and the same state
+    /// again as the state after. A fact the state keeps with no name is a
+    /// hole decided where it stands (`lang.md` 3.1, "When"), bound once, so
+    /// the cell and the state after hold the same proof.
+    ///
+    /// ```text
+    /// h#i: <the fact> = _;
+    /// mut at#.state = .State(...);
+    /// ```
+    fn write_state(
+        &mut self,
+        at: usize,
+        stop: &Stop,
+        held: &[(Symbol, Symbol)],
+        out: &mut Vec<StmtId>,
+    ) -> Elab<ExprId> {
+        let reach = self.user_reach(stop, at)?;
+        for (index, field) in stop.fields.iter().enumerate() {
+            if field.how != How::Fact || field.user.is_some() {
+                continue;
+            }
+            let ty = self.core_of(field.ty, field.level, reach.clone());
+            let hole = self.tree.expr(Expr::Hole);
+            let pat = self.tree.pat_named(&format!("h#{index}"));
+            out.push(self.tree.let_stmt(pat, Some(ty), hole, None));
+        }
+        let state = self.state_value(at, stop, held)?;
+        let at_cell = self.tree.name("at#");
+        let target = self.tree.field(at_cell, "state");
+        // A state that keeps a token or a value used once is bound once: the
+        // write takes what it holds, and the state after names the same
+        // value, not one made again of what is gone. So is one that keeps a
+        // local with an address: a read of it uses the access of its cell.
+        let linear = stop.fields.iter().any(|field| {
+            matches!(field.how, How::Kept(Held::Once | Held::Token))
+                || stop.seen.places.contains(&field.level)
+        });
+        if linear {
+            let ty = match self.names {
+                Some(names) => Some(self.state_of_later(&names)),
+                None => None,
+            };
+            let pat = self.tree.pat_named(WRITTEN);
+            out.push(self.tree.let_stmt(pat, ty, state, None));
+            let value = self.tree.name(WRITTEN);
+            out.push(self.tree.write(target, value));
+            return Ok(self.tree.name(WRITTEN));
+        }
+        out.push(self.tree.write(target, state));
+        self.state_value(at, stop, held)
+    }
+
+    /// `.State(frame = .Await_k(fields), held = what is held)`, as the stop
+    /// writes it: each field the program names by its name, a value behind a
+    /// function as that function, a fact with no name by the hole
+    /// [`Lowering::write_state`] binds, and the rest found or inferred.
+    fn state_value(&mut self, at: usize, stop: &Stop, held: &[(Symbol, Symbol)]) -> Elab<ExprId> {
+        let mut first = Vec::new();
+        let mut erased = Vec::new();
+        for (index, field) in stop.fields.iter().enumerate() {
+            let Some(user) = field.user else {
+                if field.how == How::Fact {
+                    let value = self.tree.name(&format!("h#{index}"));
+                    erased.push(Arg {
+                        name: Some(Ident::new(field.field, self.tree.span)),
+                        value,
+                    });
+                }
+                continue;
+            };
+            let field_name = Some(Ident::new(field.field, self.tree.span));
+            match field.how {
+                // A token is found, as an erased field is implicit: both come
+                // after the named ones, in the order of the type (`lang.md`
+                // 2.3).
+                How::Kept(Held::Token) => {
+                    let value = self.tree.name_of(user);
+                    erased.push(Arg {
+                        name: field_name,
+                        value,
+                    });
+                }
+                How::Kept(_) => {
+                    let value = self.tree.name_of(user);
+                    first.push(Arg {
+                        name: field_name,
+                        value,
+                    });
+                }
+                How::Erased | How::Fact => {
+                    let value = self.tree.name_of(user);
+                    erased.push(Arg {
+                        name: field_name,
+                        value,
+                    });
+                }
+                How::Thunk => {
+                    let body = self.tree.name_of(user);
+                    let body = self.tree.block(&[], Some(body));
+                    let u = self.tree.pat_named("u");
+                    let thunk = self.tree.lambda(&[(None, u)], body);
+                    erased.push(Arg {
+                        name: field_name,
+                        value: thunk,
+                    });
+                }
+            }
+        }
+        for eq in &stop.eqs {
+            let value = self.tree.ctor("Refl");
+            erased.push(Arg {
+                name: Some(Ident::new(eq.field, self.tree.span)),
+                value,
+            });
+        }
+        first.extend(erased);
+        if stop.child.is_some() {
+            let value = self.tree.name(&format!("a#{at}"));
+            first.push(self.tree.arg(Some(&format!("fa#{at}")), value));
+            let value = self.tree.name(&format!("after#{at}"));
+            first.push(self.tree.arg(Some(&format!("fs#{at}")), value));
+        }
+        let ctor = self.tree.ctor(&format!("Await{}", at + 1));
+        let frame = if first.is_empty() {
+            ctor
+        } else {
+            self.tree.call(ctor, &first)
+        };
+        // What is held of a race, by the functions `hold` gave, and each
+        // parameter kept equal to the argument it is.
+        let mut entries: Vec<Arg> = held
+            .iter()
+            .map(|(field, get)| {
+                let value = self.tree.name_of(*get);
+                Arg {
+                    name: Some(Ident::new(*field, self.tree.span)),
+                    value,
+                }
+            })
+            .collect();
+        if self.params_kept(stop) {
+            let value = self.tree.ctor("Refl");
+            entries.push(self.tree.arg(Some(&format!("f#{EQS}")), value));
+        }
+
+        let held_value = if entries.is_empty() {
+            self.tree.ctor("Unit")
+        } else {
+            self.tree.held_tuple(&entries)
+        };
+        let args = [
+            self.tree.arg(Some("frame"), frame),
+            self.tree.arg(Some("held"), held_value),
+        ];
+        let state = self.tree.ctor("State");
+        Ok(self.tree.call(state, &args))
+    }
+
+    /// How the locals of the plain function are reached where the step
+    /// stops: by the names the program wrote, as the code before the stop
+    /// binds them in the step too.
+    fn user_reach(&self, stop: &Stop, at: usize) -> Elab<Rc<BTreeMap<u32, Reach>>> {
+        let mut reach = BTreeMap::new();
+        for (level, local) in &stop.seen.locals {
+            if let Some(value) = local.value {
+                reach.insert(*level, Reach::Value(value));
+            } else if let Some(sym) = local.sym
+                && visible(&stop.seen, *level, sym)
+            {
+                reach.insert(*level, Reach::Name(sym));
+            }
+        }
+        let _ = at;
+        Ok(Rc::new(reach))
+    }
+
+    /// The branch of the step that resumes after an `await`: the fields of
+    /// its state bound, the equations of the definitions it keeps taken
+    /// apart, and the turn it resumes. Where the `await` stands in loops,
+    /// each is written at the top of the branch around the turn (see
+    /// [`Lowering::resumed_in_loop`]), and a name the outermost one binds is
+    /// read by the field that keeps it, so that no name is bound twice.
+    fn resume(&mut self, at: usize) -> Elab<(PatId, ExprId)> {
+        let Some((cont, stop, node)) = self.conts.get(&at).cloned() else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let span = self.tree.span;
+        self.tree.span = self.tree.src.expr_span(node);
+        let loops: Vec<usize> = cont
+            .rest
+            .iter()
+            .enumerate()
+            .filter(|(_, frame)| frame.looped.is_some())
+            .map(|(place, _)| place)
+            .collect();
+        let renamed = match loops.last().and_then(|outer| cont.rest.get(*outer)) {
+            Some(Frame {
+                looped: Some((looped, _)),
+                ..
+            }) => bound_in(self.tree.src, *looped),
+            _ => BTreeSet::new(),
+        };
+        let mut binders = BTreeMap::new();
+        let mut fields = Vec::new();
+        for field in &stop.fields {
+            if !matches!(field.how, How::Kept(_) | How::Erased | How::Fact) {
+                continue;
+            }
+            let name = match field.user {
+                Some(user) if !renamed.contains(&user) => user,
+                _ => field.field,
+            };
+            binders.insert(field.level, name);
+            fields.push((field.field, self.tree.pat_name(name)));
+        }
+        for eq in &stop.eqs {
+            fields.push((eq.field, self.tree.pat_name(eq.field)));
+        }
+        if stop.child.is_some() {
+            let field = self.tree.sym(&format!("fa#{at}"));
+            let args = self.tree.sym(&format!("a#{at}"));
+            fields.push((field, self.tree.pat_name(args)));
+            let field = self.tree.sym(&format!("fs#{at}"));
+            let state = self.tree.sym(&format!("s#{at}"));
+            fields.push((field, self.tree.pat_name(state)));
+        }
+        let pat =
+            self.tree
+                .pat_ctor_with(&format!("Await{}", at + 1), &fields, &erased_fields(&stop));
+        let mut out = Vec::new();
+        self.opened(&mut out);
+        // Each kept local bound to a value is that value again.
+        for eq in &stop.eqs {
+            let name = self.text(eq.field).to_string();
+            out.push(self.refl(&name));
+        }
+        let tail = match loops.len() {
+            0 => self.resumed_turn(at, &stop, &cont, &mut out)?,
+            count => {
+                let labels = self.resumed_labels(&cont, &loops)?;
+                let mut resumed = Resumed {
+                    stop: &stop,
+                    cont: &cont,
+                    loops: &loops,
+                    labels: &labels,
+                    renamed: &renamed,
+                    binders,
+                    got: self.tree.sym("got#"),
+                    next: 0,
+                };
+                self.resumed_in_loop(at, &mut resumed, count - 1)?
+            }
+        };
+        let body = self.tree.block(&out, Some(tail));
+        self.tree.span = span;
+        Ok((pat, body))
+    }
+
+    /// The turn a stop resumes, from the wake on: the reply checked against
+    /// the request and bound as the program binds it, or the child stepped
+    /// in its slot, and what runs after.
+    fn resumed_turn(
+        &mut self,
+        at: usize,
+        stop: &Stop,
+        cont: &Cont,
+        out: &mut Vec<StmtId>,
+    ) -> Elab<ExprId> {
+        if let Some(machine) = stop.child {
+            if self.params_kept(stop) {
+                out.push(self.held_refl(&format!("f#{EQS}")));
+            }
+            return self.step_child(at, machine, false, cont, out);
+        }
+        // `.Replied(reply = reply#, same = asked#) = got# else { .Start(none = none#) { match none# { } } };`
+        let reply_name = format!("reply#{at}");
+        let reply = self.tree.pat_named(&reply_name);
+        let asked = self.tree.pat_named("asked#");
+        let reply_sym = self.tree.sym("reply");
+        let same_sym = self.tree.sym("same");
+        let replied = self
+            .tree
+            .pat_ctor("Replied", &[(reply_sym, reply), (same_sym, asked)]);
+        let none = self.tree.pat_named("none#");
+        let none_sym = self.tree.sym("none");
+        let start = self.tree.pat_ctor("Start", &[(none_sym, none)]);
+        let refuted = self.refuted("none#");
+        let exits = self.tree.out.add_branches(&[Branch {
+            pat: start,
+            body: refuted,
+        }]);
+        let got = self.got_name();
+        out.push(self.tree.let_stmt(replied, None, got, Some(exits)));
+        out.push(self.refl("asked#"));
+        if self.params_kept(stop) {
+            out.push(self.held_refl(&format!("f#{EQS}")));
+        }
+        let reply = self.tree.name(&reply_name);
+        self.go_on(cont, reply, out)
+    }
+
+    /// The wake, by the name it is read by where the turn resumes.
+    fn got_name(&mut self) -> ExprId {
+        match self.got {
+            Some(got) => self.tree.name_of(got),
+            None => self.tree.name("got#"),
+        }
+    }
+
+    /// The label of each loop around a resumed `await`, innermost first: the
+    /// program's, or `loop#d` at the depth `d` of the loops around it.
+    fn resumed_labels(&mut self, cont: &Cont, loops: &[usize]) -> Elab<Vec<Ident>> {
+        let mut labels = Vec::with_capacity(loops.len());
+        for (place, at) in loops.iter().enumerate() {
+            let Some(Frame {
+                looped: Some((looped, _)),
+                ..
+            }) = cont.rest.get(*at)
+            else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            let label = match *self.tree.src.expr(*looped) {
+                Expr::Loop(id) => self.tree.src.loop_data(id).and_then(|data| data.label),
+                _ => None,
+            };
+            let depth = loops.len() - 1 - place;
+            labels.push(label.unwrap_or_else(|| self.tree.ident(&format!("loop#{depth}"))));
+        }
+        Ok(labels)
+    }
+
+    /// The loop numbered `level` around a resumed `await` (`0` the
+    /// innermost), written at the top of the branch that resumes, with the
+    /// turn it resumes as its first (`lang.md` 2.14). Its states start from
+    /// the fields that keep them, beside the cell and the slot, and one more,
+    /// `from#`, holds for the first turn alone the equation of each state to
+    /// the field it starts from and what that turn uses once: the wake, and
+    /// what the state keeps used once that no loop outside takes as a state.
+    /// A loop's states hold nothing of the turns before, so the equations
+    /// carry what the state keeps of the facts to the states, and the turn
+    /// owes the loop's measure as any turn does. Every `self` gives
+    /// `from# = .None`.
+    ///
+    /// ```text
+    /// loop#0 (left: u64 = f#0, cell#: ..., slot#: ...,
+    ///     from#: Option((e#0: Eq(left, f#0), got: Wake(...))) = .Some(value = (e#0 = .Refl, got = got#))) {
+    ///     match from# {
+    ///         .Some(value = (e#0 = t#0, got = t#1)) { .Refl = t#0; <the turn, or the loop inside> }
+    ///         .None { <the body> }
+    ///     }
+    /// }
+    /// ```
+    fn resumed_in_loop(&mut self, at: usize, resumed: &mut Resumed, level: usize) -> Elab<ExprId> {
+        let Some(place) = resumed.loops.get(level).copied() else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let Some(Frame {
+            looped: Some((looped, _)),
+            ..
+        }) = resumed.cont.rest.get(place)
+        else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let looped = *looped;
+        let Expr::Loop(id) = *self.tree.src.expr(looped) else {
+            return Err(never(self.ctx, looped, "a loop that is no loop"));
+        };
+        let Some(data) = self.tree.src.loop_data(id).copied() else {
+            return Err(never(self.ctx, looped, "a loop with no data"));
+        };
+        let label = resumed.labels.get(level).copied().ok_or(CoreError::BadId)?;
+        // The states of this loop and of every loop outside it, which take
+        // what they start from as they start.
+        let mut taken = BTreeSet::new();
+        for outer in resumed.loops.get(level..).unwrap_or_default() {
+            if let Some(Frame {
+                looped: Some((around, _)),
+                ..
+            }) = resumed.cont.rest.get(*outer)
+                && let Expr::Loop(around) = *self.tree.src.expr(*around)
+                && let Some(around) = self.tree.src.loop_data(around)
+            {
+                for state in self.tree.src.loop_states(around.states) {
+                    taken.insert(state.name.sym);
+                }
+            }
+        }
+        let states: Vec<LoopState> = self.tree.src.loop_states(data.states).to_vec();
+        // A state named as what the driver gives a step starts from what it
+        // gives, and the trace the `Host` of such a state is at starts again
+        // with the step, as the source starts it: a state its type names
+        // starts from its first value (`lang.md` 2.14, 4.2).
+        let is_given = |tree: &Gen, sym: Symbol| GIVEN.contains(&tree.interner.get(sym));
+        let mut restarts = BTreeSet::new();
+        for state in &states {
+            if let Some(ty) = state.ty
+                && is_given(&self.tree, state.name.sym)
+            {
+                let mut walk = Free {
+                    src: self.tree.src,
+                    bound: Vec::new(),
+                    out: BTreeSet::new(),
+                };
+                walk.expr(ty);
+                restarts.extend(walk.out);
+            }
+        }
+        let mut copied = Vec::with_capacity(states.len() + 4);
+        let mut equations: Vec<(Symbol, ExprId, ExprId)> = Vec::new();
+        for state in &states {
+            let given = is_given(&self.tree, state.name.sym);
+            if given || restarts.contains(&state.name.sym) {
+                let start = match (given, state.start) {
+                    (true, _) => self.tree.name_of(state.name.sym),
+                    (false, Some(start)) => self.copy_expr(start)?,
+                    (false, None) => {
+                        return Err(never(
+                            self.ctx,
+                            looped,
+                            "a trace of a loop around an `await` with no first value",
+                        ));
+                    }
+                };
+                copied.push(LoopState {
+                    name: state.name,
+                    ty: match state.ty {
+                        Some(ty) => Some(self.copy_expr(ty)?),
+                        None => None,
+                    },
+                    start: Some(start),
+                });
+                continue;
+            }
+            let Some(field) = resumed
+                .stop
+                .fields
+                .iter()
+                .find(|field| field.user == Some(state.name.sym))
+            else {
+                return Err(never(
+                    self.ctx,
+                    looped,
+                    "a state of a loop around an `await` that the state of the task does not keep",
+                ));
+            };
+            let from = resumed
+                .binders
+                .get(&field.level)
+                .copied()
+                .ok_or(CoreError::BadId)?;
+            copied.push(LoopState {
+                name: state.name,
+                ty: match state.ty {
+                    Some(ty) => Some(self.copy_expr(ty)?),
+                    None => None,
+                },
+                start: Some(self.tree.name_of(from)),
+            });
+            resumed.binders.insert(field.level, state.name.sym);
+            // A value the program holds many times, or erased, is equal to
+            // what it starts from; a token or a value used once has no
+            // equation.
+            if matches!(field.how, How::Kept(Held::Many) | How::Erased) {
+                let label = self.tree.sym(&format!("e#{}", equations.len()));
+                let head = self.tree.name("Eq");
+                let state_name = self.tree.name_of(state.name.sym);
+                let from_name = self.tree.name_of(from);
+                let list = [
+                    self.tree.arg(None, state_name),
+                    self.tree.arg(None, from_name),
+                ];
+                let ty = self.tree.call(head, &list);
+                let refl = self.tree.ctor("Refl");
+                equations.push((label, ty, refl));
+            }
+        }
+        // What the first turn uses once, handed on from loop to loop, then
+        // the equations, which are erased and come after it.
+        let got_label = self.tree.sym("got");
+        let wake = self.wake_type();
+        let got_value = self.tree.name_of(resumed.got);
+        let mut entries = vec![(got_label, wake, got_value)];
+        let mut once = Vec::new();
+        for field in &resumed.stop.fields {
+            if !matches!(field.how, How::Kept(Held::Once | Held::Token)) {
+                continue;
+            }
+            if field.user.is_some_and(|user| taken.contains(&user)) {
+                continue;
+            }
+            let reach = self.reach_by(resumed.stop, &resumed.binders);
+            let ty = self.core_of(field.ty, field.level, reach);
+            let from = resumed
+                .binders
+                .get(&field.level)
+                .copied()
+                .ok_or(CoreError::BadId)?;
+            let value = self.tree.name_of(from);
+            entries.push((field.field, ty, value));
+            once.push(field.level);
+        }
+        let eqs = equations.len();
+        entries.extend(equations);
+        // `from#: Option((...)) = .Some(value = (...))`.
+        let binders: Vec<Binder> = entries
+            .iter()
+            .map(|(label, ty, _)| self.tree.binder_of(*label, *ty))
+            .collect();
+        let payload = self.tree.tuple_type(&binders);
+        let option = self.tree.name("Option");
+        let arg = self.tree.arg(None, payload);
+        let ty = self.tree.call(option, &[arg]);
+        let values: Vec<Arg> = entries
+            .iter()
+            .map(|(label, _, value)| Arg {
+                name: Some(Ident::new(*label, self.tree.span)),
+                value: *value,
+            })
+            .collect();
+        let tuple = self.tree.tuple(&values);
+        let some = self.tree.ctor("Some");
+        let arg = self.tree.arg(Some("value"), tuple);
+        let start = self.tree.call(some, &[arg]);
+        copied.extend(self.written_states());
+        copied.push(LoopState {
+            name: self.tree.ident(FROM),
+            ty: Some(ty),
+            start: Some(start),
+        });
+        // `.Some(value = (label = t#i, ...)) { .Refl = t#i; ... }`.
+        let mut pats = Vec::with_capacity(entries.len());
+        let mut names = Vec::with_capacity(entries.len());
+        for (label, _, _) in &entries {
+            if resumed.next >= MACHINE_LIMIT {
+                return Err(never(
+                    self.ctx,
+                    looped,
+                    "a resumed turn that hands on more than 256 values through its loops",
+                ));
+            }
+            let name = self.tree.sym(&format!("t#{}", resumed.next));
+            resumed.next += 1;
+            pats.push((Some(*label), self.tree.pat_name(name)));
+            names.push(name);
+        }
+        let tuple = self.tree.pat_tuple(&pats);
+        let value_sym = self.tree.sym("value");
+        let some = self.tree.pat_ctor("Some", &[(value_sym, tuple)]);
+        let mut first = Vec::new();
+        for name in names.iter().skip(names.len() - eqs) {
+            let text = self.text(*name).to_string();
+            first.push(self.refl(&text));
+        }
+        resumed.got = names.first().copied().ok_or(CoreError::BadId)?;
+        for (level, name) in once.iter().zip(names.iter().skip(1)) {
+            resumed.binders.insert(*level, *name);
+        }
+        let inner = match level {
+            0 => {
+                // The names the program reads that a turn of the loop binds,
+                // by the binders that hold them here.
+                for field in &resumed.stop.fields {
+                    let Some(user) = field.user else {
+                        continue;
+                    };
+                    if !resumed.renamed.contains(&user) || taken.contains(&user) {
+                        continue;
+                    }
+                    if !matches!(field.how, How::Kept(_) | How::Erased | How::Fact) {
+                        continue;
+                    }
+                    let from = resumed
+                        .binders
+                        .get(&field.level)
+                        .copied()
+                        .ok_or(CoreError::BadId)?;
+                    let pat = self.tree.pat_name(user);
+                    let value = self.tree.name_of(from);
+                    first.push(self.tree.let_stmt(pat, None, value, None));
+                }
+                let rest: Vec<Frame> = resumed
+                    .cont
+                    .rest
+                    .iter()
+                    .enumerate()
+                    .map(|(at, frame)| Frame {
+                        looped: frame.looped.map(|(looped, _)| {
+                            let place =
+                                resumed.loops.iter().position(|one| *one == at).unwrap_or(0);
+                            let label = resumed.labels.get(place).copied().unwrap_or(label);
+                            let within = match place {
+                                0 => Within::Inside(label, true),
+                                _ => Within::Around(label, true),
+                            };
+                            (looped, within)
+                        }),
+                        ..frame.clone()
+                    })
+                    .collect();
+                let cont = Cont {
+                    rest: Rc::new(rest),
+                    ..resumed.cont.clone()
+                };
+                let was = self.got.replace(resumed.got);
+                let made = self.resumed_turn(at, resumed.stop, &cont, &mut first);
+                self.got = was;
+                made?
+            }
+            _ => self.resumed_in_loop(at, resumed, level - 1)?,
+        };
+        let some_body = self.tree.block(&first, Some(inner));
+        // The other turns run the body, as a loop written where the code first
+        // runs into it does.
+        let mut frames = vec![Frame {
+            bind: None,
+            stmts: Vec::new(),
+            tail: None,
+            looped: Some((looped, Within::Inside(label, true))),
+        }];
+        for (at, frame) in resumed.cont.rest.iter().enumerate().skip(place + 1) {
+            let looped = frame.looped.map(|(looped, _)| {
+                let outer = resumed.loops.iter().position(|one| *one == at).unwrap_or(0);
+                let label = resumed.labels.get(outer).copied().unwrap_or(label);
+                (looped, Within::Around(label, true))
+            });
+            frames.push(Frame {
+                looped,
+                ..frame.clone()
+            });
+        }
+        let (stmts, tail) = block_parts(self.tree.src, data.body);
+        let mut body = Vec::new();
+        let value = self.lower(&stmts, tail.map(Val::Source), &Rc::new(frames), &mut body)?;
+        let none_body = self.tree.block(&body, Some(value));
+        let none = self.tree.pat_ctor("None", &[]);
+        let from = self.tree.name(FROM);
+        let dispatch = self
+            .tree
+            .matching(from, &[(some, some_body), (none, none_body)]);
+        let body = self.tree.block(&[], Some(dispatch));
+        let states = self.tree.out.add_loop_states(&copied);
+        let made = self.tree.out.add_loop(LoopData {
+            label: Some(label),
+            states,
+            body,
+            ..data
+        });
+        Ok(self.tree.expr(Expr::Loop(made)))
+    }
+
+    /// The type of the wake where a stop resumes, `std.driver.Wake(...)` of
+    /// what the state read asks.
+    fn wake_type(&mut self) -> ExprId {
+        let state = match self.futures.is_empty() {
+            true => "state",
+            false => "whole#",
+        };
+        let Some(names) = self.names else {
+            let wake = self.tree.path(&["std", "driver", "Wake"]);
+            return wake;
+        };
+        let asks = self.tree.name_of(names.asks);
+        let state = self.tree.name(state);
+        let later = self.tree.name(LATER);
+        let args = self.tree.name("args#");
+        let list = [
+            self.tree.arg(None, state),
+            self.tree.arg(Some(LATER), later),
+            self.tree.arg(Some("args#"), args),
+        ];
+        let asked = self.tree.call(asks, &list);
+        let wake = self.tree.path(&["std", "driver", "Wake"]);
+        let arg = self.tree.arg(None, asked);
+        self.tree.call(wake, &[arg])
+    }
+
+    /// How the locals of the plain function are reached where a resumed turn
+    /// stands: each kept one by the binder that holds it there, each bound
+    /// to a value by its value.
+    fn reach_by(&self, stop: &Stop, binders: &BTreeMap<u32, Symbol>) -> Rc<BTreeMap<u32, Reach>> {
+        let mut reach = BTreeMap::new();
+        for (level, local) in &stop.seen.locals {
+            if let Some(value) = local.value {
+                reach.insert(*level, Reach::Value(value));
+            }
+        }
+        for (level, name) in binders {
+            reach.insert(*level, Reach::Name(*name));
+        }
+        if let Some(later) = self.later {
+            reach.insert(later, Reach::Name(self.tree.sym(LATER)));
+        }
+        Rc::new(reach)
+    }
+
+    /// The state read, opened at the top of each branch of the step. With no
+    /// slot, `.Refl = read#;`: the state read is the state of the cell. With
+    /// slots, the state read is matched with fields bound after `state`, which
+    /// cannot stand for it, so what woke the task and what it holds of its
+    /// slots are taken at the state read through the equation of the read
+    /// (`lang.md` 3.4):
+    ///
+    /// ```text
+    /// is#: Eq(whole#, state) = init_same(read#);
+    /// kids#: name#Kids(at#.children.ref, whole#, Later# = Later#, args# = args#) = kids0#;
+    /// got#: Wake(name#Asks(whole#, ...)) = cast(value = got0#, Family = ..., eq = sym(is#));
+    /// ```
+    fn opened(&mut self, out: &mut Vec<StmtId>) {
+        let Some(names) = self.names.filter(|_| !self.futures.is_empty()) else {
+            out.push(self.refl("read#"));
+            return;
+        };
+        let eq = self.tree.name("Eq");
+        let whole = self.tree.name("whole#");
+        let state = self.tree.name("state");
+        let list = [self.tree.arg(None, whole), self.tree.arg(None, state)];
+        let ty = self.tree.call(eq, &list);
+        let init_same = self.tree.name("init_same");
+        let read = self.tree.name("read#");
+        let arg = self.tree.arg(None, read);
+        let value = self.tree.call(init_same, &[arg]);
+        let pat = self.tree.pat_named("is#");
+        out.push(self.tree.let_stmt(pat, Some(ty), value, None));
+        // What it holds of its slots.
+        let head = self.tree.name_of(names.kids);
+        let at = self.tree.name("at#");
+        let children = self.tree.field(at, "children");
+        let address = self.tree.expr(Expr::AddressOf(children));
+        let whole = self.tree.name("whole#");
+        let later = self.tree.name(LATER);
+        let args = self.tree.name("args#");
+        let list = [
+            self.tree.arg(None, address),
+            self.tree.arg(None, whole),
+            self.tree.arg(Some(LATER), later),
+            self.tree.arg(Some("args#"), args),
+        ];
+        let ty = self.tree.call(head, &list);
+        let kids = self.tree.name("kids0#");
+        let pat = self.tree.pat_named("kids#");
+        out.push(self.tree.let_stmt(pat, Some(ty), kids, None));
+        // What woke it.
+        let woke = |this: &mut Self, state: &str| -> ExprId {
+            let asks = this.tree.name_of(names.asks);
+            let state = this.tree.name(state);
+            let later = this.tree.name(LATER);
+            let args = this.tree.name("args#");
+            let list = [
+                this.tree.arg(None, state),
+                this.tree.arg(Some(LATER), later),
+                this.tree.arg(Some("args#"), args),
+            ];
+            let asked = this.tree.call(asks, &list);
+            let wake = this.tree.path(&["std", "driver", "Wake"]);
+            let arg = this.tree.arg(None, asked);
+            this.tree.call(wake, &[arg])
+        };
+        let ty = woke(self, "whole#");
+        let family = {
+            let state_ty = self.state_of_later(&names);
+            let x = self.tree.binder("x", state_ty);
+            let body = woke(self, "x");
+            let body = self.tree.block(&[], Some(body));
+            let sort = self.tree.expr(Expr::Type);
+            self.tree.function(&[x], Some(sort), Some(body))
+        };
+        let cast = self.tree.name("cast");
+        let got = self.tree.name("got0#");
+        let sym = self.tree.name("sym");
+        let is = self.tree.name("is#");
+        let arg = self.tree.arg(None, is);
+        let flipped = self.tree.call(sym, &[arg]);
+        let list = [
+            self.tree.arg(Some("value"), got),
+            self.tree.arg(Some("Family"), family),
+            self.tree.arg(Some("eq"), flipped),
+        ];
+        let value = self.tree.call(cast, &list);
+        let pat = self.tree.pat_named("got#");
+        out.push(self.tree.let_stmt(pat, Some(ty), value, None));
+    }
+
+    /// The child of the `await` numbered `at` stepped in its slot, and what
+    /// follows (`lang.md` 2.5): where the code first runs into the `await`
+    /// (`starts`), the empty slot is taken at the child's first state and the
+    /// child's state and bell are written; at the resumption, the slot is
+    /// held at that type already. The step is `std.driver.step_machine`, with
+    /// what woke the task. Where the child waits, the task waits on the same
+    /// request, its state keeping the child's; where the child ends, its
+    /// result is the value of the `await`, and the code after runs.
+    fn step_child(
+        &mut self,
+        at: usize,
+        machine: (TermId, u32),
+        starts: bool,
+        cont: &Cont,
+        out: &mut Vec<StmtId>,
+    ) -> Elab<ExprId> {
+        let reach = Rc::new(BTreeMap::new());
+        let child = format!("child#{at}");
+        let args = format!("a#{at}");
+        // `child#k: Ref(std.driver.Slot(F, Later#, a#k, first)) = at#.children.c#k.ref;`
+        let slot_ty = {
+            let f = self.core_of(machine.0, machine.1, reach.clone());
+            let former = self.tree.path(&["std", "driver", "Slot"]);
+            let later = self.tree.name(LATER);
+            let args = self.tree.name(&args);
+            let first = self.child_first(machine, &reach, at);
+            let list = [
+                self.tree.arg(None, f),
+                self.tree.arg(None, later),
+                self.tree.arg(None, args),
+                self.tree.arg(None, first),
+            ];
+            let slot = self.tree.call(former, &list);
+            let reference = self.tree.path(&["std", "memory", "Ref"]);
+            let arg = self.tree.arg(None, slot);
+            self.tree.call(reference, &[arg])
+        };
+        let address = {
+            let at_name = self.tree.name("at#");
+            let children = self.tree.field(at_name, "children");
+            let slot = self.tree.field(children, &format!("c#{at}"));
+            self.tree.expr(Expr::AddressOf(slot))
+        };
+        let pat = self.tree.pat_named(&child);
+        out.push(self.tree.let_stmt(pat, Some(slot_ty), address, None));
+        let cell = |this: &mut Self, field: &str| -> ExprId {
+            let child = this.tree.name(&child);
+            let cell = this.tree.field(child, "cell");
+            this.tree.field(cell, field)
+        };
+        if starts {
+            // `mut child#k.cell.state = std.driver.start_machine(F, Later#, a#k);`
+            let start = self.tree.path(&["std", "driver", "start_machine"]);
+            let f = self.core_of(machine.0, machine.1, reach.clone());
+            let later = self.tree.name(LATER);
+            let args_value = self.tree.name(&args);
+            let list = [
+                self.tree.arg(Some("args"), args_value),
+                self.tree.arg(Some("F"), f),
+                self.tree.arg(Some("Later"), later),
+            ];
+            let first = self.tree.call(start, &list);
+            // `(state = first#k, same = fe#k) = ...; .Refl = fe#k;`
+            let state_sym = self.tree.sym("state");
+            let same_sym = self.tree.sym("same");
+            let fields = [
+                (Some(state_sym), self.tree.pat_named(&format!("first#{at}"))),
+                (Some(same_sym), self.tree.pat_named(&format!("fe#{at}"))),
+            ];
+            let pat = self.tree.pat_tuple(&fields);
+            out.push(self.tree.let_stmt(pat, None, first, None));
+            out.push(self.refl(&format!("fe#{at}")));
+            let first = self.tree.name(&format!("first#{at}"));
+            let target = cell(self, "state");
+            out.push(self.tree.write(target, first));
+            let bell = self.tree.ctor("Bell");
+            let count = self.number_zero();
+            let waiter = self.number_zero();
+            let list = [
+                self.tree.arg(Some("count"), count),
+                self.tree.arg(Some("waiter"), waiter),
+            ];
+            let rung = self.tree.call(bell, &list);
+            let target = cell(self, "ended");
+            out.push(self.tree.write(target, rung));
+        }
+        // `.Ok(value = (next = n#k, after = after#k, cell = back#k)) = std.driver.step_machine(...) else { .Error(reason) { .Error(reason) } };`
+        let step = {
+            let step = self.tree.path(&["std", "driver", "step_machine"]);
+            let child_cell = {
+                let child = self.tree.name(&child);
+                let cell = self.tree.field(child, "cell");
+                self.tree.expr(Expr::AddressOf(cell))
+            };
+            let got = match starts {
+                true => {
+                    let refl = self.tree.ctor("Refl");
+                    let arg = self.tree.arg(Some("none"), refl);
+                    let start = self.tree.ctor("Start");
+                    self.tree.call(start, &[arg])
+                }
+                false => self.got_name(),
+            };
+            let f = self.core_of(machine.0, machine.1, reach.clone());
+            let block = self.tree.name(BLOCK);
+            let hold = self.tree.name(HOLD);
+            let args_value = self.tree.name(&args);
+            let first = self.child_first(machine, &reach, at);
+            let state = match starts {
+                true => self.child_first(machine, &reach, at),
+                false => self.tree.name(&format!("s#{at}")),
+            };
+            let list = [
+                self.tree.arg(Some("at"), child_cell),
+                self.tree.arg(Some("got"), got),
+                self.tree.arg(Some("F"), f),
+                self.tree.arg(Some("Block"), block),
+                self.tree.arg(Some("hold"), hold),
+                self.tree.arg(Some("args"), args_value),
+                self.tree.arg(Some("first"), first),
+                self.tree.arg(Some("state"), state),
+            ];
+            self.tree.call(step, &list)
+        };
+        let next_sym = self.tree.sym("next");
+        let after_sym = self.tree.sym("after");
+        let cell_sym = self.tree.sym("cell");
+        let fields = [
+            (Some(next_sym), self.tree.pat_named(&format!("n#{at}"))),
+            (Some(after_sym), self.tree.pat_named(&format!("after#{at}"))),
+            (Some(cell_sym), self.tree.pat_named(&format!("back#{at}"))),
+        ];
+        let tuple = self.tree.pat_tuple(&fields);
+        let value_sym = self.tree.sym("value");
+        let ok = self.tree.pat_ctor("Ok", &[(value_sym, tuple)]);
+        let reason = self.tree.pat_named("reason");
+        let reason_sym = self.tree.sym("reason");
+        let error = self.tree.pat_ctor("Error", &[(reason_sym, reason)]);
+        let gone = {
+            let reason = self.tree.name("reason");
+            let arg = self.tree.arg(None, reason);
+            let error = self.tree.ctor("Error");
+            let error = self.tree.call(error, &[arg]);
+            self.tree.block(&[], Some(error))
+        };
+        let exits = self.tree.out.add_branches(&[Branch {
+            pat: error,
+            body: gone,
+        }]);
+        out.push(self.tree.let_stmt(ok, None, step, Some(exits)));
+        // The child waits: the task waits on the same request.
+        let wait = {
+            let mut inner = Vec::new();
+            let slot_sym = self.tree.sym("slot");
+            let cslot = self.tree.pat_named(&format!("cslot#{at}"));
+            let pat = self.tree.pat_tuple(&[(Some(slot_sym), cslot)]);
+            let back = self.tree.name(&format!("back#{at}"));
+            inner.push(self.tree.let_stmt(pat, None, back, None));
+            // The task's result and the child's are two cells, said where
+            // the result is not built yet.
+            let apart = self.tree.path(&["std", "memory", "apart"]);
+            let mine = {
+                let at_name = self.tree.name("at#");
+                let result = self.tree.field(at_name, "result");
+                self.tree.expr(Expr::AddressOf(result))
+            };
+            let theirs = {
+                let result = cell(self, "result");
+                self.tree.expr(Expr::AddressOf(result))
+            };
+            // The two accesses are found: the one of the task's result is
+            // not the step's `slot#` any more where the move of the state at
+            // entry stated its facts.
+            let list = [
+                self.tree.arg(Some("a"), mine),
+                self.tree.arg(Some("b"), theirs),
+            ];
+            let call = self.tree.call(apart, &list);
+            inner.push(self.tree.expr_stmt(call));
+            let Some((_, stop, _)) = self.conts.get(&at).cloned() else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            let after = self.write_state(at, &stop, &[], &mut inner)?;
+            let want = self.tree.name(&format!("want#{at}"));
+            let arg = self.tree.arg(Some("want"), want);
+            let wait = self.tree.ctor("Wait");
+            let next = self.tree.call(wait, &[arg]);
+            let tail = self.ok_step(next, after);
+            let want_sym = self.tree.sym("want");
+            let want = self.tree.pat_named(&format!("want#{at}"));
+            let pat = self.tree.pat_ctor("Wait", &[(want_sym, want)]);
+            (pat, self.tree.block(&inner, Some(tail)))
+        };
+        // The child ends: its result is the value of the `await`.
+        let done = {
+            let mut inner = Vec::new();
+            let move_out = self.tree.path(&["std", "memory", "move_out"]);
+            let result = cell(self, "result");
+            let address = self.tree.expr(Expr::AddressOf(result));
+            let arg = self.tree.arg(Some("at"), address);
+            let call = self.tree.call(move_out, &[arg]);
+            let got_sym = self.tree.sym("got");
+            let value = self.tree.pat_named(&format!("r#{at}"));
+            let pat = self.tree.pat_tuple(&[(Some(got_sym), value)]);
+            inner.push(self.tree.let_stmt(pat, None, call, None));
+            let move_out = self.tree.path(&["std", "memory", "move_out"]);
+            let ended = cell(self, "ended");
+            let address = self.tree.expr(Expr::AddressOf(ended));
+            let arg = self.tree.arg(Some("at"), address);
+            let call = self.tree.call(move_out, &[arg]);
+            inner.push(self.tree.expr_stmt(call));
+            let value = self.tree.name(&format!("r#{at}"));
+            let tail = self.go_on(cont, value, &mut inner)?;
+            let pat = self.tree.pat_ctor("Done", &[]);
+            (pat, self.tree.block(&inner, Some(tail)))
+        };
+        let next = self.tree.name(&format!("n#{at}"));
+        Ok(self.tree.matching(next, &[wait, done]))
+    }
+
+    /// A `loop` that holds an `await`, written in the step where the code
+    /// first runs into it (`lang.md` 2.5, 2.8): the same states, from their
+    /// first values, and the body cut. A stop inside is an exit of the loop whose value is
+    /// the step's result, and what follows the loop, `after`, is written
+    /// into each other exit. Its label is the program's, or `loop#d` at the
+    /// depth `d` of the loops written around it: a loop around it whose
+    /// `self(...)` that code reaches is called by its label, since the loop
+    /// is the last statement of that loop's body (`lang.md` 2.14).
+    fn write_loop(&mut self, looped: ExprId, after: &Rc<Vec<Frame>>) -> Elab<ExprId> {
+        let Expr::Loop(id) = *self.tree.src.expr(looped) else {
+            return Err(never(self.ctx, looped, "a loop that is no loop"));
+        };
+        let Some(data) = self.tree.src.loop_data(id).copied() else {
+            return Err(never(self.ctx, looped, "a loop with no data"));
+        };
+        let states: Vec<LoopState> = self.tree.src.loop_states(data.states).to_vec();
+        let mut copied = Vec::with_capacity(states.len());
+        for state in &states {
+            copied.push(LoopState {
+                name: state.name,
+                ty: match state.ty {
+                    Some(ty) => Some(self.copy_expr(ty)?),
+                    None => None,
+                },
+                start: match state.start {
+                    Some(start) => Some(self.copy_expr(start)?),
+                    None => None,
+                },
+            });
+        }
+        copied.extend(self.written_states());
+        let depth = after.iter().filter(|frame| frame.looped.is_some()).count();
+        let label = match data.label {
+            Some(label) => label,
+            None => self.tree.ident(&format!("loop#{depth}")),
+        };
+        let mut frames = vec![Frame {
+            bind: None,
+            stmts: Vec::new(),
+            tail: None,
+            looped: Some((looped, Within::Inside(label, false))),
+        }];
+        // A loop written around this one is reached from its body by its
+        // label.
+        frames.extend(after.iter().map(|frame| {
+            Frame {
+                looped: frame
+                    .looped
+                    .map(|(looped, within)| (looped, within.around())),
+                ..frame.clone()
+            }
+        }));
+        let (stmts, tail) = block_parts(self.tree.src, data.body);
+        let mut body = Vec::new();
+        let value = self.lower(&stmts, tail.map(Val::Source), &Rc::new(frames), &mut body)?;
+        let body = self.tree.block(&body, Some(value));
+        let states = self.tree.out.add_loop_states(&copied);
+        let made = self.tree.out.add_loop(LoopData {
+            label: Some(label),
+            states,
+            body,
+            ..data
+        });
+        Ok(self.tree.expr(Expr::Loop(made)))
+    }
+
+    /// The accesses a stop or the end of the body writes in a loop the step
+    /// writes, as states of it, each of a `tracked` type: the cell of the state, the slot of
+    /// the result and, with children, what the step holds of their slots. A
+    /// write through an address in the body of a loop makes the access a
+    /// state (`lang.md` 2.14). Each holds at every turn what it held at the
+    /// entry: only an exit writes it. The outermost loop finds its cell and
+    /// its slot by search, since no variable of those names is in scope
+    /// there; a loop inside it starts from the variables of the loop around,
+    /// which no turn used.
+    ///
+    /// ```text
+    /// cell#: std.memory.Access(at#.state.ref, .Uninit),
+    /// slot#: std.memory.Access(at#.result.ref, .Uninit),
+    /// kids#: name#Kids(at#.children.ref, whole#, Later# = Later#, args# = args#),
+    /// ```
+    fn written_states(&mut self) -> Vec<LoopState> {
+        let token = |this: &mut Self, field: &str, content: ExprId| -> ExprId {
+            let at = this.tree.name("at#");
+            let place = this.tree.field(at, field);
+            let address = this.tree.expr(Expr::AddressOf(place));
+            let access = this.tree.path(&["std", "memory", "Access"]);
+            let list = [this.tree.arg(None, address), this.tree.arg(None, content)];
+            this.tree.call(access, &list)
+        };
+        let mut states = Vec::new();
+        // The step took the state out of its cell at entry (`lang.md` 4.11).
+        let empty = self.tree.ctor("Uninit");
+        let ty = token(self, "state", empty);
+        states.push(LoopState {
+            name: self.tree.ident("cell#"),
+            ty: Some(ty),
+            start: None,
+        });
+        let uninit = self.tree.ctor("Uninit");
+        let ty = token(self, "result", uninit);
+        states.push(LoopState {
+            name: self.tree.ident("slot#"),
+            ty: Some(ty),
+            start: None,
+        });
+        if let Some(names) = self.names.filter(|_| !self.futures.is_empty()) {
+            let head = self.tree.name_of(names.kids);
+            let at = self.tree.name("at#");
+            let children = self.tree.field(at, "children");
+            let address = self.tree.expr(Expr::AddressOf(children));
+            let whole = self.tree.name("whole#");
+            let later = self.tree.name(LATER);
+            let args = self.tree.name("args#");
+            let list = [
+                self.tree.arg(None, address),
+                self.tree.arg(None, whole),
+                self.tree.arg(Some(LATER), later),
+                self.tree.arg(Some("args#"), args),
+            ];
+            let ty = self.tree.call(head, &list);
+            states.push(LoopState {
+                name: self.tree.ident("kids#"),
+                ty: Some(ty),
+                start: None,
+            });
+        }
+        states
+    }
+
+    /// What runs after an `await`, with `value` as the value of the `await`:
+    /// its binding, the rest of its block, and the frames outside.
+    fn go_on(&mut self, cont: &Cont, reply: ExprId, out: &mut Vec<StmtId>) -> Elab<ExprId> {
+        Ok(match cont.binding {
+            Binding::Let(pat, ty, exits) => {
+                let pat = self.copy_pat(pat)?;
+                let ty = match ty {
+                    Some(ty) => Some(self.copy_expr(ty)?),
+                    None => None,
+                };
+                let exits = match exits {
+                    Some(exits) => Some(self.exit_branches(exits, &cont.rest)?),
+                    None => None,
+                };
+                out.push(self.tree.let_stmt(pat, ty, reply, exits));
+                self.lower(&cont.stmts, cont.tail.map(Val::Source), &cont.rest, out)?
+            }
+            Binding::Expr => {
+                out.push(self.tree.expr_stmt(reply));
+                self.lower(&cont.stmts, cont.tail.map(Val::Source), &cont.rest, out)?
+            }
+            Binding::Tail => self.flow(Some(Val::Made(reply)), &cont.rest, out)?,
+        })
+    }
+
+    // ---- what a state keeps ------------------------------------------------------
+
+    /// What the state after an `await` keeps (`lang.md` 2.5): what the code
+    /// after it reads by name, the tokens nothing used yet, an erased copy of
+    /// each value its request names that is not kept otherwise, and every
+    /// erased value the types of those name. What the driver gives is found
+    /// again after the stop, and is not kept.
+    fn stop_of(&mut self, at: usize, node: ExprId, cont: &Cont) -> Elab<Stop> {
+        let Some(seen) = self.seen.get(&at).cloned() else {
+            return Err(not_kept(
+                self.ctx,
+                node,
+                "this `await` was not checked in the body".to_string(),
+            ));
+        };
+        let (want, want_level) = match (seen.want, seen.child) {
+            (Some((want, level)), _) => self.through_equation(&seen, at, want, level),
+            // A future names no request: what it waits on is the child's,
+            // read off the slot.
+            (None, Some(machine)) => machine,
+            (None, None) => {
+                return Err(never(
+                    self.ctx,
+                    node,
+                    "an `await` whose request the plain function does not hand up",
+                ));
+            }
+        };
+        let child = seen.child.filter(|_| seen.want.is_none());
+        let excluded = |local: &SeenLocal| {
+            local.sym.is_some_and(|sym| {
+                let text = self.tree.interner.get(sym);
+                text == LATER
+                    || text == BLOCK
+                    || text == PERFORM
+                    || text == CHILD
+                    || text.starts_with("want#")
+                    || GIVEN.contains(&text)
+            })
+        };
+        let mut kept: BTreeMap<u32, How> = BTreeMap::new();
+        // What the code after reads by name.
+        let named = cont_names(self.tree.src, cont);
+        for sym in named {
+            let Some((level, local)) = seen
+                .locals
+                .iter()
+                .rev()
+                .find(|(_, local)| local.sym == Some(sym))
+            else {
+                continue;
+            };
+            if excluded(local) {
+                continue;
+            }
+            let how = match (local.held, self.alias_held(&seen, *level, local)) {
+                // A local with an address is read through its cell; the
+                // state keeps what the cell holds, by value, and the step
+                // gives it a cell again where it binds it (`lang.md` 2.10).
+                (Held::Erased, _) if seen.places.contains(level) => How::Kept(Held::Many),
+                // A name bound to another local, `first = reply#0`, is kept
+                // as that local is held: the code after reads it in the
+                // program.
+                (Held::Erased, Some(held)) => How::Kept(held),
+                (Held::Erased, None) => How::Erased,
+                (held, _) => How::Kept(held),
+            };
+            kept.insert(*level, how);
+        }
+        // The tokens nothing used yet: the code after finds them by type.
+        for (root, steps) in &seen.unused {
+            let Some(local) = seen.locals.get(root) else {
+                continue;
+            };
+            if excluded(local) || kept.contains_key(root) || seen.cells.contains(root) {
+                continue;
+            }
+            // What holds the access of the cell of a local, as `placed`
+            // gives it back, is of that cell.
+            let names = self.through_values(&seen, local.ty, *root)?;
+            if names.iter().any(|named| seen.cells.contains(named)) {
+                continue;
+            }
+            if *steps > 0 {
+                let text = local
+                    .sym
+                    .map_or("a value with no name", |sym| self.tree.interner.get(sym));
+                return Err(not_kept(
+                    self.ctx,
+                    node,
+                    format!(
+                        "a token held in a field of `{text}` lives across this `await`: take the record apart before it, or keep it whole"
+                    ),
+                ));
+            }
+            kept.insert(*root, How::Kept(Held::Token));
+        }
+        // What the request names, through the transparent bindings it reads.
+        let mut held_of_race = Vec::new();
+        let named_by_request = match child {
+            Some(_) => BTreeSet::new(),
+            None => self.through_values(&seen, want, want_level)?,
+        };
+        for level in named_by_request {
+            let Some(local) = seen.locals.get(&level) else {
+                continue;
+            };
+            if kept.contains_key(&level) || Some(level) == self.later {
+                continue;
+            }
+            if excluded(local) {
+                let text = local.sym.map_or("", |sym| self.tree.interner.get(sym));
+                return Err(not_kept(
+                    self.ctx,
+                    node,
+                    format!(
+                        "this request names `{text}`, which the driver gives the step: a request is the same wherever the task runs"
+                    ),
+                ));
+            }
+            let leaf = self.kept_leaf(local.ty, level).map(|leaf| {
+                self.leaf_in_want(want, want_level, level)
+                    .map_or((leaf, level), |found| (found, want_level))
+            });
+            match leaf {
+                Some(leaf) => {
+                    let Some(user) = local.sym.filter(|sym| visible(&seen, level, *sym)) else {
+                        return Err(not_kept(
+                            self.ctx,
+                            node,
+                            "this request names what the driver keeps of a race through a value with no name: bind it to a name".to_string(),
+                        ));
+                    };
+                    held_of_race.push((level, user, leaf));
+                }
+                None => {
+                    kept.insert(level, How::Thunk);
+                }
+            }
+        }
+        // The facts the checker holds of what is kept: each local whose type
+        // is a fact of numbers that names only kept values, so that the code
+        // after the stop is checked under what the code before it knew
+        // (`lang.md` 2.5). A fact has no bytes, and the stop leaves it out,
+        // for the checker to decide again (`lang.md` 3.1).
+        for (level, local) in &seen.locals {
+            if kept.contains_key(level)
+                || local.held == Held::Token
+                || local.value.is_some()
+                || excluded(local)
+                || !self.a_fact(local.ty)
+            {
+                continue;
+            }
+            let names = self.through_values(&seen, local.ty, *level)?;
+            if names.is_empty() || !names.iter().all(|named| kept.contains_key(named)) {
+                continue;
+            }
+            // A fact of the cell of a local, where it is placed, is of that
+            // cell, which ends at the stop: the step gives the local a cell
+            // of its own, and states it again there (`lang.md` 2.10, 4.6).
+            if names.iter().any(|named| seen.cells.contains(named)) {
+                continue;
+            }
+            kept.insert(*level, How::Fact);
+        }
+        // What the types of those name, erased; a value of the driver's
+        // `Later` lives in the frame only behind `hold`.
+        let mut todo: Vec<TermId> = Vec::new();
+        let mut depths: Vec<u32> = Vec::new();
+        for level in kept.keys() {
+            if let Some(local) = seen.locals.get(level) {
+                todo.push(local.ty);
+                depths.push(*level);
+            }
+        }
+        for (_, _, (leaf, depth)) in &held_of_race {
+            todo.push(*leaf);
+            depths.push(*depth);
+        }
+        while let (Some(term), Some(depth)) = (todo.pop(), depths.pop()) {
+            for level in self.through_values(&seen, term, depth)? {
+                if kept.contains_key(&level)
+                    || Some(level) == self.later
+                    || seen.cells.contains(&level)
+                {
+                    continue;
+                }
+                let Some(local) = seen.locals.get(&level) else {
+                    continue;
+                };
+                if excluded(local) {
+                    let text = local.sym.map_or("", |sym| self.tree.interner.get(sym));
+                    return Err(not_kept(
+                        self.ctx,
+                        node,
+                        format!(
+                            "what lives across this `await` has a type that names `{text}`, which the driver gives the step and gives again after it"
+                        ),
+                    ));
+                }
+                kept.insert(level, How::Erased);
+                todo.push(local.ty);
+                depths.push(level);
+            }
+        }
+        // A field whose type names the driver's `Later` could only be held
+        // behind `hold`, as a value the request names.
+        let mut fields = Vec::new();
+        for (index, (level, how)) in kept.iter().enumerate() {
+            let Some(local) = seen.locals.get(level) else {
+                continue;
+            };
+            if let Some(later) = self.later
+                && self
+                    .through_values(&seen, local.ty, *level)?
+                    .contains(&later)
+            {
+                let text = local
+                    .sym
+                    .map_or("a value with no name", |sym| self.tree.interner.get(sym));
+                return Err(not_kept(
+                    self.ctx,
+                    node,
+                    format!(
+                        "`{text}` lives across this `await` and its type names what the driver keeps of a race: its layout is the driver's, which the state of the task does not know"
+                    ),
+                ));
+            }
+            if index >= MACHINE_LIMIT / 2 {
+                return Err(not_kept(
+                    self.ctx,
+                    node,
+                    "a state keeps 128 fields at most".to_string(),
+                ));
+            }
+            let user = local.sym.filter(|sym| visible(&seen, *level, *sym));
+            if *how == How::Thunk && user.is_none() {
+                return Err(not_kept(
+                    self.ctx,
+                    node,
+                    "this request names a value with no name, which the state keeps a copy of: bind it to a name".to_string(),
+                ));
+            }
+            fields.push(Field {
+                level: *level,
+                field: self.tree.sym(&format!("f#{index}")),
+                user,
+                how: *how,
+                ty: local.ty,
+            });
+        }
+        // The definition of each kept local bound to a value whose value
+        // names only kept values, as an equation kept erased.
+        let mut eqs = Vec::new();
+        for field in &fields {
+            let Some(value) = seen.locals.get(&field.level).and_then(|local| local.value) else {
+                continue;
+            };
+            if !matches!(field.how, How::Kept(_) | How::Erased) {
+                continue;
+            }
+            // A local with an address is what its cell holds, which a write
+            // changes: what it was bound to says nothing of it at the stop.
+            if seen.places.contains(&field.level) {
+                continue;
+            }
+            let names = self.through_values(&seen, value, field.level)?;
+            if !names.iter().all(|named| kept.contains_key(named)) {
+                continue;
+            }
+            if eqs.len() >= MACHINE_LIMIT / 4 {
+                return Err(not_kept(
+                    self.ctx,
+                    node,
+                    "a state keeps 64 definitions at most".to_string(),
+                ));
+            }
+            eqs.push(Equation {
+                level: field.level,
+                of: field.field,
+                field: self
+                    .tree
+                    .sym(&format!("f#{}", MACHINE_LIMIT / 2 + eqs.len())),
+                value,
+            });
+        }
+        let kept_race = held_of_race
+            .into_iter()
+            .enumerate()
+            .map(|(index, (level, user, (leaf, leaf_depth)))| Kept {
+                level,
+                field: self.tree.sym(&format!(
+                    "f#{}",
+                    index + MACHINE_LIMIT / 2 + MACHINE_LIMIT / 4
+                )),
+                user,
+                leaf,
+                leaf_depth,
+            })
+            .collect();
+        Ok(Stop {
+            seen,
+            fields,
+            eqs,
+            kept: kept_race,
+            want,
+            want_level,
+            child,
+        })
+    }
+
+    /// Whether a type is of class `0` by its head: a former declared `0`, or
+    /// a function whose result is `0 Type`, applied or not. A field holds
+    /// such a type erased with no mark (`lang.md` 1.2).
+    fn declared_zero(&self, ty: TermId) -> bool {
+        use lus_core::term::SortClass;
+        let cx = self.ctx.cx();
+        let store = cx.store();
+        let head = match store.term(ty) {
+            Some(Term::App(head, _)) => head,
+            _ => ty,
+        };
+        match store.term(head) {
+            Some(Term::TypeCon(id)) => cx
+                .signature()
+                .type_con(id)
+                .is_some_and(|decl| decl.class == Some(lus_core::ids::Class::Zero)),
+            Some(Term::Global(id)) => {
+                let Some(decl) = cx.signature().global(id) else {
+                    return false;
+                };
+                let Some(Term::Pi(_, result, _)) = store.term(decl.ty) else {
+                    return false;
+                };
+                matches!(store.term(result), Some(Term::Sort(_, SortClass::Zero)))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a field of a stop is of a type of class `0`: by its head, or
+    /// by the class of the local it keeps, as the plain function saw it.
+    fn zero_field(&self, stop: &Stop, field: &Field) -> bool {
+        self.declared_zero(field.ty)
+            || stop
+                .seen
+                .locals
+                .get(&field.level)
+                .is_some_and(|local| local.zero)
+    }
+
+    /// Whether a type is a fact the checker decides where a stop leaves it
+    /// out (`lang.md` 3.1): `Eq` over `Nat` or `Int`, `Le`, or a proposition
+    /// a function gives, `Lt`, `Not`, or one of `machine.lus` on integers,
+    /// which are those over numbers. Another proof, a fuel or the equation
+    /// a branch leaves of a value that is no number, is no such fact.
+    fn a_fact(&self, ty: TermId) -> bool {
+        use lus_core::library::Known;
+        let cx = self.ctx.cx();
+        let store = cx.store();
+        let Some(Term::App(head, args)) = store.term(ty) else {
+            return false;
+        };
+        let builtins = cx.signature().builtins();
+        match store.term(head) {
+            Some(Term::Global(_)) => self.declared_zero(ty),
+            Some(Term::TypeCon(id)) if builtins.type_con(Known::PreludeLe) == Some(id) => true,
+            Some(Term::TypeCon(id)) if builtins.type_con(Known::PreludeEq) == Some(id) => {
+                let over = store.terms(args).first().and_then(|over| store.term(*over));
+                let number = |known: Known| builtins.type_con(known);
+                matches!(over, Some(Term::TypeCon(found))
+                    if Some(found) == number(Known::PreludeNat) || Some(found) == number(Known::PreludeInt))
+            }
+            _ => false,
+        }
+    }
+
+    /// The request of the `await` numbered `at`, read as the other side of
+    /// the equation `same#k` where a call built it: the call gave the request
+    /// with the request it is (`lang.md` 1.3, 2.6). Any other request is read
+    /// as the call that answers it takes it.
+    fn through_equation(&self, seen: &Seen, at: usize, want: TermId, depth: u32) -> (TermId, u32) {
+        let store = self.ctx.cx().store();
+        let same = self.tree.sym(&format!("same#{at}"));
+        let found = seen
+            .locals
+            .iter()
+            .rev()
+            .find(|(_, local)| local.sym == Some(same));
+        // The checker wrote its type, `Eq(want, _)`: the hole is the request.
+        let Some((level, local)) = found else {
+            return (want, depth);
+        };
+        let Some(Term::App(_, args)) = store.term(local.ty) else {
+            return (want, depth);
+        };
+        match store.terms(args) {
+            [_, _, other] => (*other, *level),
+            _ => (want, depth),
+        }
+    }
+
+    /// The levels a term names, under `depth` binders, read through the
+    /// value of each transparent binding: such a binding is no field, its
+    /// value is written where it is read.
+    /// How the local a transparent binding names is held, where its value is
+    /// that local, held in the program; `None` otherwise.
+    fn alias_held(&self, seen: &Seen, level: u32, local: &SeenLocal) -> Option<Held> {
+        let value = local.value?;
+        let Some(Term::Var(Ix(ix))) = self.ctx.cx().store().term(value) else {
+            return None;
+        };
+        let named = level.checked_sub(ix.checked_add(1)?)?;
+        let held = seen.locals.get(&named)?.held;
+        (held != Held::Erased).then_some(held)
+    }
+
+    fn through_values(&self, seen: &Seen, term: TermId, depth: u32) -> Elab<BTreeSet<u32>> {
+        let mut out = BTreeSet::new();
+        let mut todo = vec![(term, depth)];
+        let mut read = BTreeSet::new();
+        while let Some((term, depth)) = todo.pop() {
+            for level in free_levels(self.ctx.cx(), term, depth)? {
+                match seen.locals.get(&level).and_then(|local| local.value) {
+                    Some(value) => {
+                        if read.insert(level) {
+                            todo.push((value, level));
+                        }
+                    }
+                    None => {
+                        out.insert(level);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// The leaf the request keeps the value at `level` for: in `.Resume`
+    /// and `.Cancel`, the argument before the value (`std.driver`).
+    fn leaf_in_want(&self, want: TermId, depth: u32, level: u32) -> Option<TermId> {
+        let store = self.ctx.cx().store();
+        let mut todo = vec![want];
+        while let Some(term) = todo.pop() {
+            let Term::App(_, args) = store.term(term)? else {
+                continue;
+            };
+            let args = store.terms(args);
+            for (at, arg) in args.iter().enumerate() {
+                if let Some(Term::Var(Ix(ix))) = store.term(*arg)
+                    && depth.checked_sub(ix.saturating_add(1)) == Some(level)
+                    && at > 0
+                {
+                    return args.get(at - 1).copied();
+                }
+                todo.push(*arg);
+            }
+        }
+        None
+    }
+
+    /// The leaf of a type `Later#(leaf)` under `depth` binders, where it is
+    /// one.
+    fn kept_leaf(&self, ty: TermId, depth: u32) -> Option<TermId> {
+        let later = self.later?;
+        let store = self.ctx.cx().store();
+        let Term::App(head, args) = store.term(ty)? else {
+            return None;
+        };
+        let Term::Var(Ix(_)) = store.term(head)? else {
+            return None;
+        };
+        let names = free_levels(self.ctx.cx(), head, depth).ok()?;
+        if names.into_iter().collect::<Vec<_>>() != [later] {
+            return None;
+        }
+        match store.terms(args) {
+            [leaf] => Some(*leaf),
+            _ => None,
+        }
+    }
+}
+
+/// Whether the innermost local of that name where the `await` stands is the
+/// one at `level`: the name reaches it there.
+fn visible(seen: &Seen, level: u32, sym: Symbol) -> bool {
+    seen.locals
+        .iter()
+        .rev()
+        .find(|(_, local)| local.sym == Some(sym))
+        .is_some_and(|(found, _)| *found == level)
+}
+
+/// The names the code after an `await` reads before it binds them: its
+/// binding, the rest of its block, and the frames outside.
+fn cont_names(src: &Ast, cont: &Cont) -> BTreeSet<Symbol> {
+    let mut walk = Free {
+        src,
+        bound: Vec::new(),
+        out: BTreeSet::new(),
+    };
+    if let Binding::Let(pat, ty, exits) = cont.binding {
+        if let Some(ty) = ty {
+            walk.expr(ty);
+        }
+        if let Some(exits) = exits {
+            walk.branches(exits);
+        }
+        walk.bind_pat(pat);
+    }
+    walk.stmts(&cont.stmts, cont.tail);
+    for frame in cont.rest.iter() {
+        // A loop around starts again from its states, and its body reads
+        // what it reads from outside at every turn.
+        if let Some((looped, _)) = frame.looped
+            && let Expr::Loop(id) = *src.expr(looped)
+            && let Some(data) = src.loop_data(id)
+        {
+            for state in src.loop_states(data.states) {
+                walk.out.insert(state.name.sym);
+            }
+            walk.expr(data.body);
+        }
+        if let Some((pat, ty)) = frame.bind {
+            if let Some(ty) = ty {
+                walk.expr(ty);
+            }
+            walk.bind_pat(pat);
+        }
+        walk.stmts(&frame.stmts, frame.tail);
+    }
+    walk.out
+}
+
+/// The names a piece of code reads that it does not bind itself.
+struct Free<'a> {
+    src: &'a Ast,
+    bound: Vec<Symbol>,
+    out: BTreeSet<Symbol>,
+}
+
+impl Free<'_> {
+    fn stmts(&mut self, stmts: &[StmtId], tail: Option<ExprId>) {
+        for stmt in stmts {
+            match *self.src.stmt(*stmt) {
+                Stmt::Let {
+                    pat,
+                    ty,
+                    value,
+                    exits,
+                } => {
+                    if let Some(ty) = ty {
+                        self.expr(ty);
+                    }
+                    self.expr(value);
+                    if let Some(exits) = exits {
+                        self.branches(exits);
+                    }
+                    self.bind_pat(pat);
+                }
+                Stmt::Write { target, value } => {
+                    self.expr(target);
+                    self.expr(value);
+                }
+                Stmt::Expr(value) => self.expr(value),
+                Stmt::Def {
+                    name, ty, value, ..
+                } => {
+                    if let Some(ty) = ty {
+                        self.expr(ty);
+                    }
+                    if let Some(value) = value {
+                        self.expr(value);
+                    }
+                    self.bound.push(name.sym);
+                }
+                Stmt::Extern { .. } | Stmt::Error => {}
+            }
+        }
+        if let Some(tail) = tail {
+            self.expr(tail);
+        }
+    }
+
+    fn branches(&mut self, range: Range<Branch>) {
+        for branch in self.src.branches(range).to_vec() {
+            let mark = self.bound.len();
+            self.bind_pat(branch.pat);
+            self.expr(branch.body);
+            self.bound.truncate(mark);
+        }
+    }
+
+    fn bind_pat(&mut self, pat: PatId) {
+        match *self.src.pat(pat) {
+            Pat::Name(name) => self.bound.push(name.sym),
+            Pat::Ctor { fields, .. } | Pat::Tuple(fields) => {
+                for field in self.src.field_pats(fields).to_vec() {
+                    self.bind_pat(field.pat);
+                }
+            }
+            Pat::As { pat, name } => {
+                self.bind_pat(pat);
+                self.bound.push(name.sym);
+            }
+            Pat::Error | Pat::Wildcard => {}
+        }
+    }
+
+    fn expr(&mut self, id: ExprId) {
+        let mark = self.bound.len();
+        match *self.src.expr(id) {
+            Expr::Name(name) => {
+                if !self.bound.contains(&name.sym) {
+                    self.out.insert(name.sym);
+                }
+            }
+            Expr::Block { stmts, tail } => {
+                let list = self.src.stmt_list(stmts).to_vec();
+                self.stmts(&list, tail);
+            }
+            Expr::Match {
+                scrutinee,
+                branches,
+            } => {
+                self.expr(scrutinee);
+                self.branches(branches);
+            }
+            Expr::Lambda { params, body } => {
+                for field in self.src.field_pats(params).to_vec() {
+                    self.bind_pat(field.pat);
+                }
+                self.expr(body);
+            }
+            Expr::Function(data) => {
+                if let Some(data) = self.src.function(data).copied() {
+                    if let Some(label) = data.label {
+                        self.bound.push(label.sym);
+                    }
+                    for binder in self.src.binders(data.params).to_vec() {
+                        self.expr(binder.ty);
+                        self.bound.push(binder.name.sym);
+                    }
+                    if let Some(result) = data.result {
+                        self.expr(result);
+                    }
+                    if let Some(body) = data.body {
+                        self.expr(body);
+                    }
+                }
+            }
+            Expr::Loop(data) => {
+                if let Some(data) = self.src.loop_data(data).copied() {
+                    for state in self.src.loop_states(data.states).to_vec() {
+                        if let Some(ty) = state.ty {
+                            self.expr(ty);
+                        }
+                        if let Some(start) = state.start {
+                            self.expr(start);
+                        }
+                    }
+                    for state in self.src.loop_states(data.states).to_vec() {
+                        self.bound.push(state.name.sym);
+                    }
+                    if let Some(label) = data.label {
+                        self.bound.push(label.sym);
+                    }
+                    self.expr(data.body);
+                }
+            }
+            _ => {
+                for child in self.src.children(lus_syntax::ast::NodeId::Expr(id)) {
+                    match child {
+                        lus_syntax::ast::NodeId::Expr(child) => self.expr(child),
+                        other => {
+                            for inner in self.src.children(other) {
+                                if let lus_syntax::ast::NodeId::Expr(inner) = inner {
+                                    self.expr(inner);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        self.bound.truncate(mark);
+    }
+}
+
+/// The names of the definitions of the parts of one async function.
+#[derive(Clone, Copy)]
+struct PartNames {
+    args: Symbol,
+    start: Symbol,
+    begin: Symbol,
+    frame: Symbol,
+    held: Symbol,
+    state: Symbol,
+    output: Symbol,
+    children: Symbol,
+    kids: Symbol,
+    asks: Symbol,
+    step: Symbol,
+}
+
+impl PartNames {
+    fn new(tree: &Gen, name: &str) -> Self {
+        let of = |part: MachinePart| tree.sym(&format!("{name}{}", part.suffix()));
+        PartNames {
+            args: of(MachinePart::Args),
+            start: of(MachinePart::Start),
+            begin: of(MachinePart::Begin),
+            frame: of(MachinePart::Frame),
+            held: of(MachinePart::Held),
+            state: of(MachinePart::State),
+            output: of(MachinePart::Output),
+            children: of(MachinePart::Children),
+            kids: of(MachinePart::Kids),
+            asks: of(MachinePart::Asks),
+            step: of(MachinePart::Step),
+        }
+    }
+}
+
+impl Lowering<'_, '_, '_, '_> {
+    /// How the locals of the plain function are reached where the fields of
+    /// the state after an `await` are bound by their names: each field by its
+    /// name, `Later#` by its, and a transparent binding by its value. A
+    /// field held behind a function, and what is held of a race, as `thunk`
+    /// and `held` say.
+    fn field_reach(
+        &mut self,
+        stop: &Stop,
+        thunk: bool,
+        held: Option<Symbol>,
+    ) -> Elab<Rc<BTreeMap<u32, Reach>>> {
+        let mut reach = BTreeMap::new();
+        for (level, local) in &stop.seen.locals {
+            if let Some(value) = local.value {
+                reach.insert(*level, Reach::Value(value));
+            }
+        }
+        for field in &stop.fields {
+            let how = match field.how {
+                How::Thunk if thunk => Reach::Thunk(field.field),
+                _ => Reach::Name(field.field),
+            };
+            reach.insert(field.level, how);
+        }
+        if let Some(held) = held {
+            for (index, kept) in stop.kept.iter().enumerate() {
+                let name = self.ctx_name(kept.field);
+                let index = u32::try_from(index).unwrap_or(u32::MAX);
+                reach.insert(kept.level, Reach::Held(held, index, name));
+            }
+        }
+        if let Some(later) = self.later {
+            reach.insert(later, Reach::Name(self.tree.sym(LATER)));
+        }
+        Ok(Rc::new(reach))
+    }
+
+    /// The name of the core a field of a projection carries, for printing.
+    fn ctx_name(&mut self, sym: Symbol) -> Name {
+        self.ctx.name(sym)
+    }
+
+    /// A `Core` of a term under `depth` binders of the plain function.
+    fn core_of(&mut self, term: TermId, depth: u32, reach: Rc<BTreeMap<u32, Reach>>) -> ExprId {
+        self.tree.core(Core { term, depth, reach })
+    }
+
+    /// `name#Frame`: a constructor for the start, with the parameters, and
+    /// one for each `await`, with what its state keeps in the program and
+    /// erased.
+    fn frame_def(&mut self, params: &[Binder], stops: &[(usize, Stop)]) -> Elab<ExprId> {
+        let mut copied = Vec::with_capacity(params.len());
+        for binder in params {
+            copied.push(Binder {
+                name: binder.name,
+                ty: self.copy_expr(binder.ty)?,
+                default: None,
+            });
+        }
+        let start = self.tree.sym("Start");
+        let mut ctors = vec![(start, copied)];
+        let mut runs_once = false;
+        if let Some((_, stop)) = stops.first() {
+            for binder in params {
+                let found = stop
+                    .seen
+                    .locals
+                    .values()
+                    .find(|local| local.sym == Some(binder.name.sym));
+                if found.is_some_and(|local| matches!(local.held, Held::Once | Held::Token)) {
+                    runs_once = true;
+                }
+            }
+        }
+        let mut next = 0;
+        for at in 0..self.numbers.len() {
+            let name = self.tree.sym(&format!("Await{}", at + 1));
+            let Some((_, stop)) = stops.iter().find(|(number, _)| *number == at) else {
+                // An `await` no path reaches keeps nothing.
+                ctors.push((name, Vec::new()));
+                continue;
+            };
+            let reach = self.field_reach(stop, false, None)?;
+            let mut fields = Vec::with_capacity(stop.fields.len());
+            for field in &stop.fields {
+                let ty = self.core_of(field.ty, field.level, reach.clone());
+                let ty = match field.how {
+                    How::Kept(held) => {
+                        if matches!(held, Held::Once | Held::Token) {
+                            runs_once = true;
+                        }
+                        ty
+                    }
+                    How::Erased if !self.zero_field(stop, field) => {
+                        self.tree.marked(Mark::Zero, ty)
+                    }
+                    How::Erased | How::Fact => ty,
+                    How::Thunk => {
+                        let unit = self.tree.name("Unit");
+                        let u = self.tree.binder("u", unit);
+                        let thunk = self.tree.function(&[u], Some(ty), None);
+                        self.tree.marked(Mark::Zero, thunk)
+                    }
+                };
+                fields.push(self.tree.binder_of(field.field, ty));
+            }
+            for eq in &stop.eqs {
+                let head = self.tree.name("Eq");
+                let of = self.tree.name_of(eq.of);
+                let value = self.core_of(eq.value, eq.level, reach.clone());
+                let list = [self.tree.arg(None, of), self.tree.arg(None, value)];
+                let ty = self.tree.call(head, &list);
+                // `Eq` is of class `0`, its one constructor holding nothing:
+                // a field holds it erased with no mark (`lang.md` 1.2).
+                fields.push(self.tree.binder_of(eq.field, ty));
+            }
+            // The arguments of the child a future awaits, erased: its cell is
+            // in a slot, and its state is held with `Later` (`lang.md` 2.5).
+            if let Some(machine) = stop.child {
+                let args = self.child_args_type(machine, &reach);
+                let args = self.tree.marked(Mark::Zero, args);
+                let name = self.tree.sym(&format!("fa#{at}"));
+                fields.push(self.tree.binder_of(name, args));
+                let state = self.child_state_type(machine, &reach, &format!("fa#{at}"));
+                let state = self.tree.marked(Mark::Zero, state);
+                let name = self.tree.sym(&format!("fs#{at}"));
+                fields.push(self.tree.binder_of(name, state));
+            }
+            next += 1;
+            ctors.push((name, fields));
+        }
+        let _ = next;
+        // A frame that holds nothing used once is copied as its bytes are; a
+        // type with no field in the program would be of class `0` unmarked.
+        let mark = (!runs_once).then_some(Mark::Many);
+        // A machine with slots keeps its children's states, at the driver's
+        // `Later`, in erased fields: the layout is the same at every `Later`.
+        let params = match self.futures.is_empty() {
+            true => Vec::new(),
+            false => {
+                let later = later_type(self.tree);
+                vec![self.tree.binder(LATER, later)]
+            }
+        };
+        Ok(self.tree.type_def(mark, &params, &ctors))
+    }
+
+    /// `name#Args`: the parameters as a tuple type; with none, a type of one
+    /// constructor `.Args`, of class `*`, so that the step erases it as it
+    /// erases any arguments (`lang.md` 1.2).
+    fn args_def(&mut self, params: &[Binder]) -> Elab<ExprId> {
+        if params.is_empty() {
+            let name = self.tree.sym("Args");
+            return Ok(self
+                .tree
+                .type_def(Some(Mark::Many), &[], &[(name, Vec::new())]));
+        }
+        let mut fields = Vec::with_capacity(params.len());
+        for binder in params {
+            fields.push(Binder {
+                name: binder.name,
+                ty: self.copy_expr(binder.ty)?,
+                default: None,
+            });
+        }
+        Ok(self.tree.tuple_type(&fields))
+    }
+
+    /// Of each parameter, the field of the frame that keeps it at this
+    /// stop, if the state keeps it.
+    fn param_fields(&self, stop: &Stop) -> Vec<Option<Symbol>> {
+        self.param_levels
+            .iter()
+            .map(|level| {
+                stop.fields
+                    .iter()
+                    .find(|field| field.level == *level && field.user.is_some())
+                    .map(|field| field.field)
+            })
+            .collect()
+    }
+
+    /// Whether the state of this stop keeps a parameter the equation of the
+    /// arguments holds, and so holds that equation.
+    fn params_kept(&self, stop: &Stop) -> bool {
+        self.param_fields(stop)
+            .iter()
+            .enumerate()
+            .any(|(index, field)| field.is_some() && self.param_equated(index))
+    }
+
+    /// Whether the equation of the arguments holds the parameter numbered
+    /// `index`: every one but a token and an array held in the program. A
+    /// token in scope is placed and given back under a new name as the body
+    /// reads it (`lang.md` 2.10), so no equation keeps its value, and no
+    /// type reads it. An array held in the program is a value in hand in the
+    /// frame; matched with the equation it would be read as the argument's
+    /// path, which is erased in the step and no value in hand, so nothing
+    /// would say its cells are full (`lang.md` 3.1). No type names the value
+    /// of an array but through a binder held at `0`.
+    fn param_equated(&self, index: usize) -> bool {
+        let Some(level) = self.param_levels.get(index) else {
+            return true;
+        };
+        let array = self.param_is_array(index);
+        self.seen
+            .values()
+            .find_map(|seen| seen.locals.get(level))
+            .map_or(!array, |local| {
+                let token = local.held == Held::Token || local.token;
+                !token && !array
+            })
+    }
+
+    /// Whether the parameter numbered `index` is an array held in the
+    /// program, as the plain function saw it.
+    /// With no `await`, nothing saw it, and its declared type says it.
+    fn param_is_array(&self, index: usize) -> bool {
+        let Some(level) = self.param_levels.get(index) else {
+            return false;
+        };
+        match self.seen.values().find_map(|seen| seen.locals.get(level)) {
+            Some(local) => {
+                matches!(local.held, Held::Once | Held::Many) && self.names_an_array(local.ty)
+            }
+            None => self
+                .param_types
+                .get(index)
+                .copied()
+                .flatten()
+                .is_some_and(|ty| self.names_an_array(ty)),
+        }
+    }
+
+    /// Whether a type is an array. An address holds none, whatever it
+    /// points to (`lang.md` 3.1).
+    fn names_an_array(&self, ty: TermId) -> bool {
+        matches!(self.ctx.cx().store().term(ty), Some(Term::Array(..)))
+    }
+
+    /// Whether the equation of the arguments holds any parameter.
+    fn any_equated(&self) -> bool {
+        (0..self.params.len()).any(|index| self.param_equated(index))
+    }
+
+    /// `Eq((p = value, ...), (p = args#.p, ...), T = (p: P, ...))`: the
+    /// parameters the state keeps, each the field `values` names, equal to
+    /// the arguments; a token is left out (see [`Lowering::param_equated`]).
+    /// A parameter the state does not keep is not read, and its type may
+    /// name one it keeps, so it is left out too. One equation of the two tuples, typed
+    /// by the parameters' own telescope, casts no parameter along the
+    /// parameters its type names: matched, it gives each field in the order
+    /// of the type (`lang.md` 2.6, 2.13).
+    ///
+    /// Cost: linear in the parameters, with a copy of each type.
+    /// Invariants: `values` has one entry per parameter; the type of a
+    /// parameter in the equation names only parameters in it, as the state
+    /// keeps what the types of what it keeps name.
+    /// Mirrors: [`Lowering::args_value`], which builds the tuple of them all.
+    /// Called by: [`Lowering::held_def`].
+    fn args_eq(&mut self, binders: &[Binder], values: &[Option<Symbol>]) -> Elab<ExprId> {
+        let params = self.params.clone();
+        let equated: Vec<usize> = (0..params.len())
+            .filter(|index| self.param_equated(*index))
+            .filter(|index| values.get(*index).is_some_and(Option::is_some))
+            .collect();
+        // A tuple of erased fields only takes two or more by position.
+        let positional = equated.len() >= 2 && equated.iter().all(|index| !self.param_runs(*index));
+        let mut fields = Vec::with_capacity(equated.len());
+        let mut left = Vec::with_capacity(equated.len());
+        let mut right = Vec::with_capacity(equated.len());
+        for index in equated {
+            let (Some(param), Some(binder), Some(value)) =
+                (params.get(index), binders.get(index), values.get(index))
+            else {
+                continue;
+            };
+            fields.push(Binder {
+                name: binder.name,
+                ty: self.copy_expr(binder.ty)?,
+                default: None,
+            });
+            let Some(field) = value else {
+                continue;
+            };
+            let left_value = self.tree.name_of(*field);
+            let pun = *field == *param;
+            let mut entry = self.args_entry(index, *param, left_value, pun);
+            if positional {
+                entry.name = None;
+            }
+            left.push((index, entry));
+            let right_value = self.arg_of(*param);
+            let mut entry = self.args_entry(index, *param, right_value, false);
+            if positional {
+                entry.name = None;
+            }
+            right.push((index, entry));
+        }
+        let left = self.runs_first(left);
+        let right = self.runs_first(right);
+        let left = self.tree.tuple(&left);
+        let right = self.tree.tuple(&right);
+        let ty = self.tree.tuple_type(&fields);
+        let eq = self.tree.name("Eq");
+        let list = [
+            self.tree.arg(None, left),
+            self.tree.arg(None, right),
+            self.tree.arg(Some("T"), ty),
+        ];
+        Ok(self.tree.call(eq, &list))
+    }
+
+    /// `args#.param`.
+    fn arg_of(&mut self, param: Symbol) -> ExprId {
+        let base = self.tree.name("args#");
+        let field = Ident::new(param, self.tree.span);
+        self.tree.expr(Expr::Path { base, field })
+    }
+
+    /// An entry of a value of `name#Args`: a parameter held in the program
+    /// and given its own name is the bare name, which `name = name` written
+    /// out is not; any other is `param = value` (`lang.md` 2.13).
+    fn args_entry(&self, index: usize, param: Symbol, value: ExprId, pun: bool) -> Arg {
+        let named = !(pun && self.param_runs(index));
+        Arg {
+            name: named.then(|| Ident::new(param, self.tree.span)),
+            value,
+        }
+    }
+
+    /// `name#Held`: of each state of the frame, the tuple of what it holds of
+    /// a race, erased, each a function of `Unit` that gives a value of the
+    /// driver's `Later`, and the equation of each parameter it keeps to the
+    /// argument the task started with.
+    fn held_def(
+        &mut self,
+        names: &PartNames,
+        binders_of: &[Binder],
+        stops: &[(usize, Stop)],
+    ) -> Elab<ExprId> {
+        let params: Vec<Symbol> = binders_of.iter().map(|binder| binder.name.sym).collect();
+        let params = params.as_slice();
+        let later = later_type(self.tree);
+        let args_ty = self.tree.name_of(names.args);
+        let frame_ty = self.frame_at(names);
+        // The arguments and the frame are only read in types here
+        // (`lang.md` 4.11).
+        let args_ty = self.tree.marked(Mark::Zero, args_ty);
+        let frame_ty = self.tree.marked(Mark::Zero, frame_ty);
+        let binders = [
+            self.tree.binder(LATER, later),
+            self.tree.binder("args#", args_ty),
+            self.tree.binder("frame", frame_ty),
+        ];
+        let start = self.start_pattern(params);
+        let mut eqs = Vec::new();
+        if self.any_equated() {
+            let values: Vec<Option<Symbol>> = params.iter().map(|param| Some(*param)).collect();
+            let ty = self.args_eq(binders_of, &values)?;
+            eqs.push(self.tree.binder(&format!("f#{EQS}"), ty));
+        }
+        let start_held = self.tuple_or_unit(&eqs);
+        let mut branches = vec![(start, self.tree.block(&[], Some(start_held)))];
+        for at in 0..self.numbers.len() {
+            let ctor = format!("Await{}", at + 1);
+            let stop = stops
+                .iter()
+                .find(|(number, _)| *number == at)
+                .map(|(_, stop)| stop.clone());
+            let Some(stop) = stop else {
+                let pat = self.tree.pat_ctor(&ctor, &[]);
+                let unit = self.tree.name("Unit");
+                branches.push((pat, self.tree.block(&[], Some(unit))));
+                continue;
+            };
+            let mut fields: Vec<(Symbol, PatId)> = stop
+                .fields
+                .iter()
+                .map(|field| (field.field, self.tree.pat_name(field.field)))
+                .collect();
+            if stop.child.is_some() {
+                let field = self.tree.sym(&format!("fa#{at}"));
+                let args = self.tree.sym(&format!("a#{at}"));
+                fields.push((field, self.tree.pat_name(args)));
+                let field = self.tree.sym(&format!("fs#{at}"));
+                let state = self.tree.sym(&format!("s#{at}"));
+                fields.push((field, self.tree.pat_name(state)));
+            }
+            let pat = self
+                .tree
+                .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
+            let reach = self.field_reach(&stop, false, None)?;
+            let mut held = Vec::new();
+
+            for kept in &stop.kept {
+                let leaf = self.core_of(kept.leaf, kept.leaf_depth, reach.clone());
+                let later = self.tree.name(LATER);
+                let arg = self.tree.arg(None, leaf);
+                let ty = self.tree.call(later, &[arg]);
+                let unit = self.tree.name("Unit");
+                let u = self.tree.binder("u", unit);
+                let thunk = self.tree.function(&[u], Some(ty), None);
+                let thunk = self.tree.marked(Mark::Zero, thunk);
+                held.push(self.tree.binder_of(kept.field, thunk));
+            }
+            if self.params_kept(&stop) {
+                let values = self.param_fields(&stop);
+                let ty = self.args_eq(binders_of, &values)?;
+                held.push(self.tree.binder(&format!("f#{EQS}"), ty));
+            }
+            let held = self.tuple_or_unit(&held);
+            branches.push((pat, self.tree.block(&[], Some(held))));
+        }
+        let frame = self.tree.name("frame");
+        let body = self.tree.matching(frame, &branches);
+        let body = self.tree.block(&[], Some(body));
+        let sort = self.tree.expr(Expr::Type);
+        let sort = self.tree.marked(Mark::Zero, sort);
+        Ok(self.tree.function(&binders, Some(sort), Some(body)))
+    }
+
+    /// The tuple type of these fields, or `Unit` with none.
+    fn tuple_or_unit(&mut self, fields: &[Binder]) -> ExprId {
+        if fields.is_empty() {
+            self.tree.name("Unit")
+        } else {
+            self.tree.tuple_type(fields)
+        }
+    }
+
+    /// `name#State`: the frame and what is held, over the driver's `Later`
+    /// and the arguments the task started with.
+    fn state_def(&mut self, names: &PartNames, stops: &[(usize, Stop)]) -> Elab<ExprId> {
+        let later = later_type(self.tree);
+        let args_ty = self.tree.name_of(names.args);
+        let params = [
+            self.tree.binder(LATER, later),
+            self.tree.binder("args#", args_ty),
+        ];
+        let frame_ty = self.frame_at(names);
+        let held = self.tree.name_of(names.held);
+        let later_name = self.tree.name(LATER);
+        let args_name = self.tree.name("args#");
+        let frame_name = self.tree.name("frame");
+        // With slots the frame names `Later#`, which `name#Held` then reads
+        // off it.
+        let args = match self.futures.is_empty() {
+            true => vec![
+                self.tree.arg(None, later_name),
+                self.tree.arg(None, args_name),
+                self.tree.arg(None, frame_name),
+            ],
+            false => vec![
+                self.tree.arg(None, args_name),
+                self.tree.arg(None, frame_name),
+                self.tree.arg(Some(LATER), later_name),
+            ],
+        };
+        let held_ty = self.tree.call(held, &args);
+        let fields = vec![
+            self.tree.binder("frame", frame_ty),
+            self.tree.binder("held", held_ty),
+        ];
+        let state = self.tree.sym("State");
+        let once = self.frame_runs_once
+            || stops.iter().any(|(_, stop)| {
+                stop.fields
+                    .iter()
+                    .any(|field| matches!(field.how, How::Kept(Held::Once | Held::Token)))
+            });
+        let mark = (!once).then_some(Mark::Many);
+        Ok(self.tree.type_def(mark, &params, &[(state, fields)]))
+    }
+
+    /// `name#State(Later#, args#)`.
+    fn state_of_later(&mut self, names: &PartNames) -> ExprId {
+        let state = self.tree.name_of(names.state);
+        let later = self.tree.name(LATER);
+        let args = self.tree.name("args#");
+        let list = [self.tree.arg(None, later), self.tree.arg(None, args)];
+        self.tree.call(state, &list)
+    }
+
+    /// `args#: 0 name#Args` where the arguments are erased, and `args#:
+    /// name#Args` elsewhere.
+    fn args_binder(&mut self, names: &PartNames, erased: bool) -> Binder {
+        let ty = self.tree.name_of(names.args);
+        let ty = if erased {
+            self.tree.marked(Mark::Zero, ty)
+        } else {
+            ty
+        };
+        self.tree.binder("args#", ty)
+    }
+
+    /// `name#Output`: the type of the result at the arguments, each
+    /// parameter it names read off them.
+    fn output_def(&mut self, names: &PartNames, result: ExprId) -> Elab<ExprId> {
+        let args = self.args_binder(names, true);
+        let sort = self.tree.expr(Expr::Type);
+        let mut stmts = Vec::new();
+        for param in self.params.clone() {
+            let pat = self.tree.pat_name(param);
+            let base = self.tree.name("args#");
+            let field = Ident::new(param, self.tree.span);
+            let value = self.tree.expr(Expr::Path { base, field });
+            stmts.push(self.tree.let_stmt(pat, None, value, None));
+        }
+        let result = self.copy_expr(result)?;
+        let body = self.tree.block(&stmts, Some(result));
+        Ok(self.tree.function(&[args], Some(sort), Some(body)))
+    }
+
+    /// `name#Asks`: of each state, the request it waits on, rebuilt from what
+    /// it holds; `.None` at the start.
+    fn asks_def(
+        &mut self,
+        names: &PartNames,
+        params: &[Symbol],
+        stops: &[(usize, Stop)],
+    ) -> Elab<ExprId> {
+        let later = later_type(self.tree);
+        let args = self.args_binder(names, true);
+        let state = self.state_of_later(names);
+        // The state is only read in types here (`lang.md` 4.11).
+        let state = self.tree.marked(Mark::Zero, state);
+        let binders = [
+            self.tree.binder(LATER, later),
+            args,
+            self.tree.binder("state", state),
+        ];
+        let option = self.tree.name("Option");
+        let request = self.tree.request_type();
+        let arg = self.tree.arg(None, request);
+        let result = self.tree.call(option, &[arg]);
+        // `.State(frame = frame#, held = held#) = state;`
+        let frame_pat = self.tree.pat_named("frame#");
+        let held_pat = self.tree.pat_named("held#");
+        let frame_sym = self.tree.sym("frame");
+        let held_sym = self.tree.sym("held");
+        let whole = self
+            .tree
+            .pat_ctor("State", &[(frame_sym, frame_pat), (held_sym, held_pat)]);
+        let state_name = self.tree.name("state");
+        let open = self.tree.let_stmt(whole, None, state_name, None);
+        let start = self.start_pattern(params);
+        let none = self.tree.ctor("None");
+        let mut branches = vec![(start, self.tree.block(&[], Some(none)))];
+        let held_sym = self.tree.sym("held#");
+        for at in 0..self.numbers.len() {
+            let ctor = format!("Await{}", at + 1);
+            let stop = stops
+                .iter()
+                .find(|(number, _)| *number == at)
+                .map(|(_, stop)| stop.clone());
+            let Some(stop) = stop else {
+                // A state no path reaches waits on nothing.
+                let pat = self.tree.pat_ctor(&ctor, &[]);
+                let none = self.tree.ctor("None");
+                branches.push((pat, self.tree.block(&[], Some(none))));
+                continue;
+            };
+            let mut fields: Vec<(Symbol, PatId)> = stop
+                .fields
+                .iter()
+                .map(|field| (field.field, self.tree.pat_name(field.field)))
+                .collect();
+            if let Some(machine) = stop.child {
+                // What the child waits on, in the state its slot holds.
+                let field = self.tree.sym(&format!("fa#{at}"));
+                let args = self.tree.sym(&format!("a#{at}"));
+                fields.push((field, self.tree.pat_name(args)));
+                let field = self.tree.sym(&format!("fs#{at}"));
+                let state = self.tree.sym(&format!("s#{at}"));
+                fields.push((field, self.tree.pat_name(state)));
+                let pat = self
+                    .tree
+                    .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
+                let reach = self.field_reach(&stop, true, Some(held_sym))?;
+                let asks = self.child_asks(machine, &reach, at);
+                branches.push((pat, self.tree.block(&[], Some(asks))));
+                continue;
+            }
+            let pat = self
+                .tree
+                .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
+            let reach = self.field_reach(&stop, true, Some(held_sym))?;
+            let want = self.core_of(stop.want, stop.want_level, reach);
+            let some = self.tree.ctor("Some");
+            let arg = self.tree.arg(Some("value"), want);
+            let value = self.tree.call(some, &[arg]);
+            branches.push((pat, self.tree.block(&[], Some(value))));
+        }
+        let frame = self.tree.name("frame#");
+        let matched = self.tree.matching(frame, &branches);
+        let body = self.tree.block(&[open], Some(matched));
+        let function = self.tree.function(&binders, Some(result), Some(body));
+        Ok(self.tree.marked(Mark::Zero, function))
+    }
+
+    /// `name#start`: the state a task starts in, the arguments moved into the
+    /// frame, each equal to itself.
+    fn start_def(&mut self, names: &PartNames) -> ExprId {
+        let later = later_type(self.tree);
+        let args = self.args_binder(names, true);
+        let binders = [self.tree.binder(LATER, later), args];
+        let result = self.state_of_later(names);
+        let value = self.start_value();
+        let body = self.tree.block(&[], Some(value));
+        // A call of it is a term, which a type names: the state may be used
+        // once, and a function that gives such a value is an action (rule 6
+        // of `lang.md` 1.3). `begin` of the record builds it where the task
+        // starts.
+        let function = self.tree.function(&binders, Some(result), Some(body));
+        self.tree.marked(Mark::Zero, function)
+    }
+
+    /// `name#begin`: the first state, built where the task starts from the
+    /// arguments it holds, with the equation that it is the one `name#start`
+    /// gives, by the definition of that one (`lang.md` 4.11).
+    ///
+    /// ```text
+    /// function (Later#, args#: name#Args) -> (state: name#State(Later#, args#),
+    ///     same: Eq(state, name#start(Later#, args#)), filled: Filled(state))
+    ///     { (state = ..., same = .Refl) }
+    /// ```
+    ///
+    /// The state is built of the arguments, a value in hand, so the checker
+    /// decides that it is full (`lang.md` 3.1).
+    ///
+    /// ```text
+    /// ```
+    fn begin_def(&mut self, names: &PartNames) -> ExprId {
+        let later = later_type(self.tree);
+        let args = self.args_binder(names, false);
+        let binders = [self.tree.binder(LATER, later), args];
+        let state_ty = self.state_of_later(names);
+        let same_ty = {
+            let eq = self.tree.name("Eq");
+            let state = self.tree.name("state");
+            let head = self.tree.name_of(names.start);
+            let later = self.tree.name(LATER);
+            let args = self.tree.name("args#");
+            let list = [
+                self.tree.arg(Some(LATER), later),
+                self.tree.arg(Some("args#"), args),
+            ];
+            let first = self.tree.call(head, &list);
+            let list = [self.tree.arg(None, state), self.tree.arg(None, first)];
+            self.tree.call(eq, &list)
+        };
+        let filled_ty = {
+            let head = self.tree.name("Filled");
+            let state = self.tree.name("state");
+            let arg = self.tree.arg(None, state);
+            self.tree.call(head, &[arg])
+        };
+        let fields = [
+            self.tree.binder("state", state_ty),
+            self.tree.binder("same", same_ty),
+            self.tree.binder("filled", filled_ty),
+        ];
+        let result = self.tree.tuple_type(&fields);
+        let value = self.start_value();
+        let refl = self.tree.ctor("Refl");
+        let entries = [
+            self.tree.arg(Some("state"), value),
+            self.tree.arg(Some("same"), refl),
+        ];
+        let tuple = self.tree.tuple(&entries);
+        let body = self.tree.block(&[], Some(tuple));
+        self.tree.function(&binders, Some(result), Some(body))
+    }
+
+    /// The first state, read off `args#`: `.State(frame = .Start(p =
+    /// args#.p, ...), held = (f#k = .Refl))`. Each parameter, a token too,
+    /// is read by its path: the type of one may name another, which a path
+    /// names as the type of `args#` does. The value is one expression, with
+    /// no block: a block states the facts of the accesses in scope in front
+    /// of what it makes (`lang.md` 4.6), which gives a token back under a
+    /// new name, and the first state would then not be the same term in
+    /// `begin`, which runs, and in `start`, which is erased.
+    fn start_value(&mut self) -> ExprId {
+        let params = self.params.clone();
+        let mut fields = Vec::with_capacity(params.len());
+        for (index, param) in params.iter().enumerate() {
+            let field = Ident::new(*param, self.tree.span);
+            let base = self.tree.name("args#");
+            let value = self.tree.expr(Expr::Path { base, field });
+            let arg = Arg {
+                name: Some(field),
+                value,
+            };
+            fields.push((index, arg));
+        }
+        let fields = self.runs_first(fields);
+        let start = self.tree.ctor("Start");
+        let frame = if fields.is_empty() {
+            start
+        } else {
+            self.tree.call(start, &fields)
+        };
+        let held = if self.any_equated() {
+            let refl = self.tree.ctor("Refl");
+            let eq = self.tree.arg(Some(&format!("f#{EQS}")), refl);
+            self.tree.held_tuple(&[eq])
+        } else {
+            self.tree.ctor("Unit")
+        };
+        let args = [
+            self.tree.arg(Some("frame"), frame),
+            self.tree.arg(Some("held"), held),
+        ];
+        let state = self.tree.ctor("State");
+        self.tree.call(state, &args)
+    }
+
+    /// `.Start(p, ...)`, each parameter bound by its name: the bare name
+    /// where it is held in the program, `name = name` where it is a token or
+    /// erased (`lang.md` 2.6).
+    fn start_pattern(&mut self, params: &[Symbol]) -> PatId {
+        let fields: Vec<(usize, (Symbol, PatId))> = params
+            .iter()
+            .enumerate()
+            .map(|(index, sym)| (index, (*sym, self.tree.pat_name(*sym))))
+            .collect();
+        let fields = self.runs_first(fields);
+        let labelled: BTreeSet<Symbol> = params
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !self.param_runs(*index))
+            .map(|(_, sym)| *sym)
+            .collect();
+        self.tree.pat_ctor_with("Start", &fields, &labelled)
+    }
+
+    /// The entries of the parameters, each with its number, those held in
+    /// the program first and the rest after, each part in the order of the
+    /// parameters: a token or an erased entry is written after the ones
+    /// that run (`lang.md` 2.3).
+    ///
+    /// Cost: linear in the entries.
+    /// Invariants: none.
+    /// Mirrors: none.
+    /// Called by: [`Lowering::args_value`], [`Lowering::start_pattern`],
+    /// [`Lowering::start_value`], [`Lowering::args_eq`].
+    fn runs_first<T>(&self, entries: Vec<(usize, T)>) -> Vec<T> {
+        let (runs, rest): (Vec<_>, Vec<_>) = entries
+            .into_iter()
+            .partition(|(index, _)| self.param_runs(*index));
+        runs.into_iter()
+            .chain(rest)
+            .map(|(_, entry)| entry)
+            .collect()
+    }
+
+    /// Whether the parameter numbered `index` is held in the program, as
+    /// the plain function saw it at any `await`: a token or an erased one is
+    /// not.
+    fn param_runs(&self, index: usize) -> bool {
+        let Some(level) = self.param_levels.get(index) else {
+            return true;
+        };
+        self.seen
+            .values()
+            .find_map(|seen| seen.locals.get(level))
+            .is_none_or(|local| matches!(local.held, Held::Once | Held::Many))
+    }
+
+    /// `name#step`: given the driver's `Block` and `Later`, its `hold`, the
+    /// arguments and the state the task started with, the step, a function
+    /// of the type `StepOf` of `std.driver`. The type of the result is the
+    /// same at every state: it is read off the arguments.
+    fn step_def(&mut self, names: &PartNames, branches: Vec<(PatId, ExprId)>) -> ExprId {
+        let block = block_type(self.tree);
+        let later = later_type(self.tree);
+        let hold = hold_type(self.tree);
+        let args = self.args_binder(names, true);
+        let state = self.state_of_later(names);
+        let first = self.tree.marked(Mark::Zero, state);
+        let capturable = {
+            let head = self.tree.name("Capturable");
+            let args_ty = self.tree.name_of(names.args);
+            let arg = self.tree.arg(None, args_ty);
+            self.tree.call(head, &[arg])
+        };
+        let binders = [
+            self.tree.binder(BLOCK, block),
+            self.tree.binder(LATER, later),
+            self.tree.binder(HOLD, hold),
+            args,
+            // That the arguments are objective held at `0`: the step's
+            // families capture them (`lang.md` 2.5, 3.8), and whoever steps
+            // it decides it.
+            self.tree.binder("capturable#", capturable),
+            // `first#`: no name of the program is hidden by it.
+            self.tree.binder("first#", first),
+        ];
+        let step_of = self.tree.path(&["std", "driver", "StepOf"]);
+        let block_name = self.tree.name(BLOCK);
+        let output = self.output_of_args(names);
+        let first_name = self.tree.name("first#");
+        let asks = self.asks_at_state(names, LATER, "args#");
+        let children = self.children_at(names, LATER, "args#");
+        let kids = {
+            let head = self.tree.name_of(names.kids);
+            let later = self.tree.name(LATER);
+            let args = self.tree.name("args#");
+            let at = self.tree.name("at");
+            let state = self.tree.name("state");
+            let list = [
+                self.tree.arg(None, at),
+                self.tree.arg(None, state),
+                self.tree.arg(Some(LATER), later),
+                self.tree.arg(Some("args#"), args),
+            ];
+            let call = self.tree.call(head, &list);
+            let body = self.tree.block(&[], Some(call));
+            let at_pat = self.tree.pat_named("at");
+            let state_pat = self.tree.pat_named("state");
+            self.tree.lambda(&[(None, at_pat), (None, state_pat)], body)
+        };
+        let args = [
+            self.tree.arg(None, block_name),
+            self.tree.arg(None, output),
+            self.tree.arg(None, first_name),
+            self.tree.arg(None, asks),
+            self.tree.arg(None, kids),
+            self.tree.arg(Some("C"), children),
+        ];
+        let result = self.tree.call(step_of, &args);
+        // `(got = whole#, same = read#) = std.memory.move_out(at = at#.state.ref);`
+        // The state is a value the cell owns: the step takes it out, and a
+        // stop writes the next one back (`lang.md` 4.11).
+        let whole = self.tree.pat_named("whole#");
+        let read_pat = self.tree.pat_named("read#");
+        let got_sym = self.tree.sym("got");
+        let same_sym = self.tree.sym("same");
+        let pat = self
+            .tree
+            .pat_tuple(&[(Some(got_sym), whole), (Some(same_sym), read_pat)]);
+        let read = self.tree.path(&["std", "memory", "move_out"]);
+        let at = self.tree.name("at#");
+        let cell = self.tree.field(at, "state");
+        let address = self.tree.expr(Expr::AddressOf(cell));
+        let arg = self.tree.arg(Some("at"), address);
+        let call = self.tree.call(read, &[arg]);
+        let read_stmt = self.tree.let_stmt(pat, None, call, None);
+        // `match whole# { .State(frame = phase#, held = held#) { match phase# { ... } } }`
+        let phase = self.tree.name("phase#");
+        let inner = self.tree.matching(phase, &branches);
+        let inner = self.tree.block(&[], Some(inner));
+        let phase_pat = self.tree.pat_named("phase#");
+        let held_pat = self.tree.pat_named("held#");
+        let frame_sym = self.tree.sym("frame");
+        let held_sym = self.tree.sym("held");
+        let opened = self
+            .tree
+            .pat_ctor("State", &[(frame_sym, phase_pat), (held_sym, held_pat)]);
+        let whole_name = self.tree.name("whole#");
+        let outer = self.tree.matching(whole_name, &[(opened, inner)]);
+        let body = self.tree.block(&[read_stmt], Some(outer));
+        // `function (at#, got#, thread = thread, done = done, host = host, root = root, may = may) { ... }`
+        let at_pat = self.tree.pat_named("at#");
+        // A machine with slots reads what woke it and what it holds of its
+        // slots at the state read (see `Lowering::opened`).
+        let children = !self.futures.is_empty();
+        let got_pat = self.tree.pat_named(if children { "got0#" } else { "got#" });
+        let mut params: Vec<(Option<&str>, PatId)> = vec![(None, at_pat), (None, got_pat)];
+        if children {
+            let kids = self.tree.pat_named("kids0#");
+            params.push((Some("kids"), kids));
+        }
+        // The type of the cell a loop the step writes carries names the
+        // state (see `Lowering::written_states`).
+        let state = self.tree.pat_named("state");
+        params.push((Some("state"), state));
+        // That the state is full: the move out of the cell reads it
+        // (`lang.md` 3.1, 4.11).
+        let filled = self.tree.pat_named("filled#");
+        params.push((Some("filled"), filled));
+        for name in GIVEN {
+            let pat = self.tree.pat_named(name);
+            params.push((Some(name), pat));
+        }
+        let lambda = self.tree.lambda(&params, body);
+        let lambda = self.tree.block(&[], Some(lambda));
+        self.tree.function(&binders, Some(result), Some(lambda))
+    }
+
+    /// `F.Args`: the type of the arguments of the machine a future awaits.
+    fn child_args_type(
+        &mut self,
+        machine: (TermId, u32),
+        reach: &Rc<BTreeMap<u32, Reach>>,
+    ) -> ExprId {
+        let f = self.core_of(machine.0, machine.1, reach.clone());
+        self.tree.field(f, "Args")
+    }
+
+    /// `F.State(Later#, a#k)`: the type of the state of the child awaited at
+    /// the `await` numbered `at`.
+    fn child_state_type(
+        &mut self,
+        machine: (TermId, u32),
+        reach: &Rc<BTreeMap<u32, Reach>>,
+        args: &str,
+    ) -> ExprId {
+        let f = self.core_of(machine.0, machine.1, reach.clone());
+        let state = self.tree.field(f, "State");
+        let later = self.tree.name(LATER);
+        let args = self.tree.name(args);
+        let list = [self.tree.arg(None, later), self.tree.arg(None, args)];
+        self.tree.call(state, &list)
+    }
+
+    /// `F.Asks(a#k, s#k, Later = Later#)`: what the child waits on in
+    /// the state its slot holds.
+    fn child_asks(
+        &mut self,
+        machine: (TermId, u32),
+        reach: &Rc<BTreeMap<u32, Reach>>,
+        at: usize,
+    ) -> ExprId {
+        let f = self.core_of(machine.0, machine.1, reach.clone());
+        let asks = self.tree.field(f, "Asks");
+        let args = self.tree.name(&format!("a#{at}"));
+        let state = self.tree.name(&format!("s#{at}"));
+        let later = self.tree.name(LATER);
+        let list = [
+            self.tree.arg(None, args),
+            self.tree.arg(None, state),
+            self.tree.arg(Some("Later"), later),
+        ];
+        self.tree.call(asks, &list)
+    }
+
+    /// `F.start(Later#, a#k)`: the first state of the child
+    /// awaited at the `await` numbered `at`.
+    fn child_first(
+        &mut self,
+        machine: (TermId, u32),
+        reach: &Rc<BTreeMap<u32, Reach>>,
+        at: usize,
+    ) -> ExprId {
+        let f = self.core_of(machine.0, machine.1, reach.clone());
+        let start = self.tree.field(f, "start");
+        let args = self.tree.name(&format!("a#{at}"));
+        let later = self.tree.name(LATER);
+        // `start` is an erased function: its arguments are by position.
+        let list = [self.tree.arg(None, later), self.tree.arg(None, args)];
+        self.tree.call(start, &list)
+    }
+
+    /// `name#Children`: the record of the slots of the children the function
+    /// awaits, one for each `await` on a future, at the driver's `Later`
+    /// (`lang.md` 2.5). With none it is the empty record.
+    ///
+    /// ```text
+    /// type (Later#, args#) { Children(c#k: std.driver.Slot(F = F_k, Later = Later#), ...) }
+    /// ```
+    fn children_def(&mut self, names: &PartNames, stops: &[(usize, Stop)]) -> Elab<ExprId> {
+        let later = later_type(self.tree);
+        let args_ty = self.tree.name_of(names.args);
+        // Only read in types (`lang.md` 4.11).
+        let args_erased = self.tree.marked(Mark::Zero, args_ty);
+        let params = [
+            self.tree.binder(LATER, later),
+            self.tree.binder("args#", args_erased),
+        ];
+        let mut fields = Vec::new();
+        for (at, stop) in stops {
+            let Some(machine) = stop.child else {
+                continue;
+            };
+            let reach = self.field_reach(stop, false, None)?;
+            let f = self.core_of(machine.0, machine.1, reach);
+            let slot = self.tree.path(&["std", "driver", "Slot"]);
+            let later = self.tree.name(LATER);
+            let list = [
+                self.tree.arg(Some("F"), f),
+                self.tree.arg(Some("Later"), later),
+            ];
+            let ty = self.tree.call(slot, &list);
+            fields.push(self.tree.binder(&format!("c#{at}"), ty));
+        }
+        // An empty record is copied as its no bytes are.
+        let mark = fields.is_empty().then_some(Mark::Many);
+        let name = self.tree.sym("Children");
+        Ok(self.tree.type_def(mark, &params, &[(name, fields)]))
+    }
+
+    /// `name#Kids`: what the task holds of its slots in each state. At the
+    /// state of an `await` on a future, what the cut of its slot leaves, at
+    /// the child's arguments, first state and current state; the other slots
+    /// empty. Everywhere else, the empty access to the record (`lang.md` 2.5,
+    /// 2.10).
+    fn kids_def(
+        &mut self,
+        names: &PartNames,
+        params: &[Symbol],
+        stops: &[(usize, Stop)],
+    ) -> Elab<ExprId> {
+        let later = later_type(self.tree);
+        let args_ty = self.tree.name_of(names.args);
+        let children = {
+            let head = self.tree.name_of(names.children);
+            let later = self.tree.name(LATER);
+            let args = self.tree.name("args#");
+            let list = [self.tree.arg(None, later), self.tree.arg(None, args)];
+            let call = self.tree.call(head, &list);
+            let reference = self.tree.path(&["std", "memory", "Ref"]);
+            let arg = self.tree.arg(None, call);
+            self.tree.call(reference, &[arg])
+        };
+        let state = self.state_of_later(names);
+        // Only read in types (`lang.md` 4.11).
+        let args_erased = self.tree.marked(Mark::Zero, args_ty);
+        let state_erased = self.tree.marked(Mark::Zero, state);
+        let binders = [
+            self.tree.binder(LATER, later),
+            self.tree.binder("args#", args_erased),
+            self.tree.binder("at", children),
+            self.tree.binder("state", state_erased),
+        ];
+        let sort = self.tree.expr(Expr::Type);
+        let result = self.tree.marked(Mark::Tracked, sort);
+        let frame_pat = self.tree.pat_named("frame#");
+        let held_pat = self.tree.pat_named("held#");
+        let frame_sym = self.tree.sym("frame");
+        let held_sym = self.tree.sym("held");
+        let whole = self
+            .tree
+            .pat_ctor("State", &[(frame_sym, frame_pat), (held_sym, held_pat)]);
+        let state_name = self.tree.name("state");
+        let open = self.tree.let_stmt(whole, None, state_name, None);
+        let slots: Vec<usize> = stops
+            .iter()
+            .filter(|(_, stop)| stop.child.is_some())
+            .map(|(at, _)| *at)
+            .collect();
+        let start = self.start_pattern(params);
+        let empty = self.empty_kids();
+        let mut branches = vec![(start, empty)];
+        for at in 0..self.numbers.len() {
+            let ctor = format!("Await{}", at + 1);
+            let stop = stops
+                .iter()
+                .find(|(number, _)| *number == at)
+                .map(|(_, stop)| stop.clone());
+            let Some(stop) = stop else {
+                let pat = self.tree.pat_ctor(&ctor, &[]);
+                let empty = self.empty_kids();
+                branches.push((pat, empty));
+                continue;
+            };
+            let mut fields: Vec<(Symbol, PatId)> = stop
+                .fields
+                .iter()
+                .map(|field| (field.field, self.tree.pat_name(field.field)))
+                .collect();
+            let Some(machine) = stop.child else {
+                let pat = self
+                    .tree
+                    .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
+                let empty = self.empty_kids();
+                branches.push((pat, empty));
+                continue;
+            };
+            let field = self.tree.sym(&format!("fa#{at}"));
+            let args = self.tree.sym(&format!("a#{at}"));
+            fields.push((field, self.tree.pat_name(args)));
+            let field = self.tree.sym(&format!("fs#{at}"));
+            let state = self.tree.sym(&format!("s#{at}"));
+            fields.push((field, self.tree.pat_name(state)));
+            let pat = self
+                .tree
+                .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
+            let reach = self.field_reach(&stop, true, Some(held_sym))?;
+            let held = self.slot_tokens(machine, &reach, at, &slots);
+            branches.push((pat, self.tree.block(&[], Some(held))));
+        }
+        // The state taken apart by a `match`, as each branch of the frame is:
+        // a fact of all of them is read branch by branch (`lang.md` 4.8).
+        let _ = open;
+        let frame = self.tree.name("frame#");
+        let matched = self.tree.matching(frame, &branches);
+        let inner = self.tree.block(&[], Some(matched));
+        let state_name = self.tree.name("state");
+        let frame_pat = self.tree.pat_named("frame#");
+        let held_pat = self.tree.pat_named("held#");
+        let whole = self
+            .tree
+            .pat_ctor("State", &[(frame_sym, frame_pat), (held_sym, held_pat)]);
+        let outer = self.tree.matching(state_name, &[(whole, inner)]);
+        let body = self.tree.block(&[], Some(outer));
+        Ok(self.tree.function(&binders, Some(result), Some(body)))
+    }
+
+    /// The tuple type of the tokens the task holds of its slots while the
+    /// child of the `await` numbered `at` runs: the shell of the record, the
+    /// empty access to each other slot, the shells of the slot and of the
+    /// child's cell at its full type, and the accesses to the child's fields.
+    fn slot_tokens(
+        &mut self,
+        machine: (TermId, u32),
+        reach: &Rc<BTreeMap<u32, Reach>>,
+        at: usize,
+        slots: &[usize],
+    ) -> ExprId {
+        let access = |tree: &mut Gen, path: &[&str]| -> ExprId {
+            let mut base = tree.name("at");
+            for step in path {
+                base = tree.field(base, step);
+            }
+            tree.expr(Expr::AddressOf(base))
+        };
+        let slot = format!("c#{at}");
+        let first = self.child_first(machine, reach, at);
+        let state = self.tree.name(&format!("s#{at}"));
+        let mut binders = Vec::new();
+        // The shell of the record of slots.
+        let shell = self.tree.path(&["std", "memory", "Shell"]);
+        let at_name = self.tree.name("at");
+        let uninit = self.tree.ctor("Uninit");
+        let list = [self.tree.arg(None, at_name), self.tree.arg(None, uninit)];
+        let ty = self.tree.call(shell, &list);
+        binders.push(self.tree.binder("record", ty));
+        // Each other slot, empty.
+        for other in slots {
+            if *other == at {
+                continue;
+            }
+            let name = format!("c#{other}");
+            let address = access(self.tree, &[&name]);
+            let empty = self.tree.path(&["std", "memory", "Access"]);
+            let uninit = self.tree.ctor("Uninit");
+            let list = [self.tree.arg(None, address), self.tree.arg(None, uninit)];
+            let ty = self.tree.call(empty, &list);
+            binders.push(self.tree.binder(&name, ty));
+        }
+        // The shell of the slot, at the child's arguments and first state.
+        let slot_ty = {
+            let f = self.core_of(machine.0, machine.1, reach.clone());
+            let former = self.tree.path(&["std", "driver", "Slot"]);
+            let later = self.tree.name(LATER);
+            let args = self.tree.name(&format!("a#{at}"));
+            let list = [
+                self.tree.arg(None, f),
+                self.tree.arg(None, later),
+                self.tree.arg(None, args),
+                self.tree.arg(None, first),
+            ];
+            self.tree.call(former, &list)
+        };
+        let address = access(self.tree, &[&slot]);
+        let shell = self.tree.path(&["std", "memory", "Shell"]);
+        let uninit = self.tree.ctor("Uninit");
+        let list = [
+            self.tree.arg(None, address),
+            self.tree.arg(None, uninit),
+            self.tree.arg(Some("T"), slot_ty),
+        ];
+        let ty = self.tree.call(shell, &list);
+        binders.push(self.tree.binder("slot", ty));
+        // The shell of the child's cell.
+        let cell_ty = {
+            let f = self.core_of(machine.0, machine.1, reach.clone());
+            let cell = self.tree.field(f, "Cell");
+            let later = self.tree.name(LATER);
+            let args = self.tree.name(&format!("a#{at}"));
+            let first = self.child_first(machine, reach, at);
+            let list = [
+                self.tree.arg(None, later),
+                self.tree.arg(None, args),
+                self.tree.arg(None, first),
+            ];
+            self.tree.call(cell, &list)
+        };
+        let address = access(self.tree, &[&slot, "cell"]);
+        let shell = self.tree.path(&["std", "memory", "Shell"]);
+        let uninit = self.tree.ctor("Uninit");
+        let list = [
+            self.tree.arg(None, address),
+            self.tree.arg(None, uninit),
+            self.tree.arg(Some("T"), cell_ty),
+        ];
+        let ty = self.tree.call(shell, &list);
+        binders.push(self.tree.binder("cell", ty));
+        // The child's state, full.
+        let state_ty = self.child_state_type(machine, reach, &format!("a#{at}"));
+        let address = access(self.tree, &[&slot, "cell", "state"]);
+        let token = self.tree.path(&["std", "memory", "Access"]);
+        let init = self.tree.ctor("Init");
+        let arg = self.tree.arg(None, state);
+        let content = self.tree.call(init, &[arg]);
+        let list = [
+            self.tree.arg(None, address),
+            self.tree.arg(None, content),
+            self.tree.arg(Some("T"), state_ty),
+        ];
+        let ty = self.tree.call(token, &list);
+        binders.push(self.tree.binder("state", ty));
+        // Its result, empty.
+        let output = {
+            let f = self.core_of(machine.0, machine.1, reach.clone());
+            let output = self.tree.field(f, "Output");
+            let args = self.tree.name(&format!("a#{at}"));
+            let arg = self.tree.arg(None, args);
+            self.tree.call(output, &[arg])
+        };
+        let address = access(self.tree, &[&slot, "cell", "result"]);
+        let token = self.tree.path(&["std", "memory", "Access"]);
+        let uninit = self.tree.ctor("Uninit");
+        let list = [
+            self.tree.arg(None, address),
+            self.tree.arg(None, uninit),
+            self.tree.arg(Some("T"), output),
+        ];
+        let ty = self.tree.call(token, &list);
+        binders.push(self.tree.binder("result", ty));
+        // Its bell, as a step leaves it.
+        let address = access(self.tree, &[&slot, "cell", "ended"]);
+        let token = self.tree.path(&["std", "memory", "Access"]);
+        let bell = self.tree.ctor("Bell");
+        let rung = {
+            let count = self.number_zero();
+            let waiter = self.number_zero();
+            let list = [
+                self.tree.arg(Some("count"), count),
+                self.tree.arg(Some("waiter"), waiter),
+            ];
+            self.tree.call(bell, &list)
+        };
+        let list = [self.tree.arg(None, address), self.tree.arg(None, rung)];
+        let ty = self.tree.call(token, &list);
+        binders.push(self.tree.binder("ended", ty));
+        // What the child holds of its own slots.
+        let kids = {
+            let f = self.core_of(machine.0, machine.1, reach.clone());
+            let kids = self.tree.field(f, "Kids");
+            let later = self.tree.name(LATER);
+            let args = self.tree.name(&format!("a#{at}"));
+            let address = access(self.tree, &[&slot, "cell", "children"]);
+            let state = self.tree.name(&format!("s#{at}"));
+            let list = [
+                self.tree.arg(None, later),
+                self.tree.arg(None, args),
+                self.tree.arg(None, address),
+                self.tree.arg(None, state),
+            ];
+            self.tree.call(kids, &list)
+        };
+        binders.push(self.tree.binder("kids", kids));
+        self.tree.tuple_type(&binders)
+    }
+
+    /// The literal `0`.
+    fn number_zero(&mut self) -> ExprId {
+        let zero = self.tree.sym("0");
+        self.tree.expr(Expr::Number(zero))
+    }
+
+    /// `name#Frame`, at `Later#` where the machine has slots.
+    fn frame_at(&mut self, names: &PartNames) -> ExprId {
+        let frame = self.tree.name_of(names.frame);
+        if self.futures.is_empty() {
+            return frame;
+        }
+        let later = self.tree.name(LATER);
+        let arg = self.tree.arg(None, later);
+        self.tree.call(frame, &[arg])
+    }
+
+    /// `name#Children(later, args)`: the record of the slots, at those names.
+    fn children_at(&mut self, names: &PartNames, later: &str, args: &str) -> ExprId {
+        let head = self.tree.name_of(names.children);
+        let later = self.tree.name(later);
+        let args = self.tree.name(args);
+        let list = [self.tree.arg(None, later), self.tree.arg(None, args)];
+        self.tree.call(head, &list)
+    }
+
+    /// `{ std.memory.Access(at, .Uninit) }`: what a task holds of slots that
+    /// no child is in, the access to the empty record.
+    fn empty_kids(&mut self) -> ExprId {
+        let access = self.tree.path(&["std", "memory", "Access"]);
+        let at = self.tree.name("at");
+        let uninit = self.tree.ctor("Uninit");
+        let list = [self.tree.arg(None, at), self.tree.arg(None, uninit)];
+        let call = self.tree.call(access, &list);
+        self.tree.block(&[], Some(call))
+    }
+
+    /// `function (state) { name#Output(args#) }`: the type of the result,
+    /// whatever the state.
+    fn output_of_args(&mut self, names: &PartNames) -> ExprId {
+        let head = self.tree.name_of(names.output);
+        let args = self.tree.name("args#");
+        let arg = self.tree.arg(None, args);
+        let call = self.tree.call(head, &[arg]);
+        let body = self.tree.block(&[], Some(call));
+        let pat = self.tree.pat_named("state");
+        self.tree.lambda(&[(None, pat)], body)
+    }
+
+    /// `function (state) { name#Asks(state, Later# = later, args# = args) }`.
+    fn asks_at_state(&mut self, names: &PartNames, later: &str, args: &str) -> ExprId {
+        let head = self.tree.name_of(names.asks);
+        let state = self.tree.name("state");
+        let later_name = self.tree.name(later);
+        let args_name = self.tree.name(args);
+        let list = [
+            self.tree.arg(None, state),
+            self.tree.arg(Some(LATER), later_name),
+            self.tree.arg(Some("args#"), args_name),
+        ];
+        let call = self.tree.call(head, &list);
+        let body = self.tree.block(&[], Some(call));
+        let pat = self.tree.pat_named("state");
+        self.tree.lambda(&[(None, pat)], body)
+    }
+
+    /// The program's definition: `std.driver.Machine` and the record of the
+    /// parts.
+    fn record(&mut self, names: &PartNames) -> (ExprId, ExprId) {
+        let ty = self.tree.path(&["std", "driver", "Machine"]);
+        let step = self.tree.name_of(names.step);
+        let args_ty = self.tree.name_of(names.args);
+        // `State = function (Later, args) { name#State(Later, args) }`
+        let state = {
+            let head = self.tree.name_of(names.state);
+            let later = self.tree.name("Later");
+            let args = self.tree.name("args");
+            let list = [self.tree.arg(None, later), self.tree.arg(None, args)];
+            let call = self.tree.call(head, &list);
+            let body = self.tree.block(&[], Some(call));
+            let later_pat = self.tree.pat_named("Later");
+            let args_pat = self.tree.pat_named("args");
+            self.tree
+                .lambda(&[(None, later_pat), (None, args_pat)], body)
+        };
+        let needs = self.tree.name("Unit");
+        // `Output = function (args) { name#Output(args) }`
+        let output = {
+            let head = self.tree.name_of(names.output);
+            let args = self.tree.name("args");
+            let arg = self.tree.arg(None, args);
+            let call = self.tree.call(head, &[arg]);
+            let body = self.tree.block(&[], Some(call));
+            let args_pat = self.tree.pat_named("args");
+            self.tree.lambda(&[(None, args_pat)], body)
+        };
+        // `Cell = function (Later, args, first) { std.driver.TaskCell(function (state) { name#Output(args) }, first) }`
+        let cell = {
+            let head = self.tree.name_of(names.output);
+            let args = self.tree.name("args");
+            let arg = self.tree.arg(None, args);
+            let call = self.tree.call(head, &[arg]);
+            let body = self.tree.block(&[], Some(call));
+            let state_pat = self.tree.pat_named("state");
+            let family = self.tree.lambda(&[(None, state_pat)], body);
+            let cell = self.tree.path(&["std", "driver", "TaskCell"]);
+            let first = self.tree.name("first");
+            let children = self.children_at(names, "Later", "args");
+            let list = [
+                self.tree.arg(None, family),
+                self.tree.arg(None, first),
+                self.tree.arg(None, children),
+            ];
+            let cell = self.tree.call(cell, &list);
+            let body = self.tree.block(&[], Some(cell));
+            let later_pat = self.tree.pat_named("Later");
+            let args_pat = self.tree.pat_named("args");
+            let first_pat = self.tree.pat_named("first");
+            self.tree.lambda(
+                &[(None, later_pat), (None, args_pat), (None, first_pat)],
+                body,
+            )
+        };
+        // `Asks = function (args, state, Later = Later) { name#Asks(state, Later# = Later, args# = args) }`
+        let asks = {
+            let head = self.tree.name_of(names.asks);
+            let state_name = self.tree.name("state");
+            let later = self.tree.name("Later");
+            let args = self.tree.name("args");
+            let list = [
+                self.tree.arg(None, state_name),
+                self.tree.arg(Some(LATER), later),
+                self.tree.arg(Some("args#"), args),
+            ];
+            let call = self.tree.call(head, &list);
+            let body = self.tree.block(&[], Some(call));
+            let state_pat = self.tree.pat_named("state");
+            let later_pat = self.tree.pat_named("Later");
+            let args_pat = self.tree.pat_named("args");
+            self.tree.lambda(
+                &[
+                    (None, args_pat),
+                    (None, state_pat),
+                    (Some("Later"), later_pat),
+                ],
+                body,
+            )
+        };
+        // `Children = function (Later, args) { name#Children(Later, args) }`.
+        let children = {
+            let body = self.children_at(names, "Later", "args");
+            let body = self.tree.block(&[], Some(body));
+            let later_pat = self.tree.pat_named("Later");
+            let args_pat = self.tree.pat_named("args");
+            self.tree
+                .lambda(&[(None, later_pat), (None, args_pat)], body)
+        };
+        // `Kids = function (Later, args, at, state) { name#Kids(Later, args, at, state) }`.
+        let kids = {
+            let head = self.tree.name_of(names.kids);
+            let later = self.tree.name("Later");
+            let args = self.tree.name("args");
+            let at = self.tree.name("at");
+            let state = self.tree.name("state");
+            let list = [
+                self.tree.arg(None, at),
+                self.tree.arg(None, state),
+                self.tree.arg(Some(LATER), later),
+                self.tree.arg(Some("args#"), args),
+            ];
+            let body = self.tree.call(head, &list);
+            let body = self.tree.block(&[], Some(body));
+            let later_pat = self.tree.pat_named("Later");
+            let args_pat = self.tree.pat_named("args");
+            let at_pat = self.tree.pat_named("at");
+            let state_pat = self.tree.pat_named("state");
+            self.tree.lambda(
+                &[
+                    (None, later_pat),
+                    (None, args_pat),
+                    (None, at_pat),
+                    (None, state_pat),
+                ],
+                body,
+            )
+        };
+        // `start = function (Later#, args#) { name#start(Later#, args#) }`:
+        // a lambda takes the field's kind, a named erased function its own.
+        let start = {
+            let head = self.tree.name_of(names.start);
+            let later = self.tree.name(LATER);
+            let args = self.tree.name("args#");
+            let list = [
+                self.tree.arg(Some(LATER), later),
+                self.tree.arg(Some("args#"), args),
+            ];
+            let call = self.tree.call(head, &list);
+            let body = self.tree.block(&[], Some(call));
+            let later_pat = self.tree.pat_named(LATER);
+            let args_pat = self.tree.pat_named("args#");
+            // An erased function takes every binder by position.
+            self.tree
+                .lambda(&[(None, later_pat), (None, args_pat)], body)
+        };
+        let begin = self.tree.name_of(names.begin);
+        let ctor = self.tree.ctor("Machine");
+        let args = [
+            self.tree.arg(Some("begin"), begin),
+            self.tree.arg(Some("step"), step),
+            self.tree.arg(Some("Args"), args_ty),
+            self.tree.arg(Some("State"), state),
+            self.tree.arg(Some("Needs"), needs),
+            self.tree.arg(Some("Output"), output),
+            self.tree.arg(Some("Cell"), cell),
+            self.tree.arg(Some("Children"), children),
+            self.tree.arg(Some("Kids"), kids),
+            self.tree.arg(Some("Asks"), asks),
+            // Erased, so after the fields that run.
+            self.tree.arg(Some("start"), start),
+        ];
+        let value = self.tree.call(ctor, &args);
+        (ty, value)
+    }
+}
+
+/// `function (kept: 0 std.driver.Leaf, rest: 0 Later#(kept)) -> (get: 0
+/// function (u: Unit) -> Later#(kept), same: Eq(get(.Unit), rest))`: what a
+/// driver gives a step to hold, erased, a value of what it keeps of a race.
+fn hold_type(tree: &mut Gen) -> ExprId {
+    let leaf = tree.path(&["std", "driver", "Leaf"]);
+    let leaf = tree.marked(Mark::Zero, leaf);
+    let kept = tree.binder("kept", leaf);
+    let later_kept = |tree: &mut Gen| {
+        let later = tree.name(LATER);
+        let kept = tree.name("kept");
+        let arg = tree.arg(None, kept);
+        tree.call(later, &[arg])
+    };
+    let rest_ty = later_kept(tree);
+    let rest_ty = tree.marked(Mark::Zero, rest_ty);
+    let rest = tree.binder("rest", rest_ty);
+    let unit = tree.name("Unit");
+    let u = tree.binder("u", unit);
+    let gives = later_kept(tree);
+    let thunk = tree.function(&[u], Some(gives), None);
+    let thunk = tree.marked(Mark::Zero, thunk);
+    let get = tree.binder("get", thunk);
+    let eq = tree.name("Eq");
+    let get_name = tree.name("get");
+    let unit_ctor = tree.ctor("Unit");
+    let arg = tree.arg(None, unit_ctor);
+    let applied = tree.call(get_name, &[arg]);
+    let rest_name = tree.name("rest");
+    let args = [tree.arg(None, applied), tree.arg(None, rest_name)];
+    let same_ty = tree.call(eq, &args);
+    let same = tree.binder("same", same_ty);
+    let result = tree.tuple_type(&[get, same]);
+    tree.function(&[kept, rest], Some(result), None)
+}
+
+/// The type of a term an `Expr::Core` stands for, where it stands, as the
+/// passes over the core type it (`lang.md` 1.3). The kernel types it again.
+///
+/// # Cost
+///
+/// One [`lus_core::check::typing::type_of`] of the term.
+///
+/// # Called by
+///
+/// `crate::expr::infer`.
+pub fn type_of_core(ctx: &mut Ctx, term: TermId, value: &Value) -> Elab<Value> {
+    let _ = value;
+    let mut locals = ctx.scope_locals();
+    let (cx, levels) = ctx.core_mut();
+    Ok(lus_core::check::typing::type_of(
+        cx,
+        levels,
+        &mut locals,
+        term,
+    )?)
+}

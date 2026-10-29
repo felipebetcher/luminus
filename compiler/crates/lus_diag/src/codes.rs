@@ -158,6 +158,13 @@ codes! {
     MAIN_IS_NAMED = 2041, "a mention of `main`";
     /// A `match` on an `Exited`, which is only given back.
     MATCH_ON_EXITED = 2042, "a `match` on an `Exited`";
+    /// An `await` where no state of the machine of an async function can
+    /// stand, or outside an async body.
+    AWAIT_WHERE_NO_STATE_STANDS = 2043, "an `await` where no async body stops";
+    /// What lives across an `await` and no state can keep: a value of the
+    /// driver's `Later`, a token in a field of a record, a type that names
+    /// what the driver gives.
+    NOT_KEPT_ACROSS_AN_AWAIT = 2044, "what lives across an `await` cannot be kept";
     /// An arithmetic goal that section 3.1 could not close.
     ARITHMETIC_HOLE_FAILS = 3001, "an arithmetic hole fails";
     /// An equality goal that section 3.2 could not close.

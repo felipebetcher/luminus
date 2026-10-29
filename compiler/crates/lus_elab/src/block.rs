@@ -367,7 +367,9 @@ fn note_block_end(ctx: &mut Ctx, block: ExprId) {
 
 /// The names of the locals in scope from `outer` on that are a local from
 /// before it written again: a binding never takes a name in scope
-/// (LUS2032), so each is a write, the newest first.
+/// (LUS2032), so each is a write, the newest first. A token the checker
+/// gave back under the name of the one it took is no write
+/// ([`crate::ctx::Local::given_back`]).
 fn names_written(ctx: &Ctx, outer: usize) -> Vec<Symbol> {
     let mut found: Vec<Symbol> = Vec::new();
     let inner = ctx.locals().get(outer..).unwrap_or_default();
@@ -375,7 +377,8 @@ fn names_written(ctx: &Ctx, outer: usize) -> Vec<Symbol> {
         let Some(sym) = local.sym else {
             continue;
         };
-        if !local.kind.binds() || found.contains(&sym) {
+        // A token the checker gave back under its name was not written.
+        if !local.kind.binds() || local.given_back || found.contains(&sym) {
             continue;
         }
         let outside = ctx

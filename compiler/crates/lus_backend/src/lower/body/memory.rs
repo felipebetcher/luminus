@@ -376,6 +376,9 @@ impl Lowering<'_> {
                 }) => self.cell_of_length(w, ty, origin, rec)?,
                 Err(error) => return Err(error),
             },
+            // A view is the address it views: the access beside it is erased
+            // (`lang.md` 2.10).
+            Form::View(at, _) => return self.lower(w, at, tail, rec),
             Form::Field(at, field, _) => {
                 let found = self.field_in(w.leaves, at, field, origin)?;
                 let base = self.lower(w, at, Tail::No, rec)?;
@@ -410,7 +413,7 @@ impl Lowering<'_> {
             }
             Form::ValueFrozen(..) => Vec::new(),
             // Every part of these is a token, and so is what they give.
-            Form::End(..) | Form::Cut(_) | Form::Mend(..) => Vec::new(),
+            Form::End(..) | Form::Cut(_) | Form::Mend(..) | Form::Empty(..) => Vec::new(),
             // A part, the type of a frame mark, the bytes of a literal in an
             // erased position and the fact that holds of it have no bytes.
             Form::Frame(_) | Form::Bytes(_) | Form::Frozen(_) => Vec::new(),
@@ -517,7 +520,8 @@ impl Lowering<'_> {
 
     /// Where the cell of a field sits in the record the address `at` points
     /// to: the struct and the number of the field in it, or `None` when the
-    /// record is one leaf and the field is at the address itself.
+    /// record is one leaf, or the field has no byte, and the field is at the
+    /// address itself.
     fn field_in(
         &mut self,
         leaves: &mut Leaves,
@@ -563,13 +567,13 @@ impl Lowering<'_> {
         }
         let record = self.close_erased(depth, &record, origin)?;
         match self.lay_here(leaves, depth, &record, origin)? {
-            Lay::Struct(of) => {
-                let index = leaves
-                    .field_index(self.cx, self.levels, self.names, depth, &record, field)
-                    .map_err(|error| self.leaf_error(error, origin, depth, &record))?
-                    .ok_or_else(|| internal(origin, "the address of a field with no cell"))?;
-                Ok(Some((of, index)))
-            }
+            // A field of no byte, an empty record, has no place in the
+            // struct: nothing is loaded or stored there, and its address is
+            // that of the record (`lang.md` section 5).
+            Lay::Struct(of) => Ok(leaves
+                .field_index(self.cx, self.levels, self.names, depth, &record, field)
+                .map_err(|error| self.leaf_error(error, origin, depth, &record))?
+                .map(|index| (of, index))),
             Lay::Leaf(_) | Lay::Array { .. } => Ok(None),
             Lay::Unaligned(_) => Err(unaligned_record(origin)),
         }

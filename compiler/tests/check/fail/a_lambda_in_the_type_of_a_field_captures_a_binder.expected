@@ -1,0 +1,11 @@
+error[LUS4028]: a lambda captures a fact that is not objective: nothing says that `Args`, in the type of `args`, is objective: the lambda takes `args` as a binder, or a fact `Objective` of that type is in scope
+  --> compiler/tests/check/fail/a_lambda_in_the_type_of_a_field_captures_a_binder/main.lus:12:65
+   |
+12 |         step: function (args: 0 Args, k: Fam(function (u) { Out(args) })) -> u64,   //~ ERROR LUS4028
+   |                                                                 ^^^^
+   = variable: args
+   = objective: not decided
+   = part: Args
+note: the function that captures it
+  --> compiler/tests/check/fail/a_lambda_in_the_type_of_a_field_captures_a_binder/main.lus:12:46
+1 error

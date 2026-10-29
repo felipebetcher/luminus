@@ -25,7 +25,7 @@ b0(v0: i64):
     return v4
 }
 
-function main_dturns_dlambda_d0(v0: i64, v1: i64, v2: i64) -> (i64) total cycle 518 {
+function main_dturns_dlambda_d0(v0: i64, v1: i64, v2: i64) -> (i64) total cycle 520 {
 b0(v0: i64, v1: i64, v2: i64):
     v3 = compare ult i64 v1, v0 : Dec
     switch v3 { Yes => b1, No => b2 }

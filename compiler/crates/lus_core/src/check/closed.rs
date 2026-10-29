@@ -391,7 +391,9 @@ pub fn is_static_address(cx: &Cx, term: TermId) -> bool {
                 Some(crate::term::Form::ConstantRef(_) | crate::term::Form::ValueRef(..)) => {
                     return true;
                 }
-                Some(crate::term::Form::Field(base, ..)) => at = base,
+                Some(crate::term::Form::Field(base, ..) | crate::term::Form::View(base, _)) => {
+                    at = base
+                }
                 _ => return false,
             },
             Some(Term::App(head, args)) => {

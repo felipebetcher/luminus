@@ -104,7 +104,9 @@ pub(crate) enum Held {
 /// outermost first, and is pushed and popped in pairs: on `Ok` it is as it was on
 /// entry. `bounds` is written only by the judgment [`Judgment::Depth`]. `reads`
 /// never goes down, so it bounds the work of the whole walk, not of one part.
-/// `endless` is set only when `MAX_OPEN` or `MAX_READS` stopped the walk.
+/// `endless` is set only when `MAX_OPEN` or `MAX_READS` stopped the walk,
+/// and cleared where the first `match` that does not reduce, under a
+/// judgment of what a type mentions, takes that as no mention.
 ///
 /// # Mirrors
 ///
@@ -332,7 +334,18 @@ impl<'f> Walk<'f> {
         // is.
         if let Some((id, bodies)) = class::waiting_match(kernel, cx, &normal)? {
             let head = Head::Match(id);
-            return self.again(kernel, cx, head, normal.clone(), |walk, kernel| {
+            // The first such `match`, where the judgment is what a type
+            // mentions: one whose reach does not end, a family that calls
+            // itself on other terms for ever, mentions none, and the rest
+            // of the type is read with the reads it took given back
+            // (`lang.md` 4.8).
+            let first = matches!(self.judgment, Judgment::NoMask(_) | Judgment::Stored)
+                && !self
+                    .reading
+                    .iter()
+                    .any(|(held, _, _)| matches!(held, Head::Match(_)));
+            let reads = self.reads;
+            let answer = self.again(kernel, cx, head, normal.clone(), |walk, kernel| {
                 for (inner, body) in &bodies {
                     if !walk.read(kernel, inner, body)? {
                         return Ok(false);
@@ -340,6 +353,12 @@ impl<'f> Walk<'f> {
                 }
                 Ok(true)
             });
+            if first && answer.is_err() && self.endless {
+                self.endless = false;
+                self.reads = reads.saturating_add(1);
+                return Ok(true);
+            }
+            return answer;
         }
         let array = kernel.signature.builtins().global(Known::PreludeArray);
         match normal.kind() {
@@ -768,7 +787,9 @@ impl<'f> Walk<'f> {
         normal: &Value,
     ) -> Result<bool, Refusal> {
         let (known, said): (&[Value], Said<S>) = match self.judgment {
-            Judgment::Objective(known, _) => (known, objective::objective_of),
+            Judgment::Objective(known, Held::AsIs) => (known, objective::objective_of),
+            // Held at `0`, a fact `Capturable` says it too (2.5).
+            Judgment::Objective(known, Held::AtZero) => (known, objective::captured_of),
             Judgment::NoMask(known) => (known, no_mask_of),
             // What the walk does not read is not read for a field: a type
             // variable there is checked where the type is applied (4.8).

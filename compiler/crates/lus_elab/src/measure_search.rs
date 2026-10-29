@@ -510,6 +510,7 @@ impl Walk<'_, '_> {
                 self.expr(lhs, next);
                 self.expr(rhs, next);
             }
+            Expr::Async(inner) | Expr::Await(inner) => self.expr(inner, next),
             Expr::Path { base, .. } => self.expr(base, next),
             // A lambda, a function or a loop inside the body has tests of its
             // own, and none of them is a test of this loop.
@@ -537,7 +538,9 @@ impl Walk<'_, '_> {
             | Expr::Given
             | Expr::Index { .. }
             | Expr::List(_)
-            | Expr::Repeat { .. } => {}
+            | Expr::Repeat { .. }
+            | Expr::Machine { .. }
+            | Expr::Core(_) => {}
         }
     }
 

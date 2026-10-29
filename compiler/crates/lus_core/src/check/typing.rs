@@ -2040,6 +2040,65 @@ pub fn enter_branch_at(
     branch: BranchData,
     rec: u32,
 ) -> Result<Entered, CoreError> {
+    enter_branch_with(cx, levels, locals, (data, branch), Hypotheses::Checked, rec)
+}
+
+/// Whether the hypotheses a branch writes are checked against what the
+/// scrutinee owes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Hypotheses {
+    /// Checked: the term is being checked.
+    Checked,
+    /// Taken as written: the term was checked, at the class its sorts give.
+    AsWritten,
+}
+
+/// [`enter_branch_at`] for a term the checker took, lowered at an instance:
+/// the hypotheses are brought into scope as the branch writes them, and not
+/// checked against what the scrutinee owes. A generic body is checked at the
+/// class its sorts give, and an instance is not counted again (rule 2 of
+/// `lang.md` 1.3): a call that is a term in the body, whose binding the
+/// hypothesis reads through, may give a value used once at the instance,
+/// where its binding has no definition (section 2.7).
+///
+/// # Cost
+///
+/// As [`enter_branch_at`], with the hypotheses read once and never compared.
+///
+/// # Invariants
+///
+/// As [`enter_branch_at`].
+///
+/// # Called by
+///
+/// `lus_backend::lower::erase::Scope::enter_branch`.
+pub fn enter_lowered_branch(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    data: MatchData,
+    branch: BranchData,
+    rec: u32,
+) -> Result<Entered, CoreError> {
+    enter_branch_with(
+        cx,
+        levels,
+        locals,
+        (data, branch),
+        Hypotheses::AsWritten,
+        rec,
+    )
+}
+
+/// [`enter_branch_at`] with the hypotheses read as `hypotheses` says.
+fn enter_branch_with(
+    cx: &mut Cx,
+    levels: &mut LevelGraph,
+    locals: &mut Locals,
+    (data, branch): (MatchData, BranchData),
+    hypotheses: Hypotheses,
+    rec: u32,
+) -> Result<Entered, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
     }
@@ -2051,7 +2110,15 @@ pub fn enter_branch_at(
         scrutinee: None,
         hypotheses: Vec::new(),
     };
-    match open_branch(cx, levels, locals, &data, &branch, &mut entered, rec) {
+    match open_branch(
+        cx,
+        levels,
+        locals,
+        (&data, &branch),
+        hypotheses,
+        &mut entered,
+        rec,
+    ) {
         Ok(()) => Ok(entered),
         Err(error) => {
             cx.truncate_defs(entered.defs);
@@ -2101,8 +2168,8 @@ fn open_branch(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &mut Locals,
-    data: &MatchData,
-    branch: &BranchData,
+    (data, branch): (&MatchData, &BranchData),
+    hypotheses: Hypotheses,
     entered: &mut Entered,
     rec: u32,
 ) -> Result<(), CoreError> {
@@ -2198,7 +2265,8 @@ fn open_branch(
         indexed,
         whole,
     };
-    branch_hypotheses(cx, levels, locals, branch.hypotheses, owing, entered, rec)?;
+    let written = (branch.hypotheses, hypotheses);
+    branch_hypotheses(cx, levels, locals, written, owing, entered, rec)?;
     if let Some((level, applied)) = refines {
         cx.push_def(level, applied);
         entered.scrutinee = Some(level);
@@ -2311,7 +2379,7 @@ fn branch_hypotheses(
     cx: &mut Cx,
     levels: &mut LevelGraph,
     locals: &mut Locals,
-    hypotheses: TelescopeId,
+    (hypotheses, how): (TelescopeId, Hypotheses),
     owing: Owing,
     entered: &mut Entered,
     rec: u32,
@@ -2334,7 +2402,7 @@ fn branch_hypotheses(
     } = owing;
     let (start, first) = (locals.len(), entered.hypotheses.len());
     let read = read_hypotheses(cx, levels, locals, &binders, eq, false, entered, rec)?;
-    if owes(cx, levels, &read, &owed, rec)? {
+    if how == Hypotheses::AsWritten || owes(cx, levels, &read, &owed, rec)? {
         return Ok(());
     }
     // Read again, each side checked against its type, since a part that

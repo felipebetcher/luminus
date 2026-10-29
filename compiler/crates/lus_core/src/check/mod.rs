@@ -22,6 +22,7 @@ pub mod recursion;
 pub mod tokens;
 pub mod typing;
 pub mod usage;
+pub mod written;
 
 use crate::ids::{GlobalId, Mark, Name, Origin, TermId, TypeConId};
 use nosize::SizeReason;

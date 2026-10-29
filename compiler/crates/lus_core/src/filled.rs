@@ -7,7 +7,8 @@
 //! - at an `Array(U, n)`, the value is the list of the contents of its
 //!   cells, and each is `.Init(x)` with `x` filled at `U`. The list is read
 //!   as it is written: a list written out, `contents`, `append`,
-//!   `replicate`, `take`, `drop` and `update`;
+//!   `replicate`, `take`, `drop` and `update`. Under `update` the list is
+//!   still an array of that type, and one in hand is full;
 //! - `nth(items, i, ..)`, an element of a list at an index that may not be
 //!   known, is filled when every value of `items` is, read as `contents`
 //!   reads them;
@@ -499,7 +500,8 @@ fn constant_type(cx: &Cx, id: GlobalId, rec: u32) -> Result<Option<Value>, CoreE
 /// Whether a value is one the program has in hand (`lang.md` 2.10): a
 /// variable held in the program, as `held` says by level, a top-level
 /// constant, a call that is given values, or a field in the program of
-/// one. An array in hand is `n` values, so every cell of it is full.
+/// one. A tuple or a constructor of such values is read with its type, by
+/// [`in_hand_typed`]. An array in hand is `n` values, so every cell of it is full.
 ///
 /// # Cost
 ///
@@ -622,6 +624,91 @@ pub fn in_hand(
         }
         base = crate::eval::project(cx, base, *field, *name)?;
         ty = field_ty;
+    }
+    Ok(true)
+}
+
+/// Whether `value`, of the type `ty`, is one the program has in hand
+/// (`lang.md` 2.10): what [`in_hand`] says, or a tuple or a constructor of
+/// that type whose fields in the program are each in hand, a number or a
+/// function, each read at the type of its field. The type says which
+/// fields are in the program, and that a list is no array: the contents of
+/// an array are a list of constructors, and are no value of the program.
+///
+/// # Cost
+///
+/// One [`in_hand`], then a force of the value and of the type, and for each
+/// field an evaluation and a class of its type and one [`in_hand_typed`] of
+/// the field, so it recurses over the parts.
+///
+/// # Mirrors
+///
+/// `lus_kernel::cells::in_hand_typed` checks this again: a tuple or a
+/// constructor of values in hand (`lang.md` 2.10).
+///
+/// # Called by
+///
+/// `crate::filled::Read::value`,
+/// `crate::valid::Judge::value_runs`.
+pub fn in_hand_typed(
+    cx: &Cx,
+    locals: Locals<'_>,
+    held: &dyn Fn(Lvl) -> bool,
+    value: &Value,
+    ty: &Value,
+    rec: u32,
+) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Err(CoreError::TooDeep);
+    }
+    if in_hand(cx, locals, held, value, rec)? {
+        return Ok(true);
+    }
+    let shape = force_at(cx, ty.clone(), rec)?;
+    let (binders, env, parts) = match (force_at(cx, value.clone(), rec)?, shape) {
+        (Value::Tuple(_, fields), Value::TupleTy(closure, _)) => {
+            let binders = cx.store().telescope(closure.telescope);
+            let binders = binders.ok_or(CoreError::BadId)?.to_vec();
+            (binders, closure.env.clone(), fields.to_vec())
+        }
+        (Value::Ctor(id, args), Value::TypeCon(former, given)) => {
+            let decl = cx.signature().ctor(id).ok_or(CoreError::BadId)?;
+            if decl.type_con != former {
+                return Ok(false);
+            }
+            let declared = cx.signature().type_con(former).ok_or(CoreError::BadId)?;
+            let params = cx.store().telescope_len(declared.params) as usize;
+            let binders = cx.store().telescope(decl.fields);
+            let binders = binders.ok_or(CoreError::BadId)?.to_vec();
+            let (Some(given), Some(fields)) = (given.get(..params), args.get(params..)) else {
+                return Ok(false);
+            };
+            let env = Env::empty().extend(given.iter().cloned());
+            (binders, env, fields.to_vec())
+        }
+        _ => return Ok(false),
+    };
+    if binders.len() != parts.len() {
+        return Ok(false);
+    }
+    let mut env = env;
+    for (binder, part) in binders.iter().zip(&parts) {
+        let part_ty = eval_at(cx, &env, binder.ty, rec)?;
+        env = env.push(part.clone());
+        let class = match binder.written {
+            Written::Ghost => Class4::Zero,
+            Written::Tracked => Class4::Tracked,
+            Written::Once | Written::None => class_of(cx, locals, &part_ty)?,
+        };
+        if matches!(class, Class4::Zero | Class4::Tracked)
+            || !matches!(integer_at(cx, &part_ty, rec)?, Integer::Other)
+            || matches!(force_at(cx, part_ty.clone(), rec)?, Value::Pi(..))
+        {
+            continue;
+        }
+        if !in_hand_typed(cx, locals, held, part, &part_ty, rec.saturating_add(1))? {
+            return Ok(false);
+        }
     }
     Ok(true)
 }
@@ -937,19 +1024,22 @@ impl Read<'_> {
         if let Some(proof) = self.assumed(ty, value)? {
             return Ok(Ok(proof));
         }
-        if holds.is_none() {
-            return Ok(self.stops(Why::Layout(ty.clone())));
-        }
-        let in_hand = in_hand(
+        // A value in hand is filled whatever the layout of its type, which
+        // the proof `held` does not read (`lang.md` 2.10, 3.1).
+        let in_hand = in_hand_typed(
             self.cx,
             self.outer,
             &|level: Lvl| self.held.get(level.0 as usize) == Some(&true),
             value,
+            ty,
             rec,
         )?;
         if in_hand {
             let held = Steps::call(self.steps.held, vec![ty.clone(), value.clone()]);
             return Ok(Ok(held));
+        }
+        if holds.is_none() {
+            return Ok(self.stops(Why::Layout(ty.clone())));
         }
         let builtins = *self.cx.signature().builtins();
         // An element of a list at an index that is not known: every value
@@ -980,7 +1070,7 @@ impl Read<'_> {
         match &forced {
             Value::Array(parts) => {
                 let elem = parts.0.clone();
-                self.cells(&elem, value.clone(), &mut 0, next)
+                self.cells(&elem, value.clone(), Some(ty), &mut 0, next)
             }
             Value::Rigid(Head::Global(id), spine) => {
                 let args: &[Value] = match spine.as_slice() {
@@ -989,7 +1079,7 @@ impl Read<'_> {
                 };
                 match args {
                     [elem, _] if builtins.global(library::Known::PreludeArray) == Some(*id) => {
-                        self.cells(&elem.clone(), value.clone(), &mut 0, next)
+                        self.cells(&elem.clone(), value.clone(), Some(ty), &mut 0, next)
                     }
                     // `Filled` of `pack(item)` is `Filled` of `item`.
                     [of] if builtins.global(library::Known::BytesUnaligned) == Some(*id) => {
@@ -1126,11 +1216,14 @@ impl Read<'_> {
 
     /// The cells of an array, a list of contents of `elem`: the proof of
     /// `FilledCells(elem, list)`, which `Filled` of the array computes to.
-    /// `at` is the place of the next cell, as far as it is known.
+    /// `array` is the type of the array the list is, while the steps read
+    /// keep its length. `at` is the place of the next cell, as far as it is
+    /// known.
     fn cells(
         &mut self,
         elem: &Value,
         list: Value,
+        array: Option<&Value>,
         at: &mut u64,
         rec: u32,
     ) -> Result<Proved, CoreError> {
@@ -1150,6 +1243,7 @@ impl Read<'_> {
                 .fold(proof, |proof, wrap| wrap(proof))
         };
         let mut list = list;
+        let mut array = array.cloned();
         let mut steps = 0usize;
         loop {
             steps = steps.saturating_add(1);
@@ -1169,13 +1263,14 @@ impl Read<'_> {
                         return Ok(Ok(finish(wraps, proof)));
                     }
                     [_, left, right] if id == builtins.global(library::Known::PreludeAppend) => {
-                        let first = match self.cells(elem, left.clone(), at, next)? {
+                        let first = match self.cells(elem, left.clone(), None, at, next)? {
                             Ok(proof) => proof,
                             Err(stops) => return Ok(Err(stops)),
                         };
                         let (lemma, elem, left, right) =
                             (self.steps.append, elem.clone(), left.clone(), right.clone());
                         list = right.clone();
+                        array = None;
                         wraps.push(Box::new(move |second| {
                             Steps::call(lemma, vec![elem, left, right, first, second])
                         }));
@@ -1209,6 +1304,7 @@ impl Read<'_> {
                         };
                         let (elem, count, inner) = (elem.clone(), count.clone(), cells.clone());
                         list = cells.clone();
+                        array = None;
                         wraps.push(Box::new(move |all| {
                             Steps::call(lemma, vec![elem, count, inner, all])
                         }));
@@ -1240,6 +1336,22 @@ impl Read<'_> {
             if let Some(proof) = self.assumed_cells(elem, &folded)? {
                 return Ok(Ok(finish(wraps, proof)));
             }
+            // An array in hand under the cells written since, as a field of
+            // a record in its cell is: every cell of it is full
+            // (`lang.md` 2.10).
+            if let Some(array) = &array
+                && in_hand_typed(
+                    self.cx,
+                    self.outer,
+                    &|level: Lvl| self.held.get(level.0 as usize) == Some(&true),
+                    &folded,
+                    array,
+                    rec,
+                )?
+            {
+                let held = Steps::call(self.steps.held, vec![array.clone(), folded.clone()]);
+                return Ok(Ok(finish(wraps, held)));
+            }
             if let Value::Unfold(_, _, work) = &folded {
                 list = work.get(self.cx, 0)?;
                 continue;
@@ -1264,6 +1376,7 @@ impl Read<'_> {
                     *at = at.saturating_add(1);
                     let (lemma, elem, rest) = (self.steps.cons, elem.clone(), tail.clone());
                     list = tail.clone();
+                    array = None;
                     wraps.push(Box::new(move |others| {
                         Steps::call(lemma, vec![elem, value, rest, here, others])
                     }));
