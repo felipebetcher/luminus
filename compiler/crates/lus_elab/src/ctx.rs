@@ -996,13 +996,33 @@ enum Replaced {
     Type(TypeConId, TypeInfo),
 }
 
+/// The types of the binders among the first `locals` locals, the outermost
+/// first, as [`Ctx::types_in_scope`] gives them.
+#[derive(Default)]
+struct ScopeTypes {
+    types: Rc<Vec<Value>>,
+    locals: usize,
+}
+
+impl ScopeTypes {
+    /// The locals are cut at `len`, which leaves `depth` binders.
+    fn cut(&mut self, len: usize, depth: Lvl) {
+        if self.locals > len {
+            self.locals = len;
+            Rc::make_mut(&mut self.types).truncate(depth.0 as usize);
+        }
+    }
+}
+
 /// Everything the elaborator carries while it works on one definition.
 ///
 /// # Invariants
 ///
 /// The locals are a stack. `env` holds one value for each local that binds
-/// ([`LocalKind::binds`]) and `depth` is its length. `names` and `scope_types`
-/// are caches of the locals and are emptied by every change to them. `pushes`
+/// ([`LocalKind::binds`]) and `depth` is its length. `names` is a cache of
+/// the locals and is emptied by every change to them; `scope_types` holds the
+/// types of the binders among the first locals it read, is cut where the
+/// locals are, and is emptied by every other change to them. `pushes`
 /// only grows, so each [`Local::pushed`] is unique, and the tables keyed by it
 /// (`binder_types`) stay right while a local stays at its place.
 /// `asked_memo` and `asked_memo_index` hold the same entries, one by position
@@ -1022,8 +1042,8 @@ pub struct Ctx<'s> {
     depth: Lvl,
     names: Option<Rc<[Name]>>,
     /// The type of every binder in scope, the outermost first, read once
-    /// for the scope as it stands.
-    scope_types: RefCell<Option<Rc<[Value]>>>,
+    /// for each local.
+    scope_types: RefCell<ScopeTypes>,
     /// The contexts printed last, with the texts of their names, the one
     /// printed most recently first. A text is read off the names alone, and
     /// a name keeps its text, so an entry never goes stale.
@@ -1339,7 +1359,7 @@ impl<'s> Ctx<'s> {
             env: Env::empty(),
             depth: Lvl(0),
             names: None,
-            scope_types: RefCell::new(None),
+            scope_types: RefCell::new(ScopeTypes::default()),
             print_scopes: RefCell::new(Vec::new()),
             position: Position::Runtime,
             origins: Vec::new(),
@@ -2653,7 +2673,7 @@ impl<'s> Ctx<'s> {
         });
         self.token_index.cut_at(len);
         self.names = None;
-        self.scope_types.replace(None);
+        self.scope_types.borrow_mut().cut(len, self.depth);
         self.cx.leave_program(self.depth);
         self.cx.drop_names_from(self.depth);
         // A use of a local that is gone says nothing of the one that takes
@@ -2705,21 +2725,28 @@ impl<'s> Ctx<'s> {
     ///
     /// # Cost
     ///
-    /// Constant when the cached list stands. Otherwise one pass over the
-    /// locals, cloning the type of each that binds (a pointer copy each), kept
-    /// until the locals change.
-    pub fn types_in_scope(&self) -> Rc<[Value]> {
-        if let Some(types) = self.scope_types.borrow().as_ref() {
-            return Rc::clone(types);
+    /// One pointer copy of the type of each local that binds pushed since the
+    /// last call, kept until the locals are cut below them or change
+    /// otherwise: constant per statement in a body that only grows. A caller
+    /// that still holds the list when it grows makes it copied once.
+    pub fn types_in_scope(&self) -> Rc<Vec<Value>> {
+        let mut cache = self.scope_types.borrow_mut();
+        if cache.locals > self.locals.len() {
+            *cache = ScopeTypes::default();
         }
-        let types: Rc<[Value]> = self
-            .locals
-            .iter()
-            .filter(|local| local.kind.binds())
-            .map(|local| local.ty.clone())
-            .collect();
-        self.scope_types.replace(Some(Rc::clone(&types)));
-        types
+        if let Some(pushed) = self.locals.get(cache.locals..)
+            && !pushed.is_empty()
+        {
+            let types = Rc::make_mut(&mut cache.types);
+            types.extend(
+                pushed
+                    .iter()
+                    .filter(|local| local.kind.binds())
+                    .map(|local| local.ty.clone()),
+            );
+            cache.locals = self.locals.len();
+        }
+        Rc::clone(&cache.types)
     }
 
     /// A local that is a name for a value: erased, defined as the value, so
@@ -2829,7 +2856,7 @@ impl<'s> Ctx<'s> {
         self.token_index.forget();
         self.cx.swap_defs(scope.defs);
         self.names = None;
-        self.scope_types.replace(None);
+        self.scope_types.replace(ScopeTypes::default());
         self.tell_program();
         was
     }
@@ -2860,7 +2887,7 @@ impl<'s> Ctx<'s> {
         self.env = Env::empty();
         self.depth = Lvl(0);
         self.names = None;
-        self.scope_types.replace(None);
+        self.scope_types.replace(ScopeTypes::default());
         self.cx.leave_program(Lvl(0));
     }
 
@@ -3648,7 +3675,6 @@ impl<'s> Ctx<'s> {
         self.locals.push(local);
         self.locals_log.push(LocalsUndo::Pushed);
         self.names = None;
-        self.scope_types.replace(None);
     }
 
     // ---- the position ------------------------------------------------------
@@ -5951,7 +5977,7 @@ impl<'s> Ctx<'s> {
         self.position = position;
         self.cx.swap_defs(defs);
         self.names = None;
-        self.scope_types.replace(None);
+        self.scope_types.replace(ScopeTypes::default());
         self.tell_program();
         // Origin `n` is the site at `n - 1`, so the ones kept are those up to
         // the number of sites there were.

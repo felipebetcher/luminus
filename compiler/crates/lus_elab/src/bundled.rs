@@ -13,7 +13,7 @@ use crate::error::Elab;
 fn scope_here(ctx: &mut Ctx) -> Scope {
     Scope {
         depth: ctx.depth(),
-        types: ctx.types_in_scope(),
+        types: std::rc::Rc::from(ctx.types_in_scope().as_slice()),
         values: ctx.env().clone(),
         names: ctx.names(),
         locals: ctx.scope_locals(),
