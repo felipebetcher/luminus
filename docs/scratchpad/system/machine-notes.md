@@ -34,9 +34,11 @@ not done, not decided, or found and not fixed.
   that value as not held in the program, though `fut` is in hand where the
   hole is asked. The hole's list of what is in hand is built in
   `holes.rs` (with #522). Given where it is made, the future spawns.
-- **A read of a field of a record held in its cell, then the record
-  whole**, counts the record twice (`b.c[0]` then `(b)` with `b` holding an
-  array and an access). Not traced.
+- **A write to a cell of an array in a record held in its cell, then a
+  read of the record whole** (`mut b.c[1] = 9; (b)`), is LUS4005: `Filled`
+  of `update(b.c, 1, 9)` asks the cells of `b.c`, the value that moved into
+  the cell, which the hole does not count in hand. The same defect as the
+  bound future (with #522).
 - **A token's value is not kept.** The equation of the parameters to the
   arguments leaves tokens out: a token in scope is placed and given back
   under a new name. A type of a kept parameter that names a token

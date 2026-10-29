@@ -1032,6 +1032,15 @@ fn content_variable(ctx: &mut Ctx, content: &Value) -> Elab<Option<(Lvl, Value, 
     if !spine.is_empty() || ctx.cx().def(level).is_some() {
         return Ok(None);
     }
+    // The value a local with an address was bound to moved into its cell,
+    // and only names what the cell holds: taken apart it would be used
+    // again (`lang.md` 2.10). The cut names its fields by projection.
+    if crate::memory::cell_levels(ctx)
+        .iter()
+        .any(|(bound, _)| *bound == level)
+    {
+        return Ok(None);
+    }
     let Some(ty) = ctx.local_at(level).map(|local| local.ty.clone()) else {
         return Ok(None);
     };

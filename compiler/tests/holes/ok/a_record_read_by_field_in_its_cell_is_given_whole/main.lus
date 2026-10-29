@@ -1,0 +1,30 @@
+// A record that holds an array is a local with an address: its value moves
+// into its cell where it is bound (lang.md 2.10). A read or a write of a
+// field cuts the access to the cell by field, and names the fields of what
+// the cell holds by projection; it does not take the value apart again,
+// since the value is in the cell. So the record is given whole after, used
+// once, with the token it holds.
+
+(Ref, Access) = std.memory;
+
+Pair = 1 type { Pair(c: Array(u64, 2), k: u64) };
+
+Box = 1 type { Box(c: Array(u64, 2), at: Ref(u64), read: Access(at, .Init(5))) };
+
+// A cell of the array is read, and the record is given whole.
+first = function (b: Pair) -> (n: u64, b: Pair) {
+    n = b.c[0];
+    (n, b)
+};
+
+// So with an access among the fields, which goes where the record goes.
+first_of_box = function (b: Box) -> (n: u64, b: Box) {
+    n = b.c[0];
+    (n, b)
+};
+
+// A field is written, and the record is given whole.
+bump = function (b: Pair) -> (b: Pair) {
+    mut b.k = 7;
+    (b)
+};
