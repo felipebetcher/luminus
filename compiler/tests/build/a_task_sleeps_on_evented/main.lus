@@ -1,0 +1,69 @@
+// A task sleeps three times on `evented`: each sleep is a wait of the poller
+// with the deadline as its timeout, and the task wakes at its deadline or
+// after it, never before (lang.md 4.11). The program is the one a task on
+// `inline` is, but for the name of the driver.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(evented) = std.evented;
+(Instant, Duration, never) = std.system;
+memory = std.memory;
+driver = std.driver;
+system = std.system;
+
+short: Duration = 2000000;
+
+// The instant `duration` from now, or never where the clock fails.
+wake_at = function (done: List(Event), host: Host(done), duration: Duration) -> (host: Host(append(_, done)), until: Instant) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (until = never) } };
+    (until = system.after(now, duration))
+};
+
+// 1 where the clock reads `until` or later, and 0 where it does not.
+reached = function (done: List(Event), host: Host(done), until: Instant)
+    -> (host: Host(append(_, done)), result: u64, bit: Le(nat(result), 1)) {
+    .Ok(value = now) = system.now(clock = .Monotonic).result else { .Error { (result = 0) } };
+    match now < until {
+        .Yes { (result = 0) }
+        .No { (result = 1) }
+    }
+};
+
+// Sleeps to three deadlines, `short` apart, and counts the wakes that came
+// at their deadline or after it.
+naps = async function (first: Instant) -> u64 {
+    loop (left: u64 = 3, until: Instant = first, woke: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = 0 < left else { .No { woke } };
+        .Yes = woke < 3 else { .No { woke } };
+        .Sleep(result = slept) = driver.sleep_until(until).await;
+        .Ok = slept else {
+            .Error {
+                puts(text = "a sleep failed");
+                woke
+            }
+        };
+        (result = on_time) = reached(until);
+        puts(text = "the task woke");
+        self(left = left - 1, until = system.after(now = until, duration = short), woke = woke + on_time)
+    }
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = evented).made else { .None { .Error(reason = exit(status = 1)) } };
+    (until = first) = wake_at(duration = short);
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(naps, (first))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = after)) = driver.block_on(fut = naps(first), at = cell, rt = here, D = evented) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match cell.result == 3 {
+        .Yes { puts(text = "every wake came at its deadline or after"); }
+        .No { puts(text = "a wake came before its deadline"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = after);
+    close_heap();
+    .Ok(value = { })
+};
