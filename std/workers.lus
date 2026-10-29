@@ -51,12 +51,12 @@ pub Job = type (S: Type, T: function (state: S) -> Type, first: 0 S, Asks: 0 fun
 };
 
 // What a worker gives back: the result in the slot, the state gone, and the
-// Ring; or the stop of the program. `ended` is one byte, since the result of
-// a thread is held in its block, and a result of no size has no place there.
+// Ring; or the stop of the program. The `.Error` holds an `Exited`, which is
+// never built, so the type is laid out as its `.Ok`, which holds tokens alone:
+// it has no size (lang.md 3.3, section 5).
 pub Done = function (S: Type, T: function (state: S) -> Type, first: 0 S, cell: Ref(TaskCell(T, first))) -> Type {
     Result(
         (
-            ended: u8,
             value: 0 T(first),
             result: Access(cell.result.ref, .Init(value)),
             state: Access(cell.state.ref, .Uninit),
@@ -110,7 +110,7 @@ work = function (
             .Done {
                 (value = v) = left;
                 (ring = rung) = wake_event(ev = place.ended.ref, ring = bell);
-                (result = .Ok(value = (ended = 1, value = v, ring = rung)))
+                (result = .Ok(value = (value = v, ring = rung)))
             }
             .Wait(want = again) {
                 (asks = again_told) = left;

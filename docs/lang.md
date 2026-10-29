@@ -5912,8 +5912,10 @@ the locals in scope, has no byte (section 2.10, section 5). That comes to:
   and neither has an `Unaligned(T)` of a `T` with none;
 - a tuple type has no size when every field in the program has none;
 - a `type` of class `*` or `1` has no size when every field in the program of
-  every constructor has none and it needs no tag. A `1 type` with one
-  constructor and no field has no size. `Dec` and `Maybe` have one: their
+  every constructor has none and it needs no tag, or every constructor but
+  one is never built, since it is then laid out as that one (section 5):
+  `Result((gate: Gate), Exited)` has none. A `1 type` with one constructor
+  and no field has no size. `Dec` and `Maybe` have one: their
   tag;
 - a function type that runs has a size: a code address;
 - a type whose layout is not known has one: a type variable whose sort is
