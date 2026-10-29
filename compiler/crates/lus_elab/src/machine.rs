@@ -3761,7 +3761,17 @@ impl Lowering<'_, '_, '_, '_> {
                         .ok_or(CoreError::BadId)?;
                     let pat = self.tree.pat_name(user);
                     let value = self.tree.name_of(from);
-                    first.push(self.tree.let_stmt(pat, None, value, None));
+                    // What the state keeps erased is bound erased: the program
+                    // may hold it, and the request only names it.
+                    let ty = match field.how {
+                        How::Erased if !self.zero_field(resumed.stop, field) => {
+                            let reach = self.reach_by(resumed.stop, &resumed.binders);
+                            let ty = self.core_of(field.ty, field.level, reach);
+                            Some(self.tree.marked(Mark::Zero, ty))
+                        }
+                        _ => None,
+                    };
+                    first.push(self.tree.let_stmt(pat, ty, value, None));
                 }
                 let rest: Vec<Frame> = resumed
                     .cont
@@ -4406,6 +4416,12 @@ impl Lowering<'_, '_, '_, '_> {
                 // as that local is held: the code after reads it in the
                 // program.
                 (Held::Erased, Some(held)) => How::Kept(held),
+                // A name bound to a value in hand, `x: u64 = 1`, is a
+                // definition the plain function reads through, and the code
+                // after reads it in the program: the state keeps its value.
+                (Held::Erased, None) if local.value.is_some() && !local.zero && !local.token => {
+                    How::Kept(Held::Many)
+                }
                 (Held::Erased, None) => How::Erased,
                 (held, _) => How::Kept(held),
             };
@@ -5753,7 +5769,7 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.binder("at#", at_ty),
             self.tree.binder("out#", out_ty),
             self.tree.binder("state", state),
-            self.tree.binder("own", own_ty),
+            self.tree.binder("own#", own_ty),
             self.tree.binder(got, got_ty),
             self.tree.binder("thread", thread_ty),
             self.tree.binder("done", done_ty),
@@ -5821,7 +5837,7 @@ impl Lowering<'_, '_, '_, '_> {
                 .map(|(field, name)| (Some(self.tree.sym(field)), self.tree.pat_named(name)))
                 .collect();
             let pat = self.tree.pat_tuple(&fields);
-            let own = self.tree.name("own");
+            let own = self.tree.name("own#");
             self.tree.let_stmt(pat, None, own, None)
         };
         // `(got = whole#, same = read#) = std.memory.move_out(at = at#.state.ref);`
