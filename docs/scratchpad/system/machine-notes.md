@@ -250,8 +250,9 @@ pub Machine = * type {
   > its step. The body is checked as any body, with `await e` the reply
   > to the request `e`, of type `Reply(e)`. An `await` stands as the
   > value of a statement, at the end of a block, or in a branch of a
-  > `match` that is one, in the body of an async function, and nowhere
-  > else (LUS0005). `T` names no parameter.
+  > `match` or the body of a `loop` that is one, in the body of an async
+  > function, and nowhere else (LUS0005): not in the start value of a
+  > loop's state. `T` names no parameter.
   >
   > The state after an `await` keeps what the code after it reads by
   > name, the tokens nothing used yet, and what the request names; what
@@ -266,8 +267,7 @@ pub Machine = * type {
     again by the kernel. Rejected: a state the program writes (as a
     `loop` does), since 2b derives it; a lowering on core terms, since
     the core is fully explicit and the kernel would check a hand-built
-    term; an await in a loop, which needs the loop's state saved (left
-    for later, not refused for good).
+    term.
 - **4.x, driver.lus, `Machine`**: the record above, with the rule
   "`Later` ranges over `function (kept: 0 Leaf) -> 1 Type`: what a driver
   keeps is in the program". And `hold`: "a step that keeps a value of
@@ -759,3 +759,105 @@ It prints naps' two lines and "the parent ended with what naps gave", exit
   the result, and the result holds it too: LUS4001, `slot` used more than
   once. The generated step states `memory.apart` in a statement of its own
   first, so the fact is in scope and the search states none.
+
+## An `await` in a loop (d65a8fb4)
+
+- **As built.** A loop whose body holds an `await` is written again in the
+  step where the step enters it: at its start (the start branch, or a
+  statement or tail that is the loop), and in a resume branch, for the
+  `self(...)` the code after the stop reaches, from the values it gives.
+  The body runs to the next stop, which is an exit whose value is the
+  step's result. A value that leaves the loop runs the code after it in
+  that exit. A `self(...)` inside a loop the step writes is copied; one
+  outside every written loop (where a stop resumes) writes the loop again.
+  A loop written inside another one reaches it by its label: the source
+  label, or `loop#d` at the depth `d` of the written loops around it.
+- **Written states.** A stop writes the cell of the state and the end
+  writes the slot of the result, so both are states of each written loop
+  (2.14, "Writes"): `cell#: Access(at#.state.ref, .Init(state))`, `slot#:
+  Access(at#.result.ref, .Uninit)`, and with children `kids#`. The
+  outermost loop finds them by search (the read of the state gave a new
+  access back, so the step's own `cell` is used); a loop inside starts
+  from the loop around's, which no turn used. The step's lambda now names
+  `state`.
+- **Exits of a binding.** The branches after `else` of a binding were
+  copied as they stood, so their values became the step's result. Each is
+  now lowered with the frames outside, as a branch of a `match` is. This
+  was wrong for any async body with a binding with exits, loop or not.
+- **Three checker defects found on the way, fixed.**
+  - The plain function bound the body `{ loop ... }` as the value of
+    `result#`; the parser reads a block of a tail alone as that tail, and
+    the elaborator puts a loop that gives tokens back in front of its
+    statement only where it is that tail. A block of a tail alone around
+    it gave the tokens nowhere: "`host` went to `loop`". The plain function
+    now binds the tail.
+  - `Ctx::is_fuelled` and `Ctx::written` named a loop by the module, and
+    `Ctx::written_at` by the tree key, so a loop of a lowered tree that the
+    structural check refused was never found fuelled: LUS5001 on the
+    plain function's loop (f55efb17).
+  - Two equal `FormValue::Empty` never converted: the head case was missing
+    in `lus_core` conv (2e1560fe).
+- **Fixture.** `build/a_task_sleeps_in_a_loop`: a countdown of 3 that sleeps
+  at each turn, runs on `inline`, four sleeps and the result 0.
+
+### The open case, and a proposal
+
+Where a stop resumes, the loop written again stands inside the scope of
+the turn it resumes: the held locals restored by name, and what the code
+after the stop bound. Its body binds those names again, which the checker
+reads as a write of the outer local, not as a new one (LUS2032 in the
+program's text; in a lowered tree the loop then carries it as a change).
+The countdown escapes: its body binds nothing before its `await` that the
+resumed turn holds. The nested case does not (an inner loop that ends
+before it sleeps, inside an outer loop whose `self` follows it: `naps` is
+bound in the resumed turn and again in the outer loop written again).
+Neither does `x = ...; await ...; use(x); self(...)`.
+
+What was tried, and why it fails:
+
+- Skip LUS2032 in a lowered tree: a binding of a name in scope is a write
+  in this checker, so the loop carries the outer local as a change.
+- Rename the binders of each copy (`x#t1`): a bare name in an argument is
+  positional for an erased callee and a pun for a counted one, and only
+  the elaborator knows which, so a renamed pun changes its meaning.
+- `unbounded` on the written loops: the step, and the `Machine` record that
+  names it, then may not end, and a type cannot mention it (2.8, LUS5003).
+
+What would work: write the loop at the top of the resume branch, before
+any binding, with one more state `from#` that says the first turn is the
+resumed one: `match from# { .Yes { the code after the stop } .No { the
+body } }`, and every `self` gives `from# = .No`. The resumed turn and the
+next are turns of one loop, and no name is bound twice. Its `self` from
+the resumed turn then owes the loop's measure, which the plain proves with
+facts from before the `await`: `.Yes = 0 < left` before it, `left - 1`
+after it. A state does not keep those.
+
+So the proposal is a rule of 2.5: **the state after an `await` keeps,
+erased, every fact the checker holds of what it keeps**, a hypothesis of a
+test whose type names only kept values, and the definition of a kept local
+bound to a value, as an equation. It is erased, so it costs nothing that
+runs. Without a loop the same loss should make `.Yes = 0 < x else { ...
+}; await e; x - 1` fail in the step where the plain function checks; it
+could not be seen yet, since that body stops earlier on the defect below.
+
+### A meet defect, in hand-written code
+
+A block with an exit, where the tail path calls a function that gives a
+token back and the exit does not, is LUS4023, though 2.6 says the exit is
+asked for a token of that type and has one:
+
+```lus
+run = function (host: Host, x: u64) -> (host: Host, result: u64) {
+    kept: u64 = {
+        .Yes = 0 < x else { .No { 0 } };
+        (reply = r) = poke(n = x);   // poke takes and gives back a Host
+        x - 1
+    };
+    (result = kept)
+};
+```
+
+"this branch does not leave `poke(n = x).host` ... `host` was used at line
+11" (the exit). Every async body with an exit before an `await` hits it in
+the plain function, since `perform#` gives the tokens back the same way.
+
