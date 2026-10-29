@@ -2130,12 +2130,11 @@ pub(crate) fn match_reads(
         return Ok(reads);
     }
     let parts = roots(cx, Term::Match(id))?;
-    let reads = free_reads(cx, parts.into_iter().skip(1).collect(), depth).map_err(|stop| {
-        match stop {
+    let reads =
+        free_reads(cx, parts.into_iter().skip(1).collect(), depth).map_err(|stop| match stop {
             Stop::Core(error) => error,
             Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
-        }
-    })?;
+        })?;
     let reads = std::sync::Arc::new(reads);
     cx.store().keep_match_reads(id, reads.clone());
     Ok(reads)

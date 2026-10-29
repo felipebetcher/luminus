@@ -765,7 +765,10 @@ fn applied_pair(
         let former = Former::Declared(a);
         return Ok((
             Some(Applied { former, args: left }),
-            Some(Applied { former, args: right }),
+            Some(Applied {
+                former,
+                args: right,
+            }),
         ));
     }
     Ok((applied(ctx, one)?, applied(ctx, other)?))
