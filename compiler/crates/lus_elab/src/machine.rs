@@ -834,11 +834,28 @@ impl<'a> Gen<'a> {
 
     /// `.Name(field = pattern, ...)`, or `.Name` with no field.
     fn pat_ctor(&mut self, text: &str, fields: &[(Symbol, PatId)]) -> PatId {
+        self.pat_ctor_with(text, fields, &BTreeSet::new())
+    }
+
+    /// The same, with each field of `erased` written `name = pattern`, after
+    /// the others: an implicit field is never bound by its bare name, and
+    /// is written after the fields that run (`lang.md` 2.6).
+    fn pat_ctor_with(
+        &mut self,
+        text: &str,
+        fields: &[(Symbol, PatId)],
+        erased: &BTreeSet<Symbol>,
+    ) -> PatId {
+        let mut fields = fields.to_vec();
+        fields.sort_by_key(|(name, _)| erased.contains(name));
         let list: Vec<FieldPat> = fields
             .iter()
             .map(|(name, pat)| FieldPat {
                 is_pub: false,
-                name: self.field_label(*name, *pat),
+                name: match erased.contains(name) {
+                    true => Some(Ident::new(*name, self.span)),
+                    false => self.field_label(*name, *pat),
+                },
                 pat: *pat,
             })
             .collect();
@@ -1735,35 +1752,26 @@ struct Frame {
     looped: Option<(ExprId, Within)>,
 }
 
-/// Where the code being written stands from a loop the step writes.
+/// Where the code being written stands from a loop the step writes, with
+/// the label the loop is written with, and whether it is written where a
+/// stop resumes, with the state `from#` that every `self` gives `.None`.
 #[derive(Clone, Copy)]
 enum Within {
     /// In its body, and in no loop written inside it: a `self(...)` there
-    /// is the loop's own. The label is the one it is written with.
-    Inside(Ident),
+    /// is the loop's own.
+    Inside(Ident, bool),
     /// In a loop written inside its body, whose exit ran into code after
     /// it: the loop is reached by its label (`lang.md` 2.14).
-    Around(Ident),
-    /// Where a stop resumes, outside every loop the step writes: a
-    /// `self(...)` writes the loop again.
-    Outside,
+    Around(Ident, bool),
 }
 
-impl Cont {
-    /// The same, read where a stop resumes: outside every loop the step
-    /// writes, so a `self(...)` there writes the loop again.
-    fn outside(&self) -> Cont {
-        let rest = self
-            .rest
-            .iter()
-            .map(|frame| Frame {
-                looped: frame.looped.map(|(looped, _)| (looped, Within::Outside)),
-                ..frame.clone()
-            })
-            .collect();
-        Cont {
-            rest: Rc::new(rest),
-            ..self.clone()
+impl Within {
+    /// The same loop, seen from a loop written inside its body.
+    fn around(self) -> Within {
+        match self {
+            Within::Inside(label, from) | Within::Around(label, from) => {
+                Within::Around(label, from)
+            }
         }
     }
 }
@@ -1815,6 +1823,20 @@ struct Field {
     ty: TermId,
 }
 
+/// The definition of a kept local bound to a value, kept erased beside it:
+/// `field: 0 Eq(of, value)` (`lang.md` 2.5).
+#[derive(Clone, Copy)]
+struct Equation {
+    /// The level of the local.
+    level: u32,
+    /// The field that keeps the local.
+    of: Symbol,
+    /// The field of the equation: `f#i` from `MACHINE_LIMIT / 2`.
+    field: Symbol,
+    /// Its value, under as many binders as its level.
+    value: TermId,
+}
+
 /// How a field is held in the frame.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum How {
@@ -1822,6 +1844,8 @@ enum How {
     Kept(Held),
     /// Erased.
     Erased,
+    /// A fact of numbers, of a type of class `0`, erased by its class.
+    Fact,
     /// Erased, behind a function of `Unit`: a value the request names, which
     /// the request took, and whose type holds what no state may hold
     /// (`lang.md` 3.8).
@@ -1845,6 +1869,9 @@ struct Kept {
 struct Stop {
     seen: Rc<Seen>,
     fields: Vec<Field>,
+    /// The definition of each kept local bound to a value, as an equation
+    /// the state keeps erased.
+    eqs: Vec<Equation>,
     kept: Vec<Kept>,
     /// The request, a term under `want_level` binders; the machine, for an
     /// `await` on a future.
@@ -1853,6 +1880,78 @@ struct Stop {
     /// For an `await` on a future: the machine awaited, a term under as
     /// many binders as it says.
     child: Option<(TermId, u32)>,
+}
+
+/// What the loops written around a resumed turn share (see
+/// `Lowering::resumed_in_loop`).
+struct Resumed<'r> {
+    stop: &'r Stop,
+    cont: &'r Cont,
+    /// The places of the loop frames in `cont.rest`, innermost first.
+    loops: &'r [usize],
+    /// The label of each, in the same order.
+    labels: &'r [Ident],
+    /// The names the outermost loop binds, which the branch reads by the
+    /// fields that keep them.
+    renamed: &'r BTreeSet<Symbol>,
+    /// The binder each kept local is read by, by its level.
+    binders: BTreeMap<u32, Symbol>,
+    /// The binder of the wake.
+    got: Symbol,
+    /// The next `t#i` free.
+    next: usize,
+}
+
+/// The fields of a state that are implicit in its constructor: what it
+/// keeps erased, and the equations of its definitions.
+fn erased_fields(stop: &Stop) -> BTreeSet<Symbol> {
+    let mut out: BTreeSet<Symbol> = stop
+        .fields
+        .iter()
+        .filter(|field| !matches!(field.how, How::Kept(_)))
+        .map(|field| field.field)
+        .collect();
+    out.extend(stop.eqs.iter().map(|eq| eq.field));
+    out
+}
+
+/// The state of a loop written where a stop resumes that says its first
+/// turn is the resumed one.
+const FROM: &str = "from#";
+
+/// The names a loop binds: in its patterns, its states and the states of
+/// the loops in it, and the parameters of its functions.
+fn bound_in(src: &Ast, looped: ExprId) -> BTreeSet<Symbol> {
+    use lus_syntax::ast::NodeId;
+    let mut out = BTreeSet::new();
+    let mut todo = vec![NodeId::Expr(looped)];
+    while let Some(node) = todo.pop() {
+        match node {
+            NodeId::Pat(pat) => match *src.pat(pat) {
+                Pat::Name(name) | Pat::As { name, .. } => {
+                    out.insert(name.sym);
+                }
+                _ => {}
+            },
+            NodeId::Expr(expr) => {
+                if let Expr::Loop(id) = *src.expr(expr)
+                    && let Some(data) = src.loop_data(id)
+                {
+                    for state in src.loop_states(data.states) {
+                        out.insert(state.name.sym);
+                    }
+                }
+            }
+            NodeId::Binder(binder) => {
+                if let Some(binder) = src.binder(binder) {
+                    out.insert(binder.name.sym);
+                }
+            }
+            _ => {}
+        }
+        todo.extend(src.children(node));
+    }
+    out
 }
 
 /// The building of the parts other than the plain function.
@@ -1881,6 +1980,9 @@ struct Lowering<'g, 'a, 'c, 's> {
     futures: BTreeSet<usize>,
     /// The names of the parts, once the parts are written.
     names: Option<PartNames>,
+    /// The name the wake is read by where a stop resumes: `got#`, or the
+    /// binder a loop written there handed it on in.
+    got: Option<Symbol>,
 }
 
 /// The first field number of the equations of the parameters in what a
@@ -1983,6 +2085,7 @@ fn build_parts<'s>(
             .map(|(at, _)| at)
             .collect(),
         names: None,
+        got: None,
     };
     let defs = lowering.parts(&name_text, &data, body, result)?;
     let (tree, cores) = tree.finish(&[]);
@@ -2392,7 +2495,7 @@ impl Lowering<'_, '_, '_, '_> {
                         looped: None,
                     }];
                     frames.extend(rest.iter().cloned());
-                    return self.write_loop(looped, None, &Rc::new(frames));
+                    return self.write_loop(looped, &Rc::new(frames));
                 }
                 Shape::Misplaced(node) => return Err(misplaced(self.ctx, node)),
             }
@@ -2404,25 +2507,32 @@ impl Lowering<'_, '_, '_, '_> {
             && let Some(frame) = rest.get(at)
             && let Some((looped, within)) = frame.looped
         {
-            return match within {
-                Within::Inside(_) => self.copy_expr(id),
-                Within::Around(label) => {
-                    let head = self.tree.expr(Expr::Name(label));
-                    let args = self.copy_args(args)?;
-                    Ok(self.tree.expr(Expr::Call { head, args }))
-                }
-                Within::Outside => {
-                    let outer = rest.get(at + 1..).unwrap_or_default().to_vec();
-                    self.write_loop(looped, Some(args), &Rc::new(outer))
-                }
+            let _ = looped;
+            let (head, from) = match within {
+                Within::Inside(_, from) => (self.tree.expr(Expr::SelfFn), from),
+                Within::Around(label, from) => (self.tree.expr(Expr::Name(label)), from),
             };
+            let mut list: Vec<Arg> = self.tree.src.args(args).to_vec();
+            let mut copied = Vec::with_capacity(list.len() + 1);
+            for arg in list.drain(..) {
+                copied.push(Arg {
+                    name: arg.name,
+                    value: self.copy_expr(arg.value)?,
+                });
+            }
+            if from {
+                let none = self.tree.ctor("None");
+                copied.push(self.tree.arg(Some(FROM), none));
+            }
+            let args = self.tree.out.add_args(&copied);
+            return Ok(self.tree.expr(Expr::Call { head, args }));
         }
         match tail {
             Some(Val::Source(id))
                 if matches!(self.tree.src.expr(id), Expr::Loop(data) if loop_starts_clear(self.tree.src, *data))
                     && first_await(self.tree.src, lus_syntax::ast::NodeId::Expr(id)).is_some() =>
             {
-                self.write_loop(id, None, rest)
+                self.write_loop(id, rest)
             }
             Some(Val::Source(id)) if matches!(self.tree.src.expr(id), Expr::Await(_)) => {
                 let cont = Cont {
@@ -2583,12 +2693,6 @@ impl Lowering<'_, '_, '_, '_> {
             })
         })?;
         Some((at, args))
-    }
-
-    fn copy_args(&mut self, args: Range<Arg>) -> Elab<Range<Arg>> {
-        self.tree
-            .copy_args(args)
-            .map_err(|Misplaced(at)| misplaced(self.ctx, at))
     }
 
     /// A statement with no `await`. The branches after `else` of a binding
@@ -2898,27 +3002,64 @@ impl Lowering<'_, '_, '_, '_> {
             out.push(self.tree.let_stmt(pat, None, call, None));
             held.push((kept.field, get));
         }
-        let state = self.state_value(at, &stop, &held)?;
-        let at_cell = self.tree.name("at#");
-        let target = self.tree.field(at_cell, "state");
-        out.push(self.tree.write(target, state));
+        let after = self.write_state(at, &stop, &held, out)?;
         let arg = self.tree.arg(Some("want"), value);
         let wait = self.tree.ctor("Wait");
         let next = self.tree.call(wait, &[arg]);
-        let after = self.state_value(at, &stop, &held)?;
         let tail = self.ok_step(next, after);
         self.tree.span = span;
         Ok(tail)
     }
 
+    /// The state a stop leaves, written to the cell, and the same state
+    /// again as the state after. A fact the state keeps with no name is a
+    /// hole decided where it stands (`lang.md` 3.1, "When"), bound once, so
+    /// the cell and the state after hold the same proof.
+    ///
+    /// ```text
+    /// h#i: <the fact> = _;
+    /// mut at#.state = .State(...);
+    /// ```
+    fn write_state(
+        &mut self,
+        at: usize,
+        stop: &Stop,
+        held: &[(Symbol, Symbol)],
+        out: &mut Vec<StmtId>,
+    ) -> Elab<ExprId> {
+        let reach = self.user_reach(stop, at)?;
+        for (index, field) in stop.fields.iter().enumerate() {
+            if field.how != How::Fact || field.user.is_some() {
+                continue;
+            }
+            let ty = self.core_of(field.ty, field.level, reach.clone());
+            let hole = self.tree.expr(Expr::Hole);
+            let pat = self.tree.pat_named(&format!("h#{index}"));
+            out.push(self.tree.let_stmt(pat, Some(ty), hole, None));
+        }
+        let state = self.state_value(at, stop, held)?;
+        let at_cell = self.tree.name("at#");
+        let target = self.tree.field(at_cell, "state");
+        out.push(self.tree.write(target, state));
+        self.state_value(at, stop, held)
+    }
+
     /// `.State(frame = .Await_k(fields), held = what is held)`, as the stop
     /// writes it: each field the program names by its name, a value behind a
-    /// function as that function, and the rest found or inferred.
+    /// function as that function, a fact with no name by the hole
+    /// [`Lowering::write_state`] binds, and the rest found or inferred.
     fn state_value(&mut self, at: usize, stop: &Stop, held: &[(Symbol, Symbol)]) -> Elab<ExprId> {
         let mut first = Vec::new();
         let mut erased = Vec::new();
-        for field in &stop.fields {
+        for (index, field) in stop.fields.iter().enumerate() {
             let Some(user) = field.user else {
+                if field.how == How::Fact {
+                    let value = self.tree.name(&format!("h#{index}"));
+                    erased.push(Arg {
+                        name: Some(Ident::new(field.field, self.tree.span)),
+                        value,
+                    });
+                }
                 continue;
             };
             let field_name = Some(Ident::new(field.field, self.tree.span));
@@ -2930,7 +3071,7 @@ impl Lowering<'_, '_, '_, '_> {
                         value,
                     });
                 }
-                How::Erased => {
+                How::Erased | How::Fact => {
                     let value = self.tree.name_of(user);
                     erased.push(Arg {
                         name: field_name,
@@ -2948,6 +3089,13 @@ impl Lowering<'_, '_, '_, '_> {
                     });
                 }
             }
+        }
+        for eq in &stop.eqs {
+            let value = self.tree.ctor("Refl");
+            erased.push(Arg {
+                name: Some(Ident::new(eq.field, self.tree.span)),
+                value,
+            });
         }
         first.extend(erased);
         if stop.child.is_some() {
@@ -3014,21 +3162,46 @@ impl Lowering<'_, '_, '_, '_> {
     }
 
     /// The branch of the step that resumes after an `await`: the fields of
-    /// its state bound, the wake checked against the request, the reply
-    /// bound as the program binds it, and what runs after.
+    /// its state bound, the equations of the definitions it keeps taken
+    /// apart, and the turn it resumes. Where the `await` stands in loops,
+    /// each is written at the top of the branch around the turn (see
+    /// [`Lowering::resumed_in_loop`]), and a name the outermost one binds is
+    /// read by the field that keeps it, so that no name is bound twice.
     fn resume(&mut self, at: usize) -> Elab<(PatId, ExprId)> {
         let Some((cont, stop, node)) = self.conts.get(&at).cloned() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
-        let cont = cont.outside();
         let span = self.tree.span;
         self.tree.span = self.tree.src.expr_span(node);
+        let loops: Vec<usize> = cont
+            .rest
+            .iter()
+            .enumerate()
+            .filter(|(_, frame)| frame.looped.is_some())
+            .map(|(place, _)| place)
+            .collect();
+        let renamed = match loops.last().and_then(|outer| cont.rest.get(*outer)) {
+            Some(Frame {
+                looped: Some((looped, _)),
+                ..
+            }) => bound_in(self.tree.src, *looped),
+            _ => BTreeSet::new(),
+        };
+        let mut binders = BTreeMap::new();
         let mut fields = Vec::new();
         for field in &stop.fields {
-            if let (Some(user), How::Kept(_) | How::Erased) = (field.user, field.how) {
-                let pat = self.tree.pat_name(user);
-                fields.push((field.field, pat));
+            if !matches!(field.how, How::Kept(_) | How::Erased | How::Fact) {
+                continue;
             }
+            let name = match field.user {
+                Some(user) if !renamed.contains(&user) => user,
+                _ => field.field,
+            };
+            binders.insert(field.level, name);
+            fields.push((field.field, self.tree.pat_name(name)));
+        }
+        for eq in &stop.eqs {
+            fields.push((eq.field, self.tree.pat_name(eq.field)));
         }
         if stop.child.is_some() {
             let field = self.tree.sym(&format!("fa#{at}"));
@@ -3038,18 +3211,54 @@ impl Lowering<'_, '_, '_, '_> {
             let state = self.tree.sym(&format!("s#{at}"));
             fields.push((field, self.tree.pat_name(state)));
         }
-        let pat = self.tree.pat_ctor(&format!("Await{}", at + 1), &fields);
+        let pat =
+            self.tree
+                .pat_ctor_with(&format!("Await{}", at + 1), &fields, &erased_fields(&stop));
         let mut out = Vec::new();
         self.opened(&mut out);
+        // Each kept local bound to a value is that value again.
+        for eq in &stop.eqs {
+            let name = self.text(eq.field).to_string();
+            out.push(self.refl(&name));
+        }
+        let tail = match loops.len() {
+            0 => self.resumed_turn(at, &stop, &cont, &mut out)?,
+            count => {
+                let labels = self.resumed_labels(&cont, &loops)?;
+                let mut resumed = Resumed {
+                    stop: &stop,
+                    cont: &cont,
+                    loops: &loops,
+                    labels: &labels,
+                    renamed: &renamed,
+                    binders,
+                    got: self.tree.sym("got#"),
+                    next: 0,
+                };
+                self.resumed_in_loop(at, &mut resumed, count - 1)?
+            }
+        };
+        let body = self.tree.block(&out, Some(tail));
+        self.tree.span = span;
+        Ok((pat, body))
+    }
+
+    /// The turn a stop resumes, from the wake on: the reply checked against
+    /// the request and bound as the program binds it, or the child stepped
+    /// in its slot, and what runs after.
+    fn resumed_turn(
+        &mut self,
+        at: usize,
+        stop: &Stop,
+        cont: &Cont,
+        out: &mut Vec<StmtId>,
+    ) -> Elab<ExprId> {
         if let Some(machine) = stop.child {
-            for (_, _, eq) in self.param_eqs(&stop) {
+            for (_, _, eq) in self.param_eqs(stop) {
                 let eq = self.text(eq).to_string();
                 out.push(self.held_refl(&eq));
             }
-            let tail = self.step_child(at, machine, false, &cont, &mut out)?;
-            let body = self.tree.block(&out, Some(tail));
-            self.tree.span = span;
-            return Ok((pat, body));
+            return self.step_child(at, machine, false, cont, out);
         }
         // `.Replied(reply = reply#, same = asked#) = got# else { .Start(none = none#) { match none# { } } };`
         let reply_name = format!("reply#{at}");
@@ -3068,18 +3277,367 @@ impl Lowering<'_, '_, '_, '_> {
             pat: start,
             body: refuted,
         }]);
-        let got = self.tree.name("got#");
+        let got = self.got_name();
         out.push(self.tree.let_stmt(replied, None, got, Some(exits)));
         out.push(self.refl("asked#"));
-        for (_, _, eq) in self.param_eqs(&stop) {
+        for (_, _, eq) in self.param_eqs(stop) {
             let eq = self.text(eq).to_string();
             out.push(self.held_refl(&eq));
         }
         let reply = self.tree.name(&reply_name);
-        let tail = self.go_on(&cont, reply, &mut out)?;
-        let body = self.tree.block(&out, Some(tail));
-        self.tree.span = span;
-        Ok((pat, body))
+        self.go_on(cont, reply, out)
+    }
+
+    /// The wake, by the name it is read by where the turn resumes.
+    fn got_name(&mut self) -> ExprId {
+        match self.got {
+            Some(got) => self.tree.name_of(got),
+            None => self.tree.name("got#"),
+        }
+    }
+
+    /// The label of each loop around a resumed `await`, innermost first: the
+    /// program's, or `loop#d` at the depth `d` of the loops around it.
+    fn resumed_labels(&mut self, cont: &Cont, loops: &[usize]) -> Elab<Vec<Ident>> {
+        let mut labels = Vec::with_capacity(loops.len());
+        for (place, at) in loops.iter().enumerate() {
+            let Some(Frame {
+                looped: Some((looped, _)),
+                ..
+            }) = cont.rest.get(*at)
+            else {
+                return Err(ElabError::Core(CoreError::BadId));
+            };
+            let label = match *self.tree.src.expr(*looped) {
+                Expr::Loop(id) => self.tree.src.loop_data(id).and_then(|data| data.label),
+                _ => None,
+            };
+            let depth = loops.len() - 1 - place;
+            labels.push(label.unwrap_or_else(|| self.tree.ident(&format!("loop#{depth}"))));
+        }
+        Ok(labels)
+    }
+
+    /// The loop numbered `level` around a resumed `await` (`0` the
+    /// innermost), written at the top of the branch that resumes, with the
+    /// turn it resumes as its first (`lang.md` 2.14). Its states start from
+    /// the fields that keep them, beside the cell and the slot, and one more,
+    /// `from#`, holds for the first turn alone the equation of each state to
+    /// the field it starts from and what that turn uses once: the wake, and
+    /// what the state keeps used once that no loop outside takes as a state.
+    /// A loop's states hold nothing of the turns before, so the equations
+    /// carry what the state keeps of the facts to the states, and the turn
+    /// owes the loop's measure as any turn does. Every `self` gives
+    /// `from# = .None`.
+    ///
+    /// ```text
+    /// loop#0 (left: u64 = f#0, cell#: ..., slot#: ...,
+    ///     from#: Option((e#0: Eq(left, f#0), got: Wake(...))) = .Some(value = (e#0 = .Refl, got = got#))) {
+    ///     match from# {
+    ///         .Some(value = (e#0 = t#0, got = t#1)) { .Refl = t#0; <the turn, or the loop inside> }
+    ///         .None { <the body> }
+    ///     }
+    /// }
+    /// ```
+    fn resumed_in_loop(&mut self, at: usize, resumed: &mut Resumed, level: usize) -> Elab<ExprId> {
+        let Some(place) = resumed.loops.get(level).copied() else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let Some(Frame {
+            looped: Some((looped, _)),
+            ..
+        }) = resumed.cont.rest.get(place)
+        else {
+            return Err(ElabError::Core(CoreError::BadId));
+        };
+        let looped = *looped;
+        let Expr::Loop(id) = *self.tree.src.expr(looped) else {
+            return Err(never(self.ctx, looped, "a loop that is no loop"));
+        };
+        let Some(data) = self.tree.src.loop_data(id).copied() else {
+            return Err(never(self.ctx, looped, "a loop with no data"));
+        };
+        let label = resumed.labels.get(level).copied().ok_or(CoreError::BadId)?;
+        // The states of this loop and of every loop outside it, which take
+        // what they start from as they start.
+        let mut taken = BTreeSet::new();
+        for outer in resumed.loops.get(level..).unwrap_or_default() {
+            if let Some(Frame {
+                looped: Some((around, _)),
+                ..
+            }) = resumed.cont.rest.get(*outer)
+                && let Expr::Loop(around) = *self.tree.src.expr(*around)
+                && let Some(around) = self.tree.src.loop_data(around)
+            {
+                for state in self.tree.src.loop_states(around.states) {
+                    taken.insert(state.name.sym);
+                }
+            }
+        }
+        let states: Vec<LoopState> = self.tree.src.loop_states(data.states).to_vec();
+        let mut copied = Vec::with_capacity(states.len() + 4);
+        let mut equations: Vec<(Symbol, ExprId, ExprId)> = Vec::new();
+        for state in &states {
+            let Some(field) = resumed
+                .stop
+                .fields
+                .iter()
+                .find(|field| field.user == Some(state.name.sym))
+            else {
+                return Err(never(
+                    self.ctx,
+                    looped,
+                    "a state of a loop around an `await` that the state of the task does not keep",
+                ));
+            };
+            let from = resumed
+                .binders
+                .get(&field.level)
+                .copied()
+                .ok_or(CoreError::BadId)?;
+            copied.push(LoopState {
+                name: state.name,
+                ty: match state.ty {
+                    Some(ty) => Some(self.copy_expr(ty)?),
+                    None => None,
+                },
+                start: Some(self.tree.name_of(from)),
+            });
+            resumed.binders.insert(field.level, state.name.sym);
+            // A value the program holds many times, or erased, is equal to
+            // what it starts from; a token or a value used once has no
+            // equation.
+            if matches!(field.how, How::Kept(Held::Many) | How::Erased) {
+                let label = self.tree.sym(&format!("e#{}", equations.len()));
+                let head = self.tree.name("Eq");
+                let state_name = self.tree.name_of(state.name.sym);
+                let from_name = self.tree.name_of(from);
+                let list = [
+                    self.tree.arg(None, state_name),
+                    self.tree.arg(None, from_name),
+                ];
+                let ty = self.tree.call(head, &list);
+                let refl = self.tree.ctor("Refl");
+                equations.push((label, ty, refl));
+            }
+        }
+        // What the first turn uses once, handed on from loop to loop, then
+        // the equations, which are erased and come after it.
+        let got_label = self.tree.sym("got");
+        let wake = self.wake_type();
+        let got_value = self.tree.name_of(resumed.got);
+        let mut entries = vec![(got_label, wake, got_value)];
+        let mut once = Vec::new();
+        for field in &resumed.stop.fields {
+            if !matches!(field.how, How::Kept(Held::Once | Held::Token)) {
+                continue;
+            }
+            if field.user.is_some_and(|user| taken.contains(&user)) {
+                continue;
+            }
+            let reach = self.reach_by(resumed.stop, &resumed.binders);
+            let ty = self.core_of(field.ty, field.level, reach);
+            let from = resumed
+                .binders
+                .get(&field.level)
+                .copied()
+                .ok_or(CoreError::BadId)?;
+            let value = self.tree.name_of(from);
+            entries.push((field.field, ty, value));
+            once.push(field.level);
+        }
+        let eqs = equations.len();
+        entries.extend(equations);
+        // `from#: Option((...)) = .Some(value = (...))`.
+        let binders: Vec<Binder> = entries
+            .iter()
+            .map(|(label, ty, _)| self.tree.binder_of(*label, *ty))
+            .collect();
+        let payload = self.tree.tuple_type(&binders);
+        let option = self.tree.name("Option");
+        let arg = self.tree.arg(None, payload);
+        let ty = self.tree.call(option, &[arg]);
+        let values: Vec<Arg> = entries
+            .iter()
+            .map(|(label, _, value)| Arg {
+                name: Some(Ident::new(*label, self.tree.span)),
+                value: *value,
+            })
+            .collect();
+        let tuple = self.tree.tuple(&values);
+        let some = self.tree.ctor("Some");
+        let arg = self.tree.arg(Some("value"), tuple);
+        let start = self.tree.call(some, &[arg]);
+        copied.extend(self.written_states());
+        copied.push(LoopState {
+            name: self.tree.ident(FROM),
+            ty: Some(ty),
+            start: Some(start),
+        });
+        // `.Some(value = (label = t#i, ...)) { .Refl = t#i; ... }`.
+        let mut pats = Vec::with_capacity(entries.len());
+        let mut names = Vec::with_capacity(entries.len());
+        for (label, _, _) in &entries {
+            if resumed.next >= MACHINE_LIMIT {
+                return Err(never(
+                    self.ctx,
+                    looped,
+                    "a resumed turn that hands on more than 256 values through its loops",
+                ));
+            }
+            let name = self.tree.sym(&format!("t#{}", resumed.next));
+            resumed.next += 1;
+            pats.push((Some(*label), self.tree.pat_name(name)));
+            names.push(name);
+        }
+        let tuple = self.tree.pat_tuple(&pats);
+        let value_sym = self.tree.sym("value");
+        let some = self.tree.pat_ctor("Some", &[(value_sym, tuple)]);
+        let mut first = Vec::new();
+        for name in names.iter().skip(names.len() - eqs) {
+            let text = self.text(*name).to_string();
+            first.push(self.refl(&text));
+        }
+        resumed.got = names.first().copied().ok_or(CoreError::BadId)?;
+        for (level, name) in once.iter().zip(names.iter().skip(1)) {
+            resumed.binders.insert(*level, *name);
+        }
+        let inner = match level {
+            0 => {
+                // The names the program reads that a turn of the loop binds,
+                // by the binders that hold them here.
+                for field in &resumed.stop.fields {
+                    let Some(user) = field.user else {
+                        continue;
+                    };
+                    if !resumed.renamed.contains(&user) || taken.contains(&user) {
+                        continue;
+                    }
+                    if !matches!(field.how, How::Kept(_) | How::Erased | How::Fact) {
+                        continue;
+                    }
+                    let from = resumed
+                        .binders
+                        .get(&field.level)
+                        .copied()
+                        .ok_or(CoreError::BadId)?;
+                    let pat = self.tree.pat_name(user);
+                    let value = self.tree.name_of(from);
+                    first.push(self.tree.let_stmt(pat, None, value, None));
+                }
+                let rest: Vec<Frame> = resumed
+                    .cont
+                    .rest
+                    .iter()
+                    .enumerate()
+                    .map(|(at, frame)| Frame {
+                        looped: frame.looped.map(|(looped, _)| {
+                            let place =
+                                resumed.loops.iter().position(|one| *one == at).unwrap_or(0);
+                            let label = resumed.labels.get(place).copied().unwrap_or(label);
+                            let within = match place {
+                                0 => Within::Inside(label, true),
+                                _ => Within::Around(label, true),
+                            };
+                            (looped, within)
+                        }),
+                        ..frame.clone()
+                    })
+                    .collect();
+                let cont = Cont {
+                    rest: Rc::new(rest),
+                    ..resumed.cont.clone()
+                };
+                let was = self.got.replace(resumed.got);
+                let made = self.resumed_turn(at, resumed.stop, &cont, &mut first);
+                self.got = was;
+                made?
+            }
+            _ => self.resumed_in_loop(at, resumed, level - 1)?,
+        };
+        let some_body = self.tree.block(&first, Some(inner));
+        // The other turns run the body, as a loop written where the code first
+        // runs into it does.
+        let mut frames = vec![Frame {
+            bind: None,
+            stmts: Vec::new(),
+            tail: None,
+            looped: Some((looped, Within::Inside(label, true))),
+        }];
+        for (at, frame) in resumed.cont.rest.iter().enumerate().skip(place + 1) {
+            let looped = frame.looped.map(|(looped, _)| {
+                let outer = resumed.loops.iter().position(|one| *one == at).unwrap_or(0);
+                let label = resumed.labels.get(outer).copied().unwrap_or(label);
+                (looped, Within::Around(label, true))
+            });
+            frames.push(Frame {
+                looped,
+                ..frame.clone()
+            });
+        }
+        let (stmts, tail) = block_parts(self.tree.src, data.body);
+        let mut body = Vec::new();
+        let value = self.lower(&stmts, tail.map(Val::Source), &Rc::new(frames), &mut body)?;
+        let none_body = self.tree.block(&body, Some(value));
+        let none = self.tree.pat_ctor("None", &[]);
+        let from = self.tree.name(FROM);
+        let dispatch = self
+            .tree
+            .matching(from, &[(some, some_body), (none, none_body)]);
+        let body = self.tree.block(&[], Some(dispatch));
+        let states = self.tree.out.add_loop_states(&copied);
+        let made = self.tree.out.add_loop(LoopData {
+            label: Some(label),
+            states,
+            body,
+            ..data
+        });
+        Ok(self.tree.expr(Expr::Loop(made)))
+    }
+
+    /// The type of the wake where a stop resumes, `std.driver.Wake(...)` of
+    /// what the state read asks.
+    fn wake_type(&mut self) -> ExprId {
+        let state = match self.futures.is_empty() {
+            true => "state",
+            false => "whole#",
+        };
+        let Some(names) = self.names else {
+            let wake = self.tree.path(&["std", "driver", "Wake"]);
+            return wake;
+        };
+        let asks = self.tree.name_of(names.asks);
+        let state = self.tree.name(state);
+        let later = self.tree.name(LATER);
+        let args = self.tree.name("args#");
+        let list = [
+            self.tree.arg(None, state),
+            self.tree.arg(Some(LATER), later),
+            self.tree.arg(Some("args#"), args),
+        ];
+        let asked = self.tree.call(asks, &list);
+        let wake = self.tree.path(&["std", "driver", "Wake"]);
+        let arg = self.tree.arg(None, asked);
+        self.tree.call(wake, &[arg])
+    }
+
+    /// How the locals of the plain function are reached where a resumed turn
+    /// stands: each kept one by the binder that holds it there, each bound
+    /// to a value by its value.
+    fn reach_by(&self, stop: &Stop, binders: &BTreeMap<u32, Symbol>) -> Rc<BTreeMap<u32, Reach>> {
+        let mut reach = BTreeMap::new();
+        for (level, local) in &stop.seen.locals {
+            if let Some(value) = local.value {
+                reach.insert(*level, Reach::Value(value));
+            }
+        }
+        for (level, name) in binders {
+            reach.insert(*level, Reach::Name(*name));
+        }
+        if let Some(later) = self.later {
+            reach.insert(later, Reach::Name(self.tree.sym(LATER)));
+        }
+        Rc::new(reach)
     }
 
     /// The state read, opened at the top of each branch of the step. With no
@@ -3270,7 +3828,7 @@ impl Lowering<'_, '_, '_, '_> {
                     let start = self.tree.ctor("Start");
                     self.tree.call(start, &[arg])
                 }
-                false => self.tree.name("got#"),
+                false => self.got_name(),
             };
             let f = self.core_of(machine.0, machine.1, reach.clone());
             let block = self.tree.name(BLOCK);
@@ -3352,15 +3910,11 @@ impl Lowering<'_, '_, '_, '_> {
             let Some((_, stop, _)) = self.conts.get(&at).cloned() else {
                 return Err(ElabError::Core(CoreError::BadId));
             };
-            let state = self.state_value(at, &stop, &[])?;
-            let at_cell = self.tree.name("at#");
-            let target = self.tree.field(at_cell, "state");
-            inner.push(self.tree.write(target, state));
+            let after = self.write_state(at, &stop, &[], &mut inner)?;
             let want = self.tree.name(&format!("want#{at}"));
             let arg = self.tree.arg(Some("want"), want);
             let wait = self.tree.ctor("Wait");
             let next = self.tree.call(wait, &[arg]);
-            let after = self.state_value(at, &stop, &[])?;
             let tail = self.ok_step(next, after);
             let want_sym = self.tree.sym("want");
             let want = self.tree.pat_named(&format!("want#{at}"));
@@ -3394,21 +3948,15 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(self.tree.matching(next, &[wait, done]))
     }
 
-    /// A `loop` that holds an `await`, written in the step (`lang.md` 2.5,
-    /// 2.8): the same states, from their first values or from those of the
-    /// `self(...)` that starts it again (a state it does not give is found),
-    /// and the body cut. A stop inside is an exit of the loop whose value is
+    /// A `loop` that holds an `await`, written in the step where the code
+    /// first runs into it (`lang.md` 2.5, 2.8): the same states, from their
+    /// first values, and the body cut. A stop inside is an exit of the loop whose value is
     /// the step's result, and what follows the loop, `after`, is written
     /// into each other exit. Its label is the program's, or `loop#d` at the
     /// depth `d` of the loops written around it: a loop around it whose
     /// `self(...)` that code reaches is called by its label, since the loop
     /// is the last statement of that loop's body (`lang.md` 2.14).
-    fn write_loop(
-        &mut self,
-        looped: ExprId,
-        again: Option<Range<Arg>>,
-        after: &Rc<Vec<Frame>>,
-    ) -> Elab<ExprId> {
+    fn write_loop(&mut self, looped: ExprId, after: &Rc<Vec<Frame>>) -> Elab<ExprId> {
         let Expr::Loop(id) = *self.tree.src.expr(looped) else {
             return Err(never(self.ctx, looped, "a loop that is no loop"));
         };
@@ -3416,41 +3964,22 @@ impl Lowering<'_, '_, '_, '_> {
             return Err(never(self.ctx, looped, "a loop with no data"));
         };
         let states: Vec<LoopState> = self.tree.src.loop_states(data.states).to_vec();
-        let given: Vec<Arg> = match again {
-            Some(args) => self.tree.src.args(args).to_vec(),
-            None => Vec::new(),
-        };
         let mut copied = Vec::with_capacity(states.len());
-        for (place, state) in states.iter().enumerate() {
-            let start = match again {
-                None => state.start,
-                Some(_) => given
-                    .iter()
-                    .find(|arg| arg.name.is_some_and(|name| name.sym == state.name.sym))
-                    .or_else(|| given.get(place).filter(|arg| arg.name.is_none()))
-                    .map(|arg| arg.value),
-            };
+        for state in &states {
             copied.push(LoopState {
                 name: state.name,
                 ty: match state.ty {
                     Some(ty) => Some(self.copy_expr(ty)?),
                     None => None,
                 },
-                start: match start {
+                start: match state.start {
                     Some(start) => Some(self.copy_expr(start)?),
                     None => None,
                 },
             });
         }
         copied.extend(self.written_states());
-        let depth = after
-            .iter()
-            .filter(|frame| {
-                frame
-                    .looped
-                    .is_some_and(|(_, within)| !matches!(within, Within::Outside))
-            })
-            .count();
+        let depth = after.iter().filter(|frame| frame.looped.is_some()).count();
         let label = match data.label {
             Some(label) => label,
             None => self.tree.ident(&format!("loop#{depth}")),
@@ -3459,16 +3988,17 @@ impl Lowering<'_, '_, '_, '_> {
             bind: None,
             stmts: Vec::new(),
             tail: None,
-            looped: Some((looped, Within::Inside(label))),
+            looped: Some((looped, Within::Inside(label, false))),
         }];
         // A loop written around this one is reached from its body by its
         // label.
-        frames.extend(after.iter().map(|frame| Frame {
-            looped: frame.looped.map(|(looped, within)| match within {
-                Within::Inside(label) => (looped, Within::Around(label)),
-                other => (looped, other),
-            }),
-            ..frame.clone()
+        frames.extend(after.iter().map(|frame| {
+            Frame {
+                looped: frame
+                    .looped
+                    .map(|(looped, within)| (looped, within.around())),
+                ..frame.clone()
+            }
         }));
         let (stmts, tail) = block_parts(self.tree.src, data.body);
         let mut body = Vec::new();
@@ -3705,6 +4235,26 @@ impl Lowering<'_, '_, '_, '_> {
                 }
             }
         }
+        // The facts the checker holds of what is kept: each local whose type
+        // is a fact of numbers that names only kept values, so that the code
+        // after the stop is checked under what the code before it knew
+        // (`lang.md` 2.5). A fact has no bytes, and the stop leaves it out,
+        // for the checker to decide again (`lang.md` 3.1).
+        for (level, local) in &seen.locals {
+            if kept.contains_key(level)
+                || local.held == Held::Token
+                || local.value.is_some()
+                || excluded(local)
+                || !self.a_fact(local.ty)
+            {
+                continue;
+            }
+            let names = self.through_values(&seen, local.ty, *level)?;
+            if names.is_empty() || !names.iter().all(|named| kept.contains_key(named)) {
+                continue;
+            }
+            kept.insert(*level, How::Fact);
+        }
         // What the types of those name, erased; a value of the driver's
         // `Later` lives in the frame only behind `hold`.
         let mut todo: Vec<TermId> = Vec::new();
@@ -3788,6 +4338,36 @@ impl Lowering<'_, '_, '_, '_> {
                 ty: local.ty,
             });
         }
+        // The definition of each kept local bound to a value whose value
+        // names only kept values, as an equation kept erased.
+        let mut eqs = Vec::new();
+        for field in &fields {
+            let Some(value) = seen.locals.get(&field.level).and_then(|local| local.value) else {
+                continue;
+            };
+            if !matches!(field.how, How::Kept(_) | How::Erased) {
+                continue;
+            }
+            let names = self.through_values(&seen, value, field.level)?;
+            if !names.iter().all(|named| kept.contains_key(named)) {
+                continue;
+            }
+            if eqs.len() >= MACHINE_LIMIT / 4 {
+                return Err(not_kept(
+                    self.ctx,
+                    node,
+                    "a state keeps 64 definitions at most".to_string(),
+                ));
+            }
+            eqs.push(Equation {
+                level: field.level,
+                of: field.field,
+                field: self
+                    .tree
+                    .sym(&format!("f#{}", MACHINE_LIMIT / 2 + eqs.len())),
+                value,
+            });
+        }
         let kept_race = held_of_race
             .into_iter()
             .enumerate()
@@ -3805,11 +4385,67 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(Stop {
             seen,
             fields,
+            eqs,
             kept: kept_race,
             want,
             want_level,
             child,
         })
+    }
+
+    /// Whether a type is of class `0` by its head: a former declared `0`, or
+    /// a function whose result is `0 Type`, applied or not. A field holds
+    /// such a type erased with no mark (`lang.md` 1.2).
+    fn declared_zero(&self, ty: TermId) -> bool {
+        use lus_core::term::SortClass;
+        let cx = self.ctx.cx();
+        let store = cx.store();
+        let head = match store.term(ty) {
+            Some(Term::App(head, _)) => head,
+            _ => ty,
+        };
+        match store.term(head) {
+            Some(Term::TypeCon(id)) => cx
+                .signature()
+                .type_con(id)
+                .is_some_and(|decl| decl.class == Some(lus_core::ids::Class::Zero)),
+            Some(Term::Global(id)) => {
+                let Some(decl) = cx.signature().global(id) else {
+                    return false;
+                };
+                let Some(Term::Pi(_, result, _)) = store.term(decl.ty) else {
+                    return false;
+                };
+                matches!(store.term(result), Some(Term::Sort(_, SortClass::Zero)))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether a type is a fact the checker decides where a stop leaves it
+    /// out (`lang.md` 3.1): `Eq` over `Nat` or `Int`, `Le`, or a proposition
+    /// a function gives, `Lt`, `Not`, or one of `machine.lus` on integers,
+    /// which are those over numbers. Another proof, a fuel or the equation
+    /// a branch leaves of a value that is no number, is no such fact.
+    fn a_fact(&self, ty: TermId) -> bool {
+        use lus_core::library::Known;
+        let cx = self.ctx.cx();
+        let store = cx.store();
+        let Some(Term::App(head, args)) = store.term(ty) else {
+            return false;
+        };
+        let builtins = cx.signature().builtins();
+        match store.term(head) {
+            Some(Term::Global(_)) => self.declared_zero(ty),
+            Some(Term::TypeCon(id)) if builtins.type_con(Known::PreludeLe) == Some(id) => true,
+            Some(Term::TypeCon(id)) if builtins.type_con(Known::PreludeEq) == Some(id) => {
+                let over = store.terms(args).first().and_then(|over| store.term(*over));
+                let number = |known: Known| builtins.type_con(known);
+                matches!(over, Some(Term::TypeCon(found))
+                    if Some(found) == number(Known::PreludeNat) || Some(found) == number(Known::PreludeInt))
+            }
+            _ => false,
+        }
     }
 
     /// The request of the `await` numbered `at`, read as the other side of
@@ -3947,6 +4583,17 @@ fn cont_names(src: &Ast, cont: &Cont) -> BTreeSet<Symbol> {
     }
     walk.stmts(&cont.stmts, cont.tail);
     for frame in cont.rest.iter() {
+        // A loop around starts again from its states, and its body reads
+        // what it reads from outside at every turn.
+        if let Some((looped, _)) = frame.looped
+            && let Expr::Loop(id) = *src.expr(looped)
+            && let Some(data) = src.loop_data(id)
+        {
+            for state in src.loop_states(data.states) {
+                walk.out.insert(state.name.sym);
+            }
+            walk.expr(data.body);
+        }
         if let Some((pat, ty)) = frame.bind {
             if let Some(ty) = ty {
                 walk.expr(ty);
@@ -4240,7 +4887,10 @@ impl Lowering<'_, '_, '_, '_> {
                         }
                         ty
                     }
-                    How::Erased => self.tree.marked(Mark::Zero, ty),
+                    How::Erased if !self.declared_zero(field.ty) => {
+                        self.tree.marked(Mark::Zero, ty)
+                    }
+                    How::Erased | How::Fact => ty,
                     How::Thunk => {
                         let unit = self.tree.name("Unit");
                         let u = self.tree.binder("u", unit);
@@ -4249,6 +4899,15 @@ impl Lowering<'_, '_, '_, '_> {
                     }
                 };
                 fields.push(self.tree.binder_of(field.field, ty));
+            }
+            for eq in &stop.eqs {
+                let head = self.tree.name("Eq");
+                let of = self.tree.name_of(eq.of);
+                let value = self.core_of(eq.value, eq.level, reach.clone());
+                let list = [self.tree.arg(None, of), self.tree.arg(None, value)];
+                let ty = self.tree.call(head, &list);
+                let ty = self.tree.marked(Mark::Zero, ty);
+                fields.push(self.tree.binder_of(eq.field, ty));
             }
             // The arguments of the child a future awaits, erased: its cell is
             // in a slot, and its state is held with `Later` (`lang.md` 2.5).
@@ -4392,7 +5051,9 @@ impl Lowering<'_, '_, '_, '_> {
                 let state = self.tree.sym(&format!("s#{at}"));
                 fields.push((field, self.tree.pat_name(state)));
             }
-            let pat = self.tree.pat_ctor(&ctor, &fields);
+            let pat = self
+                .tree
+                .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
             let reach = self.field_reach(&stop, false, None)?;
             let mut held = Vec::new();
 
@@ -4578,13 +5239,17 @@ impl Lowering<'_, '_, '_, '_> {
                 let field = self.tree.sym(&format!("fs#{at}"));
                 let state = self.tree.sym(&format!("s#{at}"));
                 fields.push((field, self.tree.pat_name(state)));
-                let pat = self.tree.pat_ctor(&ctor, &fields);
+                let pat = self
+                    .tree
+                    .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
                 let reach = self.field_reach(&stop, true, Some(held_sym))?;
                 let asks = self.child_asks(machine, &reach, at);
                 branches.push((pat, self.tree.block(&[], Some(asks))));
                 continue;
             }
-            let pat = self.tree.pat_ctor(&ctor, &fields);
+            let pat = self
+                .tree
+                .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
             let reach = self.field_reach(&stop, true, Some(held_sym))?;
             let want = self.core_of(stop.want, stop.want_level, reach);
             let some = self.tree.ctor("Some");
@@ -4924,7 +5589,9 @@ impl Lowering<'_, '_, '_, '_> {
                 .map(|field| (field.field, self.tree.pat_name(field.field)))
                 .collect();
             let Some(machine) = stop.child else {
-                let pat = self.tree.pat_ctor(&ctor, &fields);
+                let pat = self
+                    .tree
+                    .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
                 let empty = self.empty_kids();
                 branches.push((pat, empty));
                 continue;
@@ -4935,7 +5602,9 @@ impl Lowering<'_, '_, '_, '_> {
             let field = self.tree.sym(&format!("fs#{at}"));
             let state = self.tree.sym(&format!("s#{at}"));
             fields.push((field, self.tree.pat_name(state)));
-            let pat = self.tree.pat_ctor(&ctor, &fields);
+            let pat = self
+                .tree
+                .pat_ctor_with(&ctor, &fields, &erased_fields(&stop));
             let reach = self.field_reach(&stop, true, Some(held_sym))?;
             let held = self.slot_tokens(machine, &reach, at, &slots);
             branches.push((pat, self.tree.block(&[], Some(held))));
