@@ -117,10 +117,10 @@ parent = async function (times: Times) -> u64 {
             0
         }
     };
-    (run, v = v, saw = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+    (run, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
         driver.prepare(fut = .Future(args = times, same = .Refl), at = child, F = naps, args = times, cell = cell);
     .Spawn(key, held = promised) =
-        driver.spawn(at = child, run, v = v, saw = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+        driver.spawn(at = child, run, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
     (task) = driver.spawned(at = child, key, held = promised);
     puts(text = "the parent spawned the task");
     // No deadline and no stop reach this join, so it gives what ended

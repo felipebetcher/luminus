@@ -1,7 +1,7 @@
 variant niche Option_ptr { None; Some(ptr); }
 variant ptr_test { equal; differ; }
 variant Dec { Yes; No; }
-layout Header = struct { i64, i64, i64, i64 }
+layout Header = struct { i64, i64, i64, i64, i64 }
 layout TaskCell = struct { Header, i64, i64 }
 layout tuple = struct { TaskCell }
 layout Parent = struct { i64, tuple }
@@ -40,62 +40,69 @@ b5(v7: ptr):
     v13 = const 0
     v14 = const 0
     v15 = const 0
-    v16 = const 7
-    v17 = fieldaddr v7, Parent, 1
-    v18 = fieldaddr v17, tuple, 0
-    v19 = fieldaddr v18, TaskCell, 0
-    v20 = fieldaddr v19, Header, 0
-    store v20, v11
-    v21 = fieldaddr v17, tuple, 0
-    v22 = fieldaddr v21, TaskCell, 0
-    v23 = fieldaddr v22, Header, 1
-    store v23, v12
-    v24 = fieldaddr v17, tuple, 0
-    v25 = fieldaddr v24, TaskCell, 0
-    v26 = fieldaddr v25, Header, 2
-    store v26, v13
-    v27 = fieldaddr v17, tuple, 0
-    v28 = fieldaddr v27, TaskCell, 0
-    v29 = fieldaddr v28, Header, 3
-    store v29, v14
-    v30 = fieldaddr v17, tuple, 0
-    v31 = fieldaddr v30, TaskCell, 1
-    store v31, v15
-    v32 = fieldaddr v17, tuple, 0
-    v33 = fieldaddr v32, TaskCell, 2
-    store v33, v16
-    v34 = fieldaddr v7, Parent, 1
-    v35 = call main_dstate__of(v34)
-    v36 = const 7
-    v37 = compare eq i64 v35, v36 : Dec
-    switch v37 { Yes => b6, No => b7 }
+    v16 = const 0
+    v17 = const 7
+    v18 = fieldaddr v7, Parent, 1
+    v19 = fieldaddr v18, tuple, 0
+    v20 = fieldaddr v19, TaskCell, 0
+    v21 = fieldaddr v20, Header, 0
+    store v21, v11
+    v22 = fieldaddr v18, tuple, 0
+    v23 = fieldaddr v22, TaskCell, 0
+    v24 = fieldaddr v23, Header, 1
+    store v24, v12
+    v25 = fieldaddr v18, tuple, 0
+    v26 = fieldaddr v25, TaskCell, 0
+    v27 = fieldaddr v26, Header, 2
+    store v27, v13
+    v28 = fieldaddr v18, tuple, 0
+    v29 = fieldaddr v28, TaskCell, 0
+    v30 = fieldaddr v29, Header, 3
+    store v30, v14
+    v31 = fieldaddr v18, tuple, 0
+    v32 = fieldaddr v31, TaskCell, 0
+    v33 = fieldaddr v32, Header, 4
+    store v33, v15
+    v34 = fieldaddr v18, tuple, 0
+    v35 = fieldaddr v34, TaskCell, 1
+    store v35, v16
+    v36 = fieldaddr v18, tuple, 0
+    v37 = fieldaddr v36, TaskCell, 2
+    store v37, v17
+    v38 = fieldaddr v7, Parent, 1
+    v39 = call main_dstate__of(v38)
+    v40 = const 7
+    v41 = compare eq i64 v39, v40 : Dec
+    switch v41 { Yes => b6, No => b7 }
 b6():
-    v38 = string s0
-    v39 = callsymbol puts(v38)
+    v42 = string s0
+    v43 = callsymbol puts(v42)
     jump b8()
 b7():
-    v40 = string s1
-    v41 = callsymbol puts(v40)
+    v44 = string s1
+    v45 = callsymbol puts(v44)
     jump b8()
 b8():
-    v42 = fieldaddr v7, Parent, 1
-    v43 = fieldaddr v42, TaskCell, 0
-    v44 = fieldaddr v43, Header, 0
-    v45 = load v44 : i64
-    v46 = fieldaddr v43, Header, 1
-    v47 = load v46 : i64
-    v48 = fieldaddr v43, Header, 2
+    v46 = fieldaddr v7, Parent, 1
+    v47 = fieldaddr v46, TaskCell, 0
+    v48 = fieldaddr v47, Header, 0
     v49 = load v48 : i64
-    v50 = fieldaddr v43, Header, 3
+    v50 = fieldaddr v47, Header, 1
     v51 = load v50 : i64
-    v52 = fieldaddr v7, Parent, 1
-    v53 = fieldaddr v52, TaskCell, 1
-    v54 = load v53 : i64
-    v55 = fieldaddr v7, Parent, 1
-    v56 = fieldaddr v55, TaskCell, 2
+    v52 = fieldaddr v47, Header, 2
+    v53 = load v52 : i64
+    v54 = fieldaddr v47, Header, 3
+    v55 = load v54 : i64
+    v56 = fieldaddr v47, Header, 4
     v57 = load v56 : i64
     v58 = fieldaddr v7, Parent, 1
-    v59 = fieldaddr v58, TaskCell, 2
+    v59 = fieldaddr v58, TaskCell, 1
+    v60 = load v59 : i64
+    v61 = fieldaddr v7, Parent, 1
+    v62 = fieldaddr v61, TaskCell, 2
+    v63 = load v62 : i64
+    v64 = fieldaddr v7, Parent, 1
+    v65 = fieldaddr v64, TaskCell, 2
     callsymbol free(v7)
     return
 }

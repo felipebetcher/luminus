@@ -133,9 +133,18 @@ pub Joinable = function (Done: function (m: Name, w: View) -> 0 Type) -> tracked
 
 // The four words of a spawned task that belong to the driver that runs it:
 // the next cell in its ready list, the code address that resumes the task,
-// its flags, ended and stopped, and who waits for its end. The program
-// allocates the cell and never reads the header.
-pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64) };
+// its flags, ended and stopped, who waits for its end, and the word whose
+// first write publishes the task's start. The program allocates the cell and
+// never reads the header.
+pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64, start: u64) };
+
+// The phase of each value of the `start` word: it is written once, by
+// `prepare`, which makes it atomic, and never after. The cell is made atomic
+// only for its Seen: the whole Seen, which `.Spawn` hands the driver, says
+// that the thread that holds it has seen the first write, under whose view
+// `prepare` put the task's tokens. So a spawn holds no fact of a thread, which
+// a request may not (lang.md 2.5, 4.10).
+pub start_rule = function (value: u64) -> Phase { .Open };
 
 // ---- The end of a spawned task ---------------------------------------------
 // A spawn is answered while the child may still run, so the parent holds a
@@ -830,6 +839,7 @@ pub Promised = tracked type (Done: function (m: Name, w: View) -> 0 Type, head: 
         link: Access(bytes.value_at(raw = bytes.bytes_of(at = head.link.ref), T = Lane), .Init(lane)),
         flags: Content(u64),
         flagged: Access(head.flags.ref, flags),
+        start: Access(head.start.ref, .Uninit),
         waiter: Waiter(Done, head.waiter.ref),
     ),
 };
@@ -996,13 +1006,15 @@ pub Op = type {
     pub Spawn(
         size: Nat,
         n: Name,
-        v: View,
+        sid: Name,
+        first: Write,
         Done: function (m: Name, w: View) -> 0 Type,
         cell: Ref(Array(u8, size)),
-        run: RunOf(cell, n, v, Done),
+        run: RunOf(cell, n, view(first), Done),
         stake: Stake(n, 1),
-        saw: In(v),
         head: Ref(Header),
+        begun: Cell(head.start.ref, sid, start_rule, 0, first),
+        seen: Seen(head.start.ref, sid, 1),
         words: Words(head),
         ender: Ender(Done, head.waiter.ref),
         waiter: Waiter(Done, head.waiter.ref),
@@ -1114,12 +1126,14 @@ pub Reply = type (want: Request) {
         size: Nat,
         cell: 0 Ref(Array(u8, size)),
         n: Name,
-        v: View,
+        sid: Name,
+        first: Write,
         Done: function (m: Name, w: View) -> 0 Type,
-        run: 0 RunOf(cell, n, v, Done),
+        run: 0 RunOf(cell, n, view(first), Done),
         given: 0 Stake(n, 1),
-        saw: In(v),
         head: 0 Ref(Header),
+        begun: 0 Cell(head.start.ref, sid, start_rule, 0, first),
+        seen: 0 Seen(head.start.ref, sid, 1),
         lent: 0 Words(head),
         ender: 0 Ender(Done, head.waiter.ref),
         waiter: 0 Waiter(Done, head.waiter.ref),
@@ -1127,7 +1141,7 @@ pub Reply = type (want: Request) {
         key: u64,
         held: Promised(Done, head),
     ): Self(.Request(
-        op = .Spawn(cell, run, head, size = size, n = n, v = v, Done = Done, stake = given, saw = saw, words = lent, ender = ender, waiter = waiter),
+        op = .Spawn(cell, run, head, size = size, n = n, sid = sid, first = first, Done = Done, stake = given, begun = begun, seen = seen, words = lent, ender = ender, waiter = waiter),
         bound,
     )),
     pub Join(
@@ -1885,7 +1899,13 @@ pub perform = function (
             }
         }
         .Yield { .Ok(value = (reply = .Yield(result = .Ok(value = .Unit)))) }
-        .Spawn(cell, run, head, size = size, n = n, v = v, Done = Done, stake = whole, saw = saw, words = .Words(link = link, flags = flags), ender = ender, waiter = waiter) {
+        .Spawn(cell, run, head, size = size, n = n, first = first, Done = Done, stake = whole, begun = begun, seen = seen, words = .Words(link = link, flags = flags), ender = ender, waiter = waiter) {
+            // The whole Seen of the start word says that this thread has
+            // seen its first write, under whose view the child's tokens wait;
+            // the word is plain again after, the driver's until the join.
+            (saw = saw) = atomic.whole_seen(at = head.start.ref, cell = begun, seen = seen);
+            (access = started) = atomic.unshare(at = head.start.ref);
+            (access = start) = memory.forget(at = head.start.ref, access = started);
             match spawning {
                 .Here {
                     .Ok(value = (aside = back, task = ended_task)) = run(at = cell, spawning, same = .Refl, thread = thread, saw = saw, stake = whole, aside = aside) else {
@@ -1894,10 +1914,10 @@ pub perform = function (
                     // Nobody waits yet: the spawn has not been answered.
                     finish(word = head.waiter.ref, ender = ender, task = ended_task);
                     (link = laid) = no_thread(head, link = link);
-                    .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, waiter = waiter)), aside = back))
+                    .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, start = start, waiter = waiter)), aside = back))
                 }
                 .Apart {
-                    job: Job = .Job(cell, run, head, size = size, n = n, v = v, Done = Done, stake = whole, saw = saw, ender = ender);
+                    job: Job = .Job(cell, run, head, size = size, n = n, v = view(first), Done = Done, stake = whole, saw = saw, ender = ender);
                     (host = mine) = take_back(aside = aside);
                     (running, host = after) = threads.start(
                         state = job,
@@ -1909,14 +1929,14 @@ pub perform = function (
                     match running {
                         .Started(thread = made) {
                             (link = laid) = lay(head, handle = .Some(value = made), link = link);
-                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, waiter = waiter)), aside = back))
+                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, start = start, waiter = waiter)), aside = back))
                         }
                         .Done(result = here) {
                             // No thread could be made, and the task ran to its
                             // end here, as `threads.start` does (lang.md 4.2).
                             .Ok = here else { .Error(reason) { .Error(reason) } };
                             (link = laid) = no_thread(head, link = link);
-                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, waiter = waiter)), aside = back))
+                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, start = start, waiter = waiter)), aside = back))
                         }
                     }
                 }
@@ -2143,20 +2163,23 @@ pub prepare = function (
 ) -> (
     host: Host(.Cons(.Spawned, done)),
     root: Mask(thread, .Top),
-    v: View,
-    saw: In(v),
+    sid: Name,
+    first: Write,
+    begun: Cell(at.header.start.ref, sid, start_rule, 0, first),
+    seen: Seen(at.header.start.ref, sid, 1),
     n: Name,
     stake: Stake(n, 1),
-    fact: Invariant(n, At(Started(at), v), .Atomic, level_of(F, args)),
-    run: RunOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, v, done_of(at, capturable)),
+    fact: Invariant(n, At(Started(at), view(first)), .Atomic, level_of(F, args)),
+    run: RunOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, view(first), done_of(at, capturable)),
     words: Words(at.header.ref),
     ender: Ender(done_of(at, capturable), at.header.waiter.ref),
     waiter: Waiter(done_of(at, capturable), at.header.waiter.ref),
 ) {
     .Future(args = values, same = e) = fut;
-    (state = first, filled = full, fresh = none, slots = held) = start_at(values, at = at.frame.slots.ref, F = F, args = args, same = e);
-    mut at.frame.state = first;
+    (state = initial, filled = full, fresh = none, slots = held) = start_at(values, at = at.frame.slots.ref, F = F, args = args, same = e);
+    mut at.frame.state = initial;
     mut at.header.waiter = 0;
+    mut at.header.start = 0;
     (aligned = word_aligned) = memory.placed(at = at.header.run.ref);
     run_aligned = bytes.aligned_bytes(at.header.run.ref, word_aligned);
     (bytes = run_bytes) = bytes.as_bytes(at = at.header.run.ref);
@@ -2167,12 +2190,14 @@ pub prepare = function (
         unmasked = function () { _ },
     );
     (host = mine, child = theirs) = fork_host();
-    (v = v, saw = saw, kept = kept) = atomic.at_intro(
+    (id = sid, w = first, cell = begun, seen = whole, published = kept) = atomic.share(
+        at = at.header.start.ref,
+        rule = start_rule,
         P = Started(at),
-        held = .Started(bits = bytes.content_bytes(.Uninit, T = u64), run = run_bytes, aligned = run_aligned, state = first, own = (filled = full, slots = held), fresh = none, host = theirs),
+        publish = .Started(bits = bytes.content_bytes(.Uninit, T = u64), run = run_bytes, aligned = run_aligned, state = initial, own = (filled = full, slots = held), fresh = none, host = theirs),
     );
-    (n = n, fact = fact) = seal(F, at = at, v = v, kept = kept, deep = deep);
-    (run = make_run(at = at, fact = fact), host = mine, v = v, saw = saw, n = n, words = .Words, ender = ends, waiter = waits)
+    (n = n, fact = fact) = seal(F, at = at, v = view(first), kept = kept, deep = deep);
+    (run = make_run(at = at, fact = fact), host = mine, sid = sid, first = first, begun = begun, seen = whole, n = n, words = .Words, ender = ends, waiter = waits)
 };
 
 // Hands a prepared task to the driver: a `.Spawn` request, whose reply is
@@ -2182,12 +2207,14 @@ pub spawn = function (
     F: const Machine,
     args: 0 F.Args,
     at: Ref(TaskCell(F, args)),
-    v: View,
-    saw: In(v),
+    sid: Name,
+    first: Write,
+    begun: Cell(at.header.start.ref, sid, start_rule, 0, first),
+    seen: Seen(at.header.start.ref, sid, 1),
     n: Name,
     stake: Stake(n, 1),
     capturable: Capturable(F.Args),
-    run: RunOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, v, done_of(at, capturable)),
+    run: RunOf(memory.retype(at, U = Array(u8, size(TaskCell(F, args)))), n, view(first), done_of(at, capturable)),
     words: Words(at.header.ref),
     ender: Ender(done_of(at, capturable), at.header.waiter.ref),
     waiter: Waiter(done_of(at, capturable), at.header.waiter.ref),
@@ -2200,10 +2227,12 @@ pub spawn = function (
             head = at.header.ref,
             size = size(TaskCell(F, args)),
             n = n,
-            v = v,
+            sid = sid,
+            first = first,
             Done = done_of(at, capturable),
             stake = stake,
-            saw = saw,
+            begun = begun,
+            seen = seen,
             words = words,
             ender = ender,
             waiter = waiter,
@@ -2219,10 +2248,12 @@ pub spawn = function (
                 head = at.header.ref,
                 size = size(TaskCell(F, args)),
                 n = n,
-                v = v,
+                sid = sid,
+                first = first,
                 Done = done_of(at, capturable),
                 stake = stake,
-                saw = saw,
+                begun = begun,
+                seen = seen,
                 words = words,
                 ender = ender,
                 waiter = waiter,

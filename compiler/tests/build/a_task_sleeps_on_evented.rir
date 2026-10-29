@@ -30,7 +30,7 @@ variant Met_i64 { Waiting; Over; Other(i64); }
 variant Interest_1 { Readable; Writable; Both; }
 variant Found { Found; Missing; }
 variant Result_Error_i32_i64 { Ok; Error(Woken); }
-layout Header = struct { i64, i64, i64, i64 }
+layout Header = struct { i64, i64, i64, i64, i64 }
 layout TaskCell = struct { Header, i64, naps_x23_Frame_i64_i64_i64_i64 }
 layout Time = struct { i64, i64 }
 layout __ = struct { i64, i16, i16, i32, i64, i64 }

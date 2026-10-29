@@ -74,7 +74,7 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     mut parent.count = 1;
     task: TaskCell(echo, 7) = .TaskCell(
-        header = .Header(link = 0, run = 0, flags = 0, waiter = 0),
+        header = .Header(link = 0, run = 0, flags = 0, waiter = 0, start = 0),
         result = 0,
         frame = .Frame(state = 7, slots = .NoSlots),
     );

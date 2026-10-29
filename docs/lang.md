@@ -10346,7 +10346,7 @@ the frame with the task's result and a header that the driver owns:
 ```
 pub Frame = type (S: Type, C: Type) { pub Frame(state: S, slots: C) };
 pub NoSlots = * type { pub NoSlots };
-pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64) };
+pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64, start: u64) };
 pub TaskCell = type (F: Machine, args: 0 F.Args) {
     pub TaskCell(header: Header, result: F.Output(args), frame: Frame(F.State(args), F.Slots(args))),
 };
@@ -10355,13 +10355,15 @@ pub TaskCell = type (F: Machine, args: 0 F.Args) {
 `NoSlots` is the slots of a task that awaits no child.
 
 The program allocates a `TaskCell` empty, as `memory.alloc` gives it, and
-never reads its header. The header is the same 32 bytes on every driver, so
+never reads its header. The header is the same 40 bytes on every driver, so
 a body that spawns lays out the cell of its child without naming a driver.
 A driver lays a type of its own over a word, as a union of section 2.10:
 `link`, the next cell in a list the driver keeps; `run`, the code address
 that resumes the task; `flags`, whether the task ended and whether it is
 stopped; `waiter`, who waits for its end, a task that joins it or a group
-and a seat. A driver that has no use for a word leaves it.
+and a seat. A driver that has no use for a word leaves it. `start` is no
+driver's: `prepare` makes it atomic and writes it once, and the task's
+tokens wait under the view of that write (below).
 
 The cell is indexed by the arguments, not by a state: the result's type is
 `Output(args)` at every state, and a join reads the result at the
@@ -10586,9 +10588,15 @@ bytes, and a function that runs it:
 - `driver.prepare(fut, at, cell)` starts the task in `at`, a `TaskCell` the
   program gives empty: it takes the future apart, writes the first state,
   forks the child's `Host` from the spawner's, which gets `.Spawned`, and
-  puts the cell's tokens in an `.Atomic` invariant at a new name, under the
-  stamp of the view they were put under (section 4.10), at the level
-  `level_of(F, args)`. It gives the name's `Stake` and `run`, a function of
+  puts the cell's tokens in an `.Atomic` invariant at a new name, at the
+  level `level_of(F, args)`. They are under the stamp of the first write of
+  the header's `start` word, which `prepare` makes atomic (section 4.10).
+  The request carries the word's `Cell` and its whole `Seen`, tokens, and no
+  fact of the thread: a request is a value that a lambda may name, and a
+  lambda captures no `In` (section 2.5). The driver that performs it takes
+  the `In` of that write from the whole `Seen` (`whole_seen`), ends the
+  atomic word, and keeps its access with the header's other words until the
+  join. It gives the name's `Stake` and `run`, a function of
   the cell's bytes that takes the tokens out, runs the task to its end with
   the `Blocking` of the thread that calls it, and puts the ended cell in a
   new invariant. Its premises, that no `Mask` is in the state, the result
