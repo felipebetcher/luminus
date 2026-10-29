@@ -39,13 +39,27 @@ if [ -z "$asset" ]; then
     echo "cache: the release has no build directory asset"
     exit 1
 fi
+# The machine's snapshot may predate the setup script that installs zstd.
+if ! command -v zstd >/dev/null 2>&1; then
+    apt-get install -y --no-install-recommends zstd >/dev/null 2>&1 \
+        || { apt-get update >/dev/null 2>&1 && apt-get install -y --no-install-recommends zstd >/dev/null 2>&1; } \
+        || { echo "cache: zstd is not installed and cannot be"; exit 1; }
+fi
 if ! fetch "$asset" > /tmp/target.tar.zst; then
     echo "cache: download failed ($(tail -1 /tmp/gh.err 2>/dev/null))"
     rm -f /tmp/target.tar.zst
     exit 1
 fi
-rm -rf "$target"
-mkdir -p /opt/luminus
-tar -C /opt/luminus -xf /tmp/target.tar.zst --zstd || tar -C /opt/luminus -x --use-compress-program=unzstd -f /tmp/target.tar.zst
+# Unpacked beside the old directory, which stays if the unpacking fails.
+rm -rf /opt/luminus/new
+mkdir -p /opt/luminus/new
+if ! tar -C /opt/luminus/new -xf /tmp/target.tar.zst --zstd || [ ! -f /opt/luminus/new/target/commit ]; then
+    echo "cache: the asset did not unpack; the build directory is as it was"
+    rm -rf /opt/luminus/new /tmp/target.tar.zst
+    exit 1
+fi
 rm -f /tmp/target.tar.zst
-echo "cache: build directory downloaded, built at $(head -1 "$target/commit" 2>/dev/null | cut -c1-9), $(du -sh "$target" | cut -f1)"
+rm -rf "$target"
+mv /opt/luminus/new/target "$target"
+rmdir /opt/luminus/new
+echo "cache: build directory downloaded, built at $(head -1 "$target/commit" | cut -c1-9), $(du -sh "$target" | cut -f1)"
