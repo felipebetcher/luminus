@@ -5298,8 +5298,12 @@ impl Lowering<'_, '_, '_, '_> {
             }
             // A token the body used before the stop is not there to keep: in
             // a loop the code after names a state again where `self` gives it
-            // anew.
-            if local.held == Held::Token && !seen.unused.iter().any(|(root, _, _)| root == level) {
+            // anew. So is one the future awaited took, which went into the
+            // child's arguments.
+            if local.held == Held::Token
+                && (!seen.unused.iter().any(|(root, _, _)| root == level)
+                    || awaited.contains(level))
+            {
                 continue;
             }
             let how = match (local.held, self.alias_held(&seen, *level, local)) {
