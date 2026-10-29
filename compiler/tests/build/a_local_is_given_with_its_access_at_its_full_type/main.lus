@@ -1,0 +1,40 @@
+// The cell of `box` leaves `K` out, since the layout of `Held` does not read
+// it (lang.md 2.10). Its content packs `kit`, so the cell is taken at
+// `Held(kit)` for a function over that type, given back at it, and taken
+// back at `Held` where `box` is read. Nothing runs for either move.
+
+(Host, puts) = std.effects;
+(Ref, Access) = std.memory;
+
+Kit = * type { Kit(Gate: tracked Type) };
+
+Open = tracked type { Open };
+
+kit: Kit = .Kit(Gate = Open);
+
+Held = type (K: Kit) { Held(n: u64, m: u64, gate: K.Gate) };
+
+at_kit = function (at: Ref(Held(kit)), held: 0 Held(kit), read: Access(at, held))
+    -> (m: u64, read) {
+    (m = at.m)
+};
+
+generic = function (K: 0 Kit, at: Ref(Held(K)), held: 0 Held(K), read: Access(at, held))
+    -> (n: u64, read) {
+    (n = at.n)
+};
+
+main = function (host: Host(.Nil)) -> (host: Host(_)) {
+    box: Held(kit) = .Held(n = 3, m = 9, gate = .Open);
+    (m) = at_kit(at = box.ref);
+    (n) = generic(at = box.ref);
+    .Held(gate = .Open) = box;
+    match m == 9 {
+        .Yes { puts(text = "read 9"); }
+        .No { puts(text = "wrong"); }
+    };
+    match n == 3 {
+        .Yes { puts(text = "read 3"); }
+        .No { puts(text = "wrong"); }
+    };
+};

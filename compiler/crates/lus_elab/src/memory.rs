@@ -5299,23 +5299,22 @@ pub fn pieces(
             tokens.push((found.cell, ctx.force(&found.at)?, token));
         }
     }
-    // An empty cell held at the some-type where the full type is asked, or
-    // at the full type where the some-type is, is taken at the other
-    // (`lang.md` 2.10).
+    // A cell held at the some-type where the full type is asked, or at the
+    // full type where the some-type is, is taken at the other: an empty one
+    // at any values, a full one at the values its content packs (`lang.md`
+    // 2.10).
     if record.content.is_some() {
         for (cell, address, token) in &tokens {
             if !crate::call::converts_as_is(ctx, address, &at)? {
                 continue;
             }
             let held = crate::moves::at_record(ctx, &token.ty)?.and_then(|held| held.content);
-            let empty = match held {
-                Some(content) => is_uninit(ctx, &content)?,
-                None => false,
-            };
-            if !empty {
+            let Some(content) = held else {
                 continue;
-            }
-            if let Some((some, params)) = empty_between(ctx, cell, &record.cell, request.origin)? {
+            };
+            if let Some((some, params)) =
+                taken_between(ctx, cell, &content, &record.cell, request.origin)?
+            {
                 return stop(crate::moves::Kind::Empty {
                     token: crate::moves::Token::of(token),
                     some,
@@ -5939,6 +5938,55 @@ pub(crate) fn empty_between(
     Ok(full_params(ctx, some, full, origin)?.map(|params| (some.clone(), params)))
 }
 
+/// The some-type and the values of what it leaves out where a cell held at
+/// the type `held` with the content `content` is taken at the type `asked`
+/// (`lang.md` 2.10): an empty cell at any values, a full cell of the full
+/// type always, and a full cell of the some-type at the values its content
+/// packs. `None` otherwise.
+pub(crate) fn taken_between(
+    ctx: &mut Ctx,
+    held: &Value,
+    content: &Value,
+    asked: &Value,
+    origin: Origin,
+) -> Elab<Option<(Value, Vec<Value>)>> {
+    let Some((some, params)) = empty_between(ctx, held, asked, origin)? else {
+        return Ok(None);
+    };
+    // The some-type may be the cell of the request, an unknown the
+    // statement solved: it is read back here, on terms the move keeps when
+    // the statement is undone.
+    let some = ctx.force(&some)?;
+    let term = ctx.quote(&some)?;
+    let some = ctx.eval(term)?;
+    if is_uninit(ctx, content)? {
+        return Ok(Some((some, params)));
+    }
+    let Some(packed) = held_value(ctx, content)? else {
+        return Ok(None);
+    };
+    if !is_some_type(ctx, held)? {
+        return Ok(Some((some, params)));
+    }
+    let Value::TupleTy(closure, None) = ctx.force(&some)? else {
+        return Ok(None);
+    };
+    let names: Vec<Name> = ctx
+        .cx()
+        .store()
+        .telescope(closure.telescope)
+        .map(|binders| binders.iter().map(|binder| binder.name).collect())
+        .unwrap_or_default();
+    for (number, (param, name)) in params.iter().zip(names).enumerate() {
+        let field = u32::try_from(number).map_err(|_| ElabError::Core(CoreError::TooDeep))?;
+        let packs = lus_core::eval::project(ctx.cx(), packed.clone(), field, name)?;
+        if !crate::call::converts_as_is(ctx, &packs, param)? {
+            return Ok(None);
+        }
+    }
+    Ok(Some((some, params)))
+}
+
 /// The values of the parameters a some-type leaves out at which its value
 /// has the type `full`, found by unification under fresh unknowns and read
 /// back where each is known; `None` where `full` is no type of its value.
@@ -5979,8 +6027,8 @@ fn full_params(
     }
     let mut params = Vec::with_capacity(metas.len());
     for meta in &metas {
-        let value = ctx.force(meta)?;
-        let term = ctx.quote(&value)?;
+        // Read back as the type wrote it, `kit` and not what it unfolds to.
+        let term = ctx.quote(meta)?;
         let value = ctx.eval(term)?;
         if !crate::equal_types::is_known(ctx, &value)? {
             ctx.rewind(checkpoint);

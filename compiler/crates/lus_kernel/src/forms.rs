@@ -2402,10 +2402,14 @@ fn mend_type<S: Terms>(
 
 /// `Empty(access, some, params)` (`lang.md` 2.10): an empty cell of a
 /// some-type is an empty cell of its full type at any values of the
-/// parameters it leaves out, and back. `access` says `.Uninit` and is at the
-/// some-type or at the full type at `params`, each value checked against the
-/// type of its parameter; the access at the other type has the same address
-/// and part, and says `.Uninit` of that type.
+/// parameters it leaves out, and back; a full cell is one at the values its
+/// content packs. `access` is at the some-type or at the full type at
+/// `params`, each value checked against the type of its parameter; the
+/// access at the other type has the same address and part. An empty cell
+/// says `.Uninit` of that type. A full cell of the some-type, whose content
+/// packs `params` and then a value, says `.Init` of that value at the full
+/// type; a full cell of the full type says `.Init` of `params` and its value
+/// at the some-type.
 fn empty_type<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,
@@ -2422,9 +2426,9 @@ fn empty_type<S: Terms>(
     let Some((ty, record_at, Some(content), part)) = taken_args(kernel, &access_ty)? else {
         return Err(kernel.refuse_at(access, Why::Mismatch));
     };
-    if !matches!(held(kernel, &content)?, Some(Held::Empty)) {
+    let Some(content) = held(kernel, &content)? else {
         return Err(kernel.refuse_at(access, Why::Mismatch));
-    }
+    };
     let erased = cx.erased();
     let some_ty = eval(kernel, cx.env(), some)?;
     let normal = whnf(kernel, &some_ty)?;
@@ -2448,14 +2452,40 @@ fn empty_type<S: Terms>(
     }
     let full = binder_type(kernel, &telescope, &last, &values)?;
     let depth = cx.depth();
-    let other = if conv(kernel, depth, &ty, &some_ty)? {
-        full
+    let to_full = if conv(kernel, depth, &ty, &some_ty)? {
+        true
     } else if conv(kernel, depth, &ty, &full)? {
-        some_ty
+        false
     } else {
         return Err(kernel.refuse_at(access, Why::Mismatch));
     };
-    let content = uninit(kernel, &other, at)?;
+    let other = match to_full {
+        true => full,
+        false => some_ty,
+    };
+    let content = match content {
+        Held::Empty => uninit(kernel, &other, at)?,
+        // A full cell is taken only at the parameters its content packs,
+        // and its value is of the full type there (`lang.md` 2.10).
+        Held::Full(packed) if to_full => {
+            for (field, value) in values.iter().enumerate() {
+                let field = u32::try_from(field).map_err(|_| kernel.refuse(at, Why::Limit))?;
+                let packs = eval::project(kernel, &packed, field, at)?;
+                if !conv(kernel, depth, &packs, value)? {
+                    return Err(kernel.refuse_at(access, Why::Mismatch));
+                }
+            }
+            let field = u32::try_from(values.len()).map_err(|_| kernel.refuse(at, Why::Limit))?;
+            let value = eval::project(kernel, &packed, field, at)?;
+            init(kernel, &other, value, at)?
+        }
+        Held::Full(value) => {
+            let mut packed: Vec<Value> = values;
+            packed.push(value);
+            let packed = Value::new(ValueKind::Tuple(packed.into()));
+            init(kernel, &other, packed, at)?
+        }
+    };
     access_to(kernel, [other, record_at, content, part], at)
 }
 

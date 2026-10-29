@@ -2949,13 +2949,29 @@ checker does both, where a field or the whole is asked (section 4.6):
   asked of the address of an empty cell of `S`, the cell is taken at `F(p)`
   first and the address is viewed at it, by the access at `F(p)`; where an
   access at `S` is asked of a cell held empty at `F(p)`, or a mend asks a
-  field empty at `S`, it is taken back. A cell that is not empty, or whose
-  access was cut, is not taken: its fields hold values of one type. So a task
+  field empty at `S`, it is taken back. A cell whose access was cut is not
+  taken, and a full cell only as the next item says: its fields hold values
+  of one type. So a task
   is started in an empty slot at its first state, its fields stay at that
   type while it runs, and the slot is taken back at the some-type once they
   are emptied. After that, a read through an address viewed before finds an
   empty cell, and a write through it takes the empty cell at the type the
   view states.
+- A full cell of a some-type is a full cell of its full type at the
+  parameters its content packs, and back: `Access(S, at, .Init(packed))`,
+  where `packed` holds `p` and then `value`, is taken as `Access(F(p), at,
+  .Init(value))`, at the same part, and the second as the first with
+  `packed` the tuple of `p` and `value`. It is a move of the checker, built
+  in, and nothing runs: `value` has the type `F(p)` already, and the layout
+  is the same at every `p`. Where an access at `F(p)` is asked of a full
+  cell of `S` whose content packs `p`, the cell is taken at `F(p)`; where an
+  access at `S` is asked of a cell held full at `F(p)`, it is taken back. A
+  full cell is not taken at other parameters than the ones its content
+  packs. So with `Held = type (K: Kit) { Held(n: u64, gate: K.Gate) }` and
+  `Gate: tracked Type`, whose layout does not read `K`, the cell of a local
+  `box: Held(kit)` is of `Held` (above); `box` is given with its access to
+  a function over `Ref(Held(kit))`, and the access is taken back at `Held`
+  where `box` is read or its cell ends.
 - In a type, where it stands erased, the address of a cell of a some-type,
   and of a field of it whose type names its erased fields, is an address of
   the full type at any values that the type it stands in names: the type of
