@@ -7491,7 +7491,7 @@ a cell of static memory, the `Device`s, the `Mask` of the first thread at
 to a range of it, and its `Shell`. Those cells do not end, and the mask and the `Blocking` end with the thread. A cell of static memory
 holds there `.Uninit` or a content of class `*`, as a local's cell does at
 its `}` (LUS4006), and a content not known to be `.Uninit` counts as full: a value of class `1` or a token left in one, a `Thread`,
-a `Task`, an `Open`, would outlive the program unused. Everything else that
+the promise of a task, an `Open`, would outlive the program unused. Everything else that
 `main` took or made is given back or used. The `Host` is given back, and any
 other token left there is the usage error of 1.1 (LUS4001).
 
@@ -10504,22 +10504,23 @@ task's state, which is in a cell that only a join gives back: no read, write
 or free of the buffer checks, and no task is dropped with a request out.
 
 **The stop.** A task is stopped by `.Cancel`, a request of the task that
-holds its `Task`: the driver sets the stop flag in the stopped task's
+holds its promise: the driver sets the stop flag in the stopped task's
 header, and cancels what that task has in flight at once. The stop is a
 level: the driver reads the flag before it performs each request of the
 task, and a request handed up with `.Wait` ends `.Cancelled` at once, with
 nothing done, now and at every request after. A request handed up with
 `.WaitShielded` is performed as if the task were not stopped, so a stopped task unwinds by its
 own code: it gives back its buffers, and closes its descriptors with
-shielded requests. Then it ends, and the one that holds its `Task` joins
-it. `.Cancel` gives the `Task` back and writes no event. `.Yield` of a
+shielded requests. Then it ends, and the one that holds its promise joins
+it. `.Cancel` gives the promise back and writes no event. `.Yield` of a
 stopped task handed up with `.Wait` ends `.Cancelled`, so a loop that only
 computes is stopped where it yields.
 
 **No waker.** A request is the registration: the step hands it up, and the
-driver keeps the task by the address of its cell, the key it gives the
-system, `data` of an epoll event, `udata` of a kqueue event, `user_data` of
-an io_uring entry. When the answer comes, the driver loads the code address
+driver keeps the task by a key it gives the system, `data` of an epoll
+event, `udata` of a kqueue event, `user_data` of an io_uring entry: the
+address of the task's cell, or on `evented` the number of the descriptor,
+whose registration names the tasks parked on it. When the answer comes, the driver loads the code address
 from the header and calls it with the reply. Only the driver wakes its
 tasks. The one wake whose sender does not know the waiter's driver is the
 ring of a bell, a C protocol of a fixed layout (below).
@@ -10539,7 +10540,9 @@ formers it chooses (section 4.7):
 - `open`, which takes the thread's `Mask` at `.Top`, its `Blocking`, the
   `Heap` and the `Host`, gives them back and gives a `Loop`, or `.None`
   where it cannot make one;
-- `close`, which takes the `Loop` back;
+- `close`, which takes the `Loop` back, with the `Host`: a loop may hold a
+  descriptor of the system, the poller of `evented`, and closing it is a
+  call;
 - `block_on`, which runs a future to its end on the `Loop` (below).
 
 A `Driver` holds types, so it is a key or nothing (section 2.15), as a
@@ -10573,7 +10576,7 @@ the loop with the thread's `Blocking`, and gives back the `Loop`, the
 `Blocking`, the cell with the result at `.Init(value)`, its header, state
 and slots empty, and the `Host` with `.Spawned` and `.Joined(did)` in
 front, `did` the whole trace of the root. It is the one way in from code that is
-not async. It needs no count of the tasks left: each `Task` is a token, so
+not async. It needs no count of the tasks left: each promise is used once, so
 the root cannot end while a task it spawned is not joined.
 
 **Spawning, joining, stopping.** A step spawns, joins and stops through
@@ -10585,40 +10588,73 @@ bytes, and a function that runs it:
 - `driver.prepare(fut, at, cell)` starts the task in `at`, a `TaskCell` the
   program gives empty: it takes the future apart, writes the first state,
   forks the child's `Host` from the spawner's, which gets `.Spawned`, and
-  puts the cell's tokens in an `.Atomic` invariant at a new name, under the
-  stamp of the view they were put under (section 4.10), at the level
-  `level_of(F, args)`. It gives the name's `Stake` and `run`, a function of
-  the cell's bytes that takes the tokens out, runs the task to its end with
-  the `Blocking` of the thread that calls it, and puts the ended cell in a
-  new invariant. Its premises, that no `Mask` is in the state, the result
-  or the slots, and the depth of what the invariant holds, are decided
-  where `F` is known.
+  puts the cell's tokens, `Started(at)`, in an `.Atomic` invariant at a new
+  name, under the stamp of the view they were put under (section 4.10), at
+  the level `level_of(F, args)`. It makes the header's `waiter` word the
+  task's end word (below), and gives the name's `Stake` and `run`, a
+  function of the cell's bytes that takes the tokens out, runs the task to
+  its end with the `Blocking` of the thread that calls it, and ends it on
+  the end word with what it holds then, `Closed(at)`. Its premises, that
+  no `Mask` is in the state, the result or the slots, and the depth of what
+  the invariant holds, are decided where `F` is known.
 - `driver.spawn(at, run, ...).await` hands the prepared task to the driver,
   which runs it where it runs tasks, never inside the spawner's step. The
-  reply gives the task, a `Joinable(Done)`, and `driver.spawned` gives it at
-  `Task(at)`, the type a state keeps it at across an `await`.
-- `driver.join(task, bound).await` waits for the task to end. It gives the
-  task back with `.Ok`, or with why it gave up, `.TimedOut` or
-  `.Cancelled`. `driver.ended(at, task)` then takes the cell apart: the
-  `Host` with `.Joined(did)` in front, the result at `.Init(value)`, the
-  header, the state and the slots empty. The result stays in the cell,
-  where the caller, who knows its type, reads it. A join with `until` at
-  `0` waits for nothing: it is the join of a task that has ended.
-- `driver.cancel(task).await` stops the task (above) and gives it back. A
-  timeout of a task is a join with a deadline, then `cancel`, then a
-  shielded join, which gives back what the child held.
+  reply comes while the child may still run, and gives a `Pending(Done,
+  head)`, the promise of the task's end: the header's address, a word its
+  driver keeps there, `key`, and `Promised`, the tokens of the header's
+  `link` and `flags` words and the waiting side of the end word.
+- `driver.join(task, bound).await` waits for the task to end. It gives
+  `Joined(head, id, lane)`, the fact that the end word was met ended and no
+  thread is left to join, or `GaveUp(bound)`, why it gave up, `.TimedOut`
+  or `.Cancelled`, with the fact that its bound let it; either way the
+  promise comes back, and a join that gave up is asked again. At
+  `forever`, which no deadline or stop reaches, the join cannot give up,
+  and `surely` refutes the error. `driver.ended(at, held, joined)` then
+  takes the cell whole, the header included: the `Host` with `.Joined(did)`
+  in front, the result at `.Init(value)`, the state and the slots empty.
+  The result stays in the cell, where the caller, who knows its type, reads
+  it. A join with `until` at `0` waits for nothing: it is the join of a task
+  that has ended.
+- `driver.cancel(task).await` stops the task (above) and gives the promise
+  back. A timeout of a task is a join with a deadline, then `cancel`, then a
+  join at `forever`, which gives back what the child held.
 
 An async body allocates its child's cell from a `Heap` it opens from its
-`Host`, as any body does (section 4.2).
+`Host`, as any body does (section 4.2). A request carries the header's
+address, the `key` and `Promised` apart, not a `Pending`: a field of a
+request whose type applies a family the same constructor binds has no
+layout (LUS6002).
 
-A `Task(at)` holds no bytes: it is the name of the invariant that holds
-the ended cell, its `Stake`, and the view it was put under, so a join gives
-the accesses of that cell and no other, and a task that is never joined is
-LUS4001. A `Future`, a `Task` and a `Group` are each used once, and a cell
-that holds one cannot end, static memory included (section 4.2): so no
-task outlives the scope that holds its `Task`, with no rule of scope and no
+**The end of a spawned task.** A spawn is answered while the child may
+run, so what the parent holds is a promise of the task's end, not the
+ended cell: the header's `waiter` word, atomic, under a permanent
+`.Atomic` invariant. The word is `1` once the task ended, and nothing
+writes it after; `0` is no one waiting; any other value is the waiter's
+own, a join's key or a group's address. The child's end, `finish`, is one
+compare and exchange to `1`, and the value it replaced tells its driver
+whom to wake; a waiter's, `meet`, is one exchange of its value over `0`,
+or finds `1`. The ended cell rides in the invariant's content under the
+view of the write of `1`, so a join that reads `1` has seen it, and
+`collect` takes it out. Two ghost tickets, one for each side, refute a
+side's step done twice (section 4.10). Every step but the two instructions
+moves tokens, so the protocol is the same on one thread and on two. A
+`Pending` holds no bytes beyond the header's address and the key, and its
+tokens are used once, so a task that is never joined is LUS4001. A
+`Future`, a `Pending` and a `Group` are each used once, and a cell that
+holds one cannot end, static memory included (section 4.2): so no task
+outlives the scope that holds its promise, with no rule of scope and no
 count at run time. A function that returns with a task running says so in
-its result type: it gives the `Task`.
+its result type: it gives the `Pending`.
+
+`Fresh(at)` and `Ended(at)` are what the root of `block_on` holds before
+its first step and at its end; a spawned task's are `Started(at)` and
+`Closed(at)`, which leave the header to the promise. The header's `link`
+word is laid as a `Lane`, the handle of the thread that runs the task
+where a driver made one, `.None` where it made none, as a union of section
+2.10. A driver that performs each request at once hands `run` a word,
+`Spawning`, `.Here` or `.Apart`: whether the task's own spawns run to
+their end on its thread or each on a thread of its own, since `run` is
+made where the task is prepared, which names no driver.
 
 **Groups.** A group of `n` tasks of one machine is a cell the program
 gives, `GroupCell(F, n)`: a waiter word, two masks of `n` bits, `ended`
@@ -10712,12 +10748,20 @@ over epoll or kqueue, chosen by `match target`, edge-triggered, through
 `poller.lus`. Its `Loop` holds the poller's descriptor, the inbox of the
 bells, the list of tasks ready to run, a heap of deadlines, and a table of
 registrations indexed by descriptor, sized at `open`, so no request
-allocates. A read, a write or an accept is called at once; where it would
-block, the task is parked on the descriptor's registration and the call
-made again when it is ready. A turn of the loop is one wait of the poller,
+allocates. The key of a registration is the descriptor's number, so one
+registration serves a reader and a writer at once. A read, a write or an
+accept is called at once; where it would block, the task is parked on the
+descriptor's registration, which is made again at each park, added or
+modified where it is there, and the call made again when it is ready. The
+language gives a driver no hook at `close_descriptor`, and an `Open`
+carries no identity of the open file, so a number reused after a close
+would otherwise be taken as registered: the cost is one `epoll_ctl` per
+park on Linux, and none for a call that does not block. A bell's ring
+reaches the loop through its doorbell, an eventfd on Linux and a user
+event of kqueue. A turn of the loop is one wait of the poller,
 whose timeout is the nearest deadline, then a run of each task made ready.
 `.Spawn` pushes the child on the ready list; a `.Join` of a task that has
-not ended parks the joiner in the header's `waiter`. A stop removes the
+not ended parks the joiner, whose key it writes in the end word. A stop removes the
 parked request and replies at once.
 
 **`ring`.** `ring` of `ring.lus` runs every task on one thread over
@@ -11328,17 +11372,17 @@ the compiler's.
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`, and `address_offset`, the law of their numbers; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Alloc`; the trait `Allocator` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, with `HeapState`, `HeapAlloc` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Str`, `Event`, `Host`, whose index is the trace, `puts`, `fork_host`, `join_host`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
-| `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
+| `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `Woken`, `sleep`, `sleep_until`; `Variable`, `environment_variable`; `descriptor_number`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `OnPeer`, `shutdown_write`; `Readiness`, `Interest`, `wait_readable`, `wait_writable`, `wait_until`; `Stopped` (below) |
 | `io.lus` | async functions over the requests of `driver.lus`: `read_exact` and `write_all`, which return their progress (below) |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend`; `capacity` and `counted`, which say what a caller outside the file may prove of the capacity and the length; `reserve`, room for many pushes at once, which `push` keeps since it keeps the capacity |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
-| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform` and `drive`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Task`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`; `GroupCell`, `Group`, `open_group`, `spawn_in`, `join_next`, `release`, `cancel_all`, `shutdown`, `close_group`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
+| `driver.lus` | the requests a task makes and their replies, `Op`, `Bound`, `Request`, `Reply`, `Wake`, `Step`, a function that builds each request; the frame and the cell of a task, `Frame`, `NoSlots`, `Header`, `TaskCell`, `OwnOf`, `AfterOf`, `Own`, `After`, `Slot`, `emptied`, `Fresh`, `Ended`; `Machine`, `Future`, `start_machine`, `step_machine`; `perform` and `drive`; `Driver`, `Loop`, `open`, `close`, `block_on`, `Joinable`, `Started`, `Closed`, `prepare`, `spawn`, `spawned`, `join`, `cancel`, `ended`, `forever`, `surely`, `Joined`, `GaveUp`, `Stoppable`; the promise of a task's end, `Pending`, `Promised`, `Words`, `Lane`, `Exits`, `no_thread`, `unlaid`, `promise`, `finish`, `meet`, `collect`, `join_ended`, `joining`, `Spawning`; `GroupCell`, `Group`, `open_group`, `spawn_in`, `join_next`, `release`, `cancel_all`, `shutdown`, `close_group`; `Bell`, `Listen`, `Ring`, `Rung`, `make_bell`, `end_bell`, `wait_bell`, `ring_bell` (section 4.11) |
 | `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, and runs a spawned task to its end inside its spawn (section 4.11) |
 | `workers.lus` | the driver `workers`, which runs each spawned task on a thread of its own (section 4.11) |
 | `evented.lus` | the driver `evented`, which runs the tasks of one thread over epoll or kqueue, through `poller.lus` (section 4.11) |
-| `poller.lus` | epoll and kqueue over their C functions: `Poller`, `Interest`, `Event`, `add`, `remove`, `wait` (section 4.11) |
+| `poller.lus` | epoll and kqueue over their C functions, chosen by `match target`: `Poller`, `Polls`, `open_poller`, `close_poller`, `Interest`, `.Readable`, `.Writable` or `.Both`, `Event`, `blank`, `add`, `modify`, `remove`, `wait`, `Caught`, `Happened` with its bits `readable`, `writable`, `hung_up`, `failed` and `happened`; the doorbell that wakes a loop, an eventfd or a user event of kqueue, `Doorbell`, `Rings`, `Clears`, `open_doorbell`, `ring_doorbell`, `clear_doorbell`, `close_doorbell` (section 4.11) |
 | `ring.lus` | the driver `ring`, which runs the tasks of one thread over io_uring, through `uring.lus`, Linux only (section 4.11) |
 | `uring.lus` | io_uring through `syscall` and `mmap`: the setup, the three regions, `enter` and `register` (section 4.11) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
@@ -11733,7 +11777,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS3005 | `Valid` or `Kept` fails | The type, and the byte that no rule reads: a byte that is `.Uninit` at an integer, a byte not known to be a number at an integer, a number at a `Ref`, a tag of no constructor, or the field that keeps the type from being whole (section 3.5). Of `Kept`, the byte that is not the value's: a piece at an integer, and below part 1 a full byte at padding. Where the length is what fails, what LUS3001 shows of `Eq(length(bytes), size(T))`. Where the bound of an address is, the address and the type it is read at. Where a field of the proof is not proved, its type. |
 | LUS3006 | the depth of a type is not below a level | The type, the level, and the `Mask` that the type reaches, with the field it stands in, and what LUS3001 shows of the `Lt(bound, level)` that failed. Where a part of the type is not computed, a type variable or an application of a variable, that part: the fact `Lt(depth(P), level)` of it in scope decides it. A level of `0` is above no depth (section 3.6). |
 | LUS3007 | `Objective` fails | The type, the token or the fact in it that is not objective, and the field it stands in: "the content holds an `Access`: put it under `At`". Where a part of the type is not decided, a type variable or an application of a variable, that part, and the fact `Objective(P)` or, for a capture, `Capturable(P)` that would decide it (section 3.8). |
-| LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Future` was never awaited or spawned, "`fut` is a future that was never awaited or spawned", why "calling an async function runs nothing; the work starts where the future is awaited or given to a driver", fix "`x = fut.await;`, or `driver.spawn(fut, ...)`", a `Task` was not joined, a `Group` was not closed, a `Stake` was neither cancelled nor made permanent, an `Exited` was not given back (section 4.2). `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
+| LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Future` was never awaited or spawned, "`fut` is a future that was never awaited or spawned", why "calling an async function runs nothing; the work starts where the future is awaited or given to a driver", fix "`x = fut.await;`, or `driver.spawn(fut, ...)`", a `Pending` was not joined, a `Group` was not closed, a `Stake` was neither cancelled nor made permanent, an `Exited` was not given back (section 4.2). `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
 | LUS4002 | an erased definition is used at runtime | The definition, and the first thing in it that only works erased. An erased or a tracked function used as a value in a position that runs: it has no address. `x = .Uninit;`: a value of an erased type in a position that runs. |
 | LUS4003 | a runtime match on an erased value | The value, its type and the class it is held at, and the constructors that fit its type. In a function that runs, a value that is erased or held `tracked` is taken apart only where at most one constructor fits (rule 5 of 1.3). |
 | LUS4004 | a lambda or a local function captures a runtime variable | The variable, held at `*`, `1` or `tracked`, and where the lambda mentions it. What a lambda needs of the program goes in as explicit state (section 4.5). It is for a lambda that runs: a lambda where an erased value is expected only mentions the variables of the enclosing scope (section 2.5). |
