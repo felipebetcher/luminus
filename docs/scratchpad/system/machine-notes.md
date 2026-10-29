@@ -28,13 +28,6 @@ not done, not decided, or found and not fixed.
 
 ## Found, not fixed
 
-- **A future that holds an array, bound to a name**, `fut = f(...)` then
-  `driver.spawn(fut, ...)`: the cell holds the future's value as a tuple
-  (step function, arguments). `9a77a0d4` (#522) makes such a tuple in hand
-  (2.10), and the checker accepts it; the kernel then refuses `lend` with
-  "the universe levels form a cycle", from the binding's type
-  `1 Future(largest_later, (...))`. With #522. Given where it is made, the
-  future spawns.
 - **A token's value is not kept.** The equation of the parameters to the
   arguments leaves tokens out: a token in scope is placed and given back
   under a new name. A type of a kept parameter that names a token
