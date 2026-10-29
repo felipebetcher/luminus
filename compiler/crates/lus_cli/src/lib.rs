@@ -176,11 +176,13 @@ fn work(command: Command, settings: Settings, out: &mut dyn Write, err: &mut dyn
         Command::Dump(Dump::Tokens(file)) => dump_file(OneFile::Tokens, &file, out, err),
         Command::Dump(Dump::Ast(file)) => dump_file(OneFile::Tree, &file, out, err),
         Command::Dump(Dump::Modules { roots, paths }) => dump_modules(&roots, &paths, out, err),
-        Command::Dump(Dump::Core { roots, file }) => {
-            dump_one(OneModule::Core, &roots, &file, out, err)
-        }
+        Command::Dump(Dump::Core {
+            roots,
+            file,
+            target,
+        }) => dump_one(OneModule::Core, &roots, &file, target, out, err),
         Command::Dump(Dump::Holes { roots, file }) => {
-            dump_one(OneModule::Holes, &roots, &file, out, err)
+            dump_one(OneModule::Holes, &roots, &file, None, out, err)
         }
         // The version needs no thread and `run` has printed it already.
         Command::Version => 0,
@@ -596,16 +598,18 @@ enum OneModule {
 
 /// `lus dump core` and `lus dump holes`: what one file became on standard
 /// output, and the diagnostics of the run on standard error, as the other
-/// dumps print them.
+/// dumps print them. The run is for `target`, or for the default target.
 fn dump_one(
     what: OneModule,
     roots: &[(String, String)],
     file: &str,
+    target: Option<Target>,
     out: &mut dyn Write,
     err: &mut dyn Write,
 ) -> u8 {
     let asked = files::printed_path(file);
-    let session = session_of(roots, std::slice::from_ref(&asked), build::default_target());
+    let target = target.unwrap_or_else(build::default_target);
+    let session = session_of(roots, std::slice::from_ref(&asked), target);
     for input in session.input_errors() {
         output::io_error(err, &input.path, &input.reason);
     }
