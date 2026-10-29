@@ -755,6 +755,134 @@ The bodies are those of the sections above (`count` here starts at
   name apart from the others, so it is read as its own scope and only the
   bindings are given values.
 
+## The push regression, found again
+
+The cause was not the metas that stand for a term of the source: on push
+50 no meta of that kind is read in another scope. It was `closed_type`,
+which wrote the closed type of a hole again from the tree at every
+decision, quoting the type of every binder each time (324077 of 1354192
+terms on push 50). A hole now keeps its closed type, written where its
+site is noted through the binder types `Ctx::closed_over` keeps once per
+scope, as every meta did before (3f6e1505).
+
+The binding-apart design was tried anyway: a meta that stands for a term
+reads its scope as a plain meta does, and a reading in another scope
+evaluates its solution with each binding written as its value. It broke
+`exact_in` of `std/bytes.lus` (LUS9002 in the objective walk): such a
+meta read as its own scope is a pattern, so `given_by` solved it with the
+argument's value, and `fit_exact(long)` came out with `long` written out.
+Reverted.
+
+| body | n | instructions before / now | peak MB | binders | entries | terms |
+|---|---|---|---|---|---|---|
+| push | 25 | 11.16e9 / 10.66e9 | 104 / 101 | 287706 / 132541 | 1639183 / 1201808 | 639236 / 567304 |
+| push | 50 | 13.32e9 / 12.42e9 | 160 / 139 | 510266 / 167176 | 2664342 / 1661817 | 862520 / 746136 |
+| push | 100 | 21.85e9 / 19.50e9 | 451 / 355 | 1340341 / 283901 | 7984008 / 4829308 | 2145738 / 1878679 |
+
+"now" includes the merge of the token index of `research/trace`.
+
+## What a run keeps
+
+`lus check --root std=std std examples`, one process, release, at
+3f6e1505 with the counters of the commit after it:
+
+| | count |
+|---|---:|
+| terms in the store | 1419074 |
+| terms the signature reaches | 226163 (16%) |
+| argument entries | 2982086 |
+| argument entries the signature reaches | 341559 (11%) |
+| telescope binders | 365935 |
+| telescope binders the signature reaches | 41183 (11%) |
+| metas | 30839 |
+| scope nodes | 28405 |
+| name nodes | 426 |
+| peak, whole run | 296 MB |
+| peak, the kernel off (elaboration and passes alone) | 250 MB |
+| the store itself (capacities of its tables, measured once) | 84 MB |
+
+Everything grows monotonically: after each definition the store, the
+metas and the scope nodes are what they were plus what it made, and
+85-90% of the store is reached by nothing a later reader reads. But the
+store is 84 MB of the 250 the elaboration peaks at, so dropping all of
+its dead part takes the whole run near 190 MB, not near the worst file.
+
+Letting the metas of a finished definition drop their environments,
+closed types and the types of their scope nodes (tried, not kept) moved
+the peak by 2 MB: the metas are not what is retained.
+
+The compaction the store needs, not done: at the end of a definition,
+copy what its globals, static cells and new types reach of the nodes and
+side tables made since the definition began (lets, matches, fixes,
+telescopes, term lists, branch lists, forms, decided holes and their
+evidence) into place from the definition's mark, and rewrite the
+signature entries through the map. `map_children` rebuilds a node through
+the store, but it reads side data from the store being cut, so the copy
+has to read a snapshot of the tail (`TermStore::delta_since` takes one)
+and write each kind of side data again itself. The pipeline is safe with
+it: its mark is at or before the definition's. What else holds the ids
+of a finished definition (`CheckInfo` by `LetId` and `FixId`, the table
+of closed computations) has to be read again.
+
+What the other 166 MB are is not measured: the allocator keeps what a
+definition freed, the signature is cloned for each piece handed to the
+kernel, and the ASTs of every module stay. A heap profile of the whole
+run is the next step before the compaction.
+
+## The heap of a whole run, profiled and cut
+
+`cargo build --release -p lus_cli --features heap-profile` builds `lus`
+over dhat instead of jemalloc; a run writes `dhat-heap.json`. Below, what
+is live at the peak of `lus check --root std=std std examples`, by the
+first part of the compiler on the stack (dhat's peak is live bytes):
+
+| | at 3f6e1505 | after 239212a5 |
+|---|---:|---:|
+| live at the peak | 289.4 MiB | 201.9 MiB |
+| the elaborator's store (`TermStore`) | 92.2 | 92.2 |
+| values of evaluation | 66.7 | 51.9 |
+| copies of the scope (`Ctx::scope`, `site_here`) | 41.1 | 4.5 |
+| locals pushed (`Ctx::push`, the log of their changes) | 22.4 | 1.2 |
+| the kernel | 15.9 | 15.9 |
+| the kernel's copy of the store (`StoreCopy`) | 11.5 | 11.5 |
+| metas (`MetaStore`) | 10.8 | 10.8 |
+| ASTs, parser, session | 3.1 | 3.1 |
+| signature | 0.5 | 0.5 |
+| other | 25.1 | 10.2 |
+
+- The signature is not cloned per piece in any way that costs (0.5 MiB),
+  and the ASTs of every module are 3.1 MiB: neither is worth a change.
+- The store's figure holds the moment it doubles a table, the old and the
+  new buffer at once, which is where the peak falls.
+- The allocator keeps little: the peak resident size under jemalloc
+  (296 MiB, 198 MiB) is within a few MiB of dhat's live peak.
+
+What a finished definition kept, and what was done:
+1. The log of the changes of the locals (`locals_log`), which a checkpoint
+   takes back by, was never cut: it held every local of every definition.
+   A checkpoint never outlives its statement, so `begin_definition` drops
+   it. The sites of holes each kept a copy of every local in scope; once
+   their definition is done they keep where they are and which unknown
+   (`HoleSite::forget_scope`). The metas let go of their environments and
+   closed types, the scope nodes of their types (`MetaStore::release`).
+   239212a5.
+2. The store: each definition, once done, cuts the store back to its mark
+   and writes again what the signature reaches of what it made
+   (`TermStore::cut_back`, `Tail`, `Signature::relocate`); its metas lose
+   their solutions. Only `elaborate_each`, the command line's run, turns it
+   on: the tests that read metas and sites after a run keep the store
+   whole. 59b41a0c.
+
+| | whole run, peak | worst file (vec, lend, heap) | terms in the store | instructions |
+|---|---:|---:|---:|---:|
+| 3f6e1505 | 296 MiB | 89 / 91 / 90 | 1,419,074 | 29.07e9 |
+| 239212a5 (the scopes let go of) | 198 MiB | 76 / 78 / 78 | 1,419,074 | 28.92e9 |
+| 59b41a0c (the store cut back) | 111 MiB | 58 / 56 / 59 | 232,014 | 29.07e9 |
+
+The signature reaches 225,982 of the 232,014 terms left. The whole run
+now peaks under twice the worst file; what is left above it is the
+kernel and its copy (about 27 MiB) and the definition being elaborated.
+
 ## Where paths meet, the trace is a field (for lang.md 2.6 and 2.8)
 
 Proposed sentences, for whoever writes lang.md:

@@ -278,7 +278,12 @@ pub fn elaborate_with(session: &Session, prepare: impl Fn(&mut Ctx)) -> Elaborat
 ///
 /// The driver of the command line.
 pub fn elaborate_each<'s>(session: &'s Session, left: &mut Left<'_, 's>) -> Elaboration<'s> {
-    elaborate_all(session, Fuels::default(), |_| {}, left)
+    elaborate_all(
+        session,
+        Fuels::default(),
+        |ctx| ctx.compact_definitions(),
+        left,
+    )
 }
 
 /// Elaborates every module of a session, each statement starting from the
@@ -456,7 +461,15 @@ fn item_statement(run: &mut Elaboration, item: ItemRef, stmt: StmtId) {
         made,
         first_new_type,
     };
+    let mark = run.ctx.cx().store().mark();
+    let first_meta = run.ctx.cx().metas().count();
     let outcome = until_it_ends(run, &attempt);
+    // What the definition made that the signature does not reach is read no
+    // more: the store is cut back to where it began.
+    let outcome = match outcome {
+        Ok(()) if run.ctx.compacts() => run.ctx.compact_definition(mark, first_meta),
+        other => other,
+    };
     if let Err(error) = outcome {
         failed(run, item, &error, loc);
     } else if global.is_some() && matches!(attempt.made, Made::Defined(..)) {

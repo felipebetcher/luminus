@@ -343,6 +343,10 @@ fn check_files(check: &Check, _settings: Settings, out: &mut dyn Write, err: &mu
 /// answer on every machine, and a change to the checker is read as fewer
 /// of something.
 fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx) {
+    // What the signature reaches is what a later reader can still read;
+    // the rest of the store is what the run kept and needs no more.
+    let roots = pipeline::roots_of_all(ctx.cx().signature());
+    let reached = ctx.cx().store().reached_counts(&roots);
     let counts = ctx.counts();
     let decisions = ctx.cx().decisions();
     let lines = [
@@ -375,6 +379,18 @@ fn write_counts(err: &mut dyn Write, ctx: &lus_elab::ctx::Ctx) {
             "argument entries",
             u64::from(ctx.cx().store().term_list_count()),
         ),
+        ("terms the signature reaches", u64::from(reached.0)),
+        (
+            "argument entries the signature reaches",
+            u64::from(reached.1),
+        ),
+        (
+            "telescope binders the signature reaches",
+            u64::from(reached.2),
+        ),
+        ("metas", u64::from(ctx.cx().metas().count())),
+        ("scope nodes", u64::from(ctx.cx().metas().scope_count())),
+        ("name nodes", u64::from(ctx.cx().name_count())),
     ];
     for (name, count) in lines {
         let _ = writeln!(err, "count {name}: {count}");

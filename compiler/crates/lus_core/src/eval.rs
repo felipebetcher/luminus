@@ -652,6 +652,11 @@ impl Cx {
         }
     }
 
+    /// How many nodes the table of names holds, in every state.
+    pub fn name_count(&self) -> u32 {
+        count(self.names.nodes.len())
+    }
+
     /// The value a variable is a name for.
     pub fn name_of(&self, level: Lvl) -> Option<&Value> {
         self.names.value(self.names.in_force(level))

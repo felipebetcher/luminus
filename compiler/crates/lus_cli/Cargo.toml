@@ -26,6 +26,14 @@ lus_syntax = { workspace = true }
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
 tikv-jemallocator = "0.6"
 
+# A profile of the heap of one run, written as `dhat-heap.json`: what is
+# live at the peak, by the place it was allocated. It replaces jemalloc,
+# so its counts are of the run and not of the allocator.
+dhat = { version = "0.3", optional = true }
+
+[features]
+heap-profile = ["dep:dhat"]
+
 [dev-dependencies]
 libtest-mimic = { workspace = true }
 lus_testkit = { workspace = true }
