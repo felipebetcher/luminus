@@ -909,6 +909,25 @@ impl ExitFrame {
             passes_on: false,
         }
     }
+
+    /// Whether this frame, a path of the place `meet`, already ends at each
+    /// of `leaves`. The branches after `else` of a binding with exits are
+    /// ends of the block they stand in (`lang.md` 2.7), and each is a branch
+    /// of the `match` the binding is too: entered as a path again it would
+    /// give at its end what it leaves twice. It is one end.
+    ///
+    /// # Cost
+    ///
+    /// One scan of the frame's ends for each of `leaves`.
+    ///
+    /// # Called by
+    ///
+    /// `crate::meets::enter_path`.
+    pub(crate) fn ends_at(&self, meet: usize, leaves: &[ExprId]) -> bool {
+        !self.of_loop
+            && self.meet == Some(meet)
+            && leaves.iter().all(|leave| self.leaves.contains(leave))
+    }
 }
 
 /// The changes a body left that its loop carries: an outer local it wrote.

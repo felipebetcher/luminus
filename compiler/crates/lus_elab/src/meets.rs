@@ -441,8 +441,11 @@ pub fn end_turns(ctx: &mut Ctx) -> Vec<Option<Loc>> {
 /// from the innermost: linear in them, each a scan of its branch bodies. On
 /// a hit it copies the carried locals and the tokens the branches leave
 /// (`found.leaving`, whole), and, when the branches give a tuple, forces the
-/// expected type once and evaluates the type of its first field. Called once
-/// for every branch body of a `match` in front of a statement.
+/// expected type once and evaluates the type of its first field. The ends of
+/// the body are listed once and looked up among those of the innermost
+/// frame, so a body that frame ends at already pushes nothing. Called once for every branch
+/// body of a `match` in front of a statement, and once more for a body that
+/// is a block.
 ///
 /// # Called by
 ///
@@ -459,6 +462,16 @@ pub fn enter_path(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> Elab
     let Some(at) = ctx.meets().iter().rposition(listed) else {
         return Ok(false);
     };
+    let leaves = crate::loops::exit_leaves(ctx, body);
+    // A body whose ends the path around it ends at already is part of that
+    // path: each end gives what it leaves once.
+    if ctx
+        .exit_frames()
+        .last()
+        .is_some_and(|frame| frame.ends_at(at, &leaves))
+    {
+        return Ok(false);
+    }
     if let Some(Meet::Probe(probe)) = ctx.meets().get_mut(at) {
         probe.branch = probe.entered;
         probe.entered = probe.entered.saturating_add(1);
@@ -487,7 +500,6 @@ pub fn enter_path(ctx: &mut Ctx, body: Option<ExprId>, expected: &Value) -> Elab
             ctx.eval_in(&fields.env, first)?
         }
     };
-    let leaves = crate::loops::exit_leaves(ctx, body);
     let back = vec![true; tokens.len()];
     let self_level = ctx.depth();
     ctx.exit_frames().push(ExitFrame::of_path(

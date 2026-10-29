@@ -1,0 +1,66 @@
+variant Dec { Yes; No; }
+symbol puts(const ptr) -> int
+string s0 = "0 before the call"
+string s1 = "wrong"
+string s2 = "2 after it"
+string s3 = "wrong"
+string s4 = "poked"
+
+function main_dmain() -> () total {
+b0():
+    v0 = const 0
+    v1 = call main_drun(v0)
+    v2 = const 3
+    v3 = call main_drun(v2)
+    v4 = const 0
+    v5 = compare eq i64 v1, v4 : Dec
+    switch v5 { Yes => b1, No => b2 }
+b1():
+    v6 = string s0
+    v7 = callsymbol puts(v6)
+    jump b3()
+b2():
+    v8 = string s1
+    v9 = callsymbol puts(v8)
+    jump b3()
+b3():
+    v10 = const 2
+    v11 = compare eq i64 v3, v10 : Dec
+    switch v11 { Yes => b4, No => b5 }
+b4():
+    v12 = string s2
+    v13 = callsymbol puts(v12)
+    jump b6()
+b5():
+    v14 = string s3
+    v15 = callsymbol puts(v14)
+    jump b6()
+b6():
+    return
+}
+
+function main_drun(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = const 0
+    v2 = compare ult i64 v1, v0 : Dec
+    switch v2 { Yes => b1, No => b2 }
+b1():
+    v3 = call main_dpoke(v0)
+    v4 = const 1
+    v5 = int subnuw i64 v0, v4
+    jump b3(v5)
+b2():
+    v7 = const 0
+    jump b3(v7)
+b3(v6: i64):
+    return v6
+}
+
+function main_dpoke(v0: i64) -> (i64) total {
+b0(v0: i64):
+    v1 = string s4
+    v2 = callsymbol puts(v1)
+    return v0
+}
+
+main = main_dmain
