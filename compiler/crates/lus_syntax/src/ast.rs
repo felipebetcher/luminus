@@ -493,6 +493,7 @@ pub const MACHINE_NAMES: &[&str] = &[
     "kids#",
     "got0#",
     "slot#",
+    "cell#",
     "0",
     "record",
     "start_machine",
@@ -507,7 +508,9 @@ impl MachinePart {
     /// the first field the checker names, `asked#0`, `want#0` and `same#0`
     /// for a request a call builds, and for an `await` on a future the slot
     /// `c#0`, the child's arguments `a#0` and state `s#0`, and the names the
-    /// step gives what it takes apart there, each to `MACHINE_LIMIT`.
+    /// step gives what it takes apart there, and `loop#0` for the label of a
+    /// loop the step writes, at the depth of the loops around it, each to
+    /// `MACHINE_LIMIT`.
     pub fn numbered() -> impl Iterator<Item = String> {
         (0..MACHINE_LIMIT).flat_map(|at| {
             [
@@ -533,6 +536,7 @@ impl MachinePart {
                 format!("fs#{at}"),
                 format!("first#{at}"),
                 format!("fe#{at}"),
+                format!("loop#{at}"),
             ]
         })
     }

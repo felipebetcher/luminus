@@ -1,26 +1,26 @@
 error[LUS0005]: a statement that is not allowed here: an `await` stands in the body of an async function: here no machine stops
-  --> compiler/tests/check/fail/an_await_where_no_state_stands/main.lus:12:45
+  --> compiler/tests/check/fail/an_await_where_no_state_stands/main.lus:13:45
    |
-12 |     .One(answer = .Sleep(result = slept)) = await .One(leaf = .Sleep(duration = short));   //~ ERROR LUS0005
+13 |     .One(answer = .Sleep(result = slept)) = await .One(leaf = .Sleep(duration = short));   //~ ERROR LUS0005
    |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = place: an `await` stands in the body of an async function: here no machine stops
 
-error[LUS0005]: a statement that is not allowed here: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` that is one: in a loop, a lambda or an expression no state of the machine can stand
-  --> compiler/tests/check/fail/an_await_where_no_state_stands/main.lus:18:49
+error[LUS0005]: a statement that is not allowed here: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+  --> compiler/tests/check/fail/an_await_where_no_state_stands/main.lus:18:19
    |
-18 |         .One(answer = .Sleep(result = slept)) = await .One(leaf = .Sleep(duration = short));   //~ ERROR LUS0005
-   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   = place: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` that is one: in a loop, a lambda or an expression no state of the machine can stand
-not checked: case.main.in_a_loop#Args (mentions in_a_loop#plain)
-not checked: case.main.in_a_loop#Frame (mentions in_a_loop#plain)
-not checked: case.main.in_a_loop#Held (mentions in_a_loop#plain)
-not checked: case.main.in_a_loop#State (mentions in_a_loop#plain)
-not checked: case.main.in_a_loop#Output (mentions in_a_loop#plain)
-not checked: case.main.in_a_loop#Children (mentions in_a_loop#plain)
-not checked: case.main.in_a_loop#Kids (mentions in_a_loop#plain)
-not checked: case.main.in_a_loop#Asks (mentions in_a_loop#plain)
-not checked: case.main.in_a_loop#start (mentions in_a_loop#plain)
-not checked: case.main.in_a_loop#step (mentions in_a_loop#plain)
-not checked: case.main.in_a_loop (mentions in_a_loop#plain)
-not checked: case.main.in_a_loop#future (mentions in_a_loop#plain)
+18 |     loop (asked = await .One(leaf = .Sleep(duration = short))) {   //~ ERROR LUS0005
+   |                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   = place: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+not checked: case.main.in_a_start_value#Args (mentions in_a_start_value#plain)
+not checked: case.main.in_a_start_value#Frame (mentions in_a_start_value#plain)
+not checked: case.main.in_a_start_value#Held (mentions in_a_start_value#plain)
+not checked: case.main.in_a_start_value#State (mentions in_a_start_value#plain)
+not checked: case.main.in_a_start_value#Output (mentions in_a_start_value#plain)
+not checked: case.main.in_a_start_value#Children (mentions in_a_start_value#plain)
+not checked: case.main.in_a_start_value#Kids (mentions in_a_start_value#plain)
+not checked: case.main.in_a_start_value#Asks (mentions in_a_start_value#plain)
+not checked: case.main.in_a_start_value#start (mentions in_a_start_value#plain)
+not checked: case.main.in_a_start_value#step (mentions in_a_start_value#plain)
+not checked: case.main.in_a_start_value (mentions in_a_start_value#plain)
+not checked: case.main.in_a_start_value#future (mentions in_a_start_value#plain)
 2 errors

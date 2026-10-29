@@ -39,7 +39,12 @@
 //!   copied into the task's: the task waits on what the child waits on, and
 //!   goes on with the child's result where the child ends. The statements
 //!   after a `match` that holds an `await` are written again in each branch,
-//!   so that each `await` ends its block.
+//!   and after each exit of a binding, so that each `await` ends its block.
+//!   A `loop` that holds an `await` is written again where the step enters
+//!   it: at its start, and after a stop for each `self` the code after the
+//!   stop reaches. Its body runs to the next stop, an exit of it to the code
+//!   after the loop; the cell and the slot the stop or the end writes are
+//!   states of it (`lang.md` 2.14).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -1603,6 +1608,16 @@ fn plain_function(
     let value = tree.copy_expr(result)?;
     fields.push(tree.binder("result", value));
     let result = tree.tuple_type(&fields);
+    // The body becomes the value of a binding, where a block of a tail
+    // alone is that tail, as the parser reads one: a loop there gives its
+    // tokens back to the binding.
+    let body = match *tree.src.expr(body) {
+        Expr::Block {
+            stmts,
+            tail: Some(tail),
+        } if tree.src.stmt_list(stmts).is_empty() => tail,
+        _ => body,
+    };
     let body = tree.copy_expr(body)?;
     let kept = tree.sym("result#");
     let pat = tree.pat_name(kept);
@@ -1687,7 +1702,7 @@ fn misplaced(ctx: &Ctx, at: ExprId) -> ElabError {
     not_here(
         ctx,
         ctx.expr_loc(at),
-        "an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` that is one: in a loop, a lambda or an expression no state of the machine can stand",
+        "an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand",
     )
 }
 
@@ -1713,6 +1728,44 @@ struct Frame {
     bind: Option<(PatId, Option<ExprId>)>,
     stmts: Vec<StmtId>,
     tail: Option<ExprId>,
+    /// For the body of a `loop` that holds an `await`: the loop, and where
+    /// the code being written stands from the loop the step writes. A value
+    /// that reaches it leaves the loop; a `self(...)` that reaches it is the
+    /// loop again, from those values.
+    looped: Option<(ExprId, Within)>,
+}
+
+/// Where the code being written stands from a loop the step writes.
+#[derive(Clone, Copy)]
+enum Within {
+    /// In its body, and in no loop written inside it: a `self(...)` there
+    /// is the loop's own. The label is the one it is written with.
+    Inside(Ident),
+    /// In a loop written inside its body, whose exit ran into code after
+    /// it: the loop is reached by its label (`lang.md` 2.14).
+    Around(Ident),
+    /// Where a stop resumes, outside every loop the step writes: a
+    /// `self(...)` writes the loop again.
+    Outside,
+}
+
+impl Cont {
+    /// The same, read where a stop resumes: outside every loop the step
+    /// writes, so a `self(...)` there writes the loop again.
+    fn outside(&self) -> Cont {
+        let rest = self
+            .rest
+            .iter()
+            .map(|frame| Frame {
+                looped: frame.looped.map(|(looped, _)| (looped, Within::Outside)),
+                ..frame.clone()
+            })
+            .collect();
+        Cont {
+            rest: Rc::new(rest),
+            ..self.clone()
+        }
+    }
 }
 
 /// What runs after an `await`: its binding, the rest of its block, and the
@@ -1741,9 +1794,10 @@ enum Shape {
     Await(ExprId, Binding),
     /// It is a `match` with an `await` in a branch.
     Match(Option<(PatId, Option<ExprId>)>, ExprId, Range<Branch>),
-    /// It is a block with an `await` in it: the body of an awaited async
-    /// function, written in.
+    /// It is a block with an `await` in it.
     Block(Option<(PatId, Option<ExprId>)>, ExprId),
+    /// It is a `loop` with an `await` in its body, bound or dropped.
+    Loop(Option<(PatId, Option<ExprId>)>, ExprId),
     /// It holds one where no state can stand.
     Misplaced(ExprId),
 }
@@ -1947,12 +2001,7 @@ fn build_parts<'s>(
 /// up, or the machine each call of `child#` awaits. The plain function is
 /// the definition the parser wrote just before the parts; its binders are
 /// `Later#`, `Block#`, the parameters, then `perform#` and `child#`.
-fn performed(
-    ctx: &Ctx,
-    function: ExprId,
-    level: u32,
-    argument: usize,
-) -> Elab<Vec<(TermId, u32)>> {
+fn performed(ctx: &Ctx, function: ExprId, level: u32, argument: usize) -> Elab<Vec<(TermId, u32)>> {
     let body = plain_item(ctx, function)
         .and_then(|item| ctx.global_of_item(item))
         .and_then(|global| ctx.cx().signature().global(global))
@@ -2302,7 +2351,7 @@ impl Lowering<'_, '_, '_, '_> {
             };
             match shape(self.tree.src, *stmt) {
                 Shape::Plain => {
-                    let copied = self.copy_stmt(*stmt)?;
+                    let copied = self.plain_stmt(*stmt, rest)?;
                     out.push(copied);
                 }
                 Shape::Await(node, binding) => {
@@ -2319,6 +2368,7 @@ impl Lowering<'_, '_, '_, '_> {
                         bind,
                         stmts: after,
                         tail: source_tail,
+                        looped: None,
                     }];
                     frames.extend(rest.iter().cloned());
                     return self.cut_match(scrutinee, branches, &Rc::new(frames));
@@ -2328,15 +2378,52 @@ impl Lowering<'_, '_, '_, '_> {
                         bind,
                         stmts: after,
                         tail: source_tail,
+                        looped: None,
                     }];
                     frames.extend(rest.iter().cloned());
                     let (inner, inner_tail) = block_parts(self.tree.src, block);
                     return self.lower(&inner, inner_tail.map(Val::Source), &Rc::new(frames), out);
                 }
+                Shape::Loop(bind, looped) => {
+                    let mut frames = vec![Frame {
+                        bind,
+                        stmts: after,
+                        tail: source_tail,
+                        looped: None,
+                    }];
+                    frames.extend(rest.iter().cloned());
+                    return self.write_loop(looped, None, &Rc::new(frames));
+                }
                 Shape::Misplaced(node) => return Err(misplaced(self.ctx, node)),
             }
         }
+        // `self(...)` where the body of a loop that holds an `await` ends,
+        // or a call of the label of one around it.
+        if let Some(Val::Source(id)) = tail
+            && let Some((at, args)) = self.loop_called(id, rest)
+            && let Some(frame) = rest.get(at)
+            && let Some((looped, within)) = frame.looped
+        {
+            return match within {
+                Within::Inside(_) => self.copy_expr(id),
+                Within::Around(label) => {
+                    let head = self.tree.expr(Expr::Name(label));
+                    let args = self.copy_args(args)?;
+                    Ok(self.tree.expr(Expr::Call { head, args }))
+                }
+                Within::Outside => {
+                    let outer = rest.get(at + 1..).unwrap_or_default().to_vec();
+                    self.write_loop(looped, Some(args), &Rc::new(outer))
+                }
+            };
+        }
         match tail {
+            Some(Val::Source(id))
+                if matches!(self.tree.src.expr(id), Expr::Loop(data) if loop_starts_clear(self.tree.src, *data))
+                    && first_await(self.tree.src, lus_syntax::ast::NodeId::Expr(id)).is_some() =>
+            {
+                self.write_loop(id, None, rest)
+            }
             Some(Val::Source(id)) if matches!(self.tree.src.expr(id), Expr::Await(_)) => {
                 let cont = Cont {
                     binding: Binding::Tail,
@@ -2384,6 +2471,11 @@ impl Lowering<'_, '_, '_, '_> {
         let Some((frame, outer)) = rest.split_first() else {
             return self.done(tail, out);
         };
+        // A value at the end of the body of a loop leaves it: what follows
+        // the loop runs with it, inside the loop the step writes.
+        if frame.looped.is_some() {
+            return self.flow(tail, &Rc::new(outer.to_vec()), out);
+        }
         let value = match tail {
             Some(Val::Source(id)) => Some(self.copy_expr(id)?),
             Some(Val::Made(id)) => Some(id),
@@ -2464,6 +2556,84 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(self.tree.matching(scrutinee, &cut))
     }
 
+    /// The frame of the loop a call in tail position starts again, and its
+    /// arguments: `self(...)` is the innermost loop's, and the label of a
+    /// loop is that loop's (`lang.md` 2.14).
+    fn loop_called(&self, call: ExprId, rest: &[Frame]) -> Option<(usize, Range<Arg>)> {
+        let Expr::Call { head, args } = *self.tree.src.expr(call) else {
+            return None;
+        };
+        let label = match *self.tree.src.expr(head) {
+            Expr::SelfFn => None,
+            Expr::Name(name) => Some(name.sym),
+            _ => return None,
+        };
+        let at = rest.iter().position(|frame| {
+            frame.looped.is_some_and(|(looped, _)| match label {
+                None => true,
+                Some(label) => match *self.tree.src.expr(looped) {
+                    Expr::Loop(id) => self
+                        .tree
+                        .src
+                        .loop_data(id)
+                        .and_then(|data| data.label)
+                        .is_some_and(|written| written.sym == label),
+                    _ => false,
+                },
+            })
+        })?;
+        Some((at, args))
+    }
+
+    fn copy_args(&mut self, args: Range<Arg>) -> Elab<Range<Arg>> {
+        self.tree
+            .copy_args(args)
+            .map_err(|Misplaced(at)| misplaced(self.ctx, at))
+    }
+
+    /// A statement with no `await`. The branches after `else` of a binding
+    /// with exits end the block (`lang.md` 2.7), so their values go to the
+    /// frames outside, as the block's own would.
+    fn plain_stmt(&mut self, stmt: StmtId, rest: &Rc<Vec<Frame>>) -> Elab<StmtId> {
+        let Stmt::Let {
+            pat,
+            ty,
+            value,
+            exits: Some(exits),
+        } = *self.tree.src.stmt(stmt)
+        else {
+            return self.copy_stmt(stmt);
+        };
+        let pat = self.copy_pat(pat)?;
+        let ty = match ty {
+            Some(ty) => Some(self.copy_expr(ty)?),
+            None => None,
+        };
+        let value = self.copy_expr(value)?;
+        let exits = self.exit_branches(exits, rest)?;
+        Ok(self.tree.let_stmt(pat, ty, value, Some(exits)))
+    }
+
+    /// The branches after `else` of a binding, each with its value given to
+    /// the frames outside.
+    fn exit_branches(
+        &mut self,
+        exits: Range<Branch>,
+        rest: &Rc<Vec<Frame>>,
+    ) -> Elab<Range<Branch>> {
+        let list: Vec<Branch> = self.tree.src.branches(exits).to_vec();
+        let mut cut = Vec::with_capacity(list.len());
+        for branch in list {
+            let pat = self.copy_pat(branch.pat)?;
+            let (stmts, tail) = block_parts(self.tree.src, branch.body);
+            let mut out = Vec::new();
+            let tail = self.lower(&stmts, tail.map(Val::Source), rest, &mut out)?;
+            let body = self.tree.block(&out, Some(tail));
+            cut.push(Branch { pat, body });
+        }
+        Ok(self.tree.out.add_branches(&cut))
+    }
+
     fn copy_stmt(&mut self, stmt: StmtId) -> Elab<StmtId> {
         self.tree
             .copy_stmt(stmt)
@@ -2526,6 +2696,11 @@ fn misplaced_await(src: &Ast, block: ExprId) -> Option<ExprId> {
                     return Some(at);
                 }
             }
+            Shape::Loop(_, looped) => {
+                if let Some(at) = misplaced_in_loop(src, looped) {
+                    return Some(at);
+                }
+            }
             Shape::Misplaced(at) => return Some(at),
         }
     }
@@ -2540,8 +2715,18 @@ fn misplaced_await(src: &Ast, block: ExprId) -> Option<ExprId> {
             .iter()
             .find_map(|branch| misplaced_await(src, branch.body)),
         Expr::Block { .. } => misplaced_await(src, tail),
+        Expr::Loop(data) if loop_starts_clear(src, data) => misplaced_in_loop(src, tail),
         _ => first_await(src, NodeId::Expr(tail)),
     }
+}
+
+/// The first `await` of a loop's body that stands where no state can.
+fn misplaced_in_loop(src: &Ast, looped: ExprId) -> Option<ExprId> {
+    let Expr::Loop(data) = *src.expr(looped) else {
+        return None;
+    };
+    let body = src.loop_data(data)?.body;
+    misplaced_await(src, body)
 }
 
 /// The first `await` under a node, in the order of the source.
@@ -2592,6 +2777,9 @@ fn shape(src: &Ast, stmt: StmtId) -> Shape {
                 Shape::Match(Some((pat, ty)), scrutinee, branches)
             }
             Expr::Block { .. } if exits.is_none() => Shape::Block(Some((pat, ty)), value),
+            Expr::Loop(data) if exits.is_none() && loop_starts_clear(src, data) => {
+                Shape::Loop(Some((pat, ty)), value)
+            }
             _ => Shape::Misplaced(first),
         },
         Stmt::Expr(value) => match *src.expr(value) {
@@ -2605,10 +2793,24 @@ fn shape(src: &Ast, stmt: StmtId) -> Shape {
                 Shape::Match(None, scrutinee, branches)
             }
             Expr::Block { .. } => Shape::Block(None, value),
+            Expr::Loop(data) if loop_starts_clear(src, data) => Shape::Loop(None, value),
             _ => Shape::Misplaced(first),
         },
         _ => Shape::Misplaced(first),
     }
+}
+
+/// Whether the first values of a loop's states hold no `await`: only its
+/// body may stop.
+fn loop_starts_clear(src: &Ast, data: lus_syntax::ast::LoopId) -> bool {
+    let Some(data) = src.loop_data(data) else {
+        return false;
+    };
+    src.loop_states(data.states).iter().all(|state| {
+        state
+            .start
+            .is_none_or(|start| first_await(src, lus_syntax::ast::NodeId::Expr(start)).is_none())
+    })
 }
 
 impl Lowering<'_, '_, '_, '_> {
@@ -2818,6 +3020,7 @@ impl Lowering<'_, '_, '_, '_> {
         let Some((cont, stop, node)) = self.conts.get(&at).cloned() else {
             return Err(ElabError::Core(CoreError::BadId));
         };
+        let cont = cont.outside();
         let span = self.tree.span;
         self.tree.span = self.tree.src.expr_span(node);
         let mut fields = Vec::new();
@@ -3191,6 +3394,162 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(self.tree.matching(next, &[wait, done]))
     }
 
+    /// A `loop` that holds an `await`, written in the step (`lang.md` 2.5,
+    /// 2.8): the same states, from their first values or from those of the
+    /// `self(...)` that starts it again (a state it does not give is found),
+    /// and the body cut. A stop inside is an exit of the loop whose value is
+    /// the step's result, and what follows the loop, `after`, is written
+    /// into each other exit. Its label is the program's, or `loop#d` at the
+    /// depth `d` of the loops written around it: a loop around it whose
+    /// `self(...)` that code reaches is called by its label, since the loop
+    /// is the last statement of that loop's body (`lang.md` 2.14).
+    fn write_loop(
+        &mut self,
+        looped: ExprId,
+        again: Option<Range<Arg>>,
+        after: &Rc<Vec<Frame>>,
+    ) -> Elab<ExprId> {
+        let Expr::Loop(id) = *self.tree.src.expr(looped) else {
+            return Err(never(self.ctx, looped, "a loop that is no loop"));
+        };
+        let Some(data) = self.tree.src.loop_data(id).copied() else {
+            return Err(never(self.ctx, looped, "a loop with no data"));
+        };
+        let states: Vec<LoopState> = self.tree.src.loop_states(data.states).to_vec();
+        let given: Vec<Arg> = match again {
+            Some(args) => self.tree.src.args(args).to_vec(),
+            None => Vec::new(),
+        };
+        let mut copied = Vec::with_capacity(states.len());
+        for (place, state) in states.iter().enumerate() {
+            let start = match again {
+                None => state.start,
+                Some(_) => given
+                    .iter()
+                    .find(|arg| arg.name.is_some_and(|name| name.sym == state.name.sym))
+                    .or_else(|| given.get(place).filter(|arg| arg.name.is_none()))
+                    .map(|arg| arg.value),
+            };
+            copied.push(LoopState {
+                name: state.name,
+                ty: match state.ty {
+                    Some(ty) => Some(self.copy_expr(ty)?),
+                    None => None,
+                },
+                start: match start {
+                    Some(start) => Some(self.copy_expr(start)?),
+                    None => None,
+                },
+            });
+        }
+        copied.extend(self.written_states());
+        let depth = after
+            .iter()
+            .filter(|frame| {
+                frame
+                    .looped
+                    .is_some_and(|(_, within)| !matches!(within, Within::Outside))
+            })
+            .count();
+        let label = match data.label {
+            Some(label) => label,
+            None => self.tree.ident(&format!("loop#{depth}")),
+        };
+        let mut frames = vec![Frame {
+            bind: None,
+            stmts: Vec::new(),
+            tail: None,
+            looped: Some((looped, Within::Inside(label))),
+        }];
+        // A loop written around this one is reached from its body by its
+        // label.
+        frames.extend(after.iter().map(|frame| Frame {
+            looped: frame.looped.map(|(looped, within)| match within {
+                Within::Inside(label) => (looped, Within::Around(label)),
+                other => (looped, other),
+            }),
+            ..frame.clone()
+        }));
+        let (stmts, tail) = block_parts(self.tree.src, data.body);
+        let mut body = Vec::new();
+        let value = self.lower(&stmts, tail.map(Val::Source), &Rc::new(frames), &mut body)?;
+        let body = self.tree.block(&body, Some(value));
+        let states = self.tree.out.add_loop_states(&copied);
+        let made = self.tree.out.add_loop(LoopData {
+            label: Some(label),
+            states,
+            body,
+            ..data
+        });
+        Ok(self.tree.expr(Expr::Loop(made)))
+    }
+
+    /// The accesses a stop or the end of the body writes in a loop the step
+    /// writes, as states of it, each of a `tracked` type: the cell of the state, the slot of
+    /// the result and, with children, what the step holds of their slots. A
+    /// write through an address in the body of a loop makes the access a
+    /// state (`lang.md` 2.14). Each holds at every turn what it held at the
+    /// entry: only an exit writes it. The outermost loop finds its cell by
+    /// search, since the read of the state gave a new access back and no
+    /// variable named `cell#` is in scope there; a loop inside it starts
+    /// from the variable of the loop around, which no turn used.
+    ///
+    /// ```text
+    /// cell#: std.memory.Access(at#.state.ref, .Init(state)),
+    /// slot#: std.memory.Access(at#.result.ref, .Uninit),
+    /// kids#: name#Kids(at#.children.ref, whole#, Later# = Later#, args# = args#),
+    /// ```
+    fn written_states(&mut self) -> Vec<LoopState> {
+        let token = |this: &mut Self, field: &str, content: ExprId| -> ExprId {
+            let at = this.tree.name("at#");
+            let place = this.tree.field(at, field);
+            let address = this.tree.expr(Expr::AddressOf(place));
+            let access = this.tree.path(&["std", "memory", "Access"]);
+            let list = [this.tree.arg(None, address), this.tree.arg(None, content)];
+            this.tree.call(access, &list)
+        };
+        let mut states = Vec::new();
+        let init = self.tree.ctor("Init");
+        let state = self.tree.name("state");
+        let arg = self.tree.arg(None, state);
+        let held = self.tree.call(init, &[arg]);
+        let ty = token(self, "state", held);
+        states.push(LoopState {
+            name: self.tree.ident("cell#"),
+            ty: Some(ty),
+            start: None,
+        });
+        let uninit = self.tree.ctor("Uninit");
+        let ty = token(self, "result", uninit);
+        states.push(LoopState {
+            name: self.tree.ident("slot#"),
+            ty: Some(ty),
+            start: None,
+        });
+        if let Some(names) = self.names.filter(|_| !self.futures.is_empty()) {
+            let head = self.tree.name_of(names.kids);
+            let at = self.tree.name("at#");
+            let children = self.tree.field(at, "children");
+            let address = self.tree.expr(Expr::AddressOf(children));
+            let whole = self.tree.name("whole#");
+            let later = self.tree.name(LATER);
+            let args = self.tree.name("args#");
+            let list = [
+                self.tree.arg(None, address),
+                self.tree.arg(None, whole),
+                self.tree.arg(Some(LATER), later),
+                self.tree.arg(Some("args#"), args),
+            ];
+            let ty = self.tree.call(head, &list);
+            states.push(LoopState {
+                name: self.tree.ident("kids#"),
+                ty: Some(ty),
+                start: None,
+            });
+        }
+        states
+    }
+
     /// What runs after an `await`, with `value` as the value of the `await`:
     /// its binding, the rest of its block, and the frames outside.
     fn go_on(&mut self, cont: &Cont, reply: ExprId, out: &mut Vec<StmtId>) -> Elab<ExprId> {
@@ -3202,11 +3561,7 @@ impl Lowering<'_, '_, '_, '_> {
                     None => None,
                 };
                 let exits = match exits {
-                    Some(exits) => Some(
-                        self.tree
-                            .copy_branches(exits)
-                            .map_err(|Misplaced(at)| misplaced(self.ctx, at))?,
-                    ),
+                    Some(exits) => Some(self.exit_branches(exits, &cont.rest)?),
                     None => None,
                 };
                 out.push(self.tree.let_stmt(pat, ty, reply, exits));
@@ -4382,9 +4737,11 @@ impl Lowering<'_, '_, '_, '_> {
             params.push((Some("kids"), kids));
             let slot = self.tree.pat_named("slot#");
             params.push((Some("slot"), slot));
-            let state = self.tree.pat_named("state");
-            params.push((Some("state"), state));
         }
+        // The type of the cell a loop the step writes carries names the
+        // state (see `Lowering::written_states`).
+        let state = self.tree.pat_named("state");
+        params.push((Some("state"), state));
         for name in GIVEN {
             let pat = self.tree.pat_named(name);
             params.push((Some(name), pat));
@@ -4395,7 +4752,11 @@ impl Lowering<'_, '_, '_, '_> {
     }
 
     /// `F.Args`: the type of the arguments of the machine a future awaits.
-    fn child_args_type(&mut self, machine: (TermId, u32), reach: &Rc<BTreeMap<u32, Reach>>) -> ExprId {
+    fn child_args_type(
+        &mut self,
+        machine: (TermId, u32),
+        reach: &Rc<BTreeMap<u32, Reach>>,
+    ) -> ExprId {
         let f = self.core_of(machine.0, machine.1, reach.clone());
         self.tree.field(f, "Args")
     }
@@ -4418,7 +4779,12 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// `F.Asks(a#k, s#k, Later = Later#)`: what the child waits on in
     /// the state its slot holds.
-    fn child_asks(&mut self, machine: (TermId, u32), reach: &Rc<BTreeMap<u32, Reach>>, at: usize) -> ExprId {
+    fn child_asks(
+        &mut self,
+        machine: (TermId, u32),
+        reach: &Rc<BTreeMap<u32, Reach>>,
+        at: usize,
+    ) -> ExprId {
         let f = self.core_of(machine.0, machine.1, reach.clone());
         let asks = self.tree.field(f, "Asks");
         let args = self.tree.name(&format!("a#{at}"));
@@ -4434,7 +4800,12 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// `F.start(args = a#k, Later = Later#)`: the first state of the child
     /// awaited at the `await` numbered `at`.
-    fn child_first(&mut self, machine: (TermId, u32), reach: &Rc<BTreeMap<u32, Reach>>, at: usize) -> ExprId {
+    fn child_first(
+        &mut self,
+        machine: (TermId, u32),
+        reach: &Rc<BTreeMap<u32, Reach>>,
+        at: usize,
+    ) -> ExprId {
         let f = self.core_of(machine.0, machine.1, reach.clone());
         let start = self.tree.field(f, "start");
         let args = self.tree.name(&format!("a#{at}"));
@@ -4469,7 +4840,10 @@ impl Lowering<'_, '_, '_, '_> {
             let f = self.core_of(machine.0, machine.1, reach);
             let slot = self.tree.path(&["std", "driver", "Slot"]);
             let later = self.tree.name(LATER);
-            let list = [self.tree.arg(Some("F"), f), self.tree.arg(Some("Later"), later)];
+            let list = [
+                self.tree.arg(Some("F"), f),
+                self.tree.arg(Some("Later"), later),
+            ];
             let ty = self.tree.call(slot, &list);
             fields.push(self.tree.binder(&format!("c#{at}"), ty));
         }
@@ -4484,7 +4858,12 @@ impl Lowering<'_, '_, '_, '_> {
     /// the child's arguments, first state and current state; the other slots
     /// empty. Everywhere else, the empty access to the record (`lang.md` 2.5,
     /// 2.10).
-    fn kids_def(&mut self, names: &PartNames, params: &[Symbol], stops: &[(usize, Stop)]) -> Elab<ExprId> {
+    fn kids_def(
+        &mut self,
+        names: &PartNames,
+        params: &[Symbol],
+        stops: &[(usize, Stop)],
+    ) -> Elab<ExprId> {
         let later = later_type(self.tree);
         let args_ty = self.tree.name_of(names.args);
         let children = {

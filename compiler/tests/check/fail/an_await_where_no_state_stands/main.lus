@@ -1,7 +1,8 @@
 // An `await` stands where an async function can stop: as the value of a
-// statement, at the end of a block, or in a branch of a `match` that is one
-// (lang.md 2.5). Outside an async body there is no machine to stop, and
-// inside a loop there is no state the step could resume in.
+// statement, at the end of a block, or in a branch of a `match` or the body of
+// a `loop` that is one (lang.md 2.5). Outside an async body there is no
+// machine to stop, and in the start value of a loop's state the loop has not
+// begun, so no state of the loop holds what the step resumes with.
 
 (Duration) = std.system;
 (Machine) = std.driver;
@@ -13,9 +14,8 @@ outside = function () -> u64 {
     1
 };
 
-in_a_loop = async function () -> u64 {
-    loop (n: u64 = 0) unbounded {
-        .One(answer = .Sleep(result = slept)) = await .One(leaf = .Sleep(duration = short));   //~ ERROR LUS0005
-        self(n = n + 1)
+in_a_start_value = async function () -> u64 {
+    loop (asked = await .One(leaf = .Sleep(duration = short))) {   //~ ERROR LUS0005
+        1
     }
 };
