@@ -2088,15 +2088,6 @@
                             (ctor Uninit)))))))))))))))
 (def (pub) StepOf
   (function
-    (binder Block
-      (type
-        (function
-          (binder thread
-            (type
-              (name ThreadId)))
-          (result
-            (mark tracked
-              (type))))))
     (binder Later
       (type
         (function
@@ -2254,12 +2245,6 @@
                     (name thread))
                   (arg
                     (ctor Top)))))
-            (binder may
-              (type
-                (call
-                  (name Block)
-                  (arg
-                    (name thread)))))
             (result
               (call
                 (name Result)
@@ -2307,13 +2292,7 @@
                           (arg
                             (name thread))
                           (arg
-                            (ctor Top)))))
-                    (binder may
-                      (type
-                        (call
-                          (name Block)
-                          (arg
-                            (name thread)))))))
+                            (ctor Top)))))))
                 (arg
                   (name Exited))))))))))
 (def (pub) Machine
@@ -2551,15 +2530,6 @@
           (binder step
             (type
               (function
-                (binder Block
-                  (type
-                    (function
-                      (binder thread
-                        (type
-                          (name ThreadId)))
-                      (result
-                        (mark tracked
-                          (type))))))
                 (binder Later
                   (type
                     (function
@@ -2632,8 +2602,6 @@
                   (call
                     (name StepOf)
                     (arg
-                      (name Block))
-                    (arg
                       (lambda
                         (field_pat
                           (name state))
@@ -2689,15 +2657,6 @@
                           (name args))))))))))))))
 (def (pub) step_child
   (function
-    (binder Block
-      (type
-        (function
-          (binder thread
-            (type
-              (name ThreadId)))
-          (result
-            (mark tracked
-              (type))))))
     (binder Later
       (type
         (function
@@ -2762,8 +2721,6 @@
       (type
         (call
           (name StepOf)
-          (arg
-            (name Block))
           (arg
             (name T))
           (arg
@@ -2865,12 +2822,6 @@
             (name thread))
           (arg
             (ctor Top)))))
-    (binder may
-      (type
-        (call
-          (name Block)
-          (arg
-            (name thread)))))
     (result
       (call
         (name Result)
@@ -2918,13 +2869,7 @@
                   (arg
                     (name thread))
                   (arg
-                    (ctor Top)))))
-            (binder may
-              (type
-                (call
-                  (name Block)
-                  (arg
-                    (name thread)))))))
+                    (ctor Top)))))))
         (arg
           (name Exited))))
     (body
@@ -3011,15 +2956,6 @@
       (type
         (const
           (name Machine))))
-    (binder Block
-      (type
-        (function
-          (binder thread
-            (type
-              (name ThreadId)))
-          (result
-            (mark tracked
-              (type))))))
     (binder Later
       (type
         (function
@@ -3222,12 +3158,6 @@
             (name thread))
           (arg
             (ctor Top)))))
-    (binder may
-      (type
-        (call
-          (name Block)
-          (arg
-            (name thread)))))
     (result
       (call
         (name Result)
@@ -3316,13 +3246,7 @@
                   (arg
                     (name thread))
                   (arg
-                    (ctor Top)))))
-            (binder may
-              (type
-                (call
-                  (name Block)
-                  (arg
-                    (name thread)))))))
+                    (ctor Top)))))))
         (arg
           (name Exited))))
     (body
@@ -3335,8 +3259,6 @@
                 (path
                   (name F)
                   step)
-                (arg Block
-                  (name Block))
                 (arg Later
                   (name Later))
                 (arg hold
@@ -3922,15 +3844,6 @@
                         (name Later)))))
                 (result
                   (type)))))
-          (binder Block
-            (type
-              (function
-                (binder thread
-                  (type
-                    (name ThreadId)))
-                (result
-                  (mark tracked
-                    (type))))))
           (binder Moves
             (type
               (function
@@ -4368,8 +4281,6 @@
                     (call
                       (name StepOf)
                       (arg
-                        (name Block))
-                      (arg
                         (name T))
                       (arg
                         (name first))
@@ -4377,6 +4288,18 @@
                         (name Asks))
                       (arg
                         (name Kids)))))
+                (binder done
+                  (type
+                    (call
+                      (name List)
+                      (arg
+                        (name Event)))))
+                (binder host
+                  (type
+                    (call
+                      (name Host)
+                      (arg
+                        (name done)))))
                 (result
                   (tuple_type
                     (binder right
@@ -4387,6 +4310,17 @@
                             (name inst))
                           (arg
                             (name part)))))
+                    (binder host
+                      (type
+                        (call
+                          (name Host)
+                          (arg
+                            (call
+                              (name append)
+                              (arg
+                                (hole))
+                              (arg
+                                (name done)))))))
                     (binder task
                       (type
                         (call
@@ -4542,10 +4476,7 @@
                         (ctor Top)))))
                 (binder may
                   (type
-                    (call
-                      (name Block)
-                      (arg
-                        (name thread)))))
+                    (name Blocking)))
                 (binder want
                   (type
                     (call
@@ -4584,10 +4515,7 @@
                             (ctor Top)))))
                     (binder may
                       (type
-                        (call
-                          (name Block)
-                          (arg
-                            (name thread)))))
+                        (name Blocking)))
                     (binder host
                       (type
                         (call
@@ -4824,10 +4752,7 @@
                         (name Kids)))))
                 (binder may
                   (type
-                    (call
-                      (name Block)
-                      (arg
-                        (name thread)))))
+                    (name Blocking)))
                 (binder done
                   (type
                     (call
@@ -4863,10 +4788,7 @@
                                 (ctor Top)))))
                         (binder may
                           (type
-                            (call
-                              (name Block)
-                              (arg
-                                (name thread)))))
+                            (name Blocking)))
                         (binder host
                           (type
                             (call
@@ -6215,12 +6137,7 @@
             (ctor Top)))))
     (binder may
       (type
-        (call
-          (path
-            (name D)
-            Block)
-          (arg
-            (name thread)))))
+        (name Blocking)))
     (binder state
       (type
         (call
@@ -6365,10 +6282,6 @@
         (call
           (name StepOf)
           (arg
-            (path
-              (name D)
-              Block))
-          (arg
             (name T))
           (arg
             (name first))
@@ -6411,12 +6324,7 @@
                     (ctor Top)))))
             (binder may
               (type
-                (call
-                  (path
-                    (name D)
-                    Block)
-                  (arg
-                    (name thread)))))
+                (name Blocking)))
             (binder host
               (type
                 (call
@@ -6905,12 +6813,7 @@
             (name Kids)))))
     (binder may
       (type
-        (call
-          (path
-            (name D)
-            Block)
-          (arg
-            (name thread)))))
+        (name Blocking)))
     (binder done
       (type
         (call
@@ -6948,12 +6851,7 @@
                     (ctor Top)))))
             (binder may
               (type
-                (call
-                  (path
-                    (name D)
-                    Block)
-                  (arg
-                    (name thread)))))
+                (name Blocking)))
             (binder host
               (type
                 (call
@@ -7287,12 +7185,7 @@
             (ctor Top)))))
     (binder may
       (type
-        (call
-          (path
-            (name D)
-            Block)
-          (arg
-            (name thread)))))
+        (name Blocking)))
     (binder state
       (type
         (call
@@ -7551,12 +7444,7 @@
                     (ctor Top)))))
             (binder may
               (type
-                (call
-                  (path
-                    (name D)
-                    Block)
-                  (arg
-                    (name thread)))))
+                (name Blocking)))
             (binder host
               (type
                 (call
@@ -7668,10 +7556,6 @@
                 (path
                   (name F)
                   step)
-                (arg Block
-                  (path
-                    (name D)
-                    Block))
                 (arg Later
                   (path
                     (name D)

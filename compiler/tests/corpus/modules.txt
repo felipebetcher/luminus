@@ -1341,12 +1341,14 @@ module std.mutex
   reaches std.machine silent
   reaches std.ghost
   reaches std.memory
+  reaches std.effects
   reaches std.invariant
   reaches std.atomic
   bound ghost = std.ghost
   bound Name = ghost.Name
   bound Ref = memory.Ref
   bound Access = memory.Access
+  bound Blocking = effects.Blocking
   bound invariant = std.invariant
   bound ThreadId = invariant.ThreadId
   bound Bound = invariant.Bound
@@ -1366,20 +1368,20 @@ module std.mutex
   bound Exchanged = atomic.Exchanged
   bound view = atomic.view
   bound none = atomic.none
-  item pub issued def after 7
-  item pub Tickets def after 8
-  item pub rule def after 9
-  item pub Guarded def after 10
-  item pub Inside def after 11
-  item pub Guard def after 12
-  item pub make def after 13
-  item settle def after 14
-  item pub lock def after 15
-  item own_turn def after 16
-  item was_held def after 17
-  item pub unlock def after 18
-  item only_free def after 19
-  item pub cancel def after 20
+  item pub issued def after 8
+  item pub Tickets def after 9
+  item pub rule def after 10
+  item pub Guarded def after 11
+  item pub Inside def after 12
+  item pub Guard def after 13
+  item pub make def after 14
+  item settle def after 15
+  item pub lock def after 16
+  item own_turn def after 17
+  item was_held def after 18
+  item pub unlock def after 19
+  item only_free def after 20
+  item pub cancel def after 21
 module std.ord
   path std/ord.lus
   state ok
@@ -1697,27 +1699,26 @@ module std.inline
   item nowhere def after 9
   item pub Idle def after 10
   item pub Nowhere def after 11
-  item pub Block def after 12
-  item pub Finished def after 13
-  item pub Kept def after 14
-  item later def after 15
-  item kept def after 16
-  item pub NoTicket def after 17
-  item open def after 18
-  item close def after 19
-  item turn def after 20
-  item failed def after 21
-  item perform_leaf def after 22
-  item pub perform def after 23
-  item submit def after 24
-  item try_claim def after 25
-  item park def after 26
-  item finish def after 27
-  item reap def after 28
-  item claim def after 29
-  item event def after 30
-  item close_event def after 31
-  item pub inline def after 32
+  item pub Finished def after 12
+  item pub Kept def after 13
+  item later def after 14
+  item kept def after 15
+  item pub NoTicket def after 16
+  item open def after 17
+  item close def after 18
+  item turn def after 19
+  item failed def after 20
+  item perform_leaf def after 21
+  item pub perform def after 22
+  item submit def after 23
+  item try_claim def after 24
+  item park def after 25
+  item finish def after 26
+  item reap def after 27
+  item claim def after 28
+  item event def after 29
+  item close_event def after 30
+  item pub inline def after 31
 module std.threads
   path std/threads.lus
   state ok
@@ -1981,21 +1982,20 @@ module std.workers
   item nowhere def after 10
   item pub Loop def after 11
   item pub Shared def after 12
-  item pub Block def after 13
-  item pub Waiting def after 14
-  item pub Job def after 15
-  item pub Done def after 16
-  item pub Worker def after 17
-  item work def after 18
-  item open def after 19
-  item close def after 20
-  item turn def after 21
-  item submit def after 22
-  item try_claim def after 23
-  item park def after 24
-  item finish def after 25
-  item reap def after 26
-  item claim def after 27
-  item event def after 28
-  item close_event def after 29
-  item pub threads def after 30
+  item pub Waiting def after 13
+  item pub Job def after 14
+  item pub Done def after 15
+  item pub Worker def after 16
+  item work def after 17
+  item open def after 18
+  item close def after 19
+  item turn def after 20
+  item submit def after 21
+  item try_claim def after 22
+  item park def after 23
+  item finish def after 24
+  item reap def after 25
+  item claim def after 26
+  item event def after 27
+  item close_event def after 28
+  item pub threads def after 29

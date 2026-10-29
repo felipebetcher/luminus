@@ -145,18 +145,6 @@
       (block
         (tail
           (name u8))))))
-(def (pub) Block
-  (function
-    (binder thread
-      (type
-        (name ThreadId)))
-    (result
-      (mark tracked
-        (type)))
-    (body
-      (block
-        (tail
-          (name Blocking))))))
 (def (pub) Waiting
   (type_def
     (params
@@ -350,8 +338,6 @@
           (type
             (call
               (name StepOf)
-              (arg
-                (name Block))
               (arg
                 (name T))
               (arg
@@ -1610,8 +1596,6 @@
         (call
           (name StepOf)
           (arg
-            (name Block))
-          (arg
             (name T))
           (arg
             (name first))
@@ -1619,6 +1603,18 @@
             (name Asks))
           (arg
             (name Kids)))))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
     (result
       (tuple_type
         (binder right
@@ -1629,6 +1625,17 @@
                 (name inst))
               (arg
                 (name part)))))
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
         (binder task
           (type
             (call
@@ -1672,23 +1679,25 @@
               (name filled))))
         (tail
           (match
-            (call
-              (path
-                (name threads_of)
-                spawn)
-              (arg state
-                (name job))
-              (arg run
-                (lambda
-                  (field_pat
-                    (name given))
-                  (body
-                    (block
-                      (tail
-                        (call
-                          (name work)
-                          (arg job
-                            (name given)))))))))
+            (path
+              (call
+                (path
+                  (name threads_of)
+                  spawn)
+                (arg state
+                  (name job))
+                (arg run
+                  (lambda
+                    (field_pat
+                      (name given))
+                    (body
+                      (block
+                        (tail
+                          (call
+                            (name work)
+                            (arg job
+                              (name given)))))))))
+              made)
             (branch
               (ctor Ok
                 (fields

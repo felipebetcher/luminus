@@ -50,6 +50,18 @@
             (name NoMask)
             (arg
               (name S)))))
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
       (binder run
         (type
           (function
@@ -104,29 +116,43 @@
                       (arg
                         (name state))))))))))
       (result
-        (call
-          (name Result)
-          (arg
-            (call
-              (name Thread)
-              (arg
-                (call
-                  (name R)
-                  (arg
-                    (name state))))))
-          (arg
-            (tuple_type
-              (binder back
-                (type
-                  (name S)))
-              (binder same
-                (type
+        (tuple_type
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
                   (call
-                    (name Eq)
+                    (ctor Cons)
                     (arg
-                      (name back))
+                      (ctor Spawned))
                     (arg
-                      (name state))))))))))))
+                      (name done)))))))
+          (binder made
+            (type
+              (call
+                (name Result)
+                (arg
+                  (call
+                    (name Thread)
+                    (arg
+                      (call
+                        (name R)
+                        (arg
+                          (name state))))))
+                (arg
+                  (tuple_type
+                    (binder back
+                      (type
+                        (name S)))
+                    (binder same
+                      (type
+                        (call
+                          (name Eq)
+                          (arg
+                            (name back))
+                          (arg
+                            (name state)))))))))))))))
 (extern (pub) join
   (type
     (function
@@ -139,12 +165,44 @@
             (name Thread)
             (arg
               (name R)))))
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (name Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
       (binder may
         (type
           (name Blocking)))
       (result
         (tuple_type
           (given may)
+          (binder did
+            (type
+              (call
+                (name List)
+                (arg
+                  (name Event)))))
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (ctor Cons)
+                    (arg
+                      (call
+                        (ctor Joined)
+                        (arg
+                          (name did))))
+                    (arg
+                      (name done)))))))
           (binder result
             (type
               (name R))))))))
@@ -296,12 +354,14 @@
       (block
         (tail
           (match
-            (call
-              (name spawn)
-              (arg
-                (name state))
-              (arg
-                (name run)))
+            (path
+              (call
+                (name spawn)
+                (arg
+                  (name state))
+                (arg
+                  (name run)))
+              made)
             (branch
               (ctor Ok
                 (fields
@@ -358,12 +418,35 @@
           (name Running)
           (arg
             (name R)))))
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (name Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
     (binder may
       (type
         (name Blocking)))
     (result
       (tuple_type
         (given may)
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
         (binder result
           (type
             (name R)))))
@@ -378,11 +461,18 @@
                   (field_pat thread
                     (name made))))
               (block
-                (tail
+                (let
+                  (tuple
+                    (field_pat result
+                      (name got)))
                   (call
                     (name join)
                     (arg thread
-                      (name made))))))
+                      (name made))))
+                (tail
+                  (tuple
+                    (arg result
+                      (name got))))))
             (branch
               (ctor Done
                 (fields

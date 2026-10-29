@@ -436,16 +436,18 @@
               (arg
                 (name Exited))))
           (match
-            (call
-              (path
-                (name threads)
-                spawn)
-              (arg state
-                (tuple
-                  (arg values
-                    (name left))))
-              (arg run
-                (name sum_half)))
+            (path
+              (call
+                (path
+                  (name threads)
+                  spawn)
+                (arg state
+                  (tuple
+                    (arg values
+                      (name left))))
+                (arg run
+                  (name sum_half)))
+              made)
             (branch
               (ctor Ok
                 (fields

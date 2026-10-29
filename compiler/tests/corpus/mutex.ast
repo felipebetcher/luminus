@@ -18,6 +18,13 @@
   (path
     (name std)
     memory))
+(let
+  (tuple
+    (field_pat
+      (name Blocking)))
+  (path
+    (name std)
+    effects))
 (def invariant
   (path
     (name std)
@@ -1099,6 +1106,9 @@
             (name thread))
           (arg
             (name bound)))))
+    (binder may
+      (type
+        (name Blocking)))
     (result
       (tuple_type
         (binder inner
@@ -1114,7 +1124,8 @@
                 (name id)))))
         (given stake)
         (given seen)
-        (given mask)))
+        (given mask)
+        (given may)))
     (body
       (block
         (expr
