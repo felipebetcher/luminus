@@ -177,7 +177,7 @@ main = function (host: Host(.Nil)) -> Exited {
     .Ok(value = worker) = threads.spawn(
         state = (at = done.ref, first = written, shared = fact),
         run = set,
-    ) else {
+    ).made else {
         .Error { exit(status = 1) }
     };
     // The load: 0 where it comes before the store, 7 where it comes after.

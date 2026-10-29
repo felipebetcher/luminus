@@ -26,7 +26,10 @@ pub extern Thread: function (R: Type) -> 1 Type;
 // Makes a thread that runs `run` on `state`. It gives the handle, .Ok, or the
 // state back, .Error, when no thread could be made. The state comes back with
 // the fact that it is the state that was given, `same`: a token in it is then
-// at the address that the caller wrote, and the program goes on with it.
+// at the address that the caller wrote, and the program goes on with it. The
+// Host comes back beside the result with `.Spawned` in front, made or not:
+// the trace says that `spawn` ran, and `made` says whether a thread did
+// (lang.md 4.2).
 //
 // `run` is a plain function value: what it needs of the program is its
 // `state`. It takes the identity of its thread, with the Host, the Mask of
@@ -46,7 +49,7 @@ pub extern Thread: function (R: Type) -> 1 Type;
 // Opened: `plain` says it, and the checker decides it by looking at `S`
 // (lang.md 4.8). A generic caller takes it as a parameter.
 //
-//   .Ok(value = worker) = threads.spawn(state = (values = left), run = count_half) else {
+//   .Ok(value = worker) = threads.spawn(state = (values = left), run = count_half).made else {
 //       .Error(reason = (back, same = same)) { ... }
 //   };
 pub extern spawn: function (
@@ -54,15 +57,19 @@ pub extern spawn: function (
     R: function (state: S) -> Type,
     state: S,
     plain: NoMask(S),
+    done: List(Event),
+    host: Host(done),
     run: function (state: S, thread: ThreadId, done: List(Event), host: Host(done), root: Mask(thread, .Top), may: Blocking)
         -> (host: Host(append(_, done)), root, may, result: R(state)),
-) -> Result(Thread(R(state)), (back: S, same: Eq(back, state)));
+) -> (host: Host(.Cons(.Spawned, done)), made: Result(Thread(R(state)), (back: S, same: Eq(back, state))));
 
 // Waits for the thread to end, and gives its result. What the result holds is
 // then the joining thread's, as the thread that ended held it. The thread may
 // never end, so the wait asks the Blocking of the thread that joins, and
-// gives it back (lang.md 4.2).
-pub extern join: function (R: Type, thread: Thread(R), may: Blocking) -> (may, result: R);
+// gives it back. The Host comes back with `.Joined(did)` in front: `did` is
+// what the thread did, which its handle does not say (lang.md 4.2).
+pub extern join: function (R: Type, thread: Thread(R), done: List(Event), host: Host(done), may: Blocking)
+    -> (may, did: List(Event), host: Host(.Cons(.Joined(did), done)), result: R);
 
 // A thread that runs, or what the work gave where no thread could be made.
 pub Running = type (R: Type) {
@@ -89,7 +96,7 @@ pub start = function (
     root: Mask(thread, .Top),
     may: Blocking,
 ) -> (host: Host(append(_, done)), root, may, running: Running(R(state))) {
-    match spawn(state, run) {
+    match spawn(state, run).made {
         .Ok(value = made) { (running = .Started(thread = made)) }
         .Error(reason = (back, same = given)) {
             (result = here) = run(state = back);
@@ -99,9 +106,13 @@ pub start = function (
 };
 
 // What the work gave: the result of the thread, joined, or the one of here.
-pub finish = function (R: Type, running: Running(R), may: Blocking) -> (may, result: R) {
+pub finish = function (R: Type, running: Running(R), done: List(Event), host: Host(done), may: Blocking)
+    -> (may, host: Host(append(_, done)), result: R) {
     match running {
-        .Started(thread = made) { join(thread = made) }
+        .Started(thread = made) {
+            (result = got) = join(thread = made);
+            (result = got)
+        }
         .Done(result = here) { (result = here) }
     }
 };

@@ -680,13 +680,13 @@ main = function (host: Host(.Nil)) -> Exited {
     .Ok(value = one) = threads.spawn(
         state = (state = (f1 = f1.ref, f2 = f2.ref, shared = fact), mine = idle_1),
         run = run_first,
-    ) else {
+    ).made else {
         .Error { exit(status = 1) }
     };
     .Ok(value = two) = threads.spawn(
         state = (state = (f1 = f1.ref, f2 = f2.ref, shared = fact), mine = idle_2),
         run = run_second,
-    ) else {
+    ).made else {
         .Error { exit(status = 1) }
     };
     (got = got_1, outcome = crown_1, paid = read_1) = threads.join(thread = one).result;

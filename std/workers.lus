@@ -201,10 +201,12 @@ park = function (
     slots: NoMask(C),
     holds: function (at: Ref(C), state: 0 S) -> NoMask(Kids(at, state)),
     step: StepOf(T, first, Asks, Kids),
-) -> (right: Right(inst, part), task: Worker(cell, inst, Kids)) {
+    done: List(Event),
+    host: Host(done),
+) -> (right: Right(inst, part), host: Host(append(_, done)), task: Worker(cell, inst, Kids)) {
     .Waiting(held) = ticket;
     job: Job(Asks, Kids, cell) = .Job(at = cell, want = held, step, current = current, filled = filled);
-    match threads_of.spawn(state = job, run = function (given) { work(job = given) }) {
+    match threads_of.spawn(state = job, run = function (given) { work(job = given) }).made {
         .Ok(value = worker) { (task = .Started(thread = worker)) }
         .Error(reason = (back)) { (task = .Unstarted(job = back, Asks = Asks)) }
     }

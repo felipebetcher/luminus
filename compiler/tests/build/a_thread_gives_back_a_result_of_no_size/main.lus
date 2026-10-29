@@ -18,7 +18,7 @@ work = function (state: u64, thread: ThreadId, done: List(Event), host: Host(don
 };
 
 main = function (host: Host(.Nil)) -> Exited {
-    .Ok(value = worker) = threads.spawn(state = 3, run = work) else { .Error { exit(status = 2) } };
+    .Ok(value = worker) = threads.spawn(state = 3, run = work).made else { .Error { exit(status = 2) } };
     .Ok(value = (gate = back)) = threads.join(thread = worker).result else { .Error(reason) { reason } };
     .Gate = back;
     puts(text = "joined");
