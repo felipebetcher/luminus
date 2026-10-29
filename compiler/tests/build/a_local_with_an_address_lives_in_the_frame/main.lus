@@ -1,0 +1,56 @@
+// A task keeps an array of 512 words across an `await` in a loop. The array
+// is a local with an address whose scope holds the `await`, so its cell is
+// in the task's frame: the step reads it there at each turn, at an index the
+// turn computes, and a stop writes no byte of it (lang.md 2.10, 4.11). The
+// state keeps what the cell holds erased, with the fact that it is filled.
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+// Sums the cells at 0, 1, 2 and 3, yielding before each read.
+sums = async function (first: u64) -> u64 {
+    mine: Array(u64, 512) = [1; 512];
+    mut mine[2] = 40;
+    got = loop (left: u64 = first, total: u64 = 0, ran: List(Event) = .Nil, host: Host(append(ran, done))) {
+        .Yes = 0 < left else {
+            .No { total }
+        };
+        .Yield(result = yielded) = driver.yield_now().await;
+        match yielded {
+            .Ok { }
+            .Error { puts(text = "a yield failed"); }
+        };
+        next = left - 1;
+        cell = mine[next % 512];
+        .Yes = cell < 1000 else {
+            .No { total }
+        };
+        .Yes = total < 1000 else {
+            .No { total }
+        };
+        self(left = next, total = total + cell)
+    };
+    got
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = cell)) = memory.alloc(T = TaskCell(sums, (first = 4))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = sums(first = 4), at = cell, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match cell.result == 43 {
+        .Yes { puts(text = "the task read its array in its frame"); }
+        .No { puts(text = "the task read another sum"); }
+    };
+    memory.free(at = cell);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};

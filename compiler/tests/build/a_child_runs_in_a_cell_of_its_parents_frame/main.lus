@@ -1,0 +1,59 @@
+// An async parent spawns a child into an `alloca` of one `TaskCell` and
+// joins it. The cell's scope holds both `await`s, so it is a cell of the
+// parent's frame: its address is the same at every step, the child's `Task`
+// is joined before the scope ends, and no heap block is made for the child
+// (lang.md 4.11). What the parent knows of the cell across the `await`s,
+// that the address `index` gave is its first cell, is kept where the
+// parent's slots are, which names the frame.
+
+(Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(TaskCell) = std.driver;
+(inline) = std.inline;
+memory = std.memory;
+driver = std.driver;
+
+twice = async function (n: u64) -> u64 {
+    .Yes = n < 1000 else {
+        .No { n }
+    };
+    n + n
+};
+
+parent = async function (n: u64) -> u64 {
+    (kids, cells) = memory.alloca(count = 1, T = TaskCell(twice, (n)));
+    memory.as_cell(at = kids);
+    (cell = kid, same = placed) = memory.index(at = kids, i = 0);
+    (run, v = v, saw = seen, n = name, stake = whole, fact = sealed) =
+        driver.prepare(fut = twice(n), at = kid, F = twice, args = (n));
+    .Spawn(task = spawned) = driver.spawn(at = kid, run, v = v, saw = seen, n = name, stake = whole).await;
+    (task) = driver.spawned(at = kid, task = spawned);
+    puts(text = "the parent spawned the child into its frame");
+    .Join(result = joined, task = back) = driver.join(bound = driver.no_bound, task = task).await;
+    match joined {
+        .Ok { puts(text = "the parent joined the child"); }
+        .Error { puts(text = "the join gave up"); }
+    };
+    driver.ended(at = kid, task = back);
+    (got) = memory.move_out(at = kid.result.ref);
+    memory.as_array(at = kids);
+    got
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Some(value = (rt = here)) = driver.open(D = inline).made else { .None { .Error(reason = exit(status = 1)) } };
+    .Some(value = (at = root)) = memory.alloc(T = TaskCell(parent, (n = 21))).made else {
+        .None { .Error(reason = exit(status = 1)) }
+    };
+    .Ok(value = (rt = again)) = driver.block_on(fut = parent(n = 21), at = root, rt = here, D = inline) else {
+        .Error(reason) { .Error(reason) }
+    };
+    match root.result == 42 {
+        .Yes { puts(text = "the child gave 42"); }
+        .No { puts(text = "the child gave another result"); }
+    };
+    memory.free(at = root);
+    driver.close(rt = again);
+    close_heap();
+    .Ok(value = { })
+};
