@@ -1917,9 +1917,12 @@ fn an_erased_definition_mentioned_in_a_tracked_position_is_refused() {
     assert_eq!(error.origin, Origin(5));
 }
 
-/// A lemma generic in `T` is erased (`lang.md` 1.2): a binder `a: T` is of
-/// no class that is known, whatever the sort of `T`, so it does not make the
-/// function run, and every binder of it is held at `0`.
+/// A lemma generic in `T` is erased (`lang.md` 1.2): a binder `a: T` with
+/// `T: Type` or `T: 1 Type` is of no class that is known, so it does not
+/// make the function run, and every binder of it is held at `0`. A
+/// `T: tracked Type` counts as `tracked`, and is read as known to be used
+/// once where a binder makes a kind of function (1.3, rule 2): `a` and `b`
+/// are tokens, the function runs, and it is refused for leaving them (1.1).
 #[test]
 fn a_lemma_generic_in_its_type_is_erased() {
     for sort in [SortClass::Any, SortClass::One, SortClass::Tracked] {
@@ -1938,7 +1941,9 @@ fn a_lemma_generic_in_its_type_is_erased() {
         let body = t.b.lam(&[param, a, b], body);
         let lemma = t.b.define("lemma", ty, body);
         let (answer, info) = kinds(&mut t, &[lemma]);
-        assert_eq!(kind_of(&info, lemma), Kind::Erased, "{sort:?}");
-        assert!(errors_of(&answer, lemma).is_empty());
+        let tracked = sort == SortClass::Tracked;
+        let kind = if tracked { Kind::Runs } else { Kind::Erased };
+        assert_eq!(kind_of(&info, lemma), kind, "{sort:?}");
+        assert_eq!(errors_of(&answer, lemma).is_empty(), !tracked, "{sort:?}");
     }
 }

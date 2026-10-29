@@ -90,10 +90,16 @@ fn two_sorts_of_one_level_convert_whatever_types_they_admit() {
 
 #[test]
 fn a_function_type_written_zero_or_tracked_is_another_type() {
-    for (left, right, expected) in [(0, 1, false), (0, 2, false), (1, 2, false), (0, 3, true)] {
+    // The computed one is erased, as `Nat` is of class `0`, so it is of one
+    // kind with the one written `0`, and the two convert (`lang.md` 2.5).
+    for (left, right, expected) in [(0, 1, true), (0, 2, false), (1, 2, false), (0, 3, true)] {
         let mut p = Prelude::new(true);
         let types = four_function_types(&mut p);
-        assert_eq!(converts(p, types[left], types[right]), expected);
+        assert_eq!(
+            converts(p, types[left], types[right]),
+            expected,
+            "{left} against {right}"
+        );
     }
 }
 

@@ -598,8 +598,11 @@ fn a_resource_makes_an_action() {
 }
 
 /// "Declared of class `1` or `tracked`" is a class that is known: a binder
-/// or a result of type `T` makes no action, whatever the sort of `T`. So
-/// `absurd`, `cast` and an identity generic in `T` are no actions.
+/// or a result of type `T` with `T: Type` or `T: 1 Type` makes no action. So
+/// `absurd`, `cast` and an identity generic in such a `T` are no actions.
+/// A `T: tracked Type` counts as `tracked`, and is read as known to be used
+/// once where a binder makes an action (`lang.md` 1.3, rules 2 and 6): the
+/// identity at such a `T` takes a token, and is one.
 #[test]
 fn a_binder_or_a_result_of_a_class_that_is_not_known_makes_no_action() {
     let mut w = World::new();
@@ -613,20 +616,24 @@ fn a_binder_or_a_result_of_a_class_that_is_not_known_makes_no_action() {
     let ty = w.t.b.pi(&[param, e], result);
     let absurd = w.t.b.declare("absurd", ty);
     let mut generic = Vec::new();
-    for sort in [SortClass::Any, SortClass::One, SortClass::Tracked] {
+    for class in [SortClass::Any, SortClass::One, SortClass::Tracked] {
         // extern same: function (T: <sort>, x: T) -> T;
-        let sort = w.t.b.sort_of(sort);
+        let sort = w.t.b.sort_of(class);
         let param = w.t.b.erased("T", sort);
         let t_var = w.t.b.var(0);
         let x = w.t.b.written(Written::None, "x", t_var);
         let result = w.t.b.var(1);
         let ty = w.t.b.pi(&[param, x], result);
-        generic.push(w.t.b.declare("same", ty));
+        generic.push((class, w.t.b.declare("same", ty)));
     }
     let checked = w.check();
     assert!(!checked.is_action(absurd));
-    for id in generic {
-        assert!(!checked.is_action(id));
+    for (class, id) in generic {
+        assert_eq!(
+            checked.is_action(id),
+            class == SortClass::Tracked,
+            "{class:?}"
+        );
     }
 }
 

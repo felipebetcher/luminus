@@ -1501,20 +1501,28 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let (b, held, one) = (w.v(&body, "b"), w.v(&body, "held"), w.c.b.whole());
     let access = w.holds(some, b, held, one);
     w.param(&mut body, Written::None, "access", access);
-    w.param(&mut body, Written::Ghost, "m", u64_ty);
-    let m = w.v(&body, "m");
-    let fresh = w.c.call(w.block, &[m]);
+    // A block of the length the buffer has, which the cell of `base` takes.
+    let block_at_n = |w: &mut World, body: &Body| {
+        let held = w.v(body, "held");
+        let n = w.c.b.proj(held, 0, "n");
+        w.c.call(w.block, &[n])
+    };
+    let fresh = block_at_n(&mut w, &body);
     w.param(&mut body, Written::None, "fresh", fresh);
-    // The buffer the cell holds once `base` is written: another `n`.
+    // The buffer the cell holds once `base` is written: the same `n`.
     let after = |w: &mut World, body: &Body| {
         let some = w.some_buffer();
-        let (m, held, fresh) = (w.v(body, "m"), w.v(body, "held"), w.v(body, "fresh"));
+        let (held, fresh) = (w.v(body, "held"), w.v(body, "fresh"));
+        let n = w.c.b.proj(held, 0, "n");
         let value = w.c.b.proj(held, 1, "self");
         let len = w.c.b.proj(value, 0, "len");
         let head = w.c.b.ctor(w.buffer_of);
-        let made = w.c.b.app(head, &[m, len, fresh]);
-        let m = w.v(body, "m");
-        w.c.b.tuple(some, &[m, made])
+        let n_again = {
+            let held = w.v(body, "held");
+            w.c.b.proj(held, 0, "n")
+        };
+        let made = w.c.b.app(head, &[n, len, fresh]);
+        w.c.b.tuple(some, &[n_again, made])
     };
     let (b, changed, one) = (w.v(&body, "b"), after(&mut w, &body), w.c.b.whole());
     let given = w.holds(some, b, changed, one);
@@ -1524,11 +1532,6 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let len_at = w.c.b.field_ref(b, 0, "len");
     let expected = w.c.ref_of(u64_ty);
     w.has_type(&body, len_at, expected);
-    let b = w.v(&body, "b");
-    let base_at = w.c.b.field_ref(b, 1, "base");
-    let cell = w.base_cell();
-    let expected = w.c.ref_of(cell);
-    w.has_type(&body, base_at, expected);
     let access = w.v(&body, "access");
     let cut = w.c.b.cut(access);
     w.bind(&mut body, "pieces", cut);
@@ -1544,35 +1547,33 @@ fn the_fields_of_a_cell_whose_type_leaves_a_parameter_out_are_those_of_its_value
     let expected = w.holds(u64_ty, len_at, len, one);
     let piece = w.field(&body, "pieces", 1);
     w.has_type(&body, piece, expected);
-    // The cell of `base` holds the block beside the parameter its type
-    // names, as the content has it.
-    let both = |w: &mut World, body: &Body| {
-        let cell = w.base_cell();
+    // The cell of `base` is at the `n` the access states, and no some-type
+    // (`lang.md` 2.10): it holds the block the content has.
+    let old = |w: &mut World, body: &Body| {
         let held = w.v(body, "held");
-        let (n, value) = (w.c.b.proj(held, 0, "n"), w.c.b.proj(held, 1, "self"));
-        let base = w.c.b.proj(value, 1, "base");
-        w.c.b.tuple(cell, &[n, base])
+        let value = w.c.b.proj(held, 1, "self");
+        w.c.b.proj(value, 1, "base")
     };
-    let (b, old, one) = (w.v(&body, "b"), both(&mut w, &body), w.c.b.whole());
+    let cell = block_at_n(&mut w, &body);
+    let (b, base, one) = (w.v(&body, "b"), old(&mut w, &body), w.c.b.whole());
     let base_at = w.c.b.field_ref(b, 1, "base");
-    let expected = w.holds(cell, base_at, old, one);
+    let expected = w.holds(cell, base_at, base, one);
     let piece = w.field(&body, "pieces", 2);
     w.has_type(&body, piece, expected);
-    // mut b.base = fresh: the cell takes a block of any length.
-    let (old, piece) = (both(&mut w, &body), w.field(&body, "pieces", 2));
-    let held = w.c.init_of(cell, old);
+    // mut b.base = fresh: a block of that length.
+    let (base, piece) = (old(&mut w, &body), w.field(&body, "pieces", 2));
+    let held = w.c.init_of(cell, base);
     // Over a content of class `*` a write is `forget` then `write`
     // (`lang.md` 2.10).
     let forgot = w.c.call(w.c.forget, &[cell, base_at, held, piece]);
     w.bind(&mut body, "forgot", forgot);
     let (b, access) = (w.v(&body, "b"), w.field(&body, "forgot", 0));
     let base_at = w.c.b.field_ref(b, 1, "base");
-    let (m, fresh) = (w.v(&body, "m"), w.v(&body, "fresh"));
-    let value = w.c.b.tuple(cell, &[m, fresh]);
-    let wrote = w.c.call(w.c.write, &[cell, base_at, access, value]);
+    let cell = block_at_n(&mut w, &body);
+    let fresh = w.v(&body, "fresh");
+    let wrote = w.c.call(w.c.write, &[cell, base_at, access, fresh]);
     w.bind(&mut body, "wrote", wrote);
-    // The whole is a buffer of another parameter: the type of the cell
-    // leaves it out, and the access says which buffer the cell holds.
+    // The whole is the buffer with the new block, at the same `n`.
     let changed = after(&mut w, &body);
     let (content, shell, len, base) = (
         w.c.init_of(some, changed),
