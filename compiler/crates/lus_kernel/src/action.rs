@@ -94,6 +94,16 @@ fn is_action<S: Terms>(
     let mut calls: Vec<(GlobalId, BTreeSet<GlobalId>)> = Vec::with_capacity(cycle.len());
     let mut actions: BTreeSet<GlobalId> = BTreeSet::new();
     for &member in &cycle {
+        // A function the checker runs is computed at every call, and the
+        // call stands for the value form it gives: only its type can make
+        // it an action (`lang.md` 1.3, 2.15).
+        if kernel.signature.runs_in_checker(member) {
+            if acts_by_type(kernel, member)? {
+                actions.insert(member);
+            }
+            calls.push((member, BTreeSet::new()));
+            continue;
+        }
         let called = called_by(kernel, member)?;
         let outside = called
             .iter()

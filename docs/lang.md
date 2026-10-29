@@ -477,7 +477,11 @@ position that runs or is tracked is reported at the mention (LUS4002).
    The name of a definition given as a field of a constructor or a tuple is
    held there and runs nothing, as in an instance of a trait (below). A
    call under `const` is not in the body: the checker runs it, and the body
-   holds its value form (section 2.15). A
+   holds its value form (section 2.15). Nor is the body of a function the
+   checker runs: such a function is an action by its type only, and a call
+   of it stands for the value form it gives. In a type it is a term, and
+   computes there as any term does: the machine of an async function at its
+   keys, `Future(ident(T = T), (x))`, is one (section 2.5). A
    binder or a result of a type that is not known to be used once makes no
    action: `absurd` and `cast` of the prelude, which give a bare `T` and a
    `Family(to)`, stand in a type. The checker works this out, as it works

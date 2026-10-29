@@ -245,7 +245,12 @@ fn call(
     {
         let makes_a_cell =
             ctx.cx().signature().builtins().global(Known::MemoryStatic) == Some(global);
-        if !makes_a_cell && crate::checker_call::stands_alone(ctx) {
+        // In an erased position the call is a term that computes where
+        // it is read, as a type reads any call (`lang.md` 1.3): it may name
+        // a key of the function it stands in, whose value is known only at
+        // each instance. The argument of a key is computed as a key is.
+        let erased = ctx.position() == Position::Erased && ctx.erased_as() != ErasedAs::Key;
+        if !makes_a_cell && !erased && crate::checker_call::stands_alone(ctx) {
             let name = callee_name(ctx, callee).unwrap_or_default();
             let expected = expected.cloned();
             return crate::checker_call::stand(ctx, expr, &name, &mut |ctx| {

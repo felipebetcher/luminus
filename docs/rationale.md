@@ -115,6 +115,8 @@ reason is given once, in the section of its rule, and other sections cite it.
 
 **A tracked function calls no action that runs, and a token is no argument where a value has to exist.** A tracked function emits no code (1.2), so a call that runs has nowhere to run in it. A token is not in the program, so where a binder asks a value of the program there is nothing of the token to pass: it is the usage error, at the argument.
 
+**A function the checker runs is an action by its type only.** Its calls never run: each is computed, and the program holds the value form (2.15). The machine of an async function with keys is such a function, a record of lambdas over the keys that call the step and the start at those keys, which take tokens. Read by its body, the record was an action, so `Future(ident(T = T), (x))` could stand in no type, and no future of a generic async function had a type. Rejected: the record as a `0 function`, in which a lambda that calls the step is a call that runs where nothing may run; the record as a function that runs, whose calls are new values.
+
 **A closed argument holds an action as it computes.** A name held in a field runs nothing, so `pick = function (a: u64) -> Option(Step) { .Some(noisy) }` is no action and `pick(1)` is a term. That term reduces to `.Some(noisy)`, and given to a binder that holds a code address it hands `noisy` on, as the name written there would. So the argument is read where it reduces, as 3.1 reads a closed call. Rejected: reading the syntax of the argument only, which let `apply_opt(pick(1), 1)` stand in a type.
 
 ### 1.4 Universes
