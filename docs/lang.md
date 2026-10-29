@@ -7385,7 +7385,7 @@ is cut from the `Device` of the block.
 
 **`Blocking`.** `Blocking` of `effects.lus` is the right to block the
 thread: to wait on another agent, a peer, a lock holder or another thread,
-that may never act. A wait that the clock or the hardware ends, `sleep` or
+that may never act. A wait that the clock or the hardware ends, `sleep_until` or
 the read of a regular file, does not ask it. It is a token with no bytes:
 
 ```
@@ -11224,7 +11224,8 @@ the compiler's.
 | `floats.lus` | `Precision`, `width_of`, `exponent_bits`, `fraction_bits`, and `Float`, the one former of the float types, with its two definitions `f32` and `f64`; `bits_of`, with `to_bits`, `from_bits` and `bits_inj`; the fields `sign_place`, `sign_bit`, `unsigned_bits`, `exponent_field`, `fraction_field` and `exponent_top`; `Class` and `class_of`; `negate`, `abs`, `copysign` and `is_negative`; `is_nan`, `is_infinite`, `is_zero` and `is_subnormal`; `order_key`, `Ordered`, `Before`, `NotAfter` and `Same`, with `less`, `less_equal` and `equal`; `bias`, `significand`, `scale`, `truncated`, `saturated`, `round_up` and `rounded`, with `to_integer` and `from_integer` (section 2.11). `std.floats` |
 | `memory.lus` | `Ref`; `Part` and `Above`, `part_top`, `part_bottom`, `part_fraction`, `part_sum`, `part_half`, `part_of`, `PartLe`, `PartLt`; `Access`, `Shell`, `Frozen`; `read`, `move_out`, `write` and their forms at an index, `read_at`, `move_out_at`, `write_at`; `size`, `align`, `retype` with its three laws, `retype_same`, `retype_retype` and `address_retype`; `at_cell`, `at_offset`, `index`, `slice`, and the three laws of addresses, `offset_of_offset`, `cell_of_offset` and `offset_whole`, and `address_offset`, the law of their numbers; `eq_ref`, `address`, `with_address`, with `with_address_same`, `with_address_twice` and `with_address_back`, `Exposed`, `expose`, `from_exposed`; the moves of the checker, `forget`, `forget_at`, `spread`, `gather`, `split_part`, `join_part`, `split_alloc`, `join_alloc`, `cut`, `mend`, `as_cell`, `as_array`, `freeze` and `thaw`, and the five facts, `bounded`, `apart`, `apart_ranges`, `agree`, `below_frozen` and `placed` (section 4.6); `Aligned`; `Region`, `heap`, `heap_instance`, `Heap`, `Alloc`; the trait `Allocator` and its one instance `malloc` over `alloc`, `alloc_array`, `resize_array`, `free`, `free_array`, with `HeapState`, `HeapAlloc` and `HeapFits`; `size_word` and `align_word`; `move_array`, `leak`, `alloca`; `libc` with `free_libc`; `static`; `checker_heap` and `close_checker_heap`, the state of `malloc` in the checker's memory (section 2.15) |
 | `effects.lus` | `Str`, `Event`, `Host`, whose index is the trace, `puts`, `fork_host`, `join_host`, `open_heap`, `close_heap`, `Blocking`, `Exited`, `exit` (section 4.2) |
-| `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `Clock`, `now`, `elapsed`, `Woken`, `sleep`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`; `Readiness`, `wait_readable`, `wait_writable` (below) |
+| `system.lus` | the operating system over its C functions, which are not `pub`: `Error`, `number_of`, `error_of`, `last_os_error`; `Descriptor`, `Open`, `Opened`, `close_descriptor`; `Purpose`, `Creation`, `open_file`; `Came`, `Wrote`, `read_bytes`, `write_bytes`; `Kind`, `FileStatus`, `file_status`; `Instant`, `Duration`, `never`, `Clock`, `now`, `after`, `elapsed`, `sleep_until`; `Variable`, `environment_variable`; `Endpoint`, `loopback`, `socket_tcp`, `connect_tcp`, `listen_tcp`, `local_endpoint`, `Accepted`, `accept_connection`, `receive_bytes`, `send_bytes`, `set_nonblocking`, `shutdown_write`; `Readiness`, `wait_readable`, `wait_writable`; `Stopped` (below) |
+| `io.lus` | async functions over the requests of `driver.lus`: `read_exact` and `write_all`, which return their progress (below) |
 | `ord.lus` | the trait `Ord`, one instance for each integer type, `of_u8` to `of_i64`, and `max` |
 | `vec.lus` | `Vec`, with its allocator in its type, and `new`, `size`, `get`, `set`, `grow`, `push`, `clear`, `free`, `lend` |
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the token of its allocator, `A.Owned(inst, …)`, of each node, and whose constructor each function writes; and `Stack`, with its allocator and its instance in its type, and `empty`, `push`, `pop`, `drain`, `free` |
@@ -11379,7 +11380,7 @@ pub Opened = type (waits: Waits) { pub Opened(file: Descriptor, open: Open(file,
 pub Accepted = type (waits: Waits) {
     pub Accepted(file: Descriptor, open: Open(file, waits), peer: Endpoint),
 };
-pub Stopped = type { pub Failed(error: Error), pub Cancelled };
+pub Stopped = type { pub Failed(error: Error), pub Cancelled, pub TimedOut };
 pub May = function (waits: Waits) -> tracked Type {
     match waits {
         .Never { Unit }
@@ -11398,10 +11399,21 @@ pub Forever = function (milliseconds: i32) -> tracked Type {
 `open_file`, `connect_tcp` and `listen_tcp` give an `Opened(waits)`, the
 descriptor with its `Open` at the mode the call set, and
 `accept_connection` an `Accepted(waits)`, which holds the peer's
-`Endpoint` too. Every descriptor the library opens is of mode `.Blocking`:
-it sets no `O_NONBLOCK`. A read, a write, a status and a wait take the
-`Open` and give it back. A request of `driver.lus` that gives no value
-gives a `Stopped`, the error of the system or `.Cancelled` (section 4.11). A buffer is a
+`Endpoint` too. `open_file` and `connect_tcp` open at `.Blocking`.
+`listen_tcp` and `socket_tcp` take the mode, `.Blocking` or
+`.NonBlocking`: on Linux the socket is made with `SOCK_NONBLOCK`, and on
+macOS `fcntl` sets `O_NONBLOCK` after. `socket_tcp` gives a socket for a
+`.Connect` request of `driver.lus`. `set_nonblocking` takes an `Open` at any
+mode and gives it back at `.NonBlocking`; the flag belongs to the open file,
+so every descriptor that shares it is changed. The `.Accept` request gives
+an `Accepted(.NonBlocking)`, `accept4` with `SOCK_NONBLOCK` on Linux and
+`fcntl` on macOS, so the connection is the descriptor of the next request.
+`shutdown_write` ends the sending half of a socket and keeps the reading
+one: a peer that has sent all it will says so and still reads the answer.
+A read, a write, a status and a wait take the `Open` and give it back. A
+request of `driver.lus` that gives no value gives a `Stopped`: the error of
+the system, `.Cancelled` where the task was stopped, or `.TimedOut` where
+the request reached its deadline (section 4.11). A buffer is a
 `Ref(Array(u8, n))` with `size: usize` and `Eq(nat(size), n)`. `read_bytes`
 and `receive_bytes` take the whole access to a buffer that is `Filled`,
 and give it back at some content `after` with `Filled(after)`, the bytes
@@ -11411,6 +11423,27 @@ after), contents(fresh))`, and on `.Ok` a `Came(fresh)` whose `count` is
 cells of a `Filled` buffer through any part of its access, and on `.Ok`
 give a `Wrote(count)`, whose `written` is at most `count`. The two pairs
 have one shape.
+
+**Time.** A time is a `u64` of nanoseconds on a clock: `Instant` and
+`Duration` are names of `u64`, a point and a length, for the signatures
+that read them. `now(clock)` reads `.Monotonic`, which never goes back, or
+`.Calendar`, the time since 1970, which the system may set back. A
+deadline of `driver.lus` is an `Instant` of the monotonic clock. `never` is the largest `u64`, the deadline of a wait that
+has none; 584 years of nanoseconds fit below it. `after(at, wait)` is the
+`Instant` a `Duration` after another, `never` where the sum does not fit,
+and `elapsed(earlier, later)` the `Duration` between two, `.None` where
+`later` is before `earlier`. `sleep_until(until)` sleeps on the thread
+until the monotonic clock reaches `until`: the clock ends the wait, so it
+asks no `Blocking`, and a signal that wakes it early sleeps again to the
+same deadline. A deadline becomes the two fields of a `timespec` only at the
+call of the system, by a division by a constant.
+
+**`io.lus`.** `read_exact` reads until a buffer is full and `write_all`
+writes until every byte is sent, each a loop of requests under one bound.
+Each returns its progress beside its `Result`, the count done, the buffer
+and its access and the `Open`, in every outcome: a stop or a deadline in
+the middle leaves the count that went, so no byte is lost and the caller
+goes on from there.
 
 `environment_variable` gives a `Variable` whose value is `Frozen`, read as
 a literal is (section 4.6). A send to a socket whose peer is gone is
