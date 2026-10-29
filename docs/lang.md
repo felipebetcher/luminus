@@ -1819,27 +1819,48 @@ function ends, whatever it calls (section 2.8).
 definition of the top level, and nothing else is: `async` stands before the
 `function` of such a definition only (LUS0005). Its value is a `Machine` of
 `driver.lus` (section 4.11), a key: the checker makes the states of the body,
-what it waits on in each, the cell it runs in, and its step. `T` may name
-the parameters: it is read at the arguments the task started with.
+what it waits on in each, its slots, and its step. `T` may name the
+parameters: it is read at the arguments the task started with.
 
+- **Keys and arguments.** A binder of sort `Type` and a `const` binder are
+  parameters of the machine, and the other binders are its `Args`. An async
+  function with keys is a function from its keys to a machine, as `Vec` is a
+  function from `T` to a type, and the checker makes one machine for each
+  instance, as it compiles a generic function once for each (section 5). A
+  call writes the keys with the arguments, by name: `ident(T = u64, x =
+  5)`. A machine is a key like any other, so `retry(F = fetch, ...)` takes
+  the async function it runs.
 - **A call.** `name(args)` runs nothing. It evaluates the arguments, finds
   the tokens as any call does, and gives a `Future(name, args)`, which holds
-  the arguments and a `Pending(name)`. `Pending` is a token with no bytes, so
-  a future left on the floor is LUS4001: `.await` it or give it to a driver.
-  Taken apart, `.Pending = p;` ends it.
-- **`e.await`.** On a request, `e` of type `Request(Later)` of `driver.lus`,
-  it is the reply, of type `Reply(e)`: the body stops there until the driver
-  answers. A request a call builds is read through the equation the call
-  gives with it, `(want, same: Eq(want, ...))`, so the reply names what was
-  asked (section 2.6). On a future, `e` is a call of an async function
-  written there, `child(args).await`, and it is the child's result: the
-  child runs in a slot of this task's cell, and this task waits on what the
-  child waits on.
+  the arguments and nothing else. `Future` is a `1 type`, so a future left
+  on the floor is LUS4001: `.await` it or spawn it. Taken apart, `.Future(args
+  = a) = fut;` ends it and gives the arguments back. Two futures built in a
+  row run nothing until each is awaited or spawned.
+- **`e.await`.** `e` is a request or a future. On a request, `e` of type
+  `Request` of `driver.lus`, it is the reply, of type `Reply(e)`: the body
+  stops there until the driver answers. A request a call builds is read
+  through the equation the call gives with it, `(want, same: Eq(want,
+  ...))`, so the reply names what was asked (section 2.6). On a future, `e`
+  is any expression of a type `Future(F, args)` whose `F` is known at the
+  instance: a call written there, `child(args).await`, a parameter, a local.
+  It is the child's result, and the future ends there: the child runs in the
+  slot of `F` in this task's frame, and this task waits on what the child
+  waits on.
 - **Where it stands.** An `await` stands in the body of an async function,
-  as the value of a statement, at the end of a block, or in a branch of a
-  `match` or the body of a `loop` that is one. In a lambda, in the start
-  value of a loop's state, inside an expression, or outside an async body,
-  it is LUS2043: no state of the machine stands there.
+  where its value is bound at once, with nothing evaluated before it in the
+  same expression:
+  1. the value of a binding or of a statement, `x = e.await;` and `e.await;`;
+  2. the end of a block, a body that is only `e.await` included;
+  3. the scrutinee of a `match`, `match e.await { ... }`;
+  4. the base of a chain of projections, `e.await.field` and `e.await.a.b`;
+  5. a branch of a `match`, or the body of a `loop`, that stands in one of
+     these.
+
+  Elsewhere it is LUS2043, and the error says which: outside an async body,
+  inside an expression, where the fix is to bind it first, `x =
+  g().await; f(a(), x)`, in a lambda, or in the start value of a loop's
+  state. No state of the machine stands there, and a value evaluated before
+  the `await` would be kept with no name.
 - **What a stop keeps.** The state after an `await` keeps what the code
   after it reads by name, the tokens nothing used yet, and what the request
   names. It keeps, erased, every fact the checker holds of what it keeps:
@@ -1853,21 +1874,24 @@ the parameters: it is read at the arguments the task started with.
   another awaits a request.
 - **The trace.** An async body names `done` and `host` as any body with
   effects does: its `Host` is at the trace `done` where the body starts, and
-  each effect adds to it (section 4.2). The step a driver calls takes `done`
-  and `host: Host(done)` and gives `Host(append(_, done))` at each stop, and
-  what it did is found as at any exit. So a step's trace is what that step
-  did, from the stop it resumes to the next one.
-- **Recursion.** An async function does not await itself: its cell would
-  hold a slot of its own cell, which has no size, and the checker never
-  boxes a cell to make room. `self(args).await` in its body is LUS2043.
-  Nor does it await itself through others: a cycle needs a forward
-  declaration, and an async function has none (LUS0005), so a body names
-  only the async functions above it (section 2.2).
-- **What a stop cannot keep.** A value of the driver's `Later` in the
-  program: its layout is the driver's, so a state holds one only erased,
-  behind the driver's `hold` (section 4.11). A token in a field of a record:
-  take the record apart before the `await`. A type that names what the
-  driver gives. Each is LUS2044.
+  each effect adds to it (section 4.2). A task has a `Host` of its own,
+  which the driver forks from the spawner's (section 4.11), so a step's
+  `done` is everything the task did before that step, on every driver. The
+  step gives `Host(append(_, done))` at each stop. After a stop the code
+  holds the `Host` at the trace the driver gives, which no state names. A
+  child that is awaited runs on its parent's `Host`, as a call does.
+- **Recursion.** An async function does not await itself: its frame would
+  hold the slot of its own frame, which has no size, and the checker never
+  boxes a frame to make room. `self(args).await` in its body is LUS2043, and
+  the error points to a loop over a stack of the work left, which the
+  program holds. Nor does it await itself through others: a cycle needs a
+  forward declaration, and an async function has none (LUS0005), so a body
+  names only the async functions above it (section 2.2).
+- **What a stop cannot keep.** A token in a field of a record: take the
+  record apart before the `await`, `.Conn(socket = s, access = a) = conn;`.
+  What the driver gives a step, or a type that names it: the `Host`, the
+  `Mask`, the thread. Each is LUS2044, and the error names the value, the
+  field, and the line of the `await`, once for each cause.
 - **A loop.** A `loop` whose body holds an `await` is a loop of the step
   where the code enters it. Where a stop inside it resumes, the step writes
   it again before anything else, with the resumed turn as its first turn:
@@ -1876,7 +1900,8 @@ the parameters: it is read at the arguments the task started with.
   2.14). A state named as what the driver gives, `host`, starts from what
   the driver gave the step, and a state the type of that one names, the
   `ran` of `host: Host(append(ran, done))`, starts from its first value,
-  `.Nil`: the trace of the turn resumed is what this step did.
+  `.Nil`: what the turns before the stop did is in the trace the step
+  starts at.
 
 ### 2.6 `match`
 
@@ -11407,8 +11432,8 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS2040 | a write to a top-level definition | The name: "`limit` is a top-level definition, and nothing writes it: bind a local, `limit_now = limit;`" (section 2.7). |
 | LUS2041 | a mention of `main` | Where `main` is named: a call of it, `self` inside it, or its name as a value or in a type. Nothing names `main` but its definition (section 4.2). |
 | LUS2042 | a `match` on an `Exited` | The scrutinee: "an `Exited` is never taken apart: give it back, in the result of the function, up to `main`" (section 4.2). |
-| LUS2043 | an `await` where no async body stops | Where the `await` stands: "an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one" (section 2.5). |
-| LUS2044 | what lives across an `await` cannot be kept | What it is and why: a value of the driver's `Later`, a token in a field of a record, a type that names what the driver gives (section 2.5). |
+| LUS2043 | an `await` where no async body stops | One text for each cause, with the line of the `await` and the fix as code: outside an async function, "only an async function has a state to stop in"; inside an expression, "what is evaluated before it would be kept with no name: bind it first, `x = g().await; f(a(), x)`"; in a lambda, "a lambda has no state of its own: await before it and pass the value in"; in the start value of a loop's state, "bind it before the loop"; an async function that awaits itself, through the functions that close the cycle, "its frame would hold a slot of its own frame: write the recursion as a loop over a stack of the work left" (section 2.5). The parts of the machine are then not checked, and no error follows from them. |
+| LUS2044 | what lives across an `await` cannot be kept | One text for each cause, naming the value, the field and the line of the `await`, once: a token in a field of a record, "take the record apart before the `await`", with the pattern that does; what the driver gives a step or a type that names it, the `Host`, the `Mask`, the thread, "the driver gives it again at each step: do not name it after the `await`" (section 2.5). |
 | LUS3001 | an arithmetic hole fails | The goal in normal form, the hypotheses that were read, by name, or by origin when they have none ("the proof of `i < n` bound by `_` at line N", the equation of a branch), and the counterexample: a number for each atom. A goal that is a function type to a proposition is decided under its parameters, and is shown as it was asked, with no parameter among the hypotheses: `NotZero(b)`, not the `Empty` left under them. A goal that 3.1 does not read as arithmetic: the goal and why. A `Lex` that goes down by neither case: the counterexample of each (section 2.8). A list given as the content of an array: its length and the length the array owes. |
 | LUS3002 | an equality hole fails | The two normal forms, the first place where they differ, and the hypotheses that were read, by name or by origin. When the place is an argument that something depends on (section 3.2), the message says so. For a request that fixes the content of an access: the content that is asked and the content of the access found, or the field of a record asked whole whose cell holds another value (section 4.6). A `Not` of an equality that congruence closure proves no difference of: the note that a lemma proves it. |
 | LUS3003 | `NoSize` fails | The field that has a size, the two constructors whose results unify or may unify, or that the layout of the type is not known where the hole stands. |
@@ -11416,7 +11441,7 @@ that is retired keeps its row, marked retired, with what it was.
 | LUS3005 | `Valid` or `Kept` fails | The type, and the byte that no rule reads: a byte that is `.Uninit` at an integer, a byte not known to be a number at an integer, a number at a `Ref`, a tag of no constructor, or the field that keeps the type from being whole (section 3.5). Of `Kept`, the byte that is not the value's: a piece at an integer, and below part 1 a full byte at padding. Where the length is what fails, what LUS3001 shows of `Eq(length(bytes), size(T))`. Where the bound of an address is, the address and the type it is read at. Where a field of the proof is not proved, its type. |
 | LUS3006 | the depth of a type is not below a level | The type, the level, and the `Mask` that the type reaches, with the field it stands in, and what LUS3001 shows of the `Lt(bound, level)` that failed. Where a part of the type is not computed, a type variable or an application of a variable, that part: the fact `Lt(depth(P), level)` of it in scope decides it. A level of `0` is above no depth (section 3.6). |
 | LUS3007 | `Objective` fails | The type, the token or the fact in it that is not objective, and the field it stands in: "the content holds an `Access`: put it under `At`". Where a part of the type is not decided, a type variable or an application of a variable, that part, and the fact `Objective(P)` or, for a capture, `Capturable(P)` that would decide it (section 3.8). |
-| LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Stake` was neither cancelled nor made permanent, an `Exited` was not given back (section 4.2). `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
+| LUS4001 | usage of `name` does not match its type | The path (`vector.buf`), the class of its type, the count that was found, and the branch or exit where it differs, with its line. A token left at a `}` with nowhere to go: an `Alloc` is a leak, a `Thread` was not joined, a `Future` was never awaited or spawned, "calling an async function runs nothing: `x = fut.await;` or `driver.spawn(fut, ...)`", a `Task` was not joined, a `Group` was not closed, a `Stake` was neither cancelled nor made permanent, an `Exited` was not given back (section 4.2). `[e; n]` with `e` of class `1`: `e` is used `n` times. A token given where a value has to exist (rule 6 of 1.3). |
 | LUS4002 | an erased definition is used at runtime | The definition, and the first thing in it that only works erased. An erased or a tracked function used as a value in a position that runs: it has no address. `x = .Uninit;`: a value of an erased type in a position that runs. |
 | LUS4003 | a runtime match on an erased value | The value, its type and the class it is held at, and the constructors that fit its type. In a function that runs, a value that is erased or held `tracked` is taken apart only where at most one constructor fits (rule 5 of 1.3). |
 | LUS4004 | a lambda or a local function captures a runtime variable | The variable, held at `*`, `1` or `tracked`, and where the lambda mentions it. What a lambda needs of the program goes in as explicit state (section 4.5). It is for a lambda that runs: a lambda where an erased value is expected only mentions the variables of the enclosing scope (section 2.5). |
