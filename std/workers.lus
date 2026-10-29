@@ -38,7 +38,8 @@ open = function (inst: Name, thread: ThreadId, root: Mask(thread, .Top), may: Bl
     (made = .Some(value = .Idle))
 };
 
-close = function (inst: Name, thread: ThreadId, rt: Idle, heap: Heap) -> (heap) {
+close = function (inst: Name, thread: ThreadId, rt: Idle, heap: Heap, done: List(Event), host: Host(done))
+    -> (heap, host: Host(append(_, done))) {
     .Idle = rt;
 };
 
