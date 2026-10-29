@@ -1943,7 +1943,12 @@ T, token: P)`.
   the driver gave the step, and a state the type of that one names, the
   `ran` of `host: Host(append(ran, done))`, starts from its first value,
   `.Nil`: what the turns before the stop did is in the trace the step
-  starts at.
+  starts at. So a loop state that is the `Host`, or that names what the
+  driver gives, restarts where the body resumes, since the driver gives it
+  again, and a loop that awaits starts where its body starts: after an
+  `await` the `Host` is at a trace no name reaches, so a loop written there
+  cannot carry one as a state. A task that wants its whole trace has it in
+  its own `Host`, which a join gives as `did` (section 4.11).
 
 ### 2.6 `match`
 
