@@ -1,0 +1,6 @@
+hole compiler/tests/holes/ok/a_hole_in_a_lambda_holds_a_fact_whose_type_names_a_capturable_value/main.lus:15:31
+  goal NoMask(S)
+  hypothesis plain: NoMask(S)
+  hypothesis gives: NoMask(T(first))
+  hypothesis capturable: Capturable(S)
+  decided

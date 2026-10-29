@@ -1,0 +1,9 @@
+error[LUS4028]: a lambda captures a fact that is not objective: nothing says that `S`, in the type of `first`, is objective: the lambda takes `first` as a binder, or a fact `Objective` of that type is in scope
+ --> compiler/tests/check/fail/a_hole_in_a_lambda_holds_a_fact_whose_type_names_a_value_of_a_type_variable/main.lus:9:12
+  |
+9 |     use_it(function (state) { _ }, S = S)   //~ ERROR LUS4028
+  |            ^^^^^^^^^^^^^^^^^^^^^^
+  = variable: first
+  = objective: not decided
+  = part: S
+1 error

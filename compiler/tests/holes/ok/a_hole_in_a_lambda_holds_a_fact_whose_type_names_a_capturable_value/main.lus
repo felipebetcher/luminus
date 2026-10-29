@@ -1,0 +1,16 @@
+// The hole in the lambda holds `gives`, so the lambda captures `first`,
+// which the type of `gives` names (lang.md 3.1); `Capturable(S)` says a
+// value of `S` may be captured (lang.md 2.5).
+
+use_it = function (S: Type, all: function (state: 0 S) -> NoMask(S)) -> Unit { .Unit };
+
+probe = function (
+    S: Type,
+    T: function (state: 0 S) -> Type,
+    first: 0 S,
+    plain: NoMask(S),
+    gives: NoMask(T(first)),
+    capturable: Capturable(S),
+) -> Unit {
+    use_it(function (state) { _ }, S = S)
+};
