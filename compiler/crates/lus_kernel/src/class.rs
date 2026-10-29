@@ -449,9 +449,11 @@ pub fn field_held<S: Terms>(
 
 /// True when a binder or a result declared of class `class` makes what takes
 /// or gives it act as a token does (`lang.md` 1.2, rule 6 of 1.3): its type
-/// is known to be used once, whether its class is known or not.
+/// is known to be used once, whether its class is known or not, or it counts
+/// as `tracked`, as `P` with `P: tracked Type` does: what it holds is counted
+/// as a token at every instance.
 pub fn acts(class: Class4) -> bool {
-    class.known_once()
+    class.known_once() || class == Class4::Absent
 }
 
 /// Checks what is written at the head of a binder's type against the type

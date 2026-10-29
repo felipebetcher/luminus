@@ -377,6 +377,12 @@ position that runs or is tracked is reported at the mention (LUS4002).
      it holds a token at every `T`. Such a type counts as `1`. No instance
      of it is of class `*`, so the mark `1` on it says nothing (section
      1.2).
+   - A type that counts as `tracked`, `P` with `P: tracked Type` or a field
+     `O.Right` whose sort is `tracked Type`, is read as one known to be used
+     once wherever a binder or a result makes an action or a kind of
+     function (rule 6, section 1.2): what it holds is counted as a token at
+     every instance. So `pass: function (right: Right) -> (right)` takes a
+     value used once, and a call through it is an action.
    - The classes of `Ref(T)` and `Array(T, n)` are in section 2.10, and
      those of the tokens of the library in sections 4.2 and 4.6.
 
