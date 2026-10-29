@@ -9726,15 +9726,33 @@ says what the compiler puts after it.
   awaits, one `Slot` for each `.await` on a future, and `Kids(Later, args,
   at, state)`, the tokens it holds of them in each state;
 - `Asks(Later, args, state)`, what it waits on in each state;
-- `start(Later, args)`, its first state;
+- `start(Later, args)`, its first state, an erased function: its call is a
+  term, which the type of the cell names;
+- `begin(args)`, the same state built where the task starts, with the
+  equation that it is `start`'s;
 - `step`, a function of the type `StepOf` over the driver's `Block` and
-  `Later`, and `hold`.
+  `Later`, `hold`, the arguments, the fact `Objective(Args)`, and the first
+  state.
+
+Every family over the state or the arguments, `State`, `Output`, `Cell`,
+`Children`, `Kids`, `Asks` and the `T` and `Kids` of `StepOf`, takes them
+erased: it reads them only in types. The step's families capture the
+arguments, so it takes `Objective(Args)`, which whoever steps it decides,
+where the machine is known (section 2.5).
 
 `Later` ranges over `function (kept: 0 Leaf) -> 1 Type`, in a `Machine` and
 in a `Driver`: what a driver keeps of a request is in the program, never a
 fact. A `Machine` holds types,
 so it is a key or nothing (section 2.15): a program generic in the machine
 takes `F: const Machine`, and `driver.step_machine` steps one in a slot.
+
+**The state of a task.** A task's state is a value its cell owns, and may
+hold what is used once: a token among the arguments, or a value of class
+`1` kept across an `await`. The step moves the state out of the cell where
+it starts, `move_out`, and writes the next state back at each stop, so the
+cell is `.Uninit` while the step runs and at the end. A stop that keeps a
+token or a value used once binds the state once: the write takes what it
+holds, and the state after names the same value.
 
 **`hold`.** A step generic in `Later` cannot capture a value of it (section
 3.8). The driver gives it `hold`, a field of its record, a function that keeps a value of its

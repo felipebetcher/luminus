@@ -724,6 +724,18 @@ impl<'a> Gen<'a> {
         self.expr(Expr::Tuple(args))
     }
 
+    /// A tuple of erased entries, as what a state holds: by position where
+    /// there are two or more, since such a tuple takes no entry by name,
+    /// and by name where there is one, which a bare value would not make a
+    /// tuple (`lang.md` 2.13). The entries are in the order of the type.
+    fn held_tuple(&mut self, args: &[Arg]) -> ExprId {
+        if args.len() < 2 {
+            return self.tuple(args);
+        }
+        let list: Vec<Arg> = args.iter().map(|arg| Arg { name: None, ..*arg }).collect();
+        self.tuple(&list)
+    }
+
     fn block(&mut self, stmts: &[StmtId], tail: Option<ExprId>) -> ExprId {
         let stmts = self.out.add_stmt_list(stmts);
         self.expr(Expr::Block { stmts, tail })
@@ -1920,18 +1932,22 @@ struct Resumed<'r> {
     next: usize,
 }
 
-/// The fields of a state that are implicit in its constructor: what it
-/// keeps erased, and the equations of its definitions.
+/// The fields of a state that its constructor does not take by a bare name:
+/// the tokens it keeps, what it keeps erased, and the equations of its
+/// definitions (`lang.md` 2.3).
 fn erased_fields(stop: &Stop) -> BTreeSet<Symbol> {
     let mut out: BTreeSet<Symbol> = stop
         .fields
         .iter()
-        .filter(|field| !matches!(field.how, How::Kept(_)))
+        .filter(|field| !matches!(field.how, How::Kept(Held::Once | Held::Many)))
         .map(|field| field.field)
         .collect();
     out.extend(stop.eqs.iter().map(|eq| eq.field));
     out
 }
+
+/// The state a stop writes, bound once where it holds what is used once.
+const WRITTEN: &str = "written#";
 
 /// The state of a loop written where a stop resumes that says its first
 /// turn is the resumed one.
@@ -2384,10 +2400,13 @@ impl Lowering<'_, '_, '_, '_> {
         if params.is_empty() {
             return self.tree.ctor("Args");
         }
+        // A token or an erased parameter is given `name = name` (`lang.md`
+        // 2.3).
         let fields: Vec<Arg> = params
             .iter()
-            .map(|binder| Arg {
-                name: None,
+            .enumerate()
+            .map(|(index, binder)| Arg {
+                name: (!self.param_runs(index)).then_some(binder.name),
                 value: self.tree.name_of(binder.name.sym),
             })
             .collect();
@@ -2399,11 +2418,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// The branch of the start: the parameters bound, the wake checked, and
     /// the body to its first `await` on each path.
     fn start_branch(&mut self, body: ExprId, params: &[Symbol]) -> Elab<(PatId, ExprId)> {
-        let fields: Vec<(Symbol, PatId)> = params
-            .iter()
-            .map(|sym| (*sym, self.tree.pat_name(*sym)))
-            .collect();
-        let pat = self.tree.pat_ctor("Start", &fields);
+        let pat = self.start_pattern(params);
         let mut out = Vec::new();
         self.opened(&mut out);
         // `.Start = got# else { .Replied(same = same#) { match same# { } } };`
@@ -3060,6 +3075,24 @@ impl Lowering<'_, '_, '_, '_> {
         let state = self.state_value(at, stop, held)?;
         let at_cell = self.tree.name("at#");
         let target = self.tree.field(at_cell, "state");
+        // A state that keeps a token or a value used once is bound once: the
+        // write takes what it holds, and the state after names the same
+        // value, not one made again of what is gone.
+        let linear = stop
+            .fields
+            .iter()
+            .any(|field| matches!(field.how, How::Kept(Held::Once | Held::Token)));
+        if linear {
+            let ty = match self.names {
+                Some(names) => Some(self.state_of_later(&names)),
+                None => None,
+            };
+            let pat = self.tree.pat_named(WRITTEN);
+            out.push(self.tree.let_stmt(pat, ty, state, None));
+            let value = self.tree.name(WRITTEN);
+            out.push(self.tree.write(target, value));
+            return Ok(self.tree.name(WRITTEN));
+        }
         out.push(self.tree.write(target, state));
         self.state_value(at, stop, held)
     }
@@ -3153,7 +3186,7 @@ impl Lowering<'_, '_, '_, '_> {
         let held_value = if entries.is_empty() {
             self.tree.ctor("Unit")
         } else {
-            self.tree.tuple(&entries)
+            self.tree.held_tuple(&entries)
         };
         let args = [
             self.tree.arg(Some("frame"), frame),
@@ -5027,16 +5060,16 @@ impl Lowering<'_, '_, '_, '_> {
         let later = later_type(self.tree);
         let args_ty = self.tree.name_of(names.args);
         let frame_ty = self.frame_at(names);
+        // The arguments and the frame are only read in types here
+        // (`lang.md` 4.11).
+        let args_ty = self.tree.marked(Mark::Zero, args_ty);
+        let frame_ty = self.tree.marked(Mark::Zero, frame_ty);
         let binders = [
             self.tree.binder(LATER, later),
             self.tree.binder("args#", args_ty),
             self.tree.binder("frame", frame_ty),
         ];
-        let start_fields: Vec<(Symbol, PatId)> = params
-            .iter()
-            .map(|sym| (*sym, self.tree.pat_name(*sym)))
-            .collect();
-        let start = self.tree.pat_ctor("Start", &start_fields);
+        let start = self.start_pattern(params);
         let mut eqs = Vec::new();
         for (index, param) in params.iter().enumerate() {
             let ty = self.eq_to_args(*param, *param);
@@ -5179,7 +5212,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// `name#Output`: the type of the result at the arguments, each
     /// parameter it names read off them.
     fn output_def(&mut self, names: &PartNames, result: ExprId) -> Elab<ExprId> {
-        let args = self.args_binder(names, false);
+        let args = self.args_binder(names, true);
         let sort = self.tree.expr(Expr::Type);
         let mut stmts = Vec::new();
         for param in self.params.clone() {
@@ -5203,7 +5236,7 @@ impl Lowering<'_, '_, '_, '_> {
         stops: &[(usize, Stop)],
     ) -> Elab<ExprId> {
         let later = later_type(self.tree);
-        let args = self.args_binder(names, false);
+        let args = self.args_binder(names, true);
         let state = self.state_of_later(names);
         // The state is only read in types here (`lang.md` 4.11).
         let state = self.tree.marked(Mark::Zero, state);
@@ -5226,11 +5259,7 @@ impl Lowering<'_, '_, '_, '_> {
             .pat_ctor("State", &[(frame_sym, frame_pat), (held_sym, held_pat)]);
         let state_name = self.tree.name("state");
         let open = self.tree.let_stmt(whole, None, state_name, None);
-        let start_fields: Vec<(Symbol, PatId)> = params
-            .iter()
-            .map(|sym| (*sym, self.tree.pat_name(*sym)))
-            .collect();
-        let start = self.tree.pat_ctor("Start", &start_fields);
+        let start = self.start_pattern(params);
         let none = self.tree.ctor("None");
         let mut branches = vec![(start, self.tree.block(&[], Some(none)))];
         let held_sym = self.tree.sym("held#");
@@ -5345,15 +5374,30 @@ impl Lowering<'_, '_, '_, '_> {
         self.tree.function(&binders, Some(result), Some(body))
     }
 
-    /// The first state, read off `args#`: `.State(frame = .Start(p = args#.p,
-    /// ...), held = (f#k = .Refl, ...))`.
+    /// The first state, read off `args#`: `.State(frame = .Start(p =
+    /// args#.p, ...), held = (f#k = .Refl, ...))`, a token or an erased
+    /// parameter taken apart first, `(t = t) = args#;`, and the frame bound
+    /// before what is held is read off it.
     fn start_value(&mut self) -> ExprId {
+        let params = self.params.clone();
         let mut fields = Vec::new();
         let mut eqs = Vec::new();
-        for (index, param) in self.params.clone().into_iter().enumerate() {
-            let base = self.tree.name("args#");
-            let field = Ident::new(param, self.tree.span);
-            let value = self.tree.expr(Expr::Path { base, field });
+        let mut parts = Vec::with_capacity(params.len());
+        for (index, param) in params.iter().enumerate() {
+            let field = Ident::new(*param, self.tree.span);
+            // A field in the program is read off the arguments by its path; a
+            // token or an erased one is taken apart by the pattern below, so
+            // that no path moves it out of them (`lang.md` 2.3, 2.6).
+            let value = match self.param_runs(index) {
+                true => {
+                    let base = self.tree.name("args#");
+                    self.tree.expr(Expr::Path { base, field })
+                }
+                false => {
+                    parts.push((*param, self.tree.pat_name(*param)));
+                    self.tree.name_of(*param)
+                }
+            };
             fields.push(Arg {
                 name: Some(field),
                 value,
@@ -5374,14 +5418,77 @@ impl Lowering<'_, '_, '_, '_> {
         let held = if eqs.is_empty() {
             self.tree.ctor("Unit")
         } else {
-            self.tree.tuple(&eqs)
+            self.tree.held_tuple(&eqs)
         };
+        if parts.is_empty() {
+            let args = [
+                self.tree.arg(Some("frame"), frame),
+                self.tree.arg(Some("held"), held),
+            ];
+            let state = self.tree.ctor("State");
+            return self.tree.call(state, &args);
+        }
+        // `frame#: name#Frame = .Start(...);`: what is held is read off the
+        // frame, which is known before it is.
+        let frame_ty = match self.names {
+            Some(names) => Some(self.tree.name_of(names.frame)),
+            None => None,
+        };
+        let frame_pat = self.tree.pat_named("frame#");
+        let bound = self.tree.let_stmt(frame_pat, frame_ty, frame, None);
+        let frame = self.tree.name("frame#");
         let args = [
             self.tree.arg(Some("frame"), frame),
             self.tree.arg(Some("held"), held),
         ];
         let state = self.tree.ctor("State");
-        self.tree.call(state, &args)
+        let value = self.tree.call(state, &args);
+        // `(p, ...) = args#;`: the arguments are taken apart by a pattern, so
+        // a token among them is the field of a variable, which a path to it
+        // would not move out of the arguments (`lang.md` 2.6, 4.6).
+        let list: Vec<FieldPat> = parts
+            .iter()
+            .map(|(param, pat)| FieldPat {
+                is_pub: false,
+                name: Some(Ident::new(*param, self.tree.span)),
+                pat: *pat,
+            })
+            .collect();
+        let list = self.tree.out.add_field_pats(&list);
+        let pat = self.tree.out.add_pat(Pat::Tuple(list), self.tree.span);
+        let whole = self.tree.name("args#");
+        let open = self.tree.let_stmt(pat, None, whole, None);
+        self.tree.block(&[open, bound], Some(value))
+    }
+
+    /// `.Start(p, ...)`, each parameter bound by its name: the bare name
+    /// where it is held in the program, `name = name` where it is a token or
+    /// erased (`lang.md` 2.6).
+    fn start_pattern(&mut self, params: &[Symbol]) -> PatId {
+        let fields: Vec<(Symbol, PatId)> = params
+            .iter()
+            .map(|sym| (*sym, self.tree.pat_name(*sym)))
+            .collect();
+        let labelled: BTreeSet<Symbol> = params
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| !self.param_runs(*index))
+            .map(|(_, sym)| *sym)
+            .collect();
+        self.tree.pat_ctor_with("Start", &fields, &labelled)
+    }
+
+    /// Whether the parameter numbered `index` is held in the program, as
+    /// the plain function saw it at any `await`: a token or an erased one is
+    /// not.
+    fn param_runs(&self, index: usize) -> bool {
+        let Some(level) = self.param_levels.get(index) else {
+            return true;
+        };
+        self.seen
+            .values()
+            .find_map(|seen| seen.locals.get(level))
+            .is_none_or(|local| matches!(local.held, Held::Once | Held::Many))
     }
 
     /// `name#step`: given the driver's `Block` and `Later`, its `hold`, the
@@ -5574,9 +5681,11 @@ impl Lowering<'_, '_, '_, '_> {
     fn children_def(&mut self, names: &PartNames, stops: &[(usize, Stop)]) -> Elab<ExprId> {
         let later = later_type(self.tree);
         let args_ty = self.tree.name_of(names.args);
+        // Only read in types (`lang.md` 4.11).
+        let args_erased = self.tree.marked(Mark::Zero, args_ty);
         let params = [
             self.tree.binder(LATER, later),
-            self.tree.binder("args#", args_ty),
+            self.tree.binder("args#", args_erased),
         ];
         let mut fields = Vec::new();
         for (at, stop) in stops {
@@ -5624,11 +5733,14 @@ impl Lowering<'_, '_, '_, '_> {
             self.tree.call(reference, &[arg])
         };
         let state = self.state_of_later(names);
+        // Only read in types (`lang.md` 4.11).
+        let args_erased = self.tree.marked(Mark::Zero, args_ty);
+        let state_erased = self.tree.marked(Mark::Zero, state);
         let binders = [
             self.tree.binder(LATER, later),
-            self.tree.binder("args#", args_ty),
+            self.tree.binder("args#", args_erased),
             self.tree.binder("at", children),
-            self.tree.binder("state", state),
+            self.tree.binder("state", state_erased),
         ];
         let sort = self.tree.expr(Expr::Type);
         let result = self.tree.marked(Mark::Tracked, sort);
@@ -5646,11 +5758,7 @@ impl Lowering<'_, '_, '_, '_> {
             .filter(|(_, stop)| stop.child.is_some())
             .map(|(at, _)| *at)
             .collect();
-        let start_fields: Vec<(Symbol, PatId)> = params
-            .iter()
-            .map(|sym| (*sym, self.tree.pat_name(*sym)))
-            .collect();
-        let start = self.tree.pat_ctor("Start", &start_fields);
+        let start = self.start_pattern(params);
         let empty = self.empty_kids();
         let mut branches = vec![(start, empty)];
         for at in 0..self.numbers.len() {
