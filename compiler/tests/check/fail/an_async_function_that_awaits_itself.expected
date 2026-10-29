@@ -1,16 +1,18 @@
-error[LUS2043]: an `await` where no async body stops: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
+error[LUS2043]: an `await` where no async body stops: `again` awaits itself: its frame would hold a slot for its own frame, which has no size
  --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:9:5
   |
 9 |     self(n = 0).await   //~ ERROR LUS2043
   |     ^^^^^^^^^^^^^^^^^
-  = reason: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
+  = why: the frame of an async function holds a slot for each callee it awaits, and the checker never boxes a frame to make room
+  = fix: write the recursion as a loop over an explicit stack of the work left: `loop (stack: Vec(Work) = ..., ...) { ... }`
 
-error[LUS2043]: an `await` where no async body stops: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
+error[LUS2043]: an `await` where no async body stops: `again_bound` awaits itself: its frame would hold a slot for its own frame, which has no size
   --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:14:9
    |
 14 |     x = self(n = 0).await;   //~ ERROR LUS2043
    |         ^^^^^^^^^^^^^^^^^
-   = reason: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
+   = why: the frame of an async function holds a slot for each callee it awaits, and the checker never boxes a frame to make room
+   = fix: write the recursion as a loop over an explicit stack of the work left: `loop (stack: Vec(Work) = ..., ...) { ... }`
 
 error[LUS0005]: a statement that is not allowed here: an async function stands as the value of a definition of the top level
   --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:18:7
@@ -18,69 +20,19 @@ error[LUS0005]: a statement that is not allowed here: an async function stands a
 18 | ping: async function (n: u64) -> u64;   //~ ERROR LUS0005
    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
-error[LUS2043]: an `await` where no async body stops: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
+error[LUS2043]: an `await` where no async body stops: `pong` awaits itself, through `ping`: its frame would hold a slot for its own frame, which has no size
   --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:21:5
    |
 21 |     ping(n = n).await   //~ ERROR LUS2043
    |     ^^^^^^^^^^^^^^^^^
-   = reason: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
+   = why: the frame of an async function holds a slot for each callee it awaits, and the checker never boxes a frame to make room
+   = fix: write the recursion as a loop over an explicit stack of the work left: `loop (stack: Vec(Work) = ..., ...) { ... }`
 
-error[LUS2043]: an `await` where no async body stops: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
+error[LUS2043]: an `await` where no async body stops: `ping` awaits itself, through `pong`: its frame would hold a slot for its own frame, which has no size
   --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:25:5
    |
 25 |     pong(n = n).await   //~ ERROR LUS2043
    |     ^^^^^^^^^^^^^^^^^
-   = reason: an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell
-not checked: case.main.again#Args (mentions again#plain)
-not checked: case.main.again#Frame (mentions again#plain)
-not checked: case.main.again#Held (mentions again#plain)
-not checked: case.main.again#State (mentions again#plain)
-not checked: case.main.again#Output (mentions again#plain)
-not checked: case.main.again#Children (mentions again#plain)
-not checked: case.main.again#Kids (mentions again#plain)
-not checked: case.main.again#Asks (mentions again#plain)
-not checked: case.main.again#start (mentions again#plain)
-not checked: case.main.again#begin (mentions again#plain)
-not checked: case.main.again#step (mentions again#plain)
-not checked: case.main.again (mentions again#plain)
-not checked: case.main.again#future (mentions again#plain)
-not checked: case.main.again_bound#Args (mentions again_bound#plain)
-not checked: case.main.again_bound#Frame (mentions again_bound#plain)
-not checked: case.main.again_bound#Held (mentions again_bound#plain)
-not checked: case.main.again_bound#State (mentions again_bound#plain)
-not checked: case.main.again_bound#Output (mentions again_bound#plain)
-not checked: case.main.again_bound#Children (mentions again_bound#plain)
-not checked: case.main.again_bound#Kids (mentions again_bound#plain)
-not checked: case.main.again_bound#Asks (mentions again_bound#plain)
-not checked: case.main.again_bound#start (mentions again_bound#plain)
-not checked: case.main.again_bound#begin (mentions again_bound#plain)
-not checked: case.main.again_bound#step (mentions again_bound#plain)
-not checked: case.main.again_bound (mentions again_bound#plain)
-not checked: case.main.again_bound#future (mentions again_bound#plain)
-not checked: case.main.pong#Args (mentions pong#plain)
-not checked: case.main.pong#Frame (mentions pong#plain)
-not checked: case.main.pong#Held (mentions pong#plain)
-not checked: case.main.pong#State (mentions pong#plain)
-not checked: case.main.pong#Output (mentions pong#plain)
-not checked: case.main.pong#Children (mentions pong#plain)
-not checked: case.main.pong#Kids (mentions pong#plain)
-not checked: case.main.pong#Asks (mentions pong#plain)
-not checked: case.main.pong#start (mentions pong#plain)
-not checked: case.main.pong#begin (mentions pong#plain)
-not checked: case.main.pong#step (mentions pong#plain)
-not checked: case.main.pong (mentions pong#plain)
-not checked: case.main.pong#future (mentions pong#plain)
-not checked: case.main.ping#Args (mentions ping#plain)
-not checked: case.main.ping#Frame (mentions ping#plain)
-not checked: case.main.ping#Held (mentions ping#plain)
-not checked: case.main.ping#State (mentions ping#plain)
-not checked: case.main.ping#Output (mentions ping#plain)
-not checked: case.main.ping#Children (mentions ping#plain)
-not checked: case.main.ping#Kids (mentions ping#plain)
-not checked: case.main.ping#Asks (mentions ping#plain)
-not checked: case.main.ping#start (mentions ping#plain)
-not checked: case.main.ping#begin (mentions ping#plain)
-not checked: case.main.ping#step (mentions ping#plain)
-not checked: case.main.ping (mentions ping#plain)
-not checked: case.main.ping#future (mentions ping#plain)
+   = why: the frame of an async function holds a slot for each callee it awaits, and the checker never boxes a frame to make room
+   = fix: write the recursion as a loop over an explicit stack of the work left: `loop (stack: Vec(Work) = ..., ...) { ... }`
 5 errors

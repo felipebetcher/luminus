@@ -93,6 +93,9 @@ pub struct Machine<'s> {
     /// What the checker saw at each `await` of the plain function, by its
     /// number in the order of the source.
     seen: BTreeMap<usize, Seen>,
+    /// Whether building the other parts failed: its error was reported for
+    /// the first part that asked, and the others are not checked.
+    failed: bool,
 }
 
 /// Writes out what each `await` of the plain function of `function` saw,
@@ -170,10 +173,10 @@ enum Reach {
 struct Seen {
     /// The locals that bind, by their level.
     locals: BTreeMap<u32, SeenLocal>,
-    /// The tokens nothing used yet, each as its local and how many fields
-    /// into it, but the ones the driver gives a step: a `Host` and the `Mask`
-    /// of the thread.
-    unused: Vec<(u32, usize)>,
+    /// The tokens nothing used yet, each as its local, how many fields into
+    /// it, and its path as a message writes it, but the ones the driver gives
+    /// a step: a `Host` and the `Mask` of the thread.
+    unused: Vec<(u32, usize, String)>,
     /// The request, as the call that answers it in the plain function takes
     /// it, with how many binders it stands under there.
     want: Option<(TermId, u32)>,
@@ -313,12 +316,31 @@ fn build_part<'s>(
             plain_of(ctx, key)
         }
         _ => {
+            // One cause is reported once: the parts after the first that
+            // failed are not checked because of it (`lang.md` section 8).
+            if ctx.machines().get(&key).is_some_and(|known| known.failed) {
+                return Err(match plain_item(ctx, function) {
+                    Some(item) => {
+                        ElabError::NotChecked(crate::error::NotCheckedBecause::Item(item))
+                    }
+                    None => never(ctx, function, "an async function with no plain function"),
+                });
+            }
             if ctx
                 .machines()
                 .get(&key)
                 .is_none_or(|known| known.parts.is_none())
             {
-                let made = build_parts(ctx, key, function, (src, root), number.saturating_add(3))?;
+                let made = build_parts(ctx, key, function, (src, root), number.saturating_add(3));
+                let made = match made {
+                    Ok(made) => made,
+                    Err(error) => {
+                        if let Some(known) = ctx.machines_mut().get_mut(&key) {
+                            known.failed = true;
+                        }
+                        return Err(error);
+                    }
+                };
                 if let Some(known) = ctx.machines_mut().get_mut(&key) {
                     known.parts = Some(made);
                 }
@@ -375,11 +397,10 @@ pub fn await_here(ctx: &mut Ctx, expr: ExprId, request: ExprId) -> Elab<(TermId,
         })
     });
     let Some((key, at)) = found else {
-        return Err(no_stop(
-            ctx,
-            ctx.expr_loc(expr),
-            "an `await` stands in the body of an async function: here no machine stops",
-        ));
+        let name = ctx
+            .definition()
+            .map(|definition| ctx.text(definition.sym).to_string());
+        return Err(outside_async(ctx, ctx.expr_loc(expr), name.as_deref()));
     };
     let _ = request;
     let seen = see(ctx)?;
@@ -590,7 +611,7 @@ fn see(ctx: &mut Ctx) -> Elab<Seen> {
     let mut unused = Vec::new();
     for token in crate::tokens::unused(ctx)? {
         if !given(ctx, &token.ty)? {
-            unused.push((token.root.0, token.steps.len()));
+            unused.push((token.root.0, token.steps.len(), token.text.clone()));
         }
     }
     let levels = crate::memory::cell_levels(ctx);
@@ -636,12 +657,37 @@ fn not_here(ctx: &Ctx, loc: lus_diag::span::Loc, why: &str) -> ElabError {
     )
 }
 
-/// LUS2043 for an `await` where no machine stops (`lang.md` 2.5).
-fn no_stop(ctx: &Ctx, loc: lus_diag::span::Loc, why: &str) -> ElabError {
-    let _ = ctx;
+/// LUS2043 for an `await` where no state of a machine stands (`lang.md`
+/// 2.5): what the error says, why, and the code to write instead.
+fn no_stop(loc: lus_diag::span::Loc, message: String, why: &str, fix: String) -> ElabError {
     ElabError::of(
-        Diagnostic::new(codes::AWAIT_WHERE_NO_STATE_STANDS, loc, why.to_string())
-            .with_data("place", Data::str(why)),
+        Diagnostic::new(codes::AWAIT_WHERE_NO_STATE_STANDS, loc, message)
+            .with_data("why", Data::str(why))
+            .with_data("fix", Data::str(fix)),
+    )
+}
+
+/// LUS2043 for an `await` outside an async body: in the definition `name`,
+/// which is no async function, or in none.
+fn outside_async(ctx: &Ctx, loc: lus_diag::span::Loc, name: Option<&str>) -> ElabError {
+    let _ = ctx;
+    let (message, fix) = match name {
+        Some(name) => (
+            format!("`await` outside an async function: `{name}` is not `async`"),
+            format!(
+                "write `{name} = async function (...) -> T {{ ... }}`, or await in an async function that calls it"
+            ),
+        ),
+        None => (
+            "`await` outside an async function".to_string(),
+            "await in the body of an async function".to_string(),
+        ),
+    };
+    no_stop(
+        loc,
+        message,
+        "an `await` stops the task, and only an async function has a state to stop in",
+        fix,
     )
 }
 
@@ -655,6 +701,19 @@ fn not_kept(ctx: &Ctx, at: ExprId, why: String) -> ElabError {
             why.clone(),
         )
         .with_data("reason", Data::str(&why)),
+    )
+}
+
+/// What LUS2044 says of what the driver gives a step (`lang.md` 2.5).
+const GIVEN_WHY: &str = "a step starts with the `Host`, the `Mask` and the thread the driver holds, at the trace it holds, so a state keeps none of them";
+
+/// LUS2044 for what cannot live across an `await` (`lang.md` 2.5): what the
+/// error says, why, and the code to write instead.
+fn cannot_keep(ctx: &Ctx, at: ExprId, message: String, why: &str, fix: String) -> ElabError {
+    ElabError::of(
+        Diagnostic::new(codes::NOT_KEPT_ACROSS_AN_AWAIT, ctx.expr_loc(at), message)
+            .with_data("why", Data::str(why))
+            .with_data("fix", Data::str(fix)),
     )
 }
 
@@ -1743,14 +1802,27 @@ fn build_plain<'s>(
     }
     // An async function does not await itself, directly or through
     // another: checked first, wherever the `await` stands.
-    if let Some(at) = awaits_itself(src, function, body) {
-        return Err(ElabError::of(
-            Diagnostic::new(
-                codes::AWAIT_WHERE_NO_STATE_STANDS,
-                ctx.expr_loc(at),
-                SELF_AWAIT,
-            )
-            .with_data("reason", Data::str(SELF_AWAIT)),
+    if let Some((at, me, through)) = awaits_itself(src, function, body) {
+        let interner = &ctx.session().interner;
+        let me = interner.get(me);
+        let through: Vec<String> = through
+            .iter()
+            .map(|sym| format!("`{}`", interner.get(*sym)))
+            .collect();
+        let message = match through.is_empty() {
+            true => format!(
+                "`{me}` awaits itself: its frame would hold a slot for its own frame, which has no size"
+            ),
+            false => format!(
+                "`{me}` awaits itself, through {}: its frame would hold a slot for its own frame, which has no size",
+                through.join(", ")
+            ),
+        };
+        return Err(no_stop(
+            ctx.expr_loc(at),
+            message,
+            "the frame of an async function holds a slot for each callee it awaits, and the checker never boxes a frame to make room",
+            "write the recursion as a loop over an explicit stack of the work left: `loop (stack: Vec(Work) = ..., ...) { ... }`".to_string(),
         ));
     }
     // Every `await` stands where a state can: checked once, here.
@@ -1902,10 +1974,6 @@ fn perform_type(tree: &mut Gen) -> ExprId {
     tree.function(&params, Some(result), None)
 }
 
-/// What LUS2043 says of an async function that awaits itself (`lang.md`
-/// 2.5).
-const SELF_AWAIT: &str = "an async function that awaits itself, directly or through another, has no state that could hold its own cell: the child would run in a slot of that cell";
-
 /// The first `await` of the body of the async function `function` on a
 /// call of itself: of `self`, or of a definition of the module whose async
 /// body awaits, in turn, a call that comes back to this one.
@@ -1919,7 +1987,11 @@ const SELF_AWAIT: &str = "an async function that awaits itself, directly or thro
 /// # Called by
 ///
 /// [`build_plain`].
-fn awaits_itself(src: &Ast, function: ExprId, body: ExprId) -> Option<ExprId> {
+fn awaits_itself(
+    src: &Ast,
+    function: ExprId,
+    body: ExprId,
+) -> Option<(ExprId, Symbol, Vec<Symbol>)> {
     let me = src
         .stmt_list(src.top)
         .iter()
@@ -1932,8 +2004,10 @@ fn awaits_itself(src: &Ast, function: ExprId, body: ExprId) -> Option<ExprId> {
             _ => None,
         })?;
     let mut seen = BTreeSet::new();
-    awaits_of(src, body).into_iter().find(|node| {
-        awaited_callee(src, *node).is_some_and(|callee| reaches(src, callee, me, &mut seen))
+    awaits_of(src, body).into_iter().find_map(|node| {
+        let callee = awaited_callee(src, node)?;
+        let mut through = Vec::new();
+        reaches(src, callee, me, &mut seen, &mut through).then_some((node, me, through))
     })
 }
 
@@ -1955,8 +2029,15 @@ fn awaited_callee(src: &Ast, node: ExprId) -> Option<Option<Symbol>> {
 
 /// Whether a call of `callee`, from the body of `me`, comes back to `me`:
 /// it is `self` or `me`, or the async body of `callee` awaits a call that
-/// does. `seen` holds the definitions read already.
-fn reaches(src: &Ast, callee: Option<Symbol>, me: Symbol, seen: &mut BTreeSet<Symbol>) -> bool {
+/// does. `seen` holds the definitions read already; `through` gets the ones
+/// between, in the order the calls reach them.
+fn reaches(
+    src: &Ast,
+    callee: Option<Symbol>,
+    me: Symbol,
+    seen: &mut BTreeSet<Symbol>,
+    through: &mut Vec<Symbol>,
+) -> bool {
     let Some(callee) = callee else {
         return true;
     };
@@ -1986,23 +2067,109 @@ fn reaches(src: &Ast, callee: Option<Symbol>, me: Symbol, seen: &mut BTreeSet<Sy
     let Some(body) = body else {
         return false;
     };
-    awaits_of(src, body)
+    through.push(callee);
+    let found = awaits_of(src, body)
         .into_iter()
         .any(|node| match awaited_callee(src, node) {
             // `self` there is that function, which was read already.
             Some(None) => false,
-            Some(Some(next)) => reaches(src, Some(next), me, seen),
+            Some(Some(next)) => reaches(src, Some(next), me, seen, through),
             None => false,
-        })
+        });
+    if !found {
+        through.pop();
+    }
+    found
 }
 
-/// LUS2043 for an `await` where no state of the machine can stand.
+/// Why an `await` stands where no state of the machine can (`lang.md` 2.5).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Misplace {
+    /// Inside an expression: what is evaluated before it has no name to be
+    /// kept by.
+    Expression,
+    /// In a lambda or a local function, which has no state of its own.
+    Lambda,
+    /// In the start value of a loop's state, before any turn.
+    LoopStart,
+}
+
+/// What stands around the `await` at `at`, nearest first, read off the path
+/// from the top of the module to it.
+fn misplace_of(src: &Ast, at: ExprId) -> Misplace {
+    use lus_syntax::ast::NodeId;
+    fn path_to(src: &Ast, node: NodeId, at: ExprId, path: &mut Vec<NodeId>) -> bool {
+        path.push(node);
+        if node == NodeId::Expr(at) {
+            return true;
+        }
+        for child in src.children(node) {
+            if path_to(src, child, at, path) {
+                return true;
+            }
+        }
+        path.pop();
+        false
+    }
+    let mut path = Vec::new();
+    let found = src
+        .stmt_list(src.top)
+        .iter()
+        .any(|stmt| path_to(src, NodeId::Stmt(*stmt), at, &mut path));
+    if !found {
+        return Misplace::Expression;
+    }
+    // The function an `async` stands before is the body's own.
+    let own = path.iter().rev().find_map(|node| match node {
+        NodeId::Expr(id) => match *src.expr(*id) {
+            Expr::Async(inner) => Some(inner),
+            _ => None,
+        },
+        _ => None,
+    });
+    for (place, node) in path.iter().enumerate().rev().skip(1) {
+        let NodeId::Expr(id) = *node else {
+            continue;
+        };
+        match *src.expr(id) {
+            Expr::Async(_) => break,
+            Expr::Lambda { .. } => return Misplace::Lambda,
+            Expr::Function(_) if Some(id) != own => return Misplace::Lambda,
+            // The states of a loop are its children before its body: an
+            // `await` under one stands in its start value.
+            Expr::Loop(_) if matches!(path.get(place + 1), Some(NodeId::State(_))) => {
+                return Misplace::LoopStart;
+            }
+            _ => {}
+        }
+    }
+    Misplace::Expression
+}
+
+/// LUS2043 for an `await` where no state of the machine can stand, with the
+/// cause read off where it stands (`lang.md` 2.5).
 fn misplaced(ctx: &Ctx, at: ExprId) -> ElabError {
-    no_stop(
-        ctx,
-        ctx.expr_loc(at),
-        "an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand",
-    )
+    let cause = ctx
+        .module_ast()
+        .map_or(Misplace::Expression, |src| misplace_of(src, at));
+    let (message, why, fix) = match cause {
+        Misplace::Expression => (
+            "`await` inside an expression: the task stops here, and what is evaluated before it would be kept with no name",
+            "an `await` stands where its value is bound at once: a binding, a statement, the end of a block, the scrutinee of a `match`, the base of a field",
+            "bind it first: `x = e.await;` in front of the statement, and read `x` where the `await` stood",
+        ),
+        Misplace::Lambda => (
+            "`await` inside a lambda: a lambda is a code address with no state of its own, so it cannot stop",
+            "only the body of an async function has a state to stop in",
+            "await before the lambda and pass the value in: `x = e.await;`, then `function (...) { ... x ... }`",
+        ),
+        Misplace::LoopStart => (
+            "`await` in the start value of a loop's state: the loop has not begun, so no turn of it can stop",
+            "a stop inside a loop resumes a turn, and the start values come before the first",
+            "bind it before the loop: `first = e.await; loop (x: T = first) { ... }`",
+        ),
+    };
+    no_stop(ctx.expr_loc(at), message.to_string(), why, fix.to_string())
 }
 
 // ---- the other parts -----------------------------------------------------------
@@ -2538,6 +2705,46 @@ fn plain_item(ctx: &Ctx, function: ExprId) -> Option<crate::items::ItemRef> {
         module,
         index: u32::try_from(index).ok()?,
     })
+}
+
+/// Whether two items are parts of one async function, or the record of it:
+/// `name#part` and `name` of one module (`lang.md` 2.5). A part that is not
+/// checked because another is was stopped by the error of that one, which
+/// was reported, and is not listed (`lang.md` section 8).
+///
+/// # Cost
+///
+/// Two lookups among the items of the module, and a comparison of names.
+///
+/// # Called by
+///
+/// `crate::top::failed`.
+pub fn same_machine(ctx: &Ctx, a: crate::items::ItemRef, b: crate::items::ItemRef) -> bool {
+    if a.module != b.module {
+        return false;
+    }
+    let session = ctx.session();
+    let items = session.items(a.module);
+    let name = |item: crate::items::ItemRef| {
+        items
+            .get(item.index as usize)
+            .map(|found| session.interner.get(found.name.sym))
+    };
+    let (Some(first), Some(second)) = (name(a), name(b)) else {
+        return false;
+    };
+    // The record has no suffix; each part has one of the parser's.
+    let base = |text: &str| -> (String, bool) {
+        let parts = MachinePart::ALL.iter().chain(MachinePart::AFTER.iter());
+        for part in parts {
+            if let Some(stem) = text.strip_suffix(part.suffix()) {
+                return (stem.to_string(), true);
+            }
+        }
+        (text.to_string(), false)
+    };
+    let ((one, one_part), (other, other_part)) = (base(first), base(second));
+    one == other && (one_part || other_part)
 }
 
 /// The global of `name#future` where `global` is `name`, the record of an
@@ -4739,7 +4946,7 @@ impl Lowering<'_, '_, '_, '_> {
             kept.insert(*level, how);
         }
         // The tokens nothing used yet: the code after finds them by type.
-        for (root, steps) in &seen.unused {
+        for (root, steps, path) in &seen.unused {
             let Some(local) = seen.locals.get(root) else {
                 continue;
             };
@@ -4760,11 +4967,15 @@ impl Lowering<'_, '_, '_, '_> {
                 let text = local
                     .sym
                     .map_or("a value with no name", |sym| self.tree.interner.get(sym));
-                return Err(not_kept(
+                return Err(cannot_keep(
                     self.ctx,
                     node,
                     format!(
-                        "a token held in a field of `{text}` lives across this `await`: take the record apart before it, or keep it whole"
+                        "`{text}` cannot live across this `await`: its field `{path}` is a token that nothing after it names"
+                    ),
+                    "a state keeps a token that nothing used yet by its own name, and one in a field of a record has none",
+                    format!(
+                        "name `{text}` after the `await`, which keeps it whole, or take it apart before it: `.C(field = name, ...) = {text};`, or `(field = name, ...) = {text};` for a tuple"
                     ),
                 ));
             }
@@ -4785,11 +4996,15 @@ impl Lowering<'_, '_, '_, '_> {
             }
             if excluded(local) {
                 let text = local.sym.map_or("", |sym| self.tree.interner.get(sym));
-                return Err(not_kept(
+                return Err(cannot_keep(
                     self.ctx,
                     node,
                     format!(
-                        "this request names `{text}`, which the driver gives the step: a request is the same wherever the task runs"
+                        "this request names `{text}`, which the driver gives the step again where it resumes"
+                    ),
+                    GIVEN_WHY,
+                    format!(
+                        "build the request of what the task holds; `{text}` is the driver's, and the body names it again after the `await`"
                     ),
                 ));
             }
@@ -4841,19 +5056,24 @@ impl Lowering<'_, '_, '_, '_> {
         }
         // What the types of those name, erased; a value of the driver's
         // `Later` lives in the frame only behind `hold`.
+        // Each type with the kept local it is read for, which an error names.
         let mut todo: Vec<TermId> = Vec::new();
         let mut depths: Vec<u32> = Vec::new();
+        let mut owners: Vec<u32> = Vec::new();
         for level in kept.keys() {
             if let Some(local) = seen.locals.get(level) {
                 todo.push(local.ty);
                 depths.push(*level);
+                owners.push(*level);
             }
         }
-        for (_, _, (leaf, depth)) in &held_of_race {
+        for (level, _, (leaf, depth)) in &held_of_race {
             todo.push(*leaf);
             depths.push(*depth);
+            owners.push(*level);
         }
-        while let (Some(term), Some(depth)) = (todo.pop(), depths.pop()) {
+        while let (Some(term), Some(depth), Some(owner)) = (todo.pop(), depths.pop(), owners.pop())
+        {
             for level in self.through_values(&seen, term, depth)? {
                 if kept.contains_key(&level)
                     || Some(level) == self.later
@@ -4866,17 +5086,27 @@ impl Lowering<'_, '_, '_, '_> {
                 };
                 if excluded(local) {
                     let text = local.sym.map_or("", |sym| self.tree.interner.get(sym));
-                    return Err(not_kept(
+                    let held = seen
+                        .locals
+                        .get(&owner)
+                        .and_then(|owner| owner.sym)
+                        .map_or("what lives across it", |sym| self.tree.interner.get(sym));
+                    return Err(cannot_keep(
                         self.ctx,
                         node,
                         format!(
-                            "what lives across this `await` has a type that names `{text}`, which the driver gives the step and gives again after it"
+                            "`{held}` cannot live across this `await`: its type names `{text}`, which the driver gives again at each step"
+                        ),
+                        GIVEN_WHY,
+                        format!(
+                            "use `{held}` before the `await`, or make it again after it from what the driver gives there"
                         ),
                     ));
                 }
                 kept.insert(level, How::Erased);
                 todo.push(local.ty);
                 depths.push(level);
+                owners.push(owner);
             }
         }
         // A field whose type names the driver's `Later` could only be held

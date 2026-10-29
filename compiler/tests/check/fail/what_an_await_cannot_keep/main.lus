@@ -1,0 +1,26 @@
+// What a stop cannot keep (lang.md 2.5): a token in a field of a record that
+// nothing after the `await` names, since the state keeps a token nothing used
+// yet by its own name; and a value whose type names what the driver gives a
+// step, the trace `done` here, which the driver gives again where it resumes.
+
+(Event, Host) = std.effects;
+(Ref) = std.memory;
+(Duration) = std.system;
+(Bell, Listen) = std.driver;
+driver = std.driver;
+
+short: Duration = .Duration(seconds = 0, nanoseconds = 1000000);
+
+Held = type (ev: Ref(Bell)) { Held(count: u64, listen: Listen(ev)) };
+
+// The token is left on the floor too, which the plain function says.
+in_a_field = async function (ev: Ref(Bell), held: Held(ev)) -> u64 {   //~ ERROR LUS4001
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;   //~ ERROR LUS2044
+    0
+};
+
+names_the_trace = async function () -> u64 {
+    same: Eq(done, done) = .Refl;
+    .One(answer = .Sleep(result = slept)) = driver.sleep(duration = short).await;   //~ ERROR LUS2044
+    match same { .Refl { 1 } }
+};

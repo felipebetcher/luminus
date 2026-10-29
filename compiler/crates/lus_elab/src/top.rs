@@ -1039,6 +1039,13 @@ fn failed(run: &mut Elaboration, item: ItemRef, error: &ElabError, loc: lus_diag
     // An item that failed has had its one error already, so the passes over
     // the core say nothing more about it (`lang.md` section 8).
     run.failed.insert(item);
+    // A part of an async function stopped by another part's error is not
+    // listed: the error said it (`lang.md` 2.5 and section 8).
+    if let ElabError::NotChecked(NotCheckedBecause::Item(other)) = error
+        && crate::machine::same_machine(&run.ctx, item, *other)
+    {
+        return;
+    }
     if let ElabError::NotChecked(because) = error {
         let name = item_name(run, item);
         // What is listed is the first name the definition mentions that has
