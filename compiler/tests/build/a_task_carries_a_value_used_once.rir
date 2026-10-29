@@ -677,53 +677,40 @@ b2(v2: Error_i32):
 
 function std_dsystem_daccept__connection_d18(v0: i32) -> (Result_i32_i32_i16_Error_i32) {
 b0(v0: i32):
-    v1 = const i8 0
-    v2 = const i8 0
-    v3 = const i16 0
-    v4 = const i32 0
-    v5 = const 0
-    v6 = slot __
-    v7 = fieldaddr v6, __, 0
-    store v7, v1
-    v8 = fieldaddr v6, __, 1
-    store v8, v2
-    v9 = fieldaddr v6, __, 2
-    store v9, v3
-    v10 = fieldaddr v6, __, 3
-    store v10, v4
-    v11 = fieldaddr v6, __, 4
-    store v11, v5
-    v12 = const i32 16
-    v13 = slot i32
-    store v13, v12
-    v14 = call std_dsystem_dtake__connection_d27(v0, v6, v13)
-    v15 = const i32 0
-    v16 = compare slt i32 v14, v15 : Dec
-    switch v16 { Yes => b1, No => b2 }
+    v1 = slot [__; 1]
+    v2 = const i32 16
+    v3 = slot i32
+    store v3, v2
+    v4 = call std_dsystem_dtake__connection_d27(v0, v1, v3)
+    v5 = const i32 0
+    v6 = compare slt i32 v4, v5 : Dec
+    switch v6 { Yes => b1, No => b2 }
 b1():
-    v17 = call std_dsystem_dlast__os__error()
-    v18 = make Result_i32_i32_i16_Error_i32.Error(v17)
-    return v18
+    v7 = call std_dsystem_dlast__os__error()
+    v8 = make Result_i32_i32_i16_Error_i32.Error(v7)
+    return v8
 b2():
-    v19 = fieldaddr v6, __, 0
-    v20 = load v19 : i8
-    v21 = fieldaddr v6, __, 1
-    v22 = load v21 : i8
-    v23 = fieldaddr v6, __, 2
-    v24 = load v23 : i16
-    v25 = fieldaddr v6, __, 3
-    v26 = load v25 : i32
-    v27 = fieldaddr v6, __, 4
-    v28 = load v27 : i64
-    v29, v30 = call std_dsystem_dendpoint__of(v20, v22, v24, v26, v28)
-    v31 = call std_dsystem_dquiet_d29(v14)
-    switch v31 { Ok => b3, Error => b4 }
-b3(v32: i32):
-    v34 = make Result_i32_i32_i16_Error_i32.Ok(v32, v29, v30)
-    return v34
-b4(v33: Error_i32):
-    v35 = make Result_i32_i32_i16_Error_i32.Error(v33)
-    return v35
+    v9 = const 0
+    v10 = elemaddr inbounds v1, __, v9
+    v11 = fieldaddr v10, __, 0
+    v12 = load v11 : i8
+    v13 = fieldaddr v10, __, 1
+    v14 = load v13 : i8
+    v15 = fieldaddr v10, __, 2
+    v16 = load v15 : i16
+    v17 = fieldaddr v10, __, 3
+    v18 = load v17 : i32
+    v19 = fieldaddr v10, __, 4
+    v20 = load v19 : i64
+    v21, v22 = call std_dsystem_dendpoint__of(v12, v14, v16, v18, v20)
+    v23 = call std_dsystem_dquiet_d29(v4)
+    switch v23 { Ok => b3, Error => b4 }
+b3(v24: i32):
+    v26 = make Result_i32_i32_i16_Error_i32.Ok(v24, v21, v22)
+    return v26
+b4(v25: Error_i32):
+    v27 = make Result_i32_i32_i16_Error_i32.Error(v25)
+    return v27
 }
 
 function std_ddriver_dfailed_d19(v0: Result_i32_i32_i16_Error_i32) -> (Result_i32_i32_i16_Stopped_Error_i32) total {
@@ -886,37 +873,33 @@ b4():
 
 function std_dsystem_dnow(v0: Clock) -> (Result_i64_Error_i32) {
 b0(v0: Clock):
-    v1 = const 0
-    v2 = const 0
-    v3 = slot Time
-    v4 = fieldaddr v3, Time, 0
-    store v4, v1
-    v5 = fieldaddr v3, Time, 1
-    store v5, v2
-    v6 = call std_dsystem_dclock__number(v0)
-    v7 = callsymbol clock_gettime(v6, v3)
-    v8 = const i32 0
-    v9 = compare eq i32 v7, v8 : Dec
-    switch v9 { Yes => b1, No => b2 }
+    v1 = slot [Time; 1]
+    v2 = call std_dsystem_dclock__number(v0)
+    v3 = callsymbol clock_gettime(v2, v1)
+    v4 = const i32 0
+    v5 = compare eq i32 v3, v4 : Dec
+    switch v5 { Yes => b1, No => b2 }
 b1():
-    v10 = fieldaddr v3, Time, 0
+    v6 = const 0
+    v7 = elemaddr inbounds v1, Time, v6
+    v8 = fieldaddr v7, Time, 0
+    v9 = load v8 : i64
+    v10 = fieldaddr v7, Time, 1
     v11 = load v10 : i64
-    v12 = fieldaddr v3, Time, 1
-    v13 = load v12 : i64
-    v14 = call std_dsystem_dnanoseconds__of(v11, v13)
-    switch v14 { None => b3, Some => b4 }
+    v12 = call std_dsystem_dnanoseconds__of(v9, v11)
+    switch v12 { None => b3, Some => b4 }
 b2():
-    v20 = call std_dsystem_dlast__os__error()
-    v21 = make Result_i64_Error_i32.Error(v20)
-    return v21
-b3():
-    v16 = const i32 84
-    v17 = make Error_i32.Other(v16)
-    v18 = make Result_i64_Error_i32.Error(v17)
-    return v18
-b4(v15: i64):
-    v19 = make Result_i64_Error_i32.Ok(v15)
+    v18 = call std_dsystem_dlast__os__error()
+    v19 = make Result_i64_Error_i32.Error(v18)
     return v19
+b3():
+    v14 = const i32 84
+    v15 = make Error_i32.Other(v14)
+    v16 = make Result_i64_Error_i32.Error(v15)
+    return v16
+b4(v13: i64):
+    v17 = make Result_i64_Error_i32.Ok(v13)
+    return v17
 }
 
 function std_dsystem_delapsed(v0: i64, v1: i64) -> (Option_i64) total {

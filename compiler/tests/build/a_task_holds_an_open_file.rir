@@ -834,53 +834,40 @@ b2(v2: Error_i32):
 
 function std_dsystem_daccept__connection_d24(v0: i32) -> (Result_i32_i32_i16_Error_i32) {
 b0(v0: i32):
-    v1 = const i8 0
-    v2 = const i8 0
-    v3 = const i16 0
-    v4 = const i32 0
-    v5 = const 0
-    v6 = slot __
-    v7 = fieldaddr v6, __, 0
-    store v7, v1
-    v8 = fieldaddr v6, __, 1
-    store v8, v2
-    v9 = fieldaddr v6, __, 2
-    store v9, v3
-    v10 = fieldaddr v6, __, 3
-    store v10, v4
-    v11 = fieldaddr v6, __, 4
-    store v11, v5
-    v12 = const i32 16
-    v13 = slot i32
-    store v13, v12
-    v14 = call std_dsystem_dtake__connection_d31(v0, v6, v13)
-    v15 = const i32 0
-    v16 = compare slt i32 v14, v15 : Dec
-    switch v16 { Yes => b1, No => b2 }
+    v1 = slot [__; 1]
+    v2 = const i32 16
+    v3 = slot i32
+    store v3, v2
+    v4 = call std_dsystem_dtake__connection_d31(v0, v1, v3)
+    v5 = const i32 0
+    v6 = compare slt i32 v4, v5 : Dec
+    switch v6 { Yes => b1, No => b2 }
 b1():
-    v17 = call std_dsystem_dlast__os__error()
-    v18 = make Result_i32_i32_i16_Error_i32.Error(v17)
-    return v18
+    v7 = call std_dsystem_dlast__os__error()
+    v8 = make Result_i32_i32_i16_Error_i32.Error(v7)
+    return v8
 b2():
-    v19 = fieldaddr v6, __, 0
-    v20 = load v19 : i8
-    v21 = fieldaddr v6, __, 1
-    v22 = load v21 : i8
-    v23 = fieldaddr v6, __, 2
-    v24 = load v23 : i16
-    v25 = fieldaddr v6, __, 3
-    v26 = load v25 : i32
-    v27 = fieldaddr v6, __, 4
-    v28 = load v27 : i64
-    v29, v30 = call std_dsystem_dendpoint__of(v20, v22, v24, v26, v28)
-    v31 = call std_dsystem_dquiet_d33(v14)
-    switch v31 { Ok => b3, Error => b4 }
-b3(v32: i32):
-    v34 = make Result_i32_i32_i16_Error_i32.Ok(v32, v29, v30)
-    return v34
-b4(v33: Error_i32):
-    v35 = make Result_i32_i32_i16_Error_i32.Error(v33)
-    return v35
+    v9 = const 0
+    v10 = elemaddr inbounds v1, __, v9
+    v11 = fieldaddr v10, __, 0
+    v12 = load v11 : i8
+    v13 = fieldaddr v10, __, 1
+    v14 = load v13 : i8
+    v15 = fieldaddr v10, __, 2
+    v16 = load v15 : i16
+    v17 = fieldaddr v10, __, 3
+    v18 = load v17 : i32
+    v19 = fieldaddr v10, __, 4
+    v20 = load v19 : i64
+    v21, v22 = call std_dsystem_dendpoint__of(v12, v14, v16, v18, v20)
+    v23 = call std_dsystem_dquiet_d33(v4)
+    switch v23 { Ok => b3, Error => b4 }
+b3(v24: i32):
+    v26 = make Result_i32_i32_i16_Error_i32.Ok(v24, v21, v22)
+    return v26
+b4(v25: Error_i32):
+    v27 = make Result_i32_i32_i16_Error_i32.Error(v25)
+    return v27
 }
 
 function std_ddriver_dfailed_d25(v0: Result_i32_i32_i16_Error_i32) -> (Result_i32_i32_i16_Stopped_Error_i32) total {
@@ -942,95 +929,71 @@ b0(v0: i64):
 
 function std_dsystem_dfile__status(v0: i32) -> (Result_i64_Kind_Error_i32) {
 b0(v0: i32):
-    v1 = const i32 0
-    v2 = const i16 0
-    v3 = const i16 0
-    v4 = const 0
-    v5 = const i32 0
-    v6 = const i32 0
-    v7 = const i32 0
-    v8 = const i32 0
-    v9 = const 0
-    v10 = const 0
-    v11 = const 0
-    v12 = const 0
-    v13 = const 0
-    v14 = const 0
-    v15 = const 0
-    v16 = const 0
-    v17 = const 0
-    v18 = const 0
-    v19 = const i32 0
-    v20 = const i32 0
-    v21 = const i32 0
-    v22 = const i32 0
-    v23 = const 0
-    v24 = const 0
-    v25 = slot ___1
-    v26 = fieldaddr v25, ___1, 0
-    store v26, v1
-    v27 = fieldaddr v25, ___1, 1
-    store v27, v2
-    v28 = fieldaddr v25, ___1, 2
-    store v28, v3
-    v29 = fieldaddr v25, ___1, 3
-    store v29, v4
-    v30 = fieldaddr v25, ___1, 4
-    store v30, v5
-    v31 = fieldaddr v25, ___1, 5
-    store v31, v6
-    v32 = fieldaddr v25, ___1, 6
-    store v32, v7
-    v33 = fieldaddr v25, ___1, 7
-    store v33, v8
-    v34 = fieldaddr v25, ___1, 8
-    store v34, v9
-    v35 = fieldaddr v25, ___1, 9
-    store v35, v10
-    v36 = fieldaddr v25, ___1, 10
-    store v36, v11
-    v37 = fieldaddr v25, ___1, 11
-    store v37, v12
-    v38 = fieldaddr v25, ___1, 12
-    store v38, v13
-    v39 = fieldaddr v25, ___1, 13
-    store v39, v14
-    v40 = fieldaddr v25, ___1, 14
-    store v40, v15
-    v41 = fieldaddr v25, ___1, 15
-    store v41, v16
-    v42 = fieldaddr v25, ___1, 16
-    store v42, v17
-    v43 = fieldaddr v25, ___1, 17
-    store v43, v18
-    v44 = fieldaddr v25, ___1, 18
-    store v44, v19
-    v45 = fieldaddr v25, ___1, 19
-    store v45, v20
-    v46 = fieldaddr v25, ___1, 20
-    store v46, v21
-    v47 = fieldaddr v25, ___1, 21
-    store v47, v22
-    v48 = fieldaddr v25, ___1, 22
-    store v48, v23
-    v49 = fieldaddr v25, ___1, 23
-    store v49, v24
-    v50 = callsymbol fstat(v0, v25)
-    v51 = const i32 0
-    v52 = compare eq i32 v50, v51 : Dec
-    switch v52 { Yes => b1, No => b2 }
+    v1 = slot [___1; 1]
+    v2 = callsymbol fstat(v0, v1)
+    v3 = const i32 0
+    v4 = compare eq i32 v2, v3 : Dec
+    switch v4 { Yes => b1, No => b2 }
 b1():
-    v53 = fieldaddr v25, ___1, 1
-    v54 = load v53 : i16
+    v5 = const 0
+    v6 = elemaddr inbounds v1, ___1, v5
+    v7 = fieldaddr v6, ___1, 0
+    v8 = load v7 : i32
+    v9 = fieldaddr v6, ___1, 1
+    v10 = load v9 : i16
+    v11 = fieldaddr v6, ___1, 2
+    v12 = load v11 : i16
+    v13 = fieldaddr v6, ___1, 3
+    v14 = load v13 : i64
+    v15 = fieldaddr v6, ___1, 4
+    v16 = load v15 : i32
+    v17 = fieldaddr v6, ___1, 5
+    v18 = load v17 : i32
+    v19 = fieldaddr v6, ___1, 6
+    v20 = load v19 : i32
+    v21 = fieldaddr v6, ___1, 7
+    v22 = load v21 : i32
+    v23 = fieldaddr v6, ___1, 8
+    v24 = load v23 : i64
+    v25 = fieldaddr v6, ___1, 9
+    v26 = load v25 : i64
+    v27 = fieldaddr v6, ___1, 10
+    v28 = load v27 : i64
+    v29 = fieldaddr v6, ___1, 11
+    v30 = load v29 : i64
+    v31 = fieldaddr v6, ___1, 12
+    v32 = load v31 : i64
+    v33 = fieldaddr v6, ___1, 13
+    v34 = load v33 : i64
+    v35 = fieldaddr v6, ___1, 14
+    v36 = load v35 : i64
+    v37 = fieldaddr v6, ___1, 15
+    v38 = load v37 : i64
+    v39 = fieldaddr v6, ___1, 16
+    v40 = load v39 : i64
+    v41 = fieldaddr v6, ___1, 17
+    v42 = load v41 : i64
+    v43 = fieldaddr v6, ___1, 18
+    v44 = load v43 : i32
+    v45 = fieldaddr v6, ___1, 19
+    v46 = load v45 : i32
+    v47 = fieldaddr v6, ___1, 20
+    v48 = load v47 : i32
+    v49 = fieldaddr v6, ___1, 21
+    v50 = load v49 : i32
+    v51 = fieldaddr v6, ___1, 22
+    v52 = load v51 : i64
+    v53 = fieldaddr v6, ___1, 23
+    v54 = load v53 : i64
     v55 = const i16 61440
-    v56 = int and i16 v54, v55
+    v56 = int and i16 v10, v55
     v57 = const i16 32768
     v58 = compare eq i16 v56, v57 : Dec
     switch v58 { Yes => b3, No => b4 }
 b2():
-    v124 = call std_dsystem_dlast__os__error()
-    v125 = make Result_i64_Kind_Error_i32.Error(v124)
-    return v125
+    v74 = call std_dsystem_dlast__os__error()
+    v75 = make Result_i64_Kind_Error_i32.Error(v74)
+    return v75
 b3():
     v59 = make Kind.Regular()
     jump b5(v59)
@@ -1039,80 +1002,30 @@ b4():
     v62 = compare eq i16 v56, v61 : Dec
     switch v62 { Yes => b6, No => b7 }
 b5(v60: Kind):
-    v65 = fieldaddr v25, ___1, 16
-    v66 = load v65 : i64
-    v67 = fieldaddr v25, ___1, 0
-    v68 = load v67 : i32
-    v69 = fieldaddr v25, ___1, 1
-    v70 = load v69 : i16
-    v71 = fieldaddr v25, ___1, 2
-    v72 = load v71 : i16
-    v73 = fieldaddr v25, ___1, 3
-    v74 = load v73 : i64
-    v75 = fieldaddr v25, ___1, 4
-    v76 = load v75 : i32
-    v77 = fieldaddr v25, ___1, 5
-    v78 = load v77 : i32
-    v79 = fieldaddr v25, ___1, 6
-    v80 = load v79 : i32
-    v81 = fieldaddr v25, ___1, 7
-    v82 = load v81 : i32
-    v83 = fieldaddr v25, ___1, 8
-    v84 = load v83 : i64
-    v85 = fieldaddr v25, ___1, 9
-    v86 = load v85 : i64
-    v87 = fieldaddr v25, ___1, 10
-    v88 = load v87 : i64
-    v89 = fieldaddr v25, ___1, 11
-    v90 = load v89 : i64
-    v91 = fieldaddr v25, ___1, 12
-    v92 = load v91 : i64
-    v93 = fieldaddr v25, ___1, 13
-    v94 = load v93 : i64
-    v95 = fieldaddr v25, ___1, 14
-    v96 = load v95 : i64
-    v97 = fieldaddr v25, ___1, 15
-    v98 = load v97 : i64
-    v99 = fieldaddr v25, ___1, 16
-    v100 = load v99 : i64
-    v101 = fieldaddr v25, ___1, 17
-    v102 = load v101 : i64
-    v103 = fieldaddr v25, ___1, 18
-    v104 = load v103 : i32
-    v105 = fieldaddr v25, ___1, 19
-    v106 = load v105 : i32
-    v107 = fieldaddr v25, ___1, 20
-    v108 = load v107 : i32
-    v109 = fieldaddr v25, ___1, 21
-    v110 = load v109 : i32
-    v111 = fieldaddr v25, ___1, 22
-    v112 = load v111 : i64
-    v113 = fieldaddr v25, ___1, 23
-    v114 = load v113 : i64
-    v115 = convert checked signed i64 to i64 v66 : u64_checked
-    switch v115 { value => b8, overflow => b9 }
+    v65 = convert checked signed i64 to i64 v40 : u64_checked
+    switch v65 { value => b8, overflow => b9 }
 b6():
     v63 = make Kind.Directory()
     jump b5(v63)
 b7():
     v64 = make Kind.Special()
     jump b5(v64)
-b8(v116: i64):
-    v118 = make Option_i64.Some(v116)
-    jump b10(v118)
+b8(v66: i64):
+    v68 = make Option_i64.Some(v66)
+    jump b10(v68)
 b9():
-    v119 = make Option_i64.None()
-    jump b10(v119)
-b10(v117: Option_i64):
-    switch v117 { None => b11, Some => b12 }
+    v69 = make Option_i64.None()
+    jump b10(v69)
+b10(v67: Option_i64):
+    switch v67 { None => b11, Some => b12 }
 b11():
-    v121 = const 0
-    jump b13(v121)
-b12(v120: i64):
-    jump b13(v120)
-b13(v122: i64):
-    v123 = make Result_i64_Kind_Error_i32.Ok(v122, v60)
-    return v123
+    v71 = const 0
+    jump b13(v71)
+b12(v70: i64):
+    jump b13(v70)
+b13(v72: i64):
+    v73 = make Result_i64_Kind_Error_i32.Ok(v72, v60)
+    return v73
 }
 
 function std_dsystem_dwait__until(v0: i32, v1: Interest, v2: i64) -> (Result_Readiness_Error_i32) {
@@ -1208,37 +1121,33 @@ b4():
 
 function std_dsystem_dnow(v0: Clock) -> (Result_i64_Error_i32) {
 b0(v0: Clock):
-    v1 = const 0
-    v2 = const 0
-    v3 = slot Time
-    v4 = fieldaddr v3, Time, 0
-    store v4, v1
-    v5 = fieldaddr v3, Time, 1
-    store v5, v2
-    v6 = call std_dsystem_dclock__number(v0)
-    v7 = callsymbol clock_gettime(v6, v3)
-    v8 = const i32 0
-    v9 = compare eq i32 v7, v8 : Dec
-    switch v9 { Yes => b1, No => b2 }
+    v1 = slot [Time; 1]
+    v2 = call std_dsystem_dclock__number(v0)
+    v3 = callsymbol clock_gettime(v2, v1)
+    v4 = const i32 0
+    v5 = compare eq i32 v3, v4 : Dec
+    switch v5 { Yes => b1, No => b2 }
 b1():
-    v10 = fieldaddr v3, Time, 0
+    v6 = const 0
+    v7 = elemaddr inbounds v1, Time, v6
+    v8 = fieldaddr v7, Time, 0
+    v9 = load v8 : i64
+    v10 = fieldaddr v7, Time, 1
     v11 = load v10 : i64
-    v12 = fieldaddr v3, Time, 1
-    v13 = load v12 : i64
-    v14 = call std_dsystem_dnanoseconds__of(v11, v13)
-    switch v14 { None => b3, Some => b4 }
+    v12 = call std_dsystem_dnanoseconds__of(v9, v11)
+    switch v12 { None => b3, Some => b4 }
 b2():
-    v20 = call std_dsystem_dlast__os__error()
-    v21 = make Result_i64_Error_i32.Error(v20)
-    return v21
-b3():
-    v16 = const i32 84
-    v17 = make Error_i32.Other(v16)
-    v18 = make Result_i64_Error_i32.Error(v17)
-    return v18
-b4(v15: i64):
-    v19 = make Result_i64_Error_i32.Ok(v15)
+    v18 = call std_dsystem_dlast__os__error()
+    v19 = make Result_i64_Error_i32.Error(v18)
     return v19
+b3():
+    v14 = const i32 84
+    v15 = make Error_i32.Other(v14)
+    v16 = make Result_i64_Error_i32.Error(v15)
+    return v16
+b4(v13: i64):
+    v17 = make Result_i64_Error_i32.Ok(v13)
+    return v17
 }
 
 function std_dsystem_delapsed(v0: i64, v1: i64) -> (Option_i64) total {

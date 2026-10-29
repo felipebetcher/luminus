@@ -11447,7 +11447,11 @@ program calls one of the two, and the other is no symbol it links.
 uses, `open`, `read`, `write`, `close`, `fstat`, `clock_gettime`,
 `nanosleep`, `getenv`, `socket`, `setsockopt`, `bind`, `listen`, `accept`,
 `connect`, `getsockname`, `send`, `recv` and `poll`, under their C names
-and not `pub`; what it exports is named in full words. Each call takes the
+and not `pub`; what it exports is named in full words. A record that C
+fills whole where it succeeds, the `struct stat` of `fstat`, the `timespec`
+of `clock_gettime` and the `sockaddr_in` of `accept` and `getsockname`,
+goes in as an empty cell from `alloca`, and the extern gives its cells back
+with a fact that they are full where the call succeeded. Each call takes the
 `Host` and gives it back with what it did in front (section 4.2). `read`
 writes its event in its type, `Host(.Cons(.Read(descriptor, fresh), done))`
 with `fresh` the bytes it read, and every other call gives `Host(append(_,
