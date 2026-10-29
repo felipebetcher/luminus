@@ -31,10 +31,13 @@ layout tuple = struct { i8, ptr }
 layout tuple_1 = struct { i64, i64 }
 layout Bell = struct { i64, i64 }
 layout TaskCell = struct { largest__later_x23_Frame_i64_ptr_i64_i64_i64_ptr_i64_i64, tuple_1, Bell }
+layout tuple_2 = struct { i64, ptr, [i64; 2] }
+layout Future = struct { tuple_2 }
+layout tuple_3 = struct { Future }
 layout Duration = struct { i64, i64 }
 layout Endpoint = struct { i32, i16 }
 layout Accepted = struct { i32, Endpoint }
-layout tuple_2 = struct { i8, Result_held }
+layout tuple_4 = struct { i8, Result_held }
 layout Woken = struct { Error_i32, Duration }
 layout __ = struct { i8, i8, i16, i32, i64 }
 layout Time = struct { i64, i64 }
@@ -129,37 +132,78 @@ b5(v10: ptr):
     v13 = const 6
     v14 = const 1
     v15, v16, v17, v18 = call main_dlargest__later_x23_future(v12, v2, v13, v14)
-    v19, v20 = call std_ddriver_dspawn_d6(v15, v16, v17, v18, v10, v0, v1)
-    v21 = call std_ddriver_djoin_d7(v10, v20)
-    v22 = fieldaddr v10, TaskCell, 1
-    v23 = fieldaddr v22, tuple_1, 0
-    v24 = load v23 : i64
-    v25 = fieldaddr v22, tuple_1, 1
-    v26 = load v25 : i64
-    v27 = const 9
-    v28 = compare eq i64 v24, v27 : Dec
-    switch v28 { Yes => b6, No => b7 }
+    v19 = slot tuple_3
+    v20 = fieldaddr v19, tuple_3, 0
+    v21 = fieldaddr v20, Future, 0
+    v22 = fieldaddr v21, tuple_2, 0
+    store v22, v15
+    v23 = fieldaddr v19, tuple_3, 0
+    v24 = fieldaddr v23, Future, 0
+    v25 = fieldaddr v24, tuple_2, 1
+    store v25, v16
+    v26 = fieldaddr v19, tuple_3, 0
+    v27 = fieldaddr v26, Future, 0
+    v28 = fieldaddr v27, tuple_2, 2
+    v29 = const 0
+    v30 = elemaddr inbounds v28, i64, v29
+    store v30, v17
+    v31 = fieldaddr v19, tuple_3, 0
+    v32 = fieldaddr v31, Future, 0
+    v33 = fieldaddr v32, tuple_2, 2
+    v34 = const 1
+    v35 = elemaddr inbounds v33, i64, v34
+    store v35, v18
+    v36 = fieldaddr v19, tuple_3, 0
+    v37 = fieldaddr v36, Future, 0
+    v38 = fieldaddr v37, tuple_2, 0
+    v39 = load v38 : i64
+    v40 = fieldaddr v19, tuple_3, 0
+    v41 = fieldaddr v40, Future, 0
+    v42 = fieldaddr v41, tuple_2, 1
+    v43 = load v42 : ptr
+    v44 = fieldaddr v19, tuple_3, 0
+    v45 = fieldaddr v44, Future, 0
+    v46 = fieldaddr v45, tuple_2, 2
+    v47 = const 0
+    v48 = elemaddr inbounds v46, i64, v47
+    v49 = load v48 : i64
+    v50 = fieldaddr v19, tuple_3, 0
+    v51 = fieldaddr v50, Future, 0
+    v52 = fieldaddr v51, tuple_2, 2
+    v53 = const 1
+    v54 = elemaddr inbounds v52, i64, v53
+    v55 = load v54 : i64
+    v56, v57 = call std_ddriver_dspawn_d6(v39, v43, v49, v55, v10, v0, v1)
+    v58 = call std_ddriver_djoin_d7(v10, v57)
+    v59 = fieldaddr v10, TaskCell, 1
+    v60 = fieldaddr v59, tuple_1, 0
+    v61 = load v60 : i64
+    v62 = fieldaddr v59, tuple_1, 1
+    v63 = load v62 : i64
+    v64 = const 9
+    v65 = compare eq i64 v61, v64 : Dec
+    switch v65 { Yes => b6, No => b7 }
 b6():
-    v29 = const 6
-    v30 = compare eq i64 v26, v29 : Dec
-    switch v30 { Yes => b8, No => b9 }
+    v66 = const 6
+    v67 = compare eq i64 v63, v66 : Dec
+    switch v67 { Yes => b8, No => b9 }
 b7():
-    v35 = string s2
-    v36 = callsymbol puts(v35)
+    v72 = string s2
+    v73 = callsymbol puts(v72)
     jump b11()
 b8():
-    v31 = string s0
-    v32 = callsymbol puts(v31)
+    v68 = string s0
+    v69 = callsymbol puts(v68)
     jump b10()
 b9():
-    v33 = string s1
-    v34 = callsymbol puts(v33)
+    v70 = string s1
+    v71 = callsymbol puts(v70)
     jump b10()
 b10():
     jump b11()
 b11():
     callsymbol free(v10)
-    return v19, v21
+    return v56, v58
 }
 
 function std_ddriver_dclose_d3(v0: i8, v1: ptr nonnull) -> () total {

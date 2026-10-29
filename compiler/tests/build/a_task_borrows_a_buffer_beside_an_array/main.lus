@@ -2,8 +2,11 @@
 // and is given an array of its own beside it. The future gathers the two
 // with no statement, so the access is not placed and given back under
 // another name there, and the array needs no cell there (lang.md 2.10,
-// 4.6). After the `await` the task reads the lent cells through the access
-// and a cell of its array, and gives the access back.
+// 4.6). The future is bound to a name before it is spawned: it holds an
+// array, so the name is a local with an address, whose cell leaves out
+// `first` and keeps `F`, which the layout reads. After the `await` the task
+// reads the lent cells through the access and a cell of its array, and
+// gives the access back.
 
 (Host, Blocking, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access, Heap) = std.memory;
@@ -81,10 +84,9 @@ lend = function (
     ).made else {
         .None { .Error(reason = exit(status = 1)) }
     };
-    // The future is given where it is made: it holds an array, so a name
-    // for it would be a local with an address (lang.md 2.10).
+    fut = largest_later(n = 4, values, own = [6, 1], items = items, long = long, access = access);
     .Ok(value = (rt = spawned, on = handed, task = running)) = driver.spawn(
-        fut = largest_later(n = 4, values, own = [6, 1], items = items, long = long, access = access),
+        fut,
         at = cell,
         rt,
         on,

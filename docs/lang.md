@@ -2686,7 +2686,10 @@ written `0` or `tracked`, is a **local with an address**:
   So the rules of a cell hold of it: a read of a value of class `1` moves it
   out and leaves `.Uninit`, and a write asks the whole access.
 - `x.ref` has the type `Ref` of the type of `x`, with every positional value
-  parameter of a `type` left out (section 2.3).
+  parameter of a `type` left out (section 2.3), but one its layout reads
+  (section 5). That one stays as the type of `x` has it, so the cell has a
+  size where it is made: a local of `Future(F, first)` has a cell of
+  `Future(F)` at its `F`, of some `first`.
 - In an erased position `x` is the content of its cell: the content of the
   access in scope there (rule 1 of 1.3). A step on it there is a projection of
   that content.
