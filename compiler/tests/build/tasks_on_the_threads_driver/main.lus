@@ -60,13 +60,16 @@ parent = async function () -> u64 {
         }
     };
 
-    (run = counter_run, v = counter_v, saw = counter_saw, n = counter_n, stake = counter_stake, fact = counter_fact, words = counter_words, ender = counter_ender, waiter = counter_waiter) =
+    (run = counter_run, step = counter_step, sid = counter_sid, first = counter_first, begun = counter_begun, seen = counter_seen, n = counter_n, stake = counter_stake, fact = counter_fact, words = counter_words, ender = counter_ender, waiter = counter_waiter) =
         driver.prepare(fut = counts(to = 4), at = counter, F = counts, args = (to = 4), cell = counter_cell);
     .Spawn(key = counter_key, held = counter_promised) = driver.spawn(
         at = counter,
         run = counter_run,
-        v = counter_v,
-        saw = counter_saw,
+        step = counter_step,
+        sid = counter_sid,
+        first = counter_first,
+        begun = counter_begun,
+        seen = counter_seen,
         n = counter_n,
         stake = counter_stake,
         words = counter_words,
@@ -75,13 +78,16 @@ parent = async function () -> u64 {
     ).await;
     (task = counting) = driver.spawned(at = counter, key = counter_key, held = counter_promised);
 
-    (run = listener_run, v = listener_v, saw = listener_saw, n = listener_n, stake = listener_stake, fact = listener_fact, words = listener_words, ender = listener_ender, waiter = listener_waiter) =
+    (run = listener_run, step = listener_step, sid = listener_sid, first = listener_first, begun = listener_begun, seen = listener_seen, n = listener_n, stake = listener_stake, fact = listener_fact, words = listener_words, ender = listener_ender, waiter = listener_waiter) =
         driver.prepare(fut = listens(ev, listen = ear), at = listener, F = listens, args = (ev, listen = ear), cell = listener_cell);
     .Spawn(key = listener_key, held = listener_promised) = driver.spawn(
         at = listener,
         run = listener_run,
-        v = listener_v,
-        saw = listener_saw,
+        step = listener_step,
+        sid = listener_sid,
+        first = listener_first,
+        begun = listener_begun,
+        seen = listener_seen,
         n = listener_n,
         stake = listener_stake,
         words = listener_words,

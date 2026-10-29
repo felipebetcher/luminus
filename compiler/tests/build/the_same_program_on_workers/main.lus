@@ -49,13 +49,16 @@ parent = async function () -> u64 {
         }
     };
 
-    (run = low_run, v = low_v, saw = low_saw, n = low_n, stake = low_stake, fact = low_fact, words = low_words, ender = low_ender, waiter = low_waiter) =
+    (run = low_run, step = low_step, sid = low_sid, first = low_first, begun = low_begun, seen = low_seen, n = low_n, stake = low_stake, fact = low_fact, words = low_words, ender = low_ender, waiter = low_waiter) =
         driver.prepare(fut = adds(from = 0, to = 50), at = low, F = adds, args = (from = 0, to = 50), cell = low_cell);
     .Spawn(key = low_key, held = low_promised) = driver.spawn(
         at = low,
         run = low_run,
-        v = low_v,
-        saw = low_saw,
+        step = low_step,
+        sid = low_sid,
+        first = low_first,
+        begun = low_begun,
+        seen = low_seen,
         n = low_n,
         stake = low_stake,
         words = low_words,
@@ -64,13 +67,16 @@ parent = async function () -> u64 {
     ).await;
     (task = lower) = driver.spawned(at = low, key = low_key, held = low_promised);
 
-    (run = high_run, v = high_v, saw = high_saw, n = high_n, stake = high_stake, fact = high_fact, words = high_words, ender = high_ender, waiter = high_waiter) =
+    (run = high_run, step = high_step, sid = high_sid, first = high_first, begun = high_begun, seen = high_seen, n = high_n, stake = high_stake, fact = high_fact, words = high_words, ender = high_ender, waiter = high_waiter) =
         driver.prepare(fut = adds(from = 50, to = 100), at = high, F = adds, args = (from = 50, to = 100), cell = high_cell);
     .Spawn(key = high_key, held = high_promised) = driver.spawn(
         at = high,
         run = high_run,
-        v = high_v,
-        saw = high_saw,
+        step = high_step,
+        sid = high_sid,
+        first = high_first,
+        begun = high_begun,
+        seen = high_seen,
         n = high_n,
         stake = high_stake,
         words = high_words,

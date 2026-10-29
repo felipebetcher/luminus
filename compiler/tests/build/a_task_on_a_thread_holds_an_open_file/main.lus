@@ -44,10 +44,10 @@ parent = async function (file: Descriptor, open: Open(file, .Blocking)) -> (size
             (size = 2)
         }
     };
-    (run, v = v, saw = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
+    (run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, fact = sealed, words = words, ender = ender, waiter = waiter) =
         driver.prepare(fut = sizes(file, open = open), at = child, F = sizes, args = (file, open = open), cell = cell);
     .Spawn(key, held = promised) =
-        driver.spawn(at = child, run, v = v, saw = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
+        driver.spawn(at = child, run, step, sid = sid, first = first, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter).await;
     (task) = driver.spawned(at = child, key, held = promised);
     .Join(result = joined, held = back) = driver.join(task, bound = driver.forever).await;
     driver.ended(at = child, held = back, joined = driver.surely(joined));
