@@ -67,6 +67,15 @@ the order of bytes; what LLVM says of `load`,
 A search that only proposes, such as the one that finds a certificate, an
 equality proof or a token, is not trusted: what it proposes is checked.
 
+**Safety only.** What the checker proves of a program is that nothing it
+runs goes wrong: no read out of bounds, no overflow, no token lost or used
+twice. It proves no liveness: not that an `unbounded` loop ends (section
+2.8), not that a wait comes back, that a task ends or a server answers, that
+no two threads or tasks wait on each other, or that a cancel is delivered. A
+wait on another agent asks the thread's `Blocking` (section 4.2), so a
+signature says where a program may wait forever, and nothing says that it
+will not.
+
 ## 1. Core theory
 
 ### 1.1 Classes
@@ -1845,6 +1854,12 @@ the parameters: it is read at the arguments the task started with.
   and `host: Host(done)` and gives `Host(append(_, done))` at each stop, and
   what it did is found as at any exit. So a step's trace is what that step
   did, from the stop it resumes to the next one.
+- **Recursion.** An async function does not await itself: its cell would
+  hold a slot of its own cell, which has no size, and the checker never
+  boxes a cell to make room. `self(args).await` in its body is LUS2043.
+  Nor does it await itself through others: a cycle needs a forward
+  declaration, and an async function has none (LUS0005), so a body names
+  only the async functions above it (section 2.2).
 - **What a stop cannot keep.** A value of the driver's `Later` in the
   program: its layout is the driver's, so a state holds one only erased,
   behind the driver's `hold` (section 4.11). A token in a field of a record:
@@ -3881,7 +3896,10 @@ pub i64 = Integer(.Signed, .W64);
 definitions. `usize` is the integer of a count of cells and of an index,
 `pub usize = u64;`: every target of section 5 is of 64 bits. It is a name of
 `u64` and no ninth definition, so a value of one is a value of the other.
-The library takes and gives `usize` where it counts or indexes cells. `Integer` is injective, as `Ref` is (section 3.4): two integer
+The library takes and gives `usize` where it counts or indexes cells. There
+is no integer of 128 bits: `mul_wide` gives a whole product in two words,
+and `add_carry` and `sub_borrow` chain a sum or a difference across words.
+`Integer` is injective, as `Ref` is (section 3.4): two integer
 types are the same when their signs and their widths are, and unification finds
 a sign and a width from the type of a value. `bits(width)` is the number of bits
 of a width, a `Nat`.
@@ -10240,6 +10258,11 @@ the index of each constructor. A step gives a `Step(Later)`, `.Done` or
 before the first step, and `.Replied` with the reply to what the task asked
 last and the equation to it, which refutes every other reply.
 
+`.Accept` takes a listening socket of mode `.NonBlocking`, since a request
+is never on a descriptor that blocks (below). `listen_tcp` opens its socket
+at `.Blocking` today, and no call of `system.lus` gives a descriptor of mode
+`.NonBlocking` yet, so no program builds that leaf.
+
 **The cell of a task.** A task runs in a cell of `TaskCell`, fixed at the
 state it started with, `first`: its result's type is `T(first)`, and no
 field holds `first` after the first step.
@@ -10329,6 +10352,11 @@ at the driver's `Later` and `hold`. It gives a `Task`. `driver.join(at
 state and the slots of its children empty, and the bell. `reap` claims a task
 that has ended without waiting, or gives it back.
 
+A `Task` holds the `Listen` of its task's bell, a token, so it is joined or
+reaped, and never dropped (LUS4001). It names the cell's address, `at`, and
+the first state, so the cell does not move from the spawn to the join, and
+a join gives the accesses of that cell and of no other.
+
 **What a driver asks of a state.** A `Driver` has a field `Moves: function
 (S: Type) -> 0 Type`, the fact it asks of the state of each task it runs.
 `spawn_step` takes `moves: D.Moves(S)` and gives it to the driver's `park`,
@@ -10368,6 +10396,12 @@ formers it chooses (section 4.7):
 
 A field that reaches the instance takes the handle's `Right(inst, part)` at
 any part and gives it back.
+
+A `Driver` holds types, so it is a key or nothing (section 2.15), as a
+`Machine` is: a program generic in the driver takes `D: const Driver`, and
+every call through it is direct. A program that chooses its driver at run
+time writes a `match` over const instances, and the code under each branch
+is compiled for that instance.
 
 **The loop of a driver.** A driver's loops are plain functions over `D`.
 `run` turns `D.turn` until no task is left. `spawn_step` runs a task's steps
@@ -10426,6 +10460,13 @@ spawning thread back as a ticket. `park` starts a thread that performs each
 request with its own `Blocking` and steps the task to its end, and `reap`
 and `claim` join that thread. A task no thread could be made for stays
 unstarted, and its `reap` stops the program.
+
+**Asynchronous is not concurrent.** A call of an async function builds a
+future and runs nothing (section 2.5). Whether two tasks run at once is the
+driver's choice, never the call's: on `inline` each task runs to its end
+inside its spawn, and on `threads` a task that waits goes to a thread of its
+own. On both a race performs its first leaf and keeps the second. The same
+body runs on either, and names neither.
 
 ## 5. Compilation
 
@@ -10915,7 +10956,9 @@ definition and every tracked function. After that:
   linker finds it in the C library of the target, or in what `lus build`
   and `lus run` are given to link with the program, a library by `-l NAME`
   in the directories `-L DIR` adds, and C files, objects and static
-  libraries by their paths, in the order they are given.
+  libraries by their paths, in the order they are given. No C header is
+  read: each C function and type the program uses is declared in its source
+  by an `extern`, which is what the checker trusts.
 
 **What the optimizer is told.** Nothing of aliasing is read off a signature.
 A right follows the token, and `noalias` of LLVM follows where a pointer
@@ -11008,6 +11051,8 @@ the compiler's.
 | `chain.lus` | a linked stack: `Node`, whose next node is an `Option(Ref(Node))`; `Holds`, a `tracked type` that holds the access and the `Alloc` of each node, and whose constructor each function writes; and `Stack` with `empty`, `push`, `pop`, `drain`, `free` |
 | `threads.lus` | `Thread(R)`, `spawn`, `join`; `Running`, `start`, `finish` (section 4.2) |
 | `driver.lus` | the requests a task makes and their replies, `Leaf`, `Answer`, `Request`, `Reply`, `Wake`, `Step`; the cell of a task, `TaskCell`, `NoChildren`, `CellAfter`, `StepOf`; `Machine`, `Future`, `Pending`, `Slot`, `step_child`, `start_machine`, `step_machine` (section 4.11); `Driver`, with `Instance`, `Handle`, `Task`, `open`, `close`, `share`, `merge`, `run`, `spawn`, `spawn_step`, `join`, `reap` (section 4.11) |
+| `inline.lus` | the driver `inline`, which performs every request at once on the thread that asks, with `Kept`, its `Later`, `NoTicket`, `Finished` and `perform` (section 4.11) |
+| `workers.lus` | the driver `threads`, which runs each task on a thread of its own, with `Waiting`, its ticket, and `Worker` (section 4.11) |
 | `invariant.lus` | `ThreadId`, `first`, `Kind`, `Invariant`, `Stake`, `Permanent`, `Bound`, `Below`, `Mask`, `Opened`; `Owed`, `Runs`, and `create`, `open`, `close`, `cancel`, `make_permanent`; the moves of the checker `split_stake`, `join_stake` and `open_permanent` (section 4.8) |
 | `ghost.lus` | `Name`; `Algebra`; `Own` with its six moves, `make`, `cut`, `join`, `valid`, `update` and `forget`, and `copy`; `Law`, `Admits`, `algebra`, `Token`, `start`, `step`, `duplicate`; `Variable`, `variable_join`, `variable_assoc`, `variable_comm`; `counter_assoc`, `counter_comm`; `Agreed`, `agreed_join`, `agreed_assoc`, `agreed_comm`, `agreed_same`, `agreed_clash`, `agreed_known_same`, `agreed_twice`; `AtLeast`, `at_least_join`, `at_least_assoc`, `at_least_comm`, `at_least_unit`, `at_least_twice`; `Joins`, `variable_joins`, `count_joins`, `agreed_joins`, `at_least_joins`, `eq_unit`; `Positive`, `eq_positive`, `Key`, `positive_succ`, `positive_of_nat`, `positive_of_int`, `nat_inj_positive`, `positive_key`, `nat_key`, `integer_key`; `Node`, `Map`, `option_join`, `option_assoc`, `option_comm`, `map_join`, `map_assoc`, `map_comm`, `map_unit`, `map_twice`, `map_lookup`, `map_singleton`, `map_lookup_empty`, `map_lookup_join`, `map_lookup_singleton`, `map_lookup_other`, `map_insert`, `map_delete`, `map_find`, `map_lookup_insert`, `map_lookup_insert_other`, `map_lookup_delete`, `map_lookup_delete_other`, `map_ext`; `VariableMap`, `VariableSet`, `Multiset`, `AgreedMap`, `AgreedSet`, `agreed_map_twice`, `agreed_set_twice` (section 4.9) |
 | `prophecy.lus` | `Prophecy`, `new`, `resolve` and `end` (section 4.9) |
@@ -11129,7 +11174,8 @@ done))`. A call that fails gives `.Error` of an `Error`,
 the `errno` it left read by `last_os_error` with the `Host` it gave back.
 `Error` has one constructor for each code it names, and `.Other(number)`;
 `number_of` and `error_of` go between a name and its number on the
-machine.
+machine. The library declares no C function that formats: a number or a
+value is written as text by a function of the language.
 
 A file and a socket are a `Descriptor` with an `Open(file, waits)`: the
 right to use it, which `close_descriptor` takes, at the mode the call that

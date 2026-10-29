@@ -1,0 +1,66 @@
+error[LUS2043]: an `await` where no async body stops: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+ --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:9:5
+  |
+9 |     self(n = 0).await   //~ ERROR LUS2043
+  |     ^^^^^^^^^^^^^^^^^
+  = place: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+
+error[LUS0005]: a statement that is not allowed here: an async function stands as the value of a definition of the top level
+  --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:12:7
+   |
+12 | ping: async function (n: u64) -> u64;   //~ ERROR LUS0005
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+error[LUS2043]: an `await` where no async body stops: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+  --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:15:5
+   |
+15 |     ping(n = n).await   //~ ERROR LUS2043
+   |     ^^^^^^^^^^^^^^^^^
+   = place: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+
+error[LUS2043]: an `await` where no async body stops: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+  --> compiler/tests/check/fail/an_async_function_that_awaits_itself/main.lus:19:5
+   |
+19 |     pong(n = n).await   //~ ERROR LUS2043
+   |     ^^^^^^^^^^^^^^^^^
+   = place: an `await` stands as the value of a statement, at the end of a block, or in a branch of a `match` or the body of a `loop` that is one: in the start value of a loop's state, a lambda or an expression no state of the machine can stand
+not checked: case.main.again#Args (mentions again#plain)
+not checked: case.main.again#Frame (mentions again#plain)
+not checked: case.main.again#Held (mentions again#plain)
+not checked: case.main.again#State (mentions again#plain)
+not checked: case.main.again#Output (mentions again#plain)
+not checked: case.main.again#Children (mentions again#plain)
+not checked: case.main.again#Kids (mentions again#plain)
+not checked: case.main.again#Asks (mentions again#plain)
+not checked: case.main.again#start (mentions again#plain)
+not checked: case.main.again#begin (mentions again#plain)
+not checked: case.main.again#step (mentions again#plain)
+not checked: case.main.again (mentions again#plain)
+not checked: case.main.again#future (mentions again#plain)
+not checked: case.main.pong#Args (mentions pong#plain)
+not checked: case.main.pong#Frame (mentions pong#plain)
+not checked: case.main.pong#Held (mentions pong#plain)
+not checked: case.main.pong#State (mentions pong#plain)
+not checked: case.main.pong#Output (mentions pong#plain)
+not checked: case.main.pong#Children (mentions pong#plain)
+not checked: case.main.pong#Kids (mentions pong#plain)
+not checked: case.main.pong#Asks (mentions pong#plain)
+not checked: case.main.pong#start (mentions pong#plain)
+not checked: case.main.pong#begin (mentions pong#plain)
+not checked: case.main.pong#step (mentions pong#plain)
+not checked: case.main.pong (mentions pong#plain)
+not checked: case.main.pong#future (mentions pong#plain)
+not checked: case.main.ping#Args (mentions ping#plain)
+not checked: case.main.ping#Frame (mentions ping#plain)
+not checked: case.main.ping#Held (mentions ping#plain)
+not checked: case.main.ping#State (mentions ping#plain)
+not checked: case.main.ping#Output (mentions ping#plain)
+not checked: case.main.ping#Children (mentions ping#plain)
+not checked: case.main.ping#Kids (mentions ping#plain)
+not checked: case.main.ping#Asks (mentions ping#plain)
+not checked: case.main.ping#start (mentions ping#plain)
+not checked: case.main.ping#begin (mentions ping#plain)
+not checked: case.main.ping#step (mentions ping#plain)
+not checked: case.main.ping (mentions ping#plain)
+not checked: case.main.ping#future (mentions ping#plain)
+4 errors
