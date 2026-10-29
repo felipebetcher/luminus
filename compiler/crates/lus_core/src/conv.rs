@@ -1055,6 +1055,46 @@ impl Conversion<'_> {
 
     /// Two values that are neither glued nor functions nor metas: compared by
     /// what they are.
+    /// Whether two function types written with two classes are of one kind
+    /// (`lang.md` 2.5): one is written `0` and the other, with its class
+    /// computed, is erased by its result and its binders. The kind is read
+    /// with no type for the variables in scope, so a type variable counts as
+    /// `1` and leaves the function running: an answer of one kind holds
+    /// whatever they stand for. An error in the reading is an answer of two.
+    ///
+    /// # Cost
+    ///
+    /// One [`crate::class::class_of`] of the function type whose class is
+    /// computed: it opens its binders and reads its result.
+    ///
+    /// # Mirrors
+    ///
+    /// `lus_kernel::conv::one_kind`, two function types of one kind
+    /// (`lang.md` 2.5).
+    ///
+    /// # Called by
+    ///
+    /// [`Conversion::shapes`].
+    fn one_kind(
+        &self,
+        at: At,
+        left: (&Value, crate::term::PiClass),
+        right: (&Value, crate::term::PiClass),
+    ) -> bool {
+        use crate::term::PiClass;
+        let computed = match (left.1, right.1) {
+            (PiClass::Zero, PiClass::Computed) => right.0,
+            (PiClass::Computed, PiClass::Zero) => left.0,
+            _ => return false,
+        };
+        let none = |_: Lvl| None;
+        let locals = crate::class::Locals::Lookup(at.depth, &none);
+        matches!(
+            crate::class::class_of(self.cx, locals, computed),
+            Ok(crate::class::Class4::Zero)
+        )
+    }
+
     fn shapes(&mut self, at: At, left: &Value, right: &Value) -> Result<Conv, CoreError> {
         match (left, right) {
             // Two decided holes are the same when their goals are, whatever
@@ -1098,9 +1138,13 @@ impl Conversion<'_> {
                 Ok(Conv::Equal)
             }
             // A written `0 function` is another type than the same function
-            // type with its class computed: one is erased and one may run.
+            // type with its class computed, unless that one is erased too:
+            // two function types are one when they are of one kind
+            // (`lang.md` 2.5).
             (Value::Pi(left_closure, left_class), Value::Pi(right_closure, right_class)) => {
-                if left_class != right_class {
+                if left_class != right_class
+                    && !self.one_kind(at, (left, *left_class), (right, *right_class))
+                {
                     return Ok(self.different(left, right));
                 }
                 self.closures(at, (left, right), left_closure, right_closure)
