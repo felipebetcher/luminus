@@ -1507,7 +1507,7 @@ impl Conversion<'_> {
 
     /// Two stuck `match` eliminations. The same `match` is compared by its
     /// environments and by nothing else: what the environments answer is the
-    /// answer. Only the entries its motive and its branches name are read:
+    /// answer. Only what its motive and its branches read is compared:
     /// an environment holds every local in scope where the `match` was
     /// evaluated, and comparing the others, each computed, costs as much as
     /// the whole scope at each `match` met. Two `match`es of different ids,
@@ -1521,7 +1521,8 @@ impl Conversion<'_> {
     /// where a `fix` unfolds only on a constructor, and of Agda, where a call
     /// no clause matches is neutral and compared by its spine. What it loses
     /// is what they lose: two calls that differ only in something every branch
-    /// throws away.
+    /// throws away, when that is not a whole value no branch names or a field
+    /// no branch takes.
     fn match_elim(
         &mut self,
         at: At,
@@ -1535,8 +1536,11 @@ impl Conversion<'_> {
         self.match_bodies(at, here, left, right)
     }
 
-    /// The entries of two environments of one `match` that its terms name,
-    /// pairwise.
+    /// The entries of two environments of one `match` that its terms read,
+    /// pairwise: an entry read whole is compared whole, and one read only
+    /// through fields is compared at those fields (`lang.md` 2.3). Two calls
+    /// that build a record anew around the one field their branches read
+    /// are then the same call.
     fn named_envs(
         &mut self,
         at: At,
@@ -1547,19 +1551,36 @@ impl Conversion<'_> {
         if left.len() != right.len() {
             return Ok(self.different(here.0, here.1));
         }
-        let named = crate::strict::match_names(self.cx, id, left.level())?;
+        let reads = crate::strict::match_reads(self.cx, id, left.level())?;
         let mut places = Places::default();
-        for &place in named.iter() {
+        for (&place, read) in reads.iter() {
             let (Some(left), Some(right)) = (left.lookup(Ix(place)), right.lookup(Ix(place)))
             else {
                 // A term the `match` holds names a place its environment
                 // does not have.
                 return Err(CoreError::Malformed);
             };
-            let (left, right) = (left.clone(), right.clone());
-            let answer = self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
-            if let Some(settled) = places.add(answer) {
-                return Ok(settled);
+            let pairs = match read {
+                crate::strict::Read::Whole => vec![(left.clone(), right.clone())],
+                crate::strict::Read::Fields(paths) => {
+                    let mut pairs = Vec::with_capacity(paths.len());
+                    for path in paths {
+                        let (mut left, mut right) = (left.clone(), right.clone());
+                        for &(field, name) in path {
+                            left = crate::eval::project(self.cx, left, field, name)?;
+                            right = crate::eval::project(self.cx, right, field, name)?;
+                        }
+                        pairs.push((left, right));
+                    }
+                    pairs
+                }
+            };
+            for (left, right) in pairs {
+                let answer =
+                    self.step(Step::Captured(place), |run| run.values(at, &left, &right))?;
+                if let Some(settled) = places.add(answer) {
+                    return Ok(settled);
+                }
             }
         }
         Ok(places.done())

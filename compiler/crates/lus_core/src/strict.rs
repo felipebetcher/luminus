@@ -2081,11 +2081,26 @@ pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
     })
 }
 
-/// The variables a stuck `match` names in the environment it waits with,
-/// of `depth` values, by their index there: the ones its motive, its
-/// branches and its catch-all name. The scrutinee is not among them: it is the value the
+/// How a stuck `match` reads one entry of the environment it waits with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Read {
+    /// Somewhere as a whole value.
+    Whole,
+    /// Only through fields: each path is the fields taken from the entry
+    /// outward, as `state.book` takes `book` of `state`.
+    Fields(BTreeSet<Vec<(u32, Name)>>),
+}
+
+/// What a stuck `match` reads of the environment it waits with, by the
+/// index of each entry there.
+pub(crate) type Reads = BTreeMap<u32, Read>;
+
+/// The entries a stuck `match` reads in the environment it waits with,
+/// of `depth` values, by their index there, and how: the ones its motive, its branches and its
+/// catch-all name. The scrutinee is not among them: it is the value the
 /// `match` waits on. An entry of the environment that none of them names is
-/// one no branch ever reads.
+/// one no branch ever reads, and a field no path reaches is one no branch
+/// reads of an entry it names.
 ///
 /// The answer rests on the terms of the `match` alone, so the store keeps
 /// it until one of them changes.
@@ -2093,38 +2108,125 @@ pub(crate) fn names(cx: &Cx, term: TermId) -> Result<BTreeSet<u32>, CoreError> {
 /// # Cost
 ///
 /// A hit in the store is one lookup. A miss walks the motive, the branches and
-/// the catch-all once, as [`free_variables`] does, and keeps the set, so each
-/// `match` is walked once while its terms stand. [`crate::conv`] asks for it
-/// at every comparison of two stuck `match`es, which is then one lookup.
+/// the catch-all once, as [`free_variables`] does, and keeps the answer, so
+/// each `match` is walked once while its terms stand. [`crate::conv`] asks for
+/// it at every comparison of two stuck `match`es, which is then one lookup
 /// after the first.
 ///
 /// # Invariants
 ///
-/// The set is shared, not copied: callers read it through the
+/// The answer is shared, not copied: callers read it through the
 /// [`std::sync::Arc`].
 ///
 /// # Called by
 ///
 /// `crate::conv::Conversion::named_envs`, `crate::index_unify::in_spine`.
-pub(crate) fn match_names(
+pub(crate) fn match_reads(
     cx: &Cx,
     id: MatchId,
     depth: Lvl,
-) -> Result<std::sync::Arc<BTreeSet<u32>>, CoreError> {
-    if let Some(named) = cx.store().match_names(id) {
-        return Ok(named);
+) -> Result<std::sync::Arc<Reads>, CoreError> {
+    if let Some(reads) = cx.store().match_reads(id) {
+        return Ok(reads);
     }
     let parts = roots(cx, Term::Match(id))?;
-    let named =
-        free_variables(cx, parts.into_iter().skip(1).collect(), depth).map_err(
-            |stop| match stop {
-                Stop::Core(error) => error,
-                Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
-            },
-        )?;
-    let named = std::sync::Arc::new(named);
-    cx.store().keep_match_names(id, named.clone());
-    Ok(named)
+    let reads = free_reads(cx, parts.into_iter().skip(1).collect(), depth).map_err(|stop| {
+        match stop {
+            Stop::Core(error) => error,
+            Stop::CutShort(_) | Stop::Stuck(_) => CoreError::TooDeep,
+        }
+    })?;
+    let reads = std::sync::Arc::new(reads);
+    cx.store().keep_match_reads(id, reads.clone());
+    Ok(reads)
+}
+
+/// What the terms `roots` read of the variables they do not bind, by their
+/// index where the roots stand, as [`free_variables`] finds them. A chain
+/// of projections down to such a variable is a read of those fields; the
+/// variable met anywhere else is a read of the whole, and so is each
+/// variable of the scope of a meta met, the roots standing under `depth`
+/// binders.
+fn free_reads(cx: &Cx, roots: Vec<(TermId, u32)>, depth: Lvl) -> Result<Reads, Stop> {
+    let mut found = Reads::new();
+    let whole = |ix: u32, under: u32, found: &mut Reads| {
+        if let Some(free) = ix.checked_sub(under) {
+            found.insert(free, Read::Whole);
+        }
+    };
+    let scope = |meta: MetaId, found: &mut Reads| {
+        for level in cx.metas().kept(meta).iter() {
+            if let Some(ix) = level.to_index(depth) {
+                found.insert(ix.0, Read::Whole);
+            }
+        }
+    };
+    let mut todo = roots;
+    let mut seen: HashSet<(TermId, u32), IdHash> = HashSet::default();
+    let mut parts = Parts::default();
+    while let Some((term, under)) = todo.pop() {
+        if !seen.insert((term, under)) {
+            continue;
+        }
+        if let Some((ix, path)) = field_path(cx.store(), term) {
+            if let Some(free) = ix.checked_sub(under) {
+                let read = found
+                    .entry(free)
+                    .or_insert_with(|| Read::Fields(BTreeSet::new()));
+                if let Read::Fields(paths) = read {
+                    paths.insert(path);
+                }
+            }
+            continue;
+        }
+        parts.clear();
+        parts.of_term(cx, term)?;
+        for &(ix, past) in &parts.vars {
+            whole(ix, under.saturating_add(past), &mut found);
+        }
+        if let Some(Term::Meta(meta)) = cx.store().term(term) {
+            scope(meta, &mut found);
+        }
+        for child in &parts.terms {
+            let under = under.saturating_add(child.binders);
+            match cx.store().term(child.term) {
+                Some(Term::Var(ix)) => whole(ix.0, under, &mut found),
+                Some(Term::Meta(meta)) => scope(meta, &mut found),
+                Some(
+                    Term::Global(_)
+                    | Term::TypeCon(_)
+                    | Term::Ctor(_)
+                    | Term::Sort(..)
+                    | Term::Nat(_)
+                    | Term::Integer(..)
+                    | Term::Str(_)
+                    | Term::Decided(_),
+                ) => {}
+                _ => todo.push((child.term, under)),
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The variable a chain of one or more projections starts from, and the
+/// fields it takes, the first taken first.
+fn field_path(store: &TermStore, term: TermId) -> Option<(u32, Vec<(u32, Name)>)> {
+    let mut path = Vec::new();
+    let mut at = term;
+    loop {
+        match store.term(at)? {
+            Term::Proj(inner, field, name) => {
+                path.push((field, name));
+                at = inner;
+            }
+            Term::Var(ix) if !path.is_empty() => {
+                path.reverse();
+                return Some((ix.0, path));
+            }
+            _ => return None,
+        }
+    }
 }
 
 /// The terms a node holds, as roots of [`free_variables`].

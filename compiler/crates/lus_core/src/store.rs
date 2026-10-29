@@ -13,7 +13,7 @@ mod compact;
 
 pub use compact::Tail;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -25,6 +25,7 @@ use crate::arith::problem::Problem;
 use crate::count;
 use crate::ids::{CertificateId, DecidedId, FixId, FormId, LetId, MatchId, Name, NatId, Origin};
 use crate::ids::{IdHash, StrId, TelescopeId, TermId};
+use crate::strict::Reads;
 use crate::term::{
     Binder, BranchData, DecidedData, FixData, Form, LetData, MatchData, Range, Term,
 };
@@ -193,8 +194,8 @@ pub struct TermStore {
     /// the same hole wherever it stands, and a hole held in the hypotheses
     /// of many others is zonked once.
     zonked: HashMap<DecidedId, (u64, DecidedId)>,
-    /// The variables each `match` names in the environment it waits with,
-    /// as [`crate::strict::match_names`] reads them off its terms. Those
+    /// What each `match` reads of the environment it waits with, as
+    /// [`crate::strict::match_reads`] finds it in its terms. Those
     /// terms stay as they are until a node is overwritten or the store goes
     /// back, which empties this, so a `match` that conversion meets many
     /// times is read once.
@@ -213,14 +214,14 @@ pub struct TermStore {
     kept: Option<StoreMark>,
 }
 
-/// The table of what each `match` names. It is read through a shared
+/// The table of what each `match` reads. It is read through a shared
 /// store, so it sits behind a lock, and a store shared among threads still
 /// clones and reads as one.
 #[derive(Default)]
-struct Named(Mutex<HashMap<MatchId, Arc<BTreeSet<u32>>>>);
+struct Named(Mutex<HashMap<MatchId, Arc<Reads>>>);
 
 impl Named {
-    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<MatchId, Arc<BTreeSet<u32>>>> {
+    fn table(&self) -> std::sync::MutexGuard<'_, HashMap<MatchId, Arc<Reads>>> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -700,23 +701,23 @@ impl TermStore {
         self.zonked.insert(id, (changes, made));
     }
 
-    /// What a `match` names, when it was read since its terms last changed.
+    /// What a `match` reads, when it was found since its terms last changed.
     ///
     /// # Cost
     ///
     /// Takes the lock of the table and clones one `Arc`: constant time, and it
     /// copies none of the names.
-    pub(crate) fn match_names(&self, id: MatchId) -> Option<Arc<BTreeSet<u32>>> {
+    pub(crate) fn match_reads(&self, id: MatchId) -> Option<Arc<Reads>> {
         self.named.table().get(&id).cloned()
     }
 
-    /// Keeps what a `match` names, read off its terms as they stand.
+    /// Keeps what a `match` reads, found in its terms as they stand.
     ///
     /// # Cost
     ///
     /// Takes the lock of the table and inserts one entry: constant time, expected.
-    pub(crate) fn keep_match_names(&self, id: MatchId, named: Arc<BTreeSet<u32>>) {
-        self.named.table().insert(id, named);
+    pub(crate) fn keep_match_reads(&self, id: MatchId, reads: Arc<Reads>) {
+        self.named.table().insert(id, reads);
     }
 
     // ---- going back --------------------------------------------------------

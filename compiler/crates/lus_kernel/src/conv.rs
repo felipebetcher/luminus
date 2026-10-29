@@ -20,11 +20,11 @@
 //! limit of an outermost `conv` (`eval::MAX_STEPS`).
 
 use lus_core::store::Terms;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use lus_core::ids::{CtorId, DecidedId, FixId, Lvl, MatchId, Origin};
+use lus_core::ids::{CtorId, DecidedId, FixId, Ix, Lvl, MatchId, Origin, TermId};
 use lus_core::library::Known;
-use lus_core::term::Unfold;
+use lus_core::term::{Term, Unfold};
 use num_bigint::BigUint;
 
 use crate::eval::{
@@ -807,6 +807,158 @@ fn envs<S: Terms>(
     values(kernel, depth, &one.values(), &other.values(), mode)
 }
 
+/// The environments of two stuck values of one `match`, at what its terms
+/// read (`lang.md` 2.3): its motive, its branches and its catch-all, not its
+/// scrutinee, which is the value both wait on. A variable those terms read
+/// whole is compared whole, one they read only through fields is compared
+/// at each of those fields, and one they never name is not compared, since
+/// no branch can tell two values of it apart.
+///
+/// # Cost
+///
+/// One [`taken`] of the terms of the `match`, linear in their distinct
+/// subterms, at each comparison of two such values, then one comparison
+/// for each variable read whole and one for each path of fields.
+fn match_envs<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    depth: Lvl,
+    id: MatchId,
+    (one, other): (&Env, &Env),
+    mode: Mode,
+) -> Result<Answer, Refusal> {
+    if one.same(other) {
+        return Ok(Answer::Equal);
+    }
+    if one.len() != other.len() {
+        return Ok(Answer::Different);
+    }
+    let Ok(parts) = lus_core::children::children(kernel.store, kernel.signature, Term::Match(id))
+    else {
+        return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+    };
+    let mut memo = BTreeMap::new();
+    let mut read = BTreeMap::new();
+    // The first part is the scrutinee.
+    for part in parts.iter().skip(1) {
+        let Some(node) = kernel.store.term(part.term) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let inner = taken(kernel, part.term, node, &mut memo)?;
+        join(&mut read, &inner, part.binders);
+    }
+    for (ix, how) in read {
+        let (Some(a), Some(b)) = (one.get(Ix(ix)), other.get(Ix(ix))) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        let (a, b) = (a.clone(), b.clone());
+        let pairs = match how {
+            Taken::Whole => vec![(a, b)],
+            Taken::Fields(paths) => {
+                let mut pairs = Vec::new();
+                for path in paths {
+                    let (mut x, mut y) = (a.clone(), b.clone());
+                    for field in path {
+                        x = eval::project(kernel, &x, field, Origin::CHECKER)?;
+                        y = eval::project(kernel, &y, field, Origin::CHECKER)?;
+                    }
+                    pairs.push((x, y));
+                }
+                pairs
+            }
+        };
+        for (x, y) in pairs {
+            let found = compare(kernel, depth, &x, &y, mode)?;
+            if found != Answer::Equal {
+                return Ok(found);
+            }
+        }
+    }
+    Ok(Answer::Equal)
+}
+
+/// How the terms of a `match` read one variable they do not bind.
+#[derive(Clone)]
+enum Taken {
+    /// Somewhere as a whole value.
+    Whole,
+    /// Only through fields: each path is the field numbers taken from the
+    /// variable outward.
+    Fields(BTreeSet<Vec<u32>>),
+}
+
+/// What the term `node`, stored at `id`, reads of the variables it does
+/// not bind, by their index where it stands. A chain of projections that
+/// ends at a variable reads those fields of it; a variable anywhere else is
+/// read whole. `memo` holds the answer for each subterm already read.
+///
+/// # Cost
+///
+/// Linear in the distinct subterms of the term that `memo` does not hold
+/// yet; each answer is cloned into its parent's.
+fn taken<S: Terms>(
+    kernel: &mut Kernel<'_, S>,
+    id: TermId,
+    node: Term,
+    memo: &mut BTreeMap<TermId, BTreeMap<u32, Taken>>,
+) -> Result<BTreeMap<u32, Taken>, Refusal> {
+    if let Some(known) = memo.get(&id) {
+        return Ok(known.clone());
+    }
+    let mut out = BTreeMap::new();
+    let mut path = Vec::new();
+    let mut at = node;
+    while let Term::Proj(inner, field, _) = at {
+        path.push(field);
+        let Some(next) = kernel.store.term(inner) else {
+            return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+        };
+        at = next;
+    }
+    match at {
+        Term::Var(ix) if path.is_empty() => {
+            out.insert(ix.0, Taken::Whole);
+        }
+        Term::Var(ix) => {
+            path.reverse();
+            out.insert(ix.0, Taken::Fields(BTreeSet::from([path])));
+        }
+        _ => {
+            let Ok(children) = lus_core::children::children(kernel.store, kernel.signature, node)
+            else {
+                return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+            };
+            for child in children {
+                let Some(inner) = kernel.store.term(child.term) else {
+                    return Err(kernel.refuse(Origin::CHECKER, Why::Malformed));
+                };
+                enter(kernel, Origin::CHECKER)?;
+                let read = taken(kernel, child.term, inner, memo);
+                leave(kernel);
+                join(&mut out, &read?, child.binders);
+            }
+        }
+    }
+    memo.insert(id, out.clone());
+    Ok(out)
+}
+
+/// Adds to `out` what a part read, its indices taken out from under the
+/// `binders` it stands under: a variable read whole anywhere is read whole.
+fn join(out: &mut BTreeMap<u32, Taken>, read: &BTreeMap<u32, Taken>, binders: u32) {
+    for (ix, how) in read {
+        let Some(free) = ix.checked_sub(binders) else {
+            continue;
+        };
+        match (out.get_mut(&free), how) {
+            (Some(Taken::Whole), _) => {}
+            (Some(Taken::Fields(mine)), Taken::Fields(paths)) => mine.extend(paths.iter().cloned()),
+            _ => {
+                out.insert(free, how.clone());
+            }
+        }
+    }
+}
+
 /// Whether two function types written with two classes are of one kind
 /// (`lang.md` 2.5): one is written `0` and the other, with its class
 /// computed, is erased. Conversion knows no context, so the kind is read
@@ -870,7 +1022,9 @@ fn spines<S: Terms>(
         let found = match (a, b) {
             (Elim::App(x), Elim::App(y)) => values(kernel, depth, x, y, mode)?,
             (Elim::Proj(x), Elim::Proj(y)) => Answer::of(x == y),
-            (Elim::Match(x, e), Elim::Match(y, f)) if x == y => envs(kernel, depth, e, f, mode)?,
+            (Elim::Match(x, e), Elim::Match(y, f)) if x == y => {
+                match_envs(kernel, depth, *x, (e, f), mode)?
+            }
             (Elim::Match(x, e), Elim::Match(y, f)) => {
                 matches(kernel, depth, (*x, e), (*y, f), mode)?
             }

@@ -638,9 +638,9 @@ fn in_spine(cx: &Cx, level: Lvl, depth: Lvl, spine: &Spine, rec: u32) -> Result<
             // environment it waits with is what could hold the variable: the
             // entries its terms name, and no other.
             Elim::Match(id, env) => {
-                let named = crate::strict::match_names(cx, *id, env.level())?;
+                let named = crate::strict::match_reads(cx, *id, env.level())?;
                 let read: Vec<Value> = named
-                    .iter()
+                    .keys()
                     .filter_map(|ix| env.lookup(Ix(*ix)).cloned())
                     .collect();
                 answer.and(in_values(cx, level, depth, &read, false, rec)?)

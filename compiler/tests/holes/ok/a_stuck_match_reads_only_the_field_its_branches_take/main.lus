@@ -1,0 +1,34 @@
+// Two calls of `held_of` that do not reduce are the same when what their
+// branches read is the same (lang.md 2.3). The branches read `state.book`
+// only, and `variable_join(.Free, book)` is `book`, so a `Pieces` built
+// anew around `rest.book` and another count is `rest` to them. A hole of
+// the equation finds what `.Refl` proves (lang.md 3.2), and one over
+// `length` takes it by congruence.
+
+(Variable, variable_join) = std.ghost;
+
+Pieces = 0 type { Pieces(book: Variable(List(Nat)), count: Nat), };
+
+held_of = function (state: Pieces) -> List(Nat) {
+    match state.book {
+        .Held(items) { items }
+        .Free { .Nil }
+        .Clash { .Nil }
+    }
+};
+
+same = function (rest: Pieces, n: Nat)
+    -> Eq(held_of(rest), held_of(.Pieces(variable_join(.Free, rest.book), n))) {
+    .Refl
+};
+
+decided = function (rest: Pieces, n: Nat)
+    -> Eq(held_of(rest), held_of(.Pieces(variable_join(.Free, rest.book), n))) {
+    _
+};
+
+lengths = function (rest: Pieces, n: Nat)
+    -> Eq(length(held_of(rest)), length(held_of(.Pieces(variable_join(.Free, rest.book), n)))) {
+    held = same(rest, n);
+    _
+};
