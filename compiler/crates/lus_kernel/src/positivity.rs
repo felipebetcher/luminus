@@ -13,7 +13,7 @@ use lus_core::store::Terms;
 use std::collections::{BTreeMap, BTreeSet};
 
 use lus_core::check::CheckInfo;
-use lus_core::ids::{GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
+use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Origin, TermId, TypeConId};
 use lus_core::signature::Signature;
 use lus_core::term::{Binder, Term};
 
@@ -83,6 +83,7 @@ pub fn check_positivity<S: Terms>(
                     reach: BTreeMap::new(),
                     next: bound,
                     depth: Depth::default(),
+                    skip_params: false,
                 };
                 let env = walker.fresh_env(bound);
                 if !walker.positive(Item::Term(env, binder.ty))? {
@@ -238,6 +239,10 @@ struct Walker<'k, 'a, S: Terms> {
     /// The level the next fresh variable gets.
     next: u32,
     depth: Depth,
+    /// Whether the walk skips the parameters of a constructor: inside an
+    /// argument of a declared former whose binder is not a `Type`, where
+    /// they repeat the type the argument has (`lang.md` 2.4).
+    skip_params: bool,
 }
 
 impl<S: Terms> Walker<'_, '_, S> {
@@ -311,6 +316,23 @@ impl<S: Terms> Walker<'_, '_, S> {
             },
             Term::TypeCon(id) => Ok(self.is_self(id)),
             Term::Global(id) => self.reaches(id),
+            Term::App(head, args) if self.skip_params => {
+                let store = self.kernel.store;
+                let head_node = store.term(head).ok_or_else(|| self.malformed(head))?;
+                let skip = match head_node {
+                    Term::Ctor(ctor) => self.ctor_params(ctor)?,
+                    _ => 0,
+                };
+                if skip == 0 && self.occurs_term(env, local, head)? {
+                    return Ok(true);
+                }
+                for arg in store.terms(args).iter().skip(skip) {
+                    if self.occurs_term(env, local, *arg)? {
+                        return Ok(true);
+                    }
+                }
+                Ok(false)
+            }
             Term::Match(id) => {
                 // A `match` is read without its motive, which is a type
                 // about the result and not a part of it.
@@ -398,7 +420,14 @@ impl<S: Terms> Walker<'_, '_, S> {
             }
             ValueKind::Tuple(fields) => self.occurs_values(fields),
             ValueKind::TypeCon(id, args) => Ok(self.is_self(*id) || self.occurs_values(args)?),
-            ValueKind::Ctor(_, args) => self.occurs_values(args),
+            ValueKind::Ctor(id, args) => {
+                let skip = if self.skip_params {
+                    self.ctor_params(*id)?
+                } else {
+                    0
+                };
+                self.occurs_values(args.get(skip..).unwrap_or_default())
+            }
             ValueKind::Fix(id, env, spine) => {
                 let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
                 let data = store.fix_data(*id).ok_or(malformed)?;
@@ -474,6 +503,17 @@ impl<S: Terms> Walker<'_, '_, S> {
             }
         }
         Ok(false)
+    }
+
+    /// How many parameters of its type a constructor takes before its
+    /// fields.
+    fn ctor_params(&self, id: CtorId) -> Result<usize, Refusal> {
+        let signature = self.kernel.signature;
+        let owner = signature
+            .ctor(id)
+            .and_then(|decl| signature.type_con(decl.type_con))
+            .ok_or_else(|| self.kernel.refuse(Origin::CHECKER, Why::Malformed))?;
+        Ok(self.store().telescope_len(owner.params) as usize)
     }
 
     fn is_self(&self, id: TypeConId) -> bool {
@@ -698,7 +738,9 @@ impl<S: Terms> Walker<'_, '_, S> {
 
     /// A declared former applied, an `extern` or an `axiom` with no body: it
     /// is taken to be positive in its parameters of type `Type` (`lang.md`
-    /// 2.4), and takes no occurrence in the others.
+    /// 2.4), and takes no occurrence in the others, where the parameters of
+    /// a constructor are not read: typing fixes them from the arguments
+    /// before.
     fn declared(&mut self, id: GlobalId, args: Vec<Item>) -> Result<bool, Refusal> {
         let store = self.kernel.store;
         let malformed = self.kernel.refuse(Origin::CHECKER, Why::Malformed);
@@ -714,7 +756,10 @@ impl<S: Terms> Walker<'_, '_, S> {
             let fine = if of_type {
                 self.positive(arg)?
             } else {
-                !self.occurs(&arg)?
+                let outer = std::mem::replace(&mut self.skip_params, true);
+                let found = self.occurs(&arg);
+                self.skip_params = outer;
+                !found?
             };
             if !fine {
                 return Ok(false);

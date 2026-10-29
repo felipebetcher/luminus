@@ -8,7 +8,7 @@
 (Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
 (Ref, Access) = std.memory;
 (ThreadId, Mask) = std.invariant;
-(Machine, Request, Step, Wake, Frame, NoSlots, AfterOf, TaskCell) = std.driver;
+(Machine, Request, Step, Wake, Frame, NoSlots, AfterOf, TaskCell, no_bound) = std.driver;
 memory = std.memory;
 
 // ---- A task that gives its state --------------------------------------------
@@ -74,7 +74,8 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     };
     mut parent.count = 1;
     task: TaskCell(echo, 7) = .TaskCell(
-        header = .Header(link = 0, run = 0, flags = 0, waiter = 0),
+        header = .Header(link = 0, run = 0, flags = 0, waiter = 0, start = 0),
+        mail = .Letter(reply = .Yield(result = .Ok(value = .Unit)), want = .Request(op = .Yield, bound = no_bound)),
         result = 0,
         frame = .Frame(state = 7, slots = .NoSlots),
     );
@@ -87,6 +88,11 @@ main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
     // The slot is emptied before the record is freed: its access is whole
     // again once the fields the call took are mended.
     memory.move_out(at = parent.slot.header.ref);
+    // The mailbox held the letter written above, a yield's reply: nothing
+    // else is in it.
+    (got = letter) = memory.move_out(at = parent.slot.mail.ref);
+    .Letter(reply = answered) = letter;
+    .Yield(result = yielded) = answered else { _ { .Error(reason = exit(status = 1)) } };
     memory.move_out(at = parent.slot.result.ref);
     memory.move_out(at = parent.slot.frame.state.ref);
     memory.move_out(at = parent.slot.frame.slots.ref);
