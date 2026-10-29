@@ -1264,7 +1264,17 @@ and a write through an index, `List` for a list or array literal, and
 
 `compiler/bench.sh` measures `lus check` of `std/` and `examples/` in the
 release profile: the instructions the run retires, read from
-`/usr/bin/time -l`, its time, and the counts of `--timings`. `bench.sh save`
+`/usr/bin/time -l` on macOS and from `perf stat` on Linux, its time, and the
+counts of `--timings`. A measurement on Linux without `perf` has the time,
+the peak from GNU time and the counts, and no instructions.
+
+On Linux the compiler needs `clang` of LLVM 21 (section 3.8), which Ubuntu
+24.04 does not ship: `scripts/cloud-setup.sh` installs it from apt.llvm.org,
+with the toolchain of `compiler/rust-toolchain.toml` and cargo-nextest, and is
+the setup script of a cloud session's environment. `scripts/session-start.sh`
+runs at the start of every session, does nothing outside the cloud, and in
+the cloud links the cached build directory and starts a build of the tests in
+the background. `bench.sh save`
 keeps a measurement as the baseline, in `compiler/target/bench/`, and
 `bench.sh` compares the next one with it, line by line. The instructions
 vary by a few tenths of a percent between runs of one binary, where the
