@@ -1008,7 +1008,7 @@ what was kept of a hypothesis is not what the scope holds
 
 ## 15. A child's result typed by its arguments loses them where the parent resumes
 
-Fixed, with `a_child_gives_back_a_token_typed_by_its_arguments`: the state keeps `fg#k: Eq(fa#k, <arguments>)`, matched `.Refl` where the parent resumes, and `apart` is written at the cell of the access whose address is a field address, which the kernel reads its values off.
+Fixed, with `a_child_gives_back_a_token_typed_by_its_arguments`: the state keeps `fg#k: Eq(fa#k, <arguments>)`, matched `.Refl` where the parent resumes, and `apart` is written at the cell of the access whose address is a field address, which the kernel reads its values off. Arguments that read a binding with no name, as `cells` left out does, or an alias of a value the lowering bound, `first = reply#0`, are read through it. Not covered: 38.
 
 Was open, half done. A parent that awaits a child whose result holds
 `access: Access(buffer, items)`, `buffer` and `items` among the child's
@@ -1066,7 +1066,10 @@ the `Host` is at a trace no name reaches, so a loop written there cannot
 type `host: Host(append(ran, done))` (LUS4018, "`host` went to ...") nor
 `Host(append(ran, _))` (LUS2001, "expected `Nil`, found
 `driver.connect(...).await._`"). Every loop that awaits starts where its
-body starts; a loop after a connect is a child of its own.
+body starts; a loop after a connect is a child of its own. A spawn before
+the loop does the same: the loop's exit is LUS4023, "this exit does not
+leave `host` ... as the loop found it: `host` was used at line ..." (the
+spawn), with `ran: List(Event) = _`.
 
 ## 17. Smaller ones
 
@@ -1305,3 +1308,267 @@ explicit `memory.gather(at = kids)` after `as_array` checks
 (`a_child_runs_in_a_cell_of_its_parents_frame`). 2.10 reads `.Uninit` as
 `[.Uninit; n]` where that is asked; the end of a cell should be answered by
 the same moves, so the reverse is the checker's to write.
+
+## 33. A member's token from a tracked call, typed by a loop state, is refused by the kernel
+
+Open. The checker accepts the loop below and the kernel refuses `map#step`
+(LUS7001, "the type of this term is not the type its place asks for"). It
+checks with `t = .Ticket` built in the arguments, with a `Ticket` whose type
+does not name `item`, or with the same placement written straight, with no
+loop. It still fails with the ticket taken apart from an indexed loop state
+instead of made by a call. An awaited child, with no group, that takes a
+token from a tracked call checks, in a loop or not. Maybe the kernel's side
+of 24.
+
+```lus
+(Event, Host) = std.effects;
+(Ref, Alloc) = std.memory;
+(GroupCell, Group) = std.driver;
+memory = std.memory;
+driver = std.driver;
+
+Ticket = tracked type (k: Nat) { Ticket };
+
+make = tracked function (i: Nat) -> (t: Ticket(i)) {
+    (t = .Ticket)
+};
+
+hold = async function (x: u32, t: Ticket(nat(x))) -> (v: u32, t: Ticket(nat(x))) {
+    .Yield(result = yielded) = driver.yield_now().await;
+    (v = x, t = t)
+};
+
+Held = tracked type (gc: Ref(GroupCell(hold, 1))) {
+    Held(seated: 0 List(Option(hold.Args)), group: Group(gc, seated)),
+};
+
+map = async function (gc: Ref(GroupCell(hold, 1)), opened: Group(gc, driver.empty_seats(1, A = hold.Args))) -> (n: u32, held: Held(gc)) {
+    loop (
+        item: u32 = 0,
+        ran: List(Event) = .Nil,
+        held: Held(gc) = .Held(group = opened),
+        host: Host(append(ran, done)),
+    ) unbounded {
+        .Held(seated = seated, group = group) = held;
+        .Yes(proof = fits) = item < 2 else { .No { (n = item, held = .Held(group = group)) } };
+        (t = tk) = make(i = nat(item));
+        (placed = got) = driver.place(at = gc, fut = hold(x = item, t = tk), F = hold, n = 1, group = group);
+        .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+            .Error(reason = (fut = back, group = full)) {
+                .Future(args = (t = tb)) = back;
+                .Ticket = tb;
+                self(item = item + 1, held = .Held(group = full))
+            }
+        };
+        .Spawn(key, held = promised) = driver.member_spawn(cell = seat, run, step, F = hold, head = gc.head.ref, ids = ids, part = memory.part_half(kept), sid = sid, first = first, begun = begun, seen = seen, n = nm, stake = sealed, words = words, ender = ender, waiter = waiter).await;
+        (group = again) = driver.placed(F = hold, head = gc.head.ref, s, n = 1, at = gc, is = .Refl, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+        self(item = item + 1, held = .Held(group = again))
+    }
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 34. A result token typed by a runtime field and an erased field of the same result
+
+Open. LUS4001 at the function: "`_._.range` is a token that has no name,
+and it is used more than once". A result typed by the argument `k` and its
+own erased `after` checks, and so does one typed by a runtime field alone,
+`(j: u64, t: Ticket(nat(j)))`, or by an erased field alone, `(n: u8, w: 0
+u64, access: Access(cell, w))`.
+
+```lus
+(Access) = std.memory;
+memory = std.memory;
+driver = std.driver;
+
+data = memory.static(value = [1, 2, 3, 4, 5, 6, 7, 8], T = Array(u64, 8));
+
+scale = async function (k: u64, cells: 0 Array(u64, 4), access: Access(memory.at_offset(data, mul(4, nat(k)), count = 4), cells))
+    -> (j: u64, after: 0 Array(u64, 4), range: Access(memory.at_offset(data, mul(4, nat(j)), count = 4), after)) {
+    .Yield(result = yielded) = driver.yield_now().await;
+    (j = k, after = cells, range = access)
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 35. Awaiting a child that places a member in a group
+
+Open. LUS5003, "something that may not end is in an erased position", at
+the `.await` in `parent`. The child has no loop, so it is not 18. Which
+callee makes the child's machine one that may not end is not known.
+
+```lus
+(Event, Host) = std.effects;
+(Ref) = std.memory;
+(GroupCell, Group) = std.driver;
+memory = std.memory;
+driver = std.driver;
+
+Ticket = tracked type { Ticket };
+
+hold = async function (x: u64, t: Ticket) -> (v: u64, t: Ticket) {
+    .Yield(result = yielded) = driver.yield_now().await;
+    (v = x, t = t)
+};
+
+Held = tracked type (gc: Ref(GroupCell(hold, 1))) {
+    Held(seated: 0 List(Option(hold.Args)), group: Group(gc, seated)),
+};
+
+spawn_one = async function (gc: Ref(GroupCell(hold, 1)), opened: Group(gc, driver.empty_seats(1, A = hold.Args))) -> (n: u64, held: Held(gc)) {
+    (placed = got) = driver.place(at = gc, fut = hold(x = 21, t = .Ticket), F = hold, n = 1, group = opened);
+    .Ok(value = (s, cell = seat, run, step, at_seat = at_seat, ids = ids, kept = kept, sid = sid, first = first, begun = begun, seen = seen, nm = nm, stake = sealed, words = words, ender = ender, waiter = waiter, placing = placing)) = got else {
+        .Error(reason = (fut = back, group = full)) {
+            .Future(args = (t = tb)) = back;
+            .Ticket = tb;
+            (n = 1, held = .Held(group = full))
+        }
+    };
+    .Spawn(key, held = promised) = driver.member_spawn(cell = seat, run, step, F = hold, head = gc.head.ref, ids = ids, part = memory.part_half(kept), sid = sid, first = first, begun = begun, seen = seen, n = nm, stake = sealed, words = words, ender = ender, waiter = waiter).await;
+    (group = again) = driver.placed(F = hold, head = gc.head.ref, s, n = 1, at = gc, is = .Refl, cell = seat, at_seat = at_seat, ids = ids, kept = kept, placing = placing, held = promised);
+    (n = 0, held = .Held(group = again))
+};
+
+parent = async function (gc: Ref(GroupCell(hold, 1)), opened: Group(gc, driver.empty_seats(1, A = hold.Args))) -> (n: u64, held: Held(gc)) {
+    (n = got, held = back) = spawn_one(gc, opened = opened).await;
+    (n = got, held = back)
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 36. `exit` in an async body after `driver.place`
+
+Open. In `spawn_one` of 35, with the result `Result((n: u64, held:
+Held(gc)), Exited)` and the `else` branch `.Error(reason = (fut = back,
+group = full)) { .Error(reason = exit(status = 1)) }`: LUS4018, "no
+`effects.Host(append(_, done))` is in scope for `host`: `host` went to
+`place` ..., ... went to `exit`". An async function that yields, then calls
+`puts` and gives `.Error(reason = exit(status = 1))`, checks.
+
+## 37. A loop whose states are typed by another state, around a `join_next`
+
+Open, not reduced. A loop with `tail: 0 Array(u64, sub(16, mul(4,
+nat(item))))`, `full: Filled(tail)` and `rest: Access(at_offset(data,
+mul(4, nat(item)), ...), tail)` beside the group's state: with a `place` in
+the loop, LUS9002 at the async function; with the only stop a `join_next`,
+LUS2001 at that `await`, "expected `Eq(f#3, cast(value = f#3))`, found
+`Eq(f#3, f#3)`", the shape of 10. The three packed in one indexed tracked
+state, `Rest(nat(item))`, check (and reach 33).
+
+## 38. A proof the checker decided over the whole scope, among a child's arguments
+
+Open. A proof binder of the child left out, `full: Filled(before)` of
+`io.read_line`, is a decided hole applied to every local in scope:
+`perform#`, `thread`, `host` and the bindings with no name. A state cannot
+name them, so the stop keeps no equation of the child's arguments (15), and
+the parent gets the result at `ra#k`: `expected Open(args#.file,
+NonBlocking), found Open(ra#0.file, ra#0.waits)`, or LUS9002 where it awaits
+`write_all` after. The proof given by name, `full = full`, `within =
+under`, checks: one async function then awaits `read_line` and then
+`write_all` on one buffer and gives the buffer and the `Open` back. A fix
+reads only what the decision read, or keeps such a component as a field of
+its own read off `a#k`.
+
+```lus
+(Event, Host) = std.effects;
+(Ref, Access) = std.memory;
+(Descriptor, Open) = std.system;
+driver = std.driver;
+io = std.io;
+
+reads = async function (file: Descriptor, room: Ref(Array(u8, 16)), blank: 0 Array(u8, 16), full: Filled(blank), open: Open(file, .NonBlocking), access: Access(room, blank))
+    -> (long: usize, open: Open(file, .NonBlocking), after: 0 Array(u8, 16), access: Access(room, after)) {
+    (filled = long, below = under, after = heard, full = got_full, open = read_open, access = read_access) =
+        io.read_line(file, size = 16, buffer = room, held = 0, delimiter = 10, bound = driver.no_bound, before = blank, open = open, access = access).await;
+    (long, open = read_open, after = heard, access = read_access)
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 39. A group member that awaits a child does not build
+
+Open. `a_bounded_map_in_two_seats_on_evented` with `double` doing `y =
+pause().await;`, `pause = async function () -> u32 { yield; 1 }`, checks,
+and `lus build` gives LUS9003, "the size or the alignment of a closed type
+does not compute", at `std/driver.lus` `(n = stride) =
+memory.size_word(T = TaskCell(F = F));`. So a handler in a group cannot
+await `read_line` and `write_all`; `an_echo_server_in_two_seats_on_evented`
+writes its read and its write as requests of its own.
+
+## 40. The kernel reads another problem where a group cell is allocated in the body
+
+Open, not reduced, and moot while 39 stands. A server that allocates its
+`GroupCell` and calls `open_group` itself, with a member that awaits a
+child: LUS7001 at `serve#step`, "reads another problem for a decided hole
+than its certificate was found for", "fact 0, read from hypothesis 0; the
+checker read 1 unknowns and the kernel 2". It checks where the member
+awaits no child, or where the cell comes in as arguments.
+
+## 41. A request that takes a token the reply before gave is refused by the kernel
+
+Open. LUS7001 at `twice#Asks`, "the type of this term is not the type its
+place asks for". Binding the reply's `file` and `waits` and matching their
+equations does not help. `back` passed through `keep = function (file,
+open: Open(file, .NonBlocking)) -> (open: Open(file, .NonBlocking)) { (open)
+}` before the second request checks.
+
+```lus
+(Event, Host) = std.effects;
+(Request) = std.driver;
+(Descriptor, Open) = std.system;
+driver = std.driver;
+
+twice = async function (file: Descriptor, open: Open(file, .NonBlocking)) -> (n: u8, open: Open(file, .NonBlocking)) {
+    first: Request = .Request(op = .Ready(file, interest = .Readable, waits = .NonBlocking, open = open, free = .Unit), bound = driver.no_bound);
+    reply = first.await;
+    .Ready(open = back) = reply;
+    second: Request = .Request(op = .Ready(file, interest = .Readable, waits = .NonBlocking, open = back, free = .Unit), bound = driver.no_bound);
+    answer = second.await;
+    .Ready(open = again) = answer;
+    (n = 1, open = again)
+};
+
+main = function () -> u8 { 0 };
+```
+
+## 42. An async root that spawns a group server is too deep
+
+Open, not reduced. An async root that spawns a server that places its
+handlers in a group, sleeps, cancels it and joins it: LUS9002, with a
+handler that does nothing and a server that only places one. A server
+whose loop holds the cell of a client task it spawned, its access before
+the spawn and the task after, hits it too. So
+`an_echo_server_in_two_seats_on_evented` runs the server as the root of
+`block_on`, stops it by the deadline of its accept, and has `main` be the
+client.
+
+## 43. A `join_next` waited before `next` can miss a member that ended
+
+Open, a driver defect. On `evented`, a turn that waits `join_next` first
+and calls `next` after hangs in `kevent` where a member ended before the
+wait: the end was written, and nothing wakes the wait. `next` first, and
+`join_next` only on `.NotYet`, as the comment on `join_next` in
+`driver.lus` says, works. `a_bounded_map_in_two_seats_on_evented` and
+`a_race_of_two_tasks_in_a_group_on_evented` wait first and pass only
+because their members end later.
+
+## 44. Smaller ones, from the server
+
+- An array local of an async body lent to an awaited child: LUS4018, "no
+  access to `room`".
+- An `alloca` buffer lent to an awaited child: LUS4018, the record of slots
+  wants the cell `.Uninit`.
+- `.CancelAll = ....await` in a binding with `else`: LUS2043. A `match`
+  checks.
+- One LUS9003, "an id that this store does not hold", at a function that
+  was right, while another definition had an error.
+- `driver.reseat(seated, nat(s), .Some(value = (conn)))` after `placed`:
+  LUS4023, "`f#15.open` does not leave this branch", the shape of 24.
+  `seated` left out, and found, checks.
+- `driver.place` does not say the seat it took was empty: the `none` fact
+  of `Placing` is not `pub`, so a program cannot prove that every member it
+  placed comes back before `Drained`, and checks a count at run time.
