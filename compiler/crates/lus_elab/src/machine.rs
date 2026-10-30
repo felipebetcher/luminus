@@ -3920,6 +3920,18 @@ impl Lowering<'_, '_, '_, '_> {
         let ty = self.names.map(|names| self.output_at(&names));
         let pat = self.tree.pat_named("result#");
         out.push(self.tree.let_stmt(pat, ty, value, None));
+        // Each cell of the frame ends here, as the cell of a local ends at
+        // the `}` of its scope: `.Uninit`, by the moves any request that asks
+        // `.Uninit` makes, `gather` among them (`lang.md` 2.10, 4.6). Each
+        // is asked in a statement of its own, where a move can be written.
+        for k in 0..self.frame_cells.len() {
+            let place = self.frame_place(k);
+            let address = self.tree.expr(Expr::AddressOf(place));
+            let emptied = self.tree.path(&["std", "driver", "emptied"]);
+            let arg = self.tree.arg(Some("at"), address);
+            let call = self.tree.call(emptied, &[arg]);
+            out.push(self.tree.expr_stmt(call));
+        }
         let value = self.tree.name("result#");
         let at = self.tree.name("out#");
         let slot = self.tree.expr(Expr::Deref(at));

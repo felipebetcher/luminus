@@ -37,9 +37,8 @@ parent = async function (n: u64) -> u64 {
     driver.ended(at = kid, held = back, joined = driver.surely(joined));
     (got) = memory.move_out(at = kid.result.ref);
     // The array of one empty cell is the empty array again, which the end of
-    // the scope asks.
+    // the scope gathers.
     memory.as_array(at = kids);
-    memory.gather(at = kids);
     got
 };
 

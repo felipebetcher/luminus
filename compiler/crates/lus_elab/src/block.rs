@@ -1798,7 +1798,7 @@ fn statements_in_scope(
         let Some(tail) = tail else {
             // The cells of the locals whose scope ends here end before the
             // block gives what it gives (`lang.md` 2.10).
-            return crate::memory::end_cells(ctx, block, &mut |ctx| {
+            return crate::memory::end_cells(ctx, block, expected, &mut |ctx| {
                 note_block_end(ctx, block);
                 let mut unit = |ctx: &mut Ctx, expected: &Value| no_value(ctx, block, expected);
                 if let Some(made) = crate::loops::exit_no_value(ctx, block, expected, &mut unit)? {
@@ -1812,7 +1812,7 @@ fn statements_in_scope(
         let mut inner = |ctx: &mut Ctx| {
             // The cells of the locals whose scope gives its value here end
             // before it is given (`lang.md` 2.10).
-            crate::memory::end_cells(ctx, tail, &mut |ctx| {
+            crate::memory::end_cells(ctx, tail, expected, &mut |ctx| {
                 note_block_end(ctx, block);
                 let made = ctx.make_end(&mut |ctx| {
                     let made = tail_value(ctx, tail, expected)?;

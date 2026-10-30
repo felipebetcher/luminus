@@ -1207,7 +1207,7 @@ pub(crate) fn binding(
 /// front of what `body` makes (`lang.md` 2.10): the innermost first. The
 /// access is asked whole, with a content that is `.Uninit` or of class `*`
 /// (LUS4019, LUS4006), and the end uses it.
-pub fn end_cells(ctx: &mut Ctx, leaf: ExprId, body: Rest<'_>) -> Elab<TermId> {
+pub fn end_cells(ctx: &mut Ctx, leaf: ExprId, expected: &Value, body: Rest<'_>) -> Elab<TermId> {
     let ending: Vec<CellLocal> = ctx
         .memory_now()
         .cells
@@ -1221,7 +1221,7 @@ pub fn end_cells(ctx: &mut Ctx, leaf: ExprId, body: Rest<'_>) -> Elab<TermId> {
     }
     let here = ctx.locals_len();
     let checkpoint = ctx.checkpoint();
-    let made = ends(ctx, &ending, leaf, body);
+    let made = ends(ctx, &ending, (leaf, expected), body);
     ctx.truncate_locals(here);
     let Err(error) = made else {
         return made;
@@ -1240,13 +1240,92 @@ pub fn end_cells(ctx: &mut Ctx, leaf: ExprId, body: Rest<'_>) -> Elab<TermId> {
     }
 }
 
-fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> Elab<TermId> {
+fn ends(
+    ctx: &mut Ctx,
+    ending: &[CellLocal],
+    (leaf, expected): (ExprId, &Value),
+    body: Rest<'_>,
+) -> Elab<TermId> {
     let Some((cell, rest)) = ending.split_first() else {
         return body(ctx);
     };
     let origin = ctx.origin_of_expr(leaf);
     let loc = ctx.expr_loc(leaf);
     let text = ctx.text_of(cell.name);
+    let at = cell_field(ctx, cell.cell, CELL_AT, origin)?;
+    let at = ctx.eval(at)?;
+    // An array whose cells are not of class `*` is asked `.Uninit`: where
+    // each of its cells is `.Uninit`, the request gathers them, as any
+    // request that asks `.Uninit` does (`lang.md` 2.10, 4.6). The move is
+    // written here, and the end asked again under it. Where the array holds
+    // something else, the end asks what it holds, and says why that cannot
+    // end.
+    let gathers = matches!(ctx.force(&cell.ty)?, Value::Array(_))
+        && crate::roles::class_here(ctx, &cell.ty)? != Class4::Many;
+    let mut found = None;
+    if gathers {
+        let uninit = ctx
+            .cx()
+            .signature()
+            .builtins()
+            .ctor(Known::PreludeContentCtorUninit)
+            .ok_or(ElabError::Core(CoreError::BadId))?;
+        let empty = Value::Ctor(uninit, Rc::from(vec![cell.ty.clone()]));
+        let checkpoint = ctx.checkpoint();
+        match ask_end(ctx, cell, &at, Some(empty), (&text, loc, origin)) {
+            Ok(asked) => found = Some(asked),
+            Err(ElabError::Move(made))
+                if matches!(made.kind, crate::moves::Kind::Gather { .. }) =>
+            {
+                return crate::moves::write_here(ctx, checkpoint, made, expected, &mut |ctx| {
+                    ends(ctx, ending, (leaf, expected), &mut *body)
+                });
+            }
+            Err(error @ ElabError::Move(_)) => return Err(error),
+            Err(_) => ctx.rewind(checkpoint),
+        }
+    }
+    let (held, node) = match found {
+        Some(asked) => asked,
+        None => ask_end(ctx, cell, &at, None, (&text, loc, origin))?,
+    };
+    if !is_uninit(ctx, &held)? && crate::roles::class_here(ctx, &cell.ty)? != Class4::Many {
+        return Err(cannot_die(ctx, loc, &text, &cell.ty, "dropped"));
+    }
+    let frame = cell_field(ctx, cell.cell, CELL_FRAME, origin)?;
+    crate::tokens::used(ctx, frame, loc);
+    let form = ctx.cx_mut().store_mut().add_form(Form::End(frame, node));
+    let end = ctx.add(Term::Form(form), origin);
+    let (unit, _) = crate::block::unit_of(ctx, loc)?;
+    let unit_ty = Value::TypeCon(unit, Rc::from(Vec::new()));
+    let unit_term = ctx.quote(&unit_ty)?;
+    let hidden = ctx.no_name();
+    ctx.push_bound(None, hidden, unit_ty, None);
+    ctx.memory().ended.push((cell.cell, cell.name));
+    let inner = ends(ctx, rest, (leaf, expected), body);
+    ctx.memory().ended.pop();
+    let inner = inner?;
+    Ok(binding(
+        ctx,
+        hidden,
+        unit_term,
+        Written::None,
+        end,
+        inner,
+        origin,
+    ))
+}
+
+/// Asks the whole access of the cell of a local at its address, for its
+/// end: at the content `content_asked`, or at whatever it holds, which the
+/// token found fixes. Gives the content and the node the token stands at.
+fn ask_end(
+    ctx: &mut Ctx,
+    cell: &CellLocal,
+    at: &Value,
+    content_asked: Option<Value>,
+    (text, loc, origin): (&str, Loc, Origin),
+) -> Elab<(Value, TermId)> {
     let builtins = *ctx.cx().signature().builtins();
     let (Some(access), Some(content)) = (
         builtins.global(Known::MemoryAccess),
@@ -1254,16 +1333,17 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
     ) else {
         return Err(ElabError::Core(CoreError::BadId));
     };
-    let at = cell_field(ctx, cell.cell, CELL_AT, origin)?;
-    let at = ctx.eval(at)?;
-    // The request: the whole access at the address of the cell, whatever it
-    // holds, which the token found fixes. Part 1 is asked as any request
-    // asks it: pieces are mended and parts joined to answer it
-    // (`lang.md` 4.6).
+    // Part 1 is asked as any request asks it: pieces are mended and parts
+    // joined to answer it (`lang.md` 4.6).
     let was = ctx.set_erased(ErasedAs::Argument);
     let made: Elab<_> = (|ctx: &mut Ctx| {
-        let held = Value::TypeCon(content, Rc::from(vec![cell.ty.clone()]));
-        let (_, held) = ctx.fresh_meta(&held, origin)?;
+        let held = match &content_asked {
+            Some(asked) => asked.clone(),
+            None => {
+                let held = Value::TypeCon(content, Rc::from(vec![cell.ty.clone()]));
+                ctx.fresh_meta(&held, origin)?.1
+            }
+        };
         let whole = lus_core::check::tokens::whole(ctx.cx())?;
         let asked = applied(
             ctx,
@@ -1315,35 +1395,11 @@ fn ends(ctx: &mut Ctx, ending: &[CellLocal], leaf: ExprId, body: Rest<'_>) -> El
             ));
         }
         Err(ElabError::Plain(found)) if found.code == codes::ACCESS_NOT_WHOLE => {
-            return Err(not_whole_at_end(found, &request.name, loc, &text));
+            return Err(not_whole_at_end(found, &request.name, loc, text));
         }
         Err(other) => return Err(other),
     }
-    if !is_uninit(ctx, &held)? && crate::roles::class_here(ctx, &cell.ty)? != Class4::Many {
-        return Err(cannot_die(ctx, loc, &text, &cell.ty, "dropped"));
-    }
-    let frame = cell_field(ctx, cell.cell, CELL_FRAME, origin)?;
-    crate::tokens::used(ctx, frame, loc);
-    let form = ctx.cx_mut().store_mut().add_form(Form::End(frame, node));
-    let end = ctx.add(Term::Form(form), origin);
-    let (unit, _) = crate::block::unit_of(ctx, loc)?;
-    let unit_ty = Value::TypeCon(unit, Rc::from(Vec::new()));
-    let unit_term = ctx.quote(&unit_ty)?;
-    let hidden = ctx.no_name();
-    ctx.push_bound(None, hidden, unit_ty, None);
-    ctx.memory().ended.push((cell.cell, cell.name));
-    let inner = ends(ctx, rest, leaf, body);
-    ctx.memory().ended.pop();
-    let inner = inner?;
-    Ok(binding(
-        ctx,
-        hidden,
-        unit_term,
-        Written::None,
-        end,
-        inner,
-        origin,
-    ))
+    Ok((held, node))
 }
 
 /// LUS4019 of the end of the cell of a local, from the error of its request

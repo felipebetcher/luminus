@@ -587,6 +587,27 @@ fn retried_at(
     }
 }
 
+/// Writes the move a request asked where the request stands, in front of
+/// `body`, which is elaborated again under it: what was elaborated since
+/// `checkpoint` is undone first. The end of a scope asks its cells there,
+/// after every statement of the block, so no statement around it is where
+/// the move goes.
+pub(crate) fn write_here(
+    ctx: &mut Ctx,
+    checkpoint: crate::ctx::Checkpoint,
+    made: Box<Move>,
+    expected: &Value,
+    body: Rest<'_>,
+) -> Elab<TermId> {
+    let mut made = made;
+    let at = ctx.loc(made.at);
+    undo(ctx, checkpoint, &made);
+    made.at = ctx.origin_of_span(at.span);
+    forget_undone(ctx, &mut made)?;
+    ctx.requests_see_from(ctx.locals_len());
+    moved(ctx, *made, expected, body, (1, Retries::Moves))
+}
+
 /// Undoes what was elaborated since `checkpoint` to write `made` in front of
 /// it. The terms stay where the move stands on them.
 fn undo(ctx: &mut Ctx, checkpoint: crate::ctx::Checkpoint, made: &Move) {
