@@ -555,5 +555,6 @@ address: the tokens have none. No message allocates.
   apart to a task asleep on the loop (`a_thread_wakes_a_task_asleep_on_ring`)
   makes 6 calls of `io_uring_enter`, one per wake and one at the end, where
   the tick of 1 ms made 44 that timed out; and each wake comes at the ring.
-  The run pays one `write` and one `io_uring_enter` more at its end, the 4
-  calls pingpong_long on `ring` gained.
+  The 4 calls pingpong_long on `ring` gained are the doorbell's: `eventfd2`
+  and `close` at `open` and `close`, and one `write` and one
+  `io_uring_enter` at the end of the run.
