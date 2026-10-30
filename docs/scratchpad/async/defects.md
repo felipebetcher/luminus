@@ -1008,7 +1008,9 @@ what was kept of a hypothesis is not what the scope holds
 
 ## 15. A child's result typed by its arguments loses them where the parent resumes
 
-Open, half done. A parent that awaits a child whose result holds
+Fixed, with `a_child_gives_back_a_token_typed_by_its_arguments`: the state keeps `fg#k: Eq(fa#k, <arguments>)`, matched `.Refl` where the parent resumes, and `apart` is written at the cell of the access whose address is a field address, which the kernel reads its values off.
+
+Was open, half done. A parent that awaits a child whose result holds
 `access: Access(buffer, items)`, `buffer` and `items` among the child's
 arguments, gets the access at `Access(ra#1.buffer, ra#1.items)` after the
 stop; nothing ties `ra#1` to the values the parent passed, so the parent
