@@ -1148,3 +1148,42 @@ place, `resume(...)`, whose result is `Host(append(_, done))`, gives
 LUS4018: "no `effects.Host(done)` is in scope for `host`: `host` went to
 `retry`". Binding the result first and giving it back works:
 `.Ok(value = (tasks = later, over, joiner)) = resume(...) else { ... };`.
+
+## 28. A task cell's alignment is lost across an `await` where its type names a variable
+
+Open. An async parent allocates a task cell with `memory.alloc(T =
+TaskCell(serve, (until, late, place)))`, spawns into it and joins it after
+an `await`. The join's hole `memory.Aligned(TaskCell(serve, (until, late,
+place)), cell)` fails: LUS3001, with only `placed(cell0#)` and
+`placed(slot0#)` left as hypotheses. With constant arguments, as in
+`the_same_program_on_inline`, the fact survives. It happens with arguments
+of the parent (`args#.x`), with its locals, and with a token among them.
+`a_line_echoed_between_two_tasks_on_evented` and
+`a_cancelled_read_gives_its_buffer_back_on_evented` carry the fact in a
+tracked value, `Placed(at)`, made by a tracked function from the cell's
+access before the spawn, and take it apart before the join.
+
+## 29. A fact named before an `await` is named after it, and is not there
+
+Open. `(aligned = a) = memory.placed(at = cell, access = empty);` before an
+`await`, then a join after it whose hole needs `a`, gives LUS1004: "`a` is
+not a name in scope, where: main". So does a fact parameter of the async
+function, and `kept: Placed(cell) = .Placed(aligned = a)` taken apart after
+the `await`. The value of a tracked function, `(kept = kept) =
+place_of(...)`, works.
+
+## 30. A token parameter is not a name in the type of another parameter
+
+Open. `server_cell: Ref(TaskCell(serve, (until, late, listener, listening
+= listening)))`, with `listening: Open(listener, .NonBlocking)` an earlier
+parameter, gives LUS1004: "`listening` is not a name in scope". A record
+that holds the descriptor and its token, passed as one value, can be named.
+
+## 31. A `match` on a whole read reply at the end of an async function
+
+Open. `reply = asked.await; match reply { .Read(...) { ... } .ReadStopped(...)
+{ ... } }`, where each branch gives the function's tuple of a count and the
+buffer's access, gives LUS4023 at the `await`: "`_.access`, a
+`memory.Access(args#.buffer, _'1._.after)`, does not leave this branch".
+`.ReadStopped(...) = reply else { .Read(...) { ... } };` then the tuple,
+checks.
