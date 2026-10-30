@@ -871,6 +871,13 @@ used = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places
     (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f), fresh)
 };
 
+// How many seats hold a task.
+live_tasks = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places)) -> (tasks: Tasks(places), live: u64) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
+    (diff = live) = sub_wrap(a = fresh, b = spares);
+    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f), live)
+};
+
 // Wakes the task at seat `i` where its end word is stopped and the request
 // it waits on is not shielded: the request ends `.Cancelled` now, and the
 // task is queued with that answer (lang.md 4.11). `head` names the header a
@@ -1034,6 +1041,16 @@ perform = function (
                 .Error(reason) { .Error(reason) }
             };
             .Ok(value = (tasks = after, tried = .Answered(reply = .CancelAll)))
+        }
+        // A group's join waits for a task of the loop to end: where none is
+        // live, nothing will, and the program looks at its group now.
+        .Grouping(group, bound, same = same) {
+            .Refl = same;
+            (tasks = counted, live) = live_tasks(tasks);
+            match live == 0 {
+                .Yes { .Ok(value = (tasks = counted, tried = .Answered(reply = .JoinNext(result = .Ok(value = .Unit))))) }
+                .No { .Ok(value = (tasks = counted, tried = .Waiting(parked = .Grouping(group, bound, same = .Refl)))) }
+            }
         }
         _ { .Ok(value = (tasks, tried = .Waiting(parked))) }
     }
