@@ -1460,7 +1460,15 @@ state, `Rest(nat(item))`, check (and reach 33).
 
 ## 38. A proof the checker decided over the whole scope, among a child's arguments
 
-Open. A proof binder of the child left out, `full: Filled(before)` of
+Fixed: the goal `Filled(before)` held the open length proof of the list
+given for `before`, which named every local, so the hole was closed over
+all of them; that proof is now decided first, where it stands (lang.md
+3.1, "When"); fixture `build/a_proof_left_out_among_a_childs_arguments`.
+Still open beside it: with the proofs of `read_line`'s reply also left out
+of its pattern (`below`, `full`), the function is LUS9002 at its
+definition, with or without this fix.
+
+Was open. A proof binder of the child left out, `full: Filled(before)` of
 `io.read_line`, is a decided hole applied to every local in scope:
 `perform#`, `thread`, `host` and the bindings with no name. A state cannot
 name them, so the stop keeps no equation of the child's arguments (15), and
@@ -1491,7 +1499,12 @@ main = function () -> u8 { 0 };
 
 ## 39. A group member that awaits a child does not build
 
-Open. `a_bounded_map_in_two_seats_on_evented` with `double` doing `y =
+Fixed: `lus_core`'s layout walk cut any former met inside itself, even at
+other parameters (`Frame` of a child inside `Frame` of the parent); it now
+cuts only a former at the same or larger parameters (lang.md 5); fixture
+`build/a_member_that_awaits_a_child_in_a_group_on_evented`.
+
+Was open. `a_bounded_map_in_two_seats_on_evented` with `double` doing `y =
 pause().await;`, `pause = async function () -> u32 { yield; 1 }`, checks,
 and `lus build` gives LUS9003, "the size or the alignment of a closed type
 does not compute", at `std/driver.lus` `(n = stride) =
@@ -1510,7 +1523,13 @@ awaits no child, or where the cell comes in as arguments.
 
 ## 41. A request that takes a token the reply before gave is refused by the kernel
 
-Open. LUS7001 at `twice#Asks`, "the type of this term is not the type its
+Open, looked at only. `twice#Asks` builds the second request as
+`.Ready(f#0, .NonBlocking, f#3, ...)` off `Await2(f#0, f#1, f#2, f#3)`,
+where `f#3` is the first reply's `open`, kept beside erased fields that
+stand for the reply's own `file` and `waits`; the next step is to read the
+field types of `Await2` the kernel checks `Asks` against.
+
+Was open. LUS7001 at `twice#Asks`, "the type of this term is not the type its
 place asks for". Binding the reply's `file` and `waits` and matching their
 equations does not help. `back` passed through `keep = function (file,
 open: Open(file, .NonBlocking)) -> (open: Open(file, .NonBlocking)) { (open)
@@ -1548,7 +1567,12 @@ client.
 
 ## 43. A `join_next` waited before `next` can miss a member that ended
 
-Open, a driver defect. On `evented`, a turn that waits `join_next` first
+Fixed: `join_next` is now an async function of `std/group.lus`, generic in
+the machine, that looks at `ended & live` first (`driver.ended_mask`) and
+asks the `.JoinNext` request (`driver.wait_next`) only where no member
+ended; fixture `build/a_member_that_ended_before_the_wait_on_evented`.
+
+Was open, a driver defect. On `evented`, a turn that waits `join_next` first
 and calls `next` after hangs in `kevent` where a member ended before the
 wait: the end was written, and nothing wakes the wait. `next` first, and
 `join_next` only on `.NotYet`, as the comment on `join_next` in
