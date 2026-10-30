@@ -131,19 +131,20 @@ pub Joinable = function (Done: function (m: Name, w: View) -> 0 Type) -> tracked
     (m: Name, stake: Stake(m, 1), w: View, seen: In(w), fact: Done(m, w))
 };
 
-// The four words of a spawned task that belong to the driver that runs it:
-// the next cell in its ready list, the code address that resumes the task,
-// its flags, ended and stopped, who waits for its end, and the word whose
-// first write publishes the task's start. The program allocates the cell and
-// never reads the header.
-pub Header = type { pub Header(link: u64, run: u64, flags: u64, waiter: u64, start: u64) };
+// The three words of a spawned task that the driver uses: the next cell in
+// its ready list or the handle of its thread, the code address that resumes
+// the task, and the end word, which says whether it ended, whether it is
+// stopped and who waits for its end. The program allocates the cell and never
+// reads the header (lang.md 4.11).
+pub Header = type { pub Header(link: u64, run: u64, waiter: u64) };
 
-// The phase of each value of the `start` word: it is written once, by
-// `prepare`, which makes it atomic, and never after. The cell is made atomic
-// only for its Seen: the whole Seen, which `.Spawn` hands the driver, says
-// that the thread that holds it has seen the first write, under whose view
-// `prepare` put the task's tokens. So a spawn holds no fact of a thread, which
-// a request may not (lang.md 2.5, 4.10).
+// The phase of each value of the `link` word while `prepare` and the spawn
+// hold it: it is written once, by `prepare`, which makes it atomic, and never
+// after. The cell is made atomic only for its Seen: the whole Seen, which
+// `.Spawn` hands the driver, says that the thread that holds it has seen the
+// first write, under whose view `prepare` put the task's tokens. So a spawn
+// holds no fact of a thread, which a request may not (lang.md 2.5, 4.10). The
+// driver then ends the atomic cell and lays its own value over the word.
 pub start_rule = function (value: u64) -> Phase { .Open };
 
 // ---- The end of a spawned task ---------------------------------------------
@@ -973,19 +974,15 @@ pub Lane = Option(Thread(Exits));
 pub Plain = function (value: u64) -> 0 Type { Eq(value, value) };
 
 // What a parent holds of a task it spawned, apart from the run-time words:
-// the header's `link` word laid as a
-// `Lane` and its `flags` word as the driver left them, and the waiting side
-// of the promise of the task's end. A driver writes `key` at the spawn for
-// its own use. The header stays out of the task's own
-// tokens from the spawn to the join, so a driver writes these words while
-// the task runs (lang.md 4.11).
+// the header's `link` word laid as a `Lane`, as the driver left it, and the
+// waiting side of the promise of the task's end. A driver writes `key` at
+// the spawn for its own use. The header stays out of the task's own tokens
+// from the spawn to the join, so a driver writes these words while the task
+// runs (lang.md 4.11).
 pub Promised = tracked type (Done: function (m: Name, w: View) -> 0 Type, head: Ref(Header)) {
     pub Promised(
         lane: 0 Lane,
         link: Access(bytes.value_at(raw = bytes.bytes_of(at = head.link.ref), T = Lane), .Init(lane)),
-        flags: Content(u64),
-        flagged: Access(head.flags.ref, flags),
-        start: Access(head.start.ref, .Uninit),
         waiter: Waiter(Done, head.waiter.ref),
     ),
 };
@@ -998,10 +995,11 @@ pub Child = type (Done: function (m: Name, w: View) -> 0 Type, head: Ref(Header)
     pub Child(place: Ref(Header), here: Eq(place, head), key: u64, held: Promised(Done, head)),
 };
 
-// The header's `link` and `flags` words, empty: what a spawn hands its driver
-// beside the end word, for the driver to write while the task runs.
+// The header's words that a spawn hands its driver empty: none. The `link`
+// word comes to the driver as the atomic cell of `begun` and `seen`, the end
+// word as `ender` and `waiter`, and `run` stays with the task.
 pub Words = tracked type (head: Ref(Header)) {
-    pub Words(link: Access(head.link.ref, .Uninit), flags: Access(head.flags.ref, .Uninit)),
+    pub Words,
 };
 
 // What a join that ended gives: the word was met at 1, and no thread is left
@@ -1278,8 +1276,8 @@ pub Op = type {
         step: StepOf(cell, n, view(first), Done, Parked),
         stake: Stake(n, 1),
         head: Ref(Header),
-        begun: Cell(head.start.ref, sid, start_rule, 0, first),
-        seen: Seen(head.start.ref, sid, 1),
+        begun: Cell(head.link.ref, sid, start_rule, 0, first),
+        seen: Seen(head.link.ref, sid, 1),
         words: Words(head),
         ender: Ender(Done, head.waiter.ref),
         waiter: Waiter(Done, head.waiter.ref),
@@ -1407,8 +1405,8 @@ pub Reply = type (want: Request) {
         step: 0 StepOf(cell, n, view(first), Done, Parked),
         given: 0 Stake(n, 1),
         head: 0 Ref(Header),
-        begun: 0 Cell(head.start.ref, sid, start_rule, 0, first),
-        seen: 0 Seen(head.start.ref, sid, 1),
+        begun: 0 Cell(head.link.ref, sid, start_rule, 0, first),
+        seen: 0 Seen(head.link.ref, sid, 1),
         lent: 0 Words(head),
         ender: 0 Ender(Done, head.waiter.ref),
         waiter: 0 Waiter(Done, head.waiter.ref),
@@ -1755,8 +1753,8 @@ pub Ended = tracked type (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, args))
 };
 
 // What a spawned task holds before its first step: the cell cut by field, as
-// `Fresh`, but for the header's `link`, `flags` and `waiter` words, which its
-// driver and its parent hold from the spawn to the join (lang.md 4.11). The
+// `Fresh`, but for the header's `link` and `waiter` words, which its driver
+// and its parent hold from the spawn to the join (lang.md 4.11). The
 // `run` word stays with the task as its bytes, at what the program wrote
 // there, which may be an address of any type: a group leaves its own there
 // for the member's end (lang.md 2.10).
@@ -1954,14 +1952,14 @@ pub join_ended = function (
     root: Mask(thread, .Top),
 ) -> (root: Mask(thread, .Top), held: Promised(Done, head), result: Result(Joined(head, held.waiter.id, held.lane), Stopped)) {
     .Refl = here;
-    .Promised(lane = old, flagged = flags, waiter = waits) = held;
+    .Promised(lane = old, waiter = waits) = held;
     lane = bytes.value_at(raw = bytes.bytes_of(at = place.link.ref), T = Lane);
     (got = handle, same = was) = memory.move_out(at = lane);
     .None = handle else {
         .Some(value = thread_made) {
             mut lane.deref = .Some(value = thread_made);
             .Refl = inited(was);
-            (result = .Error(reason = .Failed(error = .InvalidArgument)), held = .Promised(lane = old, flagged = flags, waiter = waits))
+            (result = .Error(reason = .Failed(error = .InvalidArgument)), held = .Promised(lane = old, waiter = waits))
         }
     };
     mut lane.deref = .None;
@@ -1969,14 +1967,14 @@ pub join_ended = function (
     (met, waiter = back) = meet(word = place.waiter.ref, expected = 0, desired = 2, waiter = waits, was_open = zero_open(.Refl), open = two_open(.Refl));
     match met {
         .Over(over = ended) {
-            (result = .Ok(value = .Joined(ended, .Refl)), held = .Promised(lane = .None, flagged = flags, waiter = back))
+            (result = .Ok(value = .Joined(ended, .Refl)), held = .Promised(lane = .None, waiter = back))
         }
         .Waiting {
             (met = undone, waiter = again) = meet(word = place.waiter.ref, expected = 2, desired = 0, waiter = back, was_open = two_open(.Refl), open = zero_open(.Refl));
-            (result = .Error(reason = .Failed(error = .InvalidArgument)), held = .Promised(lane = .None, flagged = flags, waiter = again))
+            (result = .Error(reason = .Failed(error = .InvalidArgument)), held = .Promised(lane = .None, waiter = again))
         }
         .Other {
-            (result = .Error(reason = .Failed(error = .InvalidArgument)), held = .Promised(lane = .None, flagged = flags, waiter = back))
+            (result = .Error(reason = .Failed(error = .InvalidArgument)), held = .Promised(lane = .None, waiter = back))
         }
     }
 };
@@ -2165,17 +2163,17 @@ join_thread = function (
     Exited,
 ) {
     .Refl = here;
-    .Promised(lane = old, flagged = flags, waiter = waits) = held;
+    .Promised(lane = old, waiter = waits) = held;
     (probed = seen, waiter = looked) = waited(word = place.waiter.ref, until, waiter = waits);
     .Ended = seen else {
-        .Running { .Ok(value = (result = .Error(reason = .TimedOut), held = .Promised(lane = old, flagged = flags, waiter = looked))) }
+        .Running { .Ok(value = (result = .Error(reason = .TimedOut), held = .Promised(lane = old, waiter = looked))) }
     };
     lane = bytes.value_at(raw = bytes.bytes_of(at = place.link.ref), T = Lane);
     (got = handle, same = was) = memory.move_out(at = lane);
     (result = exits) = join_worker(handle);
     .Ok = exits else { .Error(reason) { .Error(reason) } };
     mut lane.deref = .None;
-    (result, held = back) = join_ended(place, here = .Refl, held = .Promised(lane = .None, flagged = flags, waiter = looked));
+    (result, held = back) = join_ended(place, here = .Refl, held = .Promised(lane = .None, waiter = looked));
     .Ok(value = (result, held = back))
 };
 
@@ -2275,13 +2273,14 @@ pub perform = function (
             .Go = halted else { .Halt { .Ok(value = (reply = .Yield(result = .Error(reason = .Cancelled)), stopper = looked)) } };
             .Ok(value = (reply = .Yield(result = .Ok(value = .Unit))))
         }
-        .Spawn(cell, run, head, size = size, n = n, first = first, Done = Done, stake = whole, begun = begun, seen = seen, words = .Words(link = link, flags = flags), ender = ender, waiter = waiter) {
-            // The whole Seen of the start word says that this thread has
-            // seen its first write, under whose view the child's tokens wait;
-            // the word is plain again after, the driver's until the join.
-            (saw = saw) = atomic.whole_seen(at = head.start.ref, cell = begun, seen = seen);
-            (access = started) = atomic.unshare(at = head.start.ref);
-            (access = start) = memory.forget(at = head.start.ref, access = started);
+        .Spawn(cell, run, head, size = size, n = n, first = first, Done = Done, stake = whole, begun = begun, seen = seen, words = .Words, ender = ender, waiter = waiter) {
+            // The whole Seen of the link word says that this thread has seen
+            // its first write, under whose view the child's tokens wait; the
+            // word is plain and empty after, the driver's until the join,
+            // which lays the handle of the task's thread there.
+            (saw = saw) = atomic.whole_seen(at = head.link.ref, cell = begun, seen = seen);
+            (access = started) = atomic.unshare(at = head.link.ref);
+            (access = link) = memory.forget(at = head.link.ref, access = started);
             match spawning {
                 .Here {
                     .Ok(value = (aside = back, ender = ends, task = ended_task)) =
@@ -2291,7 +2290,7 @@ pub perform = function (
                     // Nobody waits yet: the spawn has not been answered.
                     finish(word = head.waiter.ref, ender = ends, task = ended_task);
                     (link = laid) = no_thread(head, link = link);
-                    .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, start = start, waiter = waiter)), aside = back))
+                    .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, waiter = waiter)), aside = back))
                 }
                 .Apart {
                     job: Job = .Job(cell, run, head, size = size, n = n, v = view(first), Done = Done, stake = whole, saw = saw, ender = ender);
@@ -2306,14 +2305,14 @@ pub perform = function (
                     match running {
                         .Started(thread = made) {
                             (link = laid) = lay(head, handle = .Some(value = made), link = link);
-                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, start = start, waiter = waiter)), aside = back))
+                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, waiter = waiter)), aside = back))
                         }
                         .Done(result = here) {
                             // No thread could be made, and the task ran to its
                             // end here, as `threads.start` does (lang.md 4.2).
                             .Ok = here else { .Error(reason) { .Error(reason) } };
                             (link = laid) = no_thread(head, link = link);
-                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, flagged = flags, start = start, waiter = waiter)), aside = back))
+                            .Ok(value = (reply = .Spawn(key = 0, held = .Promised(link = laid, waiter = waiter)), aside = back))
                         }
                     }
                 }
@@ -2336,9 +2335,9 @@ pub perform = function (
         }
         .Cancel(place, key, here = here, held = held) {
             .Refl = here;
-            .Promised(lane = old, flagged = flags, waiter = waits) = held;
+            .Promised(lane = old, waiter = waits) = held;
             (waiter = stopping) = halt(word = place.waiter.ref, waiter = waits);
-            .Ok(value = (reply = .Cancel(key, held = .Promised(lane = old, flagged = flags, waiter = stopping)), stopper = looked))
+            .Ok(value = (reply = .Cancel(key, held = .Promised(lane = old, waiter = stopping)), stopper = looked))
         }
         // A member ends inside its spawn here, so there is nothing to wait
         // for and nothing in flight to stop: the group is looked at again.
@@ -2871,8 +2870,8 @@ pub prepare = function (
     root: Mask(thread, .Top),
     sid: Name,
     first: Write,
-    begun: Cell(at.header.start.ref, sid, start_rule, 0, first),
-    seen: Seen(at.header.start.ref, sid, 1),
+    begun: Cell(at.header.link.ref, sid, start_rule, 0, first),
+    seen: Seen(at.header.link.ref, sid, 1),
     n: Name,
     stake: Stake(n, 1),
     fact: Invariant(n, At(Started(at), view(first)), .Atomic, level_of(F, args)),
@@ -2886,7 +2885,7 @@ pub prepare = function (
     (state = initial, filled = full, fresh = none, slots = held) = start_at(values, at = at.frame.slots.ref, F = F, args = args, same = e);
     mut at.frame.state = initial;
     mut at.header.waiter = 0;
-    mut at.header.start = 0;
+    mut at.header.link = 0;
     (aligned = word_aligned) = memory.placed(at = at.header.run.ref);
     run_aligned = bytes.aligned_bytes(at.header.run.ref, word_aligned);
     (bytes = run_bytes) = bytes.as_bytes(at = at.header.run.ref);
@@ -2898,7 +2897,7 @@ pub prepare = function (
     );
     (host = mine, child = theirs) = fork_host();
     (id = sid, w = first, cell = begun, seen = whole, published = kept) = atomic.share(
-        at = at.header.start.ref,
+        at = at.header.link.ref,
         rule = start_rule,
         P = Started(at),
         publish = .Started(bits = bytes.content_bytes(.Uninit, T = u64), run = run_bytes, aligned = run_aligned, state = initial, own = (filled = full, slots = held), fresh = none, host = theirs),
@@ -2916,8 +2915,8 @@ pub spawn = function (
     at: Ref(TaskCell(F, args)),
     sid: Name,
     first: Write,
-    begun: Cell(at.header.start.ref, sid, start_rule, 0, first),
-    seen: Seen(at.header.start.ref, sid, 1),
+    begun: Cell(at.header.link.ref, sid, start_rule, 0, first),
+    seen: Seen(at.header.link.ref, sid, 1),
     n: Name,
     stake: Stake(n, 1),
     capturable: Capturable(F.Args),
@@ -3047,11 +3046,10 @@ pub ended = function (
     value: 0 F.Output(args),
     result: Access(at.result.ref, .Init(value)),
 ) {
-    .Promised(link = laid, flagged = flags, waiter = waits) = held;
+    .Promised(link = laid, waiter = waits) = held;
     .Joined(met, none) = joined;
     .Refl = none;
     (link = word_link) = unlaid(head = at.header.ref, link = laid);
-    memory.forget(at = at.header.flags.ref, access = flags);
     (task = ended_task, access = end_word) = collect(word = at.header.waiter.ref, waiter = waits, over = met);
     memory.forget(at = at.header.waiter.ref, access = end_word);
     (m = m, stake = whole, seen = seen, fact = fact) = ended_task;
@@ -4795,7 +4793,7 @@ seat_full = tracked function (F: Machine, args: 0 F.Args, at: Ref(TaskCell(F, ar
 // Prepares a member in an empty seat, as `prepare` prepares a task: the
 // future taken apart, the first state written, the run word laid as the
 // address of the group's head, the promise of its end, and the member's
-// tokens, with its part of the right, published by the start word and in an
+// tokens, with its part of the right, published by the link word and in an
 // invariant at a new name.
 member_prepare = function (
     F: const Machine,
@@ -4826,8 +4824,8 @@ member_prepare = function (
     root: Mask(thread, .Top),
     sid: Name,
     first: Write,
-    begun: Cell(cell.header.start.ref, sid, start_rule, 0, first),
-    seen: Seen(cell.header.start.ref, sid, 1),
+    begun: Cell(cell.header.link.ref, sid, start_rule, 0, first),
+    seen: Seen(cell.header.link.ref, sid, 1),
     n: Name,
     stake: Stake(n, 1),
     run: RunOf(memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))), n, view(first), member_done(args, cell, head, ids, part, capturable, F = F)),
@@ -4847,7 +4845,7 @@ member_prepare = function (
     (state = initial, filled = full, fresh = none, slots = held) = start_at(values, at = cell.frame.slots.ref, F = F, args = args, same = e);
     mut cell.frame.state = initial;
     mut cell.header.waiter = 0;
-    mut cell.header.start = 0;
+    mut cell.header.link = 0;
     // The run word becomes a cell of the head's address.
     (aligned = word_aligned) = memory.placed(at = cell.header.run.ref);
     raw_aligned = bytes.aligned_bytes(cell.header.run.ref, word_aligned);
@@ -4863,7 +4861,7 @@ member_prepare = function (
     );
     (host = mine, child = theirs) = fork_host();
     (id = sid, w = first, cell = begun, seen = whole, published = kept) = atomic.share(
-        at = cell.header.start.ref,
+        at = cell.header.link.ref,
         rule = start_rule,
         P = MemberStarted(args, cell, head, ids, part, F = F),
         publish = .MemberStarted(state = initial, own = (filled = full, slots = held), fresh = none, host = theirs, words = words, right = right),
@@ -4912,8 +4910,8 @@ pub member_spawn = function (
     capturable: Capturable(F.Args),
     sid: Name,
     first: Write,
-    begun: Cell(cell.header.start.ref, sid, start_rule, 0, first),
-    seen: Seen(cell.header.start.ref, sid, 1),
+    begun: Cell(cell.header.link.ref, sid, start_rule, 0, first),
+    seen: Seen(cell.header.link.ref, sid, 1),
     n: Name,
     stake: Stake(n, 1),
     run: RunOf(memory.retype(at = cell, U = Array(u8, size(TaskCell(F = F)))), n, view(first), member_done(args, cell, head, ids, part, capturable, F = F)),
@@ -5091,8 +5089,8 @@ pub place = function (
             kept: Part,
             sid: Name,
             first: Write,
-            begun: Cell(cell.header.start.ref, sid, start_rule, 0, first),
-            seen: Seen(cell.header.start.ref, sid, 1),
+            begun: Cell(cell.header.link.ref, sid, start_rule, 0, first),
+            seen: Seen(cell.header.link.ref, sid, 1),
             nm: Name,
             stake: Stake(nm, 1),
             run: RunOf(
@@ -5736,7 +5734,7 @@ pub next = function (
                         seat = here,
                     );
                     (seat = promised) = seat_held(F, head = at.head.ref, ids = ids, cell = cell, m = seat_at(l, nat(s)), held = m, is = is, seat = moved_here);
-                    .Promised(lane = old_lane, link = laid, flagged = flags_word, waiter = waits) = promised;
+                    .Promised(lane = old_lane, link = laid, waiter = waits) = promised;
                     (met, waiter = waits_after) = meet(
                         word = cell.header.waiter.ref,
                         expected = 0,
@@ -5778,7 +5776,7 @@ pub next = function (
                                 cell = cell,
                                 at_seat = at_seat,
                                 rest = others,
-                                promised = .Promised(lane = old_lane, link = laid, flagged = flags_word, waiter = undone),
+                                promised = .Promised(lane = old_lane, link = laid, waiter = undone),
                             );
                             (next = waiting)
                         }
@@ -5803,7 +5801,7 @@ pub next = function (
                                 cell = cell,
                                 at_seat = at_seat,
                                 rest = others,
-                                promised = .Promised(lane = old_lane, link = laid, flagged = flags_word, waiter = waits_after),
+                                promised = .Promised(lane = old_lane, link = laid, waiter = waits_after),
                             );
                             (next = waiting)
                         }
@@ -5827,7 +5825,7 @@ pub next = function (
                                         place = cell.header.ref,
                                         key = 0,
                                         here = .Refl,
-                                        held = .Promised(lane = old_lane, flagged = flags_word, waiter = waits_after),
+                                        held = .Promised(lane = old_lane, waiter = waits_after),
                                     ),
                                     ids = ids,
                                     m = m,
@@ -5853,7 +5851,6 @@ pub next = function (
                     .Refl = inited(lane_was);
                     // The member ended: its cell comes back from the promise.
                             (link = word_link) = unlaid(head = cell.header.ref);
-                            memory.forget(at = cell.header.flags.ref, access = flags_word);
                             (task = ended_task, access = end_word) = collect(word = cell.header.waiter.ref, waiter = waits_after, over = ended);
                             memory.forget(at = cell.header.waiter.ref, access = end_word);
                             (m = cell_name, stake = cell_stake, seen = cell_seen, fact = cell_fact) = ended_task;
@@ -6148,7 +6145,7 @@ pub stop_all = function (
                     seat = here,
                 );
                 (seat = promised) = seat_held(F, head = at.head.ref, ids = ids, cell = cell, m = seat_at(l, nat(s)), held = m, is = is, seat = moved_here);
-                .Promised(lane = lane, link = laid, flagged = flags_word, waiter = waits) = promised;
+                .Promised(lane = lane, link = laid, waiter = waits) = promised;
                 (waiter = stopped) = halt(word = cell.header.waiter.ref, waiter = waits);
                 (seat = still) = seat_back(
                     F,
@@ -6158,7 +6155,7 @@ pub stop_all = function (
                     m = seat_at(l, nat(s)),
                     held = m,
                     is = is,
-                    seat = .Promised(lane = lane, link = laid, flagged = flags_word, waiter = stopped),
+                    seat = .Promised(lane = lane, link = laid, waiter = stopped),
                 );
                 (seat = home) = seat_moved(F, head = at.head.ref, ids = ids, from = cell, to = memory.at_cell(at.seats.ref, nat(s)), m = seat_at(l, nat(s)), same = at_seat, seat = still);
                 (seats = put) = put_seat(F, head = at.head.ref, ids = ids, n = n, base = at.seats.ref, l = l, s = nat(s), x = seat_at(l, nat(s)), inside = inside, rest = others, seat = home);

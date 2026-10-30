@@ -1,6 +1,6 @@
 // A spawned task stepped by hand, as a driver that returns to its loop
 // between two steps does. The first wake takes the task's tokens out with
-// the `In` that the whole Seen of the header's start word gives. Each step
+// the `In` that the whole Seen of the header's link word gives. Each step
 // hands up its request by value with an answer at that request; the
 // request is performed, its reply written into the task's mailbox with
 // `answer`, and the task woken again, until it ends and its end is handed
@@ -126,9 +126,9 @@ by_hand = function (
     (run, step, host = forked, sid = sid, first = w, begun = begun, seen = seen, n = n, stake = whole, words = words, ender = ender, waiter = waiter) =
         driver.prepare(fut = .Future(args = times, same = .Refl), at = child, F = naps, args = times, cell = cell);
     head = child.header.ref;
-    (saw = saw) = atomic.whole_seen(at = head.start.ref, cell = begun, seen = seen);
-    (access = started) = atomic.unshare(at = head.start.ref);
-    (access = start) = memory.forget(at = head.start.ref, access = started);
+    (saw = saw) = atomic.whole_seen(at = head.link.ref, cell = begun, seen = seen);
+    (access = started) = atomic.unshare(at = head.link.ref);
+    (access = link) = memory.forget(at = head.link.ref, access = started);
     word = memory.retype(at = child, U = Array(u8, memory.size(TaskCell(naps, times))));
     // The requests are performed on a Host of the driver's own, forked from
     // the caller's; the Host set aside is the one a spawn would use.
@@ -170,9 +170,9 @@ by_hand = function (
     (host = spared) = take_back(aside = back2);
     (host = again) = join_host(host = performed2, child = spared);
     driver.finish(word = head.waiter.ref, ender = ender, task = ended_task);
-    .Words(link = link, flags = flags) = words;
+    .Words = words;
     (link = laid) = driver.no_thread(head, link = link);
-    (result = joined, held = back) = driver.join_ended(place = head, here = .Refl, held = .Promised(link = laid, flagged = flags, start = start, waiter = waiter));
+    (result = joined, held = back) = driver.join_ended(place = head, here = .Refl, held = .Promised(link = laid, waiter = waiter));
     .Ok(value = met) = joined else { .Error { .Error(reason = exit(status = 1)) } };
     driver.ended(at = child, held = back, joined = met, host = again);
     (got) = memory.move_out(at = child.result.ref);

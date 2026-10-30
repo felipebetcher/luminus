@@ -164,15 +164,15 @@ Parked = type (want: Request) {
         step: StepOf(cell, n, view(first), Done, Parks),
         given: 0 Stake(n, 1),
         head: Ref(Header),
-        began: 0 Cell(head.start.ref, sid, driver.start_rule, 0, first),
-        saw: 0 Seen(head.start.ref, sid, 1),
+        began: 0 Cell(head.link.ref, sid, driver.start_rule, 0, first),
+        saw: 0 Seen(head.link.ref, sid, 1),
         lent: 0 Words(head),
         ends: 0 Ender(Done, head.waiter.ref),
         waits: 0 Waiter(Done, head.waiter.ref),
         bound: driver.Bound,
         stake: Stake(n, 1),
-        begun: Cell(head.start.ref, sid, driver.start_rule, 0, first),
-        seen: Seen(head.start.ref, sid, 1),
+        begun: Cell(head.link.ref, sid, driver.start_rule, 0, first),
+        seen: Seen(head.link.ref, sid, 1),
         words: Words(head),
         ender: Ender(Done, head.waiter.ref),
         waiter: Waiter(Done, head.waiter.ref),
@@ -243,27 +243,27 @@ join_once = function (
     root: Mask(thread, .Top),
 ) -> (root: Mask(thread, .Top), held: Promised(Done, head), result: Option(Result(driver.Joined(head, held.waiter.id, held.lane), Stopped))) {
     .Refl = here;
-    .Promised(lane = old, flagged = flags, waiter = waits) = held;
+    .Promised(lane = old, waiter = waits) = held;
     loop (expected: u64 = expected, was_open: Not(Eq(expected, 1)) = was_open, waits: driver.Waiter(Done, place.waiter.ref) = waits, root: Mask(thread, .Top)) unbounded {
         kept = expected & driver.stop_bit;
         desired = kept | mine;
         .No(refutation = open) = desired == 1 else {
-            .Yes { (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, flagged = flags, waiter = waits)) }
+            .Yes { (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, waiter = waits)) }
         };
         (met, waiter = back) = driver.meet(word = place.waiter.ref, expected, desired, waiter = waits, was_open = was_open, open = open);
         match met {
-            .Waiting { (result = .None, held = .Promised(lane = old, flagged = flags, waiter = back)) }
+            .Waiting { (result = .None, held = .Promised(lane = old, waiter = back)) }
             .Other(found) {
                 .No(refutation = not_one) = found == 1 else {
-                    .Yes { (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, flagged = flags, waiter = back)) }
+                    .Yes { (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, waiter = back)) }
                 };
                 (result = low) = xor(a = found, b = found & driver.stop_bit);
                 match low == mine {
-                    .Yes { (result = .None, held = .Promised(lane = old, flagged = flags, waiter = back)) }
+                    .Yes { (result = .None, held = .Promised(lane = old, waiter = back)) }
                     .No {
                         match low == other {
                             .Yes { self(expected = found, was_open = not_one, waits = back) }
-                            .No { (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, flagged = flags, waiter = back)) }
+                            .No { (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, waiter = back)) }
                         }
                     }
                 }
@@ -275,12 +275,12 @@ join_once = function (
                     .Some(value = thread_made) {
                         mut lane.deref = .Some(value = thread_made);
                         .Refl = driver.inited(was);
-                        (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, flagged = flags, waiter = back))
+                        (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, waiter = back))
                     }
                 };
                 mut lane.deref = .None;
                 .Refl = driver.inited(was);
-                (result = .Some(value = .Ok(value = .Joined(ended, .Refl))), held = .Promised(lane = .None, flagged = flags, waiter = back))
+                (result = .Some(value = .Ok(value = .Joined(ended, .Refl))), held = .Promised(lane = .None, waiter = back))
             }
         }
     }
@@ -1416,13 +1416,13 @@ perform = function (
                     .Error(reason = exit(status = 70))
                 }
             };
-            // The whole Seen of the start word says that this thread has seen
+            // The whole Seen of the link word says that this thread has seen
             // its first write, under whose view the child's tokens wait; the
-            // word is plain again after, the driver's until the join.
-            (saw = in_view) = atomic.whole_seen(at = head.start.ref, cell = begun, seen = seen);
-            (access = started) = atomic.unshare(at = head.start.ref);
-            (access = start) = memory.forget(at = head.start.ref, access = started);
-            .Words(link = link, flags = flags) = words;
+            // word is plain and empty after, the driver's until the join.
+            (saw = in_view) = atomic.whole_seen(at = head.link.ref, cell = begun, seen = seen);
+            (access = started) = atomic.unshare(at = head.link.ref);
+            (access = link) = memory.forget(at = head.link.ref, access = started);
+            .Words = words;
             (link = laid) = driver.no_thread(head, link = link);
             .Ok(value = (tasks = placed)) = put_seat(
                 tasks = took,
@@ -1432,19 +1432,19 @@ perform = function (
                 .Error(reason) { .Error(reason) }
             };
             (tasks = queued) = queue(tasks = placed, i = j, bits = 0);
-            .Ok(value = (tasks = queued, tried = .Answered(reply = .Spawn(key = j, held = .Promised(link = laid, flagged = flags, start = start, waiter = waiter)))))
+            .Ok(value = (tasks = queued, tried = .Answered(reply = .Spawn(key = j, held = .Promised(link = laid, waiter = waiter)))))
         }
         .Cancelling(place, key, bound, Done = Done, head = head, here = here, given = given, held = held, same = same) {
             .Refl = same;
             .Refl = here;
             // The stop bit set in the task's end word; the task reads it at
             // its next request, and what it sleeps on ends now.
-            .Promised(lane = old, flagged = flags, waiter = waits) = held;
+            .Promised(lane = old, waiter = waits) = held;
             (waiter = stopping) = driver.halt(word = place.waiter.ref, waiter = waits);
             .Ok(value = (tasks = after)) = wake_stopped(tasks, i = key, named = memory.address(at = place)) else {
                 .Error(reason) { .Error(reason) }
             };
-            .Ok(value = (tasks = after, tried = .Answered(reply = .Cancel(key, held = .Promised(lane = old, flagged = flags, waiter = stopping)))))
+            .Ok(value = (tasks = after, tried = .Answered(reply = .Cancel(key, held = .Promised(lane = old, waiter = stopping)))))
         }
         // The program set the stop bit of each live member (driver.stop_all):
         // what a member sleeps on ends now.
