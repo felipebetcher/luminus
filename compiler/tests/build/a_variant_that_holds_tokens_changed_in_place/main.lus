@@ -1,0 +1,69 @@
+// A variant whose constructor holds the tokens of a box on the heap, in a
+// local cell. A `match` on the address reads its tag; in `.Boxed` the
+// tokens come out where the cell is cut, the box is written through the
+// field that holds its address, and the slot keeps its constructor. Then
+// the box is freed and `.Empty` is written whole: the cell of the field is
+// forgotten, and the tokens went to `free` (lang.md 2.6, 2.10).
+
+(Event, Host, Exited, exit, puts, open_heap, close_heap) = std.effects;
+(Ref, Access, Alloc, Heap) = std.memory;
+memory = std.memory;
+
+Slot = type { Empty, Boxed(at: Ref(u64), held: 0 u64, access: Access(at, held), alloc: Alloc(at)) };
+
+// Adds one to the number in the box, where the slot lies.
+bump = function (slot: Ref(Slot), old: 0 Slot, access: Access(slot, old)) -> (now: 0 Slot, access: Access(slot, now)) {
+    match slot {
+        .Boxed {
+            n = slot.at.deref;
+            .Yes = n < 100 else { .No { } };
+            mut slot.at.deref = n + 1;
+        }
+        .Empty { }
+    }
+};
+
+// The number in the box, or 0.
+peek = function (slot: Ref(Slot), old: 0 Slot, access: Access(slot, old, part = _)) -> (n: u64, access) {
+    match slot {
+        .Boxed { (n = slot.at.deref) }
+        .Empty { (n = 0) }
+    }
+};
+
+// Frees the box, and empties the slot.
+clear = function (heap: Heap, slot: Ref(Slot), old: 0 Slot, access: Access(slot, old)) -> (heap, access: Access(slot, .Empty)) {
+    match slot {
+        .Boxed {
+            memory.free(at = slot.at);
+            mut slot.deref = .Empty;
+        }
+        .Empty { }
+    }
+};
+
+run = function (heap: Heap, done: List(Event), host: Host(done)) -> Result((heap: Heap, host: Host(append(_, done)), first: u64, second: u64), Exited) {
+    .Some(value = (at = box)) = memory.alloc(T = u64).made else { .None { .Error(reason = exit(status = 1)) } };
+    mut box.deref = 41;
+    slot: Slot = .Boxed(at = box);
+    bump(slot = slot.ref);
+    (n = first) = peek(slot = slot.ref);
+    clear(slot = slot.ref);
+    (n = second) = peek(slot = slot.ref);
+    .Ok(value = (first, second))
+};
+
+main = function (host: Host(.Nil)) -> Result((host: Host(_)), Exited) {
+    open_heap();
+    .Ok(value = (first, second)) = run() else { .Error(reason) { .Error(reason) } };
+    close_heap();
+    match first == 42 {
+        .Yes { puts(text = "the box held 42"); }
+        .No { puts(text = "the box held another number"); }
+    };
+    match second == 0 {
+        .Yes { puts(text = "the slot is empty"); }
+        .No { puts(text = "the slot is not empty"); }
+    };
+    .Ok(value = { })
+};

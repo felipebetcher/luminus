@@ -1,0 +1,7 @@
+error[LUS4018]: there is no access here: `access` asks `at` whole, and a field of it is not here: `at.count` went to `freeze` at line 13
+  --> compiler/tests/elab/fail/a_variant_written_whole_while_a_field_is_out/main.lus:14:13
+   |
+14 |             mut at.deref = .Idle;   //~ ERROR LUS4018
+   |             ^^^^^^^^^^^^^^^^^^^^^
+   = binder: access
+1 error

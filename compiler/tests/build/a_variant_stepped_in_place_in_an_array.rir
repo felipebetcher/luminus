@@ -1,0 +1,136 @@
+variant State_i64_i64_i64 { Idle; Counting(i64, i64); Done(i64); }
+variant Dec { Yes; No; }
+variant State_i64_i64_i64_tag { Idle; Counting; Done; }
+symbol puts(const ptr) -> int
+string s0 = "first done at 4"
+string s1 = "first wrong"
+string s2 = "second done at 4"
+string s3 = "second wrong"
+
+function main_dmain() -> () total {
+b0():
+    v0 = make State_i64_i64_i64.Idle()
+    v1 = const 1
+    v2 = const 1
+    v3 = make State_i64_i64_i64.Counting(v1, v2)
+    v4 = slot [State_i64_i64_i64; 2]
+    v5 = const 0
+    v6 = elemaddr inbounds v4, State_i64_i64_i64, v5
+    store v6, v0
+    v7 = const 1
+    v8 = elemaddr inbounds v4, State_i64_i64_i64, v7
+    store v8, v3
+    v9 = const 0
+    v10 = elemaddr inbounds v4, State_i64_i64_i64, v9
+    call main_dstep(v10)
+    v11 = const 1
+    v12 = elemaddr inbounds v4, State_i64_i64_i64, v11
+    call main_dstep(v12)
+    v13 = const 0
+    v14 = elemaddr inbounds v4, State_i64_i64_i64, v13
+    call main_dstep(v14)
+    v15 = const 1
+    v16 = elemaddr inbounds v4, State_i64_i64_i64, v15
+    call main_dstep(v16)
+    v17 = const 0
+    v18 = elemaddr inbounds v4, State_i64_i64_i64, v17
+    call main_dstep(v18)
+    v19 = const 1
+    v20 = elemaddr inbounds v4, State_i64_i64_i64, v19
+    call main_dstep(v20)
+    v21 = const 0
+    v22 = elemaddr inbounds v4, State_i64_i64_i64, v21
+    call main_dstep(v22)
+    v23 = const 1
+    v24 = elemaddr inbounds v4, State_i64_i64_i64, v23
+    call main_dstep(v24)
+    v25 = const 0
+    v26 = elemaddr inbounds v4, State_i64_i64_i64, v25
+    v27 = call main_dtotal(v26)
+    v28 = const 1
+    v29 = elemaddr inbounds v4, State_i64_i64_i64, v28
+    v30 = call main_dtotal(v29)
+    v31 = const 4
+    v32 = compare eq i64 v27, v31 : Dec
+    switch v32 { Yes => b1, No => b2 }
+b1():
+    v33 = string s0
+    v34 = callsymbol puts(v33)
+    jump b3()
+b2():
+    v35 = string s1
+    v36 = callsymbol puts(v35)
+    jump b3()
+b3():
+    v37 = const 4
+    v38 = compare eq i64 v30, v37 : Dec
+    switch v38 { Yes => b4, No => b5 }
+b4():
+    v39 = string s2
+    v40 = callsymbol puts(v39)
+    jump b6()
+b5():
+    v41 = string s3
+    v42 = callsymbol puts(v41)
+    jump b6()
+b6():
+    return
+}
+
+function main_dstep(v0: ptr noalias nonnull deref 24) -> () total {
+b0(v0: ptr):
+    v1 = load v0 : State_i64_i64_i64_tag
+    switch v1 { Idle => b1, Counting => b2, Done => b3 }
+b1():
+    v2 = const 0
+    v3 = const 2
+    v4 = make State_i64_i64_i64.Counting(v2, v3)
+    store v0, v4
+    return
+b2():
+    v5 = const 8
+    v6 = elemaddr inbounds v0, byte, v5
+    v7 = load v6 : i64
+    v8 = const 4
+    v9 = compare ult i64 v7, v8 : Dec
+    switch v9 { Yes => b4, No => b5 }
+b3():
+    return
+b4():
+    v10 = const 16
+    v11 = elemaddr inbounds v0, byte, v10
+    v12 = load v11 : i64
+    v13 = const 4
+    v14 = compare ult i64 v12, v13 : Dec
+    switch v14 { Yes => b6, No => b7 }
+b5():
+    v19 = make State_i64_i64_i64.Done(v7)
+    store v0, v19
+    return
+b6():
+    v15 = int addnuw i64 v7, v12
+    v16 = const 8
+    v17 = elemaddr inbounds v0, byte, v16
+    store v17, v15
+    return
+b7():
+    v18 = make State_i64_i64_i64.Done(v7)
+    store v0, v18
+    return
+}
+
+function main_dtotal(v0: ptr noalias readonly nonnull deref 24) -> (i64) total {
+b0(v0: ptr):
+    v1 = load v0 : State_i64_i64_i64_tag
+    switch v1 { Idle => b2, Counting => b2, Done => b1 }
+b1():
+    v2 = const 8
+    v3 = elemaddr inbounds v0, byte, v2
+    v4 = load v3 : i64
+    return v4
+b2():
+    v5 = const 0
+    return v5
+}
+
+main = main_dmain
