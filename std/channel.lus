@@ -9,7 +9,7 @@
 // the receiver waits on when it is empty. Each side is a token, used once, so
 // a task holds it in its arguments and gives it back at its end.
 //
-//   match channel.try_send(at, names, sender, item, objective = _).result {
+//   match channel.try_send(at, item, waiting, sender).result {
 //       .Sent { ... }
 //       .Full(item) { .Notify = driver.notify(ev = at.tx.ref, listen = space, bound).await; ... again }
 //       .Busy(item) { ... again }
@@ -31,16 +31,17 @@
 // What the proofs say (lang.md 4.11):
 // - every cell of the ring that holds a message is read once and moved out,
 //   and a send writes only an empty cell: `Holds`, kept in the mutex with the
-//   queue, says which cells hold one, through the arithmetic of the head and
-//   the length;
+//   queue, says what the cells hold as lists: empty cells, the messages in
+//   order, and empty cells, or the same wrapped past the last cell;
 // - no message is lost: `end` gives the cell back only where the queue is
 //   empty, which the receiver learns when it finds the channel closed and
 //   empty, the only way to the token `end` takes;
 // - nothing is sent after the close: `close` takes the Sender, and a send is
 //   on a Sender.
 //
-// A message is of a type that is objective and holds no mask, as what a mutex
-// guards is (lang.md 3.8, 4.8): a number, an address, a record of them.
+// A message is of a type that holds no mask and no invariant, as what a
+// mutex guards is (lang.md 4.8): a number, an address, a record of them, or
+// an `Access`, which the receiver holds once it took the message.
 ghost = std.ghost;
 memory = std.memory;
 mutex = std.mutex;
@@ -55,20 +56,6 @@ invariant = std.invariant;
 (Bell, Listen, Ring, make_bell, end_bell, ring_bell) = std.driver;
 
 // ---- The ring ----------------------------------------------------------------
-
-// Whether the cell `i` of a ring of `n` cells is among the `len` from `head`,
-// which go past the last cell to the first.
-pub Inside = 0 type (head: Nat, len: Nat, n: Nat, i: Nat) {
-    Straight(from: Le(head, i), to: Lt(i, add(head, len))),
-    Wrapped(to: Lt(i, sub(add(head, len), n))),
-};
-
-// Whether the cell `i` is not: before `head` and past the part that wraps, or
-// after the last.
-pub Outside = 0 type (head: Nat, len: Nat, n: Nat, i: Nat) {
-    Before(below: Lt(i, head), past: Le(sub(add(head, len), n), i)),
-    After(within: Lt(i, n), past: Le(add(head, len), i)),
-};
 
 // The queue: the ring of `n` cells, the cell of the oldest message and how
 // many there are, whether the sender closed it, and whether each side waits
@@ -90,29 +77,79 @@ pub Queue = type (T: 1 Type, n: Nat) {
     ),
 };
 
-// A content that holds a value. `Full` says that too, and that the value is
-// filled, which a read owes and takes from `Solid` where it reads.
-pub Held = 0 type (T: Type, content: Content(T)) {
-    Held(value: T): Self(.Init(value)),
-};
-
-// A message in each cell of the queue.
-pub FullAt = function (T: 1 Type, n: Nat, head: Nat, len: Nat, slots: Array(T, n)) -> 0 Type {
-    function (i: Nat, inside: Inside(head, len, n, i), lt: Lt(i, n)) -> Held(content_at(slots, i))
-};
-
-// Nothing in the others.
-pub EmptyAt = function (T: 1 Type, n: Nat, head: Nat, len: Nat, slots: Array(T, n)) -> 0 Type {
-    function (i: Nat, outside: Outside(head, len, n, i)) -> Eq(content_at(slots, i), .Uninit)
-};
-
-// What the cells of the ring hold: a message in each cell of the queue, and
-// nothing in the others.
+// What the cells of the ring hold, by the shape of the queue in the ring:
+// `.Straight`, `head` empty cells, the messages, and `spare` empty cells to
+// the last; `.Wrapped`, the newer messages from the first cell, `back`, `gap`
+// empty cells, and the older ones from `head` to the last, `front`. The
+// messages are a list, so no fact here is a function of a cell's index, and
+// a message may be of any type, an `Access` too (lang.md 2.5).
 pub Holds = 0 type (T: 1 Type, n: Nat, head: Nat, len: Nat, slots: Array(T, n)) {
-    Holds(
-        full: FullAt(head, len, slots),
-        empty: EmptyAt(head, len, slots),
+    Straight(
+        items: 0 List(T),
+        spare: Nat,
+        long: Eq(length(items), len),
+        sum: Eq(add(add(head, len), spare), n),
+        shape: Eq(slots, append(replicate(head, Content.Uninit), append(contents(items), replicate(spare, Content.Uninit))), T = List(Content(T))),
     ),
+    Wrapped(
+        back: 0 List(T),
+        front: 0 List(T),
+        gap: Nat,
+        long: Eq(add(length(front), length(back)), len),
+        ends: Eq(add(head, length(front)), n),
+        sum: Eq(add(len, gap), n),
+        shape: Eq(slots, append(contents(back), append(replicate(gap, Content.Uninit), contents(front))), T = List(Content(T))),
+    ),
+};
+
+// A write at `t`, `k + i` past a `left` of `k` cells, is a write of `right`
+// at `i`.
+update_past = function (
+    T: Type,
+    left: List(Content(T)),
+    right: List(Content(T)),
+    k: Nat,
+    long: Eq(length(left), k),
+    i: Nat,
+    t: Nat,
+    at: Eq(t, add(k, i)),
+    value: Content(T),
+) -> Eq(update(append(left, right), t, value), append(left, update(right, i, value))) {
+    .Refl = at;
+    .Refl = long;
+    match left {
+        .Nil { .Refl }
+        .Cons(first, rest) { cons_same(self(rest, right, .Refl, i, .Refl, value, k = length(rest), t = add(length(rest), i)), head = first) }
+    }
+};
+
+// The cell at `t`, `k + i` past a `left` of `k` cells, is the cell of
+// `right` at `i`.
+content_past = function (
+    T: Type,
+    left: List(Content(T)),
+    right: List(Content(T)),
+    k: Nat,
+    long: Eq(length(left), k),
+    i: Nat,
+    t: Nat,
+    at: Eq(t, add(k, i)),
+) -> Eq(content_at(append(left, right), t), content_at(right, i)) {
+    .Refl = at;
+    .Refl = long;
+    match left {
+        .Nil { .Refl }
+        .Cons(first, rest) { self(rest, right, .Refl, i, .Refl, k = length(rest), t = add(length(rest), i)) }
+    }
+};
+
+// One more copy of `item` after `k` of them is `k + 1` of them.
+replicate_cons = function (T: Type, k: Nat, item: T, rest: List(T))
+    -> Eq(append(replicate(k, item), .Cons(item, rest)), append(replicate(.Succ(k), item), rest)) {
+    match k {
+        .Zero { .Refl }
+        .Succ(k1) { cons_same(self(k1, item, rest), head = item) }
+    }
 };
 
 // Where the next message goes: right after the last, or past the end of the
@@ -122,147 +159,198 @@ pub Tail = 0 type (head: Nat, len: Nat, n: Nat, t: Nat) {
     Past(at: Eq(t, sub(add(head, len), n)), over: Le(n, add(head, len))),
 };
 
-pushed_full = function (
+// The tail of a ring with room is an empty cell.
+vacant = function (
     T: 1 Type,
     n: Nat,
     head: Nat,
     len: Nat,
     slots: Array(T, n),
-    t: Nat,
-    item: T,
-    room: Lt(len, n),
-    tail: Tail(head, len, n, t),
     holds: Holds(head, len, slots),
-    len1: Nat,
-    grew: Eq(len1, add(len, 1)),
-    i: Nat,
-    inside: Inside(head, len1, n, i),
-    lt: Lt(i, n),
-) -> Held(content_at(update(slots, t, item), i)) {
-    match eq_nat(a = t, b = i) {
-        .Yes(proof = same) {
-            .Refl = same;
-            at_end = content_at_update_same(slots, t, _, value = item);
-            cast(value = .Held(value = item), Family = function (x) { Held(x) }, eq = sym(at_end))
-        }
-        .No(refutation = other) {
-            before: Inside(head, len, n, i) = match tail {
+    room: Lt(len, n),
+    t: Nat,
+    tail: Tail(head, len, n, t),
+) -> Eq(content_at(slots, t), .Uninit) {
+    match holds {
+        .Straight(items, spare, long, sum, shape) {
+            match tail {
                 .Here(at, within) {
-                    match inside {
-                        .Straight(from, to) { .Straight(from, _) }
-                        .Wrapped(to) { absurd(T = Inside(head, len, n, i)) }
+                    match spare {
+                        .Zero { absurd(T = Eq(content_at(slots, t), .Uninit)) }
+                        .Succ(spare1) {
+                            .Refl = shape;
+                            .Refl = long;
+                            outer = content_past(
+                                replicate(head, Content.Uninit),
+                                append(contents(items), .Cons(.Uninit, replicate(spare1, Content.Uninit))),
+                                length_replicate(Content.Uninit, count = head),
+                                length(items),
+                                at,
+                                k = head,
+                                t = t,
+                            );
+                            inner = content_past(
+                                contents(items),
+                                .Cons(.Uninit, replicate(spare1, Content.Uninit)),
+                                length_contents(items),
+                                0,
+                                _,
+                                k = length(items),
+                                t = length(items),
+                            );
+                            trans(outer, inner)
+                        }
                     }
                 }
                 .Past(at, over) {
-                    match inside {
-                        .Straight(from, to) { .Straight(from, _) }
-                        .Wrapped(to) { .Wrapped(_) }
+                    match head {
+                        .Zero { absurd(T = Eq(content_at(slots, t), .Uninit)) }
+                        .Succ(head1) {
+                            .Refl = shape;
+                            first: Eq(t, 0) = _;
+                            .Refl = first;
+                            .Refl
+                        }
                     }
                 }
-            };
-            kept = content_at_update_other(slots, t, i, item, other);
-            cast(value = holds.full(before, lt), Family = function (x) { Held(x) }, eq = sym(kept))
+            }
+        }
+        .Wrapped(back, front, gap, long, ends, sum, shape) {
+            match tail {
+                .Here(at, within) { absurd(T = Eq(content_at(slots, t), .Uninit)) }
+                .Past(at, over) {
+                    match gap {
+                        .Zero { absurd(T = Eq(content_at(slots, t), .Uninit)) }
+                        .Succ(gap1) {
+                            .Refl = shape;
+                            content_past(
+                                contents(back),
+                                append(replicate(gap, Content.Uninit), contents(front)),
+                                length_contents(back),
+                                0,
+                                _,
+                                k = length(back),
+                                t = t,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 };
 
-pushed_empty = function (
+// The facts of a wrapped ring after a write of `item` at its tail, the first
+// empty cell after `back`.
+pushed_back = function (
     T: 1 Type,
     n: Nat,
     head: Nat,
     len: Nat,
+    back: List(T),
+    front: List(T),
+    gap: Nat,
     slots: Array(T, n),
-    t: Nat,
-    item: T,
+    shape: Eq(slots, append(contents(back), append(replicate(gap, Content.Uninit), contents(front))), T = List(Content(T))),
+    long: Eq(add(length(front), length(back)), len),
+    ends: Eq(add(head, length(front)), n),
+    sum: Eq(add(len, gap), n),
     room: Lt(len, n),
-    tail: Tail(head, len, n, t),
-    holds: Holds(head, len, slots),
-    len1: Nat,
-    grew: Eq(len1, add(len, 1)),
-    i: Nat,
-    outside: Outside(head, len1, n, i),
-) -> Eq(content_at(update(slots, t, item), i), .Uninit) {
-    other: Not(Eq(t, i)) = match tail {
-        .Here(at, within) {
-            match outside {
-                .Before(below, past) { function (same) { absurd(T = Empty) } }
-                .After(within, past) { function (same) { absurd(T = Empty) } }
-            }
+    t: Nat,
+    past: Eq(t, length(back)),
+    item: T,
+) -> Holds(head, .Succ(len), update(slots, t, .Init(item))) {
+    match gap {
+        .Zero { absurd(T = Holds(head, .Succ(len), update(slots, t, .Init(item)))) }
+        .Succ(gap1) {
+            .Refl = shape;
+            .Refl = past;
+            grown = length_append_one(back, item);
+            written = update_snoc(back, item, append(replicate(gap1, Content.Uninit), contents(front)));
+            .Wrapped(snoc(back, item), front, gap1, _, ends, _, written)
         }
-        .Past(at, over) {
-            match outside {
-                .Before(below, past) { function (same) { absurd(T = Empty) } }
-                .After(within, past) { function (same) { absurd(T = Empty) } }
-            }
-        }
-    };
-    before: Outside(head, len, n, i) = match outside {
-        .Before(below, past) { .Before(below, _) }
-        .After(within, past) { .After(within, _) }
-    };
-    kept = content_at_update_other(slots, t, i, item, other);
-    trans(kept, holds.empty(before))
+    }
 };
 
-pushed_fulls = function (
-    T: 1 Type,
-    n: Nat,
-    head: Nat,
-    len: Nat,
-    slots: Array(T, n),
-    t: Nat,
-    item: T,
-    room: Lt(len, n),
-    tail: Tail(head, len, n, t),
-    holds: Holds(head, len, slots),
-    len1: Nat,
-    grew: Eq(len1, add(len, 1)),
-    objective: Objective(T),
-) -> FullAt(head, len1, update(slots, t, item)) {
-    function (inside, lt) { pushed_full(item, room, tail, holds, grew, inside, lt) }
-};
-
-pushed_empties = function (
-    T: 1 Type,
-    n: Nat,
-    head: Nat,
-    len: Nat,
-    slots: Array(T, n),
-    t: Nat,
-    item: T,
-    room: Lt(len, n),
-    tail: Tail(head, len, n, t),
-    holds: Holds(head, len, slots),
-    len1: Nat,
-    grew: Eq(len1, add(len, 1)),
-    objective: Objective(T),
-) -> EmptyAt(head, len1, update(slots, t, item)) {
-    function (outside) { pushed_empty(item, room, tail, holds, grew, outside) }
-};
-
-// The facts of a ring after a write of `item` at its tail.
+// The facts of a ring after a write of `item` at its tail, `t`.
 pushed = function (
     T: 1 Type,
     n: Nat,
     head: Nat,
     len: Nat,
     slots: Array(T, n),
-    t: Nat,
-    item: T,
-    room: Lt(len, n),
-    tail: Tail(head, len, n, t),
     holds: Holds(head, len, slots),
-    len1: Nat,
-    grew: Eq(len1, add(len, 1)),
-    objective: Objective(T),
-) -> Holds(head, len1, update(slots, t, item)) {
-    .Holds(pushed_fulls(item, room, tail, holds, grew, objective), pushed_empties(item, room, tail, holds, grew, objective))
+    room: Lt(len, n),
+    t: Nat,
+    tail: Tail(head, len, n, t),
+    item: T,
+) -> Holds(head, .Succ(len), update(slots, t, .Init(item))) {
+    match holds {
+        .Straight(items, spare, long, sum, shape) {
+            match tail {
+                .Here(at, within) {
+                    match spare {
+                        .Zero { absurd(T = Holds(head, .Succ(len), update(slots, t, .Init(item)))) }
+                        .Succ(spare1) {
+                            .Refl = shape;
+                            .Refl = long;
+                            within_ring = update_past(
+                                replicate(head, Content.Uninit),
+                                append(contents(items), .Cons(.Uninit, replicate(spare1, Content.Uninit))),
+                                length_replicate(Content.Uninit, count = head),
+                                length(items),
+                                at,
+                                .Init(item),
+                                k = head,
+                                t = t,
+                            );
+                            written = trans(within_ring, append_same(replicate(head, Content.Uninit), update_snoc(items, item, replicate(spare1, Content.Uninit))));
+                            .Straight(snoc(items, item), spare1, length_append_one(items, item), _, written)
+                        }
+                    }
+                }
+                .Past(at, over) {
+                    none: Eq(spare, 0) = _;
+                    .Refl = none;
+                    .Refl = shape;
+                    first: Eq(t, 0) = _;
+                    .Refl = first;
+                    pushed_back(
+                        .Nil,
+                        items,
+                        head,
+                        append_same(replicate(head, Content.Uninit), append_nil(list = contents(items))),
+                        _,
+                        _,
+                        _,
+                        room,
+                        .Refl,
+                        item,
+                        slots = append(replicate(head, Content.Uninit), append(contents(items), List.Nil)),
+                        t = 0,
+                    )
+                }
+            }
+        }
+        .Wrapped(back, front, gap, long, ends, sum, shape) {
+            match tail {
+                .Here(at, within) { absurd(T = Holds(head, .Succ(len), update(slots, t, .Init(item)))) }
+                .Past(at, over) { pushed_back(back, front, gap, shape, long, ends, sum, room, _, item) }
+            }
+        }
+    }
 };
 
 // Where the head goes after a read: to the next cell, or round to the first.
 pub Next = 0 type (head: Nat, n: Nat, head1: Nat) {
-    Ahead(at: Eq(head1, add(head, 1)), within: Lt(head1, n)),
-    Round(at: Eq(head1, 0), last: Eq(add(head, 1), n)),
+    Ahead(at: Eq(head1, .Succ(head)), within: Lt(head1, n)),
+    Round(at: Eq(head1, 0), last: Eq(.Succ(head), n)),
+};
+
+// A content that holds a value. `Full` says that too, and that the value is
+// filled, which a read owes and takes from `Solid` where it reads.
+pub Held = 0 type (T: Type, content: Content(T)) {
+    Held(value: T): Self(.Init(value)),
 };
 
 // A content that holds a value is full where every value of its type is.
@@ -272,156 +360,188 @@ full_of = function (T: Type, content: Content(T), held: Held(content), solid: So
     }
 };
 
-// The facts of a ring after the read of the message at its head, cell by
-// cell: the cell read is empty, and every other one holds what it held.
-popped_full = function (
-    T: 1 Type,
-    n: Nat,
-    head: Nat,
-    len: Nat,
-    slots: Array(T, n),
-    start: Lt(head, n),
-    most: Le(len, n),
-    some: Lt(0, len),
-    holds: Holds(head, len, slots),
-    head1: Nat,
-    next: Next(head, n, head1),
-    len1: Nat,
-    shrank: Eq(len1, sub(len, 1)),
-    i: Nat,
-    inside: Inside(head1, len1, n, i),
-    lt: Lt(i, n),
-) -> Held(content_at(update(slots, head, .Uninit), i)) {
-    before: Inside(head, len, n, i) = match next {
-        .Ahead(at, within) {
-            match inside {
-                .Straight(from, to) { .Straight(_, _) }
-                .Wrapped(to) { .Wrapped(_) }
-            }
-        }
-        .Round(at, last) {
-            match inside {
-                .Straight(from, to) { .Wrapped(_) }
-                .Wrapped(to) { absurd(T = Inside(head, len, n, i)) }
-            }
-        }
-    };
-    other: Not(Eq(head, i)) = match next {
-        .Ahead(at, within) {
-            match inside {
-                .Straight(from, to) { function (same) { absurd(T = Empty) } }
-                .Wrapped(to) { function (same) { absurd(T = Empty) } }
-            }
-        }
-        .Round(at, last) {
-            match inside {
-                .Straight(from, to) { function (same) { absurd(T = Empty) } }
-                .Wrapped(to) { function (same) { absurd(T = Empty) } }
-            }
-        }
-    };
-    kept = content_at_update_other(slots, head, i, .Uninit, other);
-    cast(value = holds.full(before, lt), Family = function (x) { Held(x) }, eq = sym(kept))
-};
-
-popped_empty = function (
-    T: 1 Type,
-    n: Nat,
-    head: Nat,
-    len: Nat,
-    slots: Array(T, n),
-    start: Lt(head, n),
-    most: Le(len, n),
-    some: Lt(0, len),
-    holds: Holds(head, len, slots),
-    head1: Nat,
-    next: Next(head, n, head1),
-    len1: Nat,
-    shrank: Eq(len1, sub(len, 1)),
-    i: Nat,
-    outside: Outside(head1, len1, n, i),
-) -> Eq(content_at(update(slots, head, .Uninit), i), .Uninit) {
-    match eq_nat(a = head, b = i) {
-        .Yes(proof = same) {
-            .Refl = same;
-            content_at_update_same(slots, head, _, value = .Uninit)
-        }
-        .No(refutation = other) {
-            before: Outside(head, len, n, i) = match next {
-                .Ahead(at, within) {
-                    match outside {
-                        .Before(below, past) { .Before(_, _) }
-                        .After(within, past) { .After(within, _) }
-                    }
+// The message at the head of a queue that holds one.
+first_of = function (T: 1 Type, n: Nat, head: Nat, len: Nat, slots: Array(T, n), holds: Holds(head, len, slots), start: Lt(head, n), some: Lt(0, len))
+    -> Held(content_at(slots, head)) {
+    match holds {
+        .Straight(items, spare, long, sum, shape) {
+            match items {
+                .Nil { absurd(T = Held(content_at(slots, head))) }
+                .Cons(first, rest) {
+                    .Refl = shape;
+                    found = content_past(
+                        replicate(head, Content.Uninit),
+                        append(contents(items), replicate(spare, Content.Uninit)),
+                        length_replicate(Content.Uninit, count = head),
+                        0,
+                        _,
+                        k = head,
+                        t = head,
+                    );
+                    cast(value = .Held(value = first), Family = function (x) { Held(x) }, eq = sym(found))
                 }
-                .Round(at, last) {
-                    match outside {
-                        .Before(below, past) { absurd(T = Outside(head, len, n, i)) }
-                        .After(within, past) { .Before(_, _) }
-                    }
+            }
+        }
+        .Wrapped(back, front, gap, long, ends, sum, shape) {
+            match front {
+                .Nil { absurd(T = Held(content_at(slots, head))) }
+                .Cons(first, rest) {
+                    .Refl = shape;
+                    outer = content_past(
+                        contents(back),
+                        append(replicate(gap, Content.Uninit), contents(front)),
+                        length_contents(back),
+                        gap,
+                        _,
+                        k = length(back),
+                        t = head,
+                    );
+                    inner = content_past(
+                        replicate(gap, Content.Uninit),
+                        contents(front),
+                        length_replicate(Content.Uninit, count = gap),
+                        0,
+                        _,
+                        k = gap,
+                        t = gap,
+                    );
+                    cast(value = .Held(value = first), Family = function (x) { Held(x) }, eq = sym(trans(outer, inner)))
                 }
-            };
-            kept = content_at_update_other(slots, head, i, .Uninit, other);
-            trans(kept, holds.empty(before))
+            }
         }
     }
 };
 
-popped_fulls = function (
+// A straight ring once its head is read: one more empty cell before the
+// rest of the messages.
+opened_straight = function (
     T: 1 Type,
     n: Nat,
     head: Nat,
-    len: Nat,
+    first: T,
+    rest: List(T),
+    spare: Nat,
     slots: Array(T, n),
-    start: Lt(head, n),
-    most: Le(len, n),
-    some: Lt(0, len),
-    holds: Holds(head, len, slots),
-    head1: Nat,
-    next: Next(head, n, head1),
-    len1: Nat,
-    shrank: Eq(len1, sub(len, 1)),
-    objective: Objective(T),
-) -> FullAt(head1, len1, update(slots, head, .Uninit)) {
-    function (inside, lt) { popped_full(start, most, some, holds, next, shrank, inside, lt) }
+    shape: Eq(slots, append(replicate(head, Content.Uninit), append(contents(List.Cons(first, rest)), replicate(spare, Content.Uninit))), T = List(Content(T))),
+) -> Eq(update(slots, head, .Uninit), append(replicate(.Succ(head), Content.Uninit), append(contents(rest), replicate(spare, Content.Uninit))), T = List(Content(T))) {
+    .Refl = shape;
+    opened = update_past(
+        replicate(head, Content.Uninit),
+        append(contents(List.Cons(first, rest)), replicate(spare, Content.Uninit)),
+        length_replicate(Content.Uninit, count = head),
+        0,
+        _,
+        .Uninit,
+        k = head,
+        t = head,
+    );
+    trans(opened, replicate_cons(head, Content.Uninit, append(contents(rest), replicate(spare, Content.Uninit))))
 };
 
-popped_empties = function (
+// A wrapped ring once its head is read: one more empty cell in the gap.
+opened_wrapped = function (
     T: 1 Type,
     n: Nat,
     head: Nat,
-    len: Nat,
+    back: List(T),
+    first: T,
+    rest: List(T),
+    gap: Nat,
+    at: Eq(head, add(length(back), gap)),
     slots: Array(T, n),
-    start: Lt(head, n),
-    most: Le(len, n),
-    some: Lt(0, len),
-    holds: Holds(head, len, slots),
-    head1: Nat,
-    next: Next(head, n, head1),
-    len1: Nat,
-    shrank: Eq(len1, sub(len, 1)),
-    objective: Objective(T),
-) -> EmptyAt(head1, len1, update(slots, head, .Uninit)) {
-    function (outside) { popped_empty(start, most, some, holds, next, shrank, outside) }
+    shape: Eq(slots, append(contents(back), append(replicate(gap, Content.Uninit), contents(List.Cons(first, rest)))), T = List(Content(T))),
+) -> Eq(update(slots, head, .Uninit), append(contents(back), append(replicate(.Succ(gap), Content.Uninit), contents(rest))), T = List(Content(T))) {
+    .Refl = shape;
+    outer = update_past(
+        contents(back),
+        append(replicate(gap, Content.Uninit), contents(List.Cons(first, rest))),
+        length_contents(back),
+        gap,
+        at,
+        .Uninit,
+        k = length(back),
+        t = head,
+    );
+    inner = update_past(
+        replicate(gap, Content.Uninit),
+        contents(List.Cons(first, rest)),
+        length_replicate(Content.Uninit, count = gap),
+        0,
+        _,
+        .Uninit,
+        k = gap,
+        t = gap,
+    );
+    moved = replicate_cons(gap, Content.Uninit, contents(rest));
+    trans(outer, append_same(contents(back), trans(inner, moved)))
 };
 
+// The facts of a ring after the read of the message at its head, which
+// leaves its cell empty.
 popped = function (
     T: 1 Type,
     n: Nat,
     head: Nat,
     len: Nat,
     slots: Array(T, n),
-    start: Lt(head, n),
-    most: Le(len, n),
-    some: Lt(0, len),
     holds: Holds(head, len, slots),
+    start: Lt(head, n),
+    some: Lt(0, len),
     head1: Nat,
     next: Next(head, n, head1),
     len1: Nat,
-    shrank: Eq(len1, sub(len, 1)),
-    objective: Objective(T),
+    shrank: Eq(.Succ(len1), len),
 ) -> Holds(head1, len1, update(slots, head, .Uninit)) {
-    .Holds(popped_fulls(start, most, some, holds, next, shrank, objective), popped_empties(start, most, some, holds, next, shrank, objective))
+    match holds {
+        .Straight(items, spare, long, sum, shape) {
+            match items {
+                .Nil { absurd(T = Holds(head1, len1, update(slots, head, .Uninit))) }
+                .Cons(first, rest) {
+                    shifted = opened_straight(head, first, rest, spare, shape, n = n, slots = slots);
+                    match next {
+                        .Ahead(at, within) {
+                            .Refl = at;
+                            .Straight(rest, spare, _, _, shifted)
+                        }
+                        .Round(at, last) {
+                            match rest {
+                                .Cons(second, more) { absurd(T = Holds(head1, len1, update(slots, head, .Uninit))) }
+                                .Nil {
+                                    .Refl = at;
+                                    none: Eq(spare, 0) = _;
+                                    .Refl = none;
+                                    .Straight(.Nil, .Succ(head), _, _, trans(shifted, append_nil(list = replicate(.Succ(head), Content.Uninit))))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .Wrapped(back, front, gap, long, ends, sum, shape) {
+            match front {
+                .Nil { absurd(T = Holds(head1, len1, update(slots, head, .Uninit))) }
+                .Cons(first, rest) {
+                    shifted = opened_wrapped(back, first, rest, gap, _, shape, n = n, head = head, slots = slots);
+                    match next {
+                        .Ahead(at, within) {
+                            .Refl = at;
+                            .Wrapped(back, rest, .Succ(gap), _, _, _, shifted)
+                        }
+                        .Round(at, last) {
+                            match rest {
+                                .Cons(second, more) { absurd(T = Holds(head1, len1, update(slots, head, .Uninit))) }
+                                .Nil {
+                                    .Refl = at;
+                                    .Straight(back, .Succ(gap), _, _, trans(shifted, append_same(contents(back), append_nil(list = replicate(.Succ(gap), Content.Uninit)))))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 };
 
 pop = function (
@@ -432,7 +552,6 @@ pop = function (
     access: Access(q, held),
     holds: Holds(nat(held.head), nat(held.len), held.slots),
     some: Lt(0, nat(held.len)),
-    objective: Objective(T),
     solid: Solid(T),
 ) -> (
     got: T,
@@ -445,7 +564,7 @@ pop = function (
     head = q.head;
     len = q.len;
     cap = q.cap;
-    full = full_of(holds.full(.Straight(_, _), _, i = nat(head)), solid);
+    full = full_of(first_of(holds, held.start, some), solid);
     (got) = memory.move_out_at(at = q.slots.ref, i = head, full = full);
     len1 = len - 1;
     head1 = head + 1;
@@ -453,12 +572,12 @@ pop = function (
         .Yes {
             mut q.head = head1;
             mut q.len = len1;
-            (got, holds = popped(_, _, some, holds, .Ahead(_, _), _, objective, head = nat(head), len = nat(len), slots = held.slots, head1 = nat(head1), len1 = nat(len1)), kept = .Refl)
+            (got, holds = popped(holds, held.start, some, .Ahead(_, _), _, head = nat(head), len = nat(len), slots = held.slots, head1 = nat(head1), len1 = nat(len1)), kept = .Refl)
         }
         .No {
             mut q.head = 0;
             mut q.len = len1;
-            (got, holds = popped(_, _, some, holds, .Round(_, _), _, objective, head = nat(head), len = nat(len), slots = held.slots, head1 = 0, len1 = nat(len1)), kept = .Refl)
+            (got, holds = popped(holds, held.start, some, .Round(_, _), _, head = nat(head), len = nat(len), slots = held.slots, head1 = 0, len1 = nat(len1)), kept = .Refl)
         }
     }
 };
@@ -472,7 +591,6 @@ push = function (
     holds: Holds(nat(held.head), nat(held.len), held.slots),
     item: T,
     room: Lt(nat(held.len), n),
-    objective: Objective(T),
 ) -> (after: 0 Queue(T, n), access: Access(q, after), holds: Holds(nat(after.head), nat(after.len), after.slots), kept: Eq(after.closed, held.closed)) {
     head = q.head;
     len = q.len;
@@ -481,17 +599,17 @@ push = function (
     len1 = len + 1;
     match sum < cap {
         .Yes {
-            empty = holds.empty(.After(_, _), i = nat(sum));
+            empty = vacant(holds, room, .Here(_, _), head = nat(head), len = nat(len), slots = held.slots, t = nat(sum));
             mut q.slots[sum] = item;
             mut q.len = len1;
-            (holds = pushed(item, room, .Here(_, _), holds, _, objective, head = nat(head), len = nat(len), slots = held.slots, t = nat(sum), len1 = nat(len1)), kept = .Refl)
+            (holds = pushed(holds, room, .Here(_, _), item, head = nat(head), len = nat(len), slots = held.slots, t = nat(sum)), kept = .Refl)
         }
         .No {
             tail = sum - cap;
-            empty = holds.empty(.Before(_, _), i = nat(tail));
+            empty = vacant(holds, room, .Past(_, _), head = nat(head), len = nat(len), slots = held.slots, t = nat(tail));
             mut q.slots[tail] = item;
             mut q.len = len1;
-            (holds = pushed(item, room, .Past(_, _), holds, _, objective, head = nat(head), len = nat(len), slots = held.slots, t = nat(tail), len1 = nat(len1)), kept = .Refl)
+            (holds = pushed(holds, room, .Past(_, _), item, head = nat(head), len = nat(len), slots = held.slots, t = nat(tail)), kept = .Refl)
         }
     }
 };
@@ -556,23 +674,9 @@ pub Receiver = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: N
     ),
 };
 
-// A queue with no message: no cell is of it, and every cell is empty.
+// A queue with no message: every cell is empty.
 empty_holds = function (T: 1 Type, n: Nat) -> Holds(0, 0, [.Uninit; n], T = T) {
-    .Holds(
-        function (inside, lt, i = j) {
-            match inside {
-                .Straight(from, to) { absurd(T = Held(content_at([.Uninit; n], j), T = T)) }
-                .Wrapped(to) { absurd(T = Held(content_at([.Uninit; n], j), T = T)) }
-            }
-        },
-        function (outside, i = j) {
-            within: Lt(j, n) = match outside {
-                .Before(below, past) { absurd(T = Lt(j, n)) }
-                .After(within, past) { within }
-            };
-            content_at_replicate(n, j, within, T = T, value = .Uninit)
-        },
-    )
+    .Straight(.Nil, n, .Refl, _, .Refl)
 };
 
 pub make = function (
@@ -584,7 +688,6 @@ pub make = function (
     size: Eq(nat(cap), n),
     some: Lt(0, n),
     small: Lt(add(n, n), pow2(64)),
-    objective: Objective(T),
     shallow: Lt(depth(T), 1),
     plain: NoMask(T),
     thread: ThreadId,
@@ -722,7 +825,6 @@ pub try_send = function (
     sender: Sender(at, names),
     item: T,
     waiting: Waiting,
-    objective: Objective(T),
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
@@ -768,7 +870,7 @@ pub try_send = function (
                     (result = .Full(item), sender = .Sender(shared = shared, ring = ring))
                 }
                 .Yes {
-                    (after = pq, holds = pushed_facts, kept = same) = push(q = queue, item, holds = facts, objective = objective);
+                    (after = pq, holds = pushed_facts, kept = same) = push(q = queue, item, holds = facts);
                     (stage = staged) = open_stage(closed = q.closed, len = q.len, len1 = pq.len, open = open, stage = stage);
                     next = cast(value = staged, Family = function (c) { Stage(names.marks, c, pq.len) }, eq = sym(same));
                     waits = queue.rx_waits;
@@ -850,7 +952,6 @@ pub try_recv = function (
     names: Names,
     receiver: Receiver(at, names),
     waiting: Waiting,
-    objective: Objective(T),
     solid: Solid(T),
     thread: ThreadId,
     bound: Bound,
@@ -879,7 +980,7 @@ pub try_recv = function (
     len = queue.len;
     match len == 0 {
         .No(refutation = some) {
-            (got = value, after = pq, holds = popped_facts, kept = same) = pop(q = queue, holds = facts, objective = objective, solid = solid);
+            (got = value, after = pq, holds = popped_facts, kept = same) = pop(q = queue, holds = facts, solid = solid);
             (stage = staged) = kept_stage(closed = q.closed, len = q.len, len1 = pq.len, stage = stage);
             next = cast(value = staged, Family = function (c) { Stage(names.marks, c, pq.len) }, eq = sym(same));
             waits = queue.tx_waits;
@@ -987,47 +1088,6 @@ pub close = function (
 
 // ---- end -------------------------------------------------------------------
 
-// Which side of `b` a number is on.
-Side = 0 type (a: Nat, b: Nat) {
-    Under(lt: Lt(a, b)),
-    Over(le: Le(b, a)),
-};
-
-side = function (a: Nat, b: Nat) -> Side(a, b) {
-    match b {
-        .Zero { .Over(_) }
-        .Succ(b1) {
-            match a {
-                .Zero { .Under(_) }
-                .Succ(a1) {
-                    match self(a = a1, b = b1) {
-                        .Under(lt) { .Under(_) }
-                        .Over(le) { .Over(_) }
-                    }
-                }
-            }
-        }
-    }
-};
-
-// A list of contents that is empty at each index is that many empty cells.
-all_uninit = function (
-    T: 1 Type,
-    c: List(Content(T)),
-    every: function (i: Nat, lt: Lt(i, length(c))) -> Eq(content_at(c, i), .Uninit),
-    objective: Objective(T),
-) -> Eq(c, [.Uninit; length(c)]) {
-    match c {
-        .Nil { .Refl }
-        .Cons(first, rest) {
-            head_empty: Eq(first, .Uninit) = every(0, _);
-            .Refl = head_empty;
-            tail_empty = self(function (i, lt) { every(.Succ(i), _) }, objective, c = rest);
-            cong(function (l) { List.Cons(Content.Uninit, l) }, tail_empty)
-        }
-    }
-};
-
 // The stage the receiver's mark finds is drained: the mutex holds that mark
 // in every other stage, and there is one.
 drained_stage = tracked function (marks: Marks, closed: u8, len: u64, mark: mutex.Tickets(marks.rmark, 1, 1), stage: Stage(marks, closed, len))
@@ -1060,20 +1120,30 @@ emptied = function (
     head: Nat,
     slots: Array(T, n),
     start: Lt(head, n),
-    holds: Holds(head, 0, slots),
-    objective: Objective(T),
+    len: Nat,
+    holds: Holds(head, len, slots),
+    none: Eq(len, 0),
 ) -> Eq(slots, replicate(n, Content.Uninit), T = List(Content(T))) {
-    long = array_len(slots);
-    every = function (i: Nat, lt: Lt(i, length(slots))) -> Eq(content_at(slots, i), .Uninit) {
-        match side(a = i, b = head) {
-            .Under(below) { holds.empty(.Before(below, _)) }
-            .Over(le) { holds.empty(.After(_, _)) }
+    .Refl = none;
+    match holds {
+        .Straight(items, spare, long, sum, shape) {
+            match items {
+                .Cons(first, rest) { absurd(T = Eq(slots, replicate(n, Content.Uninit), T = List(Content(T)))) }
+                .Nil {
+                    .Refl = shape;
+                    whole: Eq(spare, sub(n, head)) = _;
+                    .Refl = whole;
+                    sym(replicate_split(Content.Uninit, _, count = n, first = head))
+                }
+            }
         }
-    };
-    whole = all_uninit(every, objective, c = slots);
-    sized: Eq(replicate(length(slots), Content.Uninit), replicate(n, Content.Uninit)) =
-        cong(function (k: Nat) -> List(Content(T)) { replicate(k, Content.Uninit) }, long);
-    trans(whole, sized)
+        .Wrapped(back, front, gap, long, ends, sum, shape) {
+            match front {
+                .Nil { absurd(T = Eq(slots, replicate(n, Content.Uninit), T = List(Content(T)))) }
+                .Cons(first, rest) { absurd(T = Eq(slots, replicate(n, Content.Uninit), T = List(Content(T)))) }
+            }
+        }
+    }
 };
 
 // An array whose cells are all empty is an empty cell.
@@ -1092,7 +1162,6 @@ pub end = function (
     drained: Drained(at, names),
     space: Listen(at.tx.ref),
     items: Listen(at.rx.ref),
-    objective: Objective(T),
     thread: ThreadId,
     bound: Bound,
     above: Below(1, bound),
@@ -1117,8 +1186,7 @@ pub end = function (
     (none = none) = drained_stage(closed = q.closed, len = q.len, mark = mark, stage = stage);
     (state = rx_state) = end_bell(ev = at.rx.ref, listen = items, ring = rx_ring);
     (state = tx_state) = end_bell(ev = at.tx.ref, listen = space, ring = tx_ring);
-    none_held = cast(value = facts, Family = function (l) { Holds(nat(q.head), l, q.slots) }, eq = none);
-    empty = emptied(q.start, none_held, objective);
+    empty = emptied(q.start, facts, none);
     // Every cell of the ring is empty: the slots are `n` empty cells, and
     // every other field holds a number, which needs nothing to end.
     gather_empty(at = at.queue.slots.ref, empty = empty);
@@ -1172,14 +1240,13 @@ drop_all = function (
     holds: Holds(nat(held.head), nat(held.len), held.slots),
     len: u64,
     counted: Eq(nat(len), nat(held.len)),
-    objective: Objective(T),
     solid: Solid(T),
 ) -> (after: 0 Queue(T, n), access: Access(q, after), holds: Holds(nat(after.head), nat(after.len), after.slots), none: Eq(nat(after.len), 0)) {
     loop (left: u64 = len, now: 0 Queue(T, n) = held, cell: Access(q, now) = access, facts: Holds(nat(now.head), nat(now.len), now.slots) = holds, count: Eq(nat(left), nat(now.len)) = counted) {
         match left == 0 {
             .Yes { (after = now, holds = facts) }
             .No {
-                (got = value, after = popped, holds = fewer, shrank = shrank) = pop(q, holds = facts, objective = objective, solid = solid);
+                (got = value, after = popped, holds = fewer, shrank = shrank) = pop(q, holds = facts, solid = solid);
                 self(left = left - 1, now = popped, facts = fewer)
             }
         }
@@ -1200,7 +1267,6 @@ pub abandon = function (
     space: Listen(at.tx.ref),
     receiver: Receiver(at, names),
     items: Listen(at.rx.ref),
-    objective: Objective(T),
     solid: Solid(T),
     thread: ThreadId,
     bound: Bound,
@@ -1225,11 +1291,10 @@ pub abandon = function (
     );
     (mark = mark) = alive_stage(closed = q.closed, len = q.len, alive = alive, stage = stage);
     ghost.forget(own = mark);
-    (after = dropped, holds = left_facts, none = none) = drop_all(q = at.queue.ref, len = at.queue.len, holds = facts, objective = objective, solid = solid);
+    (after = dropped, holds = left_facts, none = none) = drop_all(q = at.queue.ref, len = at.queue.len, holds = facts, solid = solid);
     (state = rx_state) = end_bell(ev = at.rx.ref, listen = items, ring = rx_ring);
     (state = tx_state) = end_bell(ev = at.tx.ref, listen = space, ring = tx_ring);
-    none_held = cast(value = left_facts, Family = function (l) { Holds(nat(dropped.head), l, dropped.slots) }, eq = none);
-    empty = emptied(dropped.start, none_held, objective);
+    empty = emptied(dropped.start, left_facts, none);
     gather_empty(at = at.queue.slots.ref, empty = empty);
     memory.forget(at = at.queue.cap.ref);
     memory.forget(at = at.queue.head.ref);
@@ -1253,7 +1318,6 @@ pub reclaim = function (
     space: Listen(at.tx.ref),
     receiver: Receiver(at, names),
     items: Listen(at.rx.ref),
-    objective: Objective(T),
     solid: Solid(T),
     thread: ThreadId,
     bound: Bound,
@@ -1278,11 +1342,10 @@ pub reclaim = function (
     );
     (mark = mark) = alive_stage(closed = q.closed, len = q.len, alive = alive, stage = stage);
     ghost.forget(own = mark);
-    (after = dropped, holds = left_facts, none = none) = drop_all(q = at.queue.ref, len = at.queue.len, holds = facts, objective = objective, solid = solid);
+    (after = dropped, holds = left_facts, none = none) = drop_all(q = at.queue.ref, len = at.queue.len, holds = facts, solid = solid);
     (state = rx_state) = end_bell(ev = at.rx.ref, listen = items, ring = rx_ring);
     (state = tx_state) = end_bell(ev = at.tx.ref, listen = space, ring = tx_ring);
-    none_held = cast(value = left_facts, Family = function (l) { Holds(nat(dropped.head), l, dropped.slots) }, eq = none);
-    empty = emptied(dropped.start, none_held, objective);
+    empty = emptied(dropped.start, left_facts, none);
     gather_empty(at = at.queue.slots.ref, empty = empty);
     memory.forget(at = at.queue.cap.ref);
     memory.forget(at = at.queue.head.ref);

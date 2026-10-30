@@ -1627,7 +1627,7 @@ pub Filled = function (T: Type, value: T) -> 0 Type {
 // that is known, and a generic function that reads a T whole takes it as a
 // premise and passes it on.
 pub Solid = function (T: Type) -> 0 Type {
-    function (value: T) -> Filled(value)
+    function (value: 0 T) -> Filled(value)
 };
 
 pub Full = 0 type (T: Type, content: Content(T)) {

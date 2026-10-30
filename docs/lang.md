@@ -6118,12 +6118,13 @@ value written out is the tuple of the proofs of its fields with bytes. The
 proof is a term, and the kernel types it against the goal.
 
 ```
-pub Solid = function (T: Type) -> 0 Type { function (value: T) -> Filled(value) };
+pub Solid = function (T: Type) -> 0 Type { function (value: 0 T) -> Filled(value) };
 ```
 
 `Solid(T)` is that fact of every value of `T`. It is a definition: a hole of
 that type is the hole of `Filled` under its binder, decided when `T` holds no
-array. A generic function that reads a `T` whole takes `solid: Solid(T)`, and
+array. The binder is erased, so the fact takes no value: it holds at a type
+of class `1` as at one of class `*`. A generic function that reads a `T` whole takes `solid: Solid(T)`, and
 a call at a type that is known leaves it to the checker: `get` of `vec.lus`
 and of `arc.lus`. A state that is an erased array which a loop fills carries
 `filled: Filled(items)`, and the hole of each turn reads the `update` the
@@ -10995,11 +10996,15 @@ pub Channel = type (T: 1 Type, n: Nat) { pub Channel(lock: u64, rx: Bell, tx: Be
   `Closed`, `Drained`, which only `.Ended` gives, and the two `Listen`, and
   gives the cell back `.Uninit`.
 
-What the proofs say: the mutex guards the queue with `Holds`, a fact for
-each cell of the ring, by the arithmetic of the head and the length: a cell
-among the `len` from `head`, which go past the last cell to the first, is
-full, and every other cell is empty. A send writes only an empty cell, and
-a receive moves out only a full one. A stage beside the queue says whether
+What the proofs say: the mutex guards the queue with `Holds`, which says what
+the cells hold as lists, by the shape of the queue in the ring. `.Straight`:
+`head` empty cells, the `len` messages in order, and empty cells to the
+last. `.Wrapped`: the newer messages from the first cell, then empty cells,
+then the older ones from `head` to the last. A send writes the empty cell
+after the last message, and a receive moves the message at `head` out; each
+is a lemma over `append`, `replicate`, `contents` and `update`, and a push
+that reaches the last cell turns a straight queue into a wrapped one, and a
+pop that leaves it turns it back. A stage beside the queue says whether
 it is open, shut, or drained, with two marks of ghost state (section 4.9):
 the receiver's `Drained` holds the mark the mutex held until it found the
 channel closed and empty, so `end` finds the stage drained and the length
@@ -11011,11 +11016,15 @@ no lock, and lets what is left go, for a `T` of class `*`. `reclaim` does the
 same from `Closed` and a `Receiver` that stopped before it found the channel
 empty.
 
-A message is of a type that is objective and holds no mask, whose depth is
-below the level of the mutex: `make` asks `Objective(T)`, `NoMask(T)` and
-`Lt(depth(T), 1)`, which the checker decides where `T` is known (sections
-3.6, 3.8, 4.8). A number, an address, a record of them is one; an `Access`
-is not.
+A message is of a type that holds no mask, whose depth is below the level
+of the mutex: `make` asks `NoMask(T)` and `Lt(depth(T), 1)`, which the
+checker decides where `T` is known (sections 3.8, 4.8). A number, an
+address, a record of them is one, and so is an `Access` with its address: a
+receiver that took the message holds the access, under the view the mutex
+gave it, so a buffer goes from one task to another, on any thread, with no
+copy. A receive moves the message out whole, so `try_recv` asks
+`Solid(T)`, which the checker decides where `T` holds no array (section
+3.1).
 
 **`inline`.** `inline` of `inline.lus` performs every request at once, on
 the thread that asks, with the blocking call of `system.lus` and the
