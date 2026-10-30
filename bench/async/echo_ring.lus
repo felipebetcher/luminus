@@ -16,10 +16,6 @@ system = std.system;
 port: u16 = 47001;
 conns: u64 = 50;
 window: u64 = 64;
-// The most requests a connection is served: a group refuses a member whose
-// loop is `unbounded`, so the handler's loop counts down from a number no
-// run reaches.
-most: u64 = 1099511627776;
 
 // A socket that does not block, with its token.
 Socket = type { Socket(file: Descriptor, open: Open(file, .NonBlocking)) };
@@ -53,7 +49,6 @@ handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
     close_heap(heap = after_alloc);
     (cells = blank, full = filled, access = zeroed) = zero(room, access = empty);
     ended: (served: u64, after: 0 Array(u8, 32), open: Open(file, .NonBlocking), access: Access(room, after), alloc: Alloc(room)) = loop (
-        budget: u64 = most,
         served: u64 = 0,
         content: 0 Array(u8, 32) = blank,
         full: Filled(content) = filled,
@@ -62,8 +57,7 @@ handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
         usable: Open(file, .NonBlocking) = given,
         whole: Access(room, content) = zeroed,
         kept: Alloc(room) = owned,
-    ) {
-        .Yes = 0 < budget else { .No { (served, after = content, open = usable, access = whole, alloc = kept) } };
+    ) unbounded {
         asked: Request = .Request(
             op = .Read(file, buffer = room, size = 32, waits = .NonBlocking, open = usable, free = .Unit, n = 32, before = content, access = whole, whole = .Refl, full = full),
             bound = driver.no_bound,
@@ -86,7 +80,7 @@ handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
         .Write(result = went, open = wrote_open, access = wrote_access) = answer;
         .Ok(value = .Wrote(written)) = went else { .Error { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };
         .Yes = written == count else { .No { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };
-        self(budget = budget - 1, served = add_wrap(a = served, b = 1).sum, content = now, full = still, usable = wrote_open, whole = wrote_access)
+        self(served = add_wrap(a = served, b = 1).sum, content = now, full = still, usable = wrote_open, whole = wrote_access)
     };
     (served = echoed, open = left, access = last, alloc = mine_back) = ended;
     (access = gone) = memory.forget(at = room, access = last);
