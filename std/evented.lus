@@ -1705,6 +1705,74 @@ empty_seats = function (
     }
 };
 
+// Runs the tasks still live once the root ended, to their ends: a task of a
+// group the root does not join, which a later root collects from the group
+// (lang.md 4.11). Each seat on the ring is visited, and where the ring is
+// empty the loop waits on the poller. It ends where no seat holds a task.
+drain = function (
+    done: List(Event),
+    host: Host(done),
+    may: Blocking,
+    held: Poller,
+    polls: Polls(held),
+    thread: ThreadId,
+    root: Mask(thread, .Top),
+    places: 0 Places(thread),
+    tasks: Tasks(places),
+    now: Instant,
+    k: Nat,
+    events: Ref(Array(poller.Event, k)),
+    cells: 0 Array(poller.Event, k),
+    access: Access(events, cells),
+    full: Filled(cells),
+    slots: usize,
+    whole: Eq(nat(slots), k),
+) -> Result(
+    (
+        host: Host(append(_, done)),
+        may: Blocking,
+        polls: Polls(held),
+        root: Mask(thread, .Top),
+        tasks: Tasks(places),
+        after: 0 Array(poller.Event, k),
+        access: Access(events, after),
+        still: Filled(after),
+    ),
+    Exited,
+) {
+    loop (
+        tasks: Tasks(places) = tasks,
+        now: Instant = now,
+        cells: 0 Array(poller.Event, k) = cells,
+        access: Access(events, cells) = access,
+        full: Filled(cells) = full,
+        ran: List(Event) = .Nil,
+        host: Host(append(ran, done)),
+        root: Mask(thread, .Top),
+        may: Blocking,
+        polls: Polls(held),
+    ) unbounded {
+        (tasks = taken, next = i, mark) = unqueue(tasks);
+        match i < seat_room {
+            .Yes {
+                .Ok(value = (tasks = visited, over, joiner)) = visit(held, tasks = taken, i, mark, now) else {
+                    .Error(reason) { .Error(reason) }
+                };
+                (tasks = woke) = ends_wake(tasks = visited, over, joiner, root_group = 0);
+                self(tasks = woke, now)
+            }
+            .No {
+                (tasks = counted, live) = live_tasks(tasks = taken);
+                .No = live == 0 else { .Yes { .Ok(value = (tasks = counted, still = full)) } };
+                .Ok(value = (tasks = turned, now = later, still = kept)) = turn(held, tasks = counted, events, size = slots, root_until = never, full = full) else {
+                    .Error(reason) { .Error(reason) }
+                };
+                self(tasks = turned, now = later, full = kept)
+            }
+        }
+    }
+};
+
 // Steps the root task from the state in its frame to its end, and the tasks
 // it spawns while it runs: the root is stepped while it has a reply; then
 // each seat on the ring is visited; then the root's request is tried again
@@ -1773,7 +1841,14 @@ run_loop = function (
                 .Ok(value = (next, after = after, own = left)) = driver.step_machine(at, out, got, F = F, args = args, state = current, own = own) else {
                     .Error(reason) { .Error(reason) }
                 };
-                .Wait(want) = next else { .Done { .Ok(value = (tasks, still = full, own = left)) } };
+                .Wait(want) = next else {
+                    .Done {
+                        .Ok(value = (tasks = drained, still = kept)) = drain(held, tasks, now, events, slots, full = full) else {
+                            .Error(reason) { .Error(reason) }
+                        };
+                        .Ok(value = (tasks = drained, still = kept, own = left))
+                    }
+                };
                 (access = a, filled = f, result = r, slots = s, asks = told) = left;
                 .Ok(value = (tasks = begun, tried, until, group)) = begin(held, tasks, want, who = root_who) else {
                     .Error(reason) { .Error(reason) }
