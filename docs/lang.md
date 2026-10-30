@@ -1966,20 +1966,33 @@ T, token: P)`.
   count < 33`, and the argument that reads it is still left out. Each is
   LUS2044, and the error names the value, the field, and the line of the
   `await`, once for each cause.
-- **A loop.** A `loop` whose body holds an `await` is a loop of the step
-  where the code enters it, and the code after the loop is written at each
-  exit of it, where the names the loop binds stand for the loop's values.
-  So that code names nothing the loop binds, a state, a name a pattern of
-  its body binds or a binder of a function in it: a name bound again there,
-  or a name outside that a state hides, is LUS2044, and the fix is another
-  name in the loop. Where a stop inside it resumes, the step writes
-  it again before anything else, with the resumed turn as its first turn:
-  its states start from what the state kept, and that turn's `self` owes
-  the loop's measure as any turn does, proved from the kept facts (section
-  2.14). A state named as what the driver gives, `host`, starts from what
-  the driver gave the step, and a state the type of that one names, the
-  `ran` of `host: Host(append(ran, done))`, starts from its first value,
-  `.Nil`: what the turns before the stop did is in the trace the step
+- **The parts of the step.** The code after each `await` is written once,
+  as a part of the step that takes what the state keeps and the value of
+  the `await`. The step calls it in tail position where it resumes the
+  stop, after the reply or the child's last step, and where a child ends at
+  its first step. A `loop` whose body holds an `await` is written once too,
+  as a part that runs the loop from given states, with the code after the
+  loop at each exit of it. The step calls that part where the code enters
+  the loop, and the part after an `await` in the loop calls it again where
+  the turn reaches `self`, with the values `self` gives. A part calls only
+  parts that stand later in the source: the loops around it, and the code
+  after a later `await` or loop. So no part calls itself, and each is
+  checked as any function. In a loop's part, a loop inside it and the code
+  after an `await` in it are written in place, as a loop and its body are.
+- **A loop.** The code after the loop is written at each exit of it, where
+  the names the loop binds stand for the loop's values. So that code names
+  nothing the loop binds, a state, a name a pattern of its body binds or a
+  binder of a function in it: a name bound again there, or a name outside
+  that a state hides, is LUS2044, and the fix is another name in the loop.
+  In the loop's part the loop is the loop as written: its measure is found
+  there, and each `self` owes it (section 2.14). A `self` that the part
+  after an `await` reaches calls the loop's part, which starts the loop
+  again from those states; the body as written, which the checker checks
+  first, owes the measure at that `self` as at any other. A state named as
+  what the driver gives, `host`, starts from the `Host` the step holds where
+  it calls the loop's part, and a state the type of that one names, the
+  `ran` of `host: Host(append(ran, done))`, starts from what the step did
+  before: what the turns before the stop did is in the trace the step
   starts at. So a loop state that is the `Host`, or that names what the
   driver gives, restarts where the body resumes, since the driver gives it
   again, and a loop that awaits starts where its body starts: after an
@@ -10593,9 +10606,9 @@ stop of the child, the child's result is at the values the parent passed,
 and a token it gives back is at the parent's own. A binding with no name
 is read through its value, and a name a pattern binds in the body of a
 loop around the `.await` as any other. So is a state of such a loop: the
-loop written again where the step resumes starts it from what the state
-keeps, and its first turn is the one the stop resumes, so the state is the
-value the turn passed. Arguments that name a cell of the frame, or a value
+state keeps it as any local, at the value the turn passed, and the part
+after the `await` gives it to the loop's part where the turn goes on
+(section 2.5). Arguments that name a cell of the frame, or a value
 that no name and no binding reaches, have no such equation: the result is
 at the slot's arguments. A frame is laid out by
 `Slots`, which no driver reads and no program names, so the slots of

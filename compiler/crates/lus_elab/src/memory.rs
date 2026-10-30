@@ -1061,8 +1061,12 @@ pub fn with_cells(
 /// Called by: [`with_cells`].
 fn in_a_future(ctx: &Ctx) -> bool {
     let suffix = lus_syntax::ast::MachinePart::Future.suffix();
-    ctx.definition()
-        .is_some_and(|definition| ctx.session().interner.get(definition.sym).ends_with(suffix))
+    ctx.definition().is_some_and(|definition| {
+        ctx.session()
+            .interner
+            .get(definition.sym)
+            .ends_with(&suffix)
+    })
 }
 
 /// What the target of a write runs before its cell is reached, in order:

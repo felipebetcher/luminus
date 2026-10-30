@@ -18,6 +18,10 @@
   (machine #Asks))
 (def a#start
   (machine #start))
+(def a#after1
+  (machine #after1))
+(def a#after0
+  (machine #after0))
 (def a#step
   (machine #step))
 (def a
