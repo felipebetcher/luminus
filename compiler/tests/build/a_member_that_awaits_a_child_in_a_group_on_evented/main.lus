@@ -73,7 +73,7 @@ map = async function (gc: Ref(GroupCell(double, 2)), owned: Alloc(gc), opened: G
                     // the turn joins one.
                     .Error(reason = (fut = back, group = full)) {
                         .Future = back;
-                        (group = looked) = join_next(gc, bound = driver.forever, group = full).await;
+                        (group = looked) = join_next(at = gc, bound = driver.forever, group = full).await;
                         (next = answer) = driver.next(at = gc, F = double, n = 2, group = looked);
                         match answer {
                             .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
@@ -94,7 +94,7 @@ map = async function (gc: Ref(GroupCell(double, 2)), owned: Alloc(gc), opened: G
                 }
             }
             .No {
-                (group = looked) = join_next(gc, bound = driver.forever, group = group).await;
+                (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
                 (next = answer) = driver.next(at = gc, F = double, n = 2, group = looked);
                 match answer {
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {

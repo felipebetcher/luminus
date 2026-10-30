@@ -81,7 +81,7 @@ drain = async function (
             .No { system.never }
         };
         .Held(seated = seated, group = group) = held;
-        (group = looked) = join_next(gc, bound = .Bound(until, shielded = .Yes), group = group).await;
+        (group = looked) = join_next(at = gc, bound = .Bound(until, shielded = .Yes), group = group).await;
         (next = answer) = driver.next(at = gc, F = echo, n = 1, group = looked);
         match answer {
             .Answered(s = seat, cell = done_cell, args = got_args, result = finished, joining = joining) {

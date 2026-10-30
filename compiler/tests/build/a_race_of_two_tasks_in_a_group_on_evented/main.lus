@@ -77,7 +77,7 @@ race = async function (gc: Ref(GroupCell(runner, 2)), owned: Alloc(gc), opened: 
                 self(item = item + 1, winner, held = .Held(seated = driver.reseat(seated, nat(s), .Some(value = (which = item))), group = again))
             }
             .No {
-                (group = looked) = join_next(gc, bound = driver.forever, group = group).await;
+                (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
                 (next = answer) = driver.next(at = gc, F = runner, n = 2, group = looked);
                 match answer {
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {

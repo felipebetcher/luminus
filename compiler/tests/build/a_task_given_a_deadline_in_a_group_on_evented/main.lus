@@ -86,7 +86,7 @@ watch = async function (gc: Ref(GroupCell(slow, 1)), owned: Alloc(gc), opened: G
                     .Yes { .No }
                     .No { .Yes }
                 };
-                (group = looked) = join_next(gc, bound = .Bound(until, shielded = guard), group = group).await;
+                (group = looked) = join_next(at = gc, bound = .Bound(until, shielded = guard), group = group).await;
                 (next = answer) = driver.next(at = gc, F = slow, n = 1, group = looked);
                 match answer {
                     .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {

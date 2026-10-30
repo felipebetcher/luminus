@@ -218,7 +218,7 @@ serve = async function (
                     // No live member has ended yet: the turn waits until one
                     // does, and looks again.
                     .NotYet(group = waiting) {
-                        (group = looked) = join_next(gc, bound = driver.forever, group = waiting).await;
+                        (group = looked) = join_next(at = gc, bound = driver.forever, group = waiting).await;
                         self(stopping, live, echoed, closed, held = .Held(seated = seated, group = looked))
                     }
                     .Threaded(s = away_seat, cell = away_cell, task, ids = away_ids, m = away_m, away = away) {

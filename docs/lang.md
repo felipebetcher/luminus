@@ -10847,7 +10847,7 @@ since its state would hold the future, which has no layout at a generic
   `.Error` with the future back where every seat is live. The program
   awaits `member_spawn(...)`, the `.Spawn` request, and `placed` puts the
   promise in the seat. The program proves nothing of the seat.
-- The program awaits `join_next(gc, group, bound)`, which gives the group
+- The program awaits `join_next(at, group, bound)`, which gives the group
   back and names no seat. It looks first, as `next` does, at `ended & live`
   (`ended_mask`): where a member ended that `next` has not answered, it
   ends at once and asks nothing. Otherwise it awaits `wait_next(head,

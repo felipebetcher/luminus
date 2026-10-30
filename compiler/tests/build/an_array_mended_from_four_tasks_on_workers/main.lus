@@ -538,7 +538,7 @@ collect = async function (gc: Ref(GroupCell(scale, 4)), owned: Alloc(gc), starte
         host: Host(append(ran, done)),
     ) unbounded {
         .Held(seated = seated, group = group) = held;
-        (group = looked) = join_next(gc, bound = driver.forever, group = group).await;
+        (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
         (next = answer) = driver.next(at = gc, F = scale, n = 4, group = looked);
         match answer {
             .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {

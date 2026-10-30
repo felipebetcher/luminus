@@ -2651,6 +2651,11 @@ fn erased_fields(tree: &Gen, at: usize, stop: &Stop) -> BTreeSet<Symbol> {
     out
 }
 
+/// The address of the record of slots, as `name#start` and `name#Kids`
+/// bind it: no parameter of the program can be named so, and their frame
+/// patterns bind the parameters by name (`lang.md` 2.5).
+const SLOTS: &str = "at#";
+
 /// The state a stop writes, bound once where it holds what is used once.
 const WRITTEN: &str = "written#";
 
@@ -7799,9 +7804,9 @@ impl Lowering<'_, '_, '_, '_> {
     /// (`lang.md` 4.11).
     ///
     /// ```text
-    /// function (args#: name#Args, at: Ref(name#Children(args#)), empty: Access(at, .Uninit))
+    /// function (args#: name#Args, at#: Ref(name#Children(args#)), empty: Access(at#, .Uninit))
     ///     -> (state: name#State(args#), filled: Filled(state),
-    ///         fresh: Eq(name#Asks(args#, state), .None), slots: name#Kids(args#, at, state))
+    ///         fresh: Eq(name#Asks(args#, state), .None), slots: name#Kids(args#, at#, state))
     ///     { (state = ..., fresh = .Refl, slots = empty) }
     /// ```
     ///
@@ -7817,7 +7822,7 @@ impl Lowering<'_, '_, '_, '_> {
         };
         let empty_ty = {
             let access = self.tree.path(&["std", "memory", "Access"]);
-            let at = self.tree.name("at");
+            let at = self.tree.name(SLOTS);
             let uninit = self.tree.ctor("Uninit");
             let list = [self.tree.arg(None, at), self.tree.arg(None, uninit)];
             self.tree.call(access, &list)
@@ -7825,7 +7830,7 @@ impl Lowering<'_, '_, '_, '_> {
         let mut binders = self.key_binders(false)?;
         binders.extend([
             args,
-            self.tree.binder("at", slots_ty),
+            self.tree.binder(SLOTS, slots_ty),
             self.tree.binder("empty", empty_ty),
         ]);
         let state_ty = self.state_at(names);
@@ -7844,7 +7849,7 @@ impl Lowering<'_, '_, '_, '_> {
         };
         let slots_held = {
             let args = self.tree.name("args#");
-            let at = self.tree.name("at");
+            let at = self.tree.name(SLOTS);
             let state = self.tree.name("state");
             let list = vec![
                 self.tree.arg(None, at),
@@ -8320,7 +8325,7 @@ impl Lowering<'_, '_, '_, '_> {
         let mut binders = self.key_binders(true)?;
         binders.extend([
             self.args_binder(names, true),
-            self.tree.binder("at", children),
+            self.tree.binder(SLOTS, children),
             self.tree.binder("state", state_erased),
         ]);
         let sort = self.tree.expr(Expr::Type);
@@ -8420,7 +8425,7 @@ impl Lowering<'_, '_, '_, '_> {
         stop: &Stop,
     ) -> Elab<ExprId> {
         let address = |tree: &mut Gen, path: &[&str]| -> ExprId {
-            let mut base = tree.name("at");
+            let mut base = tree.name(SLOTS);
             for step in path {
                 base = tree.field(base, step);
             }
@@ -8440,7 +8445,7 @@ impl Lowering<'_, '_, '_, '_> {
         let slot = format!("c#{own}");
         let mut binders = Vec::new();
         // The shell of the record of slots.
-        let at_name = self.tree.name("at");
+        let at_name = self.tree.name(SLOTS);
         let uninit = self.tree.ctor("Uninit");
         let ty = token(self.tree, "Shell", at_name, uninit, None);
         binders.push(self.tree.binder("record", ty));
@@ -8519,7 +8524,7 @@ impl Lowering<'_, '_, '_, '_> {
     /// each cell of the frame.
     fn frame_tokens(&mut self, stop: &Stop, slots: &[usize]) -> Elab<ExprId> {
         let mut binders = Vec::new();
-        let at_name = self.tree.name("at");
+        let at_name = self.tree.name(SLOTS);
         let uninit = self.tree.ctor("Uninit");
         let shell = self.tree.path(&["std", "memory", "Shell"]);
         let list = [self.tree.arg(None, at_name), self.tree.arg(None, uninit)];
@@ -8534,12 +8539,12 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(self.tree.tuple_type(&binders))
     }
 
-    /// `la#k = at.l#k.ref;` for each cell of the frame: the name a fact
+    /// `la#k = at#.l#k.ref;` for each cell of the frame: the name a fact
     /// `SlotAccess` keeps reads its address by.
     fn frame_addresses_in_kids(&mut self) -> Vec<StmtId> {
         let mut stmts = Vec::new();
         for k in 0..self.frame_cells.len() {
-            let at = self.tree.name("at");
+            let at = self.tree.name(SLOTS);
             let place = self.tree.field(at, &format!("l#{k}"));
             let address = self.tree.expr(Expr::AddressOf(place));
             let pat = self.tree.pat_named(&format!("la#{k}"));
@@ -8577,10 +8582,10 @@ impl Lowering<'_, '_, '_, '_> {
         Ok(binders)
     }
 
-    /// `std.memory.Access(at.name.ref, .Init(value))`, or `.Uninit` with no
+    /// `std.memory.Access(at#.name.ref, .Init(value))`, or `.Uninit` with no
     /// value.
     fn cell_access(&mut self, name: &str, value: Option<Symbol>) -> ExprId {
-        let at_name = self.tree.name("at");
+        let at_name = self.tree.name(SLOTS);
         let place = self.tree.field(at_name, name);
         let place = self.tree.expr(Expr::AddressOf(place));
         let content = match value {
@@ -8617,11 +8622,11 @@ impl Lowering<'_, '_, '_, '_> {
         self.keyed(names.children, vec![arg], found)
     }
 
-    /// `{ std.memory.Access(at, .Uninit) }`: what a task holds of slots that
+    /// `{ std.memory.Access(at#, .Uninit) }`: what a task holds of slots that
     /// no child is in, the access to the empty record.
     fn empty_kids(&mut self) -> ExprId {
         let access = self.tree.path(&["std", "memory", "Access"]);
-        let at = self.tree.name("at");
+        let at = self.tree.name(SLOTS);
         let uninit = self.tree.ctor("Uninit");
         let list = [self.tree.arg(None, at), self.tree.arg(None, uninit)];
         let call = self.tree.call(access, &list);
@@ -8679,14 +8684,14 @@ impl Lowering<'_, '_, '_, '_> {
     }
 
     /// The field `start` of the record at the keys:
-    /// `function (args, at, empty) { name#start(args# = args, at, K = K, empty = empty) }`.
+    /// `function (args, at, empty) { name#start(args# = args, at# = at, K = K, empty = empty) }`.
     fn keyed_start(&mut self, names: &PartNames) -> ExprId {
         let args = self.tree.name("args");
         let at = self.tree.name("at");
         let empty = self.tree.name("empty");
         let mut list = vec![
             self.tree.arg(Some("args#"), args),
-            self.tree.arg(None, at),
+            self.tree.arg(Some(SLOTS), at),
             self.tree.arg(Some("empty"), empty),
         ];
         // The keys come first of the entries a call may leave out.

@@ -6,7 +6,7 @@
 (Stopped) = std.system;
 driver = std.driver;
 
-// Waits until a member of the group in the cell `gc` may have ended, within
+// Waits until a member of the group in the cell `at` may have ended, within
 // `bound`, and gives the group back. It looks first: where a member ended that `next`
 // has not answered, it ends at once and asks nothing, so the program may
 // wait before it looks, or after `next` said `.NotYet` (lang.md 4.11).
@@ -17,13 +17,13 @@ driver = std.driver;
 pub join_next = async function (
     F: const Machine,
     n: const Nat,
-    gc: Ref(GroupCell(F, n)),
+    at: Ref(GroupCell(F, n)),
     members: 0 List(Option(F.Args)),
-    group: Group(gc, members),
+    group: Group(at, members),
     bound: Bound,
-) -> (result: Result(Unit, Stopped), group: Group(gc, members)) {
-    (mask = ended, group = looked) = driver.ended_mask(F, head = gc.head.ref, n = n, at = gc, members = members, is = .Refl, group = group);
+) -> (result: Result(Unit, Stopped), group: Group(at, members)) {
+    (mask = ended, group = looked) = driver.ended_mask(F, head = at.head.ref, n = n, at = at, members = members, is = .Refl, group = group);
     .Yes = ended == 0 else { .No { (result = .Ok(value = .Unit), group = looked) } };
-    .JoinNext(result) = driver.wait_next(head = gc.head.ref, bound).await;
+    .JoinNext(result) = driver.wait_next(head = at.head.ref, bound).await;
     (result, group = looked)
 };

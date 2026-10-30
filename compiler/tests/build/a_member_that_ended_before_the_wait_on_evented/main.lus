@@ -105,7 +105,7 @@ waits_first = async function (gc: Ref(GroupCell(nap, 2)), owned: Alloc(gc), open
                         self(item, winner, slept = 1, held = .Held(seated = seated, group = group))
                     }
                     .Yes {
-                        (group = looked) = join_next(gc, bound = driver.forever, group = group).await;
+                        (group = looked) = join_next(at = gc, bound = driver.forever, group = group).await;
                         (next = answer) = driver.next(at = gc, F = nap, n = 2, group = looked);
                         match answer {
                             .Answered(s = done_seat, cell = done_cell, args = got_args, result = finished, joining = joining) {
