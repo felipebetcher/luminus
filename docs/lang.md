@@ -2496,6 +2496,16 @@ takes it may project it: an error there (LUS5003). Where it runs, a call
 through such a field is a call of what may not end, and a record given to a
 key of a call that runs is the instance the callee is built for.
 
+A record written in place, a constructor applied or a tuple, is such a
+record too, and so is one written in a field of a record. Only the value of
+a definition of the top level, and a record written in a field of it, holds
+its names as that definition: its name stands for the record. Anywhere else
+what takes the record written there may project it, so the names in its
+fields are mentions: an error in an erased position, and a definition that
+writes one may not end, as `make = function (x: u64) -> Ops { .Ops(forge =
+forge) }` does. A projection of a field of a record whose fields are known
+that holds a record written in place is a mention of that record.
+
 A field of a constructor declared of a function type that runs and takes or
 gives a value used once counts for none of this. A call through it is no
 term (rule 6 of 1.3): it stands only where code runs, never in an erased

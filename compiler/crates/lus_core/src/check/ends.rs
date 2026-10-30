@@ -25,6 +25,8 @@
 //! position a record is read as if that field held nothing. The table still
 //! counts it: what mentions the record may run it where code runs.
 
+use std::collections::BTreeSet;
+
 use crate::children::{children, running_parts};
 use crate::error::{CoreError, MAX_DEPTH};
 use crate::eval::{Cx, eval_at};
@@ -121,7 +123,7 @@ pub fn fill_may_not_end(
             let Some(&(id, body, fields)) = bodies.get(at) else {
                 return Ok(false);
             };
-            let raised = walk(store, signature, info, body, 0, fields)?.is_some();
+            let raised = walk(store, signature, info, body, 0, fields, true)?.is_some();
             if raised {
                 set(info, id, true);
             }
@@ -216,7 +218,7 @@ pub fn term_may_not_end_at(
     term: TermId,
     rec: u32,
 ) -> Result<Option<Origin>, CoreError> {
-    walk(store, signature, info, term, rec, Fields::All)
+    walk(store, signature, info, term, rec, Fields::All, true)
 }
 
 /// The same walk for a term in an erased position or in a `const`, where
@@ -247,9 +249,15 @@ pub fn erased_may_not_end_at(
     term: TermId,
     rec: u32,
 ) -> Result<Option<Origin>, CoreError> {
-    walk(store, signature, info, term, rec, Fields::Ending)
+    walk(store, signature, info, term, rec, Fields::Ending, false)
 }
 
+/// The walk of [`term_may_not_end_at`] and [`erased_may_not_end_at`].
+/// `held` says that the node is the value of a definition of the top level,
+/// or a field of a record that is: a constructor or a tuple there holds the
+/// names in its fields, and the name of the definition stands for it
+/// (`lang.md` 2.8). Anywhere else what takes a record written there may
+/// project it, so a name in its fields is a mention.
 fn walk(
     store: &TermStore,
     signature: &Signature,
@@ -257,6 +265,7 @@ fn walk(
     term: TermId,
     rec: u32,
     fields: Fields,
+    held: bool,
 ) -> Result<Option<Origin>, CoreError> {
     if rec >= MAX_DEPTH {
         return Err(CoreError::TooDeep);
@@ -266,29 +275,44 @@ fn walk(
     if may_not_end_here(store, info, node)? {
         return Ok(Some(origin_of(store, term)?));
     }
-    let holds = |id| holds_at(store, signature, info, id, fields, 0);
+    let holds = |id| holds_at(store, signature, info, id, fields);
+    let record = |part: TermId| is_record(store, part);
     match node {
-        // A field that is the name of a definition is held, and runs nothing.
         Term::App(head, args) if matches!(store.term(head), Some(Term::Ctor(_))) => {
-            for &arg in store.terms(args) {
-                if matches!(store.term(arg), Some(Term::Global(_))) {
+            let ctor = match store.term(head) {
+                Some(Term::Ctor(ctor)) => Some(ctor),
+                _ => None,
+            };
+            let params = params_of(store, signature, ctor);
+            for (place, &arg) in store.terms(args).iter().enumerate() {
+                // A name held where the record is held runs nothing, and
+                // neither does one in a field only code that runs calls. A
+                // parameter of the type is read for its identity, as a type
+                // former reads its arguments.
+                if let Some(Term::Global(id)) = store.term(arg)
+                    && (held
+                        || skipped(info, fields, ctor, place, params)
+                        || (place < params && holds(id)))
+                {
                     continue;
                 }
-                if let Some(origin) = walk(store, signature, info, arg, next, fields)? {
+                let inner = held && record(arg);
+                if let Some(origin) = walk(store, signature, info, arg, next, fields, inner)? {
                     return Ok(Some(origin));
                 }
             }
             return Ok(None);
         }
         Term::Tuple(ty, items) => {
-            if let Some(origin) = walk(store, signature, info, ty, next, fields)? {
+            if let Some(origin) = walk(store, signature, info, ty, next, fields, false)? {
                 return Ok(Some(origin));
             }
             for &item in store.terms(items) {
-                if matches!(store.term(item), Some(Term::Global(_))) {
+                if held && matches!(store.term(item), Some(Term::Global(_))) {
                     continue;
                 }
-                if let Some(origin) = walk(store, signature, info, item, next, fields)? {
+                let inner = held && record(item);
+                if let Some(origin) = walk(store, signature, info, item, next, fields, inner)? {
                     return Ok(Some(origin));
                 }
             }
@@ -303,7 +327,7 @@ fn walk(
                 {
                     continue;
                 }
-                if let Some(origin) = walk(store, signature, info, arg, next, fields)? {
+                if let Some(origin) = walk(store, signature, info, arg, next, fields, false)? {
                     return Ok(Some(origin));
                 }
             }
@@ -314,9 +338,16 @@ fn walk(
         // nothing of the rest.
         Term::Proj(base, field, _) => {
             if let Some(held) = held_field(store, signature, base, field) {
-                if let Some(Term::Global(id)) = store.term(held)
-                    && (global_may_not_end(info, id) || holds(id))
-                {
+                let endless = match store.term(held) {
+                    Some(Term::Global(id)) => global_may_not_end(info, id) || holds(id),
+                    // A record written in the field is held there, and what
+                    // takes it may project it.
+                    _ => {
+                        is_record(store, held)
+                            && record_holds(store, signature, info, held, BTreeSet::new(), fields)
+                    }
+                };
+                if endless {
                     return Ok(Some(origin_of(store, term)?));
                 }
                 return Ok(None);
@@ -335,11 +366,47 @@ fn walk(
         if child.default {
             continue;
         }
-        if let Some(origin) = walk(store, signature, info, child.term, next, fields)? {
+        if let Some(origin) = walk(store, signature, info, child.term, next, fields, false)? {
             return Ok(Some(origin));
         }
     }
     Ok(None)
+}
+
+/// Whether the term is a record written in place: a constructor applied, or
+/// a tuple.
+fn is_record(store: &TermStore, term: TermId) -> bool {
+    match store.term(term) {
+        Some(Term::App(head, _)) => matches!(store.term(head), Some(Term::Ctor(_))),
+        Some(Term::Tuple(..)) => true,
+        _ => false,
+    }
+}
+
+/// How many parameters of its type a constructor is applied to before its
+/// fields; none for a tuple.
+fn params_of(store: &TermStore, signature: &Signature, ctor: Option<CtorId>) -> usize {
+    ctor.and_then(|ctor| signature.ctor(ctor))
+        .and_then(|decl| signature.type_con(decl.type_con))
+        .map_or(0, |owner| store.telescope_len(owner.params) as usize)
+}
+
+/// Whether the argument at `place` of a constructor applied to `params`
+/// parameters is a field the walk leaves out: where code has to end, one only
+/// code that runs calls.
+fn skipped(
+    info: &CheckInfo,
+    fields: Fields,
+    ctor: Option<CtorId>,
+    place: usize,
+    params: usize,
+) -> bool {
+    fields == Fields::Ending
+        && ctor.is_some_and(|ctor| {
+            place
+                .checked_sub(params)
+                .is_some_and(|field| code_only(info, ctor, field))
+        })
 }
 
 /// The first thing that may not end in a runtime position of a value
@@ -446,13 +513,16 @@ pub fn held_field(
 
 /// Whether the global is, through the bodies of globals, a constructor or a
 /// tuple that holds in a field the name of a definition that may not end, or
-/// of another such record.
+/// another such record, named or written in the field.
 ///
 /// # Cost
 ///
-/// Follows the bodies of globals to the record, then reads each field once,
-/// and each field that is a record again, at most `MAX_HELD` deep. Nothing
-/// is kept: every caller pays it for every global it asks about.
+/// Linear in the records it reaches and their fields: each global and each
+/// record written in place is read once, through a set of those read, so a
+/// record shared by many fields, or reached again through a cycle of
+/// globals, costs one read. It reaches no record more than `MAX_HELD` fields
+/// deep. Nothing is kept from one call to the next: every caller pays it
+/// for every global it asks about.
 ///
 /// # Invariants
 ///
@@ -472,7 +542,7 @@ pub fn holds_may_not_end(
     info: &CheckInfo,
     id: GlobalId,
 ) -> bool {
-    holds_at(store, signature, info, id, Fields::All, 0)
+    holds_at(store, signature, info, id, Fields::All)
 }
 
 fn holds_at(
@@ -481,60 +551,86 @@ fn holds_at(
     info: &CheckInfo,
     id: GlobalId,
     counted: Fields,
-    rec: u32,
 ) -> bool {
-    if rec >= MAX_HELD {
-        return false;
-    }
-    let Some(mut at) = signature.global(id).and_then(|decl| decl.body) else {
-        return false;
-    };
-    for _ in 0..MAX_HELD {
-        // The terms the record holds, and the constructor whose fields they
-        // are after its parameters, where it is one.
+    record_of(store, signature, id).is_some_and(|record| {
+        record_holds(
+            store,
+            signature,
+            info,
+            record,
+            BTreeSet::from([id]),
+            counted,
+        )
+    })
+}
+
+/// Whether the record `record`, a constructor applied or a tuple, holds in a
+/// field the name of a definition that may not end, or another such record,
+/// named or written there. `seen_globals` are the globals already read.
+fn record_holds(
+    store: &TermStore,
+    signature: &Signature,
+    info: &CheckInfo,
+    record: TermId,
+    mut seen_globals: BTreeSet<GlobalId>,
+    counted: Fields,
+) -> bool {
+    // Each global and each record written in place is read once, so a record
+    // that two fields share, or one that holds itself through others, costs
+    // one read. The depth of a record is how many fields lead to it.
+    let mut seen_records = BTreeSet::new();
+    let mut stack: Vec<(TermId, u32)> = vec![(record, 0)];
+    while let Some((at, depth)) = stack.pop() {
+        if depth >= MAX_HELD || !seen_records.insert(at) {
+            continue;
+        }
         let (held, ctor): (&[TermId], _) = match store.term(at) {
-            Some(Term::Global(other)) => match signature.global(other).and_then(|decl| decl.body) {
-                Some(body) => {
-                    at = body;
-                    continue;
-                }
-                None => return false,
-            },
             Some(Term::App(head, args)) => match store.term(head) {
                 Some(Term::Ctor(ctor)) => (store.terms(args), Some(ctor)),
-                _ => return false,
+                _ => continue,
             },
             Some(Term::Tuple(_, fields)) => (store.terms(fields), None),
-            _ => return false,
+            _ => continue,
         };
-        let params = ctor
-            .and_then(|ctor| signature.ctor(ctor))
-            .and_then(|decl| signature.type_con(decl.type_con))
-            .map_or(0, |owner| store.telescope_len(owner.params) as usize);
-        return held.iter().enumerate().any(|(place, &term)| {
-            let skipped = counted == Fields::Ending
-                && ctor.is_some_and(|ctor| {
-                    place
-                        .checked_sub(params)
-                        .is_some_and(|field| code_only(info, ctor, field))
-                });
-            match store.term(term) {
-                Some(Term::Global(other)) if !skipped => {
-                    global_may_not_end(info, other)
-                        || holds_at(
-                            store,
-                            signature,
-                            info,
-                            other,
-                            counted,
-                            rec.saturating_add(1),
-                        )
-                }
-                _ => false,
+        let params = params_of(store, signature, ctor);
+        let deeper = depth.saturating_add(1);
+        for (place, &term) in held.iter().enumerate() {
+            if skipped(info, counted, ctor, place, params) {
+                continue;
             }
-        });
+            match store.term(term) {
+                Some(Term::Global(other)) => {
+                    if global_may_not_end(info, other) {
+                        return true;
+                    }
+                    if seen_globals.insert(other)
+                        && let Some(record) = record_of(store, signature, other)
+                    {
+                        stack.push((record, deeper));
+                    }
+                }
+                // A record written in a field is held there as a named one
+                // is (`lang.md` 2.8).
+                _ if is_record(store, term) => stack.push((term, deeper)),
+                _ => {}
+            }
+        }
     }
     false
+}
+
+/// The record a global is, through the bodies of the globals it is an alias
+/// of: a constructor applied or a tuple.
+fn record_of(store: &TermStore, signature: &Signature, id: GlobalId) -> Option<TermId> {
+    let mut at = signature.global(id)?.body?;
+    for _ in 0..MAX_HELD {
+        match store.term(at)? {
+            Term::Global(other) => at = signature.global(other)?.body?,
+            _ if is_record(store, at) => return Some(at),
+            _ => return None,
+        }
+    }
+    None
 }
 
 /// Whether the field at `field` of the constructor is called only where code

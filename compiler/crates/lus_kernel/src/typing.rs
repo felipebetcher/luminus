@@ -2488,13 +2488,14 @@ fn app_type<S: Terms>(
             }
         };
         let arg_cx = holder.under(class);
-        // A record that holds what may not end is held by a constructor, read
-        // for its identity by a type former, and the instance a key of a call
-        // that runs is built for: none of these is a mention (`lang.md` 2.8).
+        // A record that holds what may not end is held by a constructor
+        // where code need not end, read for its identity by a type former,
+        // and the instance a key of a call that runs is built for: none of
+        // these is a mention (`lang.md` 2.8).
         let held = match store.term(arg) {
             Some(Term::Global(id))
                 if (matches!(store.term(fun), Some(Term::Ctor(_)))
-                    && ending::held_name(kernel, id))
+                    && ending::held_name(kernel, cx, fun, number, id))
                     || ((ending::forms_a_type(store, kernel.signature, fun)
                         || (binder.key && cx.position() == Position::Runtime))
                         && ending::held_argument(kernel, id)) =>
