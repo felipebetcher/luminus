@@ -39,7 +39,7 @@ variant Woken_1 { First; Again; }
 layout Endpoint = struct { i32, i16 }
 layout Accepted = struct { i32, Endpoint }
 layout Times = struct { i64, i64 }
-layout Header = struct { i64, i64, i64, i64, i64 }
+layout Header = struct { i64, i64, i64 }
 layout TaskCell = struct { Header, Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32, i64, parent_x23_Frame_i64_i64_ptr_ptr }
 layout Time = struct { i64, i64 }
 layout Bound = struct { i64, Shielded }
@@ -555,14 +555,14 @@ b7():
 b8():
     switch v5 { Go => b110, Halt => b111 }
 b9(v19: ptr, v20: code, v21: code, v22: ptr):
-    v127 = fieldaddr v22, Header, 4
-    v128 = fieldaddr v22, Header, 4
-    v129 = fieldaddr v22, Header, 4
+    v127 = fieldaddr v22, Header, 0
+    v128 = fieldaddr v22, Header, 0
+    v129 = fieldaddr v22, Header, 0
     switch v3 { Here => b112, Apart => b113 }
 b10(v23: ptr, v24: i64):
     switch v5 { Go => b116, Halt => b117 }
 b11(v25: ptr, v26: i64):
-    v152 = fieldaddr v25, Header, 3
+    v152 = fieldaddr v25, Header, 2
     call std_ddriver_dhalt_d38(v152)
     v153 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Cancel(v26)
     return v153
@@ -851,9 +851,9 @@ b111():
     v126 = make Reply_Result_i64_Error_i32_Stopped_Error_i32_Result_i64_Stopped_Error_i32_Result_i32_i32_i16_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_Result_Stopped_Error_i32_i64_i64_Result_Stopped_Error_i32_i64_Result_Stopped_Error_i32.Yield(v125)
     return v126
 b112():
-    v130 = fieldaddr v22, Header, 3
+    v130 = fieldaddr v22, Header, 2
     callcode v20(v19, v3, v130) : (ptr, Spawning, ptr) -> ()
-    v131 = fieldaddr v22, Header, 3
+    v131 = fieldaddr v22, Header, 2
     v132 = call std_ddriver_dfinish_d31(v131)
     call std_ddriver_dno__thread(v22)
     v133 = const 0
@@ -1346,10 +1346,10 @@ b7(v20: ptr, v21: code, v22: ptr):
 
 function std_ddriver_dwork(v0: ptr nonnull, v1: code, v2: ptr nonnull) -> () {
 b0(v0: ptr, v1: code, v2: ptr):
-    v3 = fieldaddr v2, Header, 3
+    v3 = fieldaddr v2, Header, 2
     v4 = make Spawning.Apart()
     callcode v1(v0, v4, v3) : (ptr, Spawning, ptr) -> ()
-    v5 = fieldaddr v2, Header, 3
+    v5 = fieldaddr v2, Header, 2
     v6 = call std_ddriver_dfinish_d31(v5)
     return
 }
@@ -1369,7 +1369,7 @@ b0(v0: ptr, v1: Option_ptr):
 
 function std_ddriver_djoin__thread_d36(v0: ptr nonnull, v1: i64) -> (Result_Stopped_Error_i32) {
 b0(v0: ptr, v1: i64):
-    v2 = fieldaddr v0, Header, 3
+    v2 = fieldaddr v0, Header, 2
     v3 = call std_ddriver_dwaited_d55(v2, v1)
     switch v3 { Ended => b1, Running => b2 }
 b1():
@@ -1435,11 +1435,11 @@ b0(v0: i64, v1: i64, v2: ptr):
     v5 = fieldaddr v2, TaskCell_1, 3
     store v5, v4
     v6 = fieldaddr v2, TaskCell_1, 0
-    v7 = fieldaddr v6, Header, 3
+    v7 = fieldaddr v6, Header, 2
     v8 = const 0
     store v7, v8
     v9 = fieldaddr v2, TaskCell_1, 0
-    v10 = fieldaddr v9, Header, 4
+    v10 = fieldaddr v9, Header, 0
     v11 = const 0
     store v10, v11
     v12 = fieldaddr v2, TaskCell_1, 0
@@ -1449,9 +1449,9 @@ b0(v0: i64, v1: i64, v2: ptr):
     v16 = fieldaddr v2, TaskCell_1, 0
     v17 = fieldaddr v16, Header, 1
     v18 = fieldaddr v2, TaskCell_1, 0
-    v19 = fieldaddr v18, Header, 3
+    v19 = fieldaddr v18, Header, 2
     v20 = fieldaddr v2, TaskCell_1, 0
-    v21 = fieldaddr v20, Header, 4
+    v21 = fieldaddr v20, Header, 0
     v22 = code main_dnaps__start
     v23 = code main_dnaps__step
     call std_ddriver_dseal(v22, v23)
@@ -1488,9 +1488,9 @@ b0(v0: ptr):
     v2 = fieldaddr v0, TaskCell_1, 0
     v3 = fieldaddr v2, Header, 2
     v4 = fieldaddr v0, TaskCell_1, 0
-    v5 = fieldaddr v4, Header, 3
+    v5 = fieldaddr v4, Header, 2
     v6 = fieldaddr v0, TaskCell_1, 0
-    v7 = fieldaddr v6, Header, 3
+    v7 = fieldaddr v6, Header, 1
     v8 = fieldaddr v0, TaskCell_1, 0
     v9 = fieldaddr v8, Header, 1
     v10 = fieldaddr v0, TaskCell_1, 0
@@ -1501,8 +1501,6 @@ b0(v0: ptr):
     v15 = fieldaddr v14, Header, 1
     v16 = fieldaddr v0, TaskCell_1, 0
     v17 = fieldaddr v16, Header, 1
-    v18 = fieldaddr v0, TaskCell_1, 0
-    v19 = fieldaddr v18, Header, 1
     return
 }
 
@@ -1778,7 +1776,7 @@ b0(v0: ptr):
 b1():
     v6 = make Option_ptr.None()
     store v3, v6
-    v7 = fieldaddr v0, Header, 3
+    v7 = fieldaddr v0, Header, 2
     v8 = const 0
     v9 = const 2
     v10 = call std_ddriver_dmeet_d59(v7, v8, v9)
@@ -1791,7 +1789,7 @@ b2(v5: ptr):
     v26 = make Result_Stopped_Error_i32.Error(v25)
     return v26
 b3():
-    v12 = fieldaddr v0, Header, 3
+    v12 = fieldaddr v0, Header, 2
     v13 = const 2
     v14 = const 0
     v15 = call std_ddriver_dmeet_d59(v12, v13, v14)
