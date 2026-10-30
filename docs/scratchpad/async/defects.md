@@ -2098,8 +2098,12 @@ channel needs a type of its own over an invariant, a library question.
   Left: the exit the checker reads first gives the loop's type, and the
   checker reads a binding's `else` after the code that follows it; an exit
   whose fields are typed by what its branch defines, `Array(u8, reply.n)`
-  in the echo handler, then does not meet the others (LUS2001), and the
-  echo handlers keep their declared type.
+  in the old echo handler, then does not meet the others (LUS2001). The
+  echo handlers no longer meet it: they read and write through
+  `io.read_exact` and `io.write_all` and declare no type, once tuples
+  hold a loop's state and an alias at the class of their type
+  (`1fe6ecaa`, lang.md 2.13). The rule that skips an exit whose type
+  names a value of its own branch is not written.
 - A loop in `main` whose turn calls `block_on` cannot leave by
   `.Error(reason = exit(...))`: a constructor of `Result` with nothing
   to give its type (LUS2025), and `match reason { }` on the `Exited` is
@@ -2126,7 +2130,8 @@ channel needs a type of its own over an invariant, a library question.
 
 ## 52. The step of an async function grows with the square of its children
 
-Open; the baseline of the rewrite of the step lowering. Measured on the
+Fixed on `perf/step-linear`; the numbers after the fix close the section.
+Was: measured on the
 generated programs of one async function that awaits k children,
 `io.read_exact` and `io.write_all` in turn on one buffer, in sequence or
 in a loop (`lus check`, the checked profile, Linux x86_64):
@@ -2171,3 +2176,65 @@ a loop's turn is a function the loop and each continuation call, with the
 measure handed on (lang.md 2.14 already reads a loop so). The echo
 handlers of `bench/async/` over `io.read_exact` and `io.write_all` wait on
 it: their step spends 23 M calls, past the 10 M of a definition.
+
+The fix (lang.md 2.5, rationale.md 2.5). The code after each `await` is a
+part of the step, `name#afterN`, and each loop that holds an `await` is a
+part, `name#loopN`. The start path and the resume of a stop both call the
+stop's part in tail position; a back edge calls the loop's part, and an
+exit of the loop flows into the code after it. Parts stand latest first,
+so a part calls only parts after it and none is recursive. A part takes
+the `Host` at `append(ran#, done)` over the step's own trace, so its
+result type is the step's and the call is a jump. Each piece of the body
+is written once: in the step, in the part after the `await` before it, or
+in the loop's part.
+
+After, with the same programs and the same counts (calls are the sum of
+the step and its parts; `rir` counts the instructions of the step and its
+parts in `lus dump rir`, the lines in a block):
+
+| program | calls before | calls after | peak before | peak after | callgrind before | callgrind after |
+|--|--:|--:|--:|--:|--:|--:|
+| 1 in sequence | 0.53 M | 0.53 M | 184 MB | 185 MB | 76.9 G | CG_seq1 |
+| 2 in sequence | 1.90 M | 1.18 M | 184 MB | 185 MB | | |
+| 3 in sequence | 4.40 M | 1.77 M | 245 MB | 183 MB | | |
+| 4 in sequence | 8.31 M | 2.41 M | 352 MB | 184 MB | 119.1 G | CG_seq4 |
+| 1 in a loop | 1.93 M | 0.94 M | 185 MB | 185 MB | 83.8 G | CG_loop1 |
+| 2 in a loop | 9.07 M | 3.15 M | 325 MB | 186 MB | 118.8 G | CG_loop2 |
+| 3 in a loop | > 10 M, LUS9002 | 5.75 M | 338 MB | 188 MB | | |
+
+The parts of `std/io.lus` the programs check: `write_all` 1.74 M to
+0.45 M, `read_exact` 1.95 M to 0.43 M, `read_line` 2.49 M to 0.52 M.
+
+| bench program | step before | after | rir before | rir after | peak before | after |
+|--|--:|--:|--:|--:|--:|--:|
+| echo, `serve` | 2.09 M | 0.57 M | 442 | 152 | | |
+| echo, `handle` over `read_exact`, `write_all` | 23 M, LUS9002 | 3.35 M | | 187 | | |
+| echo on evented, whole check | | | | | 282 MB | 275 MB |
+| echo on workers, whole check | | | | | 232 MB | 185 MB |
+| skynet, `tree` | 3.33 M | 0.87 M | 432 | 182 | | |
+| skynet, `mid` | 2.81 M | 0.71 M | 338 | 151 | | |
+| skynet on evented, whole check | | | | | 343 MB | 271 MB |
+| skynet on inline, whole check | | | | | 298 MB | 183 MB |
+
+Callgrind of `lus check` of `echo_evented.lus`: CG_echo before (the
+handler over requests, with its type declared), CG_echo_after after (over
+`read_exact` and `write_all`). Of `skynet_evented.lus`: CG_sky_after.
+`a_loop_echoes_through_read_exact_and_write_all`: rir 269 to 143.
+`a_line_read_and_written_back_by_one_async_function`: 159 to 116. Over
+the 77 build programs whose IR changed, the steps and their parts went
+from 33,277 instructions to 22,061; a step with one `await` gains the
+call of its part, 10 to 40 instructions.
+
+Left:
+
+- The loop's part still grows faster than its children: 0.74 M, 2.29 M,
+  4.26 M for 1, 2, 3 children a turn. Each goal of decided arithmetic
+  reads every hypothesis in scope (lang.md 3.1), and a turn holds the
+  facts of each child before it: hypotheses read per goal go 46, 136,
+  239. That is the cost of a statement, not copies; an index of the
+  hypotheses by the terms they name would make it flat.
+- A stop's part is called once when only the resume reaches it (a
+  request's `await`): the part could be written in the resume, and the
+  step would save the call and its arguments.
+- A `match` whose branches each await still writes the code after the
+  `match` in each branch that goes on.
