@@ -28,7 +28,7 @@ use crate::library::Known;
 use crate::nat::BigUint;
 use crate::signature::GlobalKind;
 use crate::term::{Binder, Written};
-use crate::value::{Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
+use crate::value::{Closure, Elim, Env, FormValue, Head, Spine, UnfoldHead, Value};
 
 /// What the bits of a scalar are, as `Scalar` of the prelude names them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -347,6 +347,7 @@ pub(crate) fn closed_laid(cx: &Cx, forced: &Value) -> Result<Option<Laid>, CoreE
         outer: Locals::closed_in(cx),
         inner: Vec::new(),
         formers: Vec::new(),
+        again: AGAIN,
     };
     let found = walk.lay(cx, forced, 0);
     if former.is_some() {
@@ -1000,6 +1001,7 @@ pub fn laid(cx: &Cx, locals: Locals<'_>, ty: &Value) -> Result<Option<Laid>, Cor
         outer: locals,
         inner: Vec::new(),
         formers: Vec::new(),
+        again: AGAIN,
     };
     walk.lay(cx, ty, 0)
 }
@@ -1043,12 +1045,183 @@ pub fn size_align(
     Ok(laid(cx, locals, ty)?.map(|laid| (laid.size(), laid.align())))
 }
 
-/// One reading of a layout: the fields it opened, each with its type, and
-/// the formers whose fields it is reading.
+/// One reading of a layout: the fields it opened, each with its type, the
+/// formers whose fields it is reading, each with its parameters, and how
+/// many more times a former may be read inside itself.
 struct Walk<'a> {
     outer: Locals<'a>,
     inner: Vec<Value>,
-    formers: Vec<TypeConId>,
+    formers: Vec<(TypeConId, Vec<Value>)>,
+    again: u32,
+}
+
+/// How many times one reading of a layout reads a former inside itself at
+/// other parameters, and how deep one former is read inside itself. A type
+/// whose parameters change at each level and never grow, as one that holds
+/// itself twice at a field it opened, is read again at every level, and
+/// twice as often at each; past either the layout is not known, as past the
+/// depth of the walk. The kernel reads no layout deeper than 64 types.
+const AGAIN: u32 = 4096;
+const NESTED: usize = 64;
+
+/// Whether the former `id` at the parameters `given` holds itself inside the
+/// formers being read (`lang.md` 5): one of them is `id` at the same
+/// parameters, or at parameters each the same or strictly inside the new
+/// one, and one strictly, as `Nest(T)` holding `Nest(Pair(T))`. The indices
+/// are not compared: no layout reads one (`lang.md` 2.10). The same former at
+/// parameters that are neither is another type and has a layout of its own.
+///
+/// # Cost
+///
+/// For each former of `id` on the stack, one [`alike`] of each parameter and
+/// one [`inside`] of each that differs: each a walk of the new parameter.
+///
+/// # Mirrors
+///
+/// `lus_backend::lower::leaves` stops on the same type, or on its former at
+/// larger `Type` arguments. `lus_kernel::size::lay` has no stack, and its
+/// budget of types read stops the same walks.
+///
+/// # Called by
+///
+/// [`Walk::former`].
+fn holds_itself(
+    cx: &Cx,
+    formers: &[(TypeConId, Vec<Value>)],
+    id: TypeConId,
+    given: &[Value],
+    rec: u32,
+) -> Result<bool, CoreError> {
+    for (former, before) in formers {
+        if *former != id || before.len() != given.len() {
+            continue;
+        }
+        let mut larger = true;
+        for (new, old) in given.iter().zip(before) {
+            if alike(cx, new, old, rec)? {
+                continue;
+            }
+            if !inside(cx, new, old, rec)? {
+                larger = false;
+                break;
+            }
+        }
+        if larger {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether two forced values are one by their structure: the same variable,
+/// number, string, sort, global, type former or constructor over parts that
+/// are alike, or the same function, function type or tuple type made under
+/// values that are alike. Anything else is not known to be alike, and the
+/// walk goes on, bounded by [`AGAIN`], [`NESTED`] and its depth.
+fn alike(cx: &Cx, one: &Value, other: &Value, rec: u32) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Ok(false);
+    }
+    let next = rec.saturating_add(1);
+    let all = |one: &[Value], other: &[Value]| -> Result<bool, CoreError> {
+        if one.len() != other.len() {
+            return Ok(false);
+        }
+        for (one, other) in one.iter().zip(other) {
+            if !alike(cx, one, other, next)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    };
+    let one = force_at(cx, one.clone(), next)?;
+    let other = force_at(cx, other.clone(), next)?;
+    Ok(match (&one, &other) {
+        (Value::Nat(one), Value::Nat(other)) => one == other,
+        (Value::Integer(ty, one), Value::Integer(same, other)) => ty == same && one == other,
+        (Value::Str(one), Value::Str(other)) => one == other,
+        (Value::TypeCon(id, one), Value::TypeCon(same, other)) => id == same && all(one, other)?,
+        (Value::Ctor(id, one), Value::Ctor(same, other)) => id == same && all(one, other)?,
+        (Value::Array(one), Value::Array(other)) => all(
+            &[one.0.clone(), one.1.clone()],
+            &[other.0.clone(), other.1.clone()],
+        )?,
+        (Value::Sort(level, class), Value::Sort(same, other)) => level == same && class == other,
+        (Value::Pi(one, class), Value::Pi(other, same)) => {
+            class == same && closures(cx, one, other, next)?
+        }
+        (Value::Lam(one), Value::Lam(other)) => closures(cx, one, other, next)?,
+        (Value::TupleTy(one, class), Value::TupleTy(other, same)) => {
+            class == same && closures(cx, one, other, next)?
+        }
+        (Value::Rigid(head, spine), Value::Rigid(same, other_spine)) => {
+            let heads = match (head, same) {
+                (Head::Var(one), Head::Var(other)) => one == other,
+                (Head::Global(one), Head::Global(other)) => one == other,
+                _ => false,
+            };
+            heads && spine.len() == other_spine.len() && {
+                let mut agree = true;
+                for (one, other) in spine.iter().zip(other_spine.iter()) {
+                    agree = match (one, other) {
+                        (Elim::App(one), Elim::App(other)) => all(one, other)?,
+                        _ => false,
+                    };
+                    if !agree {
+                        break;
+                    }
+                }
+                agree
+            }
+        }
+        _ => false,
+    })
+}
+
+/// Whether two closures are one term under environments that are alike.
+fn closures(cx: &Cx, one: &Closure, other: &Closure, rec: u32) -> Result<bool, CoreError> {
+    if one.telescope != other.telescope
+        || one.body != other.body
+        || one.env.len() != other.env.len()
+    {
+        return Ok(false);
+    }
+    for at in 0..one.env.len() {
+        match (one.env.lookup(Ix(at)), other.env.lookup(Ix(at))) {
+            (Some(one), Some(other)) if alike(cx, one, other, rec)? => {}
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+/// Whether `small` is alike to a part strictly inside `big`: an argument of
+/// a type former, a constructor or an applied variable or global, or the
+/// element or the length of an array.
+fn inside(cx: &Cx, big: &Value, small: &Value, rec: u32) -> Result<bool, CoreError> {
+    if rec >= MAX_DEPTH {
+        return Ok(false);
+    }
+    let next = rec.saturating_add(1);
+    let parts: Vec<Value> = match force_at(cx, big.clone(), next)? {
+        Value::TypeCon(_, parts) | Value::Ctor(_, parts) => parts.to_vec(),
+        Value::Array(parts) => vec![parts.0.clone(), parts.1.clone()],
+        Value::Rigid(Head::Var(_) | Head::Global(_), spine) => spine
+            .iter()
+            .filter_map(|elim| match elim {
+                Elim::App(args) => Some(args.to_vec()),
+                _ => None,
+            })
+            .flatten()
+            .collect(),
+        _ => Vec::new(),
+    };
+    for part in &parts {
+        if alike(cx, part, small, next)? || inside(cx, part, small, next)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 impl Walk<'_> {
@@ -1201,16 +1374,29 @@ impl Walk<'_> {
         whole: &Value,
         rec: u32,
     ) -> Result<Option<Laid>, CoreError> {
-        // A record holds the address of its own type and never the type.
-        if self.formers.contains(&id) {
-            return Ok(None);
-        }
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let params = cx.store().telescope_len(decl.params) as usize;
         let indices = cx.store().telescope_len(decl.indices) as usize;
         let ctors = decl.ctors.clone();
         if args.len() != params.saturating_add(indices) {
             return Ok(None);
+        }
+        let given = args.get(..params).ok_or(CoreError::Malformed)?;
+        // A record holds the address of its own type and never the type,
+        // and a type held at larger parameters would never end (`lang.md`
+        // 5). The same former at other parameters is another type:
+        // `Frame(S, C)` holds a child's `Frame` in a slot of `C`.
+        let met = self
+            .formers
+            .iter()
+            .filter(|(former, _)| *former == id)
+            .count();
+        if met > 0 {
+            if self.again == 0 || met >= NESTED || holds_itself(cx, &self.formers, id, given, rec)?
+            {
+                return Ok(None);
+            }
+            self.again -= 1;
         }
         // A type of no constructor has no value, and no byte.
         if ctors.is_empty() {
@@ -1229,9 +1415,8 @@ impl Walk<'_> {
         if ctors.len() > 1 && !decided(cx, id, args, self.level(), rec)? {
             return Ok(None);
         }
-        let given = args.get(..params).ok_or(CoreError::Malformed)?;
         let env = Env::empty().extend(given.iter().cloned());
-        self.formers.push(id);
+        self.formers.push((id, given.to_vec()));
         let mut records = Vec::with_capacity(ctors.len());
         for ctor in &ctors {
             let fields = ctor_fields(cx, *ctor)?;

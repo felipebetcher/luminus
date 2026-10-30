@@ -457,3 +457,112 @@ fn a_tuple_field_of_class_zero_by_its_type_is_no_part_of_the_layout() {
     assert!(fits(&with_proof, &bare));
     assert!(!fits(&other, &bare));
 }
+
+// ---- a type held inside its own former ---------------------------------------
+
+/// `Pair = type (A: Type, B: Type) { mk(a: A, b: B) }`.
+fn pair_type(s: &mut Setup) -> TypeConId {
+    let sort = s.m.b.sort();
+    let a = s.m.b.erased("A", sort);
+    let sort = s.m.b.sort();
+    let b = s.m.b.erased("B", sort);
+    let pair = s.m.b.declare_type("Pair", &[a, b], &[]);
+    let a_ty = s.m.b.var(1);
+    let first = s.m.b.binder(Mark::Many, "a", a_ty);
+    let b_ty = s.m.b.var(1);
+    let second = s.m.b.binder(Mark::Many, "b", b_ty);
+    let _ = s.m.b.declare_ctor(pair, "mk", &[first, second], &[]);
+    pair
+}
+
+/// `name = type (T: Type) { mk(item: T, more: name(next(T))) }`, where
+/// `next` makes the argument of the field from `T`.
+fn holder_type(
+    s: &mut Setup,
+    name: &str,
+    next: impl Fn(&mut Setup, TermId) -> TermId,
+) -> TypeConId {
+    let sort = s.m.b.sort();
+    let t = s.m.b.erased("T", sort);
+    let id = s.m.b.declare_type(name, &[t], &[]);
+    let t_ty = s.m.b.var(0);
+    let item = s.m.b.binder(Mark::Many, "item", t_ty);
+    let t_again = s.m.b.var(1);
+    let arg = next(s, t_again);
+    let more_ty = applied(s, id, &[arg]);
+    let more = s.m.b.binder(Mark::Many, "more", more_ty);
+    let _ = s.m.b.declare_ctor(id, "mk", &[item, more], &[]);
+    id
+}
+
+/// The size and the alignment of the layout of a closed type.
+fn size_align_of(mut s: Setup, ty: TermId) -> Option<(u64, u64)> {
+    let run = Run::of(&mut s, &[]);
+    let ty = run.value(ty);
+    let locals = lus_core::class::Locals::closed_in(&run.cx);
+    ok(lus_core::layout::size_align(&run.cx, locals, &ty)).map(|(size, align)| {
+        let size = u64::try_from(&size).expect("a small size");
+        let align = u64::try_from(&align).expect("a small alignment");
+        (size, align)
+    })
+}
+
+#[test]
+fn a_former_held_inside_itself_at_other_arguments_is_laid_out() {
+    let mut s = setup();
+    // Pair(Pair(u64, u64), u64): the inner Pair is another type, as a
+    // child's frame is in a slot of its parent's frame (`lang.md` 5).
+    let pair = pair_type(&mut s);
+    let (u64_a, u64_b, u64_c) = (s.m.u64_ty, s.m.u64_ty, s.m.u64_ty);
+    let inner = applied(&mut s, pair, &[u64_a, u64_b]);
+    let outer = applied(&mut s, pair, &[inner, u64_c]);
+    assert_eq!(size_align_of(s, outer), Some((24, 8)));
+}
+
+#[test]
+fn a_former_held_inside_itself_at_the_same_arguments_has_no_layout() {
+    let mut s = setup();
+    // Loop(T) { mk(item: T, more: Loop(T)) } at u64.
+    let looping = holder_type(&mut s, "Loop", |_, t| t);
+    let u64_ty = s.m.u64_ty;
+    let ty = applied(&mut s, looping, &[u64_ty]);
+    assert_eq!(size_align_of(s, ty), None);
+}
+
+#[test]
+fn a_former_held_inside_itself_at_larger_arguments_has_no_layout() {
+    let mut s = setup();
+    // Nest(T) { mk(item: T, more: Nest(Pair(T, T))) } at u64.
+    let pair = pair_type(&mut s);
+    let nest = holder_type(&mut s, "Nest", |s, t| {
+        let again = s.m.b.var(1);
+        applied(s, pair, &[t, again])
+    });
+    let u64_ty = s.m.u64_ty;
+    let ty = applied(&mut s, nest, &[u64_ty]);
+    assert_eq!(size_align_of(s, ty), None);
+}
+
+#[test]
+fn a_former_held_twice_inside_itself_at_a_field_it_opened_has_no_layout() {
+    let mut s = setup();
+    // Twice(T) { mk(n: u64, X: 0 Type, l: Twice(X), r: Twice(X)) } at u64:
+    // each level is another type and never a larger one, and there are
+    // twice as many at each level.
+    let sort = s.m.b.sort();
+    let t = s.m.b.erased("T", sort);
+    let twice = s.m.b.declare_type("Twice", &[t], &[]);
+    let n = s.m.b.binder(Mark::Many, "n", s.m.u64_ty);
+    let sort = s.m.b.sort();
+    let x = s.m.b.erased("X", sort);
+    let x_ty = s.m.b.var(0);
+    let left_ty = applied(&mut s, twice, &[x_ty]);
+    let left = s.m.b.binder(Mark::Many, "l", left_ty);
+    let x_ty = s.m.b.var(1);
+    let right_ty = applied(&mut s, twice, &[x_ty]);
+    let right = s.m.b.binder(Mark::Many, "r", right_ty);
+    let _ = s.m.b.declare_ctor(twice, "mk", &[n, x, left, right], &[]);
+    let u64_ty = s.m.u64_ty;
+    let ty = applied(&mut s, twice, &[u64_ty]);
+    assert_eq!(size_align_of(s, ty), None);
+}
