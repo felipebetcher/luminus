@@ -276,7 +276,7 @@ join_once = function (
                 .No(refutation = not_one) = found == 1 else {
                     .Yes { (result = .Some(value = .Error(reason = .Failed(error = .InvalidArgument))), held = .Promised(lane = old, flagged = flags, waiter = back)) }
                 };
-                low = found & const not(a = driver.stop_bit).result;
+                (result = low) = xor(a = found, b = found & driver.stop_bit);
                 match low == mine {
                     .Yes { (result = .None, held = .Promised(lane = old, flagged = flags, waiter = back)) }
                     .No {
@@ -644,7 +644,8 @@ Seat = type (thread: ThreadId) {
 // How many tasks a loop runs at once, and how many descriptors it watches:
 // a task's seat and a descriptor's entry are indices of the loop's arrays.
 seat_room: usize = 256;
-watch_room: usize = 4096;
+// The words of the watch table: two for each of 4096 descriptors.
+watch_words: usize = 8192;
 
 // An array of words of the loop, full: plain values that a turn reads and
 // writes by index, each index checked against `size`.
@@ -699,7 +700,7 @@ Places = type (thread: ThreadId) {
         marks: Ref(Array(u64, 256)),
         untils: Ref(Array(u64, 256)),
         spare: Ref(Array(u64, 256)),
-        watch: Ref(Array(u64, 4096)),
+        watch: Ref(Array(u64, 8192)),
     ),
 };
 
@@ -711,7 +712,7 @@ Places = type (thread: ThreadId) {
 // the request it waits on, `never` where it waits on none. `spare` is a stack
 // of `spares` freed seats, and below `fresh` every seat has been used. The
 // watch table holds for each descriptor the task that waits to read it and
-// the one that waits to write it, as `who` says (`reader | writer << 16`).
+// the one that waits to write it, as `who` says, 0 for none.
 Tasks = type (thread: ThreadId, places: Places(thread)) {
     Tasks(
         seats: Ref(Array(Seat(thread), 256)),
@@ -731,9 +732,12 @@ Tasks = type (thread: ThreadId, places: Places(thread)) {
     ),
 };
 
-in_ring: u64 = 9223372036854775808;
-on_group: u64 = 4611686018427387904;
-low_bits: u64 = 4294967295;
+// The poller's bits take the low four of a mark (poller.lus). The flags
+// above them are small numbers: a type that names a word's bits names them,
+// and two such types are told apart by their values.
+in_ring: u64 = 16;
+on_group: u64 = 32;
+low_bits: u64 = 15;
 
 // Who waits on a descriptor or on a task's end: 1 for the root, `i + 2` for
 // the seat `i`. A join writes `who + 1` in the end word it waits on, which is
@@ -1035,28 +1039,26 @@ perform = function (
     }
 };
 
-// The sides of a descriptor a task waits on, in the watch table.
+// The sides of a descriptor a task waits on: the word of each in the watch
+// table, after the descriptor's first.
 read_side: u64 = 0;
 write_side: u64 = 1;
 
 // Writes `who` as the task that waits on `side` of the descriptor `key`.
 set_watcher = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), key: u64, who: u64, side: u64) -> (tasks: Tasks(places)) {
     .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
-    (table = w1, word = entry) = word_at(table = watch, i = key);
-    mine = who & 65535;
-    value: u64 = match side == read_side {
-        .Yes { entry & 4294901760 | mine }
-        .No { entry & 65535 | mine << 16 }
-    };
-    (table = w2) = set_at(table = w1, i = key, value);
-    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch = w2, here = here, held = h, holds = a, full = f))
+    (sum = twice) = add_wrap(a = key, b = key);
+    (table = w1) = set_at(table = watch, i = twice | side, value = who);
+    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch = w1, here = here, held = h, holds = a, full = f))
 };
 
-// Who waits on each side of the descriptor `key`, as the poller reported it.
+// Who waits on each side of the descriptor `key`.
 watchers = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), key: u64) -> (tasks: Tasks(places), reader: u64, writer: u64) {
     .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
-    (table = w1, word = entry) = word_at(table = watch, i = key);
-    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch = w1, here = here, held = h, holds = a, full = f), reader = entry & 65535, writer = entry >> 16 & 65535)
+    (sum = twice) = add_wrap(a = key, b = key);
+    (table = w1, word = reader) = word_at(table = watch, i = twice);
+    (table = w2, word = writer) = word_at(table = w1, i = twice | 1);
+    (tasks = .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch = w2, here = here, held = h, holds = a, full = f), reader, writer)
 };
 
 // The registration of `file` made or made again, and `who` written as the
@@ -1174,6 +1176,13 @@ mark_seat = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
     (table = m1, word = mark) = word_at(table = marks, i);
     (table = m2) = set_at(table = m1, i, value = mark | bits);
     (tasks = .Tasks(seats, ring, front, count, marks = m2, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f))
+};
+
+// The mark of the seat `i`.
+mark_of = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(places), i: u64) -> (tasks: Tasks(places), mark: u64) {
+    .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f) = tasks;
+    (table = m1, word = mark) = word_at(table = marks, i);
+    (tasks = .Tasks(seats, ring, front, count, marks = m1, untils, spare, spares, fresh, watch, here = here, held = h, holds = a, full = f), mark)
 };
 
 // The deadline of the seat `i`.
@@ -1437,13 +1446,11 @@ ends_wake = function (thread: ThreadId, places: 0 Places(thread), tasks: Tasks(p
     };
     loop (i: u64 = 0, tasks: Tasks(places) = counted) unbounded {
         .Yes = i < fresh else { .No { (tasks, root_bits = by_join | by_group) } };
-        .Tasks(seats, ring, front, count, marks, untils, spare, spares, fresh = top, watch, here = here, held = h, holds = a, full = f) = tasks;
-        (table = m1, word = mark) = word_at(table = marks, i);
-        back: Tasks(places) = .Tasks(seats, ring, front, count, marks = m1, untils, spare, spares, fresh = top, watch, here = here, held = h, holds = a, full = f);
+        (tasks = looked, mark) = mark_of(tasks, i);
         match mark & on_group == 0 {
-            .Yes { self(i = i + 1, tasks = back) }
+            .Yes { self(i = i + 1, tasks = looked) }
             .No {
-                (tasks = woke) = queue(tasks = back, i, bits = 0);
+                (tasks = woke) = queue(tasks = looked, i, bits = 0);
                 self(i = i + 1, tasks = woke)
             }
         }
@@ -1855,7 +1862,7 @@ block_on = function (
     marks: Array(u64, 256) = [0; 256];
     untils: Array(u64, 256) = [never; 256];
     spare: Array(u64, 256) = [0; 256];
-    watch: Array(u64, 4096) = [0; 4096];
+    watch: Array(u64, 8192) = [0; 8192];
     places: Places(thread) = .Places(seats, ring = ring.ref, marks = marks.ref, untils = untils.ref, spare = spare.ref, watch = watch.ref);
     tasks: Tasks(places) = .Tasks(
         seats,
@@ -1867,7 +1874,7 @@ block_on = function (
         spare = .Table(place = spare.ref, size = seat_room, here = .Refl, whole = .Refl),
         spares = 0,
         fresh = 0,
-        watch = .Table(place = watch.ref, size = watch_room, here = .Refl, whole = .Refl),
+        watch = .Table(place = watch.ref, size = watch_words, here = .Refl, whole = .Refl),
         here = .Refl,
     );
     .Ok(value = (tasks = left, polls = back, host = ran, own = (access = gone, value = got, result = filled, slots = empty))) = run_loop(
