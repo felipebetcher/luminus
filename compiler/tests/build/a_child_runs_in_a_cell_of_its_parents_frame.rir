@@ -670,9 +670,11 @@ b14():
     call std_ddriver_dended_d40(v7)
     v50 = fieldaddr v7, TaskCell, 2
     v51 = load v50 : i64
+    v52 = fieldaddr v0, Frame, 1
+    v53 = fieldaddr v52, parent_x23_Children, 0
     store v1, v51
-    v52 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v52
+    v54 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v54
 }
 
 function std_ddriver_dlook(v0: Option_ptr, v1: Shielded) -> (Stop) total {

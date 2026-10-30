@@ -742,12 +742,14 @@ b10():
     v95 = const 1
     v96 = elemaddr inbounds v84, i64, v95
     v97 = load v96 : i64
-    v98 = fieldaddr v1, tuple, 0
-    store v98, v94
-    v99 = fieldaddr v1, tuple, 1
-    store v99, v97
-    v100 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
-    return v100
+    v98 = fieldaddr v0, Frame, 1
+    v99 = fieldaddr v98, second__cells_x23_Children, 0
+    v100 = fieldaddr v1, tuple, 0
+    store v100, v94
+    v101 = fieldaddr v1, tuple, 1
+    store v101, v97
+    v102 = make Step_Op_i32_ptr_i64_i32_ptr_i64_i32_i32_i32_i16_i32_Interest_ptr_ptr_code_code_ptr_ptr_i64_ptr_i64_ptr_ptr_i64_Shielded.Done()
+    return v102
 }
 
 function std_ddriver_dlook(v0: Option_ptr, v1: Shielded) -> (Stop) total {

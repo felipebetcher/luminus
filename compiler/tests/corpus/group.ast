@@ -62,7 +62,7 @@
         (type
           (const
             (name Nat))))
-      (binder gc
+      (binder at
         (type
           (call
             (name Ref)
@@ -90,7 +90,7 @@
           (call
             (name Group)
             (arg
-              (name gc))
+              (name at))
             (arg
               (name members)))))
       (binder bound
@@ -111,7 +111,7 @@
               (call
                 (name Group)
                 (arg
-                  (name gc))
+                  (name at))
                 (arg
                   (name members)))))))
       (body
@@ -131,12 +131,12 @@
               (arg head
                 (address_of
                   (path
-                    (name gc)
+                    (name at)
                     head)))
               (arg n
                 (name n))
               (arg at
-                (name gc))
+                (name at))
               (arg members
                 (name members))
               (arg is
@@ -174,7 +174,7 @@
                 (arg head
                   (address_of
                     (path
-                      (name gc)
+                      (name at)
                       head)))
                 (arg
                   (name bound)))))
