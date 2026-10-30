@@ -10859,26 +10859,39 @@ deadline. A `.JoinNext` sleeps one tick of a millisecond and answers, and
 the program looks again; a member that ran on a thread of its own is
 joined with `join` at `forever`.
 
-**`evented`.** `evented` of `evented.lus` runs every task on one thread
-over epoll or kqueue, chosen by `match target`, edge-triggered, through
-`poller.lus`. Its `Loop` holds the poller's descriptor, the inbox of the
-bells, the list of tasks ready to run, a heap of deadlines, and a table of
-registrations indexed by descriptor, sized at `open`, so no request
-allocates. The key of a registration is the descriptor's number, so one
-registration serves a reader and a writer at once. A read, a write or an
-accept is called at once; where it would block, the task is parked on the
+**`evented`.** `evented` of `evented.lus` runs the root and every task
+spawned while it runs on one thread, over epoll or kqueue, chosen by `match
+target`, edge-triggered, through `poller.lus`. Its `Loop` holds the
+poller's descriptor and the doorbell of the bells. Its seats, one for each
+live task, 256, and its registrations, indexed by descriptor, 4096, are
+arrays on the stack of `block_on`, so no request allocates. A spawned task
+sits in a seat and is stepped through its cell and its `run`; the key of a
+spawn is its seat, and `.Cancel` checks the header's address in the seat
+before it acts. The root is stepped through `step_machine`. When the root
+ends, the tasks still live are stepped to their ends before `block_on`
+returns: a member of a group the root did not join is collected from the
+group by a later root.
+
+The key of a registration is the descriptor's number, so one registration
+serves a reader and a writer at once. A read, a write or an accept is
+called at once; where it would block, the task is parked on the
 descriptor's registration, which is made again at each park, added or
 modified where it is there, and the call made again when it is ready. The
 language gives a driver no hook at `close_descriptor`, and an `Open`
 carries no identity of the open file, so a number reused after a close
 would otherwise be taken as registered: the cost is one `epoll_ctl` per
 park on Linux, and none for a call that does not block. A bell's ring
-reaches the loop through its doorbell, an eventfd on Linux and a user
-event of kqueue. A turn of the loop is one wait of the poller,
-whose timeout is the nearest deadline, then a run of each task made ready.
-`.Spawn` pushes the child on the ready list; a `.Join` of a task that has
-not ended parks the joiner, whose key it writes in the end word. A stop removes the
-parked request and replies at once.
+reaches the loop through its doorbell, an eventfd on Linux and a user event
+of kqueue. A turn of the loop is one wait of the poller, whose timeout is
+the nearest deadline, then a run of each task made ready. `.Spawn` puts
+the child in a free seat; a `.Join` of a task that has not ended parks the
+joiner, whose key it writes in the end word, keeping the stop bit. A
+`.JoinNext` waits until any task of the loop ends, not only a member of
+that group, and is answered at once where no task is live; the program
+then looks with `next`. A stop reads the end word before each request; a
+request already parked is woken by `.Cancel`, which sets the bit and wakes
+the task at its key, or by `.CancelAll`, which wakes every stopped task
+parked, and ends `.Cancelled`.
 
 **`ring`.** `ring` of `ring.lus` runs every task on one thread over
 io_uring, Linux only, through `uring.lus`, which reaches the kernel with
