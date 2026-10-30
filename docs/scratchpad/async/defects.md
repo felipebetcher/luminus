@@ -2097,7 +2097,11 @@ each fact of `Holds` is built by a function of its own.
 
 ## 54. An async function named `root` is a match on the step's Mask
 
-Open. The driver gives each step `root: Mask(thread, .Top)`, and an async
+Fixed in `537335ce`, with `async_functions_named_like_the_binders_of_a_step`.
+The parts bound `own#`, which the parser did not intern, so it took the
+function's own name: a step of `root` had two binders `root`, and a pattern
+matched the Mask. `own#` is interned; the step's thread, Mask and erased
+state are `thread#`, `root#` and `state#`, which no program writes. Was open. The driver gives each step `root: Mask(thread, .Top)`, and an async
 function whose own name is `root` meets it, as a parameter named `at` meets
 the step's own `at` (21): LUS2013, "a match on a value whose type has no
 constructors to look at: `invariant.Mask(thread, Top)`", at the function.
