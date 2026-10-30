@@ -516,3 +516,44 @@ On `evented` a request is now one `epoll_ctl` (two before, one of them failing),
 ### Where the rest goes
 
 A yield on `evented` is 275 instructions against 22 in C. A profile: the `Request` and the `Stepped` the task's step returns, by value, through `step_task`, `settle` and `begin` (a `Request` is 56 bytes and a `Step` 64, the largest kind of request whatever the task asks); the root's loop, whose state holds the root's parked request; and the task's own step, which makes the invariants of its mailbox. What is left needs the request written where the driver reads it, and the reply where the task reads it, which changes the `Machine` contract and its lowering in the compiler; and a mailbox sized by the requests a machine can make, which needs either the reply in the frame's state at the stop that awaits it, or a layout rule for a family over an erased index limited to values known where the program is built.
+
+## The channel after the spin, `ring`'s doorbell and the cheaper loops (Linux)
+
+`run.sh prodcons pingpong`, RUNS=3, the same machine as the channel tables
+above, at `feat/channel` `a6057ac2`: the channel side spins 32 tries before
+it sleeps, `ring` keeps an eventfd read in its ring, and the loops of
+`perf/evented-in-place` (`61d4b994`) are merged. Instructions are
+callgrind's, user space; system calls from one run under `strace -c -f`.
+
+| variant | ins/op before | ins/op after | peak KB | allocs/op | syscalls before | syscalls after |
+|---|--:|--:|--:|--:|--:|--:|
+| prodcons lus_inline | 51 | 51 | 8996 | 0 | 37 | 37 |
+| prodcons lus_evented | 98 | 67 | 1524 | 0 | 40 | 40 |
+| prodcons lus_workers | 59 | 253 | 1628 | 0 | 1,025,588 | 46,696 |
+| pingpong_long lus_long_evented | 5070 | 1552 | 1520 | 0 | 40 | 40 |
+| pingpong_long lus_long_ring | 5546 | 1691 | 1584 | 0 | 41 | 45 |
+| pingpong_long lus_long_workers | 997 | 17,272 | 1628 | 0 | 203,160 | 17,061 |
+| pingpong_long rs_long_tokio_ct | 1562 | 1562 | 2736 | 0 | 3,361 | 3,361 |
+
+Sizes: `Channel(u64, n)` is 72 bytes and `n` cells of 8, as before. A
+message that is a heap cell with its `Access` and `Alloc` is 8 bytes, the
+address: the tokens have none. No message allocates.
+
+- `workers`: a message cost a futex wait and a wake, one system call each
+  way. With the spin, prodcons makes 0.047 calls a message, 22 times fewer,
+  and pingpong_long 0.17 a round, against 2.03. Its instruction counts rose,
+  and are not the machine's: valgrind runs one thread at a time, so a side
+  that spins spins its 32 tries while the other is not scheduled, which on
+  four cores runs at once. The per-message numbers on `workers` to read are
+  the system calls.
+- `evented` and `ring` on one thread: a spin is a yield, so the other side
+  runs between two tries and a side rarely parks. With the cheaper loops of
+  `perf/evented-in-place`, pingpong_long costs 1552 and 1691 instructions a
+  round, tokio's current-thread runtime 1562. prodcons on `evented` costs 67
+  a message, 4 times C's state machine and a seventh of tokio's.
+- `ring`, a ring from another thread: a thread that sends five numbers 10 ms
+  apart to a task asleep on the loop (`a_thread_wakes_a_task_asleep_on_ring`)
+  makes 6 calls of `io_uring_enter`, one per wake and one at the end, where
+  the tick of 1 ms made 44 that timed out; and each wake comes at the ring.
+  The run pays one `write` and one `io_uring_enter` more at its end, the 4
+  calls pingpong_long on `ring` gained.
