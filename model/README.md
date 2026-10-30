@@ -84,7 +84,8 @@ read again against its extern and the file is written again with
 | `prelude.lus` | 10 | 8 | | 2 | 2 | | |
 | `system.lus` | 26 | | | 26 | | | 26 |
 | `poller.lus` | 9 | | | 9 | | | 9 |
-| all | 260 | 48 | 1 | 211 | 176 | | 35 |
+| `uring.lus` | 6 | | | 6 | | | 6 |
+| all | 266 | 48 | 1 | 217 | 176 | | 41 |
 
 Some laws of the library are not externs: they are proved in Luminus
 from the others, so the model owes no lemma for them. `forget_at` and
@@ -696,6 +697,29 @@ changes; `eventfd_read` stores some value into its cell; `epoll_create1`,
 | `epoll_ctl` | call to C | | | none |
 | `kevent`, `epoll_wait` | call to C | | | none |
 | `eventfd_read` | call to C | | | none |
+
+### `uring.lus`
+
+The completion queue of Linux, five calls to C and one move. None has its
+lemma yet, for the reason of `system.lus`: the model has no descriptor, no
+ring and no step the kernel takes. What each owes is what its extern says
+it does to memory: `setup` loads the parameters it is given and, where it
+makes the ring, stores a whole value into each of their words, so an array
+that was full stays full (`still`); `enter_ring` loads the argument and the
+span it is given, and stores into no cell the program holds an access to:
+the regions of the ring are a `Device`, and the buffer of a read the kernel
+holds is in a request, whose access no one uses until `landed`; `map`
+touches no cell, and where it succeeds gives the number of a new mapping,
+exposed, half of an empty access to it and its `Device`; `unmap` takes
+them back; `close` touches no cell. `landed` is the move of a read the
+kernel made inside `enter_ring`: it is the statement of `read` of
+`system.lus`, given the result the completion carried.
+
+| Extern | Kind | Lemma | File | Statement |
+|---|---|---|---|---|
+| `setup`, `enter_ring` | call to C | | | none |
+| `map`, `unmap`, `uring.close` | call to C | | | none |
+| `landed` | move | | | none |
 
 ### `machine.lus`, `prelude.lus`
 
