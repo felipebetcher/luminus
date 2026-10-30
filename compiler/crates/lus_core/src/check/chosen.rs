@@ -229,11 +229,12 @@ impl Held {
 /// # Cost
 ///
 /// Reads the formation of `ty` once with [`Walk::judge`], and stops at the
-/// first function type that holds a choice. At each function type it meets that
-/// is not of class `0` it calls [`Walk::class`] on it, a class walk of the
-/// whole function type, and then [`chosen_in`], which evaluates the type of
-/// each binder with [`eval_at`] and calls [`chosen`] on it until one is chosen.
-/// A function type of class `0` is not read inside. A type nested past
+/// first function type that holds a choice. At each type it meets but a
+/// tuple type or an array it calls [`Walk::class_of_whole`], a class walk of
+/// that type, and reads no further inside one of class `0` or `tracked`; a
+/// function type of class `0` is not read inside either. At each function type it then calls
+/// [`chosen_in`], which evaluates the type of each binder with [`eval_at`] and
+/// calls [`chosen`] on it until one is chosen. A type nested past
 /// [`MAX_DEPTH`] is not an error: the answer is `None`.
 ///
 /// `crate::check::usage::Walk::holds_no_choice` calls it once per binder,
@@ -316,6 +317,16 @@ impl Rules for Holds {
 
     fn leaf(_: &mut Walk<'_, Self>, _: Value, _: u32) -> Result<Option<Held>, CoreError> {
         Ok(None)
+    }
+
+    /// No value of a type of class `0` or `tracked` is in the program, so it
+    /// holds no function value there (`lang.md` 2.15): a fact such as
+    /// `Filled(items)` is not read through.
+    fn fact(walk: &mut Walk<'_, Self>, ty: &Value, rec: u32) -> Result<bool, CoreError> {
+        Ok(matches!(
+            walk.class_of_whole(ty, rec)?,
+            Some(Class4::Zero | Class4::Tracked)
+        ))
     }
 
     fn counts(_: &Walk<'_, Self>, binder: &Binder, _: &Value) -> Result<bool, CoreError> {

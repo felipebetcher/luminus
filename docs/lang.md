@@ -5099,7 +5099,9 @@ binder may be written, but no value of it is in the
 program: a value of it is held at `0`, or is a key or a field of a key, and
 every call through it is then direct (section 4.7), as through
 `A: const Allocator`. A binder or a result in the program of a type that
-holds such a function type, itself or in a field at any depth, is LUS2018. A
+holds such a function type, itself or in a field at any depth, is LUS2018.
+A type of class `0` or `tracked` has no value in the program, so no field
+inside one is read: a fact such as `Filled(items)` holds no function. A
 call through a function value has no definition to copy, so nothing could
 choose. In a function the checker runs, a binder written `const T` is a
 binder of that function and no key.

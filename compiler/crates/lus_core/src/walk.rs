@@ -307,6 +307,27 @@ impl<'a, R: Rules> Walk<'a, R> {
         self.path.clone()
     }
 
+    /// The class of a type where the walk stands that is no tuple type,
+    /// function type or array, or `None` for those: the walk reads such a
+    /// type part by part, each asked on its own, so its class is not asked
+    /// whole, which on a tuple that doubles at each level would read the same
+    /// fields again at each.
+    ///
+    /// # Cost
+    ///
+    /// One [`force_at`] of `ty`, then one [`Walk::class`] where it is asked.
+    ///
+    /// # Called by
+    ///
+    /// `crate::check::chosen::Holds::fact`.
+    pub(crate) fn class_of_whole(&mut self, ty: &Value, rec: u32) -> Result<Option<Class4>, CoreError> {
+        let forced = force_at(self.cx, ty.clone(), rec)?;
+        if matches!(forced, Value::TupleTy(..) | Value::Pi(..) | Value::Array(..)) {
+            return Ok(None);
+        }
+        self.class(&forced).map(Some)
+    }
+
     /// The class of a type where the walk stands.
     ///
     /// # Cost
@@ -319,7 +340,7 @@ impl<'a, R: Rules> Walk<'a, R> {
     ///
     /// `crate::depth::Depth::function`, `crate::objective::Judge::declared`,
     /// `crate::check::nosize::is_runtime`,
-    /// `crate::check::chosen::Holds::function`.
+    /// `crate::check::chosen::Holds::function`, [`Walk::class_of_whole`].
     pub(crate) fn class(&self, ty: &Value) -> Result<Class4, CoreError> {
         let outer = self.outer.depth();
         let lookup = |level: Lvl| match level.0.checked_sub(outer) {
