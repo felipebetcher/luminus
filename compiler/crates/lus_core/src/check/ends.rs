@@ -27,15 +27,15 @@
 
 use crate::children::{children, running_parts};
 use crate::error::{CoreError, MAX_DEPTH};
-use crate::eval::{Cx, eval_at, force_at};
+use crate::eval::{Cx, eval_at};
 use crate::ids::{CtorId, GlobalId, Lvl, Origin, TelescopeId, TermId, TypeConId};
 use crate::signature::Signature;
 use crate::store::TermStore;
-use crate::term::{PiClass, Term, Unfold};
+use crate::term::{PiClass, Term, Unfold, Written};
 use crate::value::{Env, Value};
 
-use super::action::acts_by_type;
 use super::erased::runs_by_type;
+use super::function_type::{Reading, Step};
 use super::{CheckInfo, close_over_group};
 
 /// Which fields of a record a walk counts, where a field holds a definition
@@ -84,7 +84,11 @@ enum Fields {
 /// # Called by
 ///
 /// `lus_elab::passes::one_group`.
-pub fn fill_may_not_end(cx: &Cx, group: &[GlobalId], info: &mut CheckInfo) -> Result<(), CoreError> {
+pub fn fill_may_not_end(
+    cx: &Cx,
+    group: &[GlobalId],
+    info: &mut CheckInfo,
+) -> Result<(), CoreError> {
     let (store, signature) = (cx.store(), cx.signature());
     // The members with a body. An `extern` and an `axiom` have none, and
     // neither has a forward declaration whose definition has not come yet:
@@ -517,7 +521,14 @@ fn holds_at(
             match store.term(term) {
                 Some(Term::Global(other)) if !skipped => {
                     global_may_not_end(info, other)
-                        || holds_at(store, signature, info, other, counted, rec.saturating_add(1))
+                        || holds_at(
+                            store,
+                            signature,
+                            info,
+                            other,
+                            counted,
+                            rec.saturating_add(1),
+                        )
                 }
                 _ => false,
             }
@@ -549,8 +560,8 @@ fn code_only(info: &CheckInfo, ctor: CtorId, field: usize) -> bool {
 /// # Cost
 ///
 /// For each constructor, one evaluation of the type of each parameter and
-/// each field, and one [`acts_by_type`] of each field of a function type that
-/// runs, which opens its binders until the first used once.
+/// each field, and one [`first_call_counts`] of each field, which opens the
+/// binders of its first `Pi` until the first used once.
 ///
 /// # Mirrors
 ///
@@ -560,11 +571,7 @@ fn code_only(info: &CheckInfo, ctor: CtorId, field: usize) -> bool {
 /// # Called by
 ///
 /// `lus_elab::passes::types_of`.
-pub fn fill_code_only(
-    cx: &Cx,
-    group: &[TypeConId],
-    info: &mut CheckInfo,
-) -> Result<(), CoreError> {
+pub fn fill_code_only(cx: &Cx, group: &[TypeConId], info: &mut CheckInfo) -> Result<(), CoreError> {
     for &id in group {
         let decl = cx.signature().type_con(id).ok_or(CoreError::BadId)?;
         let (params, ctors) = (decl.params, decl.ctors.clone());
@@ -578,12 +585,7 @@ pub fn fill_code_only(
             let mut answers = Vec::with_capacity(inner.len().saturating_sub(types.len()));
             for (place, ty) in inner.iter().enumerate().skip(types.len()) {
                 let depth = Lvl(u32::try_from(place).map_err(|_| CoreError::TooDeep)?);
-                let answer = match force_at(cx, ty.clone(), 0)? {
-                    function @ Value::Pi(_, PiClass::Computed) => {
-                        acts_by_type(cx, depth, &lookup, &function)?
-                    }
-                    _ => false,
-                };
+                let answer = first_call_counts(cx, depth, &lookup, ty.clone())?;
                 answers.push(answer);
             }
             let at = ctor.index() as usize;
@@ -596,6 +598,51 @@ pub fn fill_code_only(
         }
     }
     Ok(())
+}
+
+/// Whether a call through a value of the type `ty`, which stands under
+/// `depth` variables typed by `outer`, runs and takes or gives a value used
+/// once: the type is a function type that runs, and a binder of its first
+/// `Pi` or what that `Pi` gives is used once. What a call gives that is a
+/// function is a value like any other, and calls of it are other calls
+/// (rule 6 of `lang.md` 1.3).
+///
+/// # Cost
+///
+/// One [`Reading::next`] of the first `Pi`, one force of its result, and one
+/// `used_once` of each binder until the first used once, then of the result.
+fn first_call_counts(
+    cx: &Cx,
+    depth: Lvl,
+    outer: &dyn Fn(Lvl) -> Option<Value>,
+    ty: Value,
+) -> Result<bool, CoreError> {
+    let mut reading = Reading::new(depth, outer, ty);
+    let Step::Function {
+        binders,
+        open,
+        class: PiClass::Computed,
+        ..
+    } = reading.next(cx)?
+    else {
+        return Ok(false);
+    };
+    // A function whose result is a type is erased whatever its binders are
+    // (`lang.md` 1.2).
+    if matches!(reading.result(cx)?, Value::Sort(..)) {
+        return Ok(false);
+    }
+    for (binder, open) in binders.iter().zip(open) {
+        if reading.used_once(cx, binder.written, &open.ty)?.is_some() {
+            return Ok(true);
+        }
+        reading.enter(open.ty);
+    }
+    let result = reading.result(cx)?;
+    if matches!(result, Value::Pi(..)) {
+        return Ok(false);
+    }
+    Ok(reading.used_once(cx, Written::None, &result)?.is_some())
 }
 
 /// The types of the binders of a telescope pushed onto `types`, each

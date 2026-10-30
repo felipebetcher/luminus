@@ -724,7 +724,8 @@ pub fn erased_by_type<S: Terms>(
 ///
 /// [`crate::action::loop_acts_by_type`], `crate::action::held_at_zero`,
 /// [`crate::action::is_term`], `crate::atomic::Walk::head`,
-/// [`kind_of_global`], [`crate::formation::Walk::function`].
+/// [`kind_of_global`], [`crate::formation::Walk::function`],
+/// [`crate::ending::check_code_only`].
 pub fn kind_of_function<S: Terms>(
     kernel: &mut Kernel<'_, S>,
     cx: &Context,

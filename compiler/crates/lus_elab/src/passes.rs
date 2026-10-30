@@ -180,7 +180,7 @@ fn placed(ctx: &Ctx, origin: Origin, whose: Option<ItemRef>, at: Loc) -> (Option
 // ---- the groups of one module ------------------------------------------------
 
 /// Positivity over the type formers one module declared (`lang.md` 2.4),
-/// after the fields of their constructors that only code that runs calls
+/// then the fields of their constructors that only code that runs calls
 /// (`lang.md` 2.8).
 ///
 /// The groups come callees first, so a former that another one mentions is
@@ -201,13 +201,13 @@ fn types_of(run: &mut Elaboration, module: &Declared, found: &mut Vec<Found>) {
             .collect();
         let at = type_loc(run.ctx(), group.first().copied());
         run.ctx().limit_work();
-        // Which fields of each constructor only code that runs calls: a
+        // Then which fields of each constructor only code that runs calls: a
         // record that holds what may not end there stands in an erased
         // position (`lang.md` 2.8).
         let outcome = {
             let (ctx, info) = run.checking();
-            fill_code_only(ctx.cx(), &group, info)
-                .and_then(|()| positivity::check(ctx.cx(), &group, info))
+            positivity::check(ctx.cx(), &group, info)
+                .and_then(|errors| fill_code_only(ctx.cx(), &group, info).map(|()| errors))
         };
         match outcome {
             Ok(errors) => push(run, errors, None, at, found),

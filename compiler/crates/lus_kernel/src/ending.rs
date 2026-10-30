@@ -18,9 +18,9 @@ use std::collections::BTreeMap;
 use lus_core::ids::{CtorId, GlobalId, Ix, Lvl, Origin, TelescopeId, TermId, TypeConId};
 use lus_core::signature::Signature;
 use lus_core::store::Evidence;
-use lus_core::term::{FixKind, PiClass, Term, Unfold};
+use lus_core::term::{FixKind, Term, Unfold};
 
-use crate::class::{open_binders, takes_or_gives_once_in};
+use crate::class::{kind_of_function, open_binders, takes_or_gives_once_in};
 use crate::eval::{Depth, whnf};
 use crate::fx::FxSet;
 use crate::level::strong_components;
@@ -1064,8 +1064,8 @@ pub fn check_former_ending<S: Terms>(
 ///
 /// Nothing for a constructor whose entries all say no. Otherwise one
 /// opening of the parameters and of the fields, each binder's type evaluated
-/// once, then for each field that says yes one `whnf` and one
-/// [`takes_or_gives_once_in`].
+/// once, then for each field that says yes one `whnf`, one
+/// [`kind_of_function`] and one [`takes_or_gives_once_in`].
 ///
 /// # Mirrors
 ///
@@ -1092,11 +1092,15 @@ pub fn check_code_only<S: Terms>(
             .cloned()
             .unwrap_or_default()
     };
-    if ctors.iter().all(|&ctor| !says(kernel, ctor).contains(&true)) {
+    if ctors
+        .iter()
+        .all(|&ctor| !says(kernel, ctor).contains(&true))
+    {
         return Ok(());
     }
     let cx = Context::new().erased();
-    let (after_params, _) = open_binders(kernel, &cx, &Telescope::of_term(cx.env().clone(), params))?;
+    let (after_params, _) =
+        open_binders(kernel, &cx, &Telescope::of_term(cx.env().clone(), params))?;
     for ctor in ctors {
         let answers = says(kernel, ctor);
         if !answers.contains(&true) {
@@ -1116,8 +1120,12 @@ pub fn check_code_only<S: Terms>(
             let Some(ty) = inner.at_level(Lvl(level)).map(|local| local.ty.clone()) else {
                 return Err(malformed(kernel));
             };
+            // A tracked function is called in tracked code, and an erased one,
+            // as one whose result is a type, anywhere: only one that runs is
+            // called where code runs alone (`lang.md` 1.2).
             let normal = whnf(kernel, &ty)?;
-            let runs = matches!(normal.kind(), ValueKind::Pi(_, _, PiClass::Computed));
+            let runs =
+                kind_of_function(kernel, &inner, &normal)? == Some(lus_core::check::Kind::Runs);
             if !runs || !takes_or_gives_once_in(kernel, &inner, &normal)? {
                 return Err(kernel.refuse(Origin::CHECKER, Why::Ending(kernel.global)));
             }
