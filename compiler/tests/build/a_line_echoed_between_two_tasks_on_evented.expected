@@ -1,0 +1,6 @@
+the client connected
+the server wrote the line back
+the line came back
+the server's last wait reached its deadline
+the echo ended
+exit 0
