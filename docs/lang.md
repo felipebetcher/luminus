@@ -1919,7 +1919,9 @@ T, token: P)`.
   gives of the address of a cell (section 3.2), and the definition of each
   kept local bound to a value, as an equation, but for a parameter whose
   type names a key, whose layout
-  is known only at each instance, as an array's is (section 3.1). A stop
+  is known only at each instance, as an array's is (section 3.1). An
+  address is one word at every instance, so a parameter `Ref(T)` keeps its
+  equation whatever `T` names. A stop
   decides each fact again where it stands (section 3.1, "When"), and the code after it reads them as hypotheses. What the
   driver gives a step, its `Host`, the trace `done` the `Host` is at, its
   `Mask` and the thread, is found again after the stop and never kept. A
@@ -10525,10 +10527,11 @@ frame. So is each value the child's arguments name, with the equation of
 the arguments the state keeps to them: where the parent resumes after a
 stop of the child, the child's result is at the values the parent passed,
 and a token it gives back is at the parent's own. A binding with no name
-is read through its value. Arguments that name a cell of the frame, a
-name a loop around the `.await` binds, or a value that no name and no
-binding reaches, have no such equation: the result is at the slot's
-arguments. A frame is laid out by
+is read through its value, and a name a pattern binds in the body of a
+loop around the `.await` as any other. Arguments that name a cell of the
+frame, a state of a loop around the `.await`, which the loop written again
+where the step resumes binds anew, or a value that no name and no binding
+reaches, have no such equation: the result is at the slot's arguments. A frame is laid out by
 `Slots`, which no driver reads and no program names, so the slots of
 different machines may share one area, whose size is that of the deepest
 path, with no change to any driver.

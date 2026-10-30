@@ -2638,6 +2638,19 @@ const WRITTEN: &str = "written#";
 /// turn is the resumed one.
 const FROM: &str = "from#";
 
+/// The names of a loop's own states.
+fn states_of(src: &Ast, looped: ExprId) -> BTreeSet<Symbol> {
+    let mut out = BTreeSet::new();
+    if let Expr::Loop(id) = *src.expr(looped)
+        && let Some(data) = src.loop_data(id)
+    {
+        for state in src.loop_states(data.states) {
+            out.insert(state.name.sym);
+        }
+    }
+    out
+}
+
 /// The names a loop binds: in its patterns, its states and the states of
 /// the loops in it, and the parameters of its functions.
 fn bound_in(src: &Ast, looped: ExprId) -> BTreeSet<Symbol> {
@@ -2691,6 +2704,8 @@ struct Lowering<'g, 'a, 'c, 's> {
     /// takes first, and not fields of its arguments (`lang.md` 2.5). They
     /// are the first binders of the plain function.
     keys: Vec<Binder>,
+    /// For each key, whether its type is of class `0`.
+    keys_erased: Vec<bool>,
     /// The other parameters of the function, and their levels in the plain
     /// function, the binders after the keys.
     params: Vec<Symbol>,
@@ -2911,6 +2926,21 @@ fn build_parts<'s>(
     {
         return Err(late_key(ctx, src, late));
     }
+    // A `const` key of a type of class `0`, `n: const Nat`, is erased in
+    // every function it is a binder of, so a call gives it by name (`lang.md`
+    // 2.3). A type that names an earlier key is read as one that is not.
+    let mut keys_erased = Vec::with_capacity(key_count);
+    for ty in param_types.iter().take(key_count) {
+        let erased = match ty {
+            Some(ty) => match ctx.eval(*ty) {
+                Ok(value) => crate::roles::class_here(ctx, &value)
+                    .is_ok_and(|class| class == lus_core::class::Class4::Zero),
+                Err(_) => false,
+            },
+            None => false,
+        };
+        keys_erased.push(erased);
+    }
     let param_types = param_types.get(key_count..).unwrap_or_default().to_vec();
     let mut zonked = BTreeMap::new();
     for (at, one) in seen {
@@ -2974,6 +3004,7 @@ fn build_parts<'s>(
         conts: BTreeMap::new(),
         waiting: Vec::new(),
         keys: keys.to_vec(),
+        keys_erased,
         params: data_params.iter().map(|binder| binder.name.sym).collect(),
         param_levels: (key_count..all_params.len())
             .map(|at| u32::try_from(at).unwrap_or(u32::MAX))
@@ -5911,13 +5942,14 @@ impl Lowering<'_, '_, '_, '_> {
             self.frame_of(&seen, *level).is_some()
                 || frame_addresses.iter().any(|(at, _, _)| at == level)
         };
-        // A name a loop around the `await` binds is read by its field where
-        // the step resumes, not by its name.
+        // A state of a loop around the `await` is read by its field where
+        // the step resumes, not by its name: the loop is written again
+        // there. A name a pattern in its body binds is kept as any other.
         let in_loops: BTreeSet<Symbol> = cont
             .rest
             .iter()
             .filter_map(|frame| frame.looped)
-            .flat_map(|(looped, _)| bound_in(self.tree.src, looped))
+            .flat_map(|(looped, _)| states_of(self.tree.src, looped))
             .collect();
         // The child's arguments: the state keeps erased what they name, as
         // what a request names, and their equation to `fa#k`, so the result
@@ -5925,9 +5957,10 @@ impl Lowering<'_, '_, '_, '_> {
         // parent passed (`lang.md` 4.11). An argument that names a cell of
         // the frame cannot be in a state, which names no frame, and one that
         // names a value with no name the step can read, as a proof the
-        // checker decided over the whole scope does, cannot either; the
-        // child's arguments are then the slot's alone. A name the lowering
-        // made for itself, with a `#`, is no name the step binds.
+        // checker decided over the whole scope does, or a state of a loop
+        // around the `await`, cannot either; the child's arguments are then
+        // the slot's alone. A name the lowering made for itself, with a `#`,
+        // is no name the step binds.
         let args = match (child, seen.args) {
             (Some(_), Some((args, level))) => {
                 let named = |at: &u32| {
@@ -7310,10 +7343,21 @@ impl Lowering<'_, '_, '_, '_> {
 
     /// Whether a type, under `depth` binders of the plain function, may
     /// hold an array: an array, or a type that names a key, whose layout is
-    /// known only at each instance (`lang.md` 3.1).
+    /// known only at each instance (`lang.md` 3.1). An address is one word
+    /// at every instance, whatever the key it points to names.
     fn names_an_array(&self, ty: TermId, depth: u32) -> bool {
-        if matches!(self.ctx.cx().store().term(ty), Some(Term::Array(..))) {
-            return true;
+        use lus_core::library::Known;
+        let cx = self.ctx.cx();
+        let store = cx.store();
+        match store.term(ty) {
+            Some(Term::Array(..)) => return true,
+            Some(Term::App(head, _))
+                if matches!(store.term(head), Some(Term::Global(found))
+                    if Some(found) == cx.signature().builtins().global(Known::MemoryRef)) =>
+            {
+                return false;
+            }
+            _ => {}
         }
         let keys = u32::try_from(self.keys.len()).unwrap_or(u32::MAX);
         keys > 0
@@ -8628,13 +8672,18 @@ impl Lowering<'_, '_, '_, '_> {
     }
 
     /// The record at the keys: each `const` key by its bare name, then each
-    /// type `K = K`.
+    /// type and each `const` key of a type of class `0` `K = K`.
     fn record_at(&mut self, record: Symbol) -> ExprId {
         let src = self.tree.src;
         let keys = self.keys.clone();
-        let (named, erased): (Vec<&Binder>, Vec<&Binder>) = keys
-            .iter()
-            .partition(|key| crate::function::read_prefix(src, key.ty).key.is_some());
+        let mut named: Vec<&Binder> = Vec::new();
+        let mut erased: Vec<&Binder> = Vec::new();
+        for (key, zero) in keys.iter().zip(&self.keys_erased) {
+            match crate::function::read_prefix(src, key.ty).key.is_some() && !zero {
+                true => named.push(key),
+                false => erased.push(key),
+            }
+        }
         let mut list = Vec::with_capacity(keys.len());
         for key in named {
             let value = self.tree.name_of(key.name.sym);
