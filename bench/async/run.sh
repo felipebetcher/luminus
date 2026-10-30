@@ -306,7 +306,8 @@ done
 # allocations and bytes per operation, the size of the binary and of one
 # task's state, and the median time on the wall.
 awk '
-    $2 == "c" && $1 == "empty" { base = $3; basec = $4; next }
+    $2 == "c" && $1 == "empty" && $3 != "size" { base = $3; basec = $4; next }
+    $1 == "empty" { next }
     $3 == "size" { size[$1, $2] = $4; next }
     $3 == "task_bytes" { task[$1, $2] = $4; next }
     $3 == "ops" { ops[$1, $2] = $4; next }
