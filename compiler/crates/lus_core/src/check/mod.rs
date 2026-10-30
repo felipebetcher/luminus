@@ -48,6 +48,13 @@ pub struct CheckInfo {
     pub erased: Vec<Kind>,
     /// Whether each global may not end, by `GlobalId`.
     pub may_not_end: Vec<bool>,
+    /// For each constructor, by `CtorId`, whether each of its fields is
+    /// declared of a function type that runs and takes or gives a value used
+    /// once: only code that runs calls through it (rule 6 of `lang.md` 1.3),
+    /// so a definition that may not end held there never runs where code
+    /// has to end (`lang.md` 2.8). A constructor the table does not reach
+    /// has no such field.
+    pub code_only: Vec<Vec<bool>>,
     /// For each type former, by `TypeConId`, whether each of its parameters is
     /// only used strictly positively.
     pub positive_params: Vec<Vec<bool>>,

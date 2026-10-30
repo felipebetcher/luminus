@@ -2506,6 +2506,25 @@ takes it may project it: an error there (LUS5003). Where it runs, a call
 through such a field is a call of what may not end, and a record given to a
 key of a call that runs is the instance the callee is built for.
 
+A field of a constructor declared of a function type that runs and takes or
+gives a value used once counts for none of this. A call through it is no
+term (rule 6 of 1.3): it stands only where code runs, never in an erased
+position or in a tracked function, and a `const` that reaches what it holds
+is stuck there (section 2.15). So what takes the record where code has to
+end never runs that field. The type is read as the constructor declares it,
+under the parameters of its type and the fields before it: it is the type
+any code that holds the record reads the field at, so a field of type `G`,
+with `G` a parameter, is no such field at any `G`. A record whose fields
+that may not end are all such fields stands in an erased position as any
+value does; a projection of such a field is still a mention of what it
+holds. The machine of an async function is one: its `start` and its `step`
+take tokens, so a machine whose step may not end is awaited, spawned and
+placed in a group as any other (sections 2.5, 4.11). A definition that runs
+by its type and mentions the record may run such a field, so there the
+mention counts every field and the definition may not end. One that is
+erased or tracked by its type runs nothing, and there the mention counts
+as in an erased position.
+
  Such a
 definition runs, and code that runs calls it freely. It is opaque to the
 checker: never unfolded, not allowed in types, never erased, so it cannot
@@ -10896,9 +10915,11 @@ since its state would hold the future, which has no layout at a generic
 A member holds a half of the group's remaining right, the `Stake` and the
 `Seen` of `ended` and `waiter`, and gives it back through its end. A group
 keeps no driver's key for a seat: `.Threaded` joins with key `0`. A member's
-machine stands in the type of the group's cell, and a machine whose step
-may not end stands in no type (LUS5003, section 2.8), so a member's loops
-end by a measure; the program's own loop of joins may be `unbounded`.
+machine stands in the type of the group's cell. Its `start` and its `step`
+take tokens, so it stands there whether its step ends or not (section 2.8):
+a member whose loop is `unbounded`, as a connection handler that serves
+until its peer closes, is placed as any other, and so is the program's own
+loop of joins.
 
 The trace of a group is what the program did in its order: one `.Spawned`
 for each member, one `.Joined(did_i)` for each answer, with `did_i` the
@@ -11892,7 +11913,7 @@ delimiter; `.Stopped` a request that was stopped or reached its deadline.
 scans only the new ones, and leaves the bytes after the line in the buffer,
 up to the count it gives, for the next. Each turn of the loops moves the
 count up or leaves, so they end by a measure the checker finds (section
-2.14), and a caller awaits them.
+2.14).
 
 `environment_variable` gives a `Variable` whose value is `Frozen`, read as
 a literal is (section 4.6). A send to a socket whose peer is gone is

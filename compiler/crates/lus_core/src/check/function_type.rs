@@ -98,6 +98,7 @@ impl<'a> Reading<'a> {
     /// # Called by
     ///
     /// [`crate::check::action::acts_by_type`],
+    /// `crate::check::ends::first_call_counts`,
     /// `crate::check::action::erased_arguments`,
     /// `crate::check::erased::by_type_written`,
     /// `crate::check::erased::unmarked`,
@@ -142,7 +143,8 @@ impl<'a> Reading<'a> {
     ///
     /// # Called by
     ///
-    /// [`crate::check::action::acts_by_type`].
+    /// [`crate::check::action::acts_by_type`],
+    /// `crate::check::ends::first_call_counts`.
     pub(crate) fn result(&mut self, cx: &Cx) -> Result<Value, CoreError> {
         self.rest = force_at(cx, self.rest.clone(), self.steps)?;
         Ok(self.rest.clone())
@@ -175,6 +177,7 @@ impl<'a> Reading<'a> {
     /// # Called by
     ///
     /// [`crate::check::action::acts_by_type`],
+    /// `crate::check::ends::first_call_counts`,
     /// `crate::check::erased::by_type_written`,
     /// `crate::check::erased::unmarked`.
     pub(crate) fn used_once(
