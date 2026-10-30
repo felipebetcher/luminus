@@ -1,7 +1,7 @@
 // A definition checks the arguments it gives to keys where it ends (lang.md
-// 2.15). `handle` fails before it ends: the loop's value is a tuple with no
-// type to take (LUS2002). What it left to check went with it, and `main`,
-// which comes after it and names nothing of it, checks.
+// 2.15). `handle` fails before it ends: the tuples of the loop's exits
+// make types that do not meet (LUS2001). What it left to check went with it,
+// and `main`, which comes after it and names nothing of it, checks.
 
 (Event, Host, open_heap, close_heap) = std.effects;
 (Ref, Access, Alloc) = std.memory;
@@ -74,7 +74,7 @@ handle = async function (conn: Socket) -> (served: u64, conn: Socket) {
         answer = wanted.await;
         .Write(result = went, open = wrote_open, access = wrote_access) = answer;
         .Ok(value = .Wrote(written)) = went else { .Error { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };
-        .Yes = written == count else { .No { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };   //~ ERROR LUS2002
+        .Yes = written == count else { .No { (served, after = now, open = wrote_open, access = wrote_access, alloc = kept) } };   //~ ERROR LUS2001
         self(budget = budget - 1, served = add_wrap(a = served, b = 1).sum, content = now, full = still, usable = wrote_open, whole = wrote_access)
     };
     (served = echoed, open = left, access = last, alloc = mine_back) = ended;
