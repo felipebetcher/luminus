@@ -1,6 +1,6 @@
 // A program whose async functions name no driver: only `main` does, where
-// it opens a loop and runs the root (lang.md 4.11). Its twin in this folder
-// is the same text but for the driver's name, and prints the same.
+// it opens a loop and runs the root (lang.md 4.11). Its twins in this folder
+// are the same text but for the driver's name, and print the same.
 // A parent spawns two tasks that each sleep and add a range of numbers, joins
 // both, and adds what they left in their cells.
 
