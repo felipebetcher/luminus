@@ -2087,3 +2087,22 @@ that each check alone are LUS9002 together. `std/channel.lus` works around
 it: its facts say `Held`, not `Full`, the lambdas take `Objective(T)`, and
 each fact of `Holds` is built by a function of its own.
 
+
+## 54. An async function named `root` is a match on the step's Mask
+
+Open. The driver gives each step `root: Mask(thread, .Top)`, and an async
+function whose own name is `root` meets it, as a parameter named `at` meets
+the step's own `at` (21): LUS2013, "a match on a value whose type has no
+constructors to look at: `invariant.Mask(thread, Top)`", at the function.
+Renamed, it checks.
+
+```lus
+driver = std.driver;
+
+root = async function () -> u64 {
+    .Yield = driver.yield_now().await;
+    1
+};
+
+main = function () -> u8 { 0 };
+```

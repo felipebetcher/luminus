@@ -426,7 +426,7 @@ popped = function (
 
 pop = function (
     T: 1 Type,
-    n: Nat,
+    n: const Nat,
     q: Ref(Queue(T, n)),
     held: 0 Queue(T, n),
     access: Access(q, held),
@@ -465,7 +465,7 @@ pop = function (
 
 push = function (
     T: 1 Type,
-    n: Nat,
+    n: const Nat,
     q: Ref(Queue(T, n)),
     held: 0 Queue(T, n),
     access: Access(q, held),
@@ -577,7 +577,7 @@ empty_holds = function (T: 1 Type, n: Nat) -> Holds(0, 0, [.Uninit; n], T = T) {
 
 pub make = function (
     T: 1 Type,
-    n: Nat,
+    n: const Nat,
     at: Ref(Channel(T, n)),
     access: Access(at, .Uninit),
     cap: u64,
@@ -689,7 +689,7 @@ pub Drained = tracked type (T: 1 Type, n: Nat, at: Ref(Channel(T, n)), names: Na
 
 pub try_send = function (
     T: 1 Type,
-    n: Nat,
+    n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     sender: Sender(at, names),
@@ -812,7 +812,7 @@ drain_stage = tracked function (
 
 pub try_recv = function (
     T: 1 Type,
-    n: Nat,
+    n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     receiver: Receiver(at, names),
@@ -901,7 +901,7 @@ shut_stage = tracked function (marks: Marks, closed: u8, len: u64, stage: Stage(
 
 pub close = function (
     T: 1 Type,
-    n: Nat,
+    n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     sender: Sender(at, names),
@@ -1046,7 +1046,7 @@ gather_empty = tracked function (T: 1 Type, n: Nat, at: Ref(Array(T, n)), cells:
 
 pub end = function (
     T: 1 Type,
-    n: Nat,
+    n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     closed: Closed(at, names),
@@ -1126,7 +1126,7 @@ alive_stage = tracked function (
 // mutex protected.
 drop_all = function (
     T: * Type,
-    n: Nat,
+    n: const Nat,
     q: Ref(Queue(T, n)),
     held: 0 Queue(T, n),
     access: Access(q, held),
@@ -1154,7 +1154,7 @@ drop_all = function (
 // back empty.
 pub abandon = function (
     T: * Type,
-    n: Nat,
+    n: const Nat,
     at: Ref(Channel(T, n)),
     names: Names,
     sender: Sender(at, names),
@@ -1169,6 +1169,59 @@ pub abandon = function (
     mask: Mask(thread, bound),
 ) -> (access: Access(at, .Uninit), mask) {
     .Sender(shared = shared, stake = s_stake, seen = s_seen, ticket = s_ticket, ring = rx_ring) = sender;
+    .Receiver(stake = r_stake, seen = r_seen, ticket = r_ticket, ring = tx_ring, alive = alive, shell = shell) = receiver;
+    (stake = whole) = invariant.join_stake(left = s_stake, right = r_stake);
+    (seen = all_seen) = atomic.join_seen(at = at.lock.ref, left = s_seen, right = r_seen);
+    (own = tickets) = ghost.join(left = s_ticket, right = r_ticket);
+    (inner = (held = q, holds = facts, stage = stage)) = mutex.cancel(
+        flag = at.lock.ref,
+        P = Guarded(at.queue.ref, names.marks),
+        tickets = 2,
+        level = 1,
+        shared = shared,
+        above = above,
+        stake = whole,
+        seen = all_seen,
+        all = tickets,
+    );
+    (mark = mark) = alive_stage(closed = q.closed, len = q.len, alive = alive, stage = stage);
+    ghost.forget(own = mark);
+    (after = dropped, holds = left_facts, none = none) = drop_all(q = at.queue.ref, len = at.queue.len, holds = facts, objective = objective, solid = solid);
+    (state = rx_state) = end_bell(ev = at.rx.ref, listen = items, ring = rx_ring);
+    (state = tx_state) = end_bell(ev = at.tx.ref, listen = space, ring = tx_ring);
+    none_held = cast(value = left_facts, Family = function (l) { Holds(nat(dropped.head), l, dropped.slots) }, eq = none);
+    empty = emptied(dropped.start, none_held, objective);
+    gather_empty(at = at.queue.slots.ref, empty = empty);
+    memory.forget(at = at.queue.cap.ref);
+    memory.forget(at = at.queue.head.ref);
+    memory.forget(at = at.queue.len.ref);
+    memory.forget(at = at.queue.closed.ref);
+    memory.forget(at = at.queue.rx_waits.ref);
+    memory.forget(at = at.queue.tx_waits.ref);
+    memory.forget(at = at.rx.ref);
+    memory.forget(at = at.tx.ref);
+    memory.forget(at = at.lock.ref);
+};
+
+// Ends a channel whose sender closed it, from a receiver that stopped before
+// it found it empty: as `abandon`, with the sender's side closed.
+pub reclaim = function (
+    T: * Type,
+    n: const Nat,
+    at: Ref(Channel(T, n)),
+    names: Names,
+    closed: Closed(at, names),
+    space: Listen(at.tx.ref),
+    receiver: Receiver(at, names),
+    items: Listen(at.rx.ref),
+    objective: Objective(T),
+    solid: Solid(T),
+    thread: ThreadId,
+    bound: Bound,
+    above: Below(1, bound),
+    mask: Mask(thread, bound),
+) -> (access: Access(at, .Uninit), mask) {
+    .Closed(shared = shared, stake = s_stake, seen = s_seen, ticket = s_ticket, ring = rx_ring) = closed;
     .Receiver(stake = r_stake, seen = r_seen, ticket = r_ticket, ring = tx_ring, alive = alive, shell = shell) = receiver;
     (stake = whole) = invariant.join_stake(left = s_stake, right = r_stake);
     (seen = all_seen) = atomic.join_seen(at = at.lock.ref, left = s_seen, right = r_seen);
