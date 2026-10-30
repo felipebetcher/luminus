@@ -10905,8 +10905,11 @@ kernel writes memory no other code reaches until the completion.
 
 **The trace of a task.** A task has a `Host` of its own (section 4.2):
 `prepare` forks it from the spawner's, and `block_on` from its caller's;
-the driver keeps it with the task, erased, and gives it to each step, and
-`ended` and `block_on` join it. So
+`ended` and `block_on` join it. The root's step takes its `Host` from
+`block_on`, as `step_machine` does. A spawned task's `Host` stays among the
+task's tokens in its invariant: the step a `.Spawn` carries takes them out
+at each run and puts them back, and names no `Host`, so a driver that steps
+a spawned task holds none of it. So
 `done` at a step is everything the task did before it, the same on every
 driver, and a join gives `.Joined(did)` with `did` the whole trace. The
 driver's own calls, the start and the join of a thread, the poller's wait,
