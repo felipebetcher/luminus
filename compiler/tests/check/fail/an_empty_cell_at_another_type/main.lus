@@ -15,8 +15,8 @@ emptied = function (at: Ref(TaskCell(F = echo)), empty: Access(at, .Uninit)) -> 
 
 // A field written first: the cell is cut, and no access to it is empty.
 written_first = function (at: Ref(TaskCell(F = echo)), empty: Access(at, .Uninit))
-    -> (empty: Access(at.header.ref, .Header(link = 0, run = 0, flags = 0, waiter = 0, start = 0))) {
-    mut at.header = .Header(link = 0, run = 0, flags = 0, waiter = 0, start = 0);
+    -> (empty: Access(at.header.ref, .Header(link = 0, run = 0, waiter = 0))) {
+    mut at.header = .Header(link = 0, run = 0, waiter = 0);
     child: Ref(TaskCell(echo, (n = 7))) = at;   //~ ERROR LUS2001
 };
 
