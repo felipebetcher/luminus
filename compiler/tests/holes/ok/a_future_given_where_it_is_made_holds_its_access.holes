@@ -52,6 +52,9 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   hypothesis long: Eq(length(items), nat(n))
   hypothesis the `proof` that `.Yes` leaves out at line 26: Less(i, n)
   hypothesis the hypothesis of the branch `.Yes` at line 26: Eq(lt(a = i, b = n), Yes)
+  hypothesis placed(access).aligned: memory.Aligned(Array(u64, nat(n)), values)
+  hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = values)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(memory.address(at = values)), memory.size(Array(u64, nat(n)))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:30:43
   goal Eq(length(items), nat(n))
@@ -79,6 +82,9 @@ hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/ma
   hypothesis the `proof` that `.Yes` leaves out at line 30: Less(most, nth(items, nat(i), _))
   hypothesis the hypothesis of the branch `.Yes` at line 30: Eq(lt(a = most, b = nth(items, nat(i), _)), Yes)
   hypothesis the `same` of `i + 1` at line 30: Is(Add, sum, i, 1)
+  hypothesis placed(access).aligned: memory.Aligned(Array(u64, nat(n)), values)
+  hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = values)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(memory.address(at = values)), memory.size(Array(u64, nat(n)))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_future_given_where_it_is_made_holds_its_access/main.lus:30:20
   goal Lt(sub(nat(n), nat(sum)), sub(nat(n), nat(i)))

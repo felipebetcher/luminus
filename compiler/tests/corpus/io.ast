@@ -2752,8 +2752,12 @@
                               (name why))
                             (field_pat open
                               (name back))
+                            (field_pat after
+                              (name left_at))
                             (field_pat access
-                              (name given))))
+                              (name given))
+                            (field_pat still
+                              (name left_full))))
                         (block
                           (let
                             (tuple
@@ -2782,9 +2786,9 @@
                               (arg on
                                 (name on))
                               (arg after
-                                (name cells))
+                                (name left_at))
                               (arg still
-                                (name filled))
+                                (name left_full))
                               (arg front
                                 (name front))
                               (arg lent
@@ -3678,8 +3682,12 @@
                               (name why))
                             (field_pat open
                               (name back))
+                            (field_pat after
+                              (name left_at))
                             (field_pat access
-                              (name given))))
+                              (name given))
+                            (field_pat still
+                              (name left_full))))
                         (block
                           (let
                             (tuple
@@ -3708,9 +3716,9 @@
                               (arg on
                                 (name on))
                               (arg after
-                                (name cells))
+                                (name left_at))
                               (arg still
-                                (name filled))
+                                (name left_full))
                               (arg front
                                 (name front))
                               (arg lent

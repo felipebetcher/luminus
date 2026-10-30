@@ -1,0 +1,3980 @@
+(let
+  (tuple
+    (field_pat
+      (name Host)))
+  (path
+    (name std)
+    effects))
+(def effects
+  (path
+    (name std)
+    effects))
+(let
+  (tuple
+    (field_pat
+      (name Ref))
+    (field_pat
+      (name Access))
+    (field_pat
+      (name size)))
+  (path
+    (name std)
+    memory))
+(def memory
+  (path
+    (name std)
+    memory))
+(let
+  (tuple
+    (field_pat
+      (name Target))
+    (field_pat
+      (name target)))
+  (path
+    (name std)
+    target))
+(let
+  (tuple
+    (field_pat
+      (name Descriptor))
+    (field_pat
+      (name Waits))
+    (field_pat
+      (name Open))
+    (field_pat
+      (name Error))
+    (field_pat
+      (name Instant))
+    (field_pat
+      (name never))
+    (field_pat
+      (name last_os_error))
+    (field_pat
+      (name descriptor_number)))
+  (path
+    (name std)
+    system))
+(def system
+  (path
+    (name std)
+    system))
+(def EventOn
+  (function
+    (binder machine
+      (type
+        (name Target)))
+    (result
+      (type))
+    (body
+      (block
+        (tail
+          (match
+            (name machine)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (type_def
+                    (ctor_decl KernelEvent
+                      (fields
+                        (binder ident
+                          (type
+                            (name u64)))
+                        (binder filter
+                          (type
+                            (name i16)))
+                        (binder flags
+                          (type
+                            (name u16)))
+                        (binder filter_flags
+                          (type
+                            (name u32)))
+                        (binder data
+                          (type
+                            (name i64)))
+                        (binder user
+                          (type
+                            (name u64)))))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (type_def
+                    (ctor_decl EpollEvent
+                      (fields
+                        (binder events
+                          (type
+                            (name u32)))
+                        (binder low
+                          (type
+                            (name u32)))
+                        (binder high
+                          (type
+                            (name u32)))))))))))))))
+(def (pub) Event
+  (call
+    (name EventOn)
+    (arg
+      (name target))))
+(def epoll_event_laid
+  (function
+    (result
+      (tuple_type
+        (binder size
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name size)
+                  (arg
+                    (call
+                      (name EventOn)
+                      (arg
+                        (ctor X86_64Linux))))))
+              (arg
+                (number 12)))))
+        (binder align
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (path
+                    (name memory)
+                    align)
+                  (arg
+                    (call
+                      (name EventOn)
+                      (arg
+                        (ctor X86_64Linux))))))
+              (arg
+                (number 4)))))))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg
+              (ctor Refl))
+            (arg
+              (ctor Refl))))))))
+(def kevent_laid
+  (function
+    (result
+      (tuple_type
+        (binder size
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (name size)
+                  (arg
+                    (call
+                      (name EventOn)
+                      (arg
+                        (ctor Arm64Apple))))))
+              (arg
+                (number 32)))))
+        (binder align
+          (type
+            (call
+              (name Eq)
+              (arg
+                (call
+                  (path
+                    (name memory)
+                    align)
+                  (arg
+                    (call
+                      (name EventOn)
+                      (arg
+                        (ctor Arm64Apple))))))
+              (arg
+                (number 8)))))))
+    (body
+      (block
+        (tail
+          (tuple
+            (arg
+              (ctor Refl))
+            (arg
+              (ctor Refl))))))))
+(def blank_on
+  (type
+    (call
+      (name EventOn)
+      (arg
+        (name target))))
+  (const
+    (match
+      (name target)
+      (branch
+        (ctor Arm64Apple)
+        (block
+          (tail
+            (call
+              (ctor KernelEvent)
+              (arg ident
+                (number 0))
+              (arg filter
+                (number 0))
+              (arg flags
+                (number 0))
+              (arg filter_flags
+                (number 0))
+              (arg data
+                (number 0))
+              (arg user
+                (number 0))))))
+      (branch
+        (ctor X86_64Linux)
+        (block
+          (tail
+            (call
+              (ctor EpollEvent)
+              (arg events
+                (number 0))
+              (arg low
+                (number 0))
+              (arg high
+                (number 0)))))))))
+(def (pub) blank
+  (type
+    (name Event))
+  (name blank_on))
+(def low_of
+  (function
+    (binder key
+      (type
+        (name u64)))
+    (result
+      (name u32))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name to)))
+          (call
+            (name convert_wrap)
+            (arg x
+              (binary &
+                (name key)
+                (number 4294967295)))
+            (arg sign
+              (ctor Unsigned))
+            (arg width
+              (ctor W32))))
+        (tail
+          (name to))))))
+(def high_of
+  (function
+    (binder key
+      (type
+        (name u64)))
+    (result
+      (name u32))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name to)))
+          (call
+            (name convert_wrap)
+            (arg x
+              (binary >>
+                (name key)
+                (number 32)))
+            (arg sign
+              (ctor Unsigned))
+            (arg width
+              (ctor W32))))
+        (tail
+          (name to))))))
+(def kernel_event
+  (function
+    (binder ident
+      (type
+        (name u64)))
+    (binder filter
+      (type
+        (name i16)))
+    (binder flags
+      (type
+        (name u16)))
+    (binder filter_flags
+      (type
+        (name u32)))
+    (binder user
+      (type
+        (name u64)))
+    (result
+      (call
+        (name EventOn)
+        (arg
+          (name target))))
+    (body
+      (block
+        (tail
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (call
+                    (ctor KernelEvent)
+                    (arg
+                      (name ident))
+                    (arg
+                      (name filter))
+                    (arg
+                      (name flags))
+                    (arg
+                      (name filter_flags))
+                    (arg data
+                      (number 0))
+                    (arg
+                      (name user))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (call
+                    (ctor EpollEvent)
+                    (arg events
+                      (number 0))
+                    (arg low
+                      (number 0))
+                    (arg high
+                      (number 0))))))))))))
+(def epoll_event
+  (function
+    (binder events
+      (type
+        (name u32)))
+    (binder key
+      (type
+        (name u64)))
+    (result
+      (call
+        (name EventOn)
+        (arg
+          (name target))))
+    (body
+      (block
+        (tail
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (call
+                    (ctor KernelEvent)
+                    (arg ident
+                      (number 0))
+                    (arg filter
+                      (number 0))
+                    (arg flags
+                      (number 0))
+                    (arg filter_flags
+                      (number 0))
+                    (arg data
+                      (number 0))
+                    (arg user
+                      (number 0))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (call
+                    (ctor EpollEvent)
+                    (arg
+                      (name events))
+                    (arg low
+                      (call
+                        (name low_of)
+                        (arg
+                          (name key))))
+                    (arg high
+                      (call
+                        (name high_of)
+                        (arg
+                          (name key))))))))))))))
+(def (pub) Poller
+  (type_def
+    (ctor_decl Poller
+      (fields
+        (binder number
+          (type
+            (name i32)))))))
+(def (pub) Polls
+  (mark tracked
+    (type_def
+      (params
+        (binder poller
+          (type
+            (name Poller)))
+        (binder part
+          (type
+            (path
+              (name memory)
+              Part))
+          (default
+            (number 1))))
+      (ctor_decl Polls))))
+(extern epoll_create1
+  (type
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (path
+                (name effects)
+                Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
+      (binder flags
+        (type
+          (name i32)))
+      (result
+        (tuple_type
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (hole))
+                    (arg
+                      (name done)))))))
+          (binder descriptor
+            (type
+              (name i32))))))))
+(extern kqueue
+  (type
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (path
+                (name effects)
+                Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
+      (result
+        (tuple_type
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (hole))
+                    (arg
+                      (name done)))))))
+          (binder descriptor
+            (type
+              (name i32))))))))
+(extern close
+  (type
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (path
+                (name effects)
+                Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
+      (binder descriptor
+        (type
+          (name i32)))
+      (result
+        (tuple_type
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (hole))
+                    (arg
+                      (name done)))))))
+          (binder status
+            (type
+              (name i32))))))))
+(def close_on_exec
+  (type
+    (name i32))
+  (number 524288))
+(def (pub) open_poller
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (tuple_type
+                  (binder poller
+                    (type
+                      (name Poller)))
+                  (binder polls
+                    (type
+                      (call
+                        (name Polls)
+                        (arg
+                          (name poller)))))))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name descriptor)))
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (call
+                    (name kqueue)))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (call
+                    (name epoll_create1)
+                    (arg flags
+                      (name close_on_exec))))))))
+        (tail
+          (match
+            (binary <
+              (name descriptor)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (name made)
+                  (type
+                    (name Poller))
+                  (call
+                    (ctor Poller)
+                    (arg number
+                      (name descriptor))))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (tuple
+                            (arg poller
+                              (name made))
+                            (arg polls
+                              (ctor Polls))))))))))))))))
+(def (pub) close_poller
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder poller
+      (type
+        (name Poller)))
+    (binder polls
+      (type
+        (call
+          (name Polls)
+          (arg
+            (name poller)))))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (ctor Polls)
+          (name polls))
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (call
+            (name close)
+            (arg descriptor
+              (path
+                (name poller)
+                number))))
+        (tail
+          (match
+            (binary ==
+              (name status)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (ctor Unit))))))))
+            (branch
+              (ctor No)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))))))))
+(def (pub) Interest
+  (mark *
+    (type_def
+      (ctor_decl (pub) Readable)
+      (ctor_decl (pub) Writable)
+      (ctor_decl (pub) Both))))
+(extern epoll_ctl
+  (type
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (path
+                (name effects)
+                Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
+      (binder poller
+        (type
+          (name i32)))
+      (binder operation
+        (type
+          (name i32)))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder event
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name Event)))))
+      (binder held
+        (type
+          (mark 0
+            (name Event))))
+      (binder part
+        (type
+          (path
+            (name memory)
+            Part)))
+      (binder event_read
+        (type
+          (call
+            (name Access)
+            (arg
+              (name event))
+            (arg
+              (name held))
+            (arg
+              (name part)))))
+      (result
+        (tuple_type
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (hole))
+                    (arg
+                      (name done)))))))
+          (given event_read)
+          (binder status
+            (type
+              (name i32))))))))
+(def Span
+  (type_def
+    (ctor_decl Span
+      (fields
+        (binder seconds
+          (type
+            (name i64)))
+        (binder nanoseconds
+          (type
+            (name i64)))))))
+(extern kevent
+  (type
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (path
+                (name effects)
+                Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
+      (binder poller
+        (type
+          (name i32)))
+      (binder changed
+        (type
+          (name Nat)))
+      (binder changes
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name Event))
+                (arg
+                  (name changed)))))))
+      (binder held
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name Event))
+              (arg
+                (name changed))))))
+      (binder part
+        (type
+          (path
+            (name memory)
+            Part)))
+      (binder changes_read
+        (type
+          (call
+            (name Access)
+            (arg
+              (name changes))
+            (arg
+              (name held))
+            (arg
+              (name part)))))
+      (binder change_count
+        (type
+          (name i32)))
+      (binder room
+        (type
+          (name Nat)))
+      (binder events
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name Event))
+                (arg
+                  (name room)))))))
+      (binder before
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name Event))
+              (arg
+                (name room))))))
+      (binder events_access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name events))
+            (arg
+              (name before)))))
+      (binder event_count
+        (type
+          (name i32)))
+      (binder timeout
+        (type
+          (call
+            (name Option)
+            (arg
+              (call
+                (name Ref)
+                (arg
+                  (name Span)))))))
+      (result
+        (tuple_type
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (hole))
+                    (arg
+                      (name done)))))))
+          (given changes_read)
+          (binder after
+            (type
+              (mark 0
+                (call
+                  (name Array)
+                  (arg
+                    (name Event))
+                  (arg
+                    (name room))))))
+          (binder events_access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name events))
+                (arg
+                  (name after)))))
+          (binder still
+            (type
+              (function
+                (binder full
+                  (type
+                    (call
+                      (name Filled)
+                      (arg
+                        (name before)))))
+                (result
+                  (call
+                    (name Filled)
+                    (arg
+                      (name after)))))))
+          (binder count
+            (type
+              (name i32))))))))
+(def epoll_in
+  (type
+    (name u32))
+  (number 1))
+(def epoll_out
+  (type
+    (name u32))
+  (number 4))
+(def epoll_error
+  (type
+    (name u32))
+  (number 8))
+(def epoll_hang_up
+  (type
+    (name u32))
+  (number 16))
+(def epoll_read_hang_up
+  (type
+    (name u32))
+  (number 8192))
+(def epoll_edge
+  (type
+    (name u32))
+  (number 2147483648))
+(def epoll_add
+  (type
+    (name i32))
+  (number 1))
+(def epoll_delete
+  (type
+    (name i32))
+  (number 2))
+(def epoll_modify
+  (type
+    (name i32))
+  (number 3))
+(def filter_read
+  (type
+    (name i16))
+  (number -1))
+(def filter_write
+  (type
+    (name i16))
+  (number -2))
+(def filter_user
+  (type
+    (name i16))
+  (number -10))
+(def kevent_add
+  (type
+    (name u16))
+  (number 1))
+(def kevent_delete
+  (type
+    (name u16))
+  (number 2))
+(def kevent_clear
+  (type
+    (name u16))
+  (number 32))
+(def kevent_receipt
+  (type
+    (name u16))
+  (number 64))
+(def kevent_end
+  (type
+    (name u16))
+  (number 32768))
+(def kevent_error
+  (type
+    (name u16))
+  (number 16384))
+(def note_trigger
+  (type
+    (name u32))
+  (number 16777216))
+(def epoll_events
+  (function
+    (binder interest
+      (type
+        (name Interest)))
+    (result
+      (name u32))
+    (body
+      (block
+        (tail
+          (match
+            (name interest)
+            (branch
+              (ctor Readable)
+              (block
+                (tail
+                  (const
+                    (binary |
+                      (binary |
+                        (name epoll_in)
+                        (name epoll_read_hang_up))
+                      (name epoll_edge))))))
+            (branch
+              (ctor Writable)
+              (block
+                (tail
+                  (const
+                    (binary |
+                      (name epoll_out)
+                      (name epoll_edge))))))
+            (branch
+              (ctor Both)
+              (block
+                (tail
+                  (const
+                    (binary |
+                      (binary |
+                        (binary |
+                          (name epoll_in)
+                          (name epoll_out))
+                        (name epoll_read_hang_up))
+                      (name epoll_edge))))))))))))
+(def epoll_change
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder poller
+      (type
+        (name Poller)))
+    (binder operation
+      (type
+        (name i32)))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder key
+      (type
+        (name u64)))
+    (binder interest
+      (type
+        (name Interest)))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder status
+          (type
+            (name i32)))))
+    (body
+      (block
+        (let
+          (name cell)
+          (type
+            (name Event))
+          (call
+            (name epoll_event)
+            (arg events
+              (call
+                (name epoll_events)
+                (arg
+                  (name interest))))
+            (arg
+              (name key))))
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (call
+            (name epoll_ctl)
+            (arg poller
+              (path
+                (name poller)
+                number))
+            (arg
+              (name operation))
+            (arg descriptor
+              (call
+                (name descriptor_number)
+                (arg
+                  (name file))))
+            (arg event
+              (address_of
+                (name cell)))))
+        (tail
+          (tuple
+            (arg
+              (name status))))))))
+(def receipt_data
+  (function
+    (binder receipt
+      (type
+        (call
+          (name EventOn)
+          (arg
+            (ctor Arm64Apple)))))
+    (binder deleting
+      (type
+        (name u16)))
+    (result
+      (name i32))
+    (body
+      (block
+        (let
+          (ctor No)
+          (binary ==
+            (path
+              (name receipt)
+              data)
+            (number 0))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (number 0))))))
+        (let
+          (ctor Yes)
+          (binary ==
+            (path
+              (name receipt)
+              data)
+            (number 2))
+          (else
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (number -1))))))
+        (tail
+          (match
+            (binary ==
+              (binary &
+                (name deleting)
+                (name kevent_delete))
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (number -1))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (number 0))))))))))
+(def receipt_status
+  (function
+    (binder receipt
+      (type
+        (call
+          (name EventOn)
+          (arg
+            (name target)))))
+    (binder deleting
+      (type
+        (name u16)))
+    (result
+      (name i32))
+    (body
+      (block
+        (tail
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (call
+                    (name receipt_data)
+                    (arg
+                      (name receipt))
+                    (arg
+                      (name deleting))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (number 0))))))))))
+(def kevent_changes
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder poller
+      (type
+        (name Poller)))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder key
+      (type
+        (name u64)))
+    (binder interest
+      (type
+        (name Interest)))
+    (binder flags
+      (type
+        (name u16)))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder status
+          (type
+            (name i32)))))
+    (body
+      (block
+        (let
+          (name ident)
+          (type
+            (name u64))
+          (match
+            (call
+              (name convert_checked)
+              (arg x
+                (call
+                  (name descriptor_number)
+                  (arg
+                    (name file))))
+              (arg sign
+                (ctor Unsigned))
+              (arg width
+                (ctor W64)))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (tuple
+                      (field_pat
+                        (name to))))))
+              (block
+                (tail
+                  (name to))))
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (number 0))))))
+        (let
+          (name reading)
+          (type
+            (name u16))
+          (match
+            (name interest)
+            (branch
+              (ctor Writable)
+              (block
+                (tail
+                  (const
+                    (binary |
+                      (name kevent_delete)
+                      (name kevent_receipt))))))
+            (branch
+              (wildcard)
+              (block
+                (tail
+                  (binary |
+                    (name flags)
+                    (name kevent_receipt)))))))
+        (let
+          (name writing)
+          (type
+            (name u16))
+          (match
+            (name interest)
+            (branch
+              (ctor Readable)
+              (block
+                (tail
+                  (const
+                    (binary |
+                      (name kevent_delete)
+                      (name kevent_receipt))))))
+            (branch
+              (wildcard)
+              (block
+                (tail
+                  (binary |
+                    (name flags)
+                    (name kevent_receipt)))))))
+        (let
+          (name changes)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name Event))
+              (arg
+                (number 2))))
+          (list
+            (call
+              (name kernel_event)
+              (arg
+                (name ident))
+              (arg filter
+                (name filter_read))
+              (arg flags
+                (name reading))
+              (arg filter_flags
+                (number 0))
+              (arg user
+                (name key)))
+            (call
+              (name kernel_event)
+              (arg
+                (name ident))
+              (arg filter
+                (name filter_write))
+              (arg flags
+                (name writing))
+              (arg filter_flags
+                (number 0))
+              (arg user
+                (name key)))))
+        (let
+          (name receipts)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name Event))
+              (arg
+                (number 2))))
+          (repeat
+            (name blank)
+            (number 2)))
+        (let
+          (tuple
+            (field_pat
+              (name count))
+            (field_pat still
+              (name kept)))
+          (call
+            (name kevent)
+            (arg poller
+              (path
+                (name poller)
+                number))
+            (arg changes
+              (address_of
+                (name changes)))
+            (arg change_count
+              (number 2))
+            (arg events
+              (address_of
+                (name receipts)))
+            (arg event_count
+              (number 2))
+            (arg timeout
+              (ctor None))))
+        (let
+          (name filled)
+          (call
+            (name kept)
+            (arg
+              (hole))))
+        (let
+          (ctor No)
+          (binary <
+            (name count)
+            (number 0))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (tuple
+                    (arg status
+                      (name count))))))))
+        (let
+          (name first)
+          (call
+            (name receipt_status)
+            (arg receipt
+              (index
+                (name receipts)
+                (number 0)))
+            (arg deleting
+              (name reading))))
+        (let
+          (name second)
+          (call
+            (name receipt_status)
+            (arg receipt
+              (index
+                (name receipts)
+                (number 1)))
+            (arg deleting
+              (name writing))))
+        (tail
+          (match
+            (binary ==
+              (name first)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (tuple
+                    (arg status
+                      (name second))))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (tuple
+                    (arg status
+                      (name first))))))))))))
+(def changed
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder status
+      (type
+        (name i32)))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (tail
+          (match
+            (binary <
+              (name status)
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Ok)
+                        (arg value
+                          (ctor Unit))))))))))))))
+(def (pub) add
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder poller
+      (type
+        (name Poller)))
+    (binder part
+      (type
+        (path
+          (name memory)
+          Part)))
+    (binder polls
+      (type
+        (call
+          (name Polls)
+          (arg
+            (name poller))
+          (arg
+            (name part)))))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder waits
+      (type
+        (name Waits)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file))
+          (arg
+            (name waits)))))
+    (binder key
+      (type
+        (name u64)))
+    (binder interest
+      (type
+        (name Interest)))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (given polls)
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (call
+                    (name kevent_changes)
+                    (arg
+                      (name poller))
+                    (arg
+                      (name file))
+                    (arg
+                      (name key))
+                    (arg
+                      (name interest))
+                    (arg flags
+                      (const
+                        (binary |
+                          (name kevent_add)
+                          (name kevent_clear))))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (call
+                    (name epoll_change)
+                    (arg
+                      (name poller))
+                    (arg operation
+                      (name epoll_add))
+                    (arg
+                      (name file))
+                    (arg
+                      (name key))
+                    (arg
+                      (name interest))))))))
+        (let
+          (tuple
+            (field_pat
+              (name result)))
+          (call
+            (name changed)
+            (arg
+              (name status))))
+        (tail
+          (tuple
+            (arg
+              (name result))))))))
+(def (pub) modify
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder poller
+      (type
+        (name Poller)))
+    (binder part
+      (type
+        (path
+          (name memory)
+          Part)))
+    (binder polls
+      (type
+        (call
+          (name Polls)
+          (arg
+            (name poller))
+          (arg
+            (name part)))))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder waits
+      (type
+        (name Waits)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file))
+          (arg
+            (name waits)))))
+    (binder key
+      (type
+        (name u64)))
+    (binder interest
+      (type
+        (name Interest)))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (given polls)
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (call
+                    (name kevent_changes)
+                    (arg
+                      (name poller))
+                    (arg
+                      (name file))
+                    (arg
+                      (name key))
+                    (arg
+                      (name interest))
+                    (arg flags
+                      (const
+                        (binary |
+                          (name kevent_add)
+                          (name kevent_clear))))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (call
+                    (name epoll_change)
+                    (arg
+                      (name poller))
+                    (arg operation
+                      (name epoll_modify))
+                    (arg
+                      (name file))
+                    (arg
+                      (name key))
+                    (arg
+                      (name interest))))))))
+        (let
+          (tuple
+            (field_pat
+              (name result)))
+          (call
+            (name changed)
+            (arg
+              (name status))))
+        (tail
+          (tuple
+            (arg
+              (name result))))))))
+(def (pub) remove
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder poller
+      (type
+        (name Poller)))
+    (binder part
+      (type
+        (path
+          (name memory)
+          Part)))
+    (binder polls
+      (type
+        (call
+          (name Polls)
+          (arg
+            (name poller))
+          (arg
+            (name part)))))
+    (binder file
+      (type
+        (name Descriptor)))
+    (binder waits
+      (type
+        (name Waits)))
+    (binder open
+      (type
+        (call
+          (name Open)
+          (arg
+            (name file))
+          (arg
+            (name waits)))))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (given polls)
+        (given open)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (call
+                    (name kevent_changes)
+                    (arg
+                      (name poller))
+                    (arg
+                      (name file))
+                    (arg key
+                      (number 0))
+                    (arg interest
+                      (ctor Both))
+                    (arg flags
+                      (name kevent_delete))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (call
+                    (name epoll_change)
+                    (arg
+                      (name poller))
+                    (arg operation
+                      (name epoll_delete))
+                    (arg
+                      (name file))
+                    (arg key
+                      (number 0))
+                    (arg interest
+                      (ctor Both))))))))
+        (let
+          (tuple
+            (field_pat
+              (name result)))
+          (call
+            (name changed)
+            (arg
+              (name status))))
+        (tail
+          (tuple
+            (arg
+              (name result))))))))
+(extern epoll_wait
+  (type
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (path
+                (name effects)
+                Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
+      (binder poller
+        (type
+          (name i32)))
+      (binder n
+        (type
+          (name Nat)))
+      (binder events
+        (type
+          (call
+            (name Ref)
+            (arg
+              (call
+                (name Array)
+                (arg
+                  (name Event))
+                (arg
+                  (name n)))))))
+      (binder before
+        (type
+          (mark 0
+            (call
+              (name Array)
+              (arg
+                (name Event))
+              (arg
+                (name n))))))
+      (binder access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name events))
+            (arg
+              (name before)))))
+      (binder room
+        (type
+          (name i32)))
+      (binder timeout
+        (type
+          (name i32)))
+      (result
+        (tuple_type
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (hole))
+                    (arg
+                      (name done)))))))
+          (binder after
+            (type
+              (mark 0
+                (call
+                  (name Array)
+                  (arg
+                    (name Event))
+                  (arg
+                    (name n))))))
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name events))
+                (arg
+                  (name after)))))
+          (binder still
+            (type
+              (function
+                (binder full
+                  (type
+                    (call
+                      (name Filled)
+                      (arg
+                        (name before)))))
+                (result
+                  (call
+                    (name Filled)
+                    (arg
+                      (name after)))))))
+          (binder count
+            (type
+              (name i32))))))))
+(def (pub) Caught
+  (type_def
+    (params
+      (binder n
+        (type
+          (name Nat))))
+    (ctor_decl (pub) Caught
+      (fields
+        (binder count
+          (type
+            (name usize)))
+        (binder within
+          (type
+            (call
+              (name Le)
+              (arg
+                (call
+                  (name nat)
+                  (arg
+                    (name count))))
+              (arg
+                (name n)))))))))
+(def longest_wait
+  (type
+    (name u64))
+  (number 2147483647))
+(def milliseconds_to
+  (function
+    (binder start
+      (type
+        (name Instant)))
+    (binder until
+      (type
+        (name Instant)))
+    (result
+      (name i32))
+    (body
+      (block
+        (let
+          (ctor No)
+          (binary ==
+            (name until)
+            (name never))
+          (else
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (number -1))))))
+        (let
+          (ctor Some
+            (fields
+              (field_pat value
+                (name left))))
+          (call
+            (path
+              (name system)
+              elapsed)
+            (arg earlier
+              (name start))
+            (arg later
+              (name until)))
+          (else
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (number 0))))))
+        (let
+          (name whole)
+          (binary /
+            (name left)
+            (number 1000000)))
+        (let
+          (name milliseconds)
+          (match
+            (binary <
+              (name whole)
+              (name longest_wait))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (match
+                    (binary ==
+                      (binary %
+                        (name left)
+                        (number 1000000))
+                      (number 0))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (name whole))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (binary +
+                            (name whole)
+                            (number 1)))))))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (name longest_wait))))))
+        (let
+          (tuple
+            (field_pat
+              (name to)))
+          (call
+            (name convert_wrap)
+            (arg x
+              (name milliseconds))
+            (arg sign
+              (ctor Signed))
+            (arg width
+              (ctor W32))))
+        (tail
+          (name to))))))
+(def span_to
+  (function
+    (binder start
+      (type
+        (name Instant)))
+    (binder until
+      (type
+        (name Instant)))
+    (result
+      (name Span))
+    (body
+      (block
+        (let
+          (name left)
+          (type
+            (name u64))
+          (match
+            (call
+              (path
+                (name system)
+                elapsed)
+              (arg earlier
+                (name start))
+              (arg later
+                (name until)))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat
+                    (name value))))
+              (block
+                (tail
+                  (name value))))
+            (branch
+              (ctor None)
+              (block
+                (tail
+                  (number 0))))))
+        (let
+          (tuple
+            (field_pat to
+              (name seconds)))
+          (call
+            (name convert_wrap)
+            (arg x
+              (binary /
+                (name left)
+                (number 1000000000)))
+            (arg sign
+              (ctor Signed))
+            (arg width
+              (ctor W64))))
+        (let
+          (tuple
+            (field_pat to
+              (name rest)))
+          (call
+            (name convert_wrap)
+            (arg x
+              (binary %
+                (name left)
+                (number 1000000000)))
+            (arg sign
+              (ctor Signed))
+            (arg width
+              (ctor W64))))
+        (tail
+          (call
+            (ctor Span)
+            (arg
+              (name seconds))
+            (arg nanoseconds
+              (name rest))))))))
+(def take_events
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder poller
+      (type
+        (name i32)))
+    (binder n
+      (type
+        (name Nat)))
+    (binder events
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name Event))
+              (arg
+                (name n)))))))
+    (binder before
+      (type
+        (mark 0
+          (call
+            (name Array)
+            (arg
+              (name Event))
+            (arg
+              (name n))))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name events))
+          (arg
+            (name before)))))
+    (binder full
+      (type
+        (call
+          (name Filled)
+          (arg
+            (name before)))))
+    (binder room
+      (type
+        (name i32)))
+    (binder start
+      (type
+        (name Instant)))
+    (binder until
+      (type
+        (name Instant)))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder after
+          (type
+            (mark 0
+              (call
+                (name Array)
+                (arg
+                  (name Event))
+                (arg
+                  (name n))))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name events))
+              (arg
+                (name after)))))
+        (binder still
+          (type
+            (call
+              (name Filled)
+              (arg
+                (name after)))))
+        (binder count
+          (type
+            (name i32)))))
+    (body
+      (block
+        (tail
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (let
+                  (name none)
+                  (type
+                    (call
+                      (name Array)
+                      (arg
+                        (name Event))
+                      (arg
+                        (number 0))))
+                  (list))
+                (let
+                  (name span)
+                  (type
+                    (name Span))
+                  (call
+                    (name span_to)
+                    (arg
+                      (name start))
+                    (arg
+                      (name until))))
+                (let
+                  (name timeout)
+                  (type
+                    (call
+                      (name Option)
+                      (arg
+                        (call
+                          (name Ref)
+                          (arg
+                            (name Span))))))
+                  (match
+                    (binary ==
+                      (name until)
+                      (name never))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (ctor None))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (call
+                            (ctor Some)
+                            (arg value
+                              (address_of
+                                (name span)))))))))
+                (let
+                  (tuple
+                    (field_pat
+                      (name count))
+                    (field_pat after
+                      (name written))
+                    (field_pat events_access
+                      (name given))
+                    (field_pat still
+                      (name kept)))
+                  (call
+                    (name kevent)
+                    (arg
+                      (name poller))
+                    (arg changes
+                      (address_of
+                        (name none)))
+                    (arg change_count
+                      (number 0))
+                    (arg
+                      (name events))
+                    (arg event_count
+                      (name room))
+                    (arg
+                      (name timeout))
+                    (arg events_access
+                      (name access))))
+                (tail
+                  (tuple
+                    (arg
+                      (name count))
+                    (arg after
+                      (name written))
+                    (arg access
+                      (name given))
+                    (arg still
+                      (call
+                        (name kept)
+                        (arg
+                          (name full))))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name count))
+                    (field_pat after
+                      (name written))
+                    (field_pat access
+                      (name given))
+                    (field_pat still
+                      (name kept)))
+                  (call
+                    (name epoll_wait)
+                    (arg
+                      (name poller))
+                    (arg
+                      (name events))
+                    (arg
+                      (name room))
+                    (arg timeout
+                      (call
+                        (name milliseconds_to)
+                        (arg
+                          (name start))
+                        (arg
+                          (name until))))
+                    (arg access
+                      (name access))))
+                (tail
+                  (tuple
+                    (arg
+                      (name count))
+                    (arg after
+                      (name written))
+                    (arg access
+                      (name given))
+                    (arg still
+                      (call
+                        (name kept)
+                        (arg
+                          (name full))))))))))))))
+(def (pub) wait
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder may
+      (type
+        (path
+          (name effects)
+          Blocking)))
+    (binder poller
+      (type
+        (name Poller)))
+    (binder part
+      (type
+        (path
+          (name memory)
+          Part)))
+    (binder polls
+      (type
+        (call
+          (name Polls)
+          (arg
+            (name poller))
+          (arg
+            (name part)))))
+    (binder n
+      (type
+        (name Nat)))
+    (binder events
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name Event))
+              (arg
+                (name n)))))))
+    (binder before
+      (type
+        (mark 0
+          (call
+            (name Array)
+            (arg
+              (name Event))
+            (arg
+              (name n))))))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name events))
+          (arg
+            (name before)))))
+    (binder full
+      (type
+        (call
+          (name Filled)
+          (arg
+            (name before)))))
+    (binder size
+      (type
+        (name usize)))
+    (binder whole
+      (type
+        (call
+          (name Eq)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name size))))
+          (arg
+            (name n)))))
+    (binder until
+      (type
+        (name Instant)))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (given may)
+        (given polls)
+        (binder after
+          (type
+            (mark 0
+              (call
+                (name Array)
+                (arg
+                  (name Event))
+                (arg
+                  (name n))))))
+        (binder access
+          (type
+            (call
+              (name Access)
+              (arg
+                (name events))
+              (arg
+                (name after)))))
+        (binder still
+          (type
+            (call
+              (name Filled)
+              (arg
+                (name after)))))
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (call
+                  (name Caught)
+                  (arg
+                    (name n))))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (ctor Ok
+            (fields
+              (field_pat value
+                (name start))))
+          (path
+            (call
+              (path
+                (name system)
+                now)
+              (arg clock
+                (ctor Monotonic)))
+            result)
+          (else
+            (branch
+              (ctor Error
+                (fields
+                  (field_pat
+                    (name reason))))
+              (block
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg
+                          (name reason))))
+                    (arg still
+                      (name full))))))))
+        (let
+          (name room)
+          (type
+            (name i32))
+          (match
+            (binary <
+              (name size)
+              (number 2147483647))
+            (branch
+              (ctor Yes)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name to)))
+                  (call
+                    (name convert_wrap)
+                    (arg x
+                      (name size))
+                    (arg sign
+                      (ctor Signed))
+                    (arg width
+                      (ctor W32))))
+                (tail
+                  (name to))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (number 2147483647))))))
+        (let
+          (tuple
+            (field_pat
+              (name count))
+            (field_pat after
+              (name written))
+            (field_pat access
+              (name given))
+            (field_pat still
+              (name still)))
+          (call
+            (name take_events)
+            (arg poller
+              (path
+                (name poller)
+                number))
+            (arg
+              (name events))
+            (arg
+              (name room))
+            (arg
+              (name start))
+            (arg
+              (name until))
+            (arg access
+              (name access))
+            (arg full
+              (name full))))
+        (tail
+          (match
+            (call
+              (name convert_checked)
+              (arg x
+                (name count))
+              (arg sign
+                (ctor Unsigned))
+              (arg width
+                (ctor W64)))
+            (branch
+              (ctor Some
+                (fields
+                  (field_pat value
+                    (tuple
+                      (field_pat to
+                        (name taken))))))
+              (block
+                (tail
+                  (match
+                    (binary <
+                      (name size)
+                      (name taken))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (call
+                                    (ctor Caught)
+                                    (arg count
+                                      (number 0))))))
+                            (arg still
+                              (name still))))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (call
+                                    (ctor Caught)
+                                    (arg count
+                                      (name taken))))))
+                            (arg still
+                              (name still))))))))))
+            (branch
+              (ctor None)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name error)))
+                  (call
+                    (name last_os_error)))
+                (tail
+                  (tuple
+                    (arg result
+                      (call
+                        (ctor Error)
+                        (arg reason
+                          (name error))))
+                    (arg still
+                      (name still))))))))))))
+(def (pub) Happened
+  (type_def
+    (ctor_decl (pub) Happened
+      (fields
+        (binder key
+          (type
+            (name u64)))
+        (binder what
+          (type
+            (name u32)))))))
+(def (pub) readable
+  (type
+    (name u32))
+  (number 1))
+(def (pub) writable
+  (type
+    (name u32))
+  (number 2))
+(def (pub) hung_up
+  (type
+    (name u32))
+  (number 4))
+(def (pub) failed
+  (type
+    (name u32))
+  (number 8))
+(def where_set
+  (function
+    (binder bits
+      (type
+        (name u32)))
+    (binder mask
+      (type
+        (name u32)))
+    (binder value
+      (type
+        (name u32)))
+    (result
+      (name u32))
+    (body
+      (block
+        (tail
+          (match
+            (binary ==
+              (binary &
+                (name bits)
+                (name mask))
+              (number 0))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (number 0))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (name value))))))))))
+(def happened_epoll
+  (function
+    (binder event
+      (type
+        (call
+          (name EventOn)
+          (arg
+            (ctor X86_64Linux)))))
+    (result
+      (name Happened))
+    (body
+      (block
+        (let
+          (name bits)
+          (path
+            (name event)
+            events))
+        (let
+          (tuple
+            (field_pat to
+              (name high)))
+          (call
+            (name convert_wrap)
+            (arg x
+              (path
+                (name event)
+                high))
+            (arg sign
+              (ctor Unsigned))
+            (arg width
+              (ctor W64))))
+        (let
+          (tuple
+            (field_pat to
+              (name low)))
+          (call
+            (name convert_wrap)
+            (arg x
+              (path
+                (name event)
+                low))
+            (arg sign
+              (ctor Unsigned))
+            (arg width
+              (ctor W64))))
+        (let
+          (name what)
+          (binary |
+            (binary |
+              (binary |
+                (call
+                  (name where_set)
+                  (arg
+                    (name bits))
+                  (arg mask
+                    (const
+                      (binary |
+                        (binary |
+                          (binary |
+                            (name epoll_in)
+                            (name epoll_read_hang_up))
+                          (name epoll_hang_up))
+                        (name epoll_error))))
+                  (arg value
+                    (name readable)))
+                (call
+                  (name where_set)
+                  (arg
+                    (name bits))
+                  (arg mask
+                    (const
+                      (binary |
+                        (binary |
+                          (name epoll_out)
+                          (name epoll_hang_up))
+                        (name epoll_error))))
+                  (arg value
+                    (name writable))))
+              (call
+                (name where_set)
+                (arg
+                  (name bits))
+                (arg mask
+                  (const
+                    (binary |
+                      (name epoll_hang_up)
+                      (name epoll_read_hang_up))))
+                (arg value
+                  (name hung_up))))
+            (call
+              (name where_set)
+              (arg
+                (name bits))
+              (arg mask
+                (name epoll_error))
+              (arg value
+                (name failed)))))
+        (tail
+          (call
+            (ctor Happened)
+            (arg key
+              (binary |
+                (binary <<
+                  (name high)
+                  (number 32))
+                (name low)))
+            (arg
+              (name what))))))))
+(def happened_kevent
+  (function
+    (binder event
+      (type
+        (call
+          (name EventOn)
+          (arg
+            (ctor Arm64Apple)))))
+    (result
+      (name Happened))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat to
+              (name flags)))
+          (call
+            (name convert_wrap)
+            (arg x
+              (path
+                (name event)
+                flags))
+            (arg sign
+              (ctor Unsigned))
+            (arg width
+              (ctor W32))))
+        (let
+          (name reads)
+          (type
+            (name u32))
+          (match
+            (binary ==
+              (path
+                (name event)
+                filter)
+              (name filter_read))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (name readable))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (match
+                    (binary ==
+                      (path
+                        (name event)
+                        filter)
+                      (name filter_user))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (tail
+                          (name readable))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (tail
+                          (number 0))))))))))
+        (let
+          (name writes)
+          (type
+            (name u32))
+          (match
+            (binary ==
+              (path
+                (name event)
+                filter)
+              (name filter_write))
+            (branch
+              (ctor Yes)
+              (block
+                (tail
+                  (name writable))))
+            (branch
+              (ctor No)
+              (block
+                (tail
+                  (number 0))))))
+        (let
+          (name what)
+          (binary |
+            (binary |
+              (binary |
+                (name reads)
+                (name writes))
+              (call
+                (name where_set)
+                (arg bits
+                  (name flags))
+                (arg mask
+                  (number 16384))
+                (arg value
+                  (const
+                    (binary |
+                      (binary |
+                        (name readable)
+                        (name writable))
+                      (name failed))))))
+            (call
+              (name where_set)
+              (arg bits
+                (name flags))
+              (arg mask
+                (number 32768))
+              (arg value
+                (name hung_up)))))
+        (tail
+          (call
+            (ctor Happened)
+            (arg key
+              (path
+                (name event)
+                user))
+            (arg
+              (name what))))))))
+(def (pub) happened
+  (function
+    (binder n
+      (type
+        (name Nat)))
+    (binder events
+      (type
+        (call
+          (name Ref)
+          (arg
+            (call
+              (name Array)
+              (arg
+                (name Event))
+              (arg
+                (name n)))))))
+    (binder cells
+      (type
+        (mark 0
+          (call
+            (name Array)
+            (arg
+              (name Event))
+            (arg
+              (name n))))))
+    (binder part
+      (type
+        (path
+          (name memory)
+          Part)))
+    (binder access
+      (type
+        (call
+          (name Access)
+          (arg
+            (name events))
+          (arg
+            (name cells))
+          (arg
+            (name part)))))
+    (binder full
+      (type
+        (call
+          (name Filled)
+          (arg
+            (name cells)))))
+    (binder i
+      (type
+        (name usize)))
+    (binder inside
+      (type
+        (call
+          (name Lt)
+          (arg
+            (call
+              (name nat)
+              (arg
+                (name i))))
+          (arg
+            (name n)))))
+    (result
+      (tuple_type
+        (given access)
+        (binder happened
+          (type
+            (name Happened)))))
+    (body
+      (block
+        (let
+          (name event)
+          (type
+            (call
+              (name EventOn)
+              (arg
+                (name target))))
+          (index
+            (name events)
+            (name i)))
+        (tail
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (tuple
+                    (arg happened
+                      (call
+                        (name happened_kevent)
+                        (arg
+                          (name event))))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (tuple
+                    (arg happened
+                      (call
+                        (name happened_epoll)
+                        (arg
+                          (name event))))))))))))))
+(def (pub) Doorbell
+  (type_def
+    (ctor_decl Doorbell
+      (fields
+        (binder number
+          (type
+            (name i32)))))))
+(def (pub) Rings
+  (mark tracked
+    (type_def
+      (params
+        (binder bell
+          (type
+            (name Doorbell)))
+        (binder part
+          (type
+            (path
+              (name memory)
+              Part))
+          (default
+            (number 1))))
+      (ctor_decl Rings))))
+(def (pub) Clears
+  (mark tracked
+    (type_def
+      (params
+        (binder bell
+          (type
+            (name Doorbell))))
+      (ctor_decl Clears))))
+(extern eventfd
+  (type
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (path
+                (name effects)
+                Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
+      (binder initial
+        (type
+          (name u32)))
+      (binder flags
+        (type
+          (name i32)))
+      (result
+        (tuple_type
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (hole))
+                    (arg
+                      (name done)))))))
+          (binder descriptor
+            (type
+              (name i32))))))))
+(extern eventfd_write
+  (type
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (path
+                (name effects)
+                Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder value
+        (type
+          (name u64)))
+      (result
+        (tuple_type
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (hole))
+                    (arg
+                      (name done)))))))
+          (binder status
+            (type
+              (name i32))))))))
+(extern eventfd_read
+  (type
+    (function
+      (binder done
+        (type
+          (call
+            (name List)
+            (arg
+              (path
+                (name effects)
+                Event)))))
+      (binder host
+        (type
+          (call
+            (name Host)
+            (arg
+              (name done)))))
+      (binder descriptor
+        (type
+          (name i32)))
+      (binder value
+        (type
+          (call
+            (name Ref)
+            (arg
+              (name u64)))))
+      (binder before
+        (type
+          (mark 0
+            (name u64))))
+      (binder access
+        (type
+          (call
+            (name Access)
+            (arg
+              (name value))
+            (arg
+              (name before)))))
+      (result
+        (tuple_type
+          (binder host
+            (type
+              (call
+                (name Host)
+                (arg
+                  (call
+                    (name append)
+                    (arg
+                      (hole))
+                    (arg
+                      (name done)))))))
+          (binder after
+            (type
+              (mark 0
+                (name u64))))
+          (binder access
+            (type
+              (call
+                (name Access)
+                (arg
+                  (name value))
+                (arg
+                  (name after)))))
+          (binder status
+            (type
+              (name i32))))))))
+(def eventfd_flags
+  (type
+    (name i32))
+  (number 526336))
+(def doorbell_ident
+  (type
+    (name u64))
+  (number 0))
+(def user_change
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder poller
+      (type
+        (name i32)))
+    (binder flags
+      (type
+        (name u16)))
+    (binder filter_flags
+      (type
+        (name u32)))
+    (binder key
+      (type
+        (name u64)))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (binder status
+          (type
+            (name i32)))))
+    (body
+      (block
+        (let
+          (name changes)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name Event))
+              (arg
+                (number 1))))
+          (list
+            (call
+              (name kernel_event)
+              (arg ident
+                (name doorbell_ident))
+              (arg filter
+                (name filter_user))
+              (arg
+                (name flags))
+              (arg
+                (name filter_flags))
+              (arg user
+                (name key)))))
+        (let
+          (name none)
+          (type
+            (call
+              (name Array)
+              (arg
+                (name Event))
+              (arg
+                (number 0))))
+          (list))
+        (let
+          (name got)
+          (call
+            (name kevent)
+            (arg
+              (name poller))
+            (arg changes
+              (address_of
+                (name changes)))
+            (arg change_count
+              (number 1))
+            (arg events
+              (address_of
+                (name none)))
+            (arg event_count
+              (number 0))
+            (arg timeout
+              (ctor None))))
+        (tail
+          (tuple
+            (arg status
+              (path
+                (name got)
+                count))))))))
+(def (pub) open_doorbell
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder poller
+      (type
+        (name Poller)))
+    (binder part
+      (type
+        (path
+          (name memory)
+          Part)))
+    (binder polls
+      (type
+        (call
+          (name Polls)
+          (arg
+            (name poller))
+          (arg
+            (name part)))))
+    (binder key
+      (type
+        (name u64)))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (given polls)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (tuple_type
+                  (binder bell
+                    (type
+                      (name Doorbell)))
+                  (binder rings
+                    (type
+                      (call
+                        (name Rings)
+                        (arg
+                          (name bell)))))
+                  (binder clears
+                    (type
+                      (call
+                        (name Clears)
+                        (arg
+                          (name bell)))))))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (tail
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name status)))
+                  (call
+                    (name user_change)
+                    (arg poller
+                      (path
+                        (name poller)
+                        number))
+                    (arg flags
+                      (const
+                        (binary |
+                          (name kevent_add)
+                          (name kevent_clear))))
+                    (arg filter_flags
+                      (number 0))
+                    (arg
+                      (name key))))
+                (tail
+                  (match
+                    (binary <
+                      (name status)
+                      (number 0))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (let
+                          (tuple
+                            (field_pat
+                              (name error)))
+                          (call
+                            (name last_os_error)))
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Error)
+                                (arg reason
+                                  (name error))))))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (let
+                          (name bell)
+                          (type
+                            (name Doorbell))
+                          (call
+                            (ctor Doorbell)
+                            (arg number
+                              (path
+                                (name poller)
+                                number))))
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (tuple
+                                    (arg
+                                      (name bell))
+                                    (arg rings
+                                      (ctor Rings))
+                                    (arg clears
+                                      (ctor Clears))))))))))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (let
+                  (tuple
+                    (field_pat
+                      (name descriptor)))
+                  (call
+                    (name eventfd)
+                    (arg initial
+                      (number 0))
+                    (arg flags
+                      (name eventfd_flags))))
+                (let
+                  (ctor No)
+                  (binary <
+                    (name descriptor)
+                    (number 0))
+                  (else
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (let
+                          (tuple
+                            (field_pat
+                              (name error)))
+                          (call
+                            (name last_os_error)))
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Error)
+                                (arg reason
+                                  (name error))))))))))
+                (let
+                  (name cell)
+                  (type
+                    (name Event))
+                  (call
+                    (name epoll_event)
+                    (arg events
+                      (const
+                        (binary |
+                          (name epoll_in)
+                          (name epoll_edge))))
+                    (arg
+                      (name key))))
+                (let
+                  (tuple
+                    (field_pat
+                      (name status)))
+                  (call
+                    (name epoll_ctl)
+                    (arg poller
+                      (path
+                        (name poller)
+                        number))
+                    (arg operation
+                      (name epoll_add))
+                    (arg
+                      (name descriptor))
+                    (arg event
+                      (address_of
+                        (name cell)))))
+                (tail
+                  (match
+                    (binary <
+                      (name status)
+                      (number 0))
+                    (branch
+                      (ctor Yes)
+                      (block
+                        (let
+                          (tuple
+                            (field_pat
+                              (name error)))
+                          (call
+                            (name last_os_error)))
+                        (expr
+                          (call
+                            (name close)
+                            (arg
+                              (name descriptor))))
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Error)
+                                (arg reason
+                                  (name error))))))))
+                    (branch
+                      (ctor No)
+                      (block
+                        (let
+                          (name bell)
+                          (type
+                            (name Doorbell))
+                          (call
+                            (ctor Doorbell)
+                            (arg number
+                              (name descriptor))))
+                        (tail
+                          (tuple
+                            (arg result
+                              (call
+                                (ctor Ok)
+                                (arg value
+                                  (tuple
+                                    (arg
+                                      (name bell))
+                                    (arg rings
+                                      (ctor Rings))
+                                    (arg clears
+                                      (ctor Clears))))))))))))))))))))
+(def (pub) ring_doorbell
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder bell
+      (type
+        (name Doorbell)))
+    (binder part
+      (type
+        (path
+          (name memory)
+          Part)))
+    (binder rings
+      (type
+        (call
+          (name Rings)
+          (arg
+            (name bell))
+          (arg
+            (name part)))))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (given rings)
+        (binder result
+          (type
+            (call
+              (name Result)
+              (arg
+                (name Unit))
+              (arg
+                (name Error)))))))
+    (body
+      (block
+        (let
+          (tuple
+            (field_pat
+              (name status)))
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block
+                (tail
+                  (call
+                    (name user_change)
+                    (arg poller
+                      (path
+                        (name bell)
+                        number))
+                    (arg flags
+                      (number 0))
+                    (arg filter_flags
+                      (name note_trigger))
+                    (arg key
+                      (number 0))))))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (tail
+                  (call
+                    (name eventfd_write)
+                    (arg descriptor
+                      (path
+                        (name bell)
+                        number))
+                    (arg value
+                      (number 1))))))))
+        (let
+          (tuple
+            (field_pat
+              (name result)))
+          (call
+            (name changed)
+            (arg
+              (name status))))
+        (tail
+          (tuple
+            (arg
+              (name result))))))))
+(def (pub) clear_doorbell
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder bell
+      (type
+        (name Doorbell)))
+    (binder clears
+      (type
+        (call
+          (name Clears)
+          (arg
+            (name bell)))))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))
+        (given clears)))
+    (body
+      (block
+        (expr
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (let
+                  (name count)
+                  (type
+                    (name u64))
+                  (number 0))
+                (expr
+                  (call
+                    (name eventfd_read)
+                    (arg descriptor
+                      (path
+                        (name bell)
+                        number))
+                    (arg value
+                      (address_of
+                        (name count)))))))))))))
+(def (pub) close_doorbell
+  (function
+    (binder done
+      (type
+        (call
+          (name List)
+          (arg
+            (path
+              (name effects)
+              Event)))))
+    (binder host
+      (type
+        (call
+          (name Host)
+          (arg
+            (name done)))))
+    (binder bell
+      (type
+        (name Doorbell)))
+    (binder rings
+      (type
+        (call
+          (name Rings)
+          (arg
+            (name bell)))))
+    (binder clears
+      (type
+        (call
+          (name Clears)
+          (arg
+            (name bell)))))
+    (result
+      (tuple_type
+        (binder host
+          (type
+            (call
+              (name Host)
+              (arg
+                (call
+                  (name append)
+                  (arg
+                    (hole))
+                  (arg
+                    (name done)))))))))
+    (body
+      (block
+        (let
+          (ctor Rings)
+          (name rings))
+        (let
+          (ctor Clears)
+          (name clears))
+        (expr
+          (match
+            (name target)
+            (branch
+              (ctor Arm64Apple)
+              (block))
+            (branch
+              (ctor X86_64Linux)
+              (block
+                (expr
+                  (call
+                    (name close)
+                    (arg descriptor
+                      (path
+                        (name bell)
+                        number))))))))))))

@@ -70,6 +70,9 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis same#0: Eq(Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No)), Request(op = Sleep, bound = Bound(until = system.after(now, duration = short), shielded = No)))
   hypothesis the `proof` that `.Yes` leaves out at line 43: Less(i, n)
   hypothesis the hypothesis of the branch `.Yes` at line 43: Eq(lt(a = i, b = n), Yes)
+  hypothesis placed(access).aligned: memory.Aligned(Array(u64, nat(n)), values)
+  hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = values)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(memory.address(at = values)), memory.size(Array(u64, nat(n)))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_in_an_async_step/main.lus:47:43
   goal Eq(length(items), nat(n))
@@ -103,6 +106,9 @@ hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_i
   hypothesis the `proof` that `.Yes` leaves out at line 47: Less(most, nth(items, nat(i), _))
   hypothesis the hypothesis of the branch `.Yes` at line 47: Eq(lt(a = most, b = nth(items, nat(i), _)), Yes)
   hypothesis the `same` of `i + 1` at line 47: Is(Add, sum, i, 1)
+  hypothesis placed(access).aligned: memory.Aligned(Array(u64, nat(n)), values)
+  hypothesis placed(access).not_null: Not(Eq(nat(memory.address(at = values)), 0))
+  hypothesis placed(access).inside: Lt(add(nat(memory.address(at = values)), memory.size(Array(u64, nat(n)))), 18446744073709551616)
   decided
 hole compiler/tests/holes/ok/a_fact_of_an_operator_is_read_through_its_binding_in_an_async_step/main.lus:47:20
   goal Lt(sub(nat(n), nat(sum)), sub(nat(n), nat(i)))

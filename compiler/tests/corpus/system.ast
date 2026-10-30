@@ -1039,6 +1039,19 @@
         (binder number
           (type
             (name i32)))))))
+(def (pub) descriptor_number
+  (function
+    (binder file
+      (type
+        (name Descriptor)))
+    (result
+      (name i32))
+    (body
+      (block
+        (tail
+          (path
+            (name file)
+            number))))))
 (def (pub) Waits
   (mark 0
     (type_def
